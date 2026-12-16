@@ -1070,6 +1070,21 @@ pub fn has_route(method: &str, path: &str) -> bool {
 /// do_GET / do_POST: 404 `unknown path`, else the route's answer through Handler._run. None when the client went
 /// away.
 pub fn dispatch(ctx: &mut Ctx, method: &str) -> Option<(u16, Obj)> {
+    // DOD-1 1: only the device listener's GET /healthz is exempt. Web sessions have no Pre.
+    // Check before cluster routes, license seats or authentication, and again after a long poll.
+    let protected = ctx.web.is_some() || method != "GET" || ctx.path != "/healthz";
+    if protected && (ctx.pre.as_ref().is_some_and(|p| p.gov_mismatch) || ctx.relay.profile.blocked()) {
+        return Some(m::profile_refusal());
+    }
+    let answer = dispatch_allowed(ctx, method);
+    if protected && ctx.relay.profile.blocked() {
+        ctx.raw = None;
+        return Some(m::profile_refusal());
+    }
+    answer
+}
+
+fn dispatch_allowed(ctx: &mut Ctx, method: &str) -> Option<(u16, Obj)> {
     // MR-1 2.3: the cluster routes exist for the pinned peer certificate only (a relay certificate, so before the
     // refusal of relay certificates below)
     if let Some(answer) = cluster_route(ctx, method) {
@@ -1804,7 +1819,7 @@ fn admin_renewed(c: &mut Ctx) -> R<Obj> {
 
 fn enroll(c: &mut Ctx) -> R<Obj> {
     let (who, b) = (c.who(true)?, c.body()?);
-    c.relay.hub.enroll(&who, b.get("csr_pem"), b.get("chain"), b.get("proof"), b.get("ts"))
+    c.relay.hub.enroll(&who, b.get("csr_pem"), b.get("chain"), b.get("proof"), b.get("ts"), b.get("delivery_token"))
 }
 
 #[cfg(test)]

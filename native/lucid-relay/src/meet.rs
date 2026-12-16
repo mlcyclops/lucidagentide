@@ -1550,6 +1550,7 @@ pub fn key(principal: &str, device: &str) -> String {
 pub struct Relay {
     pub settings: Settings,
     pub hub: Arc<Hub>,
+    pub(crate) profile: Arc<pc::ProfileGate>,
     pub tls: RwLock<Arc<ServerConfig>>,
     pub files: Mutex<()>,
     pub refusals: RefusalLog,
@@ -2326,6 +2327,7 @@ fn serve(settings: Settings, config: &str) -> ! {
     let ring = console.ring.clone();
     let relay = Arc::new(Relay {
         settings: settings.clone(),
+        profile: hub.pc_profile_gate(),
         hub: hub.clone(),
         tls: RwLock::new(tls),
         files: Mutex::new(()),
@@ -2390,6 +2392,9 @@ fn serve(settings: Settings, config: &str) -> ! {
     if let Some(m) = &mesh {
         crate::meet_mesh::start(m).unwrap_or_else(|e| die(&e));
     }
+    // DOD-1 1: pc_configure checked the restored policy. Refresh synchronously before accepting
+    // requests, including on a first boot with no saved signer policy. Keep upkeep and repair live.
+    relay.pc_pull_policies();
     hub.start();
     // AC-1 3.1: the Admin Console on its own port and host name (nothing when console_port is 0)
     crate::console_meet::start(&relay).unwrap_or_else(|e| die(&e));
@@ -2733,6 +2738,10 @@ impl Head {
     }
 }
 
+pub(crate) fn profile_refusal() -> (u16, Obj) {
+    (503, obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))]))
+}
+
 /// One request and its answer; Ok(false) when the connection closes after it.
 fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8]>, chain: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
@@ -2764,34 +2773,28 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
     };
     let started = std::time::Instant::now();
     // SC-1a round 2: the hub's checks before the route, in one take of its lock (`Hub::precheck`)
-    if path != "/healthz" {
+    if path != "/healthz" && !relay.profile.blocked() {
         ctx.pre = Some(relay.hub.precheck(der));
     }
-    // DOD-1 1: a relay whose `government` differs from its signer policy's serves nothing but /healthz until fixed
-    let answer = if ctx.pre.as_ref().is_some_and(|p| p.gov_mismatch) {
-        Some((503, crate::meet_json::obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))])))
-    } else {
-        crate::meet_routes::dispatch(&mut ctx, &head.method)
-    };
+    let answer = crate::meet_routes::dispatch(&mut ctx, &head.method);
     // SC-1 3.1 `req_p95_ms`: how long requests take, long polls (which wait by design) left out
     if !LONG_POLLS.contains(&path.as_str()) {
         crate::fleet_probe::counters().request_ms(started.elapsed().as_secs_f64() * 1000.0);
     }
     let raw = ctx.raw.take();
     let (body_read, closing) = (ctx.body_read, ctx.close);
-    let close = drain_unread(reader, &head, body_read) || head.close || closing;
+    let drained = drain_unread(reader, &head, body_read);
+    let close = drained || head.close || closing;
     let requestline = &head.requestline;
     let (status, payload) = match answer {
+        // A caller can delay a response by attaching an unused body to a GET.
+        Some(_) if drained && path != "/healthz" && relay.profile.blocked() => profile_refusal(),
         Some(a) => a,
         None => return Ok(false),
     };
-    if let Some(raw) = raw {
+    if let Some(raw) = raw.filter(|_| status == 200) {
         // the route answered itself (raw bytes)
-        let keep = match raw {
-            Raw::File(file) => send_file(reader.get_mut(), file, &path, der),
-            Raw::Bytes(headers, body) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
-            Raw::Held(headers, body, _permit) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
-        };
+        let keep = send_raw(&relay.profile, reader.get_mut(), raw, &path, der);
         log_debug(&format!("{address} \"{requestline}\" {status} -"));
         return Ok(keep && !close);
     }
@@ -2929,15 +2932,39 @@ pub struct RawFile {
     pub principal: String,
 }
 
+/// Both member ports stop a download on a profile change. Once headers are out, the only
+/// safe refusal is to end the stream without the remaining bytes.
+pub(crate) fn send_raw(profile: &pc::ProfileGate, w: &mut Tls, raw: Raw, path: &str, der: Option<&[u8]>) -> bool {
+    if profile.blocked() {
+        return false;
+    }
+    match raw {
+        Raw::File(file) => send_file(profile, w, file, path, der),
+        Raw::Bytes(headers, body) => send_bytes(profile, w, &headers, &body, path, der),
+        Raw::Held(headers, body, _permit) => send_bytes(profile, w, &headers, &body, path, der),
+    }
+}
+
 /// Send a raw answer held in memory; false when the connection ends after it (the client went away).
-pub(crate) fn send_bytes(w: &mut Tls, headers: &[(&'static str, String)], body: &[u8], path: &str, der: Option<&[u8]>) -> bool {
+fn send_bytes(profile: &pc::ProfileGate, w: &mut Tls, headers: &[(&'static str, String)], body: &[u8], path: &str, der: Option<&[u8]>) -> bool {
     let mut head = format!("HTTP/1.1 200 {}\r\nServer: {SERVER_VERSION} \r\nDate: {}\r\n", reason_phrase(200), http_date());
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    match w.write_all(head.as_bytes()).and_then(|()| w.write_all(body)).and_then(|()| w.flush()) {
-        Ok(()) => true,
+    let sent = (|| -> std::io::Result<bool> {
+        w.write_all(head.as_bytes())?;
+        for part in body.chunks(FILE_SEND) {
+            if profile.blocked() {
+                return Ok(false);
+            }
+            w.write_all(part)?;
+        }
+        w.flush()?;
+        Ok(true)
+    })();
+    match sent {
+        Ok(whole) => whole,
         Err(e) => {
             if is_client_gone(&e) {
                 gone(path, der);
@@ -2951,14 +2978,13 @@ pub(crate) fn send_bytes(w: &mut Tls, headers: &[(&'static str, String)], body: 
 
 /// Send a raw answer, FILE_SEND bytes at a time; false when the connection ends after it (a file shorter than
 /// promised, or a failure once the answer has begun: no JSON error can follow).
-pub(crate) fn send_file(w: &mut Tls, mut raw: RawFile, path: &str, der: Option<&[u8]>) -> bool {
+fn send_file(profile: &pc::ProfileGate, w: &mut Tls, mut raw: RawFile, path: &str, der: Option<&[u8]>) -> bool {
     let mut head = format!("HTTP/1.1 200 {}\r\nServer: {SERVER_VERSION} \r\nDate: {}\r\n", reason_phrase(200), http_date());
     for (k, v) in &raw.headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    let mut whole = true;
-    let sent = (|| -> std::io::Result<()> {
+    let sent = (|| -> std::io::Result<bool> {
         w.write_all(head.as_bytes())?;
         raw.file.seek(SeekFrom::Start(raw.offset))?;
         let mut buf = vec![0u8; FILE_SEND.min(raw.count as usize)];
@@ -2966,19 +2992,20 @@ pub(crate) fn send_file(w: &mut Tls, mut raw: RawFile, path: &str, der: Option<&
         while left > 0 {
             let want = buf.len().min(left as usize);
             let n = raw.file.read(&mut buf[..want])?;
-            if n == 0 {
-                whole = false; // shorter than promised: end it
-                break;
+            if n == 0 || profile.blocked() {
+                return Ok(false);
             }
             w.write_all(&buf[..n])?;
             left -= n as u64;
         }
-        w.flush()
+        w.flush()?;
+        Ok(true)
     })();
     match sent {
-        Ok(()) => {
+        Ok(false) => false,
+        Ok(true) => {
             log_info(&format!("files_get id={} principal={} offset={} bytes={}", raw.id, raw.principal, raw.offset, raw.count));
-            whole
+            true
         }
         Err(e) if is_client_gone(&e) => {
             gone(path, der);
@@ -3106,6 +3133,7 @@ impl Ctx<'_> {
         }
         raw.truncate(got);
         self.body_read = true;
+        self.relay.profile.check()?;
         let text = std::str::from_utf8(&raw).map_err(|e| E::Bad(format!("'utf-8' codec can't decode bytes: {e}")))?;
         let data: Value = serde_json::from_str(text).map_err(|e| E::Bad(json_error(&e, text)))?;
         match data {
@@ -3127,6 +3155,7 @@ impl Ctx<'_> {
                 Err(_) => return Err(E::ClientGone),
             }
         }
+        self.relay.profile.check()?;
         Ok(raw)
     }
 
@@ -3771,6 +3800,120 @@ mod tests {
     }
 }
 
+/// DOD-1 1: a standard relay restarted with a real root-signed government policy. Exercise each
+/// listener over a disposable loopback connection, without a background service or a live signer.
+#[cfg(test)]
+pub(crate) mod profile_tests {
+    use super::*;
+    use crate::meet_tls::{client_config, https_request_via, testpki::{dir, pem, Ca, Key}, Response, GOV_MISMATCH_WORDS};
+    use serde_json::json;
+
+    pub(crate) fn signed(ca: &Ca, mut policy: Value) -> Value {
+        let body = crate::meet_org_policy::signer_policy_body(policy.as_object().unwrap());
+        policy["policy_sig"] = json!(pj::b64(&ca.key.sign(body.as_bytes())));
+        policy
+    }
+
+    pub(crate) struct Site {
+        pub relay: Arc<Relay>,
+        pub client: Arc<rustls::ClientConfig>,
+        ca: Ca,
+    }
+
+    impl Site {
+        pub fn new() -> Self {
+            let ca = Ca::new("Lucid Meet CA");
+            let dir = dir("profile");
+            let server = Key::new();
+            let cert = ca.leaf(&[2], "localhost", None, &[], &server, false);
+            let held = signed(&ca, json!({"v": 4, "government": true}));
+            std::fs::write(dir.join("state.json"), json!({"ext": {"pc": {"v": 1, "signer_policy": held}}}).to_string()).unwrap();
+            let file = |name: &str, data: String| {
+                let path = dir.join(name);
+                std::fs::write(&path, data).unwrap();
+                path.to_string_lossy().into_owned()
+            };
+            let relay = test_relay(Settings {
+                state_dir: dir.to_string_lossy().into_owned(), client_ca: file("ca.pem", ca.pem()),
+                cert: file("server.pem", pem("CERTIFICATE", &cert)), key: file("server.key", server.key_pem()), ..Default::default()
+            });
+            relay.hub.pc_configure(&relay.settings);
+            let client = client_config(Some(&relay.settings.client_ca), None).unwrap();
+            Self { relay, client, ca }
+        }
+
+        pub fn set_government(&self, on: bool) {
+            let policy = signed(&self.ca, json!({"v": 4, "government": on}));
+            self.relay.hub.pc_take_policies(None, Some(&policy), None, None);
+        }
+    }
+
+    impl Drop for Site {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.relay.settings.state_dir);
+        }
+    }
+
+    pub(crate) fn request(client: &Arc<rustls::ClientConfig>, method: &str, path: &str, serve: impl FnOnce(TcpStream, SocketAddr) + Send) -> Response {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                let (tcp, peer) = listener.accept().unwrap();
+                serve(tcp, peer);
+            });
+            let body = (method == "POST").then_some(&b"{}"[..]);
+            https_request_via(client, "127.0.0.1", "localhost", port, 5.0, method, path, &[("Content-Type", "application/json".into())], body, &|_| Ok(()), 65536).unwrap()
+        })
+    }
+
+    pub(crate) fn refused(answer: &Response) {
+        assert_eq!(answer.status, 503);
+        assert_eq!(serde_json::from_slice::<Value>(&answer.body).unwrap(), json!({"error": GOV_MISMATCH_WORDS}));
+    }
+
+    #[test]
+    fn dod1_restored_profile_must_be_well_formed_and_signed_by_the_configured_root() {
+        let site = Site::new();
+        let s = &site.relay.settings;
+        let path = Path::new(&s.state_dir).join("state.json");
+        let valid = signed(&site.ca, json!({"v": 3}));
+        let wrong_root = signed(&Ca::new("Other CA"), json!({"v": 3}));
+        let malformed = signed(&site.ca, json!({"v": 4, "government": "false"}));
+        for (held, blocked) in [(wrong_root, true), (malformed, true), (json!("damaged"), true), (valid, false)] {
+            std::fs::write(&path, json!({"ext": {"pc": {"v": 1, "signer_policy": held}}}).to_string()).unwrap();
+            let hub = Hub::new(Some(PathBuf::from(&s.state_dir)), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+            hub.pc_configure(s);
+            assert_eq!(hub.precheck(None).gov_mismatch, blocked);
+        }
+    }
+
+    #[test]
+    fn dod1_device_only_get_health_survives_a_profile_mismatch() {
+        let site = Site::new();
+        let s = &site.relay.settings;
+        *site.relay.tls.write() = tls_config(s).unwrap();
+        let device = Key::new();
+        let leaf = site.ca.leaf(&[3], "Ann", Some("ann@x.org"), &["urn:lucid-meet:device:0123456789abcdef"], &device, true);
+        let cert = Path::new(&s.state_dir).join("device.pem");
+        let key = Path::new(&s.state_dir).join("device.key");
+        std::fs::write(&cert, pem("CERTIFICATE", &leaf)).unwrap();
+        std::fs::write(&key, device.key_pem()).unwrap();
+        let client = client_config(Some(&s.client_ca), Some((cert.to_str().unwrap(), key.to_str().unwrap()))).unwrap();
+        let call = |method, path| request(&client, method, path, |tcp, peer| serve_conn(site.relay.clone(), tcp, peer));
+        assert_eq!(call("GET", "/healthz").status, 200);
+        refused(&call("POST", "/healthz"));
+        refused(&call("GET", "/v1/whoami"));
+        refused(&call("POST", "/v1/hello"));
+        site.set_government(false);
+        let me = call("GET", "/v1/whoami");
+        assert_eq!(me.status, 200);
+        assert_eq!(serde_json::from_slice::<Value>(&me.body).unwrap()["principal"], "ann@x.org");
+        site.set_government(true);
+        refused(&call("GET", "/v1/whoami"));
+    }
+}
+
 /// A Meeting Hub relay for tests: no listener, no signer, no gate; `s` as given plus a console certificate.
 #[cfg(test)]
 pub(crate) fn test_relay(s: Settings) -> Arc<Relay> {
@@ -3784,6 +3927,7 @@ pub(crate) fn test_relay(s: Settings) -> Arc<Relay> {
     let console = Console::new(&s, links).unwrap();
     Arc::new(Relay {
         settings: s,
+        profile: hub.pc_profile_gate(),
         hub,
         tls: RwLock::new(tls),
         files: Mutex::new(()),

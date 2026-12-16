@@ -471,6 +471,8 @@ impl Relay {
     /// start_upkeep: the signer's CRL now and every CRL_FETCH_EVERY; expiry checks now and every CHECK_EVERY.
     pub fn start_upkeep(self: &Arc<Self>) {
         let relay = self.clone();
+        // The first policy pull already ran synchronously before any protected request could be served.
+        let mut first = true;
         let _ = std::thread::Builder::new().name("relay-crl-upkeep".into()).spawn(move || loop {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let now = pj::mono();
@@ -484,7 +486,13 @@ impl Relay {
                 // tick after a restart); 8.4 (R5-M1): superseded key folders past their 7 days
                 relay.adopt_pending();
                 relay.prune_pki();
-                relay.pc_upkeep();
+                if !first {
+                    relay.pc_pull_policies();
+                }
+                first = false;
+                if now - *relay.pc_last_crl_check.lock() >= pc::CRL_CHECK_EVERY {
+                    relay.pc_check_signer_crl();
+                }
                 // TB-1 3.3: the hourly readiness report to the signer (the active node only)
                 relay.hub.trust_upkeep(pj::now());
                 // API-1 revision 8 4.6: a presence writer whose registration ran out (no map or journal entry tells
@@ -1191,31 +1199,26 @@ fn pc_own_cert(who: &Identity, body: &Obj) -> R<()> {
 }
 
 impl Relay {
-    /// pc_upkeep: every upkeep tick, the signer's org policies; hourly, its CRL's age.
-    pub fn pc_upkeep(&self) {
-        // MR-1 2.4: the org policies land in state.json, so only a node that serves people takes them (a standby's come
-        // from the active); the CRL check below is per node
-        if self.hub.cluster_writes().is_ok() {
-            self.pc_pull_policies();
+    /// DOD-1 1: at start and on every upkeep, even in quarantine. MR-1 2.4: only a serving node
+    /// writes policies to state.json; a standby receives them from the active.
+    pub(crate) fn pc_pull_policies(&self) {
+        let Some(signer) = &self.hub.signer else { return };
+        if self.hub.cluster_writes().is_err() {
+            return;
         }
-        if pj::mono() - *self.pc_last_crl_check.lock() >= pc::CRL_CHECK_EVERY {
-            self.pc_check_signer_crl();
-        }
-    }
-
-    /// pc_pull_policies: the signer's `org_policies` (its signer policy and every org's current policy) into the hub's
-    /// store; how many were new. A signer without the op is quiet.
-    fn pc_pull_policies(&self) -> usize {
-        let Some(signer) = &self.hub.signer else { return 0 };
         match signer.call("org_policies", &Obj::new()) {
-            Ok(answer) => self.hub.pc_take_policies(answer.get("policies"), answer.get("signer_policy"), answer.get("cancels"), answer.get("lowerings")),
+            Ok(answer) => {
+                self.hub.pc_take_policies(answer.get("policies"), answer.get("signer_policy"), answer.get("cancels"), answer.get("lowerings"));
+            }
             Err(e) => {
+                // Older standard signers have no org_policies operation. Only an authenticated 404
+                // establishes that case, never a transport error or an unreadable policy.
+                self.hub.pc_policy_unavailable(matches!(&e, SignerErr::Refused(E::NotFound(_))));
                 let msg = match e {
                     SignerErr::Down(m) => m,
                     SignerErr::Refused(e) => e.message(),
                 };
                 m::log_debug(&format!("org policies not pulled: {msg}"));
-                0
             }
         }
     }

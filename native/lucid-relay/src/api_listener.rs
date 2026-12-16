@@ -106,6 +106,11 @@ pub trait Source: Send + Sync {
     fn spokes(&self, _org: &str, _view: &str, _query: &str, _people: bool) -> Option<Result<Value, crate::fleet_wire::Refusal>> {
         None
     }
+    /// DOD-1 1: on a Meet relay this applies even to issuer discovery, JWKS and the API's health route.
+    fn profile_blocked(&self) -> bool {
+        // A Meet source must supply its live decision. Spokes has no Meet signer policy.
+        matches!(self.product(), Product::Meet)
+    }
     /// MR-1 2.4: the 503 every route answers while this relay is a standby or fenced cluster node; None while it serves.
     fn cluster_refusal(&self, _method: &str, _path: &str) -> Option<(u16, Value)> {
         None
@@ -170,6 +175,10 @@ impl Source for RelaySource {
 
     fn events(&self) -> Option<Arc<crate::api_events::EventLog>> {
         self.relay.upgrade()?.api_events()
+    }
+
+    fn profile_blocked(&self) -> bool {
+        self.relay.upgrade().is_none_or(|r| r.profile.blocked())
     }
 
     fn cluster_refusal(&self, method: &str, path: &str) -> Option<(u16, Value)> {
@@ -511,14 +520,23 @@ impl Api {
         Some(res::public_refused(audit.as_deref(), m.org, &route, rid, req.source, refused, now))
     }
 
+    fn profile_refusal(&self) -> Option<Reply> {
+        self.source.profile_blocked().then(|| res::problem(503, crate::meet_tls::GOV_MISMATCH, crate::meet_tls::GOV_MISMATCH_WORDS))
+    }
+
+    /// DOD-1 1, MR-1 2.4: no org lookup, key generation or audit write while the listener is stopped.
+    fn listener_refusal(&self, method: &str, path: &str) -> Option<Reply> {
+        self.profile_refusal().or_else(|| self.source.cluster_refusal(method, path).map(|(status, body)| Reply::json(status, body)))
+    }
+
     /// One request; every answer carries `X-Lucid-Request-Id` (the audit `rid` of its decision).
     pub fn answer(&self, req: &Req, now: i64) -> Reply {
         let rid = res::rid();
-        // MR-1 2.4: a standby or fenced node takes nothing on this port either (the contract's 503 body)
-        let mut r = match self.source.cluster_refusal(req.method, req.path) {
-            Some((status, body)) => Reply::json(status, body),
-            None => self.route(req, &rid, now),
-        };
+        let mut r = self.listener_refusal(req.method, req.path).unwrap_or_else(|| {
+            let answer = self.route(req, &rid, now);
+            // A long poll can outlast a change of signer policy.
+            self.profile_refusal().unwrap_or(answer)
+        });
         if !r.headers.iter().any(|(k, _)| *k == "X-Lucid-Request-Id") {
             r.headers.push(("X-Lucid-Request-Id", rid));
         }
@@ -530,10 +548,8 @@ impl Api {
     /// refusal is in its chain (9.4; 503 when it cannot be), and one about an unknown org is a security line (unless
     /// the limiter refused it, so a flood does not flood the log). Outside every namespace it is answered as is.
     pub fn refuse_early(&self, method: &str, path: &str, source: IpAddr, refused: Reply, rid: &str, now: i64) -> Reply {
-        // MR-1 2.4: a standby or fenced node writes nothing, not even a refusal into a chain
-        let cluster = self.source.cluster_refusal(method, path).map(|(status, body)| Reply::json(status, body));
-        let mut r = match (cluster, res::org_of(path)) {
-            (Some(standby), _) => standby,
+        let mut r = match (self.listener_refusal(method, path), res::org_of(path)) {
+            (Some(stopped), _) => stopped,
             (None, None) => refused,
             (None, Some(org)) => {
                 let r = res::charged(self.state.source_ok(source, now), refused);
@@ -873,6 +889,11 @@ fn write(w: &mut Tls, r: &Reply) -> std::io::Result<()> {
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, ip: IpAddr, cert: Option<&ClientCert>) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    if let Some(refusal) = port.api.profile_refusal() {
+        write(reader.get_mut(), &refusal)?;
+        crate::meet::drain_unread(reader, &head, false);
+        return Ok(false);
+    }
     let (path, query) = head.path_query();
     // a body this listener does not take: refused before any route, through the namespace's limiter and chain
     let early = |r: Reply| port.api.refuse_early(&head.method, &path, ip, r, &res::rid(), crate::meet_json::now() as i64);
@@ -917,6 +938,7 @@ mod tests {
     const MAP_EXPIRES: i64 = NOW + 120 * 86_400;
 
     struct TestSource {
+        profile: Arc<crate::meet_hub::pc::ProfileGate>,
         store: ApiMapStore,
         vault: Arc<parking_lot::Mutex<MemVault>>,
         pseudonym: bool,
@@ -951,6 +973,9 @@ mod tests {
     }
 
     impl Source for TestSource {
+        fn profile_blocked(&self) -> bool {
+            self.profile.blocked()
+        }
         fn audit(&self) -> Option<Arc<dyn AuditLog>> {
             Some(self.audit.clone() as Arc<dyn AuditLog>)
         }
@@ -1008,7 +1033,7 @@ mod tests {
     fn api_with(origins: Value, pseudonym: bool, licensed: bool, dir: &Path) -> (Api, EcdsaKeyPair, Arc<ApiAudit>) {
         let key = client_key();
         let audit = Arc::new(ApiAudit::open(Some(dir.join(format!("chains-{}", res::rid())).as_path()), "r_01", Arc::new(NoSigner), Arc::new(Keys), NOW));
-        let source = TestSource { store: store(&key, origins), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym, licensed, audit: audit.clone() };
+        let source = TestSource { profile: Arc::default(), store: store(&key, origins), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym, licensed, audit: audit.clone() };
         (Api::new(Box::new(source), dir), key, audit)
     }
 
@@ -1161,7 +1186,7 @@ mod tests {
         let mut aside = store(&key, json!({"r_01": ORIGIN}));
         assert_eq!(aside.revalidate(None), ["acme"]);
         let audit = Arc::new(ApiAudit::open(Some(dir.path().join("chains").as_path()), "r_01", Arc::new(NoSigner), Arc::new(Keys), NOW));
-        let source = TestSource { store: aside, vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit };
+        let source = TestSource { profile: Arc::default(), store: aside, vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit };
         let api = Api::new(Box::new(source), dir.path());
         for path in ["/.well-known/oauth-protected-resource/api/orgs/acme", "/.well-known/oauth-authorization-server/api/orgs/acme/local", "/api/orgs/acme/local/jwks.json", "/api/orgs/acme/v1/health"] {
             let r = api.answer(&get(path), NOW);
@@ -1316,6 +1341,9 @@ mod tests {
     /// MR-1 2.4: the test source as a standby cluster node.
     struct StandbySource(TestSource);
     impl Source for StandbySource {
+        fn profile_blocked(&self) -> bool {
+            self.0.profile_blocked()
+        }
         fn audit(&self) -> Option<Arc<dyn AuditLog>> {
             self.0.audit()
         }
@@ -1349,11 +1377,71 @@ mod tests {
     }
 
     #[test]
+    fn dod1_meet_api_quarantines_discovery_tokens_resources_and_early_refusals() {
+        use crate::meet::profile_tests::{request, Site};
+        use crate::meet_tls::{api_tls_config, RefusalLog, GOV_MISMATCH};
+        let site = Site::new();
+        let dir = PathBuf::from(&site.relay.settings.state_dir);
+        let source = RelaySource { relay: Arc::downgrade(&site.relay), dir: dir.clone() };
+        let port = Port {
+            api: Api::new(Box::new(source), &dir), settings: Some(site.relay.settings.clone()), tls: api_tls_config(&site.relay.settings).unwrap(),
+            open: Mutex::default(), total: AtomicUsize::new(0), refusals: RefusalLog::new(),
+        };
+        let api = &port.api;
+        let call = |method, path| request(&site.client, method, path, |tcp, peer| serve(&port, tcp, &address_of(&peer), peer.ip()));
+        let keys = get("/api/orgs/acme/local/jwks.json");
+        let health = get("/api/orgs/acme/v1/health");
+        let token = token_req("", None);
+        let early = api.refuse_early(token.method, token.path, token.source, res::problem(413, "too-large", "Too large."), &res::rid(), NOW);
+        for r in [api.answer(&keys, NOW), api.answer(&health, NOW), api.answer(&token, NOW), early] {
+            assert_eq!(r.status, 503);
+            assert_eq!(r.body["code"], GOV_MISMATCH);
+            assert!(r.headers.iter().any(|(k, _)| *k == "X-Lucid-Request-Id"));
+        }
+        let blocked = call(token.method, token.path);
+        assert_eq!(blocked.status, 503);
+        assert_eq!(serde_json::from_slice::<Value>(&blocked.body).unwrap()["code"], GOV_MISMATCH);
+        assert!(blocked.headers.iter().any(|(k, _)| k == "x-lucid-request-id"));
+        site.set_government(false);
+        assert_eq!(call(keys.method, keys.path).status, 404, "this relay has no pinned map for acme");
+        site.set_government(true);
+        assert_eq!(call(health.method, health.path).status, 503);
+    }
+
+    #[test]
+    fn dod1_profile_refusal_does_not_issue_a_token_or_consume_a_valid_proof() {
+        let site = crate::meet::profile_tests::Site::new();
+        let dir = tmp();
+        let key = client_key();
+        let audit = Arc::new(ApiAudit::open(Some(dir.path().join("chains").as_path()), "r_01", Arc::new(NoSigner), Arc::new(Keys), NOW));
+        let source = TestSource {
+            profile: site.relay.profile.clone(), store: store(&key, json!({"r_01": ORIGIN})), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())),
+            pseudonym: true, licensed: true, audit: audit.clone(),
+        };
+        let api = Api::new(Box::new(source), dir.path());
+        let (form, proof) = (token_form(&key, "monitor.read"), dpop_proof());
+        let token = token_req(&form, Some(&proof));
+        let discovery = get("/.well-known/oauth-authorization-server/api/orgs/acme/local");
+        assert_eq!(api.answer(&discovery, NOW).status, 503);
+        let denied = api.answer(&token, NOW);
+        assert_eq!(denied.status, 503);
+        assert!(denied.body.get("access_token").is_none());
+        assert!(actions(&audit).is_empty());
+        site.set_government(false);
+        assert_eq!(api.answer(&discovery, NOW).status, 200);
+        let issued = api.answer(&token, NOW);
+        assert_eq!(issued.status, 200);
+        assert!(issued.body["access_token"].is_string());
+        site.set_government(true);
+        assert_eq!(api.answer(&discovery, NOW).status, 503);
+    }
+
+    #[test]
     fn a_standby_answers_every_api_route_503() {
         let dir = tmp();
         let key = client_key();
         let audit = Arc::new(ApiAudit::open(Some(dir.path().join("standby-chains").as_path()), "r_01", Arc::new(NoSigner), Arc::new(Keys), NOW));
-        let inner = TestSource { store: store(&key, json!({"r_01": ORIGIN})), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit: audit.clone() };
+        let inner = TestSource { profile: Arc::default(), store: store(&key, json!({"r_01": ORIGIN})), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit: audit.clone() };
         let api = Api::new(Box::new(StandbySource(inner)), dir.path());
         let form = token_form(&key, "monitor.read");
         let proof = dpop_proof();
@@ -1415,12 +1503,12 @@ mod tests {
         // a spokes relay: the resource pipeline runs (no token: 401, audited as the relay's refusal)
         let key = client_key();
         let audit = Arc::new(ApiAudit::open(Some(dir.path().join("spokes-chains").as_path()), "r_01", Arc::new(NoSigner), Arc::new(Keys), NOW));
-        let inner = TestSource { store: store(&key, json!({"r_01": ORIGIN})), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit: audit.clone() };
+        let inner = TestSource { profile: Arc::default(), store: store(&key, json!({"r_01": ORIGIN})), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit: audit.clone() };
         let api = Api::new(Box::new(SpokesSource(inner)), dir.path());
         let r = api.answer(&get("/api/orgs/acme/v1/spokes/nodes"), NOW);
         assert_eq!((r.status, r.body["code"].as_str()), (401, Some("token")));
         // the listener's data answers only this relay's own views
-        let source = SpokesSource(TestSource { store: store(&key, json!({})), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit });
+        let source = SpokesSource(TestSource { profile: Arc::default(), store: store(&key, json!({})), vault: Arc::new(parking_lot::Mutex::new(MemVault::default())), pseudonym: true, licensed: true, audit });
         let own = Own { id: "r_01", source: &source };
         assert_eq!(own.spokes("acme", "r_01", "seats", "", false).and_then(Result::ok), Some(json!({"view": "seats"})));
         assert!(own.spokes("acme", "r_02", "seats", "", false).is_none());

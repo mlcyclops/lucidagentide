@@ -6,7 +6,7 @@
 # makes, so no real license or key is involved.
 #
 # The suite lives in TechLead187/MeetingHubaddon (private). The checkout needs a read-only
-# token in the MEET_CONFORMANCE_TOKEN secret; without it the job says so and stops green.
+# token in the MEET_CONFORMANCE_TOKEN secret. An unavailable suite is not a pass.
 
 name: Meet relay conformance
 
@@ -32,6 +32,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [standard, fips]
+    defaults:
+      run:
+        working-directory: native/lucid-relay
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and inspect production relay
+        env:
+          LUCID_RELEASE_ARTIFACTS: target/release
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          flags=()
+          if [[ "$PROFILE" == fips ]]; then flags+=(--features fips); fi
+          cargo build --locked --release --bin lucid-relay "${flags[@]}"
+          cargo test --locked --test release_artifact_scan "${flags[@]}"
+      - name: Check that each production guard fails for the expected reason
+        if: matrix.profile == 'standard'
+        run: cargo test --locked --test release_artifact_scan -- --ignored
+
   conformance:
     name: Meet conformance (Rust relay)
     runs-on: ubuntu-latest
@@ -41,7 +69,9 @@ jobs:
     steps:
       - name: Token check
         if: env.HAVE_TOKEN != 'true'
-        run: echo "::notice::MEET_CONFORMANCE_TOKEN is not set; the Meet conformance suite was not run."
+        run: |
+          echo "::error::MEET_CONFORMANCE_TOKEN is not set; the Meet conformance suite was not run."
+          exit 1
 
       - uses: actions/checkout@v7
         if: env.HAVE_TOKEN == 'true'

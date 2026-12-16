@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 /// The routes the lock's times are counted under: the busy client routes by name, the relay's own threads, and the
 /// rest together.
-pub const ROUTES: [&str; 15] = ["other", "hello", "inbox", "events", "dm", "status", "join", "chat", "leave", "activity", "upkeep", "presence", "save", "console", "tls"];
+pub const ROUTES: [&str; 18] = ["other", "hello", "inbox", "events", "dm", "status", "join", "chat", "leave", "activity", "upkeep", "presence", "save", "console", "tls", "caption", "captions", "room_captions"];
 const OTHER: usize = 0;
 pub const UPKEEP: usize = 10;
 pub const PRESENCE: usize = 11;
@@ -41,6 +41,9 @@ pub fn route_of(path: &str) -> usize {
         "/v1/chat" => 7,
         "/v1/leave" => 8,
         "/v1/activity" => 9,
+        "/v1/caption" => 15,
+        "/v1/captions" => 16,
+        "/v1/room/captions" => 17,
         _ if path.starts_with("/v1/admin/") || path.starts_with("/console") => 13,
         _ => OTHER,
     }
@@ -193,16 +196,65 @@ pub fn names_report() -> Option<String> {
     (!m.is_empty()).then(|| format!("tls.names {}", m.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")))
 }
 
+/// Relay-wide counters, never labeled by peer, message, client, principal or room. An eviction
+/// can be normal turnover. A resync means a poll actually asked for a missing event.
+#[derive(Default)]
+pub(super) struct MediaCounts {
+    pub(super) queue_evictions: AtomicU64,
+    pub(super) room_resyncs: AtomicU64,
+    pub(super) inbox_resyncs: AtomicU64,
+    stored: AtomicU64,
+    repeats: AtomicU64,
+    late_acks: AtomicU64,
+}
+
+pub(super) static MEDIA: std::sync::LazyLock<MediaCounts> = std::sync::LazyLock::new(MediaCounts::default);
+
+impl MediaCounts {
+    pub(super) fn caption(&self, repeat: bool, late: bool) {
+        let count = if repeat { &self.repeats } else { &self.stored };
+        count.fetch_add(1, Ordering::Relaxed);
+        if late {
+            self.late_acks.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn report(&self) -> Option<String> {
+        let take = |v: &AtomicU64| v.swap(0, Ordering::Relaxed);
+        let (evictions, rooms, inboxes) = (take(&self.queue_evictions), take(&self.room_resyncs), take(&self.inbox_resyncs));
+        let (stored, repeats, late) = (take(&self.stored), take(&self.repeats), take(&self.late_acks));
+        (evictions | rooms | inboxes | stored | repeats | late != 0).then(|| {
+            format!("media queue_evictions={evictions} room_resyncs={rooms} inbox_resyncs={inboxes} captions_stored={stored} caption_repeats={repeats} caption_late_acks={late}")
+        })
+    }
+}
+
+pub(super) type LogLines = Vec<(fn(&str), String)>;
+
+#[derive(Default)]
+struct AfterUnlock(LogLines);
+
+impl Drop for AfterUnlock {
+    fn drop(&mut self) {
+        for (write, line) in &self.0 {
+            write(line);
+        }
+    }
+}
+
 /// A lock that counts, per route, how long its takers waited for it and held it.
 pub struct TimedLock<T> {
     m: Mutex<T>,
     times: Box<[RouteTimes]>,
     since: Mutex<Instant>,
+    take_logs: fn(&mut T) -> LogLines,
 }
 
 /// The lock held: the value, and the time it was taken (counted when it is dropped).
 pub struct Held<'a, T> {
+    // Rust drops fields in declaration order: I/O runs after the guard unlocks, even on an early return.
     g: MutexGuard<'a, T>,
+    after: AfterUnlock,
     at: Instant,
     route: usize,
     lock: &'a TimedLock<T>,
@@ -210,7 +262,12 @@ pub struct Held<'a, T> {
 
 impl<T> TimedLock<T> {
     pub fn new(v: T) -> TimedLock<T> {
-        TimedLock { m: Mutex::new(v), times: (0..ROUTES.len()).map(|_| RouteTimes::new()).collect(), since: Mutex::new(Instant::now()) }
+        TimedLock { m: Mutex::new(v), times: (0..ROUTES.len()).map(|_| RouteTimes::new()).collect(), since: Mutex::new(Instant::now()), take_logs: |_| Vec::new() }
+    }
+
+    pub(super) fn with_logs(mut self, take_logs: fn(&mut T) -> LogLines) -> Self {
+        self.take_logs = take_logs;
+        self
     }
 
     pub fn lock(&self) -> Held<'_, T> {
@@ -222,7 +279,7 @@ impl<T> TimedLock<T> {
         let waited = at - asked;
         t.waited_ns.fetch_add(waited.as_nanos() as u64, Ordering::Relaxed);
         t.waited[bucket(waited)].fetch_add(1, Ordering::Relaxed);
-        Held { g, at, route, lock: self }
+        Held { g, after: AfterUnlock::default(), at, route, lock: self }
     }
 
     fn count_held(&self, route: usize, held: Duration) {
@@ -235,7 +292,7 @@ impl<T> TimedLock<T> {
     }
 
     /// One line per route taken since the last report: takes, the share of the time the route held the lock, held
-    /// p50, p99 and max, waited p50 and p99 and the mean wait (microseconds); the counts start again.
+    /// p50, p95, p99 and max, waited p50 and p99 and the mean wait (microseconds); the counts start again.
     pub fn report(&self) -> Vec<String> {
         let now = Instant::now();
         let span = {
@@ -256,7 +313,7 @@ impl<T> TimedLock<T> {
                 continue;
             }
             out.push(format!(
-                "lock route={} takes={takes} per_s={:.0} held_share={:.1}% held_p50_us={} held_p99_us={} held_max_us={} wait_p50_us={} wait_p99_us={} wait_mean_us={}",
+                "lock route={} takes={takes} per_s={:.0} held_share={:.1}% held_p50_us={} held_p99_us={} held_max_us={} wait_p50_us={} wait_p99_us={} wait_mean_us={} held_p95_us={}",
                 ROUTES[route],
                 takes as f64 / span,
                 held_ns as f64 / 1e7 / span,
@@ -266,6 +323,7 @@ impl<T> TimedLock<T> {
                 percentile(&waited, 0.5),
                 percentile(&waited, 0.99),
                 waited_ns / 1000 / takes,
+                percentile(&held, 0.95),
             ));
         }
         out
@@ -297,6 +355,7 @@ impl<T> DerefMut for Held<'_, T> {
 
 impl<T> Drop for Held<'_, T> {
     fn drop(&mut self) {
+        self.after.0 = (self.lock.take_logs)(&mut self.g);
         self.lock.count_held(self.route, self.at.elapsed());
     }
 }
@@ -325,6 +384,47 @@ mod tests {
         assert!(other.contains("takes=2 "), "{other}");
         // the counts start again after a report
         assert!(lock.report().is_empty());
+    }
+
+    #[test]
+    fn caption_lock_costs_and_media_counters_are_separate_and_reset_each_interval() {
+        let lock = TimedLock::new(0usize);
+        for path in ["/v1/caption", "/v1/captions", "/v1/room/captions"] {
+            let _route = route_scope(route_of(path));
+            *lock.lock() += 1;
+        }
+        let report = lock.report();
+        for name in ["caption", "captions", "room_captions"] {
+            assert!(report.iter().any(|line| line.starts_with(&format!("lock route={name} takes=1 ")) && line.contains(" held_p95_us=")));
+        }
+        let counts = MediaCounts::default();
+        counts.queue_evictions.fetch_add(4, Ordering::Relaxed);
+        counts.room_resyncs.fetch_add(1, Ordering::Relaxed);
+        counts.caption(false, false);
+        counts.caption(true, true);
+        assert_eq!(counts.report().as_deref(), Some("media queue_evictions=4 room_resyncs=1 inbox_resyncs=0 captions_stored=1 caption_repeats=1 caption_late_acks=1"));
+        assert!(counts.report().is_none());
+    }
+
+    #[test]
+    fn deferred_writes_see_the_lock_available_and_preserve_order() {
+        thread_local! {
+            static LOCK: TimedLock<LogLines> = TimedLock::new(Vec::new()).with_logs(std::mem::take);
+            static NEXT: Cell<usize> = const { Cell::new(1) };
+        }
+        fn write(line: &str) {
+            LOCK.with(|lock| assert!(lock.m.try_lock().is_some(), "a slow writer must not block hub requests"));
+            NEXT.with(|n| {
+                assert_eq!(line, n.get().to_string());
+                n.set(n.get() + 1);
+            });
+        }
+        LOCK.with(|lock| {
+            let mut held = lock.lock();
+            held.push((write, "1".into()));
+            held.push((write, "2".into()));
+        });
+        NEXT.with(|n| assert_eq!(n.get(), 3));
     }
 
     #[test]

@@ -407,6 +407,11 @@ pub struct Peer {
     pub last_seen: f64,
     seq: i64,
     events: VecDeque<Queued>,
+    /// Join's rseq, advanced only by a subsequent poll acknowledging an offered (seq, rseq).
+    /// A lost HTTP answer must not advance the recovery floor.
+    acked_rseq: i64,
+    offered: Option<(i64, i64)>,
+    resync: bool,
     /// Rung (under the hub's lock) when `events` grows or the peer goes: its own `/v1/events` polls wait on it, so an
     /// event wakes only them.
     bell: Arc<Condvar>,
@@ -421,7 +426,7 @@ pub struct Peer {
     admission_pending: bool,
     pub address: String,
     pub client: Obj,
-    captions: IndexMap<i64, Obj>,
+    captions: IndexMap<i64, Arc<Obj>>,
     reported_weak: bool,
     lapsed: bool,
     weak: bool,
@@ -639,8 +644,9 @@ fn shared<'a>(slot: &'a mut Option<Arc<Obj>>, event: &Obj) -> &'a Arc<Obj> {
 fn push(seq: &mut i64, events: &mut VecDeque<Queued>, bell: &Condvar, event: &Arc<Obj>) {
     *seq += 1;
     events.push_back(Queued { seq: *seq, event: Arc::clone(event) });
-    while events.len() > QUEUE_KEEP {
+    if events.len() > QUEUE_KEEP {
         events.pop_front();
+        lock::MEDIA.queue_evictions.fetch_add(1, Ordering::Relaxed);
     }
     bell.notify_all();
 }
@@ -649,8 +655,43 @@ fn seq_of(e: &Obj) -> i64 {
     pj::as_int(e.get("seq")).unwrap_or(0)
 }
 
+/// Stable across re-seating, but never inferred from a seat-local counter, words or ciphertext.
+/// The digest binds the authenticated sender and (for delegated speech) the assigned speaker.
+type RetryKey = ([u8; 32], u128);
+
+#[derive(Default)]
+struct CaptionReceipts {
+    lines: HashMap<RetryKey, Arc<Obj>>,
+    order: VecDeque<(f64, RetryKey)>,
+}
+
+impl CaptionReceipts {
+    fn expire(&mut self, now: f64) {
+        while self.order.front().is_some_and(|(until, _)| *until <= now) {
+            self.remove_oldest();
+        }
+    }
+
+    fn remove_oldest(&mut self) {
+        if let Some((_, key)) = self.order.pop_front() {
+            self.lines.remove(&key);
+        }
+    }
+
+    /// Only new acknowledgments enter the FIFO. Retries never extend its lifetime.
+    fn remember(&mut self, key: RetryKey, line: Arc<Obj>, now: f64) {
+        if self.order.len() == ROOM_LOG_KEEP {
+            self.remove_oldest();
+        }
+        self.order.push_back((now + CATCHUP_WINDOW, key));
+        self.lines.insert(key, line);
+    }
+}
+
 struct Stay {
     start: f64,
+    /// In memory only. Neither the identifier nor its binding enters the wire history or the journal.
+    receipts: CaptionReceipts,
     seen: IndexMap<String, f64>,
     late_history: bool,
     /// The stay id of the call's chat (cid `room:<room>:<chat_stay>`; meet_chat_e2ee), "" until a join starts it.
@@ -665,7 +706,7 @@ struct Stay {
 
 impl Stay {
     fn new(start: f64, seen: IndexMap<String, f64>, late_history: bool) -> Stay {
-        Stay { start, seen, late_history, chat_stay: String::new(), chat_catchup: None, captioning: Obj::new(), caption_requested: false, captioner_removed: false }
+        Stay { start, seen, late_history, receipts: CaptionReceipts::default(), chat_stay: String::new(), chat_catchup: None, captioning: Obj::new(), caption_requested: false, captioner_removed: false }
     }
 }
 
@@ -711,6 +752,7 @@ pub struct State {
     renewed: Obj,
     enrollments: Obj,
     consumed_seeds: Obj,
+    enrolling: HashSet<String>,
     seed_requests: Obj,
     seeded: Obj,
     pub(crate) denied: Obj,
@@ -724,8 +766,8 @@ pub struct State {
     seen_saved: HashMap<String, HashMap<String, f64>>,
     /// A live `last_seen` stamp is newer than state.json (`close` writes it).
     seen_lag: bool,
-    /// Info lines of the request in progress, written once it released the lock (`info`); None: written at once.
-    logs: Option<Vec<String>>,
+    /// Drained on every exit from the hub lock, including timeouts and errors.
+    logs: lock::LogLines,
     last_prune: f64,
     /// PR-1 1.4: when (wall seconds) the reaper last looked for an away (mobile) that ran out.
     mobile_checked: f64,
@@ -1754,8 +1796,12 @@ impl State {
     }
 
     fn broadcast(&mut self, room: &str, event: &Obj, skip: Option<&str>) {
+        self.broadcast_with(room, event, skip, None);
+    }
+
+    /// A caption's receipt is already shared, so the queues need no separate deep copy.
+    fn broadcast_with(&mut self, room: &str, event: &Obj, skip: Option<&str>, mut one: Option<Arc<Obj>>) {
         let control = matches!(event.get("type").and_then(Value::as_str), Some("recording" | "recording_request" | "recording_consent" | "moved"));
-        let mut one = None;
         for p in self.peers.values_mut() {
             if p.room == room && Some(p.peer_id.as_str()) != skip {
                 if p.admission_pending && !control {
@@ -2234,7 +2280,7 @@ impl State {
             ("ts", f(pj::now())),
         ]);
         self.broadcast(&room, &event, None);
-        log_info(&format!("weak room={room} principal={principal} {} why={why}", if weak { "on" } else { "off" }));
+        self.info(format!("weak room={room} principal={principal} {} why={why}", if weak { "on" } else { "off" }));
     }
 
     fn report_weak(&mut self, id: &str, weak: Option<bool>) {
@@ -2254,18 +2300,21 @@ impl State {
 
     /// _log: keep one line of the room's history (chat and caption lines get the room's next rseq).
     fn room_log(&mut self, room: &str, line: &mut Obj) {
-        let kind = pj::text_of(line, "kind");
-        if kind == "chat" || kind == "caption" {
-            let next = self.rseq(room) + 1;
-            self.room_seq.insert(room.to_string(), next);
+        if matches!(line.get("kind").and_then(Value::as_str), Some("chat" | "caption")) {
+            let next = match self.room_seq.get_mut(room) {
+                Some(seq) => {
+                    *seq += 1;
+                    *seq
+                }
+                None => {
+                    let seq = self.rseq(room) + 1;
+                    self.room_seq.insert(room.to_string(), seq);
+                    seq
+                }
+            };
             line.insert("rseq".into(), Value::from(next));
         }
-        let lines = self.rooms.entry(room.to_string()).or_default();
-        lines.push(line.clone());
-        if lines.len() > ROOM_LOG_KEEP {
-            let cut = lines.len() - ROOM_LOG_KEEP;
-            lines.drain(..cut);
-        }
+        self.rooms.append(room, line.clone(), ROOM_LOG_KEEP);
         self.dirty = true;
     }
 
@@ -2516,7 +2565,7 @@ impl State {
                 people.push(who.principal.clone());
             }
             self.tell(&people, &event, None);
-            log_warn(&format!("device certificate in use from two places: principal={} device={} addresses={addr},{address}", who.principal, who.device));
+            self.warn(format!("device certificate in use from two places: principal={} device={} addresses={addr},{address}", who.principal, who.device));
             return Err(E::Conflict("this device's certificate is already signed in from another computer".into()));
         }
         Ok(())
@@ -2600,8 +2649,10 @@ impl State {
             if !accepted {
                 continue;
             }
+            let floor = self.rseq(room);
             let Some(p) = self.peers.get_mut(&id) else { continue };
             p.admission_pending = false;
+            p.acked_rseq = floor;
             self.onc_admitted(&id);
             let host_here = self.stage_host(room).map(|h| self.peers.contains_key(&h)).unwrap_or(false);
             // SC-1c 10.2: a kept host's role waits for its principal
@@ -2741,13 +2792,12 @@ impl State {
         self.info(format!("bye principal={} session={id} why={why}", s.who.principal));
     }
 
-    /// An info line: kept for after the lock when the request collects them (`logs`, Hub::write_logs), else written
-    /// now. Writing to stderr under the hub's lock would hold every other request behind it.
     fn info(&mut self, line: String) {
-        match &mut self.logs {
-            Some(lines) => lines.push(line),
-            None => log_info(&line),
-        }
+        self.logs.push((log_info, line));
+    }
+
+    fn warn(&mut self, line: String) {
+        self.logs.push((log_warn, line));
     }
 
     /// _session: the caller's live presence session.
@@ -2771,6 +2821,17 @@ impl State {
             Some(p) if p.who.principal != who.principal => forbidden("that session belongs to someone else"),
             Some(_) => Ok(()),
         }
+    }
+
+    /// Seat IDs are visible to other participants. The account alone is insufficient to fetch
+    /// another device's live media queue, caption receipts or catch-up window.
+    fn media_peer(&self, id: &str, who: &Identity) -> R<()> {
+        self.owned(id, who)?;
+        let joined = &self.peers[id].who;
+        if joined.device != who.device || joined.serial != who.serial || joined.cert_pem != who.cert_pem {
+            return forbidden("media belongs to the joined certificate");
+        }
+        Ok(())
     }
 
     fn check_admin(&self, session: &str, who: &Identity) -> R<()> {
@@ -2857,8 +2918,9 @@ impl State {
         let by_ts = |rows: &mut Obj, key: &str, cut: f64| rows.retain(|_, v| as_obj(Some(v)).map(|r| pj::num(r, key)).unwrap_or(0.0) >= cut);
         by_ts(&mut self.renewals, "ts", mail_cut);
         by_ts(&mut self.renewed, "ts", mail_cut);
-        by_ts(&mut self.enrollments, "ts", mail_cut);
         let seed_cut = now - self.mail_s.max(SEED_KEEP);
+        // Do not reopen an issued invite while it can still be presented.
+        by_ts(&mut self.enrollments, "ts", seed_cut);
         self.consumed_seeds.retain(|_, t| pj::as_num(Some(t)).unwrap_or(0.0) >= seed_cut);
         by_ts(&mut self.seed_requests, "ts", mail_cut);
         by_ts(&mut self.seeded, "ts", mail_cut);
@@ -3297,8 +3359,52 @@ pub trait ConsoleHooks: Send + Sync {
 }
 
 type Body<'a> = Option<&'a Value>;
-/// One checked caption line: its text and its optional numbers.
-type CaptionLine = (String, Option<i64>, Option<i64>, Option<i64>);
+/// Parsed before taking the hub lock. The original request still passes the whole-batch encryption check.
+struct CaptionLine {
+    text: String,
+    cseq: Option<i64>,
+    age: Option<i64>,
+    dur: Option<i64>,
+    retry_id: Option<u128>,
+}
+
+impl CaptionLine {
+    fn parse(item: &Value) -> R<Self> {
+        let Some(o) = item.as_object() else { return bad("each line must be an object") };
+        let text = pj::s(o, "text");
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return bad("empty caption");
+        }
+        if pj::char_len(trimmed) > m::TEXT_MAX {
+            return bad(format!("captions are limited to {} characters", m::TEXT_MAX));
+        }
+        let text = if trimmed.len() == text.len() { text } else { trimmed.to_string() };
+        let cseq = cseq(o.get("cseq"))?;
+        let age = ms(o.get("age_ms"), "age_ms", AGE_MS_MAX)?;
+        let dur = ms(o.get("dur_ms"), "dur_ms", DUR_MS_MAX)?;
+        let retry_id = match o.get("retry_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.len() == 32 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => Some(u128::from_str_radix(s, 16).expect("32 hex digits")),
+            _ => return bad("retry_id must be 32 lowercase hex digits"),
+        };
+        Ok(Self { text, cseq, age, dur, retry_id })
+    }
+}
+
+/// Hash only once per id-bearing batch, before taking the lock. An invite, guest or shared legacy
+/// identity cannot prove a device origin. Their cseq is still scoped to the current seat.
+fn caption_origin(who: &Identity, target: Body) -> Option<[u8; 32]> {
+    if !who.own_device() || who.cert_pem.is_empty() || who.seed || who.guest {
+        return None;
+    }
+    let mut ctx = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    for field in [who.cert_pem.as_str(), &who.principal, &who.device, &who.serial, target.and_then(Value::as_str).unwrap_or_default()] {
+        ctx.update(&(field.len() as u64).to_be_bytes());
+        ctx.update(field.as_bytes());
+    }
+    Some(ctx.finish().as_ref().try_into().expect("SHA-256"))
+}
 
 impl Hub {
     pub fn new(state_dir: Option<PathBuf>, admins: &[String], history_hours: f64, mail_days: f64, channel_days: f64, signer: Option<Arc<SignerClient>>, links: Arc<LinkStats>) -> Hub {
@@ -3328,6 +3434,7 @@ impl Hub {
             renewed: Obj::new(),
             enrollments: Obj::new(),
             consumed_seeds: Obj::new(),
+            enrolling: HashSet::new(),
             seed_requests: Obj::new(),
             seeded: Obj::new(),
             denied: Obj::new(),
@@ -3338,7 +3445,7 @@ impl Hub {
             dirty: false,
             seen_saved: HashMap::new(),
             seen_lag: false,
-            logs: None,
+            logs: Vec::new(),
             last_prune: pj::mono(),
             mobile_checked: pj::now(),
             history_s: history_hours * 3600.0,
@@ -3396,7 +3503,7 @@ impl Hub {
             ont: Default::default(),
             onc: Default::default(),
         };
-        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes, clients: Mutex::new(HashMap::new()) };
+        let hub = Hub { st: lock::TimedLock::new(st).with_logs(|st| std::mem::take(&mut st.logs)), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes, clients: Mutex::new(HashMap::new()) };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -3408,25 +3515,6 @@ impl Hub {
     /// the polls it concerns, not every poll in the relay.
     fn wake(&self) {
         self.cond.notify_all();
-    }
-
-    /// Starts collecting the request's info lines (State::info) while it holds the lock; `write_logs` writes them.
-    fn hold_logs(st: &mut State) {
-        // keeps any lines a request that panicked under the lock left behind
-        if st.logs.is_none() {
-            st.logs = Some(Vec::new());
-        }
-    }
-
-    /// The lines `hold_logs` collected, taken before the lock is released and written after.
-    fn take_logs(st: &mut State) -> Vec<String> {
-        st.logs.take().unwrap_or_default()
-    }
-
-    fn write_logs(lines: Vec<String>) {
-        for line in lines {
-            log_info(&line);
-        }
     }
 
     fn path(&self) -> Option<PathBuf> {
@@ -3480,7 +3568,7 @@ impl Hub {
                 Ok(entry) => {
                     st.org_edits.insert(principal, Value::Object(entry));
                 }
-                Err(_) => log_warn(&format!("state file: organization of {principal} unreadable; ignored")),
+                Err(_) => st.warn(format!("state file: organization of {principal} unreadable; ignored")),
             }
         }
         // FE-1p 2.3: the migration part (made by orgs_start when absent)
@@ -3516,7 +3604,7 @@ impl Hub {
             if meetings::stored_meeting(&mid, &meeting) {
                 st.meetings.insert(mid, meeting);
             } else {
-                log_warn(&format!("state file: meeting {} unreadable; ignored", kv(&mid)));
+                st.warn(format!("state file: meeting {} unreadable; ignored", kv(&mid)));
             }
         }
         st.channels = section("channels")
@@ -3883,7 +3971,7 @@ impl Hub {
                 // SC-1a round 2: how long each route held the hub lock and waited for it since the last report
                 if pj::mono() - last_report >= lock::LOCK_REPORT_EVERY {
                     last_report = pj::mono();
-                    for line in hub.st.report().into_iter().chain(lock::answered_report()) {
+                    for line in hub.st.report().into_iter().chain(lock::answered_report()).chain(lock::MEDIA.report()) {
                         log_info(&line);
                     }
                 }
@@ -3951,6 +4039,9 @@ impl Hub {
             st.end_session(&id, "timeout", true);
         }
         st.moved.retain(|_, v| now - v.at <= PEER_TIMEOUT);
+        for stay in st.stays.values_mut() {
+            stay.receipts.expire(now);
+        }
         // a status whose `until` came goes back to automatic
         st.pa_status_sweep();
         st.mobile_expire();
@@ -3984,12 +4075,9 @@ impl Hub {
         }
         let empty = Obj::new();
         let mut st = self.st.lock();
-        Self::hold_logs(&mut st);
         let r = self.join_held(&mut st, room, who, address, late_history, ext.unwrap_or(&empty));
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         r
     }
 
@@ -4040,6 +4128,11 @@ impl Hub {
         let was_host = old_host.map(|h| mine.contains(&h)).unwrap_or(false);
         let took_over = !mine.is_empty();
         let stage_before = st.stages.contains_key(room).then(|| st.stage_view(room));
+        // An overflow forces the normal 410 rejoin. Recover only this device's prior admitted
+        // window, never a handoff to another seat owner. A fresh join keeps the usual history policy.
+        let recovery = mine.iter().map(|id| &st.peers[id]).find(|p| {
+            p.resync && !p.admission_pending && who.own_device() && who.device == p.who.device && who.serial == p.who.serial && !p.cert.is_empty() && p.cert == who.cert_pem
+        }).map(|p| (p.joined, p.acked_rseq));
         for old in mine {
             let device = st.peers[&old].who.device.clone();
             if device != who.device {
@@ -4064,6 +4157,9 @@ impl Hub {
             last_seen: pj::mono(),
             seq: 0,
             events: VecDeque::new(),
+            acked_rseq: st.rseq(room),
+            offered: None,
+            resync: false,
             bell: Default::default(),
             joined: pj::now(),
             recording: false,
@@ -4154,23 +4250,30 @@ impl Hub {
         }
         st.wa_joined(room, &peer_id);
         let stage_view = st.stage_view_ext(room);
-        let log = st.rooms.get(room).cloned().unwrap_or_default();
-        let chats: Vec<&Obj> = log.iter().filter(|l| pj::text_of(l, "kind") == "chat").collect();
-        let history: Vec<Value> = chats[chats.len().saturating_sub(CHAT_KEEP)..].iter().map(|l| Value::Object((*l).clone())).collect();
+        let log = if pending { &[][..] } else { st.rooms.get(room).map(Vec::as_slice).unwrap_or_default() };
+        let mut history: Vec<Value> = log.iter().rev().filter(|l| l.get("kind").and_then(Value::as_str) == Some("chat"))
+            .take(CHAT_KEEP).map(|l| Value::Object(l.clone())).collect();
+        history.reverse();
         let mut since: Option<Value> = as_obj(st.left.get(&who.principal)).and_then(|o| o.get(room)).cloned();
         if late_join && !creates {
             since = Some(f(stay_start.max(now - CATCHUP_WINDOW)));
         } else {
             late_join = false;
         }
+        if let Some((joined, _)) = recovery {
+            since = Some(f(joined.max(stay_start).max(now - CATCHUP_WINDOW)));
+        }
         let missed: Vec<Value> = match since.as_ref().and_then(|v| pj::as_num(Some(v))) {
             None if since.is_none() => Vec::new(),
             s => {
                 let s = s.unwrap_or(0.0);
-                log.iter().filter(|l| matches!(pj::text_of(l, "kind").as_str(), "chat" | "caption") && pj::num(l, "ts") >= s).map(|l| Value::Object(l.clone())).collect()
+                log.iter().filter(|l| {
+                    matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption")) && pj::num(l, "ts") >= s
+                        && recovery.is_none_or(|(_, floor)| pj::as_int(l.get("rseq")).is_some_and(|r| r > floor))
+                }).map(|l| Value::Object(l.clone())).collect()
             }
         };
-        let rseq = st.rseq(room);
+        let rseq = st.peers[&peer_id].acked_rseq;
         let mut line = obj([
             ("kind", Value::from("join")),
             ("id", Value::from(pj::token_hex(6))),
@@ -4193,7 +4296,7 @@ impl Hub {
             ("peer", Value::from(peer_id.clone())),
             ("you", Value::Object(you)),
             ("members", Value::Array(members)),
-            ("chat", Value::Array(if pending { Vec::new() } else { history })),
+            ("chat", Value::Array(history)),
             ("missed", Value::Object(if pending { Obj::new() } else { out_missed })),
             ("recording", Value::Array(recording)),
             ("recording_notices", Value::Array(notices)),
@@ -4225,7 +4328,7 @@ impl Hub {
                 }
             }
         }
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         let (lapsed, bell) = {
             let p = st.peers.get_mut(peer_id).expect("owned");
             p.last_seen = pj::mono();
@@ -4237,16 +4340,20 @@ impl Hub {
             self.wake();
         }
         let out = loop {
-            let found = match st.peers.get(peer_id) {
-                Some(p) => queued_after(&p.events, after),
-                None => break st.gone.get(peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
+            let Some(p) = st.peers.get(peer_id) else {
+                // A removed seat may still have a final moved/removed notice for its waiting poll.
+                break Some(st.gone.get(peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default());
             };
+            if p.events.front().is_some_and(|q| q.seq > after.max(0).saturating_add(1)) {
+                break None;
+            }
+            let found = queued_after(&p.events, after);
             if !found.is_empty() {
-                break found;
+                break Some(found);
             }
             let left = deadline - pj::mono();
             if left <= 0.0 {
-                break Vec::new();
+                break Some(Vec::new());
             }
             // the peer's own bell: rung with the lock held, so nothing lands between the look above and this wait
             st.wait_for(&bell, Duration::from_secs_f64(left));
@@ -4254,6 +4361,19 @@ impl Hub {
         if let Some(p) = st.peers.get_mut(peer_id) {
             p.polls -= 1;
             p.poll_end = pj::mono();
+            if let Some((_, rseq)) = p.offered.filter(|(seq, _)| *seq <= after) {
+                p.acked_rseq = p.acked_rseq.max(rseq);
+                p.offered = None;
+            }
+            let Some(found) = &out else {
+                p.resync = true;
+                lock::MEDIA.room_resyncs.fetch_add(1, Ordering::Relaxed);
+                return Err(E::Gone("room events expired; join again".into()));
+            };
+            if let Some(mark) = found.iter().rev().filter(|q| matches!(q.event.get("kind").and_then(Value::as_str), Some("chat" | "caption")))
+                .find_map(|q| pj::as_int(q.event.get("rseq")).map(|r| (q.seq, r))) {
+                p.offered = Some(mark);
+            }
         } else if let Some(g) = st.gone.get_mut(peer_id) {
             g.waiters -= 1;
             if g.waiters <= 0 {
@@ -4261,7 +4381,7 @@ impl Hub {
             }
         }
         drop(st);
-        Ok(Polled(Found::Queued(out), Obj::new()))
+        Ok(Polled(Found::Queued(out.expect("a live queue or final notice")), Obj::new()))
     }
 
     pub fn signal(&self, peer_id: &str, who: &Identity, to: &str, data: Value) -> R<()> {
@@ -4854,18 +4974,23 @@ impl Hub {
     }
 
     pub fn caption(&self, peer_id: &str, who: &Identity, text: &str, cseq_v: Body, age_v: Body, dur_v: Body) -> R<Obj> {
-        let cseq = cseq(cseq_v)?;
-        let age = ms(age_v, "age_ms", AGE_MS_MAX)?;
-        let dur = ms(dur_v, "dur_ms", DUR_MS_MAX)?;
+        let input = CaptionLine {
+            cseq: cseq(cseq_v)?,
+            age: ms(age_v, "age_ms", AGE_MS_MAX)?,
+            dur: ms(dur_v, "dur_ms", DUR_MS_MAX)?,
+            text: text.to_string(),
+            retry_id: None,
+        };
         let mut st = self.st.lock();
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         st.sfu_caption_check(peer_id, std::iter::once(text))?;
         let room = st.peers[peer_id].room.clone();
-        let (line, repeat) = Self::caption_line(&mut st, peer_id, who, text, cseq, age, dur, None)?;
+        let late = input.age.is_some_and(|age| age > CAPTION_LATE_MS);
+        let (line, repeat) = Self::caption_line(&mut st, peer_id, who, &room, input, None, None)?;
         drop(st);
         self.wake();
-        Self::caption_logged(&room, who, text, &line, repeat);
-        Ok(line)
+        Self::caption_logged(&room, who, &line, repeat, late);
+        Ok(Arc::unwrap_or_clone(line))
     }
 
     /// `for_`: the seat whose speech the caller captions (WA-1 section 5.2), only from its assigned captioner.
@@ -4875,16 +5000,29 @@ impl Hub {
             return bad(format!("send 1 to {CAPTIONS_BATCH_MAX} lines at a time"));
         }
         let sent = pj::as_num(sent_ms);
-        let mut out: Vec<Value> = Vec::new();
-        let mut done: Vec<(String, Obj, bool)> = Vec::new();
+        let checked: Vec<_> = lines.iter().map(|item| {
+            CaptionLine::parse(item).map_err(|e| {
+                let c = pj::as_int(item.get("cseq")).map(Value::from).unwrap_or(Value::Null);
+                Value::Object(obj([("cseq", c), ("refused", Value::from(e.message()))]))
+            })
+        }).collect();
+        let origin = if checked.iter().flatten().any(|l| l.retry_id.is_some()) { caption_origin(who, for_) } else { None };
+        let mut replies = Vec::with_capacity(lines.len());
         let mut st = self.st.lock();
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         let target = match for_ {
             Some(t) => Some(st.wa_caption_for(peer_id, t)?),
             None => None,
         };
-        st.sfu_caption_check(peer_id, lines.iter().filter_map(Value::as_object).map(|o| pj::s(o, "text")).filter(|t| !t.trim().is_empty()))?;
+        // Even a line with invalid metadata must pass the ciphertext check before storing any of its batch.
+        st.sfu_caption_check(peer_id, lines.iter().filter_map(Value::as_object).map(|o| match o.get("text") {
+            Some(Value::String(t)) => std::borrow::Cow::Borrowed(t.as_str()),
+            v => std::borrow::Cow::Owned(pj::str_or(v)),
+        }).filter(|t| !t.trim().is_empty()))?;
         let room = st.peers[peer_id].room.clone();
+        if origin.is_some() {
+            st.stays.get_mut(&room).expect("the stay").receipts.expire(pj::mono());
+        }
         st.report_weak(peer_id, weak);
         let mut transit = 0i64;
         if let Some(sent) = sent {
@@ -4893,68 +5031,55 @@ impl Hub {
             if p.clock_gap.map(|g| gap < g).unwrap_or(true) {
                 p.clock_gap = Some(gap);
             }
-            transit = (gap - p.clock_gap.unwrap_or(gap)).max(0.0) as i64;
+            transit = (gap - p.clock_gap.unwrap_or(gap)).clamp(0.0, AGE_MS_MAX as f64) as i64;
         }
-        for item in lines {
-            let raw = item.as_object().and_then(|o| o.get("cseq"));
-            let checked = (|| -> R<CaptionLine> {
-                let Some(o) = item.as_object() else { return bad("each line must be an object") };
-                let t = pj::s(o, "text").trim().to_string();
-                if t.is_empty() {
-                    return bad("empty caption");
+        for input in checked {
+            let mut input = match input {
+                Err(refused) => {
+                    replies.push(Err(refused));
+                    continue;
                 }
-                let t = m::text(Some(&Value::from(t)), "captions")?;
-                let c = cseq(raw)?;
-                let mut age = ms(o.get("age_ms"), "age_ms", AGE_MS_MAX)?;
-                if let Some(a) = age {
-                    if transit != 0 {
-                        age = Some(AGE_MS_MAX.min(a + transit));
-                    }
-                }
-                let dur = ms(o.get("dur_ms"), "dur_ms", DUR_MS_MAX)?;
-                Ok((t, c, age, dur))
-            })();
-            match checked {
+                Ok(input) => input,
+            };
+            input.age = input.age.map(|age| age.saturating_add(transit).min(AGE_MS_MAX));
+            let late = input.age.is_some_and(|age| age > CAPTION_LATE_MS);
+            match Self::caption_line(&mut st, peer_id, who, &room, input, origin, target.as_deref()) {
+                Ok((line, repeat)) => replies.push(Ok((line, repeat, late))),
                 Err(e) => {
-                    let c = pj::as_int(raw).map(Value::from).unwrap_or(Value::Null);
-                    out.push(Value::Object(obj([("cseq", c), ("refused", Value::from(e.message()))])));
-                }
-                Ok((t, c, age, dur)) => {
-                    let (line, repeat) = match Self::caption_line(&mut st, peer_id, who, &t, c, age, dur, target.as_deref()) {
-                        Ok(stored) => stored,
-                        Err(e) => {
-                            // a late joiner's refusal ends the batch, after any weak report it carried
-                            drop(st);
-                            self.wake();
-                            return Err(e);
-                        }
-                    };
-                    out.push(Value::Object(line.clone()));
-                    done.push((t, line, repeat));
+                    // A late joiner's refusal ends the batch, after any weak report it carried.
+                    drop(st);
+                    self.wake();
+                    return Err(e);
                 }
             }
         }
         drop(st);
         self.wake();
-        for (t, line, repeat) in &done {
-            Self::caption_logged(&room, who, t, line, *repeat);
-        }
+        let out = replies.into_iter().map(|answer| match answer {
+            Ok((line, repeat, late)) => {
+                Self::caption_logged(&room, who, &line, repeat, late);
+                Value::Object(Arc::unwrap_or_clone(line))
+            }
+            Err(refused) => refused,
+        }).collect();
         Ok(obj([("lines", Value::Array(out))]))
     }
 
     /// `target`: the seat whose speech the captioner `peer_id` captions (WA-1 5.2): the line is that seat's, with
     /// `peer` (the target) and `by` (the captioner).
-    #[allow(clippy::too_many_arguments)]
-    fn caption_line(st: &mut State, peer_id: &str, who: &Identity, text: &str, cseq: Option<i64>, age: Option<i64>, dur: Option<i64>, target: Option<&str>) -> R<(Obj, bool)> {
+    fn caption_line(st: &mut State, peer_id: &str, who: &Identity, room: &str, input: CaptionLine, origin: Option<[u8; 32]>, target: Option<&str>) -> R<(Arc<Obj>, bool)> {
         if st.peers[peer_id].admission_pending {
             return forbidden(ADMISSION_FIRST);
         }
-        if let Some(c) = cseq {
-            if let Some(stored) = st.peers[peer_id].captions.get(&c) {
-                return Ok((stored.clone(), true));
-            }
+        let CaptionLine { text, cseq, age, dur, retry_id } = input;
+        let retry = origin.zip(retry_id);
+        let stored = match retry {
+            Some(key) => st.stays[room].receipts.lines.get(&key),
+            None => cseq.and_then(|c| st.peers[peer_id].captions.get(&c)),
+        };
+        if let Some(stored) = stored {
+            return Ok((Arc::clone(stored), true));
         }
-        let room = st.peers[peer_id].room.clone();
         let speaker = target.and_then(|t| st.peers.get(t)).map(|p| (p.peer_id.clone(), p.who.name.clone(), p.who.principal.clone()));
         let (from, name, principal) = speaker.unwrap_or_else(|| (peer_id.to_string(), who.name.clone(), who.principal.clone()));
         let mut line = obj([
@@ -4984,12 +5109,15 @@ impl Hub {
         if let Some(d) = dur {
             line.insert("dur_ms".into(), Value::from(d));
         }
-        st.room_log(&room, &mut line);
-        st.broadcast(&room, &line, Some(peer_id));
+        st.room_log(room, &mut line);
+        let line = Arc::new(line);
+        st.broadcast_with(room, &line, Some(peer_id), Some(Arc::clone(&line)));
         let p = st.peers.get_mut(peer_id).expect("owned");
         p.tally.caption(&line);
-        if let Some(c) = cseq {
-            p.captions.insert(c, line.clone());
+        if let Some(key) = retry {
+            st.stays.get_mut(room).expect("the stay").receipts.remember(key, Arc::clone(&line), pj::mono());
+        } else if let Some(c) = cseq {
+            p.captions.insert(c, Arc::clone(&line));
             while p.captions.len() > CSEQ_KEEP {
                 p.captions.shift_remove_index(0);
             }
@@ -4997,7 +5125,9 @@ impl Hub {
         Ok((line, false))
     }
 
-    fn caption_logged(room: &str, who: &Identity, text: &str, line: &Obj, repeat: bool) {
+    fn caption_logged(room: &str, who: &Identity, line: &Obj, repeat: bool, late: bool) {
+        // A retry may now be late even if the original line was on time. Its receipt stays unchanged.
+        lock::MEDIA.caption(repeat, late || pj::truthy(line.get("late")));
         if repeat {
             log_info(&format!("caption room={room} principal={} cseq={} repeat", who.principal, pj::as_int(line.get("cseq")).unwrap_or(0)));
             return;
@@ -5005,7 +5135,7 @@ impl Hub {
         log_info(&format!(
             "caption room={room} principal={} chars={} cseq={} age_ms={}{}",
             who.principal,
-            pj::char_len(text),
+            pj::char_len(line["text"].as_str().expect("caption text")),
             kv_of(line.get("cseq")),
             kv_of(line.get("age_ms")),
             if pj::truthy(line.get("late")) { " late" } else { "" }
@@ -5015,12 +5145,9 @@ impl Hub {
     pub fn leave(&self, peer_id: &str, who: &Identity) -> R<()> {
         let mut st = self.st.lock();
         st.owned(peer_id, who)?;
-        Self::hold_logs(&mut st);
         st.drop_peer(peer_id, "left", true, true, "");
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         Ok(())
     }
 
@@ -5181,7 +5308,7 @@ impl Hub {
         let after = whole(after)?;
         let limit = whole(limit)?.clamp(1, m::CAPTIONS_LIMIT_MAX) as usize;
         let st = self.st.lock();
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         let p = &st.peers[peer_id];
         if p.admission_pending {
             return forbidden(ADMISSION_FIRST);
@@ -5199,7 +5326,7 @@ impl Hub {
             .map(|l| l.as_slice())
             .unwrap_or_default()
             .iter()
-            .filter(|l| matches!(pj::text_of(l, "kind").as_str(), "chat" | "caption") && pj::as_int(l.get("rseq")).map(|r| r > after).unwrap_or(false) && pj::num(l, "ts") >= start)
+            .filter(|l| matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption")) && pj::as_int(l.get("rseq")).map(|r| r > after).unwrap_or(false) && pj::num(l, "ts") >= start)
             .take(limit)
             .map(|l| Value::Object(l.clone()))
             .collect();
@@ -5290,12 +5417,28 @@ impl Hub {
         }
         let client = m::client(Some(&Value::Object(client.clone())));
         let mut st = self.st.lock();
-        Self::hold_logs(&mut st);
         let r = (|| -> R<(Hello, String)> {
             st.check_copy(who, address, resume)?;
             let resumed = st.proven_session(who, resume);
             let before = st.pstate(&who.principal);
             if who.own_device() {
+                // First use of the issued certificate over mTLS acknowledges durable
+                // installation. Neither the seed nor a copied CSR can do this.
+                if !who.cert_pem.is_empty() && !st.enrollments.is_empty() {
+                    let ack = st.enrollments.iter().find_map(|(serial, value)| {
+                        let row = value.as_object()?;
+                        (row.contains_key("delivery_hash")
+                            && row.get("device").and_then(Value::as_str) == Some(who.device.as_str())
+                            && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str())
+                            && row.get("cert_pem").and_then(Value::as_str).is_some_and(|s| s.trim() == who.cert_pem.trim()))
+                            .then(|| serial.clone())
+                    });
+                    if let Some(serial) = ack {
+                        st.enrollments.shift_remove(&serial);
+                        st.consumed_seeds.insert(serial, f(pj::now()));
+                        st.dirty = true;
+                    }
+                }
                 let old: Vec<String> = st.sessions_of(&who.principal).filter(|s| s.who.device == who.device).map(|s| s.session_id.clone()).collect();
                 for id in old {
                     st.end_session(&id, "replaced", false);
@@ -5368,10 +5511,8 @@ impl Hub {
             });
             Ok((Hello::new(reply, lists), sid))
         })();
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         let (reply, sid) = r?;
         log_info(&format!(
             "hello principal={} session={sid} device={} device_label={} app={} version={} platform={}",
@@ -5401,18 +5542,21 @@ impl Hub {
         }
         let every = self.mailboxes.presence_every();
         let out = mailbox.poll(&self.plog, after, wait, every, self.mailboxes.clock()).ok_or_else(gone)?;
+        // Test the merged sequence, not the inbox alone: presence ranges interleave with direct events.
+        // Apps and archives remove messages explicitly by ack and can legitimately ask from zero again.
+        if !matches!(who.kind.as_str(), "app" | "archive") && out.last().is_some_and(|q| q.seq - after.max(0) > out.len() as i64) {
+            lock::MEDIA.inbox_resyncs.fetch_add(1, Ordering::Relaxed);
+            return Err(gone());
+        }
         Ok(Polled(Found::Queued(out), Obj::new()))
     }
 
     pub fn bye(&self, session: &str, who: &Identity) -> R<Obj> {
         let mut st = self.st.lock();
         st.session(session, who)?;
-        Self::hold_logs(&mut st);
         st.end_session(session, "bye", true);
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         Ok(obj([("ok", Value::Bool(true))]))
     }
 
@@ -6458,11 +6602,27 @@ impl Hub {
         self.st.lock().consumed_seeds.contains_key(&m::serial(serial))
     }
 
-    fn enrol_used(st: &State, serial: &str) -> bool {
-        st.consumed_seeds.contains_key(serial) || as_obj(st.enrollments.get(serial)).map(|r| pj::text_of(r, "state") == "signed").unwrap_or(false)
+    // A CSR is public, not a receipt. Only a seed plus its original private delivery
+    // token may resume an opted-in request. Never put the token in state or signer jobs.
+    fn previous_enrollment(st: &State, serial: &str, pem: &str, digest: Option<&str>) -> R<Option<Obj>> {
+        let conflict = || E::Conflict("this invite was already used on another device".into());
+        if st.consumed_seeds.contains_key(serial) { return Err(conflict()); }
+        let Some(row) = as_obj(st.enrollments.get(serial)) else { return Ok(None) };
+        if row.get("csr_pem").and_then(Value::as_str) != Some(pem) { return Err(conflict()); }
+        if !row.contains_key("delivery_hash") {
+            if digest.is_some() || pj::text_of(row, "state") == "signed" { return Err(conflict()); }
+            return Ok(None);
+        }
+        if digest.is_none() || row.get("delivery_hash").and_then(Value::as_str) != digest { return Err(conflict()); }
+        let state = pj::text_of(row, "state");
+        let mut answer = obj([("delivery_bound", Value::Bool(true)), ("state", Value::from(state.as_str()))]);
+        if state == "signed" { update(&mut answer, issued(row)); }
+        if state == "refused" { answer.insert("reason".into(), Value::from(pj::s(row, "reason"))); }
+        Ok(Some(answer))
     }
 
-    pub fn enroll(&self, who: &Identity, csr_pem: Body, chain: Body, proof: Body, ts: Body) -> R<Obj> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn enroll(&self, who: &Identity, csr_pem: Body, chain: Body, proof: Body, ts: Body, delivery: Body) -> R<Obj> {
         if !who.seed {
             return forbidden("only a new device's invite can ask for a first certificate");
         }
@@ -6473,18 +6633,24 @@ impl Hub {
             return bad("the certificate request does not name this device");
         }
         let serial = m::serial(&who.serial);
-        let used = "this invite was already used on another device";
-        if Self::enrol_used(&self.st.lock(), &serial) {
-            return Err(E::Conflict(used.into()));
-        }
+        let digest = match delivery {
+            None => None,
+            Some(Value::String(token)) if crate::codec::lower_hex_ok(token, 64) => Some(crate::codec::sha256_hex(token.as_bytes())),
+            _ => return bad("invalid enrollment delivery token"),
+        };
         let pem = str_value(csr_pem);
-        let answer = self.ask_signer("sign_enrollment", who, chain, proof, ts, obj([("csr_pem", Value::from(pem.clone()))]))?;
-        let signed = answer.as_ref().map(|a| pj::text_of(a, "state") == "signed").unwrap_or(false);
+        {
+            let mut st = self.st.lock();
+            if let Some(answer) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? { return Ok(answer); }
+            if !st.enrolling.insert(serial.clone()) { return Err(E::Gone("enrollment is in progress; retry shortly".into())); }
+        }
+        let result = self.ask_signer("sign_enrollment", who, chain, proof, ts, obj([("csr_pem", Value::from(pem.clone()))]));
         let now = pj::now();
         let mut st = self.st.lock();
-        if Self::enrol_used(&st, &serial) {
-            return Err(E::Conflict(used.into()));
-        }
+        st.enrolling.remove(&serial);
+        let answer = result?;
+        let signed = answer.as_ref().is_some_and(|a| pj::text_of(a, "state") == "signed");
+        if let Some(previous) = Self::previous_enrollment(&st, &serial, &pem, digest.as_deref())? { return Ok(previous); }
         let origin = answer.as_ref().map(|a| pj::s(a, "origin")).unwrap_or_default();
         let mut row = obj([
             ("seed_serial", Value::from(serial.clone())),
@@ -6507,6 +6673,8 @@ impl Hub {
                 update(&mut row, obj([("needs_admin", Value::Bool(true)), ("reason", Value::from(m::reason(a.get("reason"))))]));
             }
         }
+        let bound = digest.is_some();
+        if let Some(hash) = digest { row.insert("delivery_hash".into(), Value::from(hash)); }
         st.enrollments.insert(serial.clone(), Value::Object(row));
         st.dirty = true;
         if !signed {
@@ -6527,10 +6695,12 @@ impl Hub {
             who.principal,
             if origin.is_empty() { "-" } else { &origin }
         ));
-        match answer {
-            Some(a) if signed => Ok(with(&issued(&a), obj([("state", Value::from("signed"))]))),
-            _ => Ok(obj([("state", Value::from("waiting"))])),
-        }
+        let mut reply = match answer {
+            Some(a) if signed => with(&issued(&a), obj([("state", Value::from("signed"))])),
+            _ => obj([("state", Value::from("waiting"))]),
+        };
+        if bound { reply.insert("delivery_bound".into(), Value::Bool(true)); }
+        Ok(reply)
     }
 
     pub fn enroll_status(&self, who: &Identity) -> R<Obj> {
@@ -6543,6 +6713,7 @@ impl Hub {
             return forbidden("this invite was already used");
         }
         let Some(row) = as_obj(st.enrollments.get(&serial)).cloned() else { return Err(E::NotFound("this device has not asked for its certificate yet".into())) };
+        if row.contains_key("delivery_hash") { return forbidden("resume on the requesting device"); }
         match pj::text_of(&row, "state").as_str() {
             "signed" => {
                 st.enrollments.shift_remove(&serial);
@@ -7983,6 +8154,134 @@ mod tests {
     }
 
     #[test]
+    fn caption_batch_bounds_extreme_transit_and_keeps_partial_answers_ordered() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let first = json!([{"text":"one", "cseq":1, "age_ms":10}]);
+        h.captions(&a, &ann, Some(&first), None, Some(&json!(f64::MAX)), None).unwrap();
+        let burst = json!([
+            {"text":"two", "cseq":2, "age_ms":1, "dur_ms":1e20},
+            {"text":"invalid", "cseq":3, "retry_id":"0123456789abcdef0123456789abcdeF"},
+            {"text":"four", "cseq":4},
+            {"text":"one", "cseq":1, "age_ms":9000}
+        ]);
+        let got = h.captions(&a, &ann, Some(&burst), None, Some(&json!(-f64::MAX)), None).unwrap();
+        let lines = got["lines"].as_array().unwrap();
+        assert_eq!(lines[0]["age_ms"], json!(AGE_MS_MAX));
+        assert_eq!(lines[0]["dur_ms"], json!(DUR_MS_MAX));
+        assert_eq!(lines[0]["late"], json!(true));
+        assert_eq!(lines[1], json!({"cseq":3, "refused":"retry_id must be 32 lowercase hex digits"}));
+        assert!(lines[2].get("age_ms").is_none());
+        assert_eq!(lines[2]["rseq"], json!(3));
+        assert_eq!(lines[3]["age_ms"], json!(10), "a late retry does not change the stored line");
+    }
+
+    #[test]
+    fn caption_receipt_survives_lost_answer_and_reseat_without_broadcasting_twice() {
+        let h = hub();
+        let ann = Identity { cert_pem: "ann-leaf".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let token = "0123456789abcdef0123456789abcdef";
+        let first = json!([{"text":"original", "cseq":41, "age_ms":1, "retry_id":token}]);
+        let lost = h.captions(&a, &ann, Some(&first), Some(true), None, None).unwrap();
+        let next = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        assert!(matches!(h.captions(&a, &ann, Some(&first), None, None, None), Err(E::Gone(_))));
+        // The new seat starts its cseq at one and may have sealed the words again with a new key.
+        let again = json!([{"text":"re-sealed", "cseq":1, "age_ms":9001, "retry_id":token}]);
+        let receipt = h.captions(&next, &ann, Some(&again), Some(true), None, None).unwrap();
+        assert_eq!(lost, receipt);
+        let fresh = json!([{"text":"original", "cseq":2, "retry_id":"1123456789abcdef0123456789abcdef"}]);
+        let sent = h.captions(&next, &ann, Some(&fresh), Some(false), None, None).unwrap();
+        assert_eq!(sent["lines"][0]["rseq"], json!(2));
+        let events = h.events(&b, &ben, 0).unwrap();
+        let order: Vec<_> = events["events"].as_array().unwrap().iter().filter_map(|e| match e["type"].as_str() {
+            Some("caption") => Some(e["rseq"].clone()),
+            Some("weak") => Some(e["weak"].clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(order, [json!(true), json!(1), json!(true), json!(false), json!(2)]);
+        let history = h.room_captions(&b, &ben, "0", "50").unwrap();
+        assert_eq!(history["lines"], json!([lost["lines"][0], sent["lines"][0]]));
+        for wire in [Value::Object(events), Value::Object(receipt), Value::Object(history), h.st.lock().snapshot_value()] {
+            let text = pj::dumps(&wire);
+            assert!(!text.contains(token) && !text.contains("retry_id"));
+        }
+    }
+
+    #[test]
+    fn caption_retry_scope_requires_the_same_certificate_device_principal_and_stay() {
+        let h = hub();
+        let ann = Identity { cert_pem: "ann-leaf".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let device = Identity { device: "dddddddddddddddd".into(), ..ann.clone() };
+        let renewed = Identity { cert_pem: "different-leaf".into(), ..device.clone() };
+        let other = Identity { principal: "other@x".into(), ..renewed.clone() };
+        let lines = json!([{"text":"same", "cseq":1, "retry_id":"0123456789abcdef0123456789abcdef"}]);
+        let send = |p: &str, w: &Identity| h.captions(p, w, Some(&lines), None, None, None);
+        let join = |w: &Identity| peer_of(&h.join("ops", w, "", false, None).unwrap());
+        let a = join(&ann);
+        assert_eq!(send(&a, &ann).unwrap()["lines"][0]["rseq"], json!(1));
+        assert!(matches!(send(&a, &device), Err(E::Forbidden(_))));
+        h.st.lock().push_peer(&a, obj([("type", json!("caption")), ("text", json!("lme2:sealed"))]));
+        assert!(matches!(h.events(&a, &device, 0), Err(E::Forbidden(_))));
+        assert_eq!(h.events(&a, &ann, 0).unwrap()["events"][0]["text"], json!("lme2:sealed"));
+        assert!(matches!(h.room_captions(&a, &device, "0", "50"), Err(E::Forbidden(_))));
+        assert!(matches!(h.caption(&a, &device, "same", Some(&json!(1)), None, None), Err(E::Forbidden(_))));
+        let d = join(&device);
+        assert_eq!(send(&d, &device).unwrap()["lines"][0]["rseq"], json!(2));
+        let r = join(&renewed);
+        assert_eq!(send(&r, &renewed).unwrap()["lines"][0]["rseq"], json!(3));
+        let o = join(&other);
+        assert_eq!(send(&o, &other).unwrap()["lines"][0]["rseq"], json!(4));
+        h.leave(&o, &other).unwrap();
+        h.leave(&r, &renewed).unwrap();
+        let fresh = join(&ann);
+        assert_eq!(send(&fresh, &ann).unwrap()["lines"][0]["rseq"], json!(5));
+        let legacy = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let one = join(&legacy);
+        let two = send(&one, &legacy).unwrap();
+        assert_eq!(send(&one, &legacy).unwrap(), two);
+        assert_eq!(send(&join(&legacy), &legacy).unwrap()["lines"][0]["rseq"], json!(7));
+    }
+
+    #[test]
+    fn caption_receipts_evict_oldest_first_and_expire_at_the_window() {
+        let mut receipts = CaptionReceipts::default();
+        let line = Arc::new(obj([("id", json!("stored"))]));
+        let key = |n: usize| ([7; 32], n as u128);
+        for n in 0..=ROOM_LOG_KEEP {
+            receipts.remember(key(n), Arc::clone(&line), n as f64 / 100.0);
+        }
+        assert!(!receipts.lines.contains_key(&key(0)));
+        assert!(receipts.lines.contains_key(&key(1)));
+        receipts.expire(CATCHUP_WINDOW + 0.01);
+        assert!(!receipts.lines.contains_key(&key(1)));
+        assert!(receipts.lines.contains_key(&key(2)));
+    }
+
+    #[test]
+    fn caption_retry_cannot_bypass_readmission_or_outlive_its_window() {
+        let h = hub();
+        let ann = Identity { cert_pem: "ann-leaf".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let lines = json!([{"text":"private", "cseq":1, "retry_id":"0123456789abcdef0123456789abcdef"}]);
+        let send = |p: &str| h.captions(p, &ann, Some(&lines), None, None, None);
+        let first = send(&a).unwrap();
+        h.leave(&a, &ann).unwrap();
+        assert_eq!(on(&h, &b, &ben, true).unwrap()["on"], json!(true));
+        let next = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        assert_eq!(refusal(send(&next)), format!("403 {ADMISSION_FIRST}"));
+        h.recording(&b, &ben, Some(&json!(false)), None, None).unwrap();
+        assert_eq!(send(&next).unwrap(), first);
+        h.st.lock().stays.get_mut("ops").unwrap().receipts.expire(pj::mono() + CATCHUP_WINDOW + 1.0);
+        assert_eq!(send(&next).unwrap()["lines"][0]["rseq"], json!(2));
+    }
+
+    #[test]
     fn state_json_round_trips_in_python_text() {
         let text = "{\"v\": 2, \"directory\": {\"ann@x\": {\"name\": \"Ann\", \"last_seen\": 1.5}}, \"dms\": {}, \"read\": {}, \"invites\": {}, \"rooms\": {}, \"left\": {}, \"renewals\": {}, \"renewed\": {}, \"enrollments\": {}, \"consumed_seeds\": {}, \"seed_requests\": {}, \"seeded\": {}, \"denied\": {}, \"organizations\": {\"ben@x\": null, \"cy@x\": {\"id\": \"o\", \"label\": \"O\"}}, \"status\": {\"ann@x\": {\"state\": \"busy\", \"text\": \"\", \"until\": 4102444800000}, \"ben@x\": {\"state\": \"away\", \"text\": \"\"}}, \"receipts\": {\"ann@x\": {\"ben@x\": 2.5}}, \"meetings\": {\"m-abcdefgh23\": {\"id\": \"m-abcdefgh23\", \"room\": \"m-abcdefgh23\", \"title\": \"Weekly\", \"description\": \"\", \"start\": 1700000000.0, \"end\": 1700001800.0, \"recurrence\": \"weekly\", \"tz\": \"Europe/Paris\", \"organizer\": {\"principal\": \"ann@x\", \"name\": \"Ann\"}, \"attendees\": [{\"principal\": \"ben@x\", \"name\": \"Ben\", \"response\": \"none\"}], \"created\": 1.5, \"updated\": 1.5, \"canceled\": null}}, \"channels\": {\"c-01\": {\"id\": \"c-01\", \"kind\": \"public\", \"name\": \"general\", \"topic\": \"\", \"created_by\": \"ann@x\", \"members\": [\"ann@x\"], \"created\": 1.5, \"archived\": null, \"last\": 1.5, \"e2ee\": true, \"bridgeable\": false, \"e2ee_since\": 1500}}, \"channel_messages\": {\"c-01\": [{\"id\": \"m1\", \"channel\": \"c-01\", \"from\": \"ann@x\", \"from_name\": \"Ann\", \"from_org\": null, \"text\": \"hi\", \"ts\": 1.5, \"reactions\": {}}]}, \"channel_read\": {\"ann@x\": {\"c-01\": 1.5}}, \"prefs\": {\"ann@x\": {\"rev\": 2, \"notify\": {\"dm:ben@x\": \"off\"}, \"sections\": [{\"id\": \"s-0123abcd\", \"name\": \"Team\", \"convs\": [\"dm:ben@x\"]}], \"channel_default\": \"mentions\", \"order\": [\"chats\", \"s-0123abcd\"], \"hidden\": {\"sms:+15550100\": 1700000000, \"meeting:m-1\": 1.5}}}, \"emoji\": {\"party\": {\"name\": \"party\", \"hash\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"type\": \"png\", \"org\": null, \"by\": \"ann@x\", \"ts\": 1500}}, \"attendance\": {\"ops\": [{\"id\": \"0123456789abcdef\", \"start\": 4102444000000, \"end\": 4102444800000, \"people\": [{\"principal\": \"ann@x\", \"name\": \"Ann\", \"org\": null, \"joins\": [[4102444000000, 4102444800000]], \"role\": \"host\"}]}]}, \"push_tokens\": {\"ann@x\": {\"aaaaaaaaaaaaaaaa\": {\"token\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"env\": \"sandbox\", \"ts\": 1700000000000, \"serial\": \"1a\", \"seal\": \"BI2v5YHwWUGbhOdhiQ3+w8TpAkRe9LcJA7pzR9JxIttNKHIyizRAXX5o3tD/EcIKYpNmh5Ct9aJ6I8UdyL9fGrc=\", \"sk\": \"d197f269\", \"seal_prev\": \"\", \"sk_prev\": \"\", \"voip\": \"\", \"callkit\": true}}}, \"ext\": {\"files\": {\"v\": 1, \"files\": {}}, \"guests\": {\"revoked\": {}, \"blocked\": {}}, \"bridge\": {\"v\": 1, \"policies\": {}, \"links\": {}, \"codes\": {}, \"connectors\": {}, \"seq\": 0, \"outbox\": {}, \"map\": {}, \"offered\": {}}, \"ce\": {\"v\": 1, \"since\": 1500, \"seq\": 0, \"bundles\": {}, \"wraps\": {}, \"logs\": {}}, \"pc\": {\"v\": 1, \"policies\": [], \"holds\": [], \"kept\": {}, \"sso\": {}, \"adds\": [], \"docs\": {}, \"proposals\": {}, \"suspended\": {}, \"stale\": {}, \"lowerings\": {}, \"signer_policy\": null, \"maps\": [], \"held_stops\": {}}}}";
         let dir = std::env::temp_dir().join(format!("meet-state-{}", pj::token_hex(4)));
@@ -8056,11 +8355,84 @@ mod tests {
         assert!((0..QUEUE_KEEP).all(|i| one_shared(&queues, i, 2)));
         drop(st);
         for (i, s) in sessions.iter().enumerate() {
-            for from in [after[i], after[i] + QUEUE_KEEP as i64, after[i] + QUEUE_KEEP as i64 + 3] {
+            assert_eq!(refusal(h.inbox(s, &people[i], after[i], 0.0)), format!("410 {NOT_CONNECTED}"));
+            // Exactly at the retention boundary, and anywhere above it, the bytes are unchanged.
+            for from in [after[i] + 3, after[i] + QUEUE_KEEP as i64, after[i] + QUEUE_KEEP as i64 + 3] {
                 let got = serde_json::to_string(&h.inbox(s, &people[i], from, 0.0).unwrap()).unwrap();
                 assert_eq!(got, old_answer(&old[i].1, from), "session {i} after {from}");
             }
         }
+    }
+
+    #[test]
+    fn inbox_overflow_recovers_with_a_fresh_hello() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let old = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let mark = h.st.lock().seq_now(&old);
+        {
+            let st = h.st.lock();
+            let event = Arc::new(obj([("type", json!("crl"))]));
+            for _ in 0..=QUEUE_KEEP {
+                st.sessions[&old].put(&st.plog, &event);
+            }
+        }
+        assert!(matches!(h.inbox(&old, &ann, mark, 0.0), Err(E::Gone(_))));
+        let new = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let mark = h.st.lock().seq_now(&new);
+        h.st.lock().tell(std::slice::from_ref(&ann.principal), &obj([("type", json!("crl"))]), None);
+        let got = h.inbox(&new, &ann, mark, 0.0).unwrap();
+        assert_eq!(got["events"], json!([{"type":"crl", "seq":mark + 1}]));
+    }
+
+    fn roll_queue(h: &Hub, peer: &str) {
+        let event = Arc::new(obj([("type", json!("weak")), ("weak", json!(true))]));
+        let mut st = h.st.lock();
+        for _ in 0..QUEUE_KEEP {
+            st.push_peer(peer, Arc::clone(&event));
+        }
+    }
+
+    #[test]
+    fn room_overflow_rejoins_from_the_last_acknowledged_not_offered_rseq() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = Identity { cert_pem: "ben-leaf".into(), ..who("ben@x", "bbbbbbbbbbbbbbbb") };
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let say = |text: &str| h.caption(&a, &ann, text, None, None, None).unwrap();
+        say("before ben");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        say("delivered");
+        let heard = h.events(&b, &ben, 0).unwrap();
+        let after = heard["events"].as_array().unwrap().last().unwrap()["seq"].as_i64().unwrap();
+        let lost = say("this answer is lost");
+        let _ = h.events(&b, &ben, after).unwrap();
+        roll_queue(&h, &b);
+        assert!(matches!(h.events(&b, &ben, after), Err(E::Gone(_))));
+        let back = h.join("ops", &ben, "", false, None).unwrap();
+        assert_eq!(back["missed"]["lines"], json!([lost]));
+        assert_eq!(back["rseq"], json!(3));
+        let live = say("live again");
+        assert_eq!(h.events(&peer_of(&back), &ben, 0).unwrap()["events"][0]["id"], live["id"]);
+    }
+
+    #[test]
+    fn room_overflow_boundary_is_contiguous_and_does_not_transfer_a_recovery_window() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = Identity { cert_pem: "ben-leaf".into(), ..who("ben@x", "bbbbbbbbbbbbbbbb") };
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        h.caption(&a, &ann, "before handoff", None, None, None).unwrap();
+        let boundary = h.st.lock().peers[&b].seq;
+        roll_queue(&h, &b);
+        let got = h.events(&b, &ben, boundary).unwrap();
+        assert_eq!(got["events"][0]["seq"], json!(boundary + 1));
+        assert!(matches!(h.events(&b, &ben, boundary - 1), Err(E::Gone(_))));
+        let laptop = Identity { device: "dddddddddddddddd".into(), cert_pem: "laptop-leaf".into(), ..ben.clone() };
+        let moved = h.join("ops", &laptop, "", false, None).unwrap();
+        assert_eq!(moved["missed"]["lines"], json!([]));
+        assert_eq!(h.events(&b, &ben, 0).unwrap()["events"][0]["type"], json!("moved"));
     }
 
     #[test]

@@ -29395,3 +29395,11 @@ Tests: `kgw_tour_model.test.ts` 20 pass.
 **Proof.** `bun test tools/sketch`: 63 pass, including a compact chain with a labeled feedback arc that stays inside its frame (fails against the margin change alone). On learn.html at 390px every diagram's node titles render at 12px or more and subtitles near 9 to 13px, up from 3 to 5px.
 
 **Consequences.** Default output is unchanged except when an edge or pill overhangs the node box, which now widens the frame instead of riding in the margin. Relates to ADR-0727.
+
+## ADR-0741: Bind recoverable delivery to the original request (2026-12-16)
+
+- **Status**: Accepted for the local review pair. Not deployed.
+- **Context**: A lost answer to a one-read enrollment can strand a signed request. A copied CSR is public. A rejoined call renumbers queued lines. A certificate's displayed code does not identify the current chat key. See workspace ADR-0422 and the client's `docs/dod/q4-review-poam.md` C04, C05 and R05.
+- **Decision**: New enrollment requests keep a private 32-byte random receipt with the pending key. The candidate relay retains only its hash and answers repeated posts only for that seed, receipt and original CSR. First authenticated use of the issued device certificate acknowledges delivery. Legacy enrollment is not upgraded implicitly. Use distinct per-line batch retry IDs within the authenticated device and room stay. Bind history approval to the compared certificate and verified chat key; refuse unavailable or changed recipients.
+- **Not adopted**: Fetching someone else's response after a conflict, comparing only names or words, or treating the private receipt as proof of a newly installed device.
+- **Consequences**: Update both sides before relying on recovery. Mixed-version relay pools and old requests require separate testing. Keep receipt material out of logs and tickets. A signed device must still establish its own authenticated session.
