@@ -6908,3 +6908,9 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+
+## 2026-12-16: Meet review pair (ADR-0741, workspace ADR-0422)
+
+- **shipped:** local only, pending push on `review/q4-relay-1216`: `f6c7e9a949a8`. Protect profile boundaries, enrollment, reset grants, support ownership, caption receipts, retained-history recovery and release checks. Standard 147 selected tests, FIPS feature 71. Separate HTTPS selections 24 and 15 against the disposable lab build. Both release profiles passed three artifact checks, plus the separate negative build test. Cargo audit passed with unmaintained chrono, chrono-tz and rustls-pemfile warnings.
+- **stubbed:** none. Unsigned local executables. SHA-256 standard `96842fa8b200a8d24ecdf41d5795faaa972d0f29f62b70bd667037c50151d09d`; FIPS feature `5b68bee14642f734365188bfcdaf67f7f636a03857af4f51fe19898a94626c1f` with matching runtime DLL `1d184141919177d8123c60fe1626e1b7abff9958484d82aee8935eb08061cbef`; lab `a082bc5dc62228a93e862263beab180b35f70f0f3ea7afadd50466727bf366d5`. The Windows FIPS test process needed the built DLL directory on its search path.
+- **next:** review with the client branch `review/q4-reliability-20261216`, signed inventory, physical operator checks, ticket continuity, maintenance replacements and profile isolation retest. Never roll back a pool containing bound enrollments to readers that ignore binding. Do not publish the new policy field to old strict readers. No deployment or compliance determination.
