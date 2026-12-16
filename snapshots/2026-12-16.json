@@ -1,7 +1,7 @@
 {
   "v": 1,
   "date": "2026-12-16",
-  "collectedAt": "2026-12-16T00:31:13.034Z",
+  "collectedAt": "2026-12-16T15:28:28.103Z",
   "repo": "mlcyclops/lucidagentide",
   "releases": [
     {
@@ -26,7 +26,7 @@
         "LucidAgent-portable.exe": 1,
         "LucidAgent-Setup.exe": 2,
         "LucidAgent-Setup.exe.blockmap": 0,
-        "LucidAgent-x86_64.AppImage": 4,
+        "LucidAgent-x86_64.AppImage": 5,
         "lucidagentide-desktop-2.8.2-beta.1.x86_64.rpm": 0,
         "lucidagentide-desktop_2.8.2-beta.1_amd64.deb": 0
       }

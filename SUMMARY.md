@@ -1,6 +1,6 @@
 # mlcyclops/lucidagentide usage metrics
 
-Last collected 2026-12-16T00:31:13.034Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
+Last collected 2026-12-16T15:28:28.103Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
 
 All counts are downloads, not people. GitHub does not record who downloaded a file, so one person can count many times.
 
@@ -10,7 +10,7 @@ Change is measured against the 2026-12-09 snapshot.
 
 | Release | Product | Published | Installers | Change | Windows | Mac | Linux | Update checks |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| v2.8.2-beta.1 (pre) | Agent | 2026-12-10 | 10 | new | 3 | 0 | 7 | 2 |
+| v2.8.2-beta.1 (pre) | Agent | 2026-12-10 | 11 | new | 3 | 0 | 8 | 2 |
 | v2.8.1 | Agent | 2026-12-04 | 39 | +16 | 19 | 13 | 7 | 9 |
 | v2.7.2-beta.7 (pre) | Agent | 2026-12-03 | 32 | +0 | 17 | 8 | 7 | 6 |
 | v2.7.2-beta.6 (pre) | Agent | 2026-12-03 | 20 | +0 | 9 | 6 | 5 | 7 |
