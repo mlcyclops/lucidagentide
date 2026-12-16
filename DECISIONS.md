@@ -29585,3 +29585,10 @@ A dock over the titlebar also hid the handle that moves the window.
 - **Runtime**: Close request admission before waking polls. Include admitted mutations and replies, local event intake and the final active-state checkpoint in a bounded stop. Distinguish operator readiness from public liveness. A planned transition that cannot verify local state or case disposition must not silently switch ownership.
 - **Release**: Verify an independently approved inventory for the matching profile, revision, executable, lockfile, loader inputs and served files. Restoring a release selection is not permission to run it against newer state. Signed inventory is not certification.
 - **Tradeoffs**: An absent standby blocks confirmation. Uncertain external side effects require reconciliation. Operator intervention is preferable to an unverifiable success or automatic downgrade.
+
+## ADR-0811: Include local command results in the Meet drain (2026-12-16)
+
+- **Status**: Accepted for the release branch.
+- **Decision**: Admit a role command before consuming it. Hold the request through publication of the correlated result, including refusal and worker startup failure. A restart request does not end the command. Report result storage failure separately.
+- **Reason**: A role change can persist on both nodes even when the initiating CLI times out. Operators need an answer before the supervisor restarts the service. A missing answer requires checking both roles and epochs before any further action, not blindly resubmitting the change.
+- **Operator evidence**: Show service availability only with a recognized positive state. Do not infer saved settings or an enrolled relay from wizard navigation. Explicitly skipped steps are not successful configuration.

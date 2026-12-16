@@ -6961,3 +6961,9 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - Windows, locked inputs: 918 targeted Rust checks passed, one ignored. Separate FIPS-feature selection: 78 passed. The two optimized Windows profiles passed four artifact checks and four disposable signed-media tests each. The negative feature guard passed separately. No production credentials. Three dependency maintenance warnings remain.
 - Disposable checks: pinned pair acknowledgment after a missing peer and restart, credential change, guest gap, idle connection during shutdown and explicit final-write failure. HTTPS page bytes checked separately. These are not production failover, platform parity or compliance evidence.
 - Next: rehearse signed deployment and rollback on each intended host, including service manager and container behavior. Check witness transitions, real storage deadlines, case continuity and provider behavior under approved conditions. Keep optional gateway rollout on hold. No deployment or publication.
+
+## 2026-12-16: Local command and Console verification
+
+- Shipped locally in ef0796ce5d: keep handover replies in the drain, validate setup progress and display the reported service state. See ADR-0811. Pending push on the release branch only.
+- Verified: 39 cluster tests and one focused Console asset test passed. Two planned handovers with disposable nodes returned correlated CLI results and clean exits. Console browser checks used synthetic responses, not a live administrator session.
+- Next: rebuild both release profiles from the new revision, verify approved media and exercise supervisor restart, result storage failure and witness recovery in an authorized host lab. No publication or deployment.
