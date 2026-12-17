@@ -7526,11 +7526,11 @@
     });
   }
   function settingsSignIn(d, title) {
-    const { box, save } = signInForm(d, title);
+    const { box, save } = signInSettingsForm(d, title);
     box.append(btn(MSG.save, () => save(), "primary"));
     return box;
   }
-  function signInForm(d, title) {
+  function signInSettingsForm(d, title) {
     const high = d.profile !== "standard";
     const si = d.signIn || {};
     const rpId = uid("rp");
@@ -11948,7 +11948,7 @@
       const d = await api("GET", "settings", null, { direct: true });
       S.settings = d;
       if (id === "email") return { body: [settingsEmail(d, W["settings.sections"][2])] };
-      const form = signInForm(d, W["settings.sections"][1]);
+      const form = signInSettingsForm(d, W["settings.sections"][1]);
       return { body: [form.box, el("p", null, FW["setup.sso-later"])], save: () => form.save(advance) };
     }
     if (id === "license") {

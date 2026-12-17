@@ -1364,6 +1364,14 @@ async function main() {
     if (ac !== "current-password" && ac !== "new-password") fail("a password field with autocomplete " + ac);
   }
   if (!find("button", "Forgot your password?")) fail("Standard shows Forgot your password?");
+  // Without a banner, High must open directly to passwordless sign-in.
+  boot({
+    "GET me": { ok: true, user: null, product: "meet", profile: "high", relay: { host: "relay.acme.example" }, sections: ["overview"] },
+    "GET banner": { ok: true, banner: null },
+  });
+  await settle();
+  if (!doc.querySelector('input[type="email"]')) fail("no email field without a banner");
+  if (doc.querySelector('input[type="password"]') || find("button", "Forgot your password?")) fail("High offered password sign-in");
   console.log("dom: lock screen and sign-in banner ok");
 }
 // ---- AC-2a: the fleet console (12.1 to 12.4, 8, 9.6, 11) ----
