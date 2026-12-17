@@ -79,7 +79,8 @@ class PageTests(ReleaseTest):
         cert = self.base / "server.crt"
         subprocess.run(["openssl", "req", "-new", "-x509", "-key", private, "-out", cert, "-days", "1",
                         "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1"], check=True)
-        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(cert, private)
         seen = set()
         stale = False
