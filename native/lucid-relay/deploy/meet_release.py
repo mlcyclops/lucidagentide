@@ -6,7 +6,9 @@
 
 Use `pages` on the reviewed page tree, then `sign` on the target OS with its
 approved page digest, clean build and external keys. Distribute the resulting
-inventory digest independently. `stage` copies into a fresh content-addressed
+inventory digest independently. Preflight authenticates files without executing
+the payload or checking the target loader. It cannot replace target verification.
+`stage` copies into a fresh content-addressed
 folder; `activate` switches only the program link, never state or services.
 """
 import argparse
@@ -253,14 +255,21 @@ def verify_image(pin, key):
         subprocess.run(["docker", "rm", "-f", container], check=True, stdout=subprocess.DEVNULL, timeout=15)
 
 
-def stage(args, pin):
-    # Docker validates the loader in the target image, not on its build host.
-    probe = args.action != "image-context"
-    files = verify(args.media, args.key, pin, args.profile, probe=False)
+def preflight(args):
+    files = verify(args.media, args.key, args.pin, args.profile, probe=False)
     if args.pages:
         approved = hashlib.sha256(canonical({name: files[name] for name in ASSETS})).hexdigest()
         require(page_digest(args.pages) == approved, "installation kit has different browser assets")
-    require(digest(args.binary) == files[PROGRAM], "installer program differs from signed media")
+    if args.binary:
+        require(digest(args.binary) == files[PROGRAM], "installer program differs from signed media")
+    return files
+
+
+def stage(args):
+    # Docker validates the loader in the target image, not on its build host.
+    probe = args.action != "image-context"
+    files = preflight(args)
+    pin = args.pin
     dest = args.out / pin
     args.out.mkdir(parents=True, exist_ok=True)
     require(not linked(args.out.lstat()), "linked release store")
@@ -293,7 +302,7 @@ def main():
     image = sub.add_parser("verify-image")
     image.add_argument("--pin", required=True)
     image.add_argument("--key", type=Path, required=True)
-    for action in ("sign", "verify", "stage", "image-context", "activate", "current"):
+    for action in ("sign", "verify", "preflight", "stage", "image-context", "activate", "current"):
         cmd = sub.add_parser(action)
         cmd.add_argument("--key", type=Path, required=True, help="independently trusted public PEM")
         cmd.add_argument("--profile", choices=("standard", "high"), required=True)
@@ -301,15 +310,15 @@ def main():
             cmd.add_argument("--pin-file", type=Path, help="also enforce the independently approved inventory")
         elif action != "sign":
             cmd.add_argument("--pin", required=True, help="approved inventory SHA-256 (hex)")
-        if action in ("stage", "image-context", "verify"):
+        if action in ("preflight", "stage", "image-context", "verify"):
             cmd.add_argument("--media", type=Path, required=True)
         if action == "verify":
             cmd.add_argument("--served", nargs=3, metavar=("GUEST_HOST:PORT", "WEB_HOST:PORT", "CA_PEM"),
                              help="compare both HTTPS listeners to the authenticated files")
-        else:
+        elif action != "preflight":
             cmd.add_argument("--out", type=Path, required=True, help="new media folder (sign) or release store")
-        if action in ("stage", "image-context", "sign"):
-            cmd.add_argument("--binary", type=Path, required=True)
+        if action in ("preflight", "stage", "image-context", "sign"):
+            cmd.add_argument("--binary", type=Path, required=action != "preflight")
             cmd.add_argument("--pages", type=Path, required=action == "sign")
         if action == "sign":
             cmd.add_argument("--pages-sha256", required=True)
@@ -348,8 +357,10 @@ def main():
         if args.served:
             guest, member, ca = args.served
             served_pages(args.media, files, guest, member, Path(ca))
+    elif args.action == "preflight":
+        preflight(args)
     else:
-        stage(args, args.pin)
+        stage(args)
 
 
 if __name__ == "__main__":

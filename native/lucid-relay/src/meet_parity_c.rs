@@ -14,6 +14,7 @@ use crate::meet_tls::{crl_parts, crl_path, read_bytes, write_atomic};
 use crate::meet_x509::Crl;
 use std::net::IpAddr;
 use std::path::Path;
+use std::sync::atomic::AtomicU8;
 
 // ── words and limits (contract PC-1, exact) ──────────────────────────────────────────────────────────────────
 
@@ -786,11 +787,20 @@ pub struct Pc {
 /// One decision per hub, published under the policy lock. Listeners can recheck after blocking I/O
 /// without reparsing the policy, taking the hub lock or holding that lock across a socket write.
 #[derive(Default)]
-pub(crate) struct ProfileGate(AtomicBool);
+pub(crate) struct ProfileGate(AtomicU8);
 
 impl ProfileGate {
+    // The zero-initialized gate is issuer bootstrap, not permission to serve the API.
+    const BOOTSTRAP: u8 = 0;
+    const VERIFIED: u8 = 1;
+    const BLOCKED: u8 = 2;
+
     pub(crate) fn blocked(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.load(Ordering::Acquire) == Self::BLOCKED
+    }
+
+    pub(crate) fn verified(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::VERIFIED
     }
 
     pub(crate) fn check(&self) -> R<()> {
@@ -840,8 +850,14 @@ impl ProfileStatus {
 impl Pc {
     fn set_profile(&mut self, status: ProfileStatus) {
         self.profile_status = status;
-        let blocked = status.issue().is_some();
-        if self.profile.0.swap(blocked, Ordering::AcqRel) == blocked {
+        let decision = match status {
+            ProfileStatus::IssuerPc => ProfileGate::BOOTSTRAP,
+            ProfileStatus::Verified => ProfileGate::VERIFIED,
+            _ => ProfileGate::BLOCKED,
+        };
+        let blocked = decision == ProfileGate::BLOCKED;
+        let was_blocked = self.profile.0.swap(decision, Ordering::AcqRel) == ProfileGate::BLOCKED;
+        if was_blocked == blocked {
             return;
         }
         if blocked {

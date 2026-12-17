@@ -406,6 +406,10 @@ impl Host {
 import os, shutil, sys
 from pathlib import Path
 def option(key): return sys.argv[sys.argv.index(key) + 1]
+if sys.argv[1] == 'preflight':
+    if (Path(os.environ['STUB_DIR']) / 'invalid-preflight').exists():
+        sys.exit('invalid release')
+    sys.exit(0)
 if sys.argv[1] == 'verify-image':
     sys.exit(0 if (Path(os.environ['STUB_DIR']) / 'built' / option('--pin') / 'lucid-relay').is_file() else 1)
 store = Path(option('--out'))
@@ -594,6 +598,87 @@ fn meet_linux_failed_switch_restores_the_entire_previous_release_without_restart
     assert_eq!(link.canonicalize().unwrap(), old);
     assert!(log.contains("systemctl stop lucid-meet-relay"), "{log}");
     assert_eq!(log.matches("systemctl restart coturn lucid-meet-turn-cert.path lucid-meet-relay").count(), 1);
+}
+
+// Run just the input gate, including on Git Bash where there is no util-linux stub host.
+#[test]
+fn meet_release_inputs_refuse_missing_or_malformed_trust() {
+    let Some(bash) = which("bash") else {
+        eprintln!("bash not found: skipping the installer input gate");
+        return;
+    };
+    for (name, body) in [("meet-linux", MEET_LINUX), ("meet-docker", MEET_DOCKER)] {
+        let dir = std::env::temp_dir().join(format!("lucid-inputs-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir(&dir).unwrap();
+        let gate = body.split_once("release_inputs() {").unwrap().1.split_once("\n\t}").unwrap().0;
+        let script = r#"set -euo pipefail
+pin_file=meet.sha256 verifier=release.py key=trusted.pem media=media profile=standard binary='kit/program file'
+die() { echo "$1" >&2; exit 1; }
+openssl() { exit 99; }
+python3() {
+    [[ $1 == -I && $2 == release.py && $3 == preflight && $4 == --key && $5 == trusted.pem &&
+       $6 == --profile && $7 == standard && $8 == --pin && $9 == "$expected" &&
+       ${10} == --media && ${11} == media && ${12} == --binary && ${13} == "$binary" && -f approved ]]
+}
+release_inputs() {GATE
+}
+refuse() {
+    local message
+    if message=$(release_inputs 2>&1); then echo "accepted $1" >&2; exit 1; fi
+    [[ $message == *"$1"* ]] || { echo "expected $1, got $message" >&2; exit 1; }
+}
+expected=$(printf '%064d' 1)
+refuse 'approved inventory SHA-256 at meet.sha256'
+for value in '' abc "$expected"$'\n\n' "${expected}f"; do
+    printf %s "$value" >meet.sha256
+    refuse '64 lowercase hex digits'
+done
+printf '%s\0' "$expected" >meet.sha256
+refuse '64 lowercase hex digits'
+printf '%s\n' "$expected" >meet.sha256
+: >release.py
+refuse 'trusted release verifier'
+echo fixture >release.py
+refuse 'trusted public key'
+echo fixture >trusted.pem
+refuse 'signed release media'
+mkdir media
+refuse 'matching trusted verifier'
+: >approved
+release_inputs
+[[ $pin == "$expected" ]]
+printf %s "$expected" >meet.sha256
+release_inputs
+[[ $pin == "$expected" ]]
+"#.replace("GATE", gate);
+        let out = Command::new(&bash).args(["--noprofile", "--norc", "-c", &script]).env_remove("BASH_ENV").current_dir(&dir).output().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[test]
+fn meet_release_preflight_failure_keeps_the_host_untouched() {
+    let Some(h) = Host::new(true) else { return };
+    std::fs::write(h.dir.join("invalid-preflight"), "").unwrap();
+    let code = h.code_file();
+    let pin_file = h.root.join("etc/lucid-release/meet.sha256");
+    for body in [MEET_LINUX.to_owned(), MEET_DOCKER.replace("@DEBIAN_DIGEST@", &format!("sha256:{}", "0".repeat(64)))] {
+        std::fs::remove_file(&pin_file).unwrap();
+        let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &code]);
+        assert_eq!(rc, 1, "{out}");
+        assert!(out.contains("approved inventory SHA-256") && out.contains("meet.sha256"), "{out}");
+        assert!(!log.contains("curl -") && !log.contains("apt-get") && !log.contains("docker build"), "{log}");
+        std::fs::write(&pin_file, "a".repeat(64)).unwrap();
+        let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &code]);
+        assert_eq!(rc, 1, "{out}");
+        assert!(out.contains("invalid release") && out.contains("matching trusted verifier"), "{out}");
+        assert_eq!(std::fs::read_to_string(&code).unwrap(), "LCE1-NOT-A-REAL-CODE\n");
+        assert!(!h.has("/etc/lucid-meet") && !h.has("/opt/lucid-meet") && !h.has("/opt/lucid-relay-docker/meet"));
+        for action in ["apt-get", "useradd", "curl -", "prog ", "docker build", "docker run", "meet enroll"] {
+            assert!(!log.contains(action), "{log}");
+        }
+    }
 }
 
 #[test]

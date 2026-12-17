@@ -136,6 +136,14 @@ class NativeDrill:
         first, second = self.base / "first", self.base / "second"
         approved = release.page_digest(self.pages)
         old = self.cli(*sign, "--out", first, "--pages-sha256", approved)
+        check = ["preflight", *trust, "--media", first, "--pin", old]
+        self.cli(*check)
+        self.cli(*check, *source)
+        self.cli(*check, "--binary", args.lock, refused="installer program differs")
+        self.cli("preflight", *trust, "--media", first, "--pin", "invalid", refused="approved SHA-256")
+        self.cli("preflight", "--key", wrong, "--profile", args.profile, "--media", first, "--pin", old,
+                 refused="release refused")
+        self.assertFalse(store.exists())
         self.cli(*sign, "--out", first, "--pages-sha256", approved, refused="refusing to overwrite")
         self.cli("verify", "--key", wrong, "--profile", args.profile, "--media", first, "--pin", old, refused="release refused")
         other = "standard" if args.profile == "high" else "high"
@@ -144,6 +152,7 @@ class NativeDrill:
         if os.name == "posix":
             self.cli("activate", *trust, "--out", store, "--pin", old)
         (self.pages / "web/web.js").write_bytes(b"new web")
+        self.cli(*check, "--pages", self.pages, refused="different browser assets")
         self.cli(*sign, "--out", second, "--pages-sha256", approved, refused="unapproved browser assets")
         self.cli("stage", *trust, *source, "--media", first, "--pin", old, "--out", store, refused="different browser assets")
         new = self.cli(*sign, "--out", second, "--pages-sha256", release.page_digest(self.pages))
@@ -167,6 +176,8 @@ class NativeDrill:
         info["system"][next(iter(info["system"]))] = "0" * 64
         manifest.write_bytes(release.canonical(info))
         subprocess.run(["openssl", "dgst", "-sha256", "-sign", private, "-out", store / new / release.SIGNATURE, manifest], check=True)
+        # Authentic files can be inspected off target. They still cannot be activated there.
+        self.cli("preflight", *trust, "--media", store / new, "--pin", release.digest(manifest))
         self.cli("verify", *trust, "--media", store / new, "--pin", release.digest(manifest), refused="system loader digest mismatch")
         if os.name == "posix":
             self.cli("activate", *trust, "--out", store, "--pin", new, refused="unapproved release inventory")

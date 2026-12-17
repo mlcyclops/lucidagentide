@@ -178,7 +178,8 @@ impl Source for RelaySource {
     }
 
     fn profile_blocked(&self) -> bool {
-        self.relay.upgrade().is_none_or(|r| r.profile.blocked())
+        // Issuer bootstrap permits device policy upload, not API access through an old map.
+        self.relay.upgrade().is_none_or(|r| !r.profile.verified())
     }
 
     fn cluster_refusal(&self, method: &str, path: &str) -> Option<(u16, Value)> {
@@ -1378,17 +1379,56 @@ mod tests {
         }
     }
 
+    fn meet_port(relay: &Arc<Relay>) -> Port {
+        use crate::meet_tls::{api_tls_config, RefusalLog};
+        let dir = PathBuf::from(&relay.settings.state_dir);
+        let source = RelaySource { relay: Arc::downgrade(relay), dir: dir.clone() };
+        Port {
+            api: Api::new(Box::new(source), &dir), settings: Some(relay.settings.clone()), tls: api_tls_config(&relay.settings).unwrap(),
+            open: Mutex::default(), total: AtomicUsize::new(0), refusals: RefusalLog::new(),
+        }
+    }
+
+    #[test]
+    fn dod1_meet_api_requires_a_verified_policy_even_during_issuer_pc_bootstrap() {
+        use crate::meet::profile_tests::{request, Site};
+        let site = Site::new();
+        let wrong = site.relay.hub.pc_signer_policy_value();
+        site.set_government(false);
+        let good = site.relay.hub.pc_signer_policy_value();
+        let unsigned = json!({"v": 4, "government": false});
+        for signer_url in ["", "https://signer.example"] {
+            let dir = tmp();
+            let relay = crate::meet::test_relay(crate::meet::Settings {
+                state_dir: dir.path().display().to_string(), signer_url: signer_url.into(), ..site.relay.settings.clone()
+            });
+            relay.hub.pc_configure(&relay.settings);
+            let port = meet_port(&relay);
+            let health = || request(&site.client, "GET", "/api/orgs/acme/v1/health", |tcp, peer| serve(&port, tcp, &address_of(&peer), peer.ip()));
+            let denied = || {
+                let r = health();
+                assert_eq!(r.status, 503);
+                assert_eq!(serde_json::from_slice::<Value>(&r.body).unwrap()["code"], crate::meet_tls::GOV_MISMATCH);
+            };
+            denied();
+            for policy in [&unsigned, &wrong, &unsigned] {
+                relay.hub.pc_take_policies(None, Some(policy), None, None);
+                denied();
+            }
+            relay.hub.pc_take_policies(None, Some(&good), None, None);
+            assert_eq!(health().status, 404, "only a verified match reaches the unprovisioned org");
+            relay.hub.pc_take_policies(None, Some(&unsigned), None, None);
+            relay.hub.pc_policy_unavailable(false);
+            assert_eq!(health().status, 404, "a failed refresh keeps the verified match");
+        }
+    }
+
     #[test]
     fn dod1_meet_api_quarantines_discovery_tokens_resources_and_early_refusals() {
         use crate::meet::profile_tests::{request, Site};
-        use crate::meet_tls::{api_tls_config, RefusalLog, GOV_MISMATCH};
+        use crate::meet_tls::GOV_MISMATCH;
         let site = Site::new();
-        let dir = PathBuf::from(&site.relay.settings.state_dir);
-        let source = RelaySource { relay: Arc::downgrade(&site.relay), dir: dir.clone() };
-        let port = Port {
-            api: Api::new(Box::new(source), &dir), settings: Some(site.relay.settings.clone()), tls: api_tls_config(&site.relay.settings).unwrap(),
-            open: Mutex::default(), total: AtomicUsize::new(0), refusals: RefusalLog::new(),
-        };
+        let port = meet_port(&site.relay);
         let api = &port.api;
         let call = |method, path| request(&site.client, method, path, |tcp, peer| serve(&port, tcp, &address_of(&peer), peer.ip()));
         let keys = get("/api/orgs/acme/local/jwks.json");
@@ -1421,7 +1461,9 @@ mod tests {
             pseudonym: true, licensed: true, audit: audit.clone(),
         };
         let api = Api::new(Box::new(source), dir.path());
-        let (form, proof) = (token_form(&key, "monitor.read"), dpop_proof());
+        let holder = client_key();
+        let form = token_form(&key, "monitor.read");
+        let proof = proof_by(&holder, "POST", &format!("{L}/oauth/token"), None);
         let token = token_req(&form, Some(&proof));
         let discovery = get("/.well-known/oauth-authorization-server/api/orgs/acme/local");
         assert_eq!(api.answer(&discovery, NOW).status, 503);
@@ -1433,9 +1475,16 @@ mod tests {
         assert_eq!(api.answer(&discovery, NOW).status, 200);
         let issued = api.answer(&token, NOW);
         assert_eq!(issued.status, 200);
-        assert!(issued.body["access_token"].is_string());
+        let access = issued.body["access_token"].as_str().unwrap();
+        let authorization = format!("DPoP {access}");
+        let proof = proof_by(&holder, "GET", &format!("{RR}/v1/health"), Some(access));
+        let health = Req { authorization: Some(&authorization), dpop: Some(&proof), ..get("/api/orgs/acme/v1/health") };
         site.set_government(true);
         assert_eq!(api.answer(&discovery, NOW).status, 503);
+        assert_eq!(api.answer(&health, NOW).status, 503);
+        assert_eq!(actions(&audit), ["api.token"]);
+        site.set_government(false);
+        assert_eq!(api.answer(&health, NOW).status, 200, "the refusal did not consume the resource proof");
     }
 
     #[test]

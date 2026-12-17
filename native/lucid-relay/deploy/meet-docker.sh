@@ -720,8 +720,25 @@ EOF
 
 	local verifier="$P/usr/local/libexec/lucid-relay-release.py" key="$P/etc/lucid-release/trusted.pem"
 	local media="${LUCID_RELEASE_MEDIA:-$P/var/cache/lucid-release/meet}" pin
-	pin=$(cat "$P/etc/lucid-release/meet.sha256")
-	[[ $pin =~ ^[0-9a-f]{64}$ ]] && [ -f "$verifier" ] && [ -s "$key" ] && [ -d "$media" ] || die "Provision the trusted release verifier, public key, approved inventory digest and signed media first."
+	local pin_file="$P/etc/lucid-release/meet.sha256"
+	release_inputs() {
+		local LC_ALL=C
+		pin=""
+		[[ -f $pin_file && ! -L $pin_file && -r $pin_file ]] || die "Provision the independently approved inventory SHA-256 at $pin_file (regular file)."
+		# Only EOF after 64 hex digits and an optional LF is valid. Reject NUL and oversized files.
+		if IFS= read -r -d '' -n 66 pin <"$pin_file" || ! [[ ${pin%$'\n'} =~ ^[0-9a-f]{64}$ ]]; then
+			die "Invalid approved inventory SHA-256 at $pin_file. Supply 64 lowercase hex digits from independent approval."
+		fi
+		pin=${pin%$'\n'}
+		[[ -f $verifier && ! -L $verifier && -s $verifier && -r $verifier ]] || die "Provision the trusted release verifier at $verifier separately."
+		[[ -f $key && ! -L $key && -s $key && -r $key ]] || die "Provision the trusted public key at $key separately."
+		[[ -d $media && ! -L $media ]] || die "Provide the signed release media directory at $media."
+		command -v python3 >/dev/null && command -v openssl >/dev/null || die "Install Python 3 and OpenSSL before verifying the release."
+		local -a inputs=(--key "$key" --profile "$profile" --pin "$pin" --media "$media")
+		if [ -n "$binary" ]; then inputs+=(--binary "$binary"); fi
+		python3 -I "$verifier" preflight "${inputs[@]}" || die "Release preflight failed. Use the matching trusted verifier with preflight support and check the public key, approved digest and signed media."
+	}
+	release_inputs
 	image="lucid-relay-local:$pin"
 	verify_image() {
 		[[ $1 =~ ^lucid-relay-local:[0-9a-f]{64}$ ]] || die "Unmanaged image: validate a restore point first."
