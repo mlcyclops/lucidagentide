@@ -653,6 +653,9 @@ impl Hub {
         let (to, from) = (inbound_number(get("to")), inbound_number(get("from")));
         let id = pj::clip(get("id").trim(), ID_MAX);
         let mut st = self.st.lock();
+        if st.pc_government_mismatch() {
+            return false;
+        }
         let owner = to.as_deref().and_then(|t| st.phone_owner_of(t));
         let (Some(to), Some(owner)) = (to, owner) else {
             drop(st);

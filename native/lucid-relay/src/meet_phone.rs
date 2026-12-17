@@ -1112,6 +1112,9 @@ impl Hub {
         };
         let id = pj::text_of(&event, "id");
         let mut st = self.st.lock();
+        if st.pc_government_mismatch() {
+            return Err(E::Status(503, crate::meet_tls::GOV_MISMATCH_WORDS.into(), false));
+        }
         let now = pj::mono();
         st.ph.seen.retain(|_, at| now - *at < REPLAY_WINDOW);
         if st.ph.seen.contains_key(&id) {
@@ -1322,7 +1325,11 @@ fn one(port: &Port, reader: &mut BufReader<Tls>) -> std::io::Result<bool> {
         Ok(()) => match port.hub.phone_webhook(&body) {
             Ok(()) => (200, obj([("ok", Value::Bool(true))])),
             Err(e) => {
-                let status = if matches!(e, E::Conflict(_)) { 409 } else { 400 };
+                let status = match e {
+                    E::Conflict(_) => 409,
+                    E::Status(status, ..) => status,
+                    _ => 400,
+                };
                 log_info(&format!("phone webhook refused status={status} why={}", kv(&e.message())));
                 (status, error(&e.message()))
             }

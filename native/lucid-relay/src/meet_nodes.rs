@@ -1101,6 +1101,10 @@ impl Hub {
             }
         };
         let mut st = self.st.lock();
+        // Signing may already have consumed the code. Do not reopen it or publish a node while blocked.
+        if st.pc_government_mismatch() {
+            return Err(E::Status(503, crate::meet_tls::GOV_MISMATCH_WORDS.into(), false));
+        }
         let (cert_pem, chain_pem, serial, not_before, not_after) = st.nodes.check_issued(&answer, &csr.spki, &id, &role, &region, now as i64)?;
         st.nodes.nodes.insert(
             id.clone(),
@@ -1178,6 +1182,9 @@ impl Hub {
             SignerErr::Refused(e) => e,
         })?;
         let mut st = self.st.lock();
+        if st.pc_government_mismatch() {
+            return Err(E::Status(503, crate::meet_tls::GOV_MISMATCH_WORDS.into(), false));
+        }
         let (cert_pem, chain_pem, new_serial, not_before, not_after) = st.nodes.check_issued(&answer, &csr.spki, &id, &role, &region, now as i64)?;
         let Some(n) = st.nodes.nodes.get_mut(&id).filter(|n| n.serial == serial && n.state != NodeState::Removed) else { return Err(E::Conflict("this node changed meanwhile".into())) };
         n.serial = new_serial.clone();
@@ -1609,6 +1616,12 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8
             (status, obj([("error", Value::from(e.message()))]))
         }
     };
+    // A route may have waited for another service. Never return credentials after a policy change.
+    if port.profile.blocked() {
+        let (status, payload) = crate::meet::profile_refusal();
+        answer(reader.get_mut(), status, &payload)?;
+        return Ok(false);
+    }
     answer(reader.get_mut(), status, &out)?;
     Ok(!head.close && status == 200)
 }
@@ -1888,6 +1901,39 @@ mod tests {
         assert_eq!(st.nodes.codes[&crate::codec::sha256_hex(unused.as_bytes())].used, 0.0);
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(!text.contains(&code) && !text.contains(&unused));
+    }
+
+    #[test]
+    fn dod1_nodes_blocked_while_signing_does_not_publish_or_reopen_the_code() {
+        use crate::meet::profile_tests::Site;
+        let site = Arc::new(Site::new());
+        site.set_government(false);
+        let hub = &site.relay.hub;
+        let (l, _) = lab();
+        let sign = l.hub.st.lock().nodes.signer.clone().unwrap();
+        let weak = Arc::downgrade(&site);
+        let delayed: NodeSigner = Arc::new(move |op, body| {
+            let reply = sign(op, body)?;
+            weak.upgrade().unwrap().set_government(true);
+            Ok(reply)
+        });
+        hub.st.lock().nodes.test_configure("us-east", vec![Cert::from_der(&l.ca.der).unwrap()], &[], delayed.clone());
+        let code = pj::s(&hub.nodes_code("admin@x", "turn", "us-east").unwrap(), "code");
+        let body = join_body(&code, "turn", "us-east", "turn1.acme.test", &Key::new());
+        assert_eq!(refusal(hub.nodes_join(&body, "x")), crate::meet_tls::GOV_MISMATCH_WORDS);
+        assert!(hub.st.lock().nodes.nodes.is_empty());
+        site.set_government(false);
+        assert_eq!(refusal(hub.nodes_join(&body, "x")), CODE_USED);
+
+        hub.st.lock().nodes.signer = l.hub.st.lock().nodes.signer.clone();
+        let code = pj::s(&hub.nodes_code("admin@x", "turn", "us-east").unwrap(), "code");
+        let joined = hub.nodes_join(&join_body(&code, "turn", "us-east", "turn1.acme.test", &Key::new()), "x").unwrap();
+        let cert = cert_of(&joined);
+        let id = pj::s(&joined, "node");
+        hub.st.lock().nodes.signer = Some(delayed);
+        let renew = obj([("csr_pem", Value::from(csr_pem(&Key::new())))]);
+        assert_eq!(refusal(hub.nodes_renew(&cert, &renew)), crate::meet_tls::GOV_MISMATCH_WORDS);
+        assert_eq!(hub.st.lock().nodes.get(&id).unwrap().serial, cert.serial);
     }
 
     #[test]
