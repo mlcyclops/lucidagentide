@@ -29592,3 +29592,10 @@ A dock over the titlebar also hid the handle that moves the window.
 - **Decision**: Admit a role command before consuming it. Hold the request through publication of the correlated result, including refusal and worker startup failure. A restart request does not end the command. Report result storage failure separately.
 - **Reason**: A role change can persist on both nodes even when the initiating CLI times out. Operators need an answer before the supervisor restarts the service. A missing answer requires checking both roles and epochs before any further action, not blindly resubmitting the change.
 - **Operator evidence**: Show service availability only with a recognized positive state. Do not infer saved settings or an enrolled relay from wizard navigation. Explicitly skipped steps are not successful configuration.
+
+## ADR-0812: Separate release inputs, service readiness and caption access (2026-12-16)
+
+- **Status**: Accepted for the release branch.
+- **Installation**: Require independent trust, an approved inventory digest and authenticated file verification before host setup. An offline preflight does not execute the program or approve the target loader. Keep staging and target verification mandatory. Display missing prerequisites and the no-license consequence before enrollment.
+- **Service**: An issuer may need to supply the initial policy. That limited bootstrap state is not a verified policy and does not admit Meet API requests. Keep public liveness separate.
+- **Caption repair**: Time limits retention, not event ordering. Bound repair by the first eligible room sequence as well as time. A change to late history cannot relax an admission or handoff boundary. This concerns gap repair, not the separate member log.
