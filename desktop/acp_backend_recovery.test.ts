@@ -163,6 +163,20 @@ afterAll(() => {
   try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* a child may still hold a file on Windows */ }
 });
 
+test("Main recognizes omp compaction and releases it on cancel even without an end notification", async () => {
+  process.env.FAKE_ACP_MODE = "compact";
+  const first = backend.prompt("summarize history", () => {});
+  await until(() => backend.progressView().liveness.label.includes("compacting"));
+  expect(backend.progressView(Date.now() + 490_000).liveness.state).toBe("working");
+  backend.cancel();
+  await first;
+  const next = backend.prompt("next question", () => {});
+  await until(() => trace().filter((t) => t.method === "session/prompt").length === 2);
+  expect(backend.progressView(Date.now() + 490_000).liveness.state).toBe("quiet");
+  backend.cancel();
+  await next;
+}, 30_000);
+
 describe("session-switch wedge: a cleared turn releases the session", () => {
   for (const [label, switchSession] of [
     ["loadSession", () => backend.loadSession("fake-session-1")],

@@ -6946,3 +6946,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-13):** omp 19.6.0 (GPT-6.3 Astra on openai, openai-codex, opencode-zen, openrouter, vercel-ai-gateway); the MCP and artifact gates take omp's audio and video blocks and pass neither; R-07 at 104 ids; $8/$40 price row for GPT-6.2/6.3 Astra, a picker card, 6.3 Astra the GPT default when listed; `make demo-P-MODEL.12`.
 - **stubbed:** no live GPT-6.3 Astra request from LUCID yet (needs a paid Codex or OpenAI API account); `desktop/tsconfig.server.json` still reports the `kgw_url_fetch.ts` TextDecoder error.
 - **next:** run one turn on `openai-codex/gpt-6.3-astra` on a signed-in engine; cut it into the next beta.
+
+## 2026-12-16: Keep long conversation summaries running
+- **shipped locally:** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes. A fleet restart preserves partial output and offers Retry once the agent is ready.
+- **stubbed:** no installer change. The installed beta still runs the previous watchdog.
+- **next:** package and check a long Astra conversation on the updated desktop.
