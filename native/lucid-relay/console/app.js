@@ -1631,7 +1631,9 @@
     "attention.signer-crl-stale": "The certificate server at <url> still holds revocation list <number>, older than this console's. Relays it refuses are not refused there yet.",
     "deploy.docker-turn-note": "On Docker this installer writes no host firewall, so calls between two people who both need TURN do not work until you open UDP 49160 to 49260 toward this host's own address in your firewall.",
     // Deploy page guidance that is the console's own (not in the fleet words vector).
-    "deploy.need-guide": "The full steps, in order, are in the relay install guide (docs/relay-install.md in the Meeting Hub release). Read it first if this is your first relay.",
+    "deploy.need-guide": "Read docs/relay-install.md in the Meeting Hub release before requesting a code.",
+    "deploy.need-release": "On the target host, install Python 3.10 or later and OpenSSL. Stage signed media. Get the trusted preflight verifier, public key and approved inventory digest separately from your release administrator.",
+    "deploy.meet-linux": "Install the relay and TURN on a prepared Debian or Ubuntu host with systemd.",
     "deploy.need-files-meet": "Plus room for the files people share: 20 GB by default (files_quota_gb in the relay's settings)",
     "deploy.need-license-meet": "A Meeting Hub license from TECHLEAD 187 LLC. The license names your organization CA id, so set up the CA first (under License), then ask for the license.",
     "deploy.need-license-link": "Ask for a license through the contact page of techlead187.com.",
@@ -8723,7 +8725,7 @@
     if (env === "installed") return [FW["deploy.env-installed-help"], p === "meet" ? FW["deploy.installed-meet"] : null].filter(Boolean);
     const arch = (opts.binary && opts.binary.arch) || (opts.console && opts.console.arch) || "";
     const out = [];
-    if (p === "meet") out.push(FW["deploy.need-guide"]);
+    if (p === "meet") out.push(FW["deploy.need-guide"], FW["deploy.need-release"]);
     if (env === "proxmox") out.push(FW["deploy.need-proxmox"]);
     if (env === "docker") out.push(FW["deploy.need-docker"]);
     if (env !== "docker") out.push(fillText(FW["deploy.need-os"], { arch }));
@@ -8772,7 +8774,8 @@
       if (why && st.env === env) st.env = null;
       const needs = el("div", { class: "card-needs" }, el("span", { class: "card-line" }, FW["deploy.needs"]),
         el("ul", { class: "plain" }, deployNeeds(st, opts, env).map((w) => el("li", null, w))));
-      cards.push(choiceCard(group, env, st.env === env, FW["deploy.env-" + env], [env === "installed" ? null : FW["deploy.env-" + env + "-help"], needs].filter(Boolean), why, (v) => {
+      const help = st.product === "meet" && env === "linux" ? FW["deploy.meet-linux"] : FW["deploy.env-" + env + "-help"];
+      cards.push(choiceCard(group, env, st.env === env, FW["deploy.env-" + env], [env === "installed" ? null : help, needs].filter(Boolean), why, (v) => {
         st.env = v;
         setEnabled(cont, true);
       }));
@@ -8851,10 +8854,17 @@
       lic = el("select", { id: lid, "aria-describedby": lid + "-n" }, el("option", { value: "" }, FW["deploy.license-none"]),
         library.map((l) => el("option", { value: l.id }, clean([l.id, editionLabel(l.edition), l.users != null ? l.users + " users" : "", dayAny(l.exp)].filter(Boolean).join(", ")))));
       lic.value = f.license || "";
+      // A narrow select can hide the consequence of continuing without a license.
+      const licenseNote = el("span", { class: "note", id: lid + "-n" });
+      const describeLicense = () => {
+        licenseNote.textContent = FW[lic.value ? "deploy.license-help" : "deploy.license-none"];
+      };
+      describeLicense();
       lic.addEventListener("change", () => {
         f.license = lic.value;
+        describeLicense();
       });
-      kids.push(el("div", { class: "field" }, el("label", { for: lid }, FW["deploy.license"]), lic, el("span", { class: "note", id: lid + "-n" }, FW["deploy.license-help"])));
+      kids.push(el("div", { class: "field" }, el("label", { for: lid }, FW["deploy.license"]), lic, licenseNote));
       if (p === "meet") kids.push(el("p", { class: "note" }, FW["deploy.admins-note"]));
     }
     const make = btn(FW["deploy.make"], () => {

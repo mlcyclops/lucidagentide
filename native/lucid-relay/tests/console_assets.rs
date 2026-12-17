@@ -1569,6 +1569,7 @@ async function fleetMain(v) {
     W["deploy.need-dns-meet"], W["deploy.need-ports-meet"], "console.acme.example:8444 (TCP)", W["deploy.need-tls-meet"], W["deploy.need-sudo"], W["deploy.env-proxmox"], W["deploy.need-proxmox"],
     W["deploy.env-docker"], W["deploy.need-docker"], W["deploy.docker-turn-note"], "This console cannot hand out the Linux relay program (no Docker build for this console).",
     W["deploy.env-installed"], W["deploy.env-installed-help"], W["deploy.env-azure"], W["deploy.env-next"], W["deploy.env-aws"], W["deploy.env-gcp"], W["deploy.env-windows"]], "deploy step 2");
+  if (where.split("trusted preflight verifier").length !== 4 || where.includes("One command installs everything")) fail("Meet setup omitted release prerequisites");
   for (const v of ["docker", "azure", "aws", "gcp", "windows"]) {
     const r = radios().find((x) => x.getAttribute("value") === v);
     if (!r || !r.disabled) fail("the " + v + " card is not disabled");
@@ -1584,6 +1585,11 @@ async function fleetMain(v) {
   inOrder(det, ["Step 3 of 4", W["deploy.details-h"], W["enroll.name"], W["deploy.host"], W["deploy.turn-host"], W["deploy.pki"], W["deploy.pki-console"], W["deploy.pki-own"],
     W["deploy.license"], W["deploy.license-none"], W["deploy.admins-note"], W["deploy.make"]], "deploy step 3");
   if (doc.getElementById("view").querySelectorAll("label").some((l) => /admin/i.test(l.textContent) && l.getAttribute("for"))) fail("the details have an admins field");
+  // The scope checkbox also has the label License.
+  const license = doc.getElementById("view").querySelectorAll("select").find((s) =>
+    s.querySelectorAll("option").some((o) => o.textContent === W["deploy.license-none"]));
+  const note = doc.getElementById(license.getAttribute("aria-describedby"));
+  if (!note || note.textContent !== W["deploy.license-none"]) fail("the no-license consequence is hidden inside the select");
   if (radios().some((r) => r.checked)) fail("a relay certificate source is preselected");
   fieldOf(W["enroll.name"]).value = "Hub east";
   fieldOf(W["deploy.host"]).value = "Meet.Acme.Example";
