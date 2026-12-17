@@ -29605,3 +29605,9 @@ A dock over the titlebar also hid the handle that moves the window.
 - **Status**: Accepted on the review branch.
 - **Decision**: Apply the current shared service decision to phone, SMS and node requests. Recheck the decision under the state lock for inbound callbacks and on return from signing, before registering a node or replacing a serial. Recheck before answering a node request. Do not hold the state lock while waiting on the signer.
 - **Recovery**: Signing may already have occurred. Refusal must not make a consumed code reusable. Reconcile issuer and registry state before further action. Keep API verification distinct from limited issuer bootstrap and from liveness.
+
+## ADR-0814: Confirm consumption of an additional-device invitation (2026-12-17)
+
+- **Status**: Local review only.
+- **Decision**: The authenticated requesting account may read a consumed answer from GET /v1/devices/add/status. Return the request ID and normalized seed serial in place of the certificate only when the stored answer matches the consumption ledger. Do not infer consumption from another device, issuance, a missing mailbox or an error.
+- **Compatibility**: No new persistent state. Legacy read and receipt-bound delivery keep their existing consumption points. Clients that do not understand the answer still need local expiry or dismissal. This response does not revoke a key or establish successful history recovery.

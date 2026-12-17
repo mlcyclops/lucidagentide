@@ -6989,3 +6989,9 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 
 - Review only. At b51c623855 the PR gate found a duplicate decision number and flagged the HTTPS fixture. ADR-0809 now identifies delivery. The test-only TLS floor at 5ffe1f9d79 passed all four media checks against each previously verified profile. No release binary changes.
 - Next: the repository administrator must configure authorized read access for the conformance workflow. Its token precheck failed before tests. Check the paired reference before rerunning. Do not merge or publish from these checks.
+
+## 2026-12-17: Local Meet directory and room retention review
+
+- Local only on fix/meet-room-retention-1217. Return a consumed answer only for the requesting account and the stored seed in the consumption ledger (ADR-0814). Locate the unread room tail across membership changes, with the full retained scan for a missing first sequence. Access and time filters still apply.
+- The focused offline run passed 116 tests, including order, limit, pruning and membership changes. Three paired loopback enrollment cases passed with the development profile. These are not release binary, hosted conformance or deployment results.
+- Next: review compatibility, qualify the selected pair and release profiles, and resolve the existing hosted conformance prerequisite. No push or release.

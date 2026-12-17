@@ -5455,17 +5455,28 @@ impl Hub {
         let (start, floor) = if stay.late_history { (stay.start, stay.start_rseq) } else { (window.since, window.joined_rseq) };
         let after = after.max(window.floor).max(floor);
         let start = start.max(pj::now() - CATCHUP_WINDOW);
-        let lines: Vec<Value> = st
-            .rooms
-            .get(&p.room)
-            .map(|l| l.as_slice())
-            .unwrap_or_default()
+        let current = st.rseq(&p.room);
+        let history = st.rooms.get(&p.room).map(Vec::as_slice).unwrap_or_default();
+        // Only chat and captions advance rseq. Start at the expected offset and
+        // walk back over intervening membership records. A pruned first sequence
+        // cannot justify skipping anything, so keep the original scan in that case.
+        let unread = current.saturating_sub(after);
+        let candidates = if unread <= 0 {
+            &history[..0]
+        } else if unread < history.len() as i64 {
+            let offset = history.len() - unread as usize;
+            let first = history[..=offset].iter().rposition(|line| pj::as_int(line.get("rseq")) == Some(after + 1));
+            &history[first.unwrap_or(0)..]
+        } else {
+            history
+        };
+        let lines: Vec<Value> = candidates
             .iter()
             .filter(|l| matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption")) && pj::as_int(l.get("rseq")).map(|r| r > after).unwrap_or(false) && pj::num(l, "ts") >= start)
             .take(limit)
             .map(|l| Value::Object(l.clone()))
             .collect();
-        Ok(obj([("lines", Value::Array(lines)), ("rseq", Value::from(st.rseq(&p.room)))]))
+        Ok(obj([("lines", Value::Array(lines)), ("rseq", Value::from(current))]))
     }
 
     fn windows(st: &State, room: &str, principal: &str) -> Vec<(f64, f64)> {
@@ -7142,6 +7153,15 @@ impl Hub {
         if pj::text_of(a, "state") == "refused" {
             return Ok(obj([("request", Value::from(request)), ("state", Value::from("refused")), ("reason", a.get("reason").cloned().unwrap_or(Value::from("")))]));
         }
+        // A different device appearing in the directory does not spend this seed.
+        if !st.consumed_seeds.is_empty() {
+            if let Some(cert) = Cert::from_pem(&pj::s(a, "cert_pem")) {
+                let serial = m::serial(&cert.serial);
+                if st.consumed_seeds.contains_key(&serial) {
+                    return Ok(obj([("request", Value::from(request)), ("state", Value::from("consumed")), ("seed_serial", Value::from(serial))]));
+                }
+            }
+        }
         let get = |k: &str| a.get(k).cloned().ok_or_else(|| E::Gone(format!("'{k}'")));
         Ok(obj([("request", Value::from(request)), ("state", Value::from("seeded")), ("cert_pem", get("cert_pem")?), ("ca_pem", get("ca_pem")?), ("chain_pem", a.get("chain_pem").cloned().unwrap_or(Value::from("")))]))
     }
@@ -8736,6 +8756,32 @@ mod tests {
         let expired = pj::now() + st.history_s + 1.0;
         st.prune(expired);
         assert!(st.room_seq.is_empty());
+    }
+
+    #[test]
+    fn caption_tail_preserves_order_and_limits_across_membership_changes() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let send = |text| h.caption(&a, &ann, text, None, None, None).unwrap();
+        let read = |cursor, limit| h.room_captions(&a, &ann, cursor, limit).unwrap();
+        send("one");
+        let two = send("two");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let three = send("three");
+        h.leave(&b, &ben).unwrap();
+        let four = send("four");
+        let five = send("five");
+        assert_eq!(read("1", "2")["lines"], json!([two, three]));
+        assert_eq!(read("3", "1")["lines"], json!([four]));
+        assert_eq!(read("3", "10")["lines"], json!([four, five]));
+        // A retention gap must not skip the first remaining unread line.
+        h.st.lock().rooms.get_mut("ops").unwrap().retain(|row| pj::as_int(row.get("rseq")) != Some(3));
+        assert_eq!(read("2", "1")["lines"], json!([four]));
+        for cursor in ["5", "6", "9223372036854775807"] {
+            assert_eq!(read(cursor, "1"), obj([("lines", json!([])), ("rseq", json!(5))]));
+        }
     }
 
     #[test]
