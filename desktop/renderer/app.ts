@@ -4177,7 +4177,7 @@ function onLaneWatchEvent(e: LaneEvent): void {
   if (e.type === "watch-seed") {
     // A promote that landed mid-turn already rendered the transcript the promote call returned; re-seeding
     // would duplicate it. Only a still-EMPTY thread is seeded from the watch.
-    if ($("#thread .msg")) return;
+    if ($("#thread .msg, #thread .restored-steps")) return;
     renderThread(seedTurns(e.turns));
     return;
   }
@@ -13635,7 +13635,7 @@ async function loadWorkspace(): Promise<void> {
 }
 // P-RESUME.1 (ADR-0171): insert one restored-activity group and wire its collapse toggles (the
 // live windows attach listeners at creation; restored markup is a static string, so wire here).
-function attachRestoredSteps(g: RestoredTurn): void {
+function attachRestoredSteps(g: Omit<RestoredTurn, "turn">): void {
   const node = el(restoredTurnHtml(g));
   for (const btn of $$("[data-rs-toggle]", node)) {
     btn.addEventListener("click", () => {
@@ -13647,7 +13647,7 @@ function attachRestoredSteps(g: RestoredTurn): void {
   }
   $("#thread")!.appendChild(node);
 }
-function renderThread(msgs: { role: string; text: string; turn?: number }[] | null | undefined, steps?: RestoredTurn[] | null): void {
+function renderThread(msgs: { role: string; text: string; turn?: number; tools?: RestoredTurn["tools"] }[] | null | undefined, steps?: RestoredTurn[] | null): void {
   $("#thread")!.innerHTML = "";
   if (msgs && msgs.length) {
     // P-RESUME.1 (ADR-0171): restored agent activity anchors under the user message that started its
@@ -13658,6 +13658,11 @@ function renderThread(msgs: { role: string; text: string; turn?: number }[] | nu
     for (const g of steps ?? []) byTurn.set(g.turn, g);
     let maxUserTurn = 0;
     for (const m of msgs) {
+      // A fleet record owns its steps directly, even when the opening prompt fell off the tail.
+      if (m.role === "assistant" && m.tools?.length) {
+        attachRestoredSteps({ tools: m.tools, fails: [], thinking: "", thinkingTruncated: false });
+        if (!m.text) continue;
+      }
       addMessage(m.role === "user" ? "user" : "assistant", m.text);
       if (m.role === "user" && m.turn) {
         maxUserTurn = Math.max(maxUserTurn, m.turn);

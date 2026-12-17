@@ -6146,6 +6146,10 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* ───────── P-RESUME.1 (ADR-0171): restored agent activity in a resumed thread ───────── */
 .restored-steps{margin:2px 0 10px;display:flex;flex-direction:column;gap:6px}
 .restored-steps .reasoning,.restored-steps .thoughts{opacity:.92}
+.restored-steps .thoughts:not(.open){max-width:100%;width:max-content}
+.restored-steps .thoughts:not(.open) .thoughts-body{display:none}
+.restored-steps .thoughts-step .ts-k{max-width:35%;overflow-wrap:anywhere}
+.restored-steps .thoughts-step .ts-d{white-space:pre-wrap;overflow-wrap:anywhere}
 .restored-steps .tf-body.restored{margin-top:6px;border-top:1px solid var(--line-soft);padding-top:6px}
 
 /* ───────── P-TRIV.1 (ADR-0174): the Trivia Wire ticker ───────── */

@@ -6949,5 +6949,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 
 ## 2026-12-16: Keep long conversation summaries running
 - **shipped locally:** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes. A fleet restart preserves partial output and offers Retry once the agent is ready.
-- **stubbed:** no installer change. The installed beta still runs the previous watchdog.
-- **next:** package and check a long Astra conversation on the updated desktop.
+- **installed:** Windows build ef6476d40f. Next: check a long Astra conversation on the updated desktop.
+
+## 2026-12-16: Reopening fleet chats in Main
+- **shipped locally:** Tool history opens as collapsed steps. Commands no longer become math or appear in the answer when copying, saving or reading it aloud. Older title-only conversations keep their steps.
+- **next:** check a previously affected chat on the installed desktop.
