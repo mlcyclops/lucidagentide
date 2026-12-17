@@ -29599,3 +29599,9 @@ A dock over the titlebar also hid the handle that moves the window.
 - **Installation**: Require independent trust, an approved inventory digest and authenticated file verification before host setup. An offline preflight does not execute the program or approve the target loader. Keep staging and target verification mandatory. Display missing prerequisites and the no-license consequence before enrollment.
 - **Service**: An issuer may need to supply the initial policy. That limited bootstrap state is not a verified policy and does not admit Meet API requests. Keep public liveness separate.
 - **Caption repair**: Time limits retention, not event ordering. Bound repair by the first eligible room sequence as well as time. A change to late history cannot relax an admission or handoff boundary. This concerns gap repair, not the separate member log.
+
+## ADR-0813: Recheck service eligibility before publishing node credentials (2026-12-17)
+
+- **Status**: Accepted on the review branch.
+- **Decision**: Apply the current shared service decision to phone, SMS and node requests. Recheck the decision under the state lock for inbound callbacks and on return from signing, before registering a node or replacing a serial. Recheck before answering a node request. Do not hold the state lock while waiting on the signer.
+- **Recovery**: Signing may already have occurred. Refusal must not make a consumed code reusable. Reconcile issuer and registry state before further action. Keep API verification distinct from limited issuer bootstrap and from liveness.
