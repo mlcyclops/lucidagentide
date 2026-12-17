@@ -6967,3 +6967,9 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - Shipped locally in ef0796ce5d: keep handover replies in the drain, validate setup progress and display the reported service state. See ADR-0811. Pending push on the release branch only.
 - Verified: 39 cluster tests and one focused Console asset test passed. Two planned handovers with disposable nodes returned correlated CLI results and clean exits. Console browser checks used synthetic responses, not a live administrator session.
 - Next: rebuild both release profiles from the new revision, verify approved media and exercise supervisor restart, result storage failure and witness recovery in an authorized host lab. No publication or deployment.
+
+## 2026-12-16: Sign-in and release profile verification
+
+- Fixed signed-out access in c2b42316f7. The setup helper no longer replaces the login form. Verified both forms, the notice, idle lock and direct passwordless entry. All 34 Console tests passed. Browser checks used synthetic responses, not a live administrator account.
+- Windows: 2,308 binary tests passed with 10 ignored. Integration targets passed, including 26 deployment script cases. Ran the separate negative release-feature guard. Clean Standard and High builds passed artifact scans and disposable media drills. High initially encountered access denied during a directory rename. Staging also refused inconsistent loader inventories in a stripped Windows environment. Inventory checks remain strict.
+- Release branch only. Before any distribution, reproduce on clean target hosts, resolve any loader variation, independently approve the inventory and verify signed service recovery. No publication or deployment.
