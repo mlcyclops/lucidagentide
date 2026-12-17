@@ -695,12 +695,15 @@ impl CaptionReceipts {
 /// A stay can outlive a seat. Keep the private catch-up boundary across disconnects too.
 struct RoomWindow {
     since: f64,
+    // The first join in this stay, independent of later changes to late history.
+    joined_rseq: i64,
     origin: Option<[u8; 32]>,
     floor: i64,
 }
 
 struct Stay {
     start: f64,
+    start_rseq: i64,
     /// In memory only. Neither the identifier nor its binding enters the wire history or the journal.
     receipts: CaptionReceipts,
     seen: IndexMap<String, RoomWindow>,
@@ -716,8 +719,8 @@ struct Stay {
 }
 
 impl Stay {
-    fn new(start: f64, seen: IndexMap<String, RoomWindow>, late_history: bool) -> Stay {
-        Stay { start, seen, late_history, receipts: CaptionReceipts::default(), chat_stay: String::new(), chat_catchup: None, captioning: Obj::new(), caption_requested: false, captioner_removed: false }
+    fn new(start: f64, start_rseq: i64, late_history: bool) -> Stay {
+        Stay { start, start_rseq, seen: IndexMap::new(), late_history, receipts: CaptionReceipts::default(), chat_stay: String::new(), chat_catchup: None, captioning: Obj::new(), caption_requested: false, captioner_removed: false }
     }
 }
 
@@ -4335,7 +4338,7 @@ impl Hub {
         let now = pj::now();
         let creates = !st.stays.contains_key(room);
         if creates {
-            st.stays.insert(room.to_string(), Stay::new(now, IndexMap::new(), late_history));
+            st.stays.insert(room.to_string(), Stay::new(now, join_rseq, late_history));
             st.wave3_stay_created(room, who, ext);
             if late_history {
                 st.info(format!("options room={room} principal={} late_history=on why=created", who.principal));
@@ -4343,11 +4346,11 @@ impl Hub {
         }
         let stay = st.stays.get_mut(room).expect("the stay");
         let mut late_join = stay.late_history && !stay.seen.contains_key(&who.principal);
-        let window = stay.seen.entry(who.principal.clone()).or_insert(RoomWindow { since: now, origin, floor: 0 });
+        let window = stay.seen.entry(who.principal.clone()).or_insert(RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: 0 });
         if handoff {
-            *window = RoomWindow { since: now, origin, floor: join_rseq };
+            *window = RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: join_rseq };
         }
-        let prior_floor = window.floor;
+        let prior_floor = window.floor.max(if late_join { stay.start_rseq } else { 0 });
         let (stay_start, stay_late) = (stay.start, stay.late_history);
         let peer_id = peer.peer_id.clone();
         st.add_peer(peer);
@@ -5408,13 +5411,7 @@ impl Hub {
         let mut st = self.st.lock();
         st.owned(peer_id, who)?;
         let room = st.peers[peer_id].room.clone();
-        let now = pj::now();
-        let stay = st.stays.entry(room.clone()).or_insert_with(|| {
-            let mut seen = IndexMap::new();
-            seen.insert(who.principal.clone(), RoomWindow { since: now, origin: caption_origin(who, None), floor: 0 });
-            Stay::new(now, seen, false)
-        });
-        let changed = stay.late_history != late;
+        let changed = st.stays[&room].late_history != late;
         let attendance = Value::Bool(st.pa_attendance_on());
         if changed {
             if let Some(stay) = st.stays.get_mut(&room) {
@@ -5453,8 +5450,11 @@ impl Hub {
         }
         let stay = &st.stays[&p.room];
         let window = &stay.seen[&who.principal];
-        let after = after.max(window.floor);
-        let start = (if stay.late_history { stay.start } else { window.since }).max(pj::now() - CATCHUP_WINDOW);
+        // The wall clock limits age but cannot order two events in the same tick.
+        // Late history never overrides an admission or device handoff boundary.
+        let (start, floor) = if stay.late_history { (stay.start, stay.start_rseq) } else { (window.since, window.joined_rseq) };
+        let after = after.max(window.floor).max(floor);
+        let start = start.max(pj::now() - CATCHUP_WINDOW);
         let lines: Vec<Value> = st
             .rooms
             .get(&p.room)
@@ -8736,6 +8736,31 @@ mod tests {
         let expired = pj::now() + st.history_s + 1.0;
         st.prune(expired);
         assert!(st.room_seq.is_empty());
+    }
+
+    #[test]
+    fn caption_repair_orders_equal_timestamps_and_respects_late_history_changes() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        h.caption(&a, &ann, "before", None, None, None).unwrap();
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        h.caption(&a, &ann, "after", None, None, None).unwrap();
+        {
+            let mut st = h.st.lock();
+            let tick = st.stays["ops"].seen[&ben.principal].since;
+            for line in st.rooms.get_mut("ops").unwrap() {
+                line.insert("ts".into(), f(tick));
+            }
+        }
+        let read = || h.room_captions(&b, &ben, "0", "10").unwrap()["lines"].as_array().unwrap().iter()
+            .map(|line| line["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(read(), ["after"]);
+        h.room_options(&a, &ann, Some(&json!(true))).unwrap();
+        assert_eq!(read(), ["before", "after"]);
+        h.room_options(&a, &ann, Some(&json!(false))).unwrap();
+        assert_eq!(read(), ["after"]);
     }
 
     #[test]
