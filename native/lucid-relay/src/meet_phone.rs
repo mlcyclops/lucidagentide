@@ -1128,6 +1128,7 @@ impl Hub {
 // ── the webhook listener (section 4) ─────────────────────────────────────────────────────────────────────────
 
 struct Port {
+    profile: Arc<crate::meet_hub::pc::ProfileGate>,
     hub: Arc<Hub>,
     tls: Arc<rustls::ServerConfig>,
     from: Vec<Cidr>,
@@ -1156,7 +1157,7 @@ fn spawn_routes(cfg: &Cfg, hub: Arc<Hub>) -> Result<(), String> {
     std::thread::Builder::new()
         .name("relay-phone-routes".into())
         .spawn(move || loop {
-            if !hub.serving() {
+            if !hub.serving() || hub.pc_government_mismatch() {
                 std::thread::sleep(std::time::Duration::from_secs(ROUTES_WAIT_S));
                 continue;
             }
@@ -1203,7 +1204,7 @@ pub fn start(settings: &Settings, hub: Arc<Hub>) -> Result<(), String> {
     spawn_routes(&cfg, hub.clone())?;
     let tls = crate::meet_tls::webhook_tls_config(settings)?;
     let listener = TcpListener::bind((cfg.host.as_str(), cfg.port)).map_err(|e| format!("cannot listen on {}:{} (phone.webhook_listen): {e}", cfg.host, cfg.port))?;
-    let port = Arc::new(Port { hub, tls, from: cfg.from.clone(), open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
+    let port = Arc::new(Port { profile: hub.pc_profile_gate(), hub, tls, from: cfg.from.clone(), open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-phone-webhooks".into())
         .spawn(move || {
@@ -1308,6 +1309,11 @@ fn one(port: &Port, reader: &mut BufReader<Tls>) -> std::io::Result<bool> {
     }
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body)?;
+    if port.profile.blocked() {
+        let (status, payload) = crate::meet::profile_refusal();
+        answer(reader.get_mut(), status, &payload)?;
+        return Ok(false);
+    }
     let (status, out) = match check(port, &head, &body) {
         Err((status, why)) => {
             log_info(&format!("phone webhook refused status={status} why={}", kv(why)));
@@ -1439,6 +1445,24 @@ mod tests {
         assert!(h.st.lock().phone_configure(&s).is_ok());
         let mut st = h.st.lock();
         assert!(st.phone_configure(&m::Settings::default()).is_ok() && st.ph.cfg.is_none());
+    }
+
+    #[test]
+    fn dod1_phone_listener_rechecks_policy_after_startup() {
+        use crate::meet::profile_tests::{refused as profile_refused, request, Site};
+        let site = Site::new();
+        let port = Port {
+            profile: site.relay.hub.pc_profile_gate(), hub: site.relay.hub.clone(),
+            tls: crate::meet_tls::webhook_tls_config(&site.relay.settings).unwrap(),
+            from: Vec::new(),
+            open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new(),
+        };
+        let call = || request(&site.client, "POST", WEBHOOK_PATH, |tcp, peer| serve(&port, tcp, &address_of(&peer)));
+        profile_refused(&call());
+        site.set_government(false);
+        assert_eq!(call().status, 401);  // normal unsigned webhook refusal
+        site.set_government(true);
+        profile_refused(&call());
     }
 
     #[test]

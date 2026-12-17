@@ -1440,6 +1440,7 @@ impl Hub {
 // ── the nodes port ────────────────────────────────────────────────────────────────────────────────────────────
 
 struct Port {
+    profile: Arc<crate::meet_hub::pc::ProfileGate>,
     hub: Arc<Hub>,
     tls: Arc<rustls::ServerConfig>,
     open: Arc<crate::meet::ConnGate>,
@@ -1460,7 +1461,7 @@ pub fn start(settings: &Settings, hub: Arc<Hub>) -> Result<(), String> {
     }
     let tls = crate::meet_tls::api_tls_config(settings)?;
     let listener = TcpListener::bind((settings.host.as_str(), port)).map_err(|e| format!("cannot listen on {}:{port} (nodes_port): {e}", settings.host))?;
-    let port = Arc::new(Port { hub, tls, open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
+    let port = Arc::new(Port { profile: hub.pc_profile_gate(), hub, tls, open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-nodes".into())
         .spawn(move || {
@@ -1591,6 +1592,11 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8
                 return Ok(false);
             }
         }
+    }
+    if port.profile.blocked() {
+        let (status, payload) = crate::meet::profile_refusal();
+        answer(reader.get_mut(), status, &payload)?;
+        return Ok(false);
     }
     let (status, out) = match route(&port.hub, &head.method, &path, der, &body, address) {
         None => (404, obj([("error", Value::from("unknown path"))])),
@@ -1882,6 +1888,23 @@ mod tests {
         assert_eq!(st.nodes.codes[&crate::codec::sha256_hex(unused.as_bytes())].used, 0.0);
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(!text.contains(&code) && !text.contains(&unused));
+    }
+
+    #[test]
+    fn dod1_nodes_listener_rechecks_policy_after_startup() {
+        use crate::meet::profile_tests::{refused as profile_refused, request, Site};
+        let site = Site::new();
+        let port = Port {
+            profile: site.relay.hub.pc_profile_gate(), hub: site.relay.hub.clone(),
+            tls: crate::meet_tls::api_tls_config(&site.relay.settings).unwrap(),
+            open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new(),
+        };
+        let call = || request(&site.client, "GET", "/v1/nodes", |tcp, peer| serve(&port, tcp, &address_of(&peer)));
+        profile_refused(&call());
+        site.set_government(false);
+        assert_eq!(call().status, 403);  // normal missing client certificate refusal
+        site.set_government(true);
+        profile_refused(&call());
     }
 
     #[test]

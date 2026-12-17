@@ -698,6 +698,7 @@ impl Hub {
 // ── the callback listener (section 10.1) ─────────────────────────────────────────────────────────────────────
 
 struct Port {
+    profile: Arc<crate::meet_hub::pc::ProfileGate>,
     hub: Arc<Hub>,
     tls: Arc<rustls::ServerConfig>,
     cfg: Arc<Cfg>,
@@ -712,7 +713,7 @@ pub fn start(settings: &Settings, hub: Arc<Hub>) -> Result<(), String> {
     let Some(cfg) = hub.st.lock().sms.cfg.clone() else { return Ok(()) };
     let tls = crate::meet_tls::webhook_tls_config(settings)?;
     let listener = TcpListener::bind((cfg.host.as_str(), cfg.port)).map_err(|e| format!("cannot listen on {}:{} (phone.sms.callback_listen): {e}", cfg.host, cfg.port))?;
-    let port = Arc::new(Port { hub, tls, cfg: cfg.clone(), open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
+    let port = Arc::new(Port { profile: hub.pc_profile_gate(), hub, tls, cfg: cfg.clone(), open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-sms-callbacks".into())
         .spawn(move || {
@@ -803,6 +804,10 @@ fn one(port: &Port, reader: &mut BufReader<Tls>) -> std::io::Result<bool> {
     if head.method != "GET" || !token_path(&port.cfg, &path) {
         error(reader.get_mut(), 404, UNKNOWN)?;
         return Ok(keep);
+    }
+    if port.profile.blocked() {
+        error(reader.get_mut(), 503, crate::meet_tls::GOV_MISMATCH_WORDS)?;
+        return Ok(false);
     }
     if port.hub.sms_inbound(&crate::meet::parse_query(&query)) {
         answer(reader.get_mut(), 200, "text/plain", b"ok")?;
@@ -1087,6 +1092,24 @@ mod tests {
         assert_eq!(media_of("https://x.test/a.jpg, http://x.test/b.png ftp://x.test/c"), vec!["https://x.test/a.jpg", "http://x.test/b.png"]);
         assert_eq!(api_url("https://voip.ms").unwrap(), (true, "voip.ms".to_string(), 443, "/".to_string()));
         assert_eq!(api_url("http://localhost:81?x=1").unwrap(), (false, "localhost".to_string(), 81, "/?x=1".to_string()));
+    }
+
+    #[test]
+    fn dod1_sms_listener_rechecks_policy_after_startup() {
+        use crate::meet::profile_tests::{refused as profile_refused, request, Site};
+        let site = Site::new();
+        let port = Port {
+            profile: site.relay.hub.pc_profile_gate(), hub: site.relay.hub.clone(),
+            tls: crate::meet_tls::webhook_tls_config(&site.relay.settings).unwrap(),
+            cfg: Arc::new(parse(&sms_settings("http://127.0.0.1:9/api")).unwrap()),
+            open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new(),
+        };
+        let call = || request(&site.client, "GET", &format!("{CALLBACK_PREFIX}{TOKEN_TEXT}"), |tcp, peer| serve(&port, tcp, &address_of(&peer)));
+        profile_refused(&call());
+        site.set_government(false);
+        assert_eq!(call().status, 200);  // valid callback path, no message to store
+        site.set_government(true);
+        profile_refused(&call());
     }
 
     #[test]
