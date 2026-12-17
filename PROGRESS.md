@@ -6943,7 +6943,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
 
-## 2026-12-16: Meet review pair (ADR-0741, workspace ADR-0422)
+## 2026-12-16: Meet review pair (ADR-0809, workspace ADR-0422)
 
 - **shipped:** local only, pending push on `review/q4-relay-1216`: `f6c7e9a949a8`. Protect profile boundaries, enrollment, reset grants, support ownership, caption receipts, retained-history recovery and release checks. Standard 147 selected tests, FIPS feature 71. Separate HTTPS selections 24 and 15 against the disposable lab build. Both release profiles passed three artifact checks, plus the separate negative build test. Cargo audit passed with unmaintained chrono, chrono-tz and rustls-pemfile warnings.
 - **stubbed:** none. Unsigned local executables. SHA-256 standard `96842fa8b200a8d24ecdf41d5795faaa972d0f29f62b70bd667037c50151d09d`; FIPS feature `5b68bee14642f734365188bfcdaf67f7f636a03857af4f51fe19898a94626c1f` with matching runtime DLL `1d184141919177d8123c60fe1626e1b7abff9958484d82aee8935eb08061cbef`; lab `a082bc5dc62228a93e862263beab180b35f70f0f3ea7afadd50466727bf366d5`. The Windows FIPS test process needed the built DLL directory on its search path.
@@ -6984,3 +6984,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 
 - The earlier release branch through 955ea12a77 was pushed for review. ae7efcf66c applies the service gate to phone, SMS and node requests. bfd37eb30a checks protected state and the response after blocking work. This record accompanies those changes for draft review only.
 - Focused Windows checks passed 55 cases, including policy changes during registration and renewal. Locked Rust tests passed 2,384 with 11 ignored. Ran the separate negative feature guard and 23 High checks. Both release profiles passed four media and four artifact checks each. Verify application service identity, signer reconciliation, installed loader and restart on authorized hosts. No deployment or certification.
+
+## 2026-12-17: Meet draft #874
+
+- Review only. At b51c623855 the PR gate found a duplicate decision number and flagged the HTTPS fixture. ADR-0809 now identifies delivery. The test-only TLS floor at 5ffe1f9d79 passed all four media checks against each previously verified profile. No release binary changes.
+- Next: the repository administrator must configure authorized read access for the conformance workflow. Its token precheck failed before tests. Check the paired reference before rerunning. Do not merge or publish from these checks.
