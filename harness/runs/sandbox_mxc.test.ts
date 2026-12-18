@@ -71,7 +71,15 @@ describe("mxcRequest + mxcArgs", () => {
     expect(r.process.cwd).toBe("C:\\work\\repo");
     expect(r.containerId).toBe(MXC_CONTAINER_ID);
     expect(r.version).toBe(MXC_SCHEMA_VERSION);
-    expect(r.ui).toEqual({ disable: true });
+    // P-SANDBOX.20 (ADR-0810): Win32k stays on (omp's native addon imports user32); clipboard and input injection stay off.
+    expect(r.ui).toEqual({ disable: false, clipboard: "none", injection: false });
+    expect(decode(mxcProbeArgv("C:\\mxc\\wxc-exec.exe", "C:\\tmp\\probe").slice(1)).ui).toEqual(r.ui);
+  });
+  test("the engine's PATH rides inside the request, because the container starts from the user's default environment", () => {
+    const path = "C:\\r\\tools\\git-broker;C:\\LUCID\\resources\\runtimes;C:\\WINDOWS\\system32";
+    expect(mxcRequest(NET_ON, { ...ctx, path }, "base-container").process.env).toContain(`PATH=${path}`);
+    expect(mxcRequest(NET_OFF, { ...ctx, path }, "base-container").process.env).toEqual([`PATH=${path}`]);
+    expect(mxcRequest(NET_OFF, ctx, "base-container").process.env.some((e) => e.startsWith("PATH="))).toBe(false);
   });
   test("the proxy env rides INSIDE the request (the container inherits nothing from the executor), layered over MXC's defaults; absent when network-off", () => {
     const on = mxcRequest(NET_ON, ctx, "appcontainer-dacl");

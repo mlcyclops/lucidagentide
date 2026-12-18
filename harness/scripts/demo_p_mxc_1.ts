@@ -14,7 +14,9 @@
 //   (f) one flipped byte in the executor refuses before any child starts, naming both hashes; a malformed
 //       request refuses in --dry-run;
 //   (g) the posture carries the backend and its tier;
-//   (i) no request file: the plan carries the request on argv and names no path on disk.
+//   (i) no request file: the plan carries the request on argv and names no path on disk;
+//   (j) P-SANDBOX.20 (ADR-0810): omp's bin shim finds bun only with the engine's PATH in the request, and
+//       omp's native addon loads only with Win32k on (clipboard and input injection still off).
 // (h), every prior demo staying green, is `make test`.
 //
 // Run: bun run harness/scripts/demo_p_mxc_1.ts
@@ -25,7 +27,7 @@ import { join } from "node:path";
 import { MXC_ASSETS } from "../runs/mxc_assets.ts";
 import { caps } from "../runs/profiles.ts";
 import { resolveBackend, APPCONTAINER_MONIKER } from "../runs/sandbox_exec.ts";
-import { MXC_CONTAINER_ID, MxcBackend, mxcArgs, mxcProbeArgv, mxcProbePassed, mxcRequest, type MxcHost } from "../runs/sandbox_mxc.ts";
+import { MXC_CONTAINER_ID, MxcBackend, mxcArgs, mxcProbeArgv, mxcProbePassed, mxcRequest, type MxcHost, type MxcRequest } from "../runs/sandbox_mxc.ts";
 import { mxcHost, mxcRoundTripProbe, parseMxcProbe, verifiedMxcExecutors } from "../../desktop/mxc_runtime.ts";
 
 const fail = (m: string): never => { console.error(`FAIL: ${m}`); process.exit(1); };
@@ -122,6 +124,25 @@ ok(!existsSync(parentTarget), `a write to the workspace's parent was refused (${
 const profileTarget = join(homedir(), `lucid-mxc-escape-${Date.now()}.txt`);
 await run([live.host.exe, ...mxcArgs(reqOff, ["cmd.exe", "/c", `echo out > `])]);
 ok(!existsSync(profileTarget), "a write into the user profile was refused");
+
+console.log("\n[j] P-SANDBOX.20 (ADR-0810): what the agent runtime needs to start inside the container");
+// omp.exe is bun's bin shim: it finds bun.exe by PATH, and the container starts from the user's default PATH.
+const shim = join(import.meta.dir, "..", "..", "node_modules", ".bin", "omp.exe");
+const bunDir = join(bun, "..");
+const shimCtx = { workspace: ws, grantRx: [bunDir, join(shim, "..")] };
+const noPath = await run([live.host.exe, ...mxcArgs(mxcRequest(caps("trusted-local"), shimCtx, live.host.tier), [shim, "--version"])]);
+ok(noPath.code !== 0 && noPath.err.includes("bun is not installed in %PATH%"), `without the engine's PATH the shim finds no bun (exit ${noPath.code})`);
+const withPath = await run([live.host.exe, ...mxcArgs(mxcRequest(caps("trusted-local"), { ...shimCtx, path: `${bunDir};${process.env.PATH ?? ""}` }, live.host.tier), [shim, "--version"])]);
+ok(!withPath.err.includes("bun is not installed in %PATH%"), `with the engine's PATH in the request the shim starts bun (exit ${withPath.code}${withPath.code ? `: ${withPath.err.trim().split(/\r?\n/)[0]?.slice(0, 80)}` : `, ${withPath.out.trim()}`})`);
+// omp's native addon imports user32 and gdi32; with Win32k cut (ui.disable true) its initialization fails.
+const natives = join(import.meta.dir, "..", "..", "node_modules", "@oh-my-pi", `pi-natives-win32-${process.arch}`, `pi_natives.win32-${process.arch}.node`);
+// process.dlopen, not require: require lists the addon's folder, which a read-only grant does not allow.
+const loadNatives = [bun, "-e", `process.dlopen({ exports: {} }, ${JSON.stringify(natives)}); console.log("natives-loaded")`];
+const nativesCtx = { workspace: ws, grantRx: [bunDir, join(natives, "..")] };
+const uiOn = await run([live.host.exe, ...mxcArgs(mxcRequest(caps("trusted-local"), nativesCtx, live.host.tier), loadNatives)]);
+ok(uiOn.out.includes("natives-loaded"), `the native addon loads under the engine's UI posture, clipboard and injection off (exit ${uiOn.code})`);
+const uiCut = await run([live.host.exe, ...mxcArgs({ ...mxcRequest(caps("trusted-local"), nativesCtx, live.host.tier), ui: { disable: true } } as unknown as MxcRequest, loadNatives)]);
+ok(!uiCut.out.includes("natives-loaded"), `with ui.disable true it does not (exit ${uiCut.code}): the old posture kept omp from starting`);
 rmSync(demoRoot, { recursive: true, force: true });
 
 console.log("\n[f] a malformed request refuses in --dry-run");

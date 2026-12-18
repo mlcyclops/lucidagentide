@@ -196,6 +196,11 @@ export interface SandboxCtx {
   /** P-SANDBOX.9: TEMP/TMP for the contained child. The user's %TEMP% is not granted to the container,
    *  so bun and omp need a temp dir inside a granted rw tree. AppContainer only. */
   tmpDir?: string;
+  /** P-SANDBOX.20 (ADR-0810): the PATH the contained child runs with (the engine's, git broker shim first).
+   *  The helper's child inherits the engine's environment, so only MXC reads this: an MXC container starts
+   *  from the user's default environment, whose PATH names no bun the container can read, and omp's
+   *  `omp.exe` shim then exits 255 ("bun is not installed in %PATH%") before omp starts. */
+  path?: string;
 }
 
 /** The subset of the egress proxy's endpoint the sandbox needs to steer a child at it. Mirrors
@@ -359,11 +364,14 @@ function osReadable(p: string): boolean {
   return /^[a-z]:\\windows(\\|$)/.test(n) || /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(n);
 }
 
-export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; bunBin?: string | null; ompBin?: string | null; shellPath?: string | null; gitRoot?: string | null }): {
+/** What the contained agent runtime is granted (P-SANDBOX.9, ADR-0386): see `SandboxCtx`. */
+export interface AppContainerRuntimeGrants {
   grantRx: string[];
   grantRw: string[];
   tmpDir: string;
-} {
+}
+
+export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; bunBin?: string | null; ompBin?: string | null; shellPath?: string | null; gitRoot?: string | null }): AppContainerRuntimeGrants {
   const w = win32Path;
   const under = (child: string, parent: string) => {
     const rel = w.relative(parent, child);
