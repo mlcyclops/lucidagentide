@@ -29616,3 +29616,8 @@ A dock over the titlebar also hid the handle that moves the window.
 
 - **Decision**: At the 1,000-ticket limit, a new case may replace only the oldest closed ticket. When no slot is available, return HTTP 409 without writing. Keep replies and administrative disposition available under their existing limits.
 - **Tradeoff**: Administrators must close resolved tickets to free capacity. Maintain the existing file format, certificate ownership, 90-day closed-ticket expiry and node-local storage.
+
+## ADR-0816: Declare Windows compatibility in the relay executable (2026-12-17)
+
+- **Decision**: Embed the Windows 10 and 11 compatibility declaration in the MSVC relay binary. Keep the default privilege level and the signed inventory format. No additional Rust flags, loader exceptions or changes to machine policy.
+- **Reason**: On the test host an unmanifested native probe loaded apphelp.dll only on the first launch of a fresh copy. The same probe with the compatibility declaration had identical module sets on three launches in each of two directories. A target with different dependencies must still fail verification.

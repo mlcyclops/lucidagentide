@@ -7,6 +7,13 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 fn main() {
+    if env::var("TARGET").unwrap().ends_with("-windows-msvc") {
+        // Declare modern Windows compatibility so a fresh copy and a subsequent launch
+        // use the same loader policy. The release verifier still requires an exact match.
+        let manifest = std::path::Path::new(&env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("release/windows.manifest");
+        println!("cargo:rustc-link-arg-bin=lucid-relay=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg-bin=lucid-relay=/MANIFESTINPUT:{}", manifest.display());
+    }
     // Cargo calls profiles inheriting from release "release" too. Use the actual profile
     // directory, so an optimized lab build can never advertise itself as release.
     let out = std::path::PathBuf::from(env::var_os("OUT_DIR").unwrap());

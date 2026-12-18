@@ -7000,3 +7000,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 
 - Local only, pending review before push. Preserve open and answered cases at the storage limit. Return a conflict for a new case when all slots are active. No migration or new route.
 - Fifteen focused offline tests passed, including capacity, replies, retention, storage errors, handover and Console status. Rebuild binaries before using this revision. No release or deployment.
+
+## 2026-12-17: Windows relay compatibility
+
+- Local only. Embed the compatibility declaration for MSVC builds of lucid-relay. The release verifier and dependency checks are unchanged. Rebuild Standard and High before using the new executable.
+- Validate fresh copies and signed inventory staging on the target. No service installation or activation. Await explicit push approval.
