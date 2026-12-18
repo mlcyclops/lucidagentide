@@ -29631,3 +29631,8 @@ A dock over the titlebar also hid the handle that moves the window.
 
 - **Decision**: Hold membership log entries until admission. A canceled wait creates neither a visit nor a departure. Advance the caption recovery boundary at admission or cancellation. Do not use a pending request alone for a lobby exemption. Keep the current member's history policy separate from media recovery.
 - **Reason**: Recording a waiting seat as a visitor could make its unapproved interval readable after leaving. A new stay creator is not a late joiner. An ordered departure, when retained, resolves ordinary catch-up even across a backward clock step.
+
+## ADR-0819: Carry a recovery cutoff across room lifetimes (2026-12-17)
+
+- **Decision**: Keep a sparse optional admission_floors section alongside left, keyed by principal and room only for existing departures. A pending value of -1 resolves to the retained sequence tail on reload. Admission or cancellation fixes the cutoff. A genuine departure removes it. Expire with left. Journal additions, updates and section removal with the other room state.
+- **Reason**: A stay ends before a past member's ordinary catch-up right expires. A wait must not grant that right, nor let an existing right replay held messages. No membership or consent decision can be inferred from a cutoff. Existing state without it remains readable. Older readers cannot enforce the new boundary.

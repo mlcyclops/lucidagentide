@@ -7013,3 +7013,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 ## 2026-12-17: Admission and room history
 
 - Record only admitted visits. Preserve the recovery boundary after cancellation and ordinary catch-up for the creator of a new stay. Rebuild and pair before release. No distribution.
+
+## 2026-12-17: Recovery across stays
+
+- Keep delayed admission distinct from first contact. Preserve the recovery cutoff through saved restarts, transfer a departing host's role to an admitted participant and restrict option changes to members. Pair and verify before distribution.

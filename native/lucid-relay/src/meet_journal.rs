@@ -562,6 +562,12 @@ impl State {
             let marks = j.nodes.entry(name.to_string()).or_default();
             diff_obj(&mut vec![name.to_string()], marks, o, 0, &mut ops);
         }
+        if !self.admission_floors.is_empty() {
+            let marks = j.nodes.entry("admission_floors".to_string()).or_default();
+            diff_obj(&mut vec!["admission_floors".to_string()], marks, &self.admission_floors, 0, &mut ops);
+        } else if j.nodes.remove("admission_floors").is_some() {
+            ops.push(Value::Array(vec![Value::from("del"), path_value(&["admission_floors".to_string()])]));
+        }
         // FE-1p 2.3 `orgs` (MR-2a S3: the change log may not miss a key), compared field by field; gone as a whole
         match self.orgs.as_ref().map(|o| o.to_value(true)) {
             Some(Value::Object(o)) => {
@@ -885,6 +891,37 @@ mod tests {
         let now = h.st.lock().snapshot();
         assert_eq!(differ(&again.st.lock().snapshot(), &now), Vec::<String>::new());
         assert_eq!(differ(&pj::dumps(&Value::Object(read_state(&dir).unwrap())), &now), Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn room_wait_cutoff_survives_journal_restart_without_changing_the_past_visit() {
+        let dir = scratch();
+        let h = hub_on(&dir);
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let join = |hub: &Hub, who: &Identity| hub.join("ops", who, "", false, None).unwrap();
+        let a = pj::text_of(&join(&h, &ann), "peer");
+        let b = pj::text_of(&join(&h, &ben), "peer");
+        h.leave(&b, &ben).unwrap();
+        h.save_synced().unwrap();
+        h.recording(&a, &ann, Some(&json!(true)), Some(&json!(true)), None).unwrap();
+        assert_eq!(h.recording(&a, &ann, Some(&json!(true)), None, None).unwrap()["on"], true);
+        let held = join(&h, &ben);
+        assert_eq!(held["admission_pending"], true);
+        h.caption(&a, &ann, "held", None, None, None).unwrap();
+        h.save_synced().unwrap();
+        assert_eq!(join(&hub_on(&dir), &ben)["missed"]["lines"], json!([]));
+        h.leave(&pj::text_of(&held, "peer"), &ben).unwrap();
+        h.caption(&a, &ann, "after", None, None, None).unwrap();
+        h.save_synced().unwrap();
+        let again = hub_on(&dir);
+        let back = join(&again, &ben);
+        assert_eq!(back["missed"]["lines"].as_array().unwrap().len(), 1);
+        assert_eq!(back["missed"]["lines"][0]["text"], "after");
+        again.leave(&pj::text_of(&back, "peer"), &ben).unwrap();
+        again.save_synced().unwrap();
+        assert!(!read_state(&dir).unwrap().contains_key("admission_floors"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

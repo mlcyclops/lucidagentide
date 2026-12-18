@@ -763,6 +763,8 @@ pub struct State {
     invites: journal::Kept,
     rooms: journal::Kept,
     left: Obj,
+    // Sparse recovery cutoff, never a grant of membership. Bounded by left.
+    admission_floors: Obj,
     renewals: Obj,
     renewed: Obj,
     enrollments: Obj,
@@ -2662,6 +2664,15 @@ impl State {
         }
     }
 
+    // A prior departure can authorize catch-up even after the stay ends.
+    // Never create such a departure for a waiting seat.
+    fn hold_recovery(&mut self, principal: &str, room: &str, floor: i64) {
+        if as_obj(self.left.get(principal)).is_some_and(|row| row.contains_key(room)) {
+            obj_mut(&mut self.admission_floors, principal).insert(room.into(), Value::from(floor));
+            self.dirty = true;
+        }
+    }
+
     /// Only admitted seats start a visit. A pending seat still has a recovery
     /// boundary, but is not a past member if it disconnects before admission.
     fn log_admission(&mut self, room: &str, id: &str) {
@@ -2691,9 +2702,15 @@ impl State {
             p.acked_rseq = floor;
             // Accepting now cannot authorize the content of the consent wait.
             if let Some(window) = self.stays.get_mut(room).and_then(|s| s.seen.get_mut(&p.who.principal)) {
+                if !window.admitted {
+                    window.since = pj::now();
+                    window.joined_rseq = floor;
+                    window.admitted = true;
+                }
                 window.floor = floor;
-                window.admitted = true;
             }
+            let principal = p.who.principal.clone();
+            self.hold_recovery(&principal, room, floor);
             self.log_admission(room, &id);
             self.onc_admitted(&id);
             let host_here = self.stage_host(room).map(|h| self.peers.contains_key(&h)).unwrap_or(false);
@@ -2777,6 +2794,7 @@ impl State {
         let now = pj::now();
         if peer.admission_pending {
             let floor = self.rseq(&peer.room);
+            self.hold_recovery(&peer.who.principal, &peer.room, floor);
             if let Some(window) = self.stays.get_mut(&peer.room).and_then(|s| s.seen.get_mut(&peer.who.principal)) {
                 window.floor = floor;
             }
@@ -2793,6 +2811,12 @@ impl State {
             ]);
             self.room_log(&peer.room, &mut line);
             obj_mut(&mut self.left, &peer.who.principal).insert(peer.room.clone(), f(now));
+            if let Some(row) = self.admission_floors.get_mut(&peer.who.principal).and_then(Value::as_object_mut) {
+                row.shift_remove(&peer.room);
+                if row.is_empty() {
+                    self.admission_floors.shift_remove(&peer.who.principal);
+                }
+            }
         }
         self.pa_attend_out(&peer);
         self.stage_drop(&peer, why, !end_stay, by);
@@ -2973,6 +2997,12 @@ impl State {
             }
         }
         self.left.retain(|_, v| v.as_object().map(|o| !o.is_empty()).unwrap_or(false));
+        self.admission_floors.retain(|principal, value| {
+            let Some(left) = as_obj(self.left.get(principal)) else { return false };
+            let Some(row) = value.as_object_mut() else { return false };
+            row.retain(|room, _| left.contains_key(room));
+            !row.is_empty()
+        });
         let by_ts = |rows: &mut Obj, key: &str, cut: f64| rows.retain(|_, v| as_obj(Some(v)).map(|r| pj::num(r, key)).unwrap_or(0.0) >= cut);
         by_ts(&mut self.renewals, "ts", mail_cut);
         by_ts(&mut self.renewed, "ts", mail_cut);
@@ -3038,6 +3068,9 @@ impl State {
             ("push_tokens", Value::Object(self.push_tokens.clone())),
             ("ext", Value::Object(self.pr_ext())),
         ]);
+        if !self.admission_floors.is_empty() {
+            out.insert("admission_floors".into(), Value::Object(self.admission_floors.clone()));
+        }
         if let Some(o) = &self.orgs {
             out.insert("orgs".into(), o.to_value(true));
         }
@@ -3496,6 +3529,7 @@ impl Hub {
             invites: journal::Kept::default(),
             rooms: journal::Kept::default(),
             left: Obj::new(),
+            admission_floors: Obj::new(),
             renewals: Obj::new(),
             renewed: Obj::new(),
             enrollments: Obj::new(),
@@ -3619,6 +3653,17 @@ impl Hub {
         st.invites = journal::Kept::new(lines_of(raw.get("invites")));
         st.rooms = journal::Kept::new(lines_of(raw.get("rooms")));
         st.left = section("left");
+        // Live seats disappear on restart. An unfinished hold protects all
+        // retained lines up to the restored tail, not future messages.
+        let mut floors = section("admission_floors");
+        for row in floors.values_mut().filter_map(Value::as_object_mut) {
+            for (room, value) in row {
+                let tail = st.rseq(room);
+                let n = value.as_i64().filter(|n| *n >= 0).unwrap_or(tail);
+                *value = Value::from(n.min(tail));
+            }
+        }
+        st.admission_floors = floors;
         st.renewals = by_device(&section("renewals"));
         st.renewed = by_device(&section("renewed"));
         st.enrollments = only_objects(raw.get("enrollments"));
@@ -4369,14 +4414,22 @@ impl Hub {
                 st.info(format!("options room={room} principal={} late_history=on why=created", who.principal));
             }
         }
+        if pending {
+            st.hold_recovery(&who.principal, room, -1);
+        }
+        let saved_floor = as_obj(st.admission_floors.get(&who.principal)).and_then(|row| pj::as_int(row.get(room))).unwrap_or(0);
         let stay = st.stays.get_mut(room).expect("the stay");
-        let late_join = !creates && stay.late_history && !stay.seen.contains_key(&who.principal);
         let window = stay.seen.entry(who.principal.clone()).or_insert(RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: 0, admitted: false });
-        window.admitted |= !pending;
+        let late_join = !creates && !handoff && stay.late_history && !window.admitted;
+        if !pending && !window.admitted {
+            window.admitted = true;
+            window.since = now;
+            window.joined_rseq = join_rseq;
+        }
         if handoff {
             *window = RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: join_rseq, admitted: window.admitted };
         }
-        let prior_floor = window.floor.max(if late_join { stay.start_rseq } else { 0 });
+        let prior_floor = window.floor.max(saved_floor).max(if late_join { stay.start_rseq } else { 0 });
         let (stay_start, stay_late) = (stay.start, stay.late_history);
         let peer_id = peer.peer_id.clone();
         st.add_peer(peer);
@@ -4393,6 +4446,9 @@ impl Hub {
                 st.stage_mut(room).insert("host".into(), Value::from(peer_id.clone()));
             }
             st.onc_admitted(&peer_id);
+        } else if was_host && !st.onc.kept.contains_key(room) {
+            let successor = st.next_host(room);
+            st.stage_mut(room).insert("host".into(), successor);
         }
         // the organizer of the scheduled meeting in this room takes the host role
         let organizer = st.organizer_host(room, &peer_id);
@@ -4411,6 +4467,8 @@ impl Hub {
             } else if acting_moved || (took_over && stage_before.as_ref().map(|b| *b != st.stage_view(room)).unwrap_or(false)) {
                 st.stage_event(room, "join", &who.principal, Some(&peer_id));
             }
+        } else if took_over && stage_before.as_ref().is_some_and(|s| *s != st.stage_view(room)) {
+            st.stage_event(room, "leave", &who.principal, Some(&peer_id));
         }
         st.wa_joined(room, &peer_id);
         let stage_view = st.stage_view_ext(room);
@@ -5439,6 +5497,9 @@ impl Hub {
         let mut st = self.st.lock();
         st.owned(peer_id, who)?;
         let room = st.peers[peer_id].room.clone();
+        if st.peers[peer_id].admission_pending {
+            return forbidden(ADMISSION_FIRST);
+        }
         let changed = st.stays[&room].late_history != late;
         let attendance = Value::Bool(st.pa_attendance_on());
         if changed {
