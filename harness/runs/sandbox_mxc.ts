@@ -13,7 +13,8 @@
 //   - the container does NOT inherit the executor's environment: proxy steering goes in `process.env`
 //     (`KEY=VALUE` strings) with `inheritDefaultEnv: true`; MXC pins TEMP to the package's own AC\Temp.
 //   - P-SANDBOX.20 (ADR-0810), measured 2026-12-18 on the base-container tier: that default environment's
-//     PATH holds no bun the container can read, so the engine's PATH rides in the request too; and
+//     PATH holds no bun the container can read, so the engine's PATH rides in the request too (with
+//     `OMP_DAEMON_DIR`: the host's omp daemon pipe refuses the container); and
 //     `ui.disable: true` cuts Win32k, which fails every DLL that imports user32 (omp's native addon does).
 //   - `containerId` names the AppContainer profile. Using the helper's moniker (ADR-0174's
 //     `LucidAgentIDE.Sandbox.v1`) makes the ONE-TIME loopback exemption the user already registered
@@ -91,7 +92,7 @@ function dedupe(paths: readonly (string | undefined)[]): string[] {
  *  the same `proxyChildEnv` every backend uses, layered over MXC's default environment. */
 export function mxcRequest(caps: ProfileCaps, ctx: SandboxCtx, tier: MxcTier): MxcRequest {
   const env: Record<string, string> = {};
-  if (ctx.path) env.PATH = ctx.path; // P-SANDBOX.20 (ADR-0810): the default PATH has no bun the container can read
+  if (ctx.env) Object.assign(env, ctx.env); // P-SANDBOX.20 (ADR-0810): the default PATH has no bun the container can read
   if (caps.canNetwork && ctx.proxy) Object.assign(env, proxyChildEnv(ctx.proxy.httpProxyUrl));
   const readwritePaths = dedupe([ctx.workspace, ...(ctx.grantRw ?? []), ctx.tmpDir]);
   const rwKeys = new Set(readwritePaths.map((p) => p.toLowerCase()));

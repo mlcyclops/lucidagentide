@@ -196,11 +196,12 @@ export interface SandboxCtx {
   /** P-SANDBOX.9: TEMP/TMP for the contained child. The user's %TEMP% is not granted to the container,
    *  so bun and omp need a temp dir inside a granted rw tree. AppContainer only. */
   tmpDir?: string;
-  /** P-SANDBOX.20 (ADR-0810): the PATH the contained child runs with (the engine's, git broker shim first).
-   *  The helper's child inherits the engine's environment, so only MXC reads this: an MXC container starts
-   *  from the user's default environment, whose PATH names no bun the container can read, and omp's
-   *  `omp.exe` shim then exits 255 ("bun is not installed in %PATH%") before omp starts. */
-  path?: string;
+  /** P-SANDBOX.20 (ADR-0810): variables the contained child needs set, over what its backend gives it: the
+   *  engine's PATH with the git broker shim first, and omp's daemon directory (`OMP_DAEMON_DIR`). The helper's
+   *  child inherits the engine's environment and gets these on top; an MXC container starts from the user's
+   *  default environment instead, whose PATH names no bun the container can read (omp's `omp.exe` shim then
+   *  exits 255, "bun is not installed in %PATH%"), so MXC carries them in its request. AppContainer only. */
+  env?: Record<string, string>;
 }
 
 /** The subset of the egress proxy's endpoint the sandbox needs to steer a child at it. Mirrors
@@ -636,6 +637,7 @@ export class AppContainerBackend implements SandboxBackend {
       Object.assign(env, proxyChildEnv(ctx.proxy.httpProxyUrl));
     }
     if (ctx.tmpDir) env.TEMP = env.TMP = ctx.tmpDir;
+    if (ctx.env) Object.assign(env, ctx.env); // P-SANDBOX.20 (ADR-0810)
     // `lucid-appcontainer <flags> -- <cmd> <args...>` — the wrapped argv is preserved verbatim after `--`.
     return { cmd: this.helper, args: [...appContainerArgs(caps, ctx), "--", ...argv], env };
   }

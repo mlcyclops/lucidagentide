@@ -132,7 +132,7 @@ const bunDir = join(bun, "..");
 const shimCtx = { workspace: ws, grantRx: [bunDir, join(shim, "..")] };
 const noPath = await run([live.host.exe, ...mxcArgs(mxcRequest(caps("trusted-local"), shimCtx, live.host.tier), [shim, "--version"])]);
 ok(noPath.code !== 0 && noPath.err.includes("bun is not installed in %PATH%"), `without the engine's PATH the shim finds no bun (exit ${noPath.code})`);
-const withPath = await run([live.host.exe, ...mxcArgs(mxcRequest(caps("trusted-local"), { ...shimCtx, path: `${bunDir};${process.env.PATH ?? ""}` }, live.host.tier), [shim, "--version"])]);
+const withPath = await run([live.host.exe, ...mxcArgs(mxcRequest(caps("trusted-local"), { ...shimCtx, env: { PATH: `${bunDir};${process.env.PATH ?? ""}` } }, live.host.tier), [shim, "--version"])]);
 ok(!withPath.err.includes("bun is not installed in %PATH%"), `with the engine's PATH in the request the shim starts bun (exit ${withPath.code}${withPath.code ? `: ${withPath.err.trim().split(/\r?\n/)[0]?.slice(0, 80)}` : `, ${withPath.out.trim()}`})`);
 // omp's native addon imports user32 and gdi32; with Win32k cut (ui.disable true) its initialization fails.
 const natives = join(import.meta.dir, "..", "..", "node_modules", "@oh-my-pi", `pi-natives-win32-${process.arch}`, `pi_natives.win32-${process.arch}.node`);

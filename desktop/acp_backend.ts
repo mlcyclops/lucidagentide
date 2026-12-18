@@ -1036,13 +1036,8 @@ class Backend {
     }
     // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
     // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
-    let acGrants: (AppContainerRuntimeGrants & Pick<SandboxCtx, "path">) | undefined;
-    // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
-    // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
-    let gitShim: Record<string, string> = {};
+    let acGrants: (AppContainerRuntimeGrants & Pick<SandboxCtx, "env">) | undefined;
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
-      gitShim = prependPathOverlay(process.env, join(resolvedRepo().root, "tools", "git-broker"));
-      const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH");
       // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
       let shellPath: string | null = null;
       try { shellPath = parseOmpShellPath(readFileSync(join(homedir(), ".omp", "agent", "config.yml"), "utf8")); } catch { /* no config: omp discovers a shell itself */ }
@@ -1050,10 +1045,15 @@ class Backend {
       // P-SANDBOX.14 (ADR-0394): the admin-approved folders ride every contained spawn (the runtime probe
       // below uses the same ctx, so a grant the helper cannot apply keeps the session off the container).
       const policy = managedPolicyFolderPlan();
-      // P-SANDBOX.20 (ADR-0810): the contained child's PATH is the engine's (broker shim first). The helper's child
-      // inherits it through the plan's env; an MXC container does not, so MXC carries it in its request.
-      const path = Object.values(gitShim)[0] ?? (pathKey ? process.env[pathKey] : undefined);
-      acGrants = { ...acGrants, grantRx: [...acGrants.grantRx, ...policy.grantRx], grantRw: [...acGrants.grantRw, ...policy.grantRw], path };
+      // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
+      // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
+      // P-SANDBOX.20 (ADR-0810): the backend sets the contained child's PATH (the engine's, broker shim first: an MXC
+      // container would otherwise start from the user's default PATH) and gives omp its own daemon directory (the
+      // per-user daemon's pipe refuses an AppContainer, which failed session/new; a contained agent must not
+      // reach an uncontained daemon anyway).
+      const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+      const env: Record<string, string> = { [pathKey]: process.env[pathKey] ?? "", ...prependPathOverlay(process.env, join(resolvedRepo().root, "tools", "git-broker")), OMP_DAEMON_DIR: join(homedir(), ".omp", "run", "daemon-contained") };
+      acGrants = { ...acGrants, grantRx: [...acGrants.grantRx, ...policy.grantRx], grantRw: [...acGrants.grantRw, ...policy.grantRw], env };
       try { mkdirSync(acGrants.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
     }
     const d: SandboxDecision = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: currentWorkspace(), proxy, ...acGrants }, resolution: res });
@@ -1083,7 +1083,7 @@ class Backend {
     this.sandboxExecBlock = null;
     setSandboxState({ backend: res.backend.name, ...(mxc && res.backend.name === "mxc" ? { tier: mxc.tier } : {}), isolated: d.isolated, disclosed: d.disclosed, platform: process.platform, execBlocked: null, proxied: !!proxy, at, ...(res.fallback ? { fallback: res.fallback } : {}) });
     if (d.disclosed) console.error(sandboxDisclosure());
-    return { cmd: d.plan.cmd, args: d.plan.args, env: { ...d.plan.env, ...gitShim }, contained: res.backend.name === "appcontainer" || res.backend.name === "mxc" };
+    return { cmd: d.plan.cmd, args: d.plan.args, env: d.plan.env, contained: res.backend.name === "appcontainer" || res.backend.name === "mxc" };
   }
 
   private async start(): Promise<void> {

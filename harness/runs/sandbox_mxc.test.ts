@@ -75,11 +75,10 @@ describe("mxcRequest + mxcArgs", () => {
     expect(r.ui).toEqual({ disable: false, clipboard: "none", injection: false });
     expect(decode(mxcProbeArgv("C:\\mxc\\wxc-exec.exe", "C:\\tmp\\probe").slice(1)).ui).toEqual(r.ui);
   });
-  test("the engine's PATH rides inside the request, because the container starts from the user's default environment", () => {
-    const path = "C:\\r\\tools\\git-broker;C:\\LUCID\\resources\\runtimes;C:\\WINDOWS\\system32";
-    expect(mxcRequest(NET_ON, { ...ctx, path }, "base-container").process.env).toContain(`PATH=${path}`);
-    expect(mxcRequest(NET_OFF, { ...ctx, path }, "base-container").process.env).toEqual([`PATH=${path}`]);
-    expect(mxcRequest(NET_OFF, ctx, "base-container").process.env.some((e) => e.startsWith("PATH="))).toBe(false);
+  test("the engine's PATH and omp's daemon dir ride inside the request, because the container starts from the user's default environment", () => {
+    const env = { Path: "C:\\r\\tools\\git-broker;C:\\LUCID\\resources\\runtimes;C:\\WINDOWS\\system32", OMP_DAEMON_DIR: "C:\\Users\\me\\.omp\\run\\daemon-contained" };
+    expect(mxcRequest(NET_ON, { ...ctx, env }, "base-container").process.env).toEqual(expect.arrayContaining([`Path=${env.Path}`, `OMP_DAEMON_DIR=${env.OMP_DAEMON_DIR}`, "PI_PROXY=http://127.0.0.1:7788"]));
+    expect(mxcRequest(NET_OFF, { ...ctx, env }, "base-container").process.env).toEqual([`Path=${env.Path}`, `OMP_DAEMON_DIR=${env.OMP_DAEMON_DIR}`]);
   });
   test("the proxy env rides INSIDE the request (the container inherits nothing from the executor), layered over MXC's defaults; absent when network-off", () => {
     const on = mxcRequest(NET_ON, ctx, "appcontainer-dacl");
