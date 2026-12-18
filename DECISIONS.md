@@ -29636,3 +29636,10 @@ A dock over the titlebar also hid the handle that moves the window.
 
 - **Decision**: Keep a sparse optional admission_floors section alongside left, keyed by principal and room only for existing departures. A pending value of -1 resolves to the retained sequence tail on reload. Admission or cancellation fixes the cutoff. A genuine departure removes it. Expire with left. Journal additions, updates and section removal with the other room state.
 - **Reason**: A stay ends before a past member's ordinary catch-up right expires. A wait must not grant that right, nor let an existing right replay held messages. No membership or consent decision can be inferred from a cutoff. Existing state without it remains readable. Older readers cannot enforce the new boundary.
+
+## ADR-0820: Keep public relay checks independent of private code (2026-12-18)
+
+- **Status**: Accepted. Supersedes the public checkout portion of ADR-0326.
+- **Context**: A checkout without persistent credentials still leaves its files readable by later build steps. See [the previous workflow](https://github.com/mlcyclops/lucidagentide/blob/5888ce8d683aa89abf892794db02920eac84073f/.github/workflows/meet-relay-conformance.yml).
+- **Decision**: Hosted runners build and test only this tree. Keep the manual production matrix. Never give public workflows private source, credentials or access to internal runners.
+- **Consequences**: The public job reports only unit tests and a development build. Paired acceptance remains a separate required release review against immutable inputs. A skipped or missing run is not a pass.

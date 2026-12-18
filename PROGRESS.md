@@ -7017,3 +7017,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 ## 2026-12-17: Recovery across stays
 
 - Keep delayed admission distinct from first contact. Preserve the recovery cutoff through saved restarts, transfer a departing host's role to an admitted participant and restrict option changes to members. Pair and verify before distribution.
+
+## 2026-12-18: Separate relay checks from paired acceptance
+
+- ADR-0820: public pull requests run relay unit tests and build the development binary without a private checkout. Retain the manual production checks. Require separate paired evidence before release.
