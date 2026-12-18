@@ -16,7 +16,10 @@ import {
   appContainerProbePassed,
   appContainerRuntimeGrants,
   APPCONTAINER_PROBE_MARKER,
+  carriedAgentEnv,
   discoverGitRoot,
+  WINDOWS_COMMAND_LINE_MAX,
+  windowsCommandLineLength,
   parseOmpShellPath,
   prependPathOverlay,
   proxyChildEnv,
@@ -306,6 +309,25 @@ test("appContainer sets the ctx env (P-SANDBOX.20: PATH with the git broker firs
   const env = { Path: "C:\\r\\tools\\git-broker;C:\\WINDOWS\\system32", OMP_DAEMON_DIR: "C:\\Users\\me\\.omp\\run\\daemon-contained" };
   const plan = AC.wrap(ARGV, caps("trusted-local"), { ...CTX, proxy: PROXY, env });
   expect(plan.env).toMatchObject({ ...env, HTTPS_PROXY: "http://127.0.0.1:8888" });
+});
+
+test("carriedAgentEnv (P-SANDBOX.21): the engine's namespaces and its vault credentials ride into MXC; the user's own environment does not", () => {
+  const env = {
+    LUCID_DEV_URL: "http://127.0.0.1:5319", LUCID_LANE_CHANNEL: "k", PI_SESSION_FILE: "s", OMP_DAEMON_DIR: "d",
+    LUCID_VAULT_REDACT_NAMES: "ANTHROPIC_API_KEY,WS_TOKEN", ANTHROPIC_API_KEY: "sk", WS_TOKEN: "w",
+    GEMINI_API_KEY: "user-set", LUCIDMAC_SUDO_PASSWORD: "x", Path: "C:\\x", EMPTY: undefined,
+  };
+  expect(carriedAgentEnv(env)).toEqual({
+    LUCID_DEV_URL: "http://127.0.0.1:5319", LUCID_LANE_CHANNEL: "k", PI_SESSION_FILE: "s", OMP_DAEMON_DIR: "d",
+    LUCID_VAULT_REDACT_NAMES: "ANTHROPIC_API_KEY,WS_TOKEN", ANTHROPIC_API_KEY: "sk", WS_TOKEN: "w",
+  });
+});
+
+test("windowsCommandLineLength (P-SANDBOX.21) bounds the command line from above, so a too-long contained spawn is caught before it runs", () => {
+  const argv = ["C:\\mxc\\wxc-exec.exe", "--config-base64", "QUJD", "--", "omp", "say \"hi\""];
+  const quoted = argv.map((a) => `"${a.replace(/(["\\])/g, "\\$1")}"`).join(" ");
+  expect(windowsCommandLineLength(argv)).toBeGreaterThanOrEqual(quoted.length);
+  expect(windowsCommandLineLength(["x".repeat(WINDOWS_COMMAND_LINE_MAX)])).toBeGreaterThan(WINDOWS_COMMAND_LINE_MAX);
 });
 
 test("appContainer preserves the wrapped argv verbatim after the -- separator", () => {

@@ -365,6 +365,30 @@ function osReadable(p: string): boolean {
   return /^[a-z]:\\windows(\\|$)/.test(n) || /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(n);
 }
 
+/** PURE (P-SANDBOX.21, ADR-0811): the part of an agent's environment the engine put there: its own namespaces
+ *  (`LUCID_*`: the engine's URLs, tokens and lane channel; `PI_*` and `OMP_*`: omp's settings) and the vault
+ *  credentials it applied or overlaid (named by LUCID_VAULT_REDACT_NAMES). An MXC container starts from the
+ *  user's default environment, which has none of these, so they ride in its request; the rest is the user's
+ *  own environment, which the container already has. */
+export function carriedAgentEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const vault = new Set((env.LUCID_VAULT_REDACT_NAMES ?? "").split(",").filter(Boolean));
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && (/^(LUCID|PI|OMP)_/.test(k) || vault.has(k))) out[k] = v;
+  return out;
+}
+
+/** Windows refuses to start a process whose command line is longer than this many characters. */
+export const WINDOWS_COMMAND_LINE_MAX = 32_767;
+
+/** PURE (P-SANDBOX.21, ADR-0811): an upper bound on the Windows command line `argv` becomes (each argument
+ *  quoted and space-separated, each quote and backslash escaped). An MXC request rides argv as base64, so a
+ *  large environment can push a spawn whose probe passed (`--version`) past the limit. */
+export function windowsCommandLineLength(argv: readonly string[]): number {
+  let n = 0;
+  for (const a of argv) n += a.length + (a.match(/["\\]/g)?.length ?? 0) + 3;
+  return n;
+}
+
 /** What the contained agent runtime is granted (P-SANDBOX.9, ADR-0386): see `SandboxCtx`. */
 export interface AppContainerRuntimeGrants {
   grantRx: string[];

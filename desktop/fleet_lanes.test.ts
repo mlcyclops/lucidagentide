@@ -74,6 +74,37 @@ test("a gate-less argv refuses the lane by NAME and creates nothing", async () =
   expect((await live.status()).lanes).toEqual([]); // no orphan lane in the map
 }, TIMEOUT);
 
+// P-SANDBOX.21 (ADR-0811): lanes run in the main session's sandbox. The lane runs what `contain` returns, and a
+// lane managed policy refuses (it requires isolation the machine cannot give) is a named refusal with no lane.
+test("a lane runs the spawn the sandbox returns for it, with its own id and folder", async () => {
+  const seen: { laneId: string; cmd: string; args: string[]; cwd: string; copy: string | null }[] = [];
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [join(import.meta.dir, "no-such-agent.ts")] }), // would die if run as is
+    contain: async (laneId, spawn, cwd, copy) => { seen.push({ laneId, cmd: spawn.cmd, args: spawn.args, cwd, copy }); return { ...spawn, args: [FAKE] }; },
+    masterModel: () => "master-model-a",
+    sample: async () => healthy,
+  });
+  const r = await live.spawn({ cwd: import.meta.dir });
+  expect(r.ok).toBe(true);
+  expect(r.lane!.status).toBe("awaiting-input");
+  expect(seen).toEqual([{ laneId: r.lane!.id, cmd: "bun", args: [join(import.meta.dir, "no-such-agent.ts")], cwd: import.meta.dir, copy: null }]);
+}, TIMEOUT);
+
+test("a lane the sandbox refuses is a named refusal and leaves no orphan lane", async () => {
+  const refusal = "managed policy requires runtime isolation, but no isolating runtime is available";
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }),
+    contain: async () => { throw new Error(refusal); },
+    masterModel: () => "master-model-a",
+    sample: async () => healthy,
+  });
+  const r = await live.spawn({ cwd: import.meta.dir });
+  expect(r.ok).toBe(false);
+  expect(r.reason).toContain(refusal);
+  expect(r.lane).toBeUndefined();
+  expect((await live.status()).lanes).toEqual([]);
+}, TIMEOUT);
+
 // P-FLEET.L17 (found live): Recover handed omp a model id it did not know, the handshake failed, and the
 // half-built lane stayed in the map as "error": a crashed spoke on the orbit whose Respawn could only
 // fail the same way. A spawn refused in the handshake reports WHY and creates nothing.

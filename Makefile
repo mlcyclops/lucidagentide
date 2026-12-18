@@ -1110,6 +1110,9 @@ demo-P-SANDBOX.18: ## P-SANDBOX.18 (ADR-0424): the AppContainer helper skips a g
 demo-P-SANDBOX.20: ## P-SANDBOX.20 (ADR-0810): the agent starts inside the MXC container: the engine's PATH (git broker first) rides in the request so omp's bin shim finds bun, and Win32k stays on (clipboard and input injection off) so omp's native addon loads; Herd's package is 0.2.2 and imports only the classic pi-tui alias
 	$(BUN) test $(TEST_IGNORES) harness/runs/sandbox_mxc.test.ts plugins/herd/test/stage.test.ts harness/adr_numbering.test.ts
 	$(BUN) run harness/scripts/demo_p_mxc_1.ts
+.PHONY: demo-P-SANDBOX.21
+demo-P-SANDBOX.21: ## P-SANDBOX.21 (ADR-0811): fleet lanes run in the main session's sandbox: a held lane is contained after its spawn is mapped onto the runtime copy (which carries the container runtimes and the ALL APPLICATION PACKAGES read entry), a lane without a holder through startContained; managed require-isolation refuses a lane it cannot contain; the egress proxy keeps its port across engine runs
+	$(BUN) test $(TEST_IGNORES) desktop/fleet_lanes.test.ts desktop/lane_holder.test.ts desktop/lane_runtime.test.ts harness/runs/sandbox_mxc.test.ts harness/runs/sandbox_exec.test.ts harness/adr_numbering.test.ts
 .PHONY: demo-P-GAME.1
 demo-P-GAME.1: ## P-GAME.1: original offline games pass the Preview gate and exercise win/loss/replay from their inline scripts
 	$(BUN) test desktop/arcade_games.test.ts
