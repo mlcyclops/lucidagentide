@@ -29621,3 +29621,8 @@ A dock over the titlebar also hid the handle that moves the window.
 
 - **Decision**: Embed the Windows 10 and 11 compatibility declaration in the MSVC relay binary. Keep the default privilege level and the signed inventory format. No additional Rust flags, loader exceptions or changes to machine policy.
 - **Reason**: On the test host an unmanifested native probe loaded apphelp.dll only on the first launch of a fresh copy. The same probe with the compatibility declaration had identical module sets on three launches in each of two directories. A target with different dependencies must still fail verification.
+
+## ADR-0817: Use room log order to distinguish presence from absence (2026-12-17)
+
+- **Decision**: Match retained room departures to their joins by peer in reverse log order for a past reader. Count only rows after the last departure for ordinary catch-up. Keep the time filter, late history, handoff and acknowledgment-based recovery rules. Do not change stored records or wire fields.
+- **Reason**: A clock tick can span both sides of a departure. Inclusive timestamp comparisons can expose the next message to a past reader or replay the preceding message on return. Strict comparisons can lose genuine missed messages.

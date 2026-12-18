@@ -4408,7 +4408,16 @@ impl Hub {
             None if since.is_none() => Vec::new(),
             s => {
                 let s = s.unwrap_or(0.0);
-                log.iter().filter(|l| {
+                // Ordinary rejoin starts after the last departure even if a line on
+                // either side shares its timestamp. Recovery instead uses the last ACK.
+                let first = if late_join || recovery.is_some() {
+                    0
+                } else {
+                    log.iter().rposition(|row| row.get("kind").and_then(Value::as_str) == Some("leave")
+                        && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str()))
+                        .map_or(0, |i| i + 1)
+                };
+                log[first..].iter().filter(|l| {
                     matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption")) && pj::num(l, "ts") >= s
                         && missed_after.is_none_or(|floor| pj::as_int(l.get("rseq")).is_some_and(|r| r > floor))
                 }).map(|l| Value::Object(l.clone())).collect()
@@ -5510,19 +5519,32 @@ impl Hub {
         if st.peers.values().any(|p| p.room == room && p.who.principal == who.principal && p.admission_pending) {
             return forbidden(ADMISSION_FIRST);
         }
-        let mut lines: Vec<&Obj> = st.rooms.get(&room).map(|l| l.iter().filter(|l| pj::num(l, "ts") > since).collect()).unwrap_or_default();
-        if !st.peers.values().any(|p| p.room == room && p.who.principal == who.principal) {
-            if !as_obj(st.left.get(&who.principal)).map(|o| o.contains_key(&room)).unwrap_or(false) {
-                return forbidden("you are not in that room");
-            }
-            let windows = Self::windows(&st, &room, &who.principal);
-            lines.retain(|l| {
-                let ts = pj::num(l, "ts");
-                windows.iter().any(|(a, b)| *a <= ts && ts <= *b)
-            });
+        let current = st.peers.values().any(|p| p.room == room && p.who.principal == who.principal);
+        if !current && !as_obj(st.left.get(&who.principal)).is_some_and(|o| o.contains_key(&room)) {
+            return forbidden("you are not in that room");
         }
-        let cut = lines.len().saturating_sub(limit);
-        Ok(obj([("lines", Value::Array(lines[cut..].iter().map(|l| Value::Object((*l).clone())).collect()))]))
+        // Scan backward from each departure, including both endpoints. A trimmed join
+        // covers the retained prefix; an unmatched join alone grants nothing.
+        let mut visits = HashSet::new();
+        let mut lines = Vec::new();
+        for row in st.rooms.get(&room).into_iter().flatten().rev() {
+            let mut visible = current || !visits.is_empty();
+            if !current && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str()) {
+                if let Some(peer) = row.get("peer").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+                    match row.get("kind").and_then(Value::as_str) {
+                        Some("leave") => { visits.insert(peer); visible = true; }
+                        Some("join") => { visits.remove(peer); }
+                        _ => {}
+                    }
+                }
+            }
+            if visible && pj::num(row, "ts") > since {
+                lines.push(Value::Object(row.clone()));
+                if lines.len() == limit { break; }
+            }
+        }
+        lines.reverse();
+        Ok(obj([("lines", Value::Array(lines))]))
     }
 
     // ── presence ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -8807,6 +8829,35 @@ mod tests {
         assert_eq!(read(), ["before", "after"]);
         h.room_options(&a, &ann, Some(&json!(false))).unwrap();
         assert_eq!(read(), ["after"]);
+    }
+
+    #[test]
+    fn room_history_and_catchup_split_at_the_leave_even_in_one_tick() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let say = |s| h.caption(&a, &ann, s, None, None, None).unwrap();
+        say("before");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let heard = say("during");
+        h.leave(&b, &ben).unwrap();
+        let away = say("away");
+        {
+            let mut st = h.st.lock();
+            let tick = st.left[&ben.principal]["ops"].clone();
+            for line in st.rooms.get_mut("ops").unwrap() {
+                line.insert("ts".into(), tick.clone());
+            }
+        }
+        let history = h.room_history(&json!("ops"), &ben, &json!(0), 10).unwrap();
+        let lines = history["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1]["id"], heard["id"]);
+        let back = h.join("ops", &ben, "", false, None).unwrap();
+        let missed = back["missed"]["lines"].as_array().unwrap();
+        assert_eq!(missed.len(), 1);
+        assert_eq!(missed[0]["id"], away["id"]);
     }
 
     #[test]
