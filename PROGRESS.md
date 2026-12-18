@@ -7009,3 +7009,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 ## 2026-12-17: Room history boundaries
 
 - Split retained history and ordinary rejoin at the departure record, including events with equal timestamps. Recheck both release profiles, paired conformance and recovery before use. Await explicit push approval.
+
+## 2026-12-17: Admission and room history
+
+- Record only admitted visits. Preserve the recovery boundary after cancellation and ordinary catch-up for the creator of a new stay. Rebuild and pair before release. No distribution.

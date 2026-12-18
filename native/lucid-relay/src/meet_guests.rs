@@ -557,7 +557,7 @@ impl State {
         if self.admins.contains(&who.principal) {
             return true;
         }
-        if self.stays.get(room).map(|s| s.seen.contains_key(&who.principal)).unwrap_or(false) {
+        if self.stays.get(room).and_then(|s| s.seen.get(&who.principal)).is_some_and(|w| w.admitted) {
             return true;
         }
         if self.guests.let_in.get(room).map(|s| s.contains(&who.principal)).unwrap_or(false) {

@@ -29626,3 +29626,8 @@ A dock over the titlebar also hid the handle that moves the window.
 
 - **Decision**: Match retained room departures to their joins by peer in reverse log order for a past reader. Count only rows after the last departure for ordinary catch-up. Keep the time filter, late history, handoff and acknowledgment-based recovery rules. Do not change stored records or wire fields.
 - **Reason**: A clock tick can span both sides of a departure. Inclusive timestamp comparisons can expose the next message to a past reader or replay the preceding message on return. Strict comparisons can lose genuine missed messages.
+
+## ADR-0818: Record visits only after room admission (2026-12-17)
+
+- **Decision**: Hold membership log entries until admission. A canceled wait creates neither a visit nor a departure. Advance the caption recovery boundary at admission or cancellation. Do not use a pending request alone for a lobby exemption. Keep the current member's history policy separate from media recovery.
+- **Reason**: Recording a waiting seat as a visitor could make its unapproved interval readable after leaving. A new stay creator is not a late joiner. An ordered departure, when retained, resolves ordinary catch-up even across a backward clock step.

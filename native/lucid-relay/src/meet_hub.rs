@@ -699,6 +699,7 @@ struct RoomWindow {
     joined_rseq: i64,
     origin: Option<[u8; 32]>,
     floor: i64,
+    admitted: bool,
 }
 
 struct Stay {
@@ -2661,6 +2662,21 @@ impl State {
         }
     }
 
+    /// Only admitted seats start a visit. A pending seat still has a recovery
+    /// boundary, but is not a past member if it disconnects before admission.
+    fn log_admission(&mut self, room: &str, id: &str) {
+        let who = &self.peers[id].who;
+        let mut line = obj([
+            ("kind", Value::from("join")),
+            ("id", Value::from(pj::token_hex(6))),
+            ("peer", Value::from(id)),
+            ("name", Value::from(who.name.clone())),
+            ("principal", Value::from(who.principal.clone())),
+            ("ts", f(pj::now())),
+        ]);
+        self.room_log(room, &mut line);
+    }
+
     /// _admit_waiting: a late joiner who has accepted every active recorder joins the call.
     fn admit_waiting(&mut self, room: &str) {
         let waiting: Vec<String> = self.peers.values().filter(|p| p.room == room && p.admission_pending).map(|p| p.peer_id.clone()).collect();
@@ -2676,7 +2692,9 @@ impl State {
             // Accepting now cannot authorize the content of the consent wait.
             if let Some(window) = self.stays.get_mut(room).and_then(|s| s.seen.get_mut(&p.who.principal)) {
                 window.floor = floor;
+                window.admitted = true;
             }
+            self.log_admission(room, &id);
             self.onc_admitted(&id);
             let host_here = self.stage_host(room).map(|h| self.peers.contains_key(&h)).unwrap_or(false);
             // SC-1c 10.2: a kept host's role waits for its principal
@@ -2757,18 +2775,25 @@ impl State {
         // its polls answer from `gone` now
         peer.bell.notify_all();
         let now = pj::now();
-        self.broadcast(&peer.room, &obj([("type", Value::from("leave")), ("peer", Value::from(id)), ("why", Value::from(why))]), None);
-        let mut line = obj([
-            ("kind", Value::from("leave")),
-            ("id", Value::from(pj::token_hex(6))),
-            ("peer", Value::from(id)),
-            ("name", Value::from(peer.who.name.clone())),
-            ("principal", Value::from(peer.who.principal.clone())),
-            ("why", Value::from(why)),
-            ("ts", f(now)),
-        ]);
-        self.room_log(&peer.room, &mut line);
-        obj_mut(&mut self.left, &peer.who.principal).insert(peer.room.clone(), f(now));
+        if peer.admission_pending {
+            let floor = self.rseq(&peer.room);
+            if let Some(window) = self.stays.get_mut(&peer.room).and_then(|s| s.seen.get_mut(&peer.who.principal)) {
+                window.floor = floor;
+            }
+        } else {
+            self.broadcast(&peer.room, &obj([("type", Value::from("leave")), ("peer", Value::from(id)), ("why", Value::from(why))]), None);
+            let mut line = obj([
+                ("kind", Value::from("leave")),
+                ("id", Value::from(pj::token_hex(6))),
+                ("peer", Value::from(id)),
+                ("name", Value::from(peer.who.name.clone())),
+                ("principal", Value::from(peer.who.principal.clone())),
+                ("why", Value::from(why)),
+                ("ts", f(now)),
+            ]);
+            self.room_log(&peer.room, &mut line);
+            obj_mut(&mut self.left, &peer.who.principal).insert(peer.room.clone(), f(now));
+        }
         self.pa_attend_out(&peer);
         self.stage_drop(&peer, why, !end_stay, by);
         self.wave3_left(&peer, why);
@@ -4345,10 +4370,11 @@ impl Hub {
             }
         }
         let stay = st.stays.get_mut(room).expect("the stay");
-        let mut late_join = stay.late_history && !stay.seen.contains_key(&who.principal);
-        let window = stay.seen.entry(who.principal.clone()).or_insert(RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: 0 });
+        let late_join = !creates && stay.late_history && !stay.seen.contains_key(&who.principal);
+        let window = stay.seen.entry(who.principal.clone()).or_insert(RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: 0, admitted: false });
+        window.admitted |= !pending;
         if handoff {
-            *window = RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: join_rseq };
+            *window = RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: join_rseq, admitted: window.admitted };
         }
         let prior_floor = window.floor.max(if late_join { stay.start_rseq } else { 0 });
         let (stay_start, stay_late) = (stay.start, stay.late_history);
@@ -4395,10 +4421,8 @@ impl Hub {
             .take(CHAT_KEEP).map(|l| Value::Object(l.clone())).collect();
         history.reverse();
         let mut since: Option<Value> = if handoff { None } else { as_obj(st.left.get(&who.principal)).and_then(|o| o.get(room)).cloned() };
-        if late_join && !creates {
+        if late_join {
             since = Some(f(stay_start.max(now - CATCHUP_WINDOW)));
-        } else {
-            late_join = false;
         }
         if let Some((joined, _)) = recovery {
             since = Some(f(joined.max(stay_start).max(now - CATCHUP_WINDOW)));
@@ -4418,21 +4442,16 @@ impl Hub {
                         .map_or(0, |i| i + 1)
                 };
                 log[first..].iter().filter(|l| {
-                    matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption")) && pj::num(l, "ts") >= s
+                    matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption"))
+                        && (first > 0 || pj::num(l, "ts") >= s)
                         && missed_after.is_none_or(|floor| pj::as_int(l.get("rseq")).is_some_and(|r| r > floor))
                 }).map(|l| Value::Object(l.clone())).collect()
             }
         };
         let rseq = st.peers[&peer_id].acked_rseq;
-        let mut line = obj([
-            ("kind", Value::from("join")),
-            ("id", Value::from(pj::token_hex(6))),
-            ("peer", Value::from(peer_id.clone())),
-            ("name", Value::from(who.name.clone())),
-            ("principal", Value::from(who.principal.clone())),
-            ("ts", f(pj::now())),
-        ]);
-        st.room_log(room, &mut line);
+        if !pending {
+            st.log_admission(room, &peer_id);
+        }
         // NT-1 section 3.5: the person's invitations to this room are answered (they stay, settled, joinable)
         st.nt_joined(who, room);
         st.announce(who, &before);
