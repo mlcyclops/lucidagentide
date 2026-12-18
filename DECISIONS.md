@@ -29611,3 +29611,8 @@ A dock over the titlebar also hid the handle that moves the window.
 - **Status**: Local review only.
 - **Decision**: The authenticated requesting account may read a consumed answer from GET /v1/devices/add/status. Return the request ID and normalized seed serial in place of the certificate only when the stored answer matches the consumption ledger. Do not infer consumption from another device, issuance, a missing mailbox or an error.
 - **Compatibility**: No new persistent state. Legacy read and receipt-bound delivery keep their existing consumption points. Clients that do not understand the answer still need local expiry or dismissal. This response does not revoke a key or establish successful history recovery.
+
+## ADR-0815: Preserve unresolved cases at the ticket limit (2026-12-17)
+
+- **Decision**: At the 1,000-ticket limit, a new case may replace only the oldest closed ticket. When no slot is available, return HTTP 409 without writing. Keep replies and administrative disposition available under their existing limits.
+- **Tradeoff**: Administrators must close resolved tickets to free capacity. Maintain the existing file format, certificate ownership, 90-day closed-ticket expiry and node-local storage.

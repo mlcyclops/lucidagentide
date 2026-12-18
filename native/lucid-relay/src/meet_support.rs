@@ -8,8 +8,8 @@
 // Hub's engineer redacted and the person read before sending; never chat or meeting content. One file per relay state
 // folder, `support-tickets.json`, owner-only. Limits: 20 open tickets per person, 30 filings an hour per person,
 // 200 messages and 20,000 characters per message, 1000 tickets kept (closed ones first out, and every closed ticket
-// after 90 days). Open and answered cases have no age limit; at capacity, after all closed cases are gone, the
-// oldest update leaves first. Tickets stay in this state folder, not in the cluster replication set.
+// after 90 days). A full queue with no closed tickets accepts replies but not new cases. Open and answered
+// cases stay on this node until closed. Tickets are not in the cluster replication set.
 
 use crate::console::{ApiError, SectionAnswer, SectionCall};
 use crate::meet::{self as m, Identity, Relay, E, R};
@@ -214,12 +214,6 @@ impl Store {
     }
 
     fn save(&mut self) -> TicketResult<()> {
-        // Only a new filing can exceed the bound, and then by one ticket.
-        if self.tickets.len() > KEPT_MAX {
-            if let Some((n, _)) = self.tickets.iter().enumerate().min_by_key(|(_, x)| (s(x, "state") != "closed", i(x, "updated"))) {
-                self.tickets.remove(n);
-            }
-        }
         let Some(path) = self.path.as_deref() else { return Ok(()) };
         // Serialize directly from the borrowed rows. Never publish a failed update from the parsed cache.
         self.loaded = None;
@@ -284,6 +278,16 @@ impl Store {
         }
         if self.tickets.iter().filter(mine).filter(|x| s(x, "state") != "closed").count() >= OPEN_PER_PERSON {
             return Err((409, format!("You already have {OPEN_PER_PERSON} open support tickets. Wait for answers, or close some.")));
+        }
+        // Appends above need no new slot. Never displace an unresolved case for another filing.
+        if self.tickets.len() == KEPT_MAX {
+            let oldest = self.tickets.iter().enumerate()
+                .filter(|(_, x)| s(x, "state") == "closed")
+                .min_by_key(|(_, x)| i(x, "updated"));
+            let Some((index, _)) = oldest else {
+                return Err((409, "The support queue is full. Ask an administrator to close resolved tickets, then try again.".into()));
+            };
+            self.tickets.remove(index);
         }
         let id = format!("q_{}", pj::token_hex(8));
         let mut x = Obj::new();
@@ -579,6 +583,33 @@ mod tests {
         assert_eq!(st.waiting(T + 300).unwrap(), OPEN_PER_PERSON);
         assert_eq!(st.list("bogus", T + 300).unwrap_err(), (400, "state is open, answered, closed or all.".into()));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_full_queue_keeps_active_cases_and_accepts_replies_before_new_filings() {
+        let mut st = Store::default();
+        let case = filing("c_0123456789ab", "help");
+        for n in 0..KEPT_MAX {
+            st.file(&format!("user{n}@x.org"), "Member", "01", &case, T + n as i64).unwrap();
+        }
+        let now = T + KEPT_MAX as i64;
+        let id = |n: usize| s(&st.tickets[n], "id").to_owned();
+        let (answered, recent, older) = (id(0), id(2), id(3));
+        st.answer(&answered, "admin@x.org", Some(&json!("reply")), now).unwrap();
+        let refused = st.file("new@x.org", "New", "02", &case, now).unwrap_err();
+        assert_eq!(refused.0, 409);
+        assert_eq!(st.outstanding(), (KEPT_MAX - 1, 1));
+        let update = st.file("user0@x.org", "Member", "01", &case, now + 1).unwrap();
+        assert_eq!(update["id"], answered);
+        assert_eq!(update["appended"], true);
+        st.close(&older, "admin@x.org", now + 2).unwrap();
+        st.close(&recent, "admin@x.org", now + 3).unwrap();
+        let new = st.file("new@x.org", "New", "02", &case, now + 4).unwrap();
+        assert_eq!(new["appended"], false);
+        assert_eq!(st.mine("user1@x.org", "01", "", now + 4).unwrap()["tickets"][0]["state"], "open");
+        assert_eq!(st.mine("user2@x.org", "01", "", now + 4).unwrap()["tickets"][0]["id"], recent);
+        assert_eq!(st.mine("user3@x.org", "01", "", now + 4).unwrap()["tickets"], json!([]));
+        assert_eq!(st.list("all", now + 4).unwrap()["total"], KEPT_MAX);
     }
 
     #[test]

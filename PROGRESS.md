@@ -6995,3 +6995,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - Local only on fix/meet-room-retention-1217. Return a consumed answer only for the requesting account and the stored seed in the consumption ledger (ADR-0814). Locate the unread room tail across membership changes, with the full retained scan for a missing first sequence. Access and time filters still apply.
 - The focused offline run passed 116 tests, including order, limit, pruning and membership changes. Three paired loopback enrollment cases passed with the development profile. These are not release binary, hosted conformance or deployment results.
 - Next: review compatibility, qualify the selected pair and release profiles, and resolve the existing hosted conformance prerequisite. No push or release.
+
+## 2026-12-17: Support queue capacity
+
+- Local only, pending review before push. Preserve open and answered cases at the storage limit. Return a conflict for a new case when all slots are active. No migration or new route.
+- Fifteen focused offline tests passed, including capacity, replies, retention, storage errors, handover and Console status. Rebuild binaries before using this revision. No release or deployment.
