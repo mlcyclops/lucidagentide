@@ -4177,7 +4177,7 @@ function onLaneWatchEvent(e: LaneEvent): void {
   if (e.type === "watch-seed") {
     // A promote that landed mid-turn already rendered the transcript the promote call returned; re-seeding
     // would duplicate it. Only a still-EMPTY thread is seeded from the watch.
-    if ($("#thread .msg")) return;
+    if ($("#thread .msg, #thread .restored-steps")) return;
     renderThread(seedTurns(e.turns));
     return;
   }
@@ -13635,7 +13635,7 @@ async function loadWorkspace(): Promise<void> {
 }
 // P-RESUME.1 (ADR-0171): insert one restored-activity group and wire its collapse toggles (the
 // live windows attach listeners at creation; restored markup is a static string, so wire here).
-function attachRestoredSteps(g: RestoredTurn): void {
+function attachRestoredSteps(g: Omit<RestoredTurn, "turn">): void {
   const node = el(restoredTurnHtml(g));
   for (const btn of $$("[data-rs-toggle]", node)) {
     btn.addEventListener("click", () => {
@@ -13647,7 +13647,7 @@ function attachRestoredSteps(g: RestoredTurn): void {
   }
   $("#thread")!.appendChild(node);
 }
-function renderThread(msgs: { role: string; text: string; turn?: number }[] | null | undefined, steps?: RestoredTurn[] | null): void {
+function renderThread(msgs: { role: string; text: string; turn?: number; tools?: RestoredTurn["tools"] }[] | null | undefined, steps?: RestoredTurn[] | null): void {
   $("#thread")!.innerHTML = "";
   if (msgs && msgs.length) {
     // P-RESUME.1 (ADR-0171): restored agent activity anchors under the user message that started its
@@ -13658,6 +13658,11 @@ function renderThread(msgs: { role: string; text: string; turn?: number }[] | nu
     for (const g of steps ?? []) byTurn.set(g.turn, g);
     let maxUserTurn = 0;
     for (const m of msgs) {
+      // A fleet record owns its steps directly, even when the opening prompt fell off the tail.
+      if (m.role === "assistant" && m.tools?.length) {
+        attachRestoredSteps({ tools: m.tools, fails: [], thinking: "", thinkingTruncated: false });
+        if (!m.text) continue;
+      }
       addMessage(m.role === "user" ? "user" : "assistant", m.text);
       if (m.role === "user" && m.turn) {
         maxUserTurn = Math.max(maxUserTurn, m.turn);
@@ -21876,7 +21881,11 @@ const MODEL_INFO: Record<string, ModelInfo> = {
   // P-MODEL.2: GPT-6 (codename astra) is OpenAI's current flagship and the first to ship a 1M context.
   // It rolls out in stages, so it may be absent from a given account's list; when the provider offers it
   // the picker shows it, and when it does not, nothing here fabricates it.
-  "gpt-6-astra": { exp: 4, iq: 5, eff: "OpenAI's current flagship, with a 1M context window.", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
+  "gpt-6-astra": { exp: 4, iq: 5, eff: "The first GPT-6 Astra flagship, with a 1M context window.", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
+  // P-MODEL.12 (ADR-0809): GPT-6.3 Astra (omp 19.6.0): $8/$40 per Mtok ($16/$60 past 272K input on the
+  // OpenAI API), 1.05M context on the API, 272K by default on Codex (922K with extended context), 128K
+  // output, text, image and audio input. Codex lists it on paid plans only.
+  "gpt-6.3-astra": { exp: 4, iq: 5, eff: "OpenAI's newest flagship: GPT-6.3 Astra at $8/$40 per Mtok, doubling input past 272K on the API; 1M context (272K on Codex unless extended context is on).", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
   // GPT-6 tier codenames (omp 18.2.10, 2026-09-23): Sol is the mid tier at a fifth of Astra's price, Luna the
   // fast tier at a hundredth. Same 1M window and effort levels; the picker offers whichever the provider carries.
   "gpt-6-sol": { exp: 2, iq: 4, eff: "GPT-6 mid tier: most of Astra's reasoning at $2/$10 per Mtok; 1M context.", best: "Everyday coding, analysis and long-context work at a workhorse price.", ctx: "1M" },

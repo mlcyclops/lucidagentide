@@ -77,25 +77,32 @@ export function targetCaps(t: ComposerTarget): TargetCaps {
   };
 }
 
-/** Seed the composer thread from a lane's bounded transcript. Drops empty entries, collapses the engine's
- *  `[ran: x]` tool prefix lines into a single leading note per assistant turn (they are memory, not prose),
- *  and NEVER reorders. Returns a NEW array. */
+/** Keep tool history out of the Markdown used for display, copy, save and speech. */
 export interface SeedTurn { role: "user" | "assistant"; text: string; tools?: SeedTool[] }
-
-/** fleet_lanes.ts #foldLiveTurn prefixes a folded assistant turn with one `[ran: <name>]` line per tool call. */
-const RAN_LINE = /^\[ran:\s*([\s\S]*)\]$/;
-/** Enough names to be informative; the lane card itself owns the full tool list. */
-const NOTE_NAME_CAP = 8;
 
 export function seedTurns(transcript: readonly SeedTurn[]): SeedTurn[] {
   const out: SeedTurn[] = [];
   for (const turn of transcript) {
     if (!turn || typeof turn.text !== "string") continue;
-    // A user turn is kept verbatim: the user may have literally typed "[ran: ...]" and we do not rewrite them.
-    // foldRanBlock first: a multi-line title from an older engine would otherwise leave half the block as prose.
-    const text = turn.role === "assistant" ? collapseRanLines(foldRanBlock(turn.text, turn.tools)) : turn.text;
-    if (!text.trim()) continue;
-    out.push({ role: turn.role, text });
+    if (turn.role === "user") {
+      if (turn.text.trim()) out.push({ role: "user", text: turn.text });
+      continue;
+    }
+    // Only the leading block is bookkeeping. A later example in prose or a code fence is the answer.
+    // Older titles can span lines. Normalize those before reading the prefix, not the original records.
+    const folded = foldRanBlock(turn.text, turn.tools);
+    const recorded = turn.tools?.length ? turn.tools : undefined;
+    let tools = recorded;
+    let offset = 0;
+    const title = /\[ran: ([^\n]*)\]\r?(?:\n|$)/y;
+    for (let match; (match = title.exec(folded));) {
+      offset = title.lastIndex;
+      // Older transcripts only have titles. Keep repeated calls in order, just like structured steps.
+      if (!recorded) (tools ??= []).push({ name: "tool", detail: match[1]! });
+    }
+    const text = folded.slice(offset).trimEnd();
+    if (tools) out.push({ role: "assistant", text, tools });
+    else if (text) out.push({ role: "assistant", text });
   }
   return out;
 }
@@ -205,38 +212,4 @@ function turnCount(turns: number): string {
   return `${n} turn${n === 1 ? "" : "s"} of its transcript`;
 }
 
-/** Hoist every `[ran: x]` line into ONE leading note and leave the prose byte-identical. Only blank lines are
- *  trimmed off the ends, so the first prose line keeps its indentation. */
-function collapseRanLines(text: string): string {
-  const lines = text.split("\n");
-  const names: string[] = [];
-  const seen = new Set<string>();
-  let calls = 0;
-  const prose: string[] = [];
-  for (const line of lines) {
-    const m = RAN_LINE.exec(line.trim());
-    if (!m) { prose.push(line); continue; }
-    calls++;
-    const name = oneLine(m[1]);
-    if (name && !seen.has(name)) { seen.add(name); names.push(name); }
-  }
-  const body = trimBlankEdges(prose).join("\n");
-  if (!calls) return body;
-  return body ? `${ranNote(calls, names)}\n${body}` : ranNote(calls, names);
-}
 
-function ranNote(calls: number, names: string[]): string {
-  const head = `[ran ${calls} tool call${calls === 1 ? "" : "s"}`;
-  if (!names.length) return `${head}]`; // no name survived: say nothing rather than invent one
-  const shown = names.slice(0, NOTE_NAME_CAP).join(", ");
-  const rest = names.length - NOTE_NAME_CAP;
-  return `${head}: ${shown}${rest > 0 ? `, +${rest} more` : ""}]`;
-}
-
-function trimBlankEdges(lines: string[]): string[] {
-  let a = 0;
-  let b = lines.length;
-  while (a < b && !lines[a]!.trim()) a++;
-  while (b > a && !lines[b - 1]!.trim()) b--;
-  return lines.slice(a, b);
-}

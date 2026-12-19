@@ -19,7 +19,7 @@
 //      MODEL AT THAT MOMENT, and the turns carried. Without it, a stretch of a session's history driven
 //      from the main chat is indistinguishable from lane work.
 //   6. HISTORY COMES WITH IT: the composer is seeded from the lane's bounded transcript, with the
-//      engine's `[ran: x]` bookkeeping folded into one note and the prose preserved verbatim.
+//      engine's `[ran: x]` bookkeeping restored as steps and the prose preserved verbatim.
 //   7. DEMOTE IS IDEMPOTENT: a second click is a quiet no-op, never an error - a stale click is not a bug.
 //
 // Run: bun run harness/scripts/demo_pfleetl8.ts
@@ -137,10 +137,10 @@ console.log("6) the composer is seeded with the lane's history, prose preserved 
   ]);
   if (seeded.length !== 3) fail(`blank turns drop, so 4 in yields 3 out, got ${seeded.length}`);
   if (seeded[0]!.text !== "run the suite") fail("a user turn is never rewritten");
-  const folded = seeded[1]!.text;
-  if (!folded.includes("All 194 tests pass.") || !folded.includes("Nothing to fix.")) fail("the PROSE must survive byte-for-byte");
-  if ((folded.match(/\[ran/g) ?? []).length !== 1) fail(`the engine's per-tool bookkeeping folds into ONE note, got: ${folded}`);
-  ok("tool bookkeeping folds to one note, prose survives verbatim, blank turns drop, order preserved");
+  const reply = seeded[1]!;
+  if (reply.text !== "All 194 tests pass.\n\nNothing to fix.") fail("only the original prose belongs in the answer");
+  if (reply.tools?.map(t => t.detail).join(",") !== "bash,read") fail("the two steps must be available in order");
+  ok("tool steps stay separate, prose survives verbatim, blank turns drop, order preserved");
 }
 
 // -- badge, caps, and the audit wording ----------------------------------------------------------------

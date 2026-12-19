@@ -158,50 +158,37 @@ describe("seedTurns (P-FLEET.L8)", () => {
     expect(out.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
   });
 
-  it("collapses [ran: x] prefix lines into ONE leading note and keeps the prose verbatim", () => {
-    const out = seedTurns([{ role: "assistant", text: "[ran: read]\n[ran: edit]\nHello" }]);
-    expect(out).toHaveLength(1);
-    const lines = out[0]!.text.split("\n");
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toBe("[ran 2 tool calls: read, edit]");
-    expect(lines[1]).toBe("Hello"); // prose survives byte for byte
+  it("keeps the whole recorded tool trail outside Markdown even when the 40 titles run out", () => {
+    const command = '$ printf "%s" "$homeq"; git -C "$rq" status -sb';
+    const tools = Array.from({ length: 43 }, (_, i) => i === 4
+      ? { name: "bash", detail: command } : { name: "read", detail: `docs/test-${i}.md` });
+    const prefix = tools.slice(0, 40).map(t => `[ran: ${t.detail}]`).join("\n");
+    const text = "  **Done.** The answer is $x^2$.\n\n```text\n[ran: example]\n```";
+    expect(seedTurns([{ role: "assistant", text: `${prefix}\n${text}`, tools }]))
+      .toEqual([{ role: "assistant", text, tools }]);
   });
 
-  it("a multi-line tool title (a heredoc) from an older engine still collapses into the one note", () => {
+  it("restores an older multiline title once and leaves the reply intact", () => {
     const heredoc = "$ cat > x <<'EOF'\nhi\nEOF";
-    const out = seedTurns([{ role: "assistant", text: `[ran: ${heredoc}]\n[ran: read]\nDone.`, tools: [{ name: "bash", detail: heredoc }, { name: "read", detail: "read" }] }]);
-    expect(out[0]!.text).toBe("[ran 2 tool calls: $ cat > x <<'EOF' hi EOF, read]\nDone.");
+    const tools = [{ name: "bash", detail: heredoc }, { name: "read", detail: "read" }];
+    expect(seedTurns([{ role: "assistant", text: `[ran: ${heredoc}]\n[ran: read]\nDone.`, tools }]))
+      .toEqual([{ role: "assistant", text: "Done.", tools }]);
   });
 
-  it("keeps multi-line prose, its blank lines and its indentation verbatim", () => {
-    const prose = "  indented first\n\nsecond para\ttabbed";
-    const out = seedTurns([{ role: "assistant", text: `[ran: bash]\n${prose}\n` }]);
-    expect(out[0]!.text.split("\n").slice(1).join("\n")).toBe(prose);
-    expect(out[0]!.text.startsWith("[ran 1 tool call: bash]\n")).toBe(true);
+  it("keeps title-only history in order, with repeated calls, indentation and errors", () => {
+    const text = "  Patched the loader.\n\n[turn ended in error: child exited]";
+    const raw = '[ran: read]\n[ran: read]\n[ran: $ echo "$a" "$b"]\n' + text;
+    expect(seedTurns([{ role: "assistant", text: raw }])).toEqual([{ role: "assistant", text, tools: [
+      { name: "tool", detail: "read" }, { name: "tool", detail: "read" }, { name: "tool", detail: '$ echo "$a" "$b"' },
+    ] }]);
   });
 
-  it("counts every call but lists each distinct name once, and never reorders the names", () => {
-    const out = seedTurns([{ role: "assistant", text: "[ran: read]\n[ran: read]\n[ran: edit]\ndone" }]);
-    expect(out[0]!.text.split("\n")[0]).toBe("[ran 3 tool calls: read, edit]");
-  });
-
-  it("bounds the note's name list and says how many it withheld", () => {
-    const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-    const out = seedTurns([{ role: "assistant", text: `${names.map((n) => `[ran: ${n}]`).join("\n")}\ndone` }]);
-    expect(out[0]!.text.split("\n")[0]).toBe("[ran 10 tool calls: a, b, c, d, e, f, g, h, +2 more]");
-  });
-
-  it("handles a real folded turn: tool lines lead, the error tail stays prose", () => {
-    // Shape produced by fleet_lanes.ts #foldLiveTurn.
-    const raw = "[ran: bash]\n[ran: edit]\nPatched the loader.\n[turn ended in error: child exited]";
-    const out = seedTurns([{ role: "assistant", text: raw }]);
-    expect(out[0]!.text).toBe("[ran 2 tool calls: bash, edit]\nPatched the loader.\n[turn ended in error: child exited]");
-  });
-
-  it("names no tool it was not given, and keeps a tools-only turn", () => {
-    const out = seedTurns([{ role: "assistant", text: "[ran: ]" }]);
-    expect(out).toHaveLength(1);
-    expect(out[0]!.text).toBe("[ran 1 tool call]");
+  it("keeps tools-only turns without inventing an answer or duplicating steps", () => {
+    const tools = [{ name: "read", detail: "src/one.ts" }];
+    expect(seedTurns([{ role: "assistant", text: "[ran: ]" }, { role: "assistant", text: "", tools }])).toEqual([
+      { role: "assistant", text: "", tools: [{ name: "tool", detail: "" }] },
+      { role: "assistant", text: "", tools },
+    ]);
   });
 
   it("leaves a user turn verbatim even when it looks like a tool line", () => {

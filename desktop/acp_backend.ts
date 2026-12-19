@@ -76,7 +76,7 @@ import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, r
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
-import { HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
+import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
 import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
 import { PulseTracker, oldestCallStart, pulseVerdict, stoppedCallNote, type SubagentSignal } from "./call_pulse.ts"; // P-LIVENESS.1 (ADR-0418)
@@ -766,7 +766,7 @@ class Backend {
   progressView(now = Date.now()): ProgressView {
     return progressView({
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt,
+      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt, compacting: this.compaction.active,
       stepsDone: this.stepsDone, stepsOpen: pendingSnapshot(this.openCalls, now), lastHealth: this.lastHealth,
       model: this.activeModel(), scope: this.sessionId ?? "", history: this.durations, now, // P-PROGRESS.4: the session keys its own history
       toolNameOf: (label) => { for (const [id, c] of this.openCalls) if (c.label === label) return this.toolNames.get(id); return undefined; },
@@ -1162,7 +1162,13 @@ class Backend {
         const wsSecrets = workspaceSecretEnv(wsCwd);
         const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) }, spawnPlan.contained ? { windowsHide: true } : {});
         acp.onNotify = (method, params) => {
-          if (method !== "session/update") return;
+          if (method !== "session/update") {
+            if (this.acp === acp && !this.replaying && this.streamArm && this.compaction.observe(method, params?.sessionId, this.sessionId)) {
+              this.streamArm();
+              this.progressTick?.();
+            }
+            return;
+          }
           const u = params?.update ?? params;
           // P-LOC.5: exclude history and shared utility sessions, whose model is not Main's.
           const notificationSessionId = typeof params?.sessionId === "string" ? params.sessionId : this.sessionId;
@@ -1875,6 +1881,8 @@ class Backend {
     if (cancelId && this.acp && !this.acp.isDead) { try { this.acp.notify("session/cancel", { sessionId: cancelId }); } catch { /* best-effort */ } }
     if (this.turnSink && this.listener === this.turnSink) { this.listener = null; this.turnStartedAtMs = null; }
     this.turnSink = null;
+    this.streamArm = null;
+    this.compaction.reset();
     this.askActive = false;
     this.openCalls.clear();
     this.aiLoc.clear();
@@ -1934,6 +1942,7 @@ class Backend {
     for (const [, fn] of this.permPending) fn(null);
     this.permPending.clear(); this.pendingPerms = 0; this.askActive = false;
     this.openCalls.clear();
+    this.compaction.reset();
     this.aiLoc.clear(); // P-STALL.2: a respawn orphans any tracked calls
   }
 
@@ -1984,7 +1993,7 @@ class Backend {
       // session is alive.
       this.healthActivityAt = silentSince;
       this.healthEpisode = onActivity(this.healthEpisode, silentSince);
-      if (this.pendingPerms > 0) return;
+      if (this.pendingPerms > 0 || this.compaction.active) return;
       const notify = () => {
         try { onEvent({ type: "slow", waitedMs: Date.now() - silentSince, pending: pendingSnapshot(this.openCalls, Date.now()) }); } catch { /* stream gone, the turn continues server-side */ }
         slow = setTimeout(notify, Backend.SLOW_NOTICE_MS);
@@ -2145,7 +2154,10 @@ class Backend {
       }
       if (this.listener === sink) { this.listener = null; this.turnStartedAtMs = null; }
       if (this.turnSink === sink) this.turnSink = null;
-      if (this.streamArm === arm) this.streamArm = null;
+      if (this.streamArm === arm) {
+        this.streamArm = null;
+        this.compaction.reset();
+      }
     }
     if (this.recoveryTurn !== turn) return;
     // P-NORESP.1: the turn produced NO content at all (no token/thinking/tool) — either a silent empty
@@ -2713,6 +2725,7 @@ class Backend {
   // genuinely running a long build is never probed (a note interleaved into a running call is noise) and
   // never canceled (ADR-0263 removed the wall-clock kill precisely because it destroyed that work).
   // Only a DEAD child overrides, and that is evidence rather than a guess about how long work may take.
+  private readonly compaction = new CompactionWatch();
   private healthEpisode: HealthEpisode = newEpisode(Date.now());
   private healthActivityAt = Date.now();
   /** P-HEALTH.3: the running turn's activity clock (its `arm`), so a streaming beat can reset it. */
@@ -2739,7 +2752,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     return { action: v.action, silentMs: v.silentMs, reason: v.reason, pending: pendingSnapshot(this.openCalls, now), last: this.lastHealth, exhausted: this.ladderExhausted(v, input), dead: input.dead };
@@ -2753,7 +2766,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     if (v.action !== "probe" && v.action !== "recover") {
@@ -2920,7 +2933,7 @@ class Backend {
    *  child, or a turn silent past recoverMs with no tool call open). */
   private ladderExhausted(v: HealthVerdict, i: HealthInput): boolean {
     if (v.action !== "quiet" || i.episode.recovers < HEALTH_DEFAULTS.maxRecovers) return false;
-    return i.dead || (i.busy && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
+    return i.dead || (i.busy && !i.compacting && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
   }
 
   /** Configure where recovery bookkeeping goes. dev.ts wires the last-session persister (it owns PORT);

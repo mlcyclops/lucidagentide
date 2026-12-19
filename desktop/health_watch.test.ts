@@ -10,6 +10,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  CompactionWatch,
   HEALTH_ACTION_GAP_MS,
   HEALTH_DEFAULTS,
   HEALTH_PROBE_NOTE,
@@ -42,6 +43,21 @@ function ep(over: Partial<HealthEpisode> = {}): HealthEpisode {
 function silent(ms: number, over: Partial<HealthInput> = {}): HealthInput {
   return { busy: true, dead: false, lastActivityAt: NOW - ms, now: NOW, openCalls: 0, episode: ep(), ...over };
 }
+
+test("only this session's unfinished context rewrites explain silence, never a dead child", () => {
+  const watch = new CompactionWatch();
+  const verdict = (dead = false) => healthVerdict(silent(439_000, { compacting: watch.active, dead }));
+  watch.observe("_omp/compaction/start", "utility", "main");
+  expect(verdict().action).toBe("recover");
+  watch.observe("_omp/compaction/start", "main", "main");
+  watch.observe("_omp/compaction/start", "main", "main");
+  watch.observe("_omp/compaction/end", "utility", "main");
+  watch.observe("_omp/compaction/end", "main", "main");
+  expect(verdict().action).toBe("quiet");
+  expect(verdict(true).action).toBe("recover");
+  watch.observe("_omp/compaction/end", "main", "main");
+  expect(verdict().action).toBe("recover");
+});
 
 describe("P-HEALTH.2: the recovered run is resumed, not silently dropped", () => {
   test("a recovery with a live session resumes, and SAYS so in the words the user reads", () => {

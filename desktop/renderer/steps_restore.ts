@@ -1,14 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/renderer/steps_restore.ts — P-RESUME.1 (ADR-0171): render a resumed session's RESTORED
-// agent activity (thinking / tool steps / tool failures from the lucid-steps sidecar).
+// desktop/renderer/steps_restore.ts: render restored activity from the session sidecar or fleet transcript.
 //
 // Pure HTML builders (marketplace.ts / toolfail_group.ts convention) so the markup is
 // unit-testable; app.ts owns insertion + the click-to-toggle wiring. Reuses the LIVE surfaces'
 // classes (.reasoning / .thoughts / .tf-row) so restored turns look like the real thing, just
 // settled: collapsed by default, "restored" in the summary label. Everything step-derived is
-// escaped — sidecar text originated from model output and tool errors, both untrusted for HTML.
+// escaped because model output and tool errors are untrusted for HTML.
 
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
@@ -16,7 +15,7 @@ import { toolfailRowHtml } from "./toolfail_group.ts";
 import type { RestoredTurn } from "../session_steps.ts";
 
 /** The collapsed one-line label for a restored turn's tool window. */
-export function stepsSummary(g: RestoredTurn): string {
+export function stepsSummary(g: Omit<RestoredTurn, "turn">): string {
   const bits: string[] = [];
   if (g.tools.length) bits.push(`${g.tools.length} step${g.tools.length === 1 ? "" : "s"}`);
   if (g.fails.length) bits.push(`${g.fails.length} failed`);
@@ -25,7 +24,7 @@ export function stepsSummary(g: RestoredTurn): string {
 
 /** One restored turn: an optional collapsed thinking block, an optional collapsed tool window,
  *  and the failed-call rows. Buttons carry data-rs-toggle; app.ts wires the expand/collapse. */
-export function restoredTurnHtml(g: RestoredTurn): string {
+export function restoredTurnHtml(g: Omit<RestoredTurn, "turn">): string {
   let h = `<div class="restored-steps">`;
   if (g.thinking) {
     h += `<div class="reasoning done restored">

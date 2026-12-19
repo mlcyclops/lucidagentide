@@ -58,7 +58,26 @@ export interface HealthInput {
   now: number;
   /** Tool calls awaiting a result. Non-zero caps the verdict at `quiet`. */
   openCalls: number;
+  /** omp is rewriting this turn's context, without streaming the summary to chat. */
+  compacting?: boolean;
   episode: HealthEpisode;
+}
+
+/** ACP sends these outside session/update. A replacement pass can start before the
+ *  canceled pass ends. Count pairs on the live turn only, including aborted ends. */
+export class CompactionWatch {
+  private depth = 0;
+
+  get active(): boolean { return this.depth > 0; }
+  reset(): void { this.depth = 0; }
+
+  observe(method: string, session: unknown, owner: string | null): boolean {
+    if (!owner || session !== owner) return false;
+    if (method === "_omp/compaction/start") this.depth++;
+    else if (method === "_omp/compaction/end" && this.depth) this.depth--;
+    else return false;
+    return true;
+  }
 }
 
 export interface HealthVerdict {
@@ -303,6 +322,8 @@ function ladder(i: HealthInput, cfg: HealthConfig, silentMs: number): HealthVerd
     const calls = open === 1 ? "1 tool call is" : `${open} tool calls are`;
     return at("quiet", `No output for ${humanMs(silentMs)}, but ${calls} still running, so the harness is only watching.`);
   }
+
+  if (i.compacting) return at("quiet", "The agent is compacting the conversation. The watchdog is waiting for compaction to finish.");
 
   if (silentMs >= threshold(cfg.recoverMs)) {
     return recoverOrStop(i.episode, cfg, at, `No output for ${humanMs(silentMs)} with no tool call running`);
