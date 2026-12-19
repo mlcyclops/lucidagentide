@@ -6947,3 +6947,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+## Lane holder: RustSec coverage and patched serde_json (2026-12-19)
+- **shipped:** `native/lucid-holder/Cargo.lock` to serde_json 1.0.157 (RUSTSEC-2026-0649, 0650, 0659) and serde 1.0.230 (1.0.229 yanked); the RustSec workflow audits the holder beside the relay; Dependabot watches the holder's cargo deps.
+- **stubbed:** none.
+- **next:** none; the weekly audit now covers both shipped Rust crates.
