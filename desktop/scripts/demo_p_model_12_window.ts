@@ -1,0 +1,72 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/scripts/demo_p_model_12_window.ts
+//
+// P-MODEL.12 (ADR-0809): LUCID's acp_config.yml opens GPT-6.3 Astra's 922K Codex window and nothing else. The demo
+// loads omp's OWN settings loader with and without the overlay, builds omp's real model registry offline, and reads
+// the window omp would run each model with (the same `contextWindow` it reports to the status ring).
+//
+//   1. without the overlay, omp opens openai-codex/gpt-6.3-astra at 272K
+//   2. with it, 922K, the documented Codex input maximum
+//   3. the overlay moves no other model: GPT-6.2 Astra on Codex, GPT-6.3 Astra on the API, Claude Opus 5.5
+//
+// Run: bun run desktop/scripts/demo_p_model_12_window.ts
+
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+
+const fail = (m: string): never => { console.error(`FAIL: ${m}`); process.exit(1); };
+const ok = (m: string): void => console.log(`   ok - ${m}`);
+
+const ACP_CONFIG = join(import.meta.dir, "..", "..", "harness", "omp", "acp_config.yml");
+const work = mkdtempSync(join(tmpdir(), "lucid-model12-"));
+const agentDir = join(work, "agent");
+mkdirSync(agentDir);
+const offline = (() => Promise.reject(new Error("offline demo"))) as unknown as typeof fetch;
+const MODELS = [
+  ["openai-codex", "gpt-6.3-astra"],
+  ["openai-codex", "gpt-6.2-astra"],
+  ["openai", "gpt-6.3-astra"],
+  ["anthropic", "claude-opus-5-5"],
+] as const;
+
+async function windows(overlay: boolean): Promise<Map<string, number | null | undefined>> {
+  const tag = overlay ? "on" : "off";
+  const settings = await Settings.loadReadOnly({ cwd: work, agentDir, configFiles: overlay ? [ACP_CONFIG] : [] });
+  const auth = await AuthStorage.create(join(work, `auth-${tag}.db`));
+  try {
+    const registry = new ModelRegistry(auth, join(work, "models.yml"), { settings, cacheDbPath: join(work, `models-${tag}.db`), fetch: offline });
+    return new Map(MODELS.map(([provider, id]) => [`${provider}/${id}`, registry.find(provider, id)?.contextWindow]));
+  } finally {
+    auth.close(); // Windows cannot remove the work folder while auth.db is open
+  }
+}
+
+try {
+  const before = await windows(false);
+  const after = await windows(true);
+
+  console.log("1) without LUCID's overlay omp opens GPT-6.3 Astra on Codex at its standard window");
+  if (before.get("openai-codex/gpt-6.3-astra") !== 272_000) fail(`expected 272000, got ${before.get("openai-codex/gpt-6.3-astra")}`);
+  ok("openai-codex/gpt-6.3-astra -> 272000");
+
+  console.log("2) with acp_config.yml it opens the documented Codex input maximum");
+  if (after.get("openai-codex/gpt-6.3-astra") !== 922_000) fail(`expected 922000, got ${after.get("openai-codex/gpt-6.3-astra")}`);
+  ok("openai-codex/gpt-6.3-astra -> 922000");
+
+  console.log("3) no other model's window moves");
+  for (const [provider, id] of MODELS.slice(1)) {
+    const key = `${provider}/${id}`;
+    if (before.get(key) === undefined) fail(`${key} is missing from omp's offline catalog, so this check would prove nothing`);
+    if (after.get(key) !== before.get(key)) fail(`${key} moved from ${before.get(key)} to ${after.get(key)}`);
+    ok(`${key} -> ${after.get(key)} with and without the overlay`);
+  }
+  console.log("PASS");
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}

@@ -21883,9 +21883,10 @@ const MODEL_INFO: Record<string, ModelInfo> = {
   // the picker shows it, and when it does not, nothing here fabricates it.
   "gpt-6-astra": { exp: 4, iq: 5, eff: "The first GPT-6 Astra flagship, with a 1M context window.", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
   // P-MODEL.12 (ADR-0809): GPT-6.3 Astra (omp 19.6.0): $8/$40 per Mtok ($16/$60 past 272K input on the
-  // OpenAI API), 1.05M context on the API, 272K by default on Codex (922K with extended context), 128K
-  // output, text, image and audio input. Codex lists it on paid plans only.
-  "gpt-6.3-astra": { exp: 4, iq: 5, eff: "OpenAI's newest flagship: GPT-6.3 Astra at $8/$40 per Mtok, doubling input past 272K on the API; 1M context (272K on Codex unless extended context is on).", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
+  // OpenAI API), 1.05M context, 272K by default on every route; acp_config.yml opens Codex's 922K input window
+  // for this model only (on the API it stays 272K unless extended context is on). 128K output, text, image and
+  // audio input. Codex lists it on paid plans only.
+  "gpt-6.3-astra": { exp: 4, iq: 5, eff: "OpenAI's newest flagship: GPT-6.3 Astra at $8/$40 per Mtok, doubling input past 272K on the API; 922K context on Codex (272K on the API unless extended context is on).", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
   // GPT-6 tier codenames (omp 18.2.10, 2026-09-23): Sol is the mid tier at a fifth of Astra's price, Luna the
   // fast tier at a hundredth. Same 1M window and effort levels; the picker offers whichever the provider carries.
   "gpt-6-sol": { exp: 2, iq: 4, eff: "GPT-6 mid tier: most of Astra's reasoning at $2/$10 per Mtok; 1M context.", best: "Everyday coding, analysis and long-context work at a workhorse price.", ctx: "1M" },

@@ -75,6 +75,16 @@ tools:
   # enabled tool stays a top-level tool call, so each keeps its own approval rule, gate and ACP card.
   commands: false
 
+# P-MODEL.12 (ADR-0809): GPT-6.3 Astra on Codex (ChatGPT plans) opens at a 272K window; OpenAI documents 922K
+# input (1.05M total) there, and omp keeps the larger window behind an opt-in. A token entry past the standard
+# window opts this one model in and stands in for the window when omp sizes compaction, so compaction scales to
+# 922K instead of firing near 231K. Global `extendedContext` stays off, so no other model's window or pricing tier
+# moves. 922000 is the ceiling: omp clamps Codex windows to it, and a larger base would plan compaction past the
+# window Codex accepts.
+compaction:
+  modelThresholds:
+    openai-codex/gpt-6.3-astra: 922000
+
 # P-OMP.1941 (ADR-0723): omp's auto-QA `report_issue` tool (a top-level tool since omp 19) records tool
 # complaints and, once a user consents, posts them to the omp maintainers' collector. LUCID ships no consent
 # dialog and must not open an egress path the user never chose: off.
