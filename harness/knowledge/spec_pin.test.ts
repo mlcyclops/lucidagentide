@@ -14,8 +14,10 @@ import { join } from "node:path";
 
 const SPECS = join(import.meta.dir, "..", "..", "docs", "specs");
 const PINS: Record<string, string> = {
-  "knowledge-envelope-v1.md": "6db54e83b990b921db9e1f9636956649354ed1798ed49d2bffb1e19088d12668",
-  "knowledge-envelope-v1.vectors.json": "7afaffb29b038bac01768daef736b370c58111d0ba902547356a35b094266d6d",
+  // Revision 1.1 (additive: the per-device journal hash chain and reader bounds, spec section 9),
+  // the bytes LUCIDMeetingHub pins in tests/test_spec_pin.py.
+  "knowledge-envelope-v1.md": "074cd5a6ae05031f2662666bb0c8e964a28ed6e3629b570ef9a8b56ece46b2d5",
+  "knowledge-envelope-v1.vectors.json": "1c5625073104ad58d30d0ad77e360159f72643a8f06b99db1bbbc161e2350faa",
 };
 
 for (const [file, pin] of Object.entries(PINS)) {
