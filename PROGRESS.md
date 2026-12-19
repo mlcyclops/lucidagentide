@@ -6951,3 +6951,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped:** `native/lucid-holder/Cargo.lock` to serde_json 1.0.157 (RUSTSEC-2026-0649, 0650, 0659) and serde 1.0.230 (1.0.229 yanked); the RustSec workflow audits the holder beside the relay; Dependabot watches the holder's cargo deps.
 - **stubbed:** none.
 - **next:** none; the weekly audit now covers both shipped Rust crates.
+
+## P-SANDBOX.GRANT1 (ADR-0824): sandbox folder approvals live in engine memory
+- **shipped (2026-12-19):** the one-shot `sandbox_grant_dir` approval moved from the agent-writable `~/.omp/lucid-sandbox-grants.json` into engine memory, so a contained agent can no longer forge its own folder grant; `/api/sandbox/grant` and `applyGrantAce` refuse too-broad and redirected (junction, symlink, 8.3, subst) paths; `make demo-P-SANDBOX.GRANT1`.
+- **stubbed:** no packaged-app run of the grant dialog on this branch; the unit proof covers the handshake and the refusals.
+- **next:** rebase #878 onto this, then grant and revoke a folder in a packaged build.
