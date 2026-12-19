@@ -3384,9 +3384,15 @@ mod tests {
         put(a, "meet-seats.json", "{}");
         p.lab.note_saved();
         assert_eq!(waiter.join().unwrap(), Some(g0 + 2));
-        // the active records the standby's heartbeat; the status reads it
+        // The heartbeat and the status read can straddle a whole-second boundary.
+        let (heard, have) = p.lab.repl.lock().heard.expect("standby heartbeat");
+        assert_eq!(have, g0 + 1);
+        let before = pj::now() as i64;
         let s = p.lab.status();
-        assert_eq!((s["role"].as_str(), s["generation"].as_u64(), s["lagS"].as_i64(), s["peer"].as_str()), (Some("active"), Some(g0 + 2), Some(0), Some("azure")));
+        let after = pj::now() as i64;
+        assert_eq!((s["role"].as_str(), s["generation"].as_u64(), s["peer"].as_str()), (Some("active"), Some(g0 + 2), Some("azure")));
+        let lag = s["lagS"].as_i64().expect("heartbeat age in seconds");
+        assert!(((before - heard).max(0)..=(after - heard).max(0)).contains(&lag));
         let s = p.azure.status();
         assert_eq!((s["role"].as_str(), s["generation"].as_u64(), s["witness"].as_bool()), (Some("standby"), Some(g0 + 1), Some(false)));
     }

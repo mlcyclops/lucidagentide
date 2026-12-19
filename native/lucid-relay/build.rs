@@ -17,7 +17,13 @@ fn main() {
     // Cargo calls profiles inheriting from release "release" too. Use the actual profile
     // directory, so an optimized lab build can never advertise itself as release.
     let out = std::path::PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let profile = out.ancestors().nth(3).unwrap().file_name().unwrap().to_str().unwrap();
+    // Cargo 1.100 split build/<package>-<hash>/out into build/<package>/<hash>/out.
+    // Anchor on the build directory, never PROFILE (which also calls lab a release).
+    let profile = out.ancestors().find(|dir| dir.ends_with("build"))
+        .and_then(|dir| dir.parent())
+        .and_then(|dir| dir.file_name())
+        .and_then(|name| name.to_str())
+        .expect("Cargo OUT_DIR must identify a build profile");
     println!("cargo:rustc-env=LUCID_BUILD_PROFILE={profile}");
     println!("cargo:rustc-env=LUCID_BUILD_TARGET={}", env::var("TARGET").unwrap());
     let mut features: Vec<_> = env::vars_os().filter_map(|(k, _)| {

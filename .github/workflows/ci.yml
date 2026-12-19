@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+# ADR-0821: test the same runtime on every platform. Upgrade only with both full gates green.
+env:
+  BUN_VERSION: '1.4.5'
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -40,7 +44,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       # NOT --frozen-lockfile: Dependabot's npm updater bumps package.json but can't update
       # bun.lock, so a frozen install would reject every Dependabot PR. Plain install resolves
@@ -111,7 +115,7 @@ jobs:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
       - name: UX review gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,7 +139,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
       - name: Install (root)
         run: bun install
       - name: Install (desktop)
@@ -162,7 +166,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install (root)
         run: bun install

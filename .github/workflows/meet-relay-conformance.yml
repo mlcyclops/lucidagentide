@@ -48,7 +48,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows && "$PROFILE" == high ]]; then
             cargo test --no-run --locked --bin lucid-relay "${flags[@]}"
             shopt -s nullglob
-            providers=(target/debug/build/aws-lc-fips-sys-*/out/build/artifacts/*crypto.dll)
+            providers=(target/debug/build/aws-lc-fips-sys{-*,/*}/out/build/artifacts/*crypto.dll)
             if [[ ${#providers[@]} != 1 ]]; then echo '::error::Expected one test provider DLL'; exit 1; fi
             export PATH="$PWD/${providers[0]%/*}:$PATH"
           fi
@@ -63,7 +63,7 @@ jobs:
             binary+=.exe
             if [[ "$PROFILE" == high ]]; then
               shopt -s nullglob
-              providers=(target/release/build/aws-lc-fips-sys-*/out/build/artifacts/*crypto.dll)
+              providers=(target/release/build/aws-lc-fips-sys{-*,/*}/out/build/artifacts/*crypto.dll)
               if [[ ${#providers[@]} != 1 ]]; then echo '::error::Expected one release provider DLL'; exit 1; fi
               deps+=(--dll "${providers[0]}")
             fi

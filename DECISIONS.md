@@ -29643,3 +29643,17 @@ A dock over the titlebar also hid the handle that moves the window.
 - **Context**: A checkout without persistent credentials still leaves its files readable by later build steps. See [the previous workflow](https://github.com/mlcyclops/lucidagentide/blob/5888ce8d683aa89abf892794db02920eac84073f/.github/workflows/meet-relay-conformance.yml).
 - **Decision**: Hosted runners build and test only this tree. Keep the manual production matrix. Never give public workflows private source, credentials or access to internal runners.
 - **Consequences**: The public job reports only unit tests and a development build. Paired acceptance remains a separate required release review against immutable inputs. A skipped or missing run is not a pass.
+
+## ADR-0821: Pin the runtime for the shared CI gate (2026-12-18)
+
+- **Status**: Accepted.
+- **Context**: [Run 50230454810](https://github.com/mlcyclops/lucidagentide/actions/runs/50230454810) passed the harness and Windows suites on Bun 1.4.5. With the same harness and dependency pins, [run 50416753071](https://github.com/mlcyclops/lucidagentide/actions/runs/50416753071) selected 1.5.0 and failed imports on both platforms.
+- **Decision**: Set one Bun version for all four setup steps in CI. Keep all checks and test scopes. Do not change the distributed runtime or patch installed dependencies.
+- **Consequences**: Review upgrades explicitly against both gates rather than testing an unreviewed floating version on every change.
+
+## ADR-0822: Preserve release identity across Cargo layouts (2026-12-18)
+
+- **Status**: Accepted.
+- **Context**: [Cargo's build cache](https://doc.rust-lang.org/cargo/reference/build-cache.html) changed in 1.100. The [Linux scan](https://github.com/mlcyclops/lucidagentide/actions/runs/50416804273/job/155556782489) rejected the missing release identity.
+- **Decision**: Read the profile above the package build directory, not a fixed number of ancestors. Locate Windows provider DLLs under either package layout and still require exactly one per profile.
+- **Consequences**: Keep the static artifact scan and runtime verification unchanged. Do not substitute Cargo's inherited PROFILE value: the lab profile must never identify as release.

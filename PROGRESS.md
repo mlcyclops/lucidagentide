@@ -7021,3 +7021,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 ## 2026-12-18: Separate relay checks from paired acceptance
 
 - ADR-0820: public pull requests run relay unit tests and build the development binary without a private checkout. Retain the manual production checks. Require separate paired evidence before release.
+
+## 2026-12-18: Reproducible CI checks
+
+- ADR-0821: pin Bun for CI. Check the observed heartbeat generation and age against the clock interval of the status read, not a same-second assumption. No change to the relay runtime. Require fresh CI results.
+- ADR-0822: preserve the actual relay profile and provider selection on both Cargo layouts. Rebuild the paired revision before qualifying media.
