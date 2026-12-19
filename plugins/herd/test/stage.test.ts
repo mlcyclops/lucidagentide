@@ -26,7 +26,7 @@ describe("stage", () => {
     expect(readdirSync(out).sort()).toEqual(["LICENSE", "client.js", "lucid-plugin.json", "server.js"]);
     const m = JSON.parse(readFileSync(join(out, "lucid-plugin.json"), "utf8"));
     expect(m).toMatchObject({
-      schema: 1, id: "herd", name: "Herd", version: "0.2.1", publisher: "TECHLEAD 187 LLC", tier: "free", section: "civilian", kind: "server",
+      schema: 1, id: "herd", name: "Herd", version: JSON.parse(readFileSync(join(REPO, "plugins", "herd", "lucid-plugin.json"), "utf8")).version, publisher: "TECHLEAD 187 LLC", tier: "free", section: "civilian", kind: "server",
       entry: { main: "server.js", healthPath: "/healthz" }, permissions: ["network:loopback", "fs:plugin-data"],
     });
     expect("files" in m).toBe(false);
@@ -34,11 +34,15 @@ describe("stage", () => {
     expect(readFileSync(join(out, "LICENSE"), "utf8")).toContain("Business Source License 1.1");
   });
 
-  test("server.js is CommonJS with no npm package; client.js imports pi-tui by name", () => {
+  test("server.js is CommonJS with no npm package; client.js imports only the classic pi-tui alias by name", () => {
     const server = readFileSync(join(out, "server.js"), "utf8");
     expect(server).not.toContain("@oh-my-pi/");
     expect(server).not.toMatch(/^import /m);
-    expect(readFileSync(join(out, "client.js"), "utf8")).toContain("@oh-my-pi/pi-tui");
+    // Herd 0.2.1 packages built before ADR-0723 import "@oh-my-pi/pi-tui", which since omp 19 has no
+    // matchesKey: the plugin then dies at load with "Export named 'matchesKey' not found".
+    const client = readFileSync(join(out, "client.js"), "utf8");
+    expect(client).toContain(`from "@oh-my-pi/pi-tui-classic"`);
+    expect(client).not.toMatch(/from "@oh-my-pi\/pi-tui"/);
   });
 
   test("server.js loads and refuses to run outside the plugin runtime", () => {

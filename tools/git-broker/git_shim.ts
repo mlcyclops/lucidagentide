@@ -31,6 +31,15 @@ if (!res.ok || !body?.ok || !body.data) {
   process.stderr.write(`git: LUCID's git broker answered ${res.status}\n`);
   process.exit(128);
 }
-await Bun.write(Bun.stdout, Buffer.from(body.data.stdout ?? "", "base64"));
-await Bun.write(Bun.stderr, Buffer.from(body.data.stderr ?? "", "base64"));
+// process.stdout/stderr, not Bun.write(Bun.stdout, ...): Bun.write truncates its target first, and on a pipe that
+// fails (EINVAL ftruncate), so every brokered call whose output was piped crashed with exit 1 (ADR-0810 amendment 1).
+const replay = (stream: NodeJS.WriteStream, b64: string | undefined): Promise<void> => {
+  const bytes = Buffer.from(b64 ?? "", "base64");
+  if (!bytes.length) return Promise.resolve();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  stream.write(bytes, () => resolve());
+  return promise;
+};
+await replay(process.stdout, body.data.stdout);
+await replay(process.stderr, body.data.stderr);
 process.exit(typeof body.data.code === "number" ? body.data.code : 128);

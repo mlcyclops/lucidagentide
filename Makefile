@@ -1106,6 +1106,10 @@ demo-P-NETSTAT.1: ## P-NETSTAT.1 (ADR-0423): a status-bar network indicator with
 .PHONY: demo-P-SANDBOX.18
 demo-P-SANDBOX.18: ## P-SANDBOX.18 (ADR-0424): the AppContainer helper skips a grant already on disk instead of re-walking every file under it (23 s per spawn on this repo), so the contained agent answers initialize in time and respawns work; a contained handshake failure names the sandbox and never offers a model switch
 	$(BUN) run harness/scripts/demo_p_sandbox_18.ts
+.PHONY: demo-P-SANDBOX.20
+demo-P-SANDBOX.20: ## P-SANDBOX.20 (ADR-0810): the agent starts inside the MXC container: the engine's PATH (git broker first) rides in the request so omp's bin shim finds bun, and Win32k stays on (clipboard and input injection off) so omp's native addon loads; Herd's package is 0.2.2 and imports only the classic pi-tui alias
+	$(BUN) test $(TEST_IGNORES) harness/runs/sandbox_mxc.test.ts plugins/herd/test/stage.test.ts harness/adr_numbering.test.ts
+	$(BUN) run harness/scripts/demo_p_mxc_1.ts
 .PHONY: demo-P-GAME.1
 demo-P-GAME.1: ## P-GAME.1: original offline games pass the Preview gate and exercise win/loss/replay from their inline scripts
 	$(BUN) test desktop/arcade_games.test.ts
