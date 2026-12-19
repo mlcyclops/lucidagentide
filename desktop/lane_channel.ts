@@ -19,10 +19,12 @@ export interface ChannelSpeaker { in: "query" | "body"; field: string; is: "lane
 
 /** The routes a held lane's channel opens, each with its speaker (null: the route names none). The first group is
  *  the channel itself (the notes drain, check-in, the checkout gate and claims, the beat); the rest are listed as
- *  lane-safe: they act for whoever calls and name no other session. Left out on purpose: /api/git/exec (only a
- *  contained agent uses the git broker, and a held lane is a fleet lane, which runs the real git) and
+ *  lane-safe: they act for whoever calls and name no other session. The git broker is open to a lane for its own
+ *  `target` only (P-SANDBOX.21, ADR-0811 amendment 1): a contained lane has the broker shim first on its PATH and
+ *  no other git, and the target is who the checkout gate holds responsible. Left out on purpose:
  *  /api/sandbox/grant (it changes the master's sandbox). */
 export const CHANNEL_ROUTES: Readonly<Record<string, ChannelSpeaker | null>> = {
+  "/api/git/exec": { in: "body", field: "target", is: "lane" },
   "/api/interject/pending": { in: "query", field: "target", is: "lane" },
   "/api/checkout/peers": { in: "query", field: "target", is: "lane" },
   "/api/checkout/gate": { in: "query", field: "target", is: "lane" },
