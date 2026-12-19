@@ -1,12 +1,12 @@
 # mlcyclops/lucidagentide usage metrics
 
-Last collected 2026-12-18T10:38:50.414Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
+Last collected 2026-12-19T10:09:14.489Z by the repo-metrics workflow (P-METRICS.1, ADR-0561).
 
 All counts are downloads, not people. GitHub does not record who downloaded a file, so one person can count many times.
 
 ## Release downloads
 
-Change is measured against the 2026-12-11 snapshot.
+Change is measured against the 2026-12-12 snapshot.
 
 | Release | Product | Published | Installers | Change | Windows | Mac | Linux | Update checks |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -32,7 +32,7 @@ Installers include every file someone can install from, so a Windows app that up
 
 ## Clones and views
 
-Traffic was not collected on 2026-12-18: METRICS_TRAFFIC_TOKEN is not set
+Traffic was not collected on 2026-12-19: METRICS_TRAFFIC_TOKEN is not set
 
 No daily clone history yet.
 
