@@ -369,11 +369,14 @@ function osReadable(p: string): boolean {
  *  (`LUCID_*`: the engine's URLs, tokens and lane channel; `PI_*` and `OMP_*`: omp's settings) and the vault
  *  credentials it applied or overlaid (named by LUCID_VAULT_REDACT_NAMES). An MXC container starts from the
  *  user's default environment, which has none of these, so they ride in its request; the rest is the user's
- *  own environment, which the container already has. */
+ *  own environment, which the container already has.
+ *  SCANNER_PYTHON (the bundled interpreter ensureRuntimes resolves) rides too: without it the contained
+ *  security gate spawned a bare `python`, found none on the user's PATH, and blocked every tool call
+ *  fail-closed ("security scanner unavailable"). */
 export function carriedAgentEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const vault = new Set((env.LUCID_VAULT_REDACT_NAMES ?? "").split(",").filter(Boolean));
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) if (v !== undefined && (/^(LUCID|PI|OMP)_/.test(k) || vault.has(k))) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && (/^(LUCID|PI|OMP)_/.test(k) || k === "SCANNER_PYTHON" || vault.has(k))) out[k] = v;
   return out;
 }
 

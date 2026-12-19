@@ -315,11 +315,14 @@ test("carriedAgentEnv (P-SANDBOX.21): the engine's namespaces and its vault cred
   const env = {
     LUCID_DEV_URL: "http://127.0.0.1:5319", LUCID_LANE_CHANNEL: "k", PI_SESSION_FILE: "s", OMP_DAEMON_DIR: "d",
     LUCID_VAULT_REDACT_NAMES: "ANTHROPIC_API_KEY,WS_TOKEN", ANTHROPIC_API_KEY: "sk", WS_TOKEN: "w",
+    SCANNER_PYTHON: "C:\\r\\runtimes\\python-win32-x64\\python.exe",
     GEMINI_API_KEY: "user-set", LUCIDMAC_SUDO_PASSWORD: "x", Path: "C:\\x", EMPTY: undefined,
   };
+  // SCANNER_PYTHON: without it the contained security gate finds no interpreter and blocks every tool call.
   expect(carriedAgentEnv(env)).toEqual({
     LUCID_DEV_URL: "http://127.0.0.1:5319", LUCID_LANE_CHANNEL: "k", PI_SESSION_FILE: "s", OMP_DAEMON_DIR: "d",
     LUCID_VAULT_REDACT_NAMES: "ANTHROPIC_API_KEY,WS_TOKEN", ANTHROPIC_API_KEY: "sk", WS_TOKEN: "w",
+    SCANNER_PYTHON: "C:\\r\\runtimes\\python-win32-x64\\python.exe",
   });
 });
 
