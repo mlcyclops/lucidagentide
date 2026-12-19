@@ -59,6 +59,7 @@ pub(crate) const WEB_STATIC: [(&str, &str, &str, &str); 8] = [
 
 struct Port {
     hub: Arc<Hub>,
+    profile: Arc<crate::meet_hub::pc::ProfileGate>,
     settings: Settings,
     secret: Vec<u8>,
     tls: Arc<ServerConfig>,
@@ -109,12 +110,12 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
     // the guest page reaches the media server and asks the SSO service for its sign-ins
     let csp = wa::page_csp(&settings.sfu_url, &pj::str_or(Some(&settings.guest_verify_url)));
     let listener = TcpListener::bind((settings.host.as_str(), port)).map_err(|e| format!("cannot listen on {}:{port}: {e}", settings.host))?;
-    let server = Arc::new(Port { hub, settings: settings.clone(), secret, tls, csp, slots: Arc::default(), refusals: RefusalLog::new() });
+    let server = Arc::new(Port { profile: hub.pc_profile_gate(), hub, settings: settings.clone(), secret, tls, csp, slots: Arc::default(), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-guest-port".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
                 let Some(slot) = Slot::take(&server.slots, &address) else {
@@ -123,7 +124,8 @@ pub fn start(settings: &Settings, hub: Arc<Hub>, secret: Vec<u8>) -> Result<(), 
                     continue;
                 };
                 let port = server.clone();
-                let _ = std::thread::Builder::new().name("relay-guest".into()).spawn(move || {
+                let Some(worker) = workers.slot(false) else { continue };
+                workers.spawn("relay-guest", worker, move || {
                     serve(&port, tcp, &address);
                     drop(slot);
                 });
@@ -256,9 +258,21 @@ fn brand_answer(w: &mut Tls, csp: &str, answer: crate::meet_brand::Answer) -> st
     }
 }
 
+fn refuse_profile(port: &Port, reader: &mut BufReader<Tls>, head: &m::Head, body_read: bool) -> std::io::Result<bool> {
+    let (status, payload) = m::profile_refusal();
+    json(reader.get_mut(), &port.csp, status, &payload, &[])?;
+    m::drain_unread(reader, head, body_read);
+    Ok(false)
+}
+
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
+    // Before the redirect, brand and page as well as every guest API, including knock and verify.
+    if port.profile.blocked() {
+        return refuse_profile(port, reader, &head, false);
+    }
     let (path, query) = head.path_query();
     let mut close = head.close;
     match head.method.as_str() {
@@ -280,11 +294,15 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
         }
         // TH-1 4: the organization's brand, like the page files (no session, before the gate and MR-1's admission)
         if let Some(answer) = crate::meet_brand::port_read(&port.settings.state_dir, "/g/", &head.method, &path, &query) {
+            if port.profile.blocked() {
+                return refuse_profile(port, reader, &head, false);
+            }
             let sent = brand_answer(reader.get_mut(), &port.csp, answer);
             return Ok(sent.is_ok() && !close);
         }
         if let Some((file, ctype)) = static_file(&GUEST_STATIC, "/g/", &path) {
             let sent = match std::fs::read(&file) {
+                Ok(_) if port.profile.blocked() => return refuse_profile(port, reader, &head, false),
                 Ok(data) => write(reader.get_mut(), &port.csp, 200, ctype, "no-cache", &[], &data),
                 Err(_) => json(reader.get_mut(), &port.csp, 404, &obj([("error", Value::from(UNKNOWN))]), &[]),
             };
@@ -300,6 +318,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
         let sent = json(reader.get_mut(), &port.csp, 404, &obj([("error", Value::from(UNKNOWN))]), &[]);
         return Ok(sent.is_ok() && !close && !post);
     }
+    let (_route, _answered) = crate::meet_hub::lock::browser_request(&path);
     // MR-1 2.4: a standby or fenced node refuses guests as it refuses members; on the active a guest's write is
     // counted until it is answered, so a handover can wait for it
     let _admitted = match port.hub.cluster().cloned().map(|c| c.admit(&head.method, &path)) {
@@ -325,6 +344,10 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     close |= closing;
     if m::drain_unread(reader, &head, body_read) {
         close = true;
+    }
+    // A wait or events poll may have begun before a signer policy change.
+    if port.profile.blocked() {
+        return refuse_profile(port, reader, &head, true);
     }
     let result = match result {
         Ok(r) => r,
@@ -433,6 +456,7 @@ impl Req<'_> {
             self.close = true;
             return Err(E::ClientGone);
         }
+        self.port.profile.check()?;
         let text = std::str::from_utf8(&raw).map_err(|e| E::Bad(format!("'utf-8' codec can't decode bytes: {e}")))?;
         match serde_json::from_str::<Value>(text).map_err(|e| E::Bad(m::json_error(&e, text)))? {
             Value::Object(o) => Ok(o),
@@ -614,6 +638,27 @@ fn redact_obj(o: &Obj) -> Obj {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn dod1_guest_page_and_api_require_a_matching_profile() {
+        use m::profile_tests::{refused, request, Site};
+        let site = Site::new();
+        let port = Port {
+            profile: site.relay.hub.pc_profile_gate(), hub: site.relay.hub.clone(), settings: site.relay.settings.clone(),
+            secret: site.relay.turn_secret.clone(), tls: guest_tls_config(&site.relay.settings).unwrap(), csp: String::new(),
+            slots: Arc::default(), refusals: RefusalLog::new(),
+        };
+        let call = |method, path| request(&site.client, method, path, |tcp, peer| serve(&port, tcp, &address_of(&peer)));
+        for path in ["/g", "/g/", "/g/v1/brand", "/g/v1/wait", "/g/v1/verify"] {
+            refused(&call("GET", path));
+        }
+        refused(&call("POST", "/g/v1/knock"));
+        site.set_government(false);
+        assert_eq!(call("GET", "/g").status, 301);
+        assert_eq!(call("GET", "/g/v1/brand").status, 200);
+        site.set_government(true);
+        refused(&call("POST", "/g/v1/knock"));
+    }
 
     #[test]
     fn guests_never_see_anyone_elses_address() {

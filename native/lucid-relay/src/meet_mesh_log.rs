@@ -290,6 +290,7 @@ impl Origin {
 }
 
 struct Inner {
+    stopping: bool,
     origins: BTreeMap<String, Origin>,
     /// (node, origin) -> (have, unix s of the request).
     acks: HashMap<(String, String), (u64, i64)>,
@@ -326,7 +327,7 @@ impl Log {
         }
         let root = state_dir.join(LOG_DIR);
         std::fs::create_dir_all(&root).map_err(|e| format!("cannot make {}: {e}", root.display()))?;
-        let mut inner = Inner { origins: BTreeMap::new(), acks: HashMap::new(), committed: BTreeMap::new(), roll: ROLL, cap: LOG_MAX };
+        let mut inner = Inner { stopping: false, origins: BTreeMap::new(), acks: HashMap::new(), committed: BTreeMap::new(), roll: ROLL, cap: LOG_MAX };
         for e in std::fs::read_dir(&root).map_err(|e| e.to_string())?.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if !name_ok(&name) || !e.file_type().is_ok_and(|t| t.is_dir()) {
@@ -481,6 +482,11 @@ impl Log {
         Ok((out, false))
     }
 
+    pub(crate) fn stop_polls(&self) {
+        self.inner.lock().stopping = true;
+        self.grew.notify_all();
+    }
+
     /// Until `origin` holds batches above `after`, at most `timeout`: whether it does.
     pub fn wait(&self, origin: &str, after: u64, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
@@ -489,7 +495,7 @@ impl Log {
             if inner.origins.get(origin).map_or(0, Origin::head) > after {
                 return true;
             }
-            if self.grew.wait_until(&mut inner, deadline).timed_out() {
+            if inner.stopping || self.grew.wait_until(&mut inner, deadline).timed_out() {
                 return inner.origins.get(origin).map_or(0, Origin::head) > after;
             }
         }
@@ -1012,6 +1018,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("meet-mesh-log-{}", pj::token_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn shutdown_does_not_report_a_missing_mesh_batch_as_ready() {
+        let dir = scratch();
+        let log = Log::open(&dir, "n1").unwrap();
+        log.stop_polls();
+        let start = Instant::now();
+        assert!(!log.wait("n1", 0, Duration::from_secs(25)));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// The mesh set of a folder, plainly (the tests' `SetStore`).

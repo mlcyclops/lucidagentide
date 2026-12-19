@@ -11,8 +11,8 @@
 // (`connector_seal`); `forget` deletes it with the folder. Folder and record names are HMAC-SHA-256 of the ids
 // under a key derived from the data key, so a name reveals no id.
 //
-// Crash safety: the index is the source of truth. A put writes the record, then the index; a delete writes the
-// index, then removes the record and its cached files (each write atomic and fsynced, each removal fsynced), so a
+// Crash safety: the index is the source of truth. A batch writes its records, then one v1 index; a delete writes
+// the index, then removes records and their cached files (writes atomic and fsynced, removals fsynced), so a
 // delete has erased the record and its index entries before it returns and the caller acknowledges only after.
 // Records the index does not name and temporary files are removed at open.
 //
@@ -21,7 +21,8 @@
 // `connector::MAINTENANCE_EVERY`, so within the hour O5 allows); `policy` (a policy without the app)
 // and `expired` (a certificate past its grace) purge 24 hours after it unless the app comes back (`resume`,
 // `resume_app`). `maintenance(now)` runs due purges, the daily retention by kind and the `store_max_bytes` cap
-// (oldest records first), expires cached files, and reports what it did. The clock is always a parameter.
+// (disposable cache first, then oldest records), expires cached files, and reports what it did. Supplied epoch
+// times are floored by elapsed time within this process.
 
 use crate::codec::hex;
 use crate::connector_enroll::app_name_ok;
@@ -29,7 +30,7 @@ use crate::connector_seal::{gcm_open, gcm_seal, hkdf_sha384, make_private_dir, n
 use crate::meet_org_policy::lp;
 use aws_lc_rs::hmac;
 use parking_lot::Mutex;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,6 +55,8 @@ const FILE_EXT: &str = ".bin";
 /// Longer tokens are not indexed.
 const WORD_MAX_CHARS: usize = 64;
 const ID_MAX: usize = 256;
+/// Bound the number of record writes under one lock before publishing the index.
+pub(crate) const POST_BATCH_MAX: usize = 64;
 
 // ── values ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -116,7 +119,7 @@ pub struct Mark {
 /// A new stop on top of an earlier one: the earlier purge time wins, and a reason the app's return does not cancel
 /// is never replaced by one it does.
 fn merge(old: Option<Mark>, reason: StopReason, now_ms: i64) -> Mark {
-    let new = Mark { reason, at: now_ms, purge_at: now_ms + reason.delay_ms() };
+    let new = Mark { reason, at: now_ms, purge_at: now_ms.saturating_add(reason.delay_ms()) };
     let Some(old) = old else { return new };
     let reason = if old.reason.cancellable() { new.reason } else { old.reason };
     Mark { reason, at: old.at.min(now_ms), purge_at: old.purge_at.min(new.purge_at) }
@@ -274,6 +277,8 @@ pub struct MaintenanceReport {
     pub cap_deleted: u64,
     /// Cached files past 24 hours removed.
     pub files_expired: u64,
+    /// Unexpired cache entries dropped for the size cap.
+    pub files_evicted: u64,
     /// The store's size after it (`lucid_connector_store_bytes`): sealed records and cached files.
     pub bytes: u64,
     /// Steps that failed (each is tried again at the next run).
@@ -348,6 +353,18 @@ struct Entry {
     fids: Vec<String>,
 }
 
+struct CachedFile {
+    path: PathBuf,
+    ms: i64,
+    bytes: u64,
+}
+
+impl CachedFile {
+    fn expired(&self, now_ms: i64) -> bool {
+        now_ms < self.ms || now_ms.saturating_sub(self.ms) >= FILE_CACHE_MS
+    }
+}
+
 struct Conv {
     cid: String,
     /// The folder's name (`<cid hash>.db`), bound into the index's sealing.
@@ -358,6 +375,9 @@ struct Conv {
     entries: BTreeMap<String, Entry>,
     /// The keyword index: token to mids.
     words: BTreeMap<String, BTreeSet<String>>,
+    /// Rebuilt at open. This process owns the store; a failed unlink still consumes space.
+    cache: BTreeMap<String, CachedFile>,
+    unlinked_pending: BTreeMap<PathBuf, u64>,
 }
 
 impl Conv {
@@ -378,17 +398,73 @@ impl Conv {
         }
     }
 
-    fn bytes(&self) -> u64 {
+    fn record_bytes(&self) -> u64 {
         self.entries.values().map(|e| e.bytes).sum()
+    }
+
+    fn bytes(&self) -> u64 {
+        self.record_bytes() + self.cache.values().map(|f| f.bytes).sum::<u64>() + self.unlinked_pending.values().sum::<u64>()
+    }
+
+    fn unlink(&mut self, path: PathBuf, bytes: u64) -> Result<(), StoreError> {
+        if let Err(e) = remove_durable(&path) {
+            self.unlinked_pending.insert(path, bytes);
+            return Err(io(e));
+        }
+        self.unlinked_pending.remove(&path);
+        Ok(())
+    }
+
+    fn retry_unlinks(&mut self) -> Result<(), StoreError> {
+        let mut result = Ok(());
+        self.unlinked_pending.retain(|path, _| match remove_durable(path) {
+            Ok(()) => false,
+            Err(e) => {
+                result = Err(io(e));
+                true
+            }
+        });
+        result
+    }
+
+    fn remove_cached(&mut self, stem: &str) -> Result<(), StoreError> {
+        if let Some(file) = self.cache.get(stem) {
+            remove_durable(&file.path).map_err(io)?;
+            self.cache.remove(stem);
+        }
+        Ok(())
     }
 
     fn record_path(&self, keys: &Keys, mid: &str) -> PathBuf {
         self.dir.join(format!("{}{RECORD_EXT}", keys.rid(&self.cid, mid)))
     }
 
-    fn to_json(&self) -> Value {
-        let records: Map<String, Value> = self.entries.iter().map(|(m, e)| (m.clone(), json!({"ts": e.ts, "bytes": e.bytes, "words": e.words, "fids": e.fids}))).collect();
-        json!({"v": 1, "cid": self.cid, "kind": self.kind, "mark": mark_json(self.mark), "records": records})
+    /// Stream borrowed fields into the v1 plaintext, without building a second keyword index as a JSON tree.
+    fn encode_index(&self) -> serde_json::Result<Vec<u8>> {
+        let mut out = br#"{"v":1,"cid":"#.to_vec();
+        serde_json::to_writer(&mut out, &self.cid)?;
+        out.extend_from_slice(br#", "kind":"#);
+        serde_json::to_writer(&mut out, &self.kind)?;
+        out.extend_from_slice(br#", "mark":"#);
+        serde_json::to_writer(&mut out, &mark_json(self.mark))?;
+        out.extend_from_slice(br#", "records":{"#);
+        for (i, (mid, entry)) in self.entries.iter().enumerate() {
+            if i != 0 {
+                out.push(b',');
+            }
+            serde_json::to_writer(&mut out, mid)?;
+            out.extend_from_slice(br#":{"ts":"#);
+            serde_json::to_writer(&mut out, &entry.ts)?;
+            out.extend_from_slice(br#", "bytes":"#);
+            serde_json::to_writer(&mut out, &entry.bytes)?;
+            out.extend_from_slice(br#", "words":"#);
+            serde_json::to_writer(&mut out, &entry.words)?;
+            out.extend_from_slice(br#", "fids":"#);
+            serde_json::to_writer(&mut out, &entry.fids)?;
+            out.push(b'}');
+        }
+        out.extend_from_slice(b"}}");
+        Ok(out)
     }
 
     fn from_json(v: &Value, dir: PathBuf, name: String) -> Option<Conv> {
@@ -401,6 +477,8 @@ impl Conv {
             mark: mark_of(o.get("mark")),
             entries: BTreeMap::new(),
             words: BTreeMap::new(),
+            cache: BTreeMap::new(),
+            unlinked_pending: BTreeMap::new(),
         };
         for (mid, e) in o.get("records")?.as_object()? {
             let strs = |k: &str| -> Vec<String> { e.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default() };
@@ -413,7 +491,7 @@ impl Conv {
 }
 
 fn save_conv(app: &str, keys: &Keys, conv: &Conv) -> Result<(), StoreError> {
-    let plain = serde_json::to_vec(&conv.to_json()).map_err(|_| StoreError::Io("a conversation index could not be encoded".to_string()))?;
+    let plain = conv.encode_index().map_err(|_| StoreError::Io("a conversation index could not be encoded".to_string()))?;
     let blob = keys.seal(app, &conv.name, "index", &plain).map_err(StoreError::Io)?;
     write_private(&conv.dir.join(INDEX_FILE), &blob).map_err(io)
 }
@@ -435,31 +513,44 @@ fn read_record(app: &str, keys: &Keys, conv: &Conv, mid: &str) -> Result<Option<
     StoredMessage::from_json(&v).map(Some).ok_or_else(|| StoreError::Io("a record does not read".to_string()))
 }
 
-/// The cached files of a conversation: (path, file name stem, cached ms, size).
-fn cached(conv: &Conv) -> Vec<(PathBuf, String, i64, u64)> {
-    let Ok(list) = std::fs::read_dir(conv.dir.join(FILES_DIR)) else { return Vec::new() };
-    let mut out = Vec::new();
-    for e in list.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        let Some((stem, ms)) = name.strip_suffix(FILE_EXT).and_then(|n| n.rsplit_once('-')) else { continue };
-        let Ok(ms) = ms.parse::<i64>() else { continue };
-        let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-        out.push((e.path(), stem.to_string(), ms, size));
-    }
-    out
-}
-
-fn remove_cached(keys: &Keys, conv: &Conv, fid: &str) -> Result<(), StoreError> {
-    let stem = keys.file_stem(&conv.cid, fid);
-    for (path, s, _, _) in cached(conv) {
-        if s == stem {
-            remove_durable(&path).map_err(io)?;
+/// Inventory the disposable cache once, not once per file or message removed.
+fn load_cache(keys: &Keys, conv: &mut Conv) -> std::io::Result<()> {
+    let list = match std::fs::read_dir(conv.dir.join(FILES_DIR)) {
+        Ok(list) => list,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    // The index may have committed a deletion just before a crash. Never restore that cache.
+    let mut held = BTreeSet::new();
+    for entry in conv.entries.values() {
+        for fid in &entry.fids {
+            held.insert(keys.file_stem(&conv.cid, fid));
         }
+    }
+    for item in list {
+        let e = item?;
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(TMP_PREFIX) {
+            remove_durable(&e.path())?;
+            continue;
+        }
+        let Some((stem, ms)) = name.strip_suffix(FILE_EXT).and_then(|n| n.split_once('-')) else { continue };
+        let Ok(ms) = ms.parse::<i64>() else { continue };
+        if !held.contains(stem) {
+            remove_durable(&e.path())?;
+            continue;
+        }
+        let meta = e.metadata()?;
+        if !meta.is_file() || conv.cache.contains_key(stem) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid or duplicate cached file"));
+        }
+        conv.cache.insert(stem.to_string(), CachedFile { path: e.path(), ms, bytes: meta.len() });
     }
     Ok(())
 }
 
-/// Erase messages: the index first (durable), then each record and its cached files. Ok is how many there were.
+/// Commit the erasure first. Failed unlinks remain charged, but neither records nor cache stay readable.
 fn delete_mids(app: &str, keys: &Keys, conv: &mut Conv, mids: &[String]) -> Result<u64, StoreError> {
     let mut gone = Vec::new();
     for mid in mids {
@@ -478,13 +569,22 @@ fn delete_mids(app: &str, keys: &Keys, conv: &mut Conv, mids: &[String]) -> Resu
         }
         return Err(e);
     }
-    for (mid, e) in &gone {
-        remove_durable(&conv.record_path(keys, mid)).map_err(io)?;
-        for fid in &e.fids {
-            remove_cached(keys, conv, fid)?;
+    let mut result = Ok(gone.len() as u64);
+    for (mid, e) in gone {
+        if let Err(err) = conv.unlink(conv.record_path(keys, &mid), e.bytes) {
+            result = Err(err);
+        }
+        if !conv.cache.is_empty() {
+            for fid in e.fids {
+                if let Some(file) = conv.cache.remove(&keys.file_stem(&conv.cid, &fid)) {
+                    if let Err(err) = conv.unlink(file.path, file.bytes) {
+                        result = Err(err);
+                    }
+                }
+            }
         }
     }
-    Ok(gone.len() as u64)
+    result
 }
 
 fn load_conv(app: &str, keys: &Keys, dir: &Path, name: &str) -> Result<Option<Conv>, String> {
@@ -495,19 +595,27 @@ fn load_conv(app: &str, keys: &Keys, dir: &Path, name: &str) -> Result<Option<Co
     };
     let plain = keys.open(app, name, "index", &blob)?;
     let v: Value = serde_json::from_slice(&plain).map_err(|_| "a conversation index is not JSON".to_string())?;
-    let conv = Conv::from_json(&v, dir.to_path_buf(), name.to_string()).ok_or("a conversation index does not read")?;
+    let mut conv = Conv::from_json(&v, dir.to_path_buf(), name.to_string()).ok_or("a conversation index does not read")?;
     if keys.conv_name(&conv.cid) != name {
         return Err("a conversation index is in another conversation's folder".to_string());
     }
     // records the index does not name (a put or a delete cut short) and temporary files
-    let keep: BTreeSet<String> = conv.entries.keys().map(|m| format!("{}{RECORD_EXT}", keys.rid(&conv.cid, m))).collect();
+    let mut keep: BTreeMap<_, _> = conv.entries.iter_mut().map(|(m, entry)| (format!("{}{RECORD_EXT}", keys.rid(&conv.cid, m)), entry)).collect();
     let list = std::fs::read_dir(dir).map_err(|e| format!("{} could not be listed: {e}", dir.display()))?;
-    for e in list.flatten() {
+    for item in list {
+        let e = item.map_err(|e| e.to_string())?;
         let n = e.file_name().to_string_lossy().into_owned();
-        if (n.ends_with(RECORD_EXT) && !keep.contains(&n)) || n.starts_with(TMP_PREFIX) {
+        if let Some(entry) = keep.remove(&n) {
+            // A record replacement can have landed just before an interrupted index write.
+            entry.bytes = e.metadata().map_err(|e| e.to_string())?.len();
+        } else if n.ends_with(RECORD_EXT) || n.starts_with(TMP_PREFIX) {
             remove_durable(&e.path()).map_err(|e| format!("a stale record could not be removed: {e}"))?;
         }
     }
+    if !keep.is_empty() {
+        return Err("an indexed record is missing".to_string());
+    }
+    load_cache(keys, &mut conv).map_err(|e| format!("cached files could not be inventoried: {e}"))?;
     Ok(Some(conv))
 }
 
@@ -619,16 +727,29 @@ fn check_id(what: &str, id: &str) -> Result<(), StoreError> {
 /// The retention of a record in ms: the shortest of its conversation kind's and, when it carries files, `files`
 /// (days from the org policy; 0 or absent keeps forever).
 fn retention_ms(days: &BTreeMap<String, u32>, kind: &str, has_files: bool) -> Option<i64> {
-    let mut kinds = vec![kind];
-    if has_files {
-        kinds.push("files");
-    }
-    kinds.into_iter().filter_map(|k| days.get(k).copied()).filter(|d| *d > 0).map(|d| i64::from(d) * DAY_MS).min()
+    std::iter::once(kind).chain(has_files.then_some("files")).filter_map(|k| days.get(k).copied()).filter(|d| *d > 0).map(|d| i64::from(d) * DAY_MS).min()
 }
 
 struct Inner {
     apps: BTreeMap<String, AppStore>,
     last_retention: Option<i64>,
+    clock: Option<(i64, std::time::Instant)>,
+}
+
+impl Inner {
+    /// Persisted deadlines need epoch milliseconds. Within this process a wall-clock rollback
+    /// cannot extend one: advance from the last observed high water by monotonic elapsed time.
+    fn time(&mut self, wall_ms: i64) -> i64 {
+        let now = std::time::Instant::now();
+        if let Some((base, at)) = self.clock {
+            let floor = base.saturating_add(now.duration_since(at).as_millis() as i64);
+            if wall_ms <= floor {
+                return floor;
+            }
+        }
+        self.clock = Some((wall_ms, now));
+        wall_ms
+    }
 }
 
 /// The connector's content store (2.7).
@@ -654,7 +775,7 @@ impl ContentStore {
                 apps.insert(name, a);
             }
         }
-        Ok(ContentStore { root, sealed, inner: Mutex::new(Inner { apps, last_retention: None }) })
+        Ok(ContentStore { root, sealed, inner: Mutex::new(Inner { apps, last_retention: None, clock: None }) })
     }
 
     fn app_for_write<'a>(&self, inner: &'a mut Inner, app: &str) -> Result<&'a mut AppStore, StoreError> {
@@ -676,12 +797,22 @@ impl ContentStore {
         inner.apps.get_mut(app).ok_or_else(|| StoreError::Io("the app store could not be made".to_string()))
     }
 
-    /// Keep a verified message of conversation `cid` (`conv_kind`: `dm`, `group` or `channel`). False when it is
-    /// already kept (a redelivery). Refused while serving is stopped for it.
+    /// Keep a verified message. False for a redelivery.
     pub fn put(&self, app: &str, cid: &str, conv_kind: &str, msg: &StoredMessage) -> Result<bool, StoreError> {
+        self.put_batch(app, cid, conv_kind, std::slice::from_ref(msg)).map(|added| !added.is_empty())
+    }
+
+    /// One bounded run of verified posts in one conversation, one durable v1 checkpoint. Only the
+    /// returned positions were new, in delivery order. No hook or cursor can observe an uncommitted post.
+    pub(crate) fn put_batch(&self, app: &str, cid: &str, conv_kind: &str, messages: &[StoredMessage]) -> Result<Vec<usize>, StoreError> {
         check_app(app)?;
         check_id("cid", cid)?;
-        check_id("mid", &msg.mid)?;
+        if messages.is_empty() || messages.len() > POST_BATCH_MAX {
+            return Err(StoreError::Invalid(format!("expected 1 to {POST_BATCH_MAX} posts")));
+        }
+        for msg in messages {
+            check_id("mid", &msg.mid)?;
+        }
         let mut inner = self.inner.lock();
         let a = self.app_for_write(&mut inner, app)?;
         serving(a, a.convs.get(cid))?;
@@ -689,26 +820,52 @@ impl ContentStore {
             let name = a.keys.conv_name(cid);
             let dir = a.dir.join(&name);
             make_private_dir(&dir).map_err(io)?;
-            a.convs.insert(cid.to_string(), Conv { cid: cid.to_string(), name, dir, kind: conv_kind.to_string(), mark: None, entries: BTreeMap::new(), words: BTreeMap::new() });
+            a.convs.insert(cid.to_string(), Conv {
+                cid: cid.to_string(), name, dir, kind: conv_kind.to_string(), mark: None,
+                entries: BTreeMap::new(), words: BTreeMap::new(), cache: BTreeMap::new(), unlinked_pending: BTreeMap::new(),
+            });
         }
         let Some(conv) = a.convs.get_mut(cid) else { return Err(StoreError::Io("the conversation could not be made".to_string())) };
-        if conv.entries.contains_key(&msg.mid) {
-            return Ok(false);
-        }
-        let bytes = write_record(app, &a.keys, conv, msg)?;
-        let words = msg.words();
-        let old_kind = std::mem::replace(&mut conv.kind, conv_kind.to_string());
-        conv.index(&msg.mid, &words);
-        conv.entries.insert(msg.mid.clone(), Entry { ts: msg.ts, bytes, words, fids: msg.fids() });
-        if let Err(e) = save_conv(app, &a.keys, conv) {
-            if let Some(entry) = conv.entries.remove(&msg.mid) {
-                conv.unindex(&msg.mid, &entry.words);
+        let mut added = Vec::new();
+        let mut old_kind = None;
+        let saved = (|| {
+            for (i, msg) in messages.iter().enumerate() {
+                if conv.entries.contains_key(&msg.mid) {
+                    continue;
+                }
+                let bytes = write_record(app, &a.keys, conv, msg)?;
+                if !conv.unlinked_pending.is_empty() {
+                    conv.unlinked_pending.remove(&conv.record_path(&a.keys, &msg.mid));
+                }
+                let words = msg.words();
+                conv.index(&msg.mid, &words);
+                conv.entries.insert(msg.mid.clone(), Entry { ts: msg.ts, bytes, words, fids: msg.fids() });
+                added.push(i);
             }
-            conv.kind = old_kind;
-            let _ = remove_durable(&conv.record_path(&a.keys, &msg.mid));
-            return Err(e);
+            if added.is_empty() {
+                return Ok(());
+            }
+            if conv.kind != conv_kind {
+                old_kind = Some(std::mem::replace(&mut conv.kind, conv_kind.to_string()));
+            }
+            save_conv(app, &a.keys, conv)
+        })();
+        if let Err(mut error) = saved {
+            if let Some(kind) = old_kind {
+                conv.kind = kind;
+            }
+            for i in added {
+                let mid = &messages[i].mid;
+                if let Some(entry) = conv.entries.remove(mid) {
+                    conv.unindex(mid, &entry.words);
+                    if let Err(e) = conv.unlink(conv.record_path(&a.keys, mid), entry.bytes) {
+                        error = StoreError::Io(format!("{error}; record cleanup failed: {e}"));
+                    }
+                }
+            }
+            return Err(error);
         }
-        Ok(true)
+        Ok(added)
     }
 
     /// Apply a verified edit: the latest text with its edit time. False when the message is not kept or a later
@@ -727,10 +884,15 @@ impl ContentStore {
         let bytes = write_record(app, &a.keys, conv, &msg)?;
         let words = msg.words();
         let Some(e) = conv.entries.get_mut(mid) else { return Ok(false) };
+        if e.bytes == bytes && e.words == words {
+            return Ok(true);
+        }
         e.bytes = bytes;
-        let old = std::mem::replace(&mut e.words, words.clone());
-        conv.unindex(mid, &old);
-        conv.index(mid, &words);
+        if e.words != words {
+            let old = std::mem::replace(&mut e.words, words.clone());
+            conv.unindex(mid, &old);
+            conv.index(mid, &words);
+        }
         save_conv(app, &a.keys, conv)?;
         Ok(true)
     }
@@ -754,6 +916,9 @@ impl ContentStore {
         }
         let bytes = write_record(app, &a.keys, conv, &msg)?;
         if let Some(e) = conv.entries.get_mut(mid) {
+            if e.bytes == bytes {
+                return Ok(true);
+            }
             e.bytes = bytes;
         }
         save_conv(app, &a.keys, conv)?;
@@ -768,6 +933,8 @@ impl ContentStore {
         let Some(conv) = a.convs.get_mut(cid) else { return Ok(false) };
         let n = delete_mids(app, &a.keys, conv, &[mid.to_string()])?;
         if n == 0 {
+            // A redelivered delete cannot be acknowledged while its physical cleanup is incomplete.
+            conv.retry_unlinks()?;
             remove_durable(&conv.record_path(&a.keys, mid)).map_err(io)?;
         }
         Ok(n > 0)
@@ -860,6 +1027,7 @@ impl ContentStore {
     /// O5; `policy` and `expired`: 24 hours). Nothing to do when it holds nothing. The stop holds in memory even when writing it fails.
     pub fn stop(&self, app: &str, cid: &str, reason: StopReason, now_ms: i64) -> Result<(), StoreError> {
         let mut inner = self.inner.lock();
+        inner.time(now_ms);
         let Some(a) = inner.apps.get_mut(app) else { return Ok(()) };
         let Some(conv) = a.convs.get_mut(cid) else { return Ok(()) };
         conv.mark = Some(merge(conv.mark, reason, now_ms));
@@ -870,6 +1038,7 @@ impl ContentStore {
     /// and schedule the purge of its whole store.
     pub fn stop_app(&self, app: &str, reason: StopReason, now_ms: i64) -> Result<(), StoreError> {
         let mut inner = self.inner.lock();
+        inner.time(now_ms);
         let Some(a) = inner.apps.get_mut(app) else { return Ok(()) };
         a.mark = Some(merge(a.mark, reason, now_ms));
         save_app_mark(app, a)
@@ -923,51 +1092,53 @@ impl ContentStore {
     /// Cache a fetched file's bytes for a kept conversation (at most 24 hours, sealed as records are).
     pub fn cache_file(&self, app: &str, cid: &str, fid: &str, data: &[u8], now_ms: i64) -> Result<(), StoreError> {
         check_id("fid", fid)?;
-        let inner = self.inner.lock();
-        let a = inner.apps.get(app).ok_or_else(|| StoreError::Invalid("that conversation holds nothing".to_string()))?;
+        let mut inner = self.inner.lock();
+        inner.time(now_ms);
+        let a = inner.apps.get_mut(app).ok_or_else(|| StoreError::Invalid("that conversation holds nothing".to_string()))?;
         serving(a, a.convs.get(cid))?;
-        let conv = a.convs.get(cid).ok_or_else(|| StoreError::Invalid("that conversation holds nothing".to_string()))?;
-        remove_cached(&a.keys, conv, fid)?;
+        let conv = a.convs.get_mut(cid).ok_or_else(|| StoreError::Invalid("that conversation holds nothing".to_string()))?;
         let stem = a.keys.file_stem(cid, fid);
+        conv.remove_cached(&stem)?;
         let blob = a.keys.seal(app, cid, &format!("file-{stem}"), data).map_err(StoreError::Io)?;
         let dir = conv.dir.join(FILES_DIR);
         make_private_dir(&dir).map_err(io)?;
-        write_private(&dir.join(format!("{stem}-{now_ms}{FILE_EXT}")), &blob).map_err(io)
+        let path = dir.join(format!("{stem}-{now_ms}{FILE_EXT}"));
+        write_private(&path, &blob).map_err(io)?;
+        conv.unlinked_pending.remove(&path);
+        conv.cache.insert(stem, CachedFile { path, ms: now_ms, bytes: blob.len() as u64 });
+        Ok(())
     }
 
     /// A cached file's bytes, None when not cached or cached 24 hours ago or more (then removed).
     pub fn cached_file(&self, app: &str, cid: &str, fid: &str, now_ms: i64) -> Result<Option<Vec<u8>>, StoreError> {
-        let inner = self.inner.lock();
-        let Some(a) = inner.apps.get(app) else { return Ok(None) };
+        let mut inner = self.inner.lock();
+        let now_ms = inner.time(now_ms);
+        let Some(a) = inner.apps.get_mut(app) else { return Ok(None) };
         serving(a, a.convs.get(cid))?;
-        let Some(conv) = a.convs.get(cid) else { return Ok(None) };
+        let Some(conv) = a.convs.get_mut(cid) else { return Ok(None) };
         let stem = a.keys.file_stem(cid, fid);
-        for (path, s, ms, _) in cached(conv) {
-            if s != stem {
-                continue;
-            }
-            if now_ms - ms >= FILE_CACHE_MS {
-                remove_durable(&path).map_err(io)?;
-                return Ok(None);
-            }
-            let blob = std::fs::read(&path).map_err(io)?;
-            return a.keys.open(app, cid, &format!("file-{stem}"), &blob).map(Some).map_err(StoreError::Io);
+        let Some(file) = conv.cache.get(&stem) else { return Ok(None) };
+        if file.expired(now_ms) {
+            conv.remove_cached(&stem)?;
+            return Ok(None);
         }
-        Ok(None)
+        let blob = std::fs::read(&file.path).map_err(io)?;
+        a.keys.open(app, cid, &format!("file-{stem}"), &blob).map(Some).map_err(StoreError::Io)
     }
 
     /// The store's size (`lucid_connector_store_bytes`): sealed records and cached files.
     pub fn bytes(&self) -> u64 {
         let inner = self.inner.lock();
-        inner.apps.values().flat_map(|a| a.convs.values()).map(|c| c.bytes() + cached(c).iter().map(|f| f.3).sum::<u64>()).sum()
+        inner.apps.values().map(AppStore::bytes).sum()
     }
 
     /// Due purges, the daily retention (`retention_days`: kind (`dm`, `group`, `channel`, `files`) to days, from the
-    /// org policy), cached files past 24 hours, and the `max_bytes` cap (oldest records first, across apps and
+    /// org policy), cached files past 24 hours, and the `max_bytes` cap (cache first, then oldest records across apps and
     /// conversations). A failed step is reported and tried again next time.
     pub fn maintenance(&self, now_ms: i64, retention_days: &BTreeMap<String, u32>, max_bytes: u64) -> MaintenanceReport {
         let mut report = MaintenanceReport::default();
         let mut inner = self.inner.lock();
+        let now_ms = inner.time(now_ms);
 
         let due_apps: Vec<(String, StopReason)> = inner.apps.iter().filter_map(|(n, a)| a.mark.filter(|m| now_ms >= m.purge_at).map(|m| (n.clone(), m.reason))).collect();
         for (app, reason) in due_apps {
@@ -986,58 +1157,100 @@ impl ContentStore {
             }
         }
 
-        if inner.last_retention.is_none_or(|t| now_ms - t >= DAY_MS) {
-            inner.last_retention = Some(now_ms);
+        for conv in inner.apps.values_mut().flat_map(|a| a.convs.values_mut()) {
+            if let Err(e) = conv.retry_unlinks() {
+                report.errors.push(e.to_string());
+            }
+        }
+        if inner.last_retention.is_none_or(|t| now_ms.saturating_sub(t) >= DAY_MS) {
+            let mut completed = true;
             for (app, a) in inner.apps.iter_mut() {
                 for conv in a.convs.values_mut() {
                     let old: Vec<String> = conv
                         .entries
                         .iter()
-                        .filter(|(_, e)| retention_ms(retention_days, &conv.kind, !e.fids.is_empty()).is_some_and(|keep| now_ms - e.ts > keep))
+                        .filter(|(_, e)| retention_ms(retention_days, &conv.kind, !e.fids.is_empty()).is_some_and(|keep| now_ms.saturating_sub(e.ts) > keep))
                         .map(|(m, _)| m.clone())
                         .collect();
                     match delete_mids(app, &a.keys, conv, &old) {
                         Ok(n) => report.retention_deleted += n,
-                        Err(e) => report.errors.push(format!("{app}: {e}")),
-                    }
-                }
-            }
-        }
-
-        let mut cache_bytes = 0u64;
-        for a in inner.apps.values() {
-            for conv in a.convs.values() {
-                for (path, _, ms, size) in cached(conv) {
-                    if now_ms - ms >= FILE_CACHE_MS {
-                        match remove_durable(&path) {
-                            Ok(()) => report.files_expired += 1,
-                            Err(e) => report.errors.push(e.to_string()),
+                        Err(e) => {
+                            completed = false;
+                            report.errors.push(format!("{app}: {e}"));
                         }
-                    } else {
-                        cache_bytes += size;
                     }
+                }
+            }
+            if completed {
+                inner.last_retention = Some(now_ms);
+            }
+        }
+
+        let mut records = 0;
+        let mut cache_bytes = 0;
+        for conv in inner.apps.values_mut().flat_map(|a| a.convs.values_mut()) {
+            records += conv.record_bytes();
+            conv.cache.retain(|_, file| {
+                if file.expired(now_ms) {
+                    match remove_durable(&file.path) {
+                        Ok(()) => {
+                            report.files_expired += 1;
+                            return false;
+                        }
+                        Err(e) => report.errors.push(e.to_string()),
+                    }
+                }
+                cache_bytes += file.bytes;
+                true
+            });
+        }
+        let allowance = max_bytes.saturating_sub(records);
+        if cache_bytes > allowance {
+            // One cross-app age order. Only confirmed removals reduce pressure. An inaccessible
+            // cache file is an error, never a reason to sacrifice another retained record.
+            let mut cache = Vec::new();
+            for (app, a) in &inner.apps {
+                for (cid, conv) in &a.convs {
+                    for (stem, file) in &conv.cache {
+                        if !file.expired(now_ms) {
+                            cache.push((file.ms, app.clone(), cid.clone(), stem.clone(), file.bytes));
+                        }
+                    }
+                }
+            }
+            cache.sort_unstable();
+            for (_, app, cid, stem, bytes) in cache {
+                if cache_bytes <= allowance {
+                    break;
+                }
+                let Some(conv) = inner.apps.get_mut(&app).and_then(|a| a.convs.get_mut(&cid)) else { continue };
+                match conv.remove_cached(&stem) {
+                    Ok(()) => {
+                        report.files_evicted += 1;
+                        cache_bytes -= bytes;
+                    }
+                    Err(e) => report.errors.push(e.to_string()),
                 }
             }
         }
 
-        let mut total = inner.apps.values().map(AppStore::bytes).sum::<u64>() + cache_bytes;
-        if total > max_bytes {
-            let mut all: Vec<(i64, String, String, String, u64)> = Vec::new();
+        if records > max_bytes {
+            let mut all = Vec::new();
             for (app, a) in &inner.apps {
                 for conv in a.convs.values() {
                     for (mid, e) in &conv.entries {
-                        all.push((e.ts, app.clone(), conv.cid.clone(), mid.clone(), e.bytes));
+                        all.push((e.ts, app, &conv.cid, mid, e.bytes));
                     }
                 }
             }
             all.sort_unstable();
             let mut doomed: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
             for (_, app, cid, mid, bytes) in all {
-                if total <= max_bytes {
+                if records <= max_bytes {
                     break;
                 }
-                total = total.saturating_sub(bytes);
-                doomed.entry((app, cid)).or_default().push(mid);
+                records -= bytes;
+                doomed.entry((app.clone(), cid.clone())).or_default().push(mid.clone());
             }
             for ((app, cid), mids) in doomed {
                 let Some(a) = inner.apps.get_mut(&app) else { continue };
@@ -1048,7 +1261,7 @@ impl ContentStore {
                 }
             }
         }
-        report.bytes = inner.apps.values().map(AppStore::bytes).sum::<u64>() + cache_bytes;
+        report.bytes = inner.apps.values().map(AppStore::bytes).sum();
         report
     }
 }
@@ -1297,6 +1510,107 @@ mod tests {
     }
 
     #[test]
+    fn batched_posts_have_one_durable_view_and_reject_oversized_runs() {
+        let (d, _, s) = fresh();
+        let first = msg("m\"1", T0, "first");
+        let messages = [first.clone(), msg("m2", T0 + 1, "second"), first];
+        assert_eq!(s.put_batch(APP, CID, "group", &messages).unwrap(), [0, 1]);
+        assert!(s.put_batch(APP, CID, "group", &messages).unwrap().is_empty());
+        let oversized = vec![msg("m3", T0 + 2, "not stored"); POST_BATCH_MAX + 1];
+        assert!(matches!(s.put_batch(APP, CID, "group", &oversized), Err(StoreError::Invalid(_))));
+        drop(s);
+        let (_, s) = open(&d);
+        assert_eq!(s.page(APP, CID, None, 10).unwrap(), [messages[1].clone(), messages[0].clone()]);
+        assert_eq!(s.search(APP, &cids(), "first", 10).unwrap()[0].1.mid, "m\"1");
+    }
+
+    #[test]
+    fn cap_discards_only_enough_cache_before_the_oldest_record_across_apps() {
+        let (d, _, s) = fresh();
+        let other = "other-api";
+        s.put(APP, CID, "group", &with_file(msg("old", T0, "one"), "f1")).unwrap();
+        let oldest = s.bytes();
+        s.put(other, CID2, "channel", &with_file(msg("new", T0 + 1, "two"), "f2")).unwrap();
+        let records = s.bytes();
+        s.cache_file(APP, CID, "f1", b"new cache", T0 + 3).unwrap();
+        let partial = s.bytes();
+        s.cache_file(other, CID2, "f2", &[1; 4096], T0 + 2).unwrap();
+        let full = s.bytes();
+        drop(s);
+        let (_, s) = open(&d);
+        let days = BTreeMap::new();
+        assert_eq!(s.maintenance(T0 + 4, &days, full).bytes, full);
+        let report = s.maintenance(T0 + 5, &days, full - 1);
+        assert_eq!((report.files_evicted, report.cap_deleted, report.bytes), (1, 0, partial));
+        assert_eq!(s.cached_file(other, CID2, "f2", T0 + 6).unwrap(), None);
+        assert!(s.cached_file(APP, CID, "f1", T0 + 6).unwrap().is_some());
+        let report = s.maintenance(T0 + 7, &days, records - 1);
+        assert_eq!((report.files_evicted, report.cap_deleted, report.bytes), (1, 1, records - oldest));
+        assert!(report.errors.is_empty());
+        drop(s);
+        let (_, s) = open(&d);
+        assert_eq!(s.bytes(), report.bytes);
+        assert!(s.get(APP, CID, "old").unwrap().is_none());
+        assert!(s.get(other, CID2, "new").unwrap().is_some());
+    }
+
+    #[test]
+    fn failed_record_unlink_stays_charged_and_hidden_until_retry() {
+        let (_, _, s) = fresh();
+        s.put(APP, CID, "group", &with_file(msg("old", T0, "expired"), "file")).unwrap();
+        let old_bytes = s.bytes();
+        s.put(APP, CID, "group", &msg("new", T0 + 2 * DAY_MS, "keep")).unwrap();
+        let records = s.bytes();
+        s.cache_file(APP, CID, "file", b"payload", T0 + 2 * DAY_MS).unwrap();
+        let path = {
+            let inner = s.inner.lock();
+            let app = &inner.apps[APP];
+            app.convs[CID].record_path(&app.keys, "old")
+        };
+        let held = path.with_extension("held");
+        std::fs::rename(&path, &held).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let now = T0 + 2 * DAY_MS;
+        let days = BTreeMap::from([("group".to_string(), 1)]);
+        let report = s.maintenance(now, &days, records - old_bytes);
+        assert!(!report.errors.is_empty());
+        assert_eq!((report.bytes, report.cap_deleted), (records, 0));
+        assert!(s.get(APP, CID, "old").unwrap().is_none());
+        assert!(s.cached_file(APP, CID, "file", now).unwrap().is_none());
+        assert!(s.delete(APP, CID, "old").is_err());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&held, &path).unwrap();
+        let report = s.maintenance(now + 1, &days, records - old_bytes);
+        assert!(report.errors.is_empty());
+        assert_eq!(report.bytes, records - old_bytes);
+        assert!(!path.exists());
+        assert!(s.get(APP, CID, "new").unwrap().is_some());
+    }
+
+    #[test]
+    fn failed_cache_unlink_keeps_its_charge_not_a_record_victim() {
+        let (_, _, s) = fresh();
+        s.put(APP, CID, "group", &with_file(msg("one", T0, "kept"), "fid")).unwrap();
+        let limit = s.bytes();
+        s.cache_file(APP, CID, "fid", b"cached", T0).unwrap();
+        let full = s.bytes();
+        let path = s.inner.lock().apps[APP].convs[CID].cache.values().next().unwrap().path.clone();
+        let held = path.with_extension("held");
+        std::fs::rename(&path, &held).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        for age in [1, FILE_CACHE_MS] {
+            let report = s.maintenance(T0 + age, &BTreeMap::new(), limit);
+            assert!(!report.errors.is_empty());
+            assert_eq!((report.files_evicted, report.files_expired, report.cap_deleted, report.bytes), (0, 0, 0, full));
+        }
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&held, &path).unwrap();
+        let report = s.maintenance(T0 + FILE_CACHE_MS + 1, &BTreeMap::new(), limit);
+        assert_eq!((report.files_expired, report.bytes), (1, limit));
+        assert!(s.get(APP, CID, "one").unwrap().is_some());
+    }
+
+    #[test]
     fn forget_deletes_the_whole_app_store_and_its_key_now() {
         let (d, sealed, s) = fresh();
         s.put(APP, CID, "group", &msg("m1", T0, "x")).unwrap();
@@ -1326,6 +1640,48 @@ mod tests {
         assert_eq!(report.files_expired, 1);
         assert_eq!(s.cached_file(APP, CID, "f1", T0 + DAY_MS).unwrap(), None);
         assert!(s.get(APP, CID, "m1").unwrap().is_some(), "the message stays");
+    }
+
+    /// Manual local probe. The large-room portion isolates index encoding, sealing and durable
+    /// replacement from the cost of fetching and fsyncing thousands of individual messages.
+    #[test]
+    #[ignore = "synthetic connector checkpoint and cache timing"]
+    fn benchmark_index_checkpoint_and_cache_pressure() {
+        use std::time::Instant;
+        let (dir, _, s) = fresh();
+        s.put(APP, CID, "group", &msg("seed", T0, "seed")).unwrap();
+        let limit = s.bytes();
+        for i in 0..16 {
+            s.cache_file(APP, CID, &format!("f{i}"), &[0; 8192], T0 + i).unwrap();
+        }
+        let full = s.bytes();
+        let start = Instant::now();
+        let report = s.maintenance(T0 + 20, &BTreeMap::new(), limit);
+        let eviction_us = start.elapsed().as_micros();
+        assert!(report.errors.is_empty());
+        assert_eq!((report.files_evicted, report.cap_deleted, report.bytes), (16, 0, limit));
+        eprintln!("cache_files=16 freed_bytes={} eviction_us={eviction_us}", full - limit);
+        let mut inner = s.inner.lock();
+        let a = inner.apps.get_mut(APP).unwrap();
+        let conv = a.convs.get_mut(CID).unwrap();
+        for count in [128, 4096] {
+            for i in conv.entries.len()..count {
+                conv.entries.insert(format!("{i:032x}"), Entry { ts: T0 + i as i64, bytes: 256, words: tokens("synthetic sample message"), fids: Vec::new() });
+            }
+            let mut samples = [0u128; 10];
+            for (i, sample) in samples.iter_mut().enumerate() {
+                conv.entries.get_mut("seed").unwrap().bytes = 256 + i as u64;
+                let start = Instant::now();
+                save_conv(APP, &a.keys, conv).unwrap();
+                *sample = start.elapsed().as_micros();
+            }
+            samples.sort_unstable();
+            let bytes = std::fs::metadata(conv.dir.join(INDEX_FILE)).unwrap().len();
+            eprintln!("records={count} index_bytes={bytes} checkpoints=10 p50_us={} p95_us={}", samples[4], samples[9]);
+        }
+        drop(inner);
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

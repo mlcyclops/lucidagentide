@@ -657,9 +657,28 @@ impl EventLog {
     /// on the console, to the feed index; long polls wake. `kind` is a registry name and `data` its fields.
     pub fn emit(&self, org: &str, kind: &str, data: Value, now: i64) -> Result<u64, AuditError> {
         let fields = check_emit(self.chains.source(), kind, &data)?;
+        self.append_checked(org, kind, &fields, now)
+    }
+
+    /// Only a refusal of the queued record itself is permanent. A chain failure, including a bad
+    /// local source or configuration, must never cause an otherwise valid record to be discarded.
+    pub(crate) fn emit_queued(&self, org: &str, kind: &str, data: &Value, now: i64) -> crate::api_event_outbox::Delivery {
+        use crate::api_event_outbox::Delivery;
+        let fields = match check_emit(self.chains.source(), kind, data) {
+            Ok(fields) => fields,
+            Err(e) if e.code == "bad-request" => return Delivery::Rejected,
+            Err(_) => return Delivery::Retry,
+        };
+        match self.append_checked(org, kind, &fields, now) {
+            Ok(_) => Delivery::Settled,
+            Err(_) => Delivery::Retry,
+        }
+    }
+
+    fn append_checked(&self, org: &str, kind: &str, fields: &Map<String, Value>, now: i64) -> Result<u64, AuditError> {
         let feed = self.feed(org);
         let mut guard = feed.as_ref().map(|f| f.lock());
-        let seq = self.chains.append_event(org, &fields, now)?;
+        let seq = self.chains.append_event(org, fields, now)?;
         crate::api_catalog::counters::event(org, kind);
         if let Some(f) = guard.as_mut() {
             // a row that cannot be written now is written with the next one (`catch_up` starts after the last indexed)
@@ -1012,6 +1031,25 @@ mod tests {
             assert!(check_emit("r_01", kind, &Value::Null).is_err(), "{kind}");
             assert!(FeedQuery::parse(&format!("types={kind}")).is_err(), "{kind}");
         }
+    }
+
+    #[test]
+    fn queued_schema_refusals_do_not_block_valid_events_and_chain_failures_retry() {
+        use crate::api_event_outbox::Delivery;
+        let dir = tests_dir("events-queued");
+        let log = EventLog::open(Some(&dir), "r_01", Arc::new(NoSigner), Arc::new(Fixed(None)), NOW);
+        let data = json!({"room": "m-1"});
+        assert_eq!(log.emit_queued("acme", "future.event", &data, NOW), Delivery::Rejected);
+        assert_eq!(log.emit_queued("acme", "meeting.started", &json!({"future": 1}), NOW), Delivery::Rejected);
+        assert_eq!(log.emit_queued("acme", "meeting.started", &data, NOW), Delivery::Settled);
+        assert_eq!(log.head("acme", "r_01", Repr::AsIs).0, 1);
+        let blocked = dir.join(EVENTS_DIR).join("beta");
+        std::fs::write(&blocked, b"blocked").unwrap();
+        assert_eq!(log.emit_queued("beta", "meeting.started", &data, NOW), Delivery::Retry);
+        std::fs::remove_file(&blocked).unwrap();
+        let reopened = EventLog::open(Some(&dir), "r_01", Arc::new(NoSigner), Arc::new(Fixed(None)), NOW);
+        assert_eq!(reopened.emit_queued("beta", "meeting.started", &data, NOW), Delivery::Settled);
+        assert_eq!(reopened.head("beta", "r_01", Repr::AsIs).0, 1);
     }
 
     #[test]

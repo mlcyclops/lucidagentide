@@ -24,7 +24,17 @@ main() {
 
 	# Globals, so the exit trap still sees them after main returns.
 	LUCID_RM_MARKER="" LUCID_TMP=""
-	trap 'if [ -n "${LUCID_RM_MARKER:-}" ]; then rm -f "$LUCID_RM_MARKER"; fi; if [ -n "${LUCID_TMP:-}" ]; then rm -rf "$LUCID_TMP"; fi' EXIT
+	LUCID_ROLLBACK=()
+	cleanup() {
+		if [ -n "${LUCID_RM_MARKER:-}" ]; then rm -f "$LUCID_RM_MARKER"; fi
+		if [ -n "${LUCID_TMP:-}" ]; then rm -rf "$LUCID_TMP"; fi
+		if [ "${#LUCID_ROLLBACK[@]}" != 0 ]; then
+			systemctl stop lucid-meet-relay
+			"${LUCID_ROLLBACK[@]}"
+			printf '%s\n' 'Relay stopped. Check the approved inventory and restore point before starting any reader.' >&2
+		fi
+	}
+	trap cleanup EXIT
 
 	say() { printf '%s\n' "$*"; }
 	die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
@@ -936,6 +946,32 @@ EOF
 		done
 	fi
 	if [ -n "$ca_file" ] && [ ! -f "$ca_file" ]; then die "The CA file must be a self-signed P-256 CA certificate (ca.crt), never its key."; fi
+	# The verifier and public key come from trusted provisioning, never from a download.
+	local verifier="$P/usr/local/libexec/lucid-relay-release.py" key="$P/etc/lucid-release/trusted.pem"
+	local media="${LUCID_RELEASE_MEDIA:-$P/var/cache/lucid-release/meet}" pin previous=""
+	local pin_file="$P/etc/lucid-release/meet.sha256"
+	release_inputs() {
+		local LC_ALL=C
+		pin=""
+		[[ -f $pin_file && ! -L $pin_file && -r $pin_file ]] || die "Provision the independently approved inventory SHA-256 at $pin_file (regular file)."
+		# Only EOF after 64 hex digits and an optional LF is valid. Reject NUL and oversized files.
+		if IFS= read -r -d '' -n 66 pin <"$pin_file" || ! [[ ${pin%$'\n'} =~ ^[0-9a-f]{64}$ ]]; then
+			die "Invalid approved inventory SHA-256 at $pin_file. Supply 64 lowercase hex digits from independent approval."
+		fi
+		pin=${pin%$'\n'}
+		[[ -f $verifier && ! -L $verifier && -s $verifier && -r $verifier ]] || die "Provision the trusted release verifier at $verifier separately."
+		[[ -f $key && ! -L $key && -s $key && -r $key ]] || die "Provision the trusted public key at $key separately."
+		[[ -d $media && ! -L $media ]] || die "Provide the signed release media directory at $media."
+		command -v python3 >/dev/null && command -v openssl >/dev/null || die "Install Python 3 and OpenSSL before verifying the release."
+		local -a inputs=(--key "$key" --profile "$profile" --pin "$pin" --media "$media")
+		if [ -n "$binary" ]; then inputs+=(--binary "$binary"); fi
+		python3 -I "$verifier" preflight "${inputs[@]}" || die "Release preflight failed. Use the matching trusted verifier with preflight support and check the public key, approved digest and signed media."
+	}
+	release_inputs
+	local -a trust=(--key "$key" --profile "$profile" --out "$P$OPT/releases")
+	if [ -e "$P$PROG" ] || [ -L "$P$PROG" ]; then
+		previous=$(python3 -I "$verifier" current "${trust[@]}")
+	fi
 	# Reruns (5.7).
 	local mode=full
 	if [ "$had_deploy" = 1 ] && [ -f "$P$STATE/fleet.json" ]; then
@@ -995,29 +1031,19 @@ EOF
 	fi
 
 	# ---- step 4: the program ----
-	local new="$OPT/lucid-relay.new" got
-	if [ -n "$binary" ]; then
-		cp -f "$binary" "$P$new"
-	elif [ -f "$P$PROG" ] && [ "$(sha256sum "$P$PROG" | awk '{ print $1 }')" = "$sha" ]; then
-		new=""
-	else
-		curl -fsS --proto =https -k --pinnedpubkey "$pins" -o "$P$new" "$console/fleet/v1/install/lucid-relay?e=$enrollment"
-	fi
-	if [ -n "$new" ]; then
-		got=$(sha256sum "$P$new" | awk '{ print $1 }')
-		if [ -n "$binary" ]; then say "Relay program SHA-256: $got. It must match your release notes."; fi
-		if [ -n "$sha" ] && [ "$got" != "$sha" ]; then
-			rm -f "$P$new"
-			die "The downloaded relay program does not match SHA-256 $sha. Nothing was installed."
+	local new="$binary" got staged="$P$OPT/releases/$pin/lucid-relay"
+	if [ -z "$new" ]; then
+		if [ -n "$previous" ] && [ "$(sha256sum "$P$PROG" | awk '{ print $1 }')" = "$sha" ]; then
+			new="$P$OPT/releases/$previous/lucid-relay"
+		else
+			new="$LUCID_TMP/lucid-relay"
+			curl -fsS --proto =https -k --pinnedpubkey "$pins" -o "$new" "$console/fleet/v1/install/lucid-relay?e=$enrollment"
 		fi
-		chmod 0755 "$P$new"
-		local why
-		if ! why=$("$P$new" --version 2>&1); then
-			rm -f "$P$new"
-			die "The relay program does not run on this host: $why"
-		fi
-		mv -f "$P$new" "$P$PROG"
 	fi
+	got=$(sha256sum "$new" | awk '{ print $1 }')
+	if [ -n "$binary" ]; then say "Relay program SHA-256: $got. It must match your release notes."; fi
+	if [ -n "$sha" ] && [ "$got" != "$sha" ]; then die "The downloaded relay program does not match SHA-256 $sha. Nothing was installed."; fi
+	python3 -I "$verifier" stage "${trust[@]}" --pin "$pin" --media "$media" --binary "$new"
 	# The installer marker (R2-M1): only a served header with an enrollment id, and no --binary.
 	if [ "$served" = 1 ] && [ -n "$enrollment" ] && [ -z "$binary" ] && [ "$mode" = full ]; then
 		rm -f "$P$MARKER"
@@ -1034,7 +1060,7 @@ EOF
 
 	# ---- step 6: sealing (kept on rerun) ----
 	if [ ! -f "$P/etc/systemd/system/$UNIT.service.d/lucid-console-seal.conf" ]; then
-		"$P$PROG" console seal-setup --role relay --service "$UNIT" --state "$STATE"
+		"$staged" console seal-setup --role relay --service "$UNIT" --state "$STATE"
 	fi
 
 	# ---- step 7: own certificate or the organization CA ----
@@ -1081,12 +1107,12 @@ EOF
 		if [ -n "$code_file" ]; then
 			eargs+=(--code-file "$code_file")
 			if tty_ok; then
-				"$P$PROG" "${eargs[@]}" </dev/tty >/dev/tty 2>&1 || exit 1
+				"$staged" "${eargs[@]}" </dev/tty >/dev/tty 2>&1 || exit 1
 			else
-				"$P$PROG" "${eargs[@]}" </dev/null || exit 1
+				"$staged" "${eargs[@]}" </dev/null || exit 1
 			fi
 		else
-			"$P$PROG" "${eargs[@]}" </dev/tty >/dev/tty 2>&1 || exit 1
+			"$staged" "${eargs[@]}" </dev/tty >/dev/tty 2>&1 || exit 1
 		fi
 		rm -f "$P$MARKER"
 		LUCID_RM_MARKER=""
@@ -1152,7 +1178,7 @@ ExecStart=/usr/bin/systemctl try-restart coturn
 EOF
 
 	# ---- step 10: the relay unit ----
-	put "/etc/systemd/system/$UNIT.service" 0644 root:root <<'EOF'
+	put "/etc/systemd/system/$UNIT.service" 0644 root:root <<EOF
 [Unit]
 Description=Lucid Meeting Hub relay
 After=network-online.target
@@ -1160,7 +1186,9 @@ Wants=network-online.target
 
 [Service]
 User=lucid-meet
+ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/lucid-relay-release.py current --key /etc/lucid-release/trusted.pem --profile $profile --out /opt/lucid-meet/releases --pin-file /etc/lucid-release/meet.sha256
 ExecStart=/opt/lucid-meet/lucid-relay meet --config /etc/lucid-meet/relay.json
+TimeoutStopSec=30
 Restart=on-failure
 RestartSec=2
 RestartPreventExitStatus=78
@@ -1249,14 +1277,22 @@ EOF
 	# ---- step 12: start and wait ----
 	systemctl daemon-reload
 	systemctl enable coturn lucid-meet-turn-cert.path "$UNIT"
+	python3 -I "$verifier" activate "${trust[@]}" --pin "$pin"
+	if [ -n "$previous" ]; then
+		LUCID_ROLLBACK=(python3 -I "$verifier" activate "${trust[@]}" --pin "$previous")
+	else
+		LUCID_ROLLBACK=(rm -f "$P$PROG")
+	fi
 	systemctl restart coturn lucid-meet-turn-cert.path "$UNIT"
 	say "Starting the relay and joining the console..."
 	local n out
 	for n in $(seq 1 60); do
-		if out=$("$P$PROG" meet fleet status --config "$ETC/relay.json" --fingerprint 2>/dev/null) && [ -n "$out" ]; then
+		if systemctl is-active --quiet "$UNIT" && out=$("$P$PROG" meet fleet status --config "$ETC/relay.json" --fingerprint 2>/dev/null) && [ -n "$out" ]; then
 			say "Relay fingerprint: $out"
 			say "In the Admin Console, check that it shows the same fingerprint, then press Confirm relay."
+			python3 -I "$verifier" current "${trust[@]}" --pin-file "$P/etc/lucid-release/meet.sha256" >/dev/null
 			say installed | put "$ETC/deployed-by" 0640 "root:$U"
+			LUCID_ROLLBACK=()
 			if [ "$mode" = update ]; then
 				say "This relay already belongs to this Admin Console. Updated the program to ${version:-$(installed_version)} and restarted it."
 			else

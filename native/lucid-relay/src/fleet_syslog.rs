@@ -20,7 +20,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEFAULT_PORT: u16 = 6514;
 pub const FACILITY: u8 = 13;
@@ -660,6 +660,18 @@ struct Item {
     msg: String,
 }
 
+const SPOOL_WRITE_FAILED: &str = "the SIEM spool could not be saved; queued changes are in memory pending retry";
+const SPOOL_READ_FAILED: &str = "the SIEM spool could not be read; forwarding paused for that queue, new entries are in memory only and will not survive restart";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Storage {
+    Ready,
+    // A write can leave a partial line. Resume only after a durable rewrite, never append to that tail.
+    Retry { at: Instant, delay: Duration },
+    // The live set is unknown. Never overwrite the original with a partial read.
+    Unreadable,
+}
+
 /// One owner-only spool file: live items by id (oldest first), pushes and deletions appended, compacted when dead
 /// lines outweigh live ones.
 struct Partition {
@@ -667,15 +679,26 @@ struct Partition {
     items: BTreeMap<u64, Item>,
     bytes: u64,
     file_bytes: u64,
+    storage: Storage,
 }
 
 impl Partition {
     fn open(path: Option<PathBuf>, next_id: &mut u64, torn: &mut u64) -> Partition {
-        let mut p = Partition { path, items: BTreeMap::new(), bytes: 0, file_bytes: 0 };
-        let Some(path) = p.path.clone() else { return p };
-        let Ok(f) = std::fs::File::open(&path) else { return p };
+        let mut p = Partition { path, items: BTreeMap::new(), bytes: 0, file_bytes: 0, storage: Storage::Ready };
+        let Some(path) = &p.path else { return p };
+        let f = match std::fs::File::open(path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return p,
+            Err(_) => {
+                p.storage = Storage::Unreadable;
+                return p;
+            }
+        };
         for line in BufReader::new(f).split(b'\n') {
-            let Ok(line) = line else { break };
+            let Ok(line) = line else {
+                p.storage = Storage::Unreadable;
+                return p;
+            };
             p.file_bytes += line.len() as u64 + 1;
             let v = std::str::from_utf8(&line).ok().and_then(crate::codec::parse_json);
             match v.as_ref().and_then(Value::as_object) {
@@ -696,12 +719,24 @@ impl Partition {
                 None => *torn += 1,
             }
         }
-        p.compact();
+        p.compact(Instant::now());
         p
     }
 
-    fn append(&mut self, line: &str) {
+    fn suspend(&mut self, now: Instant) {
+        let delay = match self.storage {
+            Storage::Ready => BACKOFF_FIRST,
+            Storage::Retry { delay, .. } => (delay * 2).min(BACKOFF_MAX),
+            Storage::Unreadable => return,
+        };
+        self.storage = Storage::Retry { at: now + delay, delay };
+    }
+
+    fn append(&mut self, line: impl FnOnce() -> String) {
         let Some(path) = &self.path else { return };
+        if self.storage != Storage::Ready {
+            return;
+        }
         let mut o = std::fs::OpenOptions::new();
         o.append(true).create(true);
         #[cfg(unix)]
@@ -709,16 +744,19 @@ impl Partition {
             use std::os::unix::fs::OpenOptionsExt;
             o.mode(0o600);
         }
-        if let Ok(mut f) = o.open(path) {
-            if f.write_all(format!("{line}\n").as_bytes()).is_ok() {
-                self.file_bytes += line.len() as u64 + 1;
-            }
+        let mut line = line();
+        line.push('\n');
+        match o.open(path).and_then(|mut f| {
+            f.write_all(line.as_bytes())?;
+            f.sync_data()
+        }) {
+            Ok(()) => self.file_bytes += line.len() as u64,
+            Err(_) => self.suspend(Instant::now()),
         }
     }
 
     fn push(&mut self, id: u64, it: Item) {
-        let line = stringify(&json!({"id": id, "relay": it.relay, "seq": it.seq, "msg": it.msg}));
-        self.append(&line);
+        self.append(|| stringify(&json!({"id": id, "relay": it.relay, "seq": it.seq, "msg": it.msg})));
         self.bytes += it.msg.len() as u64;
         self.items.insert(id, it);
     }
@@ -726,24 +764,41 @@ impl Partition {
     fn remove(&mut self, id: u64) -> Option<Item> {
         let it = self.items.remove(&id)?;
         self.bytes -= it.msg.len() as u64;
-        self.append(&format!("{{\"del\":{id}}}"));
-        if self.file_bytes > 2 * self.bytes + (1 << 20) {
-            self.compact();
+        self.append(|| format!("{{\"del\":{id}}}"));
+        if self.storage == Storage::Ready && self.file_bytes > 2 * self.bytes + (1 << 20) {
+            self.compact(Instant::now());
         }
         Some(it)
     }
 
-    /// Rewrite the file with the live items only (atomically, owner-only).
-    fn compact(&mut self) {
+    /// Replace the file with the live set only. On failure, keep the bounded in-memory set and
+    /// let the sender retry on a monotonic deadline, even if no more messages arrive.
+    fn compact(&mut self, now: Instant) {
         let Some(path) = &self.path else { return };
+        match self.storage {
+            Storage::Unreadable => return,
+            Storage::Retry { at, .. } if now < at => return,
+            _ => {}
+        }
         let mut out = String::new();
         for (id, it) in &self.items {
             out.push_str(&stringify(&json!({"id": id, "relay": it.relay, "seq": it.seq, "msg": it.msg})));
             out.push('\n');
         }
-        if crate::store::write_private(path, out.as_bytes()).is_ok() {
-            self.file_bytes = out.len() as u64;
+        match crate::fleet_local::write_durable(path, out.as_bytes()) {
+            Ok(()) => {
+                self.file_bytes = out.len() as u64;
+                self.storage = Storage::Ready;
+            }
+            Err(_) => self.suspend(now.max(Instant::now())),
         }
+    }
+
+    fn next(&self) -> Option<(u64, &Item)> {
+        if self.storage != Storage::Ready {
+            return None;
+        }
+        self.items.first_key_value().map(|(id, item)| (*id, item))
     }
 }
 
@@ -948,9 +1003,32 @@ impl Spool {
         u.bytes += b;
     }
 
-    /// The next message to send: the console partition always first, then the oldest relay message.
+    fn storage_error(&self) -> Option<&'static str> {
+        match (self.console.storage, self.relays.storage) {
+            (Storage::Ready, Storage::Ready) => None,
+            (Storage::Unreadable, _) | (_, Storage::Unreadable) => Some(SPOOL_READ_FAILED),
+            _ => Some(SPOOL_WRITE_FAILED),
+        }
+    }
+
+    fn retry_at(&self) -> Option<Instant> {
+        [self.console.storage, self.relays.storage].into_iter().filter_map(|s| match s {
+            Storage::Retry { at, .. } => Some(at),
+            _ => None,
+        }).min()
+    }
+
+    fn repair(&mut self, now: Instant) {
+        for partition in [&mut self.console, &mut self.relays] {
+            if matches!(partition.storage, Storage::Retry { at, .. } if now >= at) {
+                partition.compact(now);
+            }
+        }
+    }
+
+    /// Prefer console messages. A partition awaiting durable repair does not block its healthy peer.
     fn next(&self) -> Option<(u64, String)> {
-        self.console.items.iter().next().or_else(|| self.relays.items.iter().next()).map(|(id, it)| (*id, it.msg.clone()))
+        self.console.next().or_else(|| self.relays.next()).map(|(id, it)| (id, it.msg.clone()))
     }
 
     /// A message the SIEM took.
@@ -1282,21 +1360,23 @@ impl Siem {
     /// `GET /console/api/settings/exports` `siem` fields beyond the settings: `{state, lastError, spooled, dropped}`.
     pub fn status(&self) -> Value {
         let st = self.inner.state.lock();
-        let state = if st.last_error.is_some() {
+        let error = st.spool.storage_error().or(st.last_error.as_deref());
+        let state = if error.is_some() {
             "failing"
         } else if st.active.is_none() {
             "off"
         } else {
             "ok"
         };
-        json!({"state": state, "lastError": st.last_error, "spooled": st.spool.len(), "dropped": st.spool.dropped_total})
+        json!({"state": state, "lastError": error, "spooled": st.spool.len(), "dropped": st.spool.dropped_total})
     }
 
     pub fn attention(&self, now: i64) -> SiemAttention {
         let st = self.inner.state.lock();
         let mut gaps: Vec<String> = st.gate.last_gap_at.iter().filter(|(_, t)| now - **t < DAY).map(|(r, _)| r.clone()).collect();
         gaps.sort();
-        SiemAttention { failing: st.last_error.clone(), dropped: st.spool.dropped_total, gaps }
+        let failing = st.spool.storage_error().or(st.last_error.as_deref()).map(str::to_owned);
+        SiemAttention { failing, dropped: st.spool.dropped_total, gaps }
     }
 }
 
@@ -1311,21 +1391,44 @@ fn note(inner: &Inner, event: &str, fields: Fields, level: Level) {
 fn sender(inner: Arc<Inner>) {
     let mut conn: Option<(u64, Conn)> = None;
     let mut backoff = BACKOFF_FIRST;
+    let mut reported_storage = None;
     loop {
         let (generation, id, msg, host, port, cfg) = {
             let mut st = inner.state.lock();
-            loop {
+            let (id, msg) = loop {
                 if st.stop {
                     return;
                 }
-                let ready = st.active.is_some() && !st.spool.is_empty() && !(st.high && !FIPS_BUILD);
-                if ready {
-                    break;
+                let storage = st.spool.storage_error();
+                if storage != reported_storage {
+                    reported_storage = storage;
+                    let network_ok = st.last_error.is_none();
+                    drop(st);
+                    if let Some(why) = storage {
+                        note(&inner, "exports.siem-failing", Fields::new().with("why", why), Level::Warn);
+                    } else if network_ok {
+                        note(&inner, "exports.siem-ok", Fields::new(), Level::Info);
+                    }
+                    st = inner.state.lock();
+                    continue;
                 }
-                inner.wake.wait_for(&mut st, Duration::from_secs(30));
-            }
+                let mut wait = Duration::from_secs(30);
+                if let Some(at) = st.spool.retry_at() {
+                    let now = Instant::now();
+                    if now >= at {
+                        st.spool.repair(now);
+                        continue;
+                    }
+                    wait = wait.min(at - now);
+                }
+                if st.active.is_some() && !(st.high && !FIPS_BUILD) {
+                    if let Some(next) = st.spool.next() {
+                        break next;
+                    }
+                }
+                inner.wake.wait_for(&mut st, wait);
+            };
             let a = st.active.as_ref().unwrap();
-            let (id, msg) = st.spool.next().unwrap();
             (st.generation, id, msg, a.settings.host.clone(), a.settings.port, a.cfg.clone())
         };
         if conn.as_ref().is_some_and(|(g, _)| *g != generation) {
@@ -1350,7 +1453,7 @@ fn sender(inner: Arc<Inner>) {
                 backoff = BACKOFF_FIRST;
                 let mut st = inner.state.lock();
                 st.spool.sent(id);
-                if st.last_error.take().is_some() {
+                if st.last_error.take().is_some() && st.spool.storage_error().is_none() {
                     drop(st);
                     note(&inner, "exports.siem-ok", Fields::new(), Level::Info);
                 }
@@ -1694,6 +1797,83 @@ mod tests {
         assert_eq!(s.relays.items.len(), 1);
         assert_eq!(s.usage("r_00000000000000a1"), (1, 1));
         assert_eq!(s.dropped_total, 1);
+    }
+
+    #[test]
+    fn spool_write_failure_backs_off_and_replays_the_live_set_in_order() {
+        let dir = crate::fleet_ca::tests_dir("siem-spool-write");
+        let mut spool = Spool::open(Some(&dir));
+        let path = dir.join(CONSOLE_SPOOL);
+        std::fs::create_dir(&path).unwrap();
+        spool.push_console(Some(1), "first".into());
+        let first = spool.retry_at().unwrap();
+        assert_eq!(spool.storage_error(), Some(SPOOL_WRITE_FAILED));
+        spool.push_console(Some(2), "second".into());
+        spool.push_relay("r_01", Some(1), "other".into());
+        let (id, msg) = spool.next().unwrap();
+        assert_eq!(msg, "other", "only the durable partition can send");
+        spool.sent(id);
+        assert!(spool.next().is_none());
+        spool.repair(first);
+        let next = spool.retry_at().unwrap();
+        assert!(next >= first + BACKOFF_FIRST * 2);
+        std::fs::remove_dir(&path).unwrap();
+        spool.push_console(Some(3), "third".into());
+        spool.repair(next - Duration::from_millis(1));
+        assert!(!path.exists(), "neither arrivals nor early retries bypass backoff");
+        spool.repair(next);
+        assert_eq!(spool.storage_error(), None);
+        let restarted = Spool::open(Some(&dir));
+        assert_eq!(restarted.console.items.values().map(|it| it.msg.as_str()).collect::<Vec<_>>(), ["first", "second", "third"]);
+        assert!(restarted.relays.items.is_empty());
+    }
+
+    #[test]
+    fn spool_failed_deletion_is_repaired_without_resending_in_process() {
+        let dir = crate::fleet_ca::tests_dir("siem-spool-delete");
+        let mut spool = Spool::open(Some(&dir));
+        spool.push_relay("r_01", Some(1), "sent".into());
+        spool.push_relay("r_01", Some(2), "waiting".into());
+        let (id, _) = spool.next().unwrap();
+        let path = dir.join(RELAYS_SPOOL);
+        std::fs::rename(&path, dir.join("original")).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        spool.sent(id);
+        assert_eq!(spool.storage_error(), Some(SPOOL_WRITE_FAILED));
+        assert!(spool.next().is_none());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(dir.join("original"), &path).unwrap();
+        spool.repair(spool.retry_at().unwrap());
+        let restarted = Spool::open(Some(&dir));
+        assert_eq!(restarted.next().unwrap().1, "waiting");
+        assert_eq!(restarted.usage("r_01"), (1, 7));
+    }
+
+    #[test]
+    fn spool_storage_fault_is_visible_even_when_forwarding_settings_change() {
+        let dir = crate::fleet_ca::tests_dir("siem-spool-status");
+        let siem = Siem::start(Some(&dir), HOST, "2.5.0", None);
+        std::fs::create_dir(dir.join(CONSOLE_SPOOL)).unwrap();
+        siem.inner.state.lock().spool.push_console(None, "not in diagnostics".into());
+        siem.off();
+        assert_eq!(siem.status()["state"], "failing");
+        assert_eq!(siem.status()["lastError"], SPOOL_WRITE_FAILED);
+        assert_eq!(siem.attention(0).failing.as_deref(), Some(SPOOL_WRITE_FAILED));
+    }
+
+    #[test]
+    fn spool_read_failure_never_replaces_unknown_records() {
+        let dir = crate::fleet_ca::tests_dir("siem-spool-read");
+        let path = dir.join(RELAYS_SPOOL);
+        std::fs::create_dir(&path).unwrap();
+        let mut spool = Spool::open(Some(&dir));
+        assert_eq!(spool.storage_error(), Some(SPOOL_READ_FAILED));
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"original").unwrap();
+        spool.push_relay("r_01", Some(2), "later".into());
+        spool.repair(Instant::now() + BACKOFF_MAX);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert!(spool.next().is_none());
     }
 
     #[test]

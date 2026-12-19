@@ -1,7 +1,7 @@
 # RustSec advisories for the internet-facing Rust Meet relay and Admin Console
 # (native/lucid-relay). Runs on every change to its manifest or lock and weekly, so an advisory
 # published against an unchanged pin (rustls, h2, hyper, tungstenite, ...) still turns a run red.
-# Unlike the conformance job it needs no secret, so it always runs.
+# No private checkout or repository secret is needed.
 #
 # cargo-audit is pinned by version and installed --locked from crates.io (cargo checks every
 # crate against the registry checksum). Any vulnerability, unsound or yanked crate fails the

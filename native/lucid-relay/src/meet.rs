@@ -70,6 +70,14 @@ const BUSY_RETRY_S: u32 = 2;
 /// Connections over the limit wait here for a refusal thread; more than this are closed at once.
 const REFUSE_QUEUE: usize = 256;
 const REFUSE_THREADS: usize = 2;
+
+#[path = "meet_workers.rs"]
+pub(crate) mod workers;
+
+pub(crate) fn begin_request() -> Option<workers::Active<'static>> {
+    workers::REQUESTS.enter()
+}
+
 /// How long a refused connection may take for its handshake and request.
 const REFUSE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -145,12 +153,12 @@ fn refusers(relay: &Arc<Relay>) -> std::sync::mpsc::SyncSender<TcpStream> {
     let rx = Arc::new(Mutex::new(rx));
     for _ in 0..REFUSE_THREADS {
         let (rx, relay) = (rx.clone(), relay.clone());
-        let _ = std::thread::Builder::new().name("relay-refuse".into()).spawn(move || loop {
+        std::thread::Builder::new().name("relay-refuse".into()).spawn(move || loop {
             let next = rx.lock().recv();
             let Ok(tcp) = next else { return };
             let cfg = relay.tls.read().clone();
             refuse_conn(cfg, tcp);
-        });
+        }).unwrap_or_else(|e| die(&format!("cannot start refusal worker: {e}")));
     }
     tx
 }
@@ -1550,6 +1558,7 @@ pub fn key(principal: &str, device: &str) -> String {
 pub struct Relay {
     pub settings: Settings,
     pub hub: Arc<Hub>,
+    pub(crate) profile: Arc<pc::ProfileGate>,
     pub tls: RwLock<Arc<ServerConfig>>,
     pub files: Mutex<()>,
     pub refusals: RefusalLog,
@@ -1719,45 +1728,30 @@ fn fleet_start(relay: &Arc<Relay>) -> Result<Option<crate::server::FleetOpened>,
     // API-1 revision 4 7.3: the relay's event chains (checkpoints, 35-day retention)
     let weak = Arc::downgrade(relay);
     crate::api_events::spawn_ticker("relay-api-events", Box::new(move || weak.upgrade()?.api_events()), Box::new(note))?;
-    // API-1 revision 4 7.1: the call events raised under the hub's lock, appended about once a second for the orgs this
-    // relay serves with an api map. They pass through a durable outbox under the state folder and leave it only once
-    // the chains have appended them, so a closed chain, a failed write or a restart retries them.
+    // API-1 revision 4 7.1: one owner of the durable call-event outbox, including the last local flush.
+    let take = Arc::downgrade(&relay.hub);
     let weak = Arc::downgrade(relay);
-    let mut outbox = crate::api_event_outbox::Outbox::open(&dir);
-    let failed = |org: &str, kind: &str, why: &str| {
-        let f = crate::log::Fields::new().with("org", org).with("type", kind).with("why", why);
-        crate::console_meet::logger().security("api.events.failed", &f, crate::log::Level::Error);
-    };
-    std::thread::Builder::new()
-        .name("relay-api-call-events".into())
-        .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let Some(r) = weak.upgrade() else { break };
-            let taken = r.hub.api_take_events();
-            if !taken.is_empty() {
-                match outbox.push(taken.into_iter().map(|(org, kind, data)| (org, kind.to_owned(), data))) {
-                    Ok(dropped) => dropped.iter().for_each(|(org, kind, _)| failed(org, kind, "the event outbox is full")),
-                    Err(e) => failed("", "", &e),
-                }
-            }
-            // no chains yet: the events wait in the outbox
-            if outbox.is_empty() || r.api_events().is_none() {
-                continue;
-            }
+    let pump = crate::api_event_outbox::Pump::start(
+        &dir,
+        move || take.upgrade().map(|hub| hub.api_take_events()).unwrap_or_default(),
+        move |outbox| {
+            let Some(r) = weak.upgrade() else { return Ok(0) };
+            let Some(events) = r.api_events() else { return Ok(0) };
             let served = r.hub.api_hello_heads();
-            let sent = outbox.deliver(&mut |org, kind, data| {
-                use crate::api_event_outbox::Delivery;
-                if served.get(org).is_none() || r.api_event(org, kind, data).is_some() {
-                    Delivery::Settled
+            outbox.deliver(|org, kind, data| {
+                if served.get(org).is_none() {
+                    crate::api_event_outbox::Delivery::Settled
                 } else {
-                    Delivery::Retry
+                    events.emit_queued(org, kind, data, pj::now() as i64)
                 }
-            });
-            if let Err(e) = sent {
-                failed("", "", &e);
-            }
-        })
-        .map_err(|e| e.to_string())?;
+            })
+        },
+        |why, count| {
+            let fields = crate::log::Fields::new().with("why", why).with("count", count);
+            crate::console_meet::logger().security("api.events.failed", &fields, crate::log::Level::Error);
+        },
+    )?;
+    *relay.hub.call_events.lock() = Some(pump);
     if !s.with_console.trim().is_empty() {
         let hosts: Vec<String> = [s.host.clone(), s.turn_host_public.clone(), s.console_public.clone(), s.guest_public.clone()].into_iter().filter(|h| !h.is_empty()).collect();
         crate::console_fleet::start_with_console(Path::new(s.with_console.trim()), crate::license::Product::Meet, &hosts, Some(&dir), logger.clone())?;
@@ -1936,11 +1930,13 @@ impl crate::fleet_agent::MeetHooks for MeetFleet {
     }
 
     fn adopt_crl(&self, pem: &str) -> Result<(), String> {
+        let _active = begin_request().ok_or("stopping")?;
         let r = self.relay.upgrade().ok_or("stopping")?;
         r.adopt_root_crl(pem.as_bytes()).map(|_| ())
     }
 
     fn welcome(&self, meet_ca_id: Option<&str>) {
+        let Some(_active) = begin_request() else { return };
         if let Some(r) = self.relay.upgrade() {
             self.welcome_ca(&r, meet_ca_id);
         }
@@ -1951,6 +1947,7 @@ impl crate::fleet_agent::MeetHooks for MeetFleet {
     }
 
     fn pki_switched(&self) {
+        let Some(_active) = begin_request() else { return };
         if let Some(r) = self.relay.upgrade() {
             r.pki_switched();
         }
@@ -1980,6 +1977,9 @@ impl crate::fleet_agent::ApiHooks for MeetFleet {
     }
 
     fn api_request(&self, op: &str, body: &Value) -> Option<Result<Value, crate::fleet_wire::Refusal>> {
+        let Some(_active) = begin_request() else {
+            return Some(Err(crate::fleet_wire::Refusal::new(503, "unavailable", "relay stopping; try again shortly")));
+        };
         // MR-1 2.4: a standby or fenced node takes no api map, journal entry, hold or export (it would diverge)
         let writes = matches!(op, "api-map" | "api-tighten" | "api-hold" | "api-export" | "api-export-cancel" | "api-presence-write");
         if let Some(Err((code, words))) = self.relay.upgrade().filter(|_| writes).map(|r| r.hub.cluster_writes()) {
@@ -2142,14 +2142,25 @@ impl Relay {
     /// (or no chains yet) is the security line `api.events.failed` and None.
     pub fn api_event(&self, org: &str, kind: &str, data: Value) -> Option<u64> {
         let failed = |why: &str| {
-            let f = crate::log::Fields::new().with("org", org).with("type", kind).with("why", why);
+            let f = crate::log::Fields::new().with("why", why);
             crate::console_meet::logger().security("api.events.failed", &f, crate::log::Level::Error);
         };
         let Some(events) = self.api_events() else {
             failed("the relay's event chains are not open");
             return None;
         };
-        events.emit(org, kind, data, pj::now() as i64).map_err(|e| failed(&e.message)).ok()
+        events.emit(org, kind, data, pj::now() as i64).map_err(|e| failed(e.code)).ok()
+    }
+
+    /// Called after request drain. Success covers only the local outbox, not chain or remote delivery.
+    pub fn stop_call_events(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let start = std::time::Instant::now();
+        let mut pump = self.hub.call_events.try_lock_for(timeout).ok_or_else(|| "the event worker did not stop in time".to_string())?;
+        if let Some(worker) = pump.as_ref() {
+            worker.stop(timeout.saturating_sub(start.elapsed()))?;
+            *pump = None;
+        }
+        Ok(())
     }
 
     /// API-1 7.2 `v1/health`: the fleet channel to the console is welcomed and open now.
@@ -2320,12 +2331,14 @@ fn serve(settings: Settings, config: &str) -> ! {
     }
     // SC-1a: one thread per connection, at most this many at once (the rest are refused with 503 and Retry-After)
     let conns = ConnGate::new(connection_cap(settings.max_connections, open_files.map(|(_, now)| now)));
+    workers::configure(conns.max);
     log_info(&format!("connections: at most {} at once", conns.max));
     let listener = meet_listener(&settings.host, settings.port).unwrap_or_else(|e| die(&format!("cannot listen on {}:{}: {e}", settings.host, settings.port)));
     let console = Console::new(&settings, links).unwrap_or_else(|e| die(&e));
     let ring = console.ring.clone();
     let relay = Arc::new(Relay {
         settings: settings.clone(),
+        profile: hub.pc_profile_gate(),
         hub: hub.clone(),
         tls: RwLock::new(tls),
         files: Mutex::new(()),
@@ -2373,6 +2386,7 @@ fn serve(settings: Settings, config: &str) -> ! {
         .name("meet-gate".into())
         .spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(30));
+            let Some(_active) = begin_request() else { return };
             // MR-1 2.4: seats change only on the node that serves people (a standby's come from the active)
             if gate_hub.serving() {
                 gate.check(true);
@@ -2390,6 +2404,9 @@ fn serve(settings: Settings, config: &str) -> ! {
     if let Some(m) = &mesh {
         crate::meet_mesh::start(m).unwrap_or_else(|e| die(&e));
     }
+    // DOD-1 1: pc_configure checked the restored policy. Refresh synchronously before accepting
+    // requests, including on a first boot with no saved signer policy. Keep upkeep and repair live.
+    relay.pc_pull_policies();
     hub.start();
     // AC-1 3.1: the Admin Console on its own port and host name (nothing when console_port is 0)
     crate::console_meet::start(&relay).unwrap_or_else(|e| die(&e));
@@ -2420,9 +2437,47 @@ fn serve(settings: Settings, config: &str) -> ! {
         .spawn(move || accept(accepting, listener, gate, refuse))
         .unwrap_or_else(|e| die(&e.to_string()));
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| die(&e.to_string()));
-    runtime.block_on(stop_signal());
-    hub.close();
+    runtime.block_on(async {
+        tokio::select! {
+            _ = stop_signal() => {},
+            _ = ROLE_RESTART.notified() => {},
+        }
+    });
+    if let Err(e) = stop_service(relay, mesh) {
+        die(&format!("relay did not stop cleanly: {e}"));
+    }
     std::process::exit(0);
+}
+
+// Notify retains a permit if the role changes while the listeners are starting.
+static ROLE_RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+#[cfg(not(test))]
+pub(crate) fn request_restart() {
+    ROLE_RESTART.notify_one();
+}
+
+// Stay inside the service manager's 30 s limit, including a stuck filesystem.
+// The supervisor remains free to report failure even if fsync never returns.
+fn stop_service(relay: Arc<Relay>, mesh: Option<Arc<crate::meet_mesh::Mesh>>) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+    workers::REQUESTS.close();
+    let (done, result) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new().name("relay-stop".into()).spawn(move || {
+        if let Some(cluster) = relay.hub.cluster() { cluster.stop_polls(); }
+        if let Some(mesh) = mesh { mesh.stop_polls(); }
+        relay.hub.quiesce();
+        let saved = workers::REQUESTS.drain(deadline).and_then(|()| {
+            // Try both independent writes. Failure of one must not skip the other.
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let events = relay.stop_call_events(remaining.min(Duration::from_secs(5)));
+            let state = relay.hub.close();
+            state.and(events)
+        });
+        let _ = done.send(saved);
+    }).map_err(|e| format!("cannot start shutdown worker: {e}"))?;
+    result.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+        .map_err(|e| format!("shutdown worker: {e}"))?
 }
 
 #[cfg(unix)]
@@ -2480,31 +2535,17 @@ fn accept_within(
     per_address: crate::meet_guest_port::Slots,
 ) {
     let per_address = Arc::new(per_address);
-    let mut last_refusal_log = 0.0;
     let mut last_busy_log = f64::NEG_INFINITY;
     let mut busy_refused = 0u64;
-    for conn in listener.incoming() {
-        let tcp = match conn {
-            Ok(tcp) => tcp,
-            Err(e) => {
-                // Out of descriptors (EMFILE) or memory: retrying at once spins a core and accepts nothing.
-                // Wait a little so open connections can finish, and say so once a minute.
-                let now = pj::mono();
-                if now - last_refusal_log >= 60.0 {
-                    last_refusal_log = now;
-                    log_warn(&format!("cannot accept connections: {e}"));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                continue;
-            }
-        };
+    let mut workers = workers::Listener::default();
+    while let Some(tcp) = workers.accept(&listener) {
         let Ok(peer) = tcp.peer_addr() else { continue };
         let Some(addr_slot) = crate::meet_guest_port::Slot::take(&per_address, &address_of(&peer)) else {
             relay.refusals.note(&address_of(&peer));
             drop(tcp);
             continue;
         };
-        let Some(slot) = conns.enter() else {
+        let Some((slot, worker)) = conns.enter().and_then(|slot| workers.slot(false).map(|w| (slot, w))) else {
             // SC-1a: over the limit: a refusal thread answers 503 (or, when they are all busy, it closes now)
             busy_refused += 1;
             drop(addr_slot);
@@ -2517,7 +2558,7 @@ fn accept_within(
             continue;
         };
         let r = relay.clone();
-        let _ = std::thread::Builder::new().name("relay-conn".into()).spawn(move || {
+        workers.spawn("relay-conn", worker, move || {
             // AC-2a 9.1 `conn_open`
             let _open = crate::fleet_probe::counters().conn_open();
             let _slots = (slot, addr_slot);
@@ -2733,9 +2774,14 @@ impl Head {
     }
 }
 
+pub(crate) fn profile_refusal() -> (u16, Obj) {
+    (503, obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))]))
+}
+
 /// One request and its answer; Ok(false) when the connection closes after it.
 fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8]>, chain: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     if head.method != "GET" && head.method != "POST" {
         send_error(reader.get_mut(), 501, &format!("Unsupported method ({:?})", head.method))?;
         return Ok(false);
@@ -2764,34 +2810,28 @@ fn one_request(relay: &Arc<Relay>, reader: &mut BufReader<Tls>, address: &str, d
     };
     let started = std::time::Instant::now();
     // SC-1a round 2: the hub's checks before the route, in one take of its lock (`Hub::precheck`)
-    if path != "/healthz" {
+    if path != "/healthz" && !relay.profile.blocked() {
         ctx.pre = Some(relay.hub.precheck(der));
     }
-    // DOD-1 1: a relay whose `government` differs from its signer policy's serves nothing but /healthz until fixed
-    let answer = if ctx.pre.as_ref().is_some_and(|p| p.gov_mismatch) {
-        Some((503, crate::meet_json::obj([("error", Value::from(crate::meet_tls::GOV_MISMATCH_WORDS))])))
-    } else {
-        crate::meet_routes::dispatch(&mut ctx, &head.method)
-    };
+    let answer = crate::meet_routes::dispatch(&mut ctx, &head.method);
     // SC-1 3.1 `req_p95_ms`: how long requests take, long polls (which wait by design) left out
     if !LONG_POLLS.contains(&path.as_str()) {
         crate::fleet_probe::counters().request_ms(started.elapsed().as_secs_f64() * 1000.0);
     }
     let raw = ctx.raw.take();
     let (body_read, closing) = (ctx.body_read, ctx.close);
-    let close = drain_unread(reader, &head, body_read) || head.close || closing;
+    let drained = drain_unread(reader, &head, body_read);
+    let close = drained || head.close || closing;
     let requestline = &head.requestline;
     let (status, payload) = match answer {
+        // A caller can delay a response by attaching an unused body to a GET.
+        Some(_) if drained && path != "/healthz" && relay.profile.blocked() => profile_refusal(),
         Some(a) => a,
         None => return Ok(false),
     };
-    if let Some(raw) = raw {
+    if let Some(raw) = raw.filter(|_| status == 200) {
         // the route answered itself (raw bytes)
-        let keep = match raw {
-            Raw::File(file) => send_file(reader.get_mut(), file, &path, der),
-            Raw::Bytes(headers, body) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
-            Raw::Held(headers, body, _permit) => send_bytes(reader.get_mut(), &headers, &body, &path, der),
-        };
+        let keep = send_raw(&relay.profile, reader.get_mut(), raw, &path, der);
         log_debug(&format!("{address} \"{requestline}\" {status} -"));
         return Ok(keep && !close);
     }
@@ -2929,15 +2969,39 @@ pub struct RawFile {
     pub principal: String,
 }
 
+/// Both member ports stop a download on a profile change. Once headers are out, the only
+/// safe refusal is to end the stream without the remaining bytes.
+pub(crate) fn send_raw(profile: &pc::ProfileGate, w: &mut Tls, raw: Raw, path: &str, der: Option<&[u8]>) -> bool {
+    if profile.blocked() {
+        return false;
+    }
+    match raw {
+        Raw::File(file) => send_file(profile, w, file, path, der),
+        Raw::Bytes(headers, body) => send_bytes(profile, w, &headers, &body, path, der),
+        Raw::Held(headers, body, _permit) => send_bytes(profile, w, &headers, &body, path, der),
+    }
+}
+
 /// Send a raw answer held in memory; false when the connection ends after it (the client went away).
-pub(crate) fn send_bytes(w: &mut Tls, headers: &[(&'static str, String)], body: &[u8], path: &str, der: Option<&[u8]>) -> bool {
+fn send_bytes(profile: &pc::ProfileGate, w: &mut Tls, headers: &[(&'static str, String)], body: &[u8], path: &str, der: Option<&[u8]>) -> bool {
     let mut head = format!("HTTP/1.1 200 {}\r\nServer: {SERVER_VERSION} \r\nDate: {}\r\n", reason_phrase(200), http_date());
     for (k, v) in headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    match w.write_all(head.as_bytes()).and_then(|()| w.write_all(body)).and_then(|()| w.flush()) {
-        Ok(()) => true,
+    let sent = (|| -> std::io::Result<bool> {
+        w.write_all(head.as_bytes())?;
+        for part in body.chunks(FILE_SEND) {
+            if profile.blocked() {
+                return Ok(false);
+            }
+            w.write_all(part)?;
+        }
+        w.flush()?;
+        Ok(true)
+    })();
+    match sent {
+        Ok(whole) => whole,
         Err(e) => {
             if is_client_gone(&e) {
                 gone(path, der);
@@ -2951,14 +3015,13 @@ pub(crate) fn send_bytes(w: &mut Tls, headers: &[(&'static str, String)], body: 
 
 /// Send a raw answer, FILE_SEND bytes at a time; false when the connection ends after it (a file shorter than
 /// promised, or a failure once the answer has begun: no JSON error can follow).
-pub(crate) fn send_file(w: &mut Tls, mut raw: RawFile, path: &str, der: Option<&[u8]>) -> bool {
+fn send_file(profile: &pc::ProfileGate, w: &mut Tls, mut raw: RawFile, path: &str, der: Option<&[u8]>) -> bool {
     let mut head = format!("HTTP/1.1 200 {}\r\nServer: {SERVER_VERSION} \r\nDate: {}\r\n", reason_phrase(200), http_date());
     for (k, v) in &raw.headers {
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
-    let mut whole = true;
-    let sent = (|| -> std::io::Result<()> {
+    let sent = (|| -> std::io::Result<bool> {
         w.write_all(head.as_bytes())?;
         raw.file.seek(SeekFrom::Start(raw.offset))?;
         let mut buf = vec![0u8; FILE_SEND.min(raw.count as usize)];
@@ -2966,19 +3029,20 @@ pub(crate) fn send_file(w: &mut Tls, mut raw: RawFile, path: &str, der: Option<&
         while left > 0 {
             let want = buf.len().min(left as usize);
             let n = raw.file.read(&mut buf[..want])?;
-            if n == 0 {
-                whole = false; // shorter than promised: end it
-                break;
+            if n == 0 || profile.blocked() {
+                return Ok(false);
             }
             w.write_all(&buf[..n])?;
             left -= n as u64;
         }
-        w.flush()
+        w.flush()?;
+        Ok(true)
     })();
     match sent {
-        Ok(()) => {
+        Ok(false) => false,
+        Ok(true) => {
             log_info(&format!("files_get id={} principal={} offset={} bytes={}", raw.id, raw.principal, raw.offset, raw.count));
-            whole
+            true
         }
         Err(e) if is_client_gone(&e) => {
             gone(path, der);
@@ -3106,6 +3170,7 @@ impl Ctx<'_> {
         }
         raw.truncate(got);
         self.body_read = true;
+        self.relay.profile.check()?;
         let text = std::str::from_utf8(&raw).map_err(|e| E::Bad(format!("'utf-8' codec can't decode bytes: {e}")))?;
         let data: Value = serde_json::from_str(text).map_err(|e| E::Bad(json_error(&e, text)))?;
         match data {
@@ -3127,6 +3192,7 @@ impl Ctx<'_> {
                 Err(_) => return Err(E::ClientGone),
             }
         }
+        self.relay.profile.check()?;
         Ok(raw)
     }
 
@@ -3771,6 +3837,120 @@ mod tests {
     }
 }
 
+/// DOD-1 1: a standard relay restarted with a real root-signed government policy. Exercise each
+/// listener over a disposable loopback connection, without a background service or a live signer.
+#[cfg(test)]
+pub(crate) mod profile_tests {
+    use super::*;
+    use crate::meet_tls::{client_config, https_request_via, testpki::{dir, pem, Ca, Key}, Response, GOV_MISMATCH_WORDS};
+    use serde_json::json;
+
+    pub(crate) fn signed(ca: &Ca, mut policy: Value) -> Value {
+        let body = crate::meet_org_policy::signer_policy_body(policy.as_object().unwrap());
+        policy["policy_sig"] = json!(pj::b64(&ca.key.sign(body.as_bytes())));
+        policy
+    }
+
+    pub(crate) struct Site {
+        pub relay: Arc<Relay>,
+        pub client: Arc<rustls::ClientConfig>,
+        ca: Ca,
+    }
+
+    impl Site {
+        pub fn new() -> Self {
+            let ca = Ca::new("Lucid Meet CA");
+            let dir = dir("profile");
+            let server = Key::new();
+            let cert = ca.leaf(&[2], "localhost", None, &[], &server, false);
+            let held = signed(&ca, json!({"v": 4, "government": true}));
+            std::fs::write(dir.join("state.json"), json!({"ext": {"pc": {"v": 1, "signer_policy": held}}}).to_string()).unwrap();
+            let file = |name: &str, data: String| {
+                let path = dir.join(name);
+                std::fs::write(&path, data).unwrap();
+                path.to_string_lossy().into_owned()
+            };
+            let relay = test_relay(Settings {
+                state_dir: dir.to_string_lossy().into_owned(), client_ca: file("ca.pem", ca.pem()),
+                cert: file("server.pem", pem("CERTIFICATE", &cert)), key: file("server.key", server.key_pem()), ..Default::default()
+            });
+            relay.hub.pc_configure(&relay.settings);
+            let client = client_config(Some(&relay.settings.client_ca), None).unwrap();
+            Self { relay, client, ca }
+        }
+
+        pub fn set_government(&self, on: bool) {
+            let policy = signed(&self.ca, json!({"v": 4, "government": on}));
+            self.relay.hub.pc_take_policies(None, Some(&policy), None, None);
+        }
+    }
+
+    impl Drop for Site {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.relay.settings.state_dir);
+        }
+    }
+
+    pub(crate) fn request(client: &Arc<rustls::ClientConfig>, method: &str, path: &str, serve: impl FnOnce(TcpStream, SocketAddr) + Send) -> Response {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                let (tcp, peer) = listener.accept().unwrap();
+                serve(tcp, peer);
+            });
+            let body = (method == "POST").then_some(&b"{}"[..]);
+            https_request_via(client, "127.0.0.1", "localhost", port, 5.0, method, path, &[("Content-Type", "application/json".into())], body, &|_| Ok(()), 65536).unwrap()
+        })
+    }
+
+    pub(crate) fn refused(answer: &Response) {
+        assert_eq!(answer.status, 503);
+        assert_eq!(serde_json::from_slice::<Value>(&answer.body).unwrap(), json!({"error": GOV_MISMATCH_WORDS}));
+    }
+
+    #[test]
+    fn dod1_restored_profile_must_be_well_formed_and_signed_by_the_configured_root() {
+        let site = Site::new();
+        let s = &site.relay.settings;
+        let path = Path::new(&s.state_dir).join("state.json");
+        let valid = signed(&site.ca, json!({"v": 3}));
+        let wrong_root = signed(&Ca::new("Other CA"), json!({"v": 3}));
+        let malformed = signed(&site.ca, json!({"v": 4, "government": "false"}));
+        for (held, blocked) in [(wrong_root, true), (malformed, true), (json!("damaged"), true), (valid, false)] {
+            std::fs::write(&path, json!({"ext": {"pc": {"v": 1, "signer_policy": held}}}).to_string()).unwrap();
+            let hub = Hub::new(Some(PathBuf::from(&s.state_dir)), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+            hub.pc_configure(s);
+            assert_eq!(hub.precheck(None).gov_mismatch, blocked);
+        }
+    }
+
+    #[test]
+    fn dod1_device_only_get_health_survives_a_profile_mismatch() {
+        let site = Site::new();
+        let s = &site.relay.settings;
+        *site.relay.tls.write() = tls_config(s).unwrap();
+        let device = Key::new();
+        let leaf = site.ca.leaf(&[3], "Ann", Some("ann@x.org"), &["urn:lucid-meet:device:0123456789abcdef"], &device, true);
+        let cert = Path::new(&s.state_dir).join("device.pem");
+        let key = Path::new(&s.state_dir).join("device.key");
+        std::fs::write(&cert, pem("CERTIFICATE", &leaf)).unwrap();
+        std::fs::write(&key, device.key_pem()).unwrap();
+        let client = client_config(Some(&s.client_ca), Some((cert.to_str().unwrap(), key.to_str().unwrap()))).unwrap();
+        let call = |method, path| request(&client, method, path, |tcp, peer| serve_conn(site.relay.clone(), tcp, peer));
+        assert_eq!(call("GET", "/healthz").status, 200);
+        refused(&call("POST", "/healthz"));
+        refused(&call("GET", "/v1/whoami"));
+        refused(&call("POST", "/v1/hello"));
+        site.set_government(false);
+        let me = call("GET", "/v1/whoami");
+        assert_eq!(me.status, 200);
+        assert_eq!(serde_json::from_slice::<Value>(&me.body).unwrap()["principal"], "ann@x.org");
+        site.set_government(true);
+        refused(&call("GET", "/v1/whoami"));
+    }
+}
+
 /// A Meeting Hub relay for tests: no listener, no signer, no gate; `s` as given plus a console certificate.
 #[cfg(test)]
 pub(crate) fn test_relay(s: Settings) -> Arc<Relay> {
@@ -3784,6 +3964,7 @@ pub(crate) fn test_relay(s: Settings) -> Arc<Relay> {
     let console = Console::new(&s, links).unwrap();
     Arc::new(Relay {
         settings: s,
+        profile: hub.pc_profile_gate(),
         hub,
         tls: RwLock::new(tls),
         files: Mutex::new(()),

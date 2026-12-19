@@ -34,7 +34,7 @@ use crate::meet::{address_of, http_date, quiet_end, read_head, reason_phrase, Se
 use crate::meet_tls::RefusalLog;
 use std::io::{BufReader, Read};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::AtomicUsize;
+
 
 /// The roles a join code may name in SC-1b (relays join through the signed directory, SC-1e).
 pub const ROLES: [&str; 2] = ["media", "turn"];
@@ -1101,6 +1101,10 @@ impl Hub {
             }
         };
         let mut st = self.st.lock();
+        // Signing may already have consumed the code. Do not reopen it or publish a node while blocked.
+        if st.pc_government_mismatch() {
+            return Err(E::Status(503, crate::meet_tls::GOV_MISMATCH_WORDS.into(), false));
+        }
         let (cert_pem, chain_pem, serial, not_before, not_after) = st.nodes.check_issued(&answer, &csr.spki, &id, &role, &region, now as i64)?;
         st.nodes.nodes.insert(
             id.clone(),
@@ -1178,6 +1182,9 @@ impl Hub {
             SignerErr::Refused(e) => e,
         })?;
         let mut st = self.st.lock();
+        if st.pc_government_mismatch() {
+            return Err(E::Status(503, crate::meet_tls::GOV_MISMATCH_WORDS.into(), false));
+        }
         let (cert_pem, chain_pem, new_serial, not_before, not_after) = st.nodes.check_issued(&answer, &csr.spki, &id, &role, &region, now as i64)?;
         let Some(n) = st.nodes.nodes.get_mut(&id).filter(|n| n.serial == serial && n.state != NodeState::Removed) else { return Err(E::Conflict("this node changed meanwhile".into())) };
         n.serial = new_serial.clone();
@@ -1440,9 +1447,10 @@ impl Hub {
 // ── the nodes port ────────────────────────────────────────────────────────────────────────────────────────────
 
 struct Port {
+    profile: Arc<crate::meet_hub::pc::ProfileGate>,
     hub: Arc<Hub>,
     tls: Arc<rustls::ServerConfig>,
-    open: AtomicUsize,
+    open: Arc<crate::meet::ConnGate>,
     refusals: RefusalLog,
 }
 
@@ -1460,27 +1468,24 @@ pub fn start(settings: &Settings, hub: Arc<Hub>) -> Result<(), String> {
     }
     let tls = crate::meet_tls::api_tls_config(settings)?;
     let listener = TcpListener::bind((settings.host.as_str(), port)).map_err(|e| format!("cannot listen on {}:{port} (nodes_port): {e}", settings.host))?;
-    let port = Arc::new(Port { hub, tls, open: AtomicUsize::new(0), refusals: RefusalLog::new() });
+    let port = Arc::new(Port { profile: hub.pc_profile_gate(), hub, tls, open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new() });
     std::thread::Builder::new()
         .name("relay-nodes".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
-                if port.open.load(Ordering::SeqCst) >= CONNECTIONS_MAX {
+                let Some(slot) = port.open.enter() else {
                     port.refusals.note(&address);
                     continue;
-                }
-                port.open.fetch_add(1, Ordering::SeqCst);
+                };
+                let Some(worker) = workers.slot(false) else { continue };
                 let p = port.clone();
-                let spawned = std::thread::Builder::new().name("relay-node".into()).spawn(move || {
+                workers.spawn("relay-node", worker, move || {
+                    let _slot = slot;
                     serve(&p, tcp, &address);
-                    p.open.fetch_sub(1, Ordering::SeqCst);
                 });
-                if spawned.is_err() {
-                    port.open.fetch_sub(1, Ordering::SeqCst);
-                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -1575,6 +1580,7 @@ fn route(hub: &Hub, method: &str, path: &str, der: Option<&[u8]>, body: &Obj, fr
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8]>) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     let (path, _) = head.path_query();
     let mut body = Obj::new();
     let length = head.header("content-length").and_then(|l| l.trim().parse::<usize>().ok()).unwrap_or(0);
@@ -1594,6 +1600,11 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8
             }
         }
     }
+    if port.profile.blocked() {
+        let (status, payload) = crate::meet::profile_refusal();
+        answer(reader.get_mut(), status, &payload)?;
+        return Ok(false);
+    }
     let (status, out) = match route(&port.hub, &head.method, &path, der, &body, address) {
         None => (404, obj([("error", Value::from("unknown path"))])),
         Some(Ok(o)) => (200, o),
@@ -1605,6 +1616,12 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str, der: Option<&[u8
             (status, obj([("error", Value::from(e.message()))]))
         }
     };
+    // A route may have waited for another service. Never return credentials after a policy change.
+    if port.profile.blocked() {
+        let (status, payload) = crate::meet::profile_refusal();
+        answer(reader.get_mut(), status, &payload)?;
+        return Ok(false);
+    }
     answer(reader.get_mut(), status, &out)?;
     Ok(!head.close && status == 200)
 }
@@ -1884,6 +1901,56 @@ mod tests {
         assert_eq!(st.nodes.codes[&crate::codec::sha256_hex(unused.as_bytes())].used, 0.0);
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         assert!(!text.contains(&code) && !text.contains(&unused));
+    }
+
+    #[test]
+    fn dod1_nodes_blocked_while_signing_does_not_publish_or_reopen_the_code() {
+        use crate::meet::profile_tests::Site;
+        let site = Arc::new(Site::new());
+        site.set_government(false);
+        let hub = &site.relay.hub;
+        let (l, _) = lab();
+        let sign = l.hub.st.lock().nodes.signer.clone().unwrap();
+        let weak = Arc::downgrade(&site);
+        let delayed: NodeSigner = Arc::new(move |op, body| {
+            let reply = sign(op, body)?;
+            weak.upgrade().unwrap().set_government(true);
+            Ok(reply)
+        });
+        hub.st.lock().nodes.test_configure("us-east", vec![Cert::from_der(&l.ca.der).unwrap()], &[], delayed.clone());
+        let code = pj::s(&hub.nodes_code("admin@x", "turn", "us-east").unwrap(), "code");
+        let body = join_body(&code, "turn", "us-east", "turn1.acme.test", &Key::new());
+        assert_eq!(refusal(hub.nodes_join(&body, "x")), crate::meet_tls::GOV_MISMATCH_WORDS);
+        assert!(hub.st.lock().nodes.nodes.is_empty());
+        site.set_government(false);
+        assert_eq!(refusal(hub.nodes_join(&body, "x")), CODE_USED);
+
+        hub.st.lock().nodes.signer = l.hub.st.lock().nodes.signer.clone();
+        let code = pj::s(&hub.nodes_code("admin@x", "turn", "us-east").unwrap(), "code");
+        let joined = hub.nodes_join(&join_body(&code, "turn", "us-east", "turn1.acme.test", &Key::new()), "x").unwrap();
+        let cert = cert_of(&joined);
+        let id = pj::s(&joined, "node");
+        hub.st.lock().nodes.signer = Some(delayed);
+        let renew = obj([("csr_pem", Value::from(csr_pem(&Key::new())))]);
+        assert_eq!(refusal(hub.nodes_renew(&cert, &renew)), crate::meet_tls::GOV_MISMATCH_WORDS);
+        assert_eq!(hub.st.lock().nodes.get(&id).unwrap().serial, cert.serial);
+    }
+
+    #[test]
+    fn dod1_nodes_listener_rechecks_policy_after_startup() {
+        use crate::meet::profile_tests::{refused as profile_refused, request, Site};
+        let site = Site::new();
+        let port = Port {
+            profile: site.relay.hub.pc_profile_gate(), hub: site.relay.hub.clone(),
+            tls: crate::meet_tls::api_tls_config(&site.relay.settings).unwrap(),
+            open: crate::meet::ConnGate::new(CONNECTIONS_MAX), refusals: RefusalLog::new(),
+        };
+        let call = || request(&site.client, "GET", "/v1/nodes", |tcp, peer| serve(&port, tcp, &address_of(&peer)));
+        profile_refused(&call());
+        site.set_government(false);
+        assert_eq!(call().status, 403);  // normal missing client certificate refusal
+        site.set_government(true);
+        profile_refused(&call());
     }
 
     #[test]

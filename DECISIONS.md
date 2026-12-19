@@ -29568,3 +29568,92 @@ A dock over the titlebar also hid the handle that moves the window.
 **Proof.** `make demo-P-ULTRA.1`. Full `bun test`: the same single failure as master (`WriteClaims > Windows paths compare case-insensitively`, environment-specific); without the patch in 1a, Herd's suites failed to load. `desktop/scripts/demo_p_ultra_1.mjs` drives the real Provider Hub on an isolated QA engine in a wide dark and a narrow light window: the tile, the button (topmost at its center), the acceptance text, a forced click on the disabled Continue starting nothing, the paste step in the card's own words, `auditBoxes` clean, and Google's page opened. Unit: the card, the gate (no acceptance, no login; accepted, no stdin line; Antigravity unchanged), the URL taken from accounts.google.com only, the lockdown refusal and routing, the pilot date, the re-pinned catalog. `omp auth-broker login google-ai-ultra` (19.4.10, isolated home, no Google account) prints an accounts.google.com URL with omp's client and the `generative-language.peruserquota` scope, a 127.0.0.1 shortcut, and the Unpaid Services Terms line. No live Gemini request was made (no Ultra account on the build machine).
 
 **Consequences.** A personal Ultra subscriber gets Gemini 4 in LUCID on the pilot allowance with no key, after reading what that costs them in privacy. Government and work users are steered to AskSage or a paid key, and lockdown cannot be walked around through this card. If Google says omp-SDK hosts are not covered, the card is removed in one commit; the omp bump stands on its own. Relates to ADR-0217, ADR-0723 and issue #722.
+## ADR-0809: Bind recoverable delivery to the original request (2026-12-16)
+
+- **Status**: Accepted for the local review pair. Not deployed.
+- **Context**: A lost answer to a one-read enrollment can strand a signed request. A copied CSR is public. A rejoined call renumbers queued lines. A certificate's displayed code does not identify the current chat key. See workspace ADR-0422 and the client's `docs/dod/q4-review-poam.md` C04, C05 and R05.
+- **Decision**: New enrollment requests keep a private 32-byte random receipt with the pending key. The candidate relay retains only its hash and answers repeated posts only for that seed, receipt and original CSR. First authenticated use of the issued device certificate acknowledges delivery. Legacy enrollment is not upgraded implicitly. Use distinct per-line batch retry IDs within the authenticated device and room stay. Bind history approval to the compared certificate and verified chat key; refuse unavailable or changed recipients.
+- **Not adopted**: Fetching someone else's response after a conflict, comparing only names or words, or treating the private receipt as proof of a newly installed device.
+- **Consequences**: Update both sides before relying on recovery. Mixed-version relay pools and old requests require separate testing. Keep receipt material out of logs and tickets. A signed device must still establish its own authenticated session.
+
+- **2026-12-16 clarification:** Persist protected enrollment transitions locally before success, including admin decisions and first authenticated use. Compare the issued leaf independently of PEM layout. A local journal commit is not an acknowledgment from a standby or remote signer.
+
+## ADR-0810: Make transition and release evidence explicit for Meet (2026-12-16)
+
+- **Status**: Accepted on the release branch. No deployment implied.
+- **Decision**: A protected pair decision requires a locally synced checkpoint and confirmation of the installed copy from the pinned peer. A heartbeat is insufficient. Keep a durable pre-dispatch claim for signing. Do not automatically repeat an ambiguous external operation. Without equivalent replication, a mesh cannot accept protected delivery.
+- **Runtime**: Close request admission before waking polls. Include admitted mutations and replies, local event intake and the final active-state checkpoint in a bounded stop. Distinguish operator readiness from public liveness. A planned transition that cannot verify local state or case disposition must not silently switch ownership.
+- **Release**: Verify an independently approved inventory for the matching profile, revision, executable, lockfile, loader inputs and served files. Restoring a release selection is not permission to run it against newer state. Signed inventory is not certification.
+- **Tradeoffs**: An absent standby blocks confirmation. Uncertain external side effects require reconciliation. Operator intervention is preferable to an unverifiable success or automatic downgrade.
+
+## ADR-0811: Include local command results in the Meet drain (2026-12-16)
+
+- **Status**: Accepted for the release branch.
+- **Decision**: Admit a role command before consuming it. Hold the request through publication of the correlated result, including refusal and worker startup failure. A restart request does not end the command. Report result storage failure separately.
+- **Reason**: A role change can persist on both nodes even when the initiating CLI times out. Operators need an answer before the supervisor restarts the service. A missing answer requires checking both roles and epochs before any further action, not blindly resubmitting the change.
+- **Operator evidence**: Show service availability only with a recognized positive state. Do not infer saved settings or an enrolled relay from wizard navigation. Explicitly skipped steps are not successful configuration.
+
+## ADR-0812: Separate release inputs, service readiness and caption access (2026-12-16)
+
+- **Status**: Accepted for the release branch.
+- **Installation**: Require independent trust, an approved inventory digest and authenticated file verification before host setup. An offline preflight does not execute the program or approve the target loader. Keep staging and target verification mandatory. Display missing prerequisites and the no-license consequence before enrollment.
+- **Service**: An issuer may need to supply the initial policy. That limited bootstrap state is not a verified policy and does not admit Meet API requests. Keep public liveness separate.
+- **Caption repair**: Time limits retention, not event ordering. Bound repair by the first eligible room sequence as well as time. A change to late history cannot relax an admission or handoff boundary. This concerns gap repair, not the separate member log.
+
+## ADR-0813: Recheck service eligibility before publishing node credentials (2026-12-17)
+
+- **Status**: Accepted on the review branch.
+- **Decision**: Apply the current shared service decision to phone, SMS and node requests. Recheck the decision under the state lock for inbound callbacks and on return from signing, before registering a node or replacing a serial. Recheck before answering a node request. Do not hold the state lock while waiting on the signer.
+- **Recovery**: Signing may already have occurred. Refusal must not make a consumed code reusable. Reconcile issuer and registry state before further action. Keep API verification distinct from limited issuer bootstrap and from liveness.
+
+## ADR-0814: Confirm consumption of an additional-device invitation (2026-12-17)
+
+- **Status**: Local review only.
+- **Decision**: The authenticated requesting account may read a consumed answer from GET /v1/devices/add/status. Return the request ID and normalized seed serial in place of the certificate only when the stored answer matches the consumption ledger. Do not infer consumption from another device, issuance, a missing mailbox or an error.
+- **Compatibility**: No new persistent state. Legacy read and receipt-bound delivery keep their existing consumption points. Clients that do not understand the answer still need local expiry or dismissal. This response does not revoke a key or establish successful history recovery.
+
+## ADR-0815: Preserve unresolved cases at the ticket limit (2026-12-17)
+
+- **Decision**: At the 1,000-ticket limit, a new case may replace only the oldest closed ticket. When no slot is available, return HTTP 409 without writing. Keep replies and administrative disposition available under their existing limits.
+- **Tradeoff**: Administrators must close resolved tickets to free capacity. Maintain the existing file format, certificate ownership, 90-day closed-ticket expiry and node-local storage.
+
+## ADR-0816: Declare Windows compatibility in the relay executable (2026-12-17)
+
+- **Decision**: Embed the Windows 10 and 11 compatibility declaration in the MSVC relay binary. Keep the default privilege level and the signed inventory format. No additional Rust flags, loader exceptions or changes to machine policy.
+- **Reason**: On the test host an unmanifested native probe loaded apphelp.dll only on the first launch of a fresh copy. The same probe with the compatibility declaration had identical module sets on three launches in each of two directories. A target with different dependencies must still fail verification.
+
+## ADR-0817: Use room log order to distinguish presence from absence (2026-12-17)
+
+- **Decision**: Match retained room departures to their joins by peer in reverse log order for a past reader. Count only rows after the last departure for ordinary catch-up. Keep the time filter, late history, handoff and acknowledgment-based recovery rules. Do not change stored records or wire fields.
+- **Reason**: A clock tick can span both sides of a departure. Inclusive timestamp comparisons can expose the next message to a past reader or replay the preceding message on return. Strict comparisons can lose genuine missed messages.
+
+## ADR-0818: Record visits only after room admission (2026-12-17)
+
+- **Decision**: Hold membership log entries until admission. A canceled wait creates neither a visit nor a departure. Advance the caption recovery boundary at admission or cancellation. Do not use a pending request alone for a lobby exemption. Keep the current member's history policy separate from media recovery.
+- **Reason**: Recording a waiting seat as a visitor could make its unapproved interval readable after leaving. A new stay creator is not a late joiner. An ordered departure, when retained, resolves ordinary catch-up even across a backward clock step.
+
+## ADR-0819: Carry a recovery cutoff across room lifetimes (2026-12-17)
+
+- **Decision**: Keep a sparse optional admission_floors section alongside left, keyed by principal and room only for existing departures. A pending value of -1 resolves to the retained sequence tail on reload. Admission or cancellation fixes the cutoff. A genuine departure removes it. Expire with left. Journal additions, updates and section removal with the other room state.
+- **Reason**: A stay ends before a past member's ordinary catch-up right expires. A wait must not grant that right, nor let an existing right replay held messages. No membership or consent decision can be inferred from a cutoff. Existing state without it remains readable. Older readers cannot enforce the new boundary.
+
+## ADR-0820: Keep public relay checks independent of private code (2026-12-18)
+
+- **Status**: Accepted. Supersedes the public checkout portion of ADR-0326.
+- **Context**: A checkout without persistent credentials still leaves its files readable by later build steps. See [the previous workflow](https://github.com/mlcyclops/lucidagentide/blob/5888ce8d683aa89abf892794db02920eac84073f/.github/workflows/meet-relay-conformance.yml).
+- **Decision**: Hosted runners build and test only this tree. Keep the manual production matrix. Never give public workflows private source, credentials or access to internal runners.
+- **Consequences**: The public job reports only unit tests and a development build. Paired acceptance remains a separate required release review against immutable inputs. A skipped or missing run is not a pass.
+
+## ADR-0821: Pin the runtime for the shared CI gate (2026-12-18)
+
+- **Status**: Accepted.
+- **Context**: [Run 50230454810](https://github.com/mlcyclops/lucidagentide/actions/runs/50230454810) passed the harness and Windows suites on Bun 1.4.5. With the same harness and dependency pins, [run 50416753071](https://github.com/mlcyclops/lucidagentide/actions/runs/50416753071) selected 1.5.0 and failed imports on both platforms.
+- **Decision**: Set one Bun version for all four setup steps in CI. Keep all checks and test scopes. Do not change the distributed runtime or patch installed dependencies.
+- **Consequences**: Review upgrades explicitly against both gates rather than testing an unreviewed floating version on every change.
+
+## ADR-0822: Preserve release identity across Cargo layouts (2026-12-18)
+
+- **Status**: Accepted.
+- **Context**: [Cargo's build cache](https://doc.rust-lang.org/cargo/reference/build-cache.html) changed in 1.100. The [Linux scan](https://github.com/mlcyclops/lucidagentide/actions/runs/50416804273/job/155556782489) rejected the missing release identity.
+- **Decision**: Read the profile above the package build directory, not a fixed number of ancestors. Locate Windows provider DLLs under either package layout and still require exactly one per profile.
+- **Consequences**: Keep the static artifact scan and runtime verification unchanged. Do not substitute Cargo's inherited PROFILE value: the lab profile must never identify as release.

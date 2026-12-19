@@ -2104,7 +2104,7 @@ pub fn watch(policy: Option<&Obj>) -> &'static str {
 const AI_KEYS: &[&str] = &[
     "v", "enabled", "who", "order", "classes", "cui_classes", "default_class", "frontier_classes",
     "redact_for_frontier", "frontier", "models", "device_models", "embedding", "deadlines_ms", "budgets", "org_index",
-    "map_sha256", "local_mcp", "phone_order", "speech",
+    "map_sha256", "local_mcp", "phone_order", "speech", "support_engineer",
 ];
 /// R6.1: the fields of `ai.speech` and the Hub speech model sizes `computer_model` may name.
 const AI_SPEECH_KEYS: &[&str] = &["online", "computer_model"];
@@ -2315,6 +2315,9 @@ pub fn check_ai(ai: &Value, terms: &SignerTerms) -> Result<(), PolicyError> {
     }
     if let Some(lm) = a.get("local_mcp") {
         check_local_mcp(lm, &classes, &cui)?;
+    }
+    if let Some(v) = a.get("support_engineer") {
+        ai_bool(Some(v), "ai.support_engineer must be true or false")?;
     }
     // cross-field rules (R6.1: over `order` or `phone_order`)
     let frontier_in_order = order.contains(&"frontier") || phone_order.contains(&"frontier");
