@@ -182,6 +182,17 @@ export class ACPClient {
     });
   }
 
+  /** P-SANDBOX.21 (ADR-0811): start what `contain` makes of this client's spawn (a fleet lane put in the sandbox).
+   *  A contained spawn stays console-less, like the main session's (P-BROWSER.4). */
+  async startContained(contain: (spawn: { cmd: string; args: string[]; env: Record<string, string> }) => Promise<{ cmd: string; args: string[]; env: Record<string, string | undefined> }>): Promise<void> {
+    const s = await contain({ cmd: this.cmd, args: this.args, env: this.env });
+    if (s.cmd !== this.cmd) this.spawnOpts = { ...this.spawnOpts, windowsHide: true };
+    this.cmd = s.cmd;
+    this.args = s.args;
+    this.env = Object.fromEntries(Object.entries(s.env).filter((e): e is [string, string] => e[1] !== undefined));
+    this.start();
+  }
+
   /** P-HOLDER.1: start the agent under a holder. `launch` gets exactly what start() would spawn (this client's
    *  command, arguments, cwd and the full child environment) and returns the attached connection. */
   async startHeld(launch: (cmd: string, args: string[], cwd: string, env: Record<string, string | undefined>) => Promise<HeldIO>): Promise<void> {

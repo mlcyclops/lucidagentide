@@ -201,6 +201,24 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     expect(pool.all()).toEqual([]);
   }, TIMEOUT);
 
+  // P-SANDBOX.21 (ADR-0811): a held lane is contained after its spawn is mapped, and the holder runs what the
+  // sandbox returned (here a script that prints a marker in place of one that does not exist).
+  test("the holder runs the spawn the sandbox returns", async () => {
+    const pool = holderFolder();
+    const ws = temp("ws");
+    const seen: { cmd: string; args: string[]; copy: string | null }[] = [];
+    const h = await pool.launch("lane-0c0b0a0d", "bun", [join(ws, "no-such-agent.ts")], ws, { ...process.env }, async (spawn, copy) => {
+      seen.push({ cmd: spawn.cmd, args: spawn.args, copy });
+      return { ...spawn, args: ["-e", "console.log('contained-spawn-ran'); setInterval(() => {}, 1000)"] };
+    });
+    expect(seen).toEqual([{ cmd: "bun", args: [join(ws, "no-such-agent.ts")], copy: null }]);
+    let out = "";
+    h.link.onStdout = (chunk) => { out += chunk.toString(); };
+    h.link.resume();
+    await until(() => out.includes("contained-spawn-ran"), "the contained spawn's output");
+    await h.link.kill();
+  }, TIMEOUT);
+
   test("a holder no engine comes back to ends its agent when its keep-for runs out", async () => {
     const pool = holderFolder();
     const h = await pool.launch("lane-0a0b0c0d", "bun", [FAKE], temp("ws"), { ...process.env });

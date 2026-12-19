@@ -75,7 +75,7 @@ describe("the engine side", () => {
     });
     expect(auth("/api/interject/pending", true)).toBe(true);
     expect(auth("/api/kg/recall", true)).toBe(true); // listed as lane-safe
-    expect(auth("/api/git/exec", true)).toBe(false); // an agent route, but not a lane's
+    expect(auth("/api/git/exec", true)).toBe(true); // a contained lane's only git (ADR-0811 amendment 1)
     expect(auth("/api/sandbox/grant", true)).toBe(false);
     expect(auth("/api/security/approve", true)).toBe(false);
     expect(auth("/api/interject/pending", false)).toBe(false);
@@ -131,9 +131,10 @@ describe("the engine side", () => {
     expect(await status("/api/checkin", post({ from: "lane-b", to: "master", text: "hi" }))).toBe(403);
     expect(await status("/api/agent/beat", post({ session: "session-a" }))).toBe(200);
     expect(await status("/api/agent/beat", post({ session: "session-b" }))).toBe(403);
-    // The git broker is no lane's route: refused for another lane's target, and for its own.
+    // The git broker runs for the lane as itself (the checkout gate's target), never as another lane or as nobody.
+    expect(await status("/api/git/exec", post({ args: ["status"], cwd: "C:/work", target: "lane-a" }))).toBe(200);
     expect(await status("/api/git/exec", post({ args: ["add", "-A"], cwd: "C:/work", target: "lane-b" }))).toBe(403);
-    expect(await status("/api/git/exec", post({ args: ["status"], cwd: "C:/work", target: "lane-a" }))).toBe(403);
+    expect(await status("/api/git/exec", post({ args: ["add", "-A"], cwd: "C:/work" }))).toBe(403);
     expect(await status("/api/kg/recall?target=lane-b", post({ query: "x" }))).toBe(403); // a query target always names the lane
   });
 

@@ -32,6 +32,9 @@ function install(): { resources: string; data: string } {
   file(join("repo", "bin", "lucid-holder.exe"));
   file(join("repo", "bin", "lucid-engine.exe"), "x".repeat(4096));
   file(join("repo", "bin", "lucid.exe"));
+  file(join("repo", "bin", "lucid-appcontainer.exe"));
+  file(join("mxc", "win32-x64", "wxc-exec.exe"));
+  file(join("mxc", "win32-x64", "wxc-host-prep.exe"));
   file(join("repo", "node_modules", ".bin", "omp.exe"));
   file(join("repo", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"));
   file(join("repo", "harness", "omp", "security_extension.ts"));
@@ -77,10 +80,12 @@ describe("the copy", () => {
     expect(rt.key).toMatch(/^2\.5\.4-beta\.4-[0-9a-f]{10}$/);
     const dir = await rt.prepare();
     expect(dir).toBe(rt.dir);
-    for (const rel of [["repo", "bin", "lucid-holder.exe"], ["repo", "node_modules", ".bin", "omp.exe"], ["repo", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"], ["repo", "harness", "omp", "security_extension.ts"], ["repo", "scanner-sidecar", "server.py"], ["runtimes", "bun.exe"], ["runtimes", "python-win32-x64", "python.exe"]]) {
+    for (const rel of [["repo", "bin", "lucid-holder.exe"], ["repo", "node_modules", ".bin", "omp.exe"], ["repo", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"], ["repo", "harness", "omp", "security_extension.ts"], ["repo", "scanner-sidecar", "server.py"], ["runtimes", "bun.exe"], ["runtimes", "python-win32-x64", "python.exe"],
+      // P-SANDBOX.21 (ADR-0811): the container runtimes a contained held lane runs under.
+      ["repo", "bin", "lucid-appcontainer.exe"], ["mxc", "win32-x64", "wxc-exec.exe"]]) {
       expect({ rel: rel.join("/"), there: existsSync(join(dir!, ...rel)) }).toEqual({ rel: rel.join("/"), there: true });
     }
-    for (const rel of [["repo", "bin", "lucid-engine.exe"], ["repo", "bin", "lucid.exe"], ["runtimes", "uv-win32-x64.exe"]]) {
+    for (const rel of [["repo", "bin", "lucid-engine.exe"], ["repo", "bin", "lucid.exe"], ["runtimes", "uv-win32-x64.exe"], ["mxc", "win32-x64", "wxc-host-prep.exe"]]) {
       expect({ rel: rel.join("/"), there: existsSync(join(dir!, ...rel)) }).toEqual({ rel: rel.join("/"), there: false });
     }
     expect(rt.holderIn(dir!)).toBe(join(dir!, "repo", "bin", "lucid-holder.exe"));
@@ -89,6 +94,16 @@ describe("the copy", () => {
     expect(await again.prepare()).toBe(dir);
     expect(log.filter((l) => l.includes("copied"))).toHaveLength(1);
     expect(readdirSync(join(data, "lane-runtime"))).toEqual([rt.key]);
+  });
+
+  // P-SANDBOX.21 (ADR-0811): an MXC read-only grant opens files but cannot list folders, and bun lists folders to
+  // resolve modules; the installer's ALL APPLICATION PACKAGES entry is what lets a container list the install.
+  test.skipIf(process.platform !== "win32")("on Windows every folder of the copy is readable by containers, as the install folder is", async () => {
+    const { resources, data } = install();
+    const dir = (await runtime(resources, data).prepare())!;
+    const deep = join(dir, "repo", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist");
+    const acl = Bun.spawnSync(["icacls", deep], { stdout: "pipe" }).stdout.toString();
+    expect(acl).toMatch(/APPLICATION PACKAGE AUTHORITY\\ALL APPLICATION PACKAGES:\(I\)\(OI\)\(CI\)\(RX\)/);
   });
 
   test("a held lane's command, arguments and path variables point at the copy, only where the copy has the file", async () => {

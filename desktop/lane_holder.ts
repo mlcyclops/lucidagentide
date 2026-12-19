@@ -406,6 +406,13 @@ export interface HeldLaneRecord {
   runtime?: string | null;
 }
 
+/** A held lane's command, arguments and environment. */
+export interface HeldSpawn { cmd: string; args: string[]; env: Record<string, string | undefined> }
+
+/** P-SANDBOX.21 (ADR-0811): puts a held lane's spawn in the sandbox. `copy` is the lane runtime copy the spawn was
+ *  mapped onto, null when it runs from where the engine found it. Throws to refuse the lane. */
+export type LaunchContain = (spawn: HeldSpawn, copy: string | null) => Promise<HeldSpawn>;
+
 /** `runtime`: the lane runtime copy the holder and its agent run from, or null for the install folder. */
 export interface LaunchedHolder extends HolderIdentity { holderId: string; endpoint: string; token: string; channel: string; link: HolderLink; runtime: string | null }
 
@@ -456,7 +463,7 @@ export class HolderPool {
   /** Start a holder for `laneId` running `cmd args` in `cwd` with `env` plus the lane's new channel key, and attach
    *  to it from offset 0. LH-06: the attach token goes to the holder on its stdin (one line, then end of input),
    *  never in an environment, so it is not in the holder's or the agent's process environment. */
-  async launch(laneId: string, cmd: string, args: string[], cwd: string, env: Record<string, string | undefined>): Promise<LaunchedHolder> {
+  async launch(laneId: string, cmd: string, args: string[], cwd: string, env: Record<string, string | undefined>, contain?: LaunchContain): Promise<LaunchedHolder> {
     const holderId = `${laneId}-${randomBytes(2).toString("hex")}`;
     if (!HOLDER_ID_RE.test(holderId)) throw new Error(`lane id "${laneId}" cannot name a holder`);
     const token = randomBytes(32).toString("hex");
@@ -465,7 +472,16 @@ export class HolderPool {
     // so an update can replace the install folder while this lane lives on. No copy: the install folder, as before.
     const copy = this.runtime ? await this.runtime.prepare() : null;
     const holder = copy ? this.runtime!.holderIn(copy) : null;
-    const plan = copy && holder ? this.runtime!.map(copy, cmd, args, env, cwd) : { cmd, args, env };
+    let plan = copy && holder ? this.runtime!.map(copy, cmd, args, env, cwd) : { cmd, args, env };
+    // P-SANDBOX.21 (ADR-0811): contained after the mapping, so the container's grants name the files the agent
+    // really runs; the container runtime itself (wxc-exec, the helper) then runs from the copy too when it has one.
+    if (contain) {
+      const inCopy = copy && holder ? copy : null;
+      // The channel key goes in before the sandbox sees the environment: an MXC container gets only what its
+      // request carries, and the agent needs the key to call the engine back (LH-03).
+      const c = await contain({ ...plan, env: { ...plan.env, [CHANNEL_ENV]: channel } }, inCopy);
+      plan = { ...c, cmd: inCopy ? this.runtime!.mapPath(c.cmd, inCopy) : c.cmd };
+    }
     const fromInstall = !(copy && holder);
     if (fromInstall) {
       const why = !this.runtime ? "this engine has no lane runtime copy (a source checkout, or LUCID_LANE_RUNTIME=install)"
