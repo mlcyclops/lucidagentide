@@ -162,6 +162,12 @@ test("main() fail-closes --apply-acl on a missing/invalid mode or path (exit 2, 
   expect(main(["--apply-acl", "rz", "C:\\data"])).toBe(2); // unknown mode
 });
 
+test("--verify-grant refuses incomplete or unexpected access requests", () => {
+  expect(main(["--verify-grant", "rx"])).toBe(2);
+  expect(main(["--verify-grant", "write", "C:\\data"])).toBe(2);
+  expect(main(["--verify-grant", "rx", "C:\\data", "extra"])).toBe(2);
+});
+
 test("main() fail-closes --check-acl without a path (exit 2)", () => {
   expect(main(["--check-acl"])).toBe(2);
 });
@@ -267,6 +273,15 @@ test("aclAlreadyGrants: the stored two-ACE form of a grant counts, for its mode 
   expect(aclAlreadyGrants(acl(...rxStored), CONTAINER_SID, "rw")).toBe(false);
   // inherited from a granted parent (e.g. ~/.omp/lucid-sandbox-tmp under ~/.omp)
   expect(aclAlreadyGrants(acl(ace(0, 0x13, 0x1f01ff, CONTAINER_SID)), CONTAINER_SID, "rw")).toBe(true);
+});
+
+test("standing grants require explicit, inheritable permissions for the requested mode", () => {
+  expect(aclAlreadyGrants(acl(...rxStored), CONTAINER_SID, "rx", true)).toBe(true);
+  expect(aclAlreadyGrants(acl(...rxStored), CONTAINER_SID, "rw", true)).toBe(false);
+  expect(aclAlreadyGrants(acl(...rwStored), CONTAINER_SID, "rw", true)).toBe(true);
+  expect(aclAlreadyGrants(acl(ace(0, 0x13, 0x1f01ff, CONTAINER_SID)), CONTAINER_SID, "rw", true)).toBe(false);
+  expect(aclAlreadyGrants(acl(ace(1, 0x13, 0x10000, CONTAINER_SID), ...rwStored), CONTAINER_SID, "rx", true)).toBe(false);
+  expect(aclAlreadyGrants(acl(rwStored[0]!), CONTAINER_SID, "rx", true)).toBe(false);
 });
 
 test("aclAlreadyGrants: half a grant, another SID, a deny, or a malformed ACL is written again", () => {

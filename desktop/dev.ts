@@ -114,7 +114,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, consumePending, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, claimFolder, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { clearAllOauthCredentials, clearDisabledCredential, credentialSnapshot, disconnectCredential, landedFreshCredential } from "./auth_vault.ts";
@@ -3002,21 +3002,21 @@ return Bun.serve({
         if (process.platform !== "win32") return deny("directory grants are Windows-only (AppContainer ACEs)");
         const helper = repoAsset("bin", "lucid-appcontainer.exe");
         if (!existsSync(helper)) return deny("the bundled lucid-appcontainer helper is missing");
-        let isDir = false;
-        try { isDir = statSync(dirPath).isDirectory(); } catch { /* missing → not a dir */ }
-        if (!dirPath || !isDir) return deny(`not an existing directory: ${dirPath || "(no path)"}`);
+        const refused = refuseGrantPath(dirPath, homedir());
+        if (refused) return deny(refused);
         // P-SANDBOX.14 (ADR-0394): managed policy owns the folder list (checked before the one-shot claim).
         if (managedSandboxFoldersLocked(managedConfig().config)) return deny("your organization manages which folders the sandbox can reach");
         // ONE-SHOT claim: any attempt consumes the parked approval; only a fresh exact match proceeds.
-        const claim = consumePending(loadGrants(), dirPath, mode, Date.now());
-        saveGrants(claim.store);
+        const claim = claimFolder(dirPath, mode, Date.now());
         if (!claim.ok) return deny(`no matching user approval (${claim.reason ?? "unknown"}) - ask again so the user sees the dialog`);
+        try { if (!statSync(dirPath).isDirectory()) return deny("not a directory"); }
+        catch { return deny("folder is missing or inaccessible"); }
         const applied = applyGrantAce(helper, mode, dirPath);
         emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: applied.ok ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${applied.ok ? "acl granted" : `acl grant failed: ${applied.detail}`} · ${mode} ${dirPath}`.slice(0, 200) });
         if (!applied.ok) return deny(`the ACL grant did not apply: ${applied.detail}`);
         saveGrants(addGrant(loadGrants(), { path: dirPath, mode, grantedAt: new Date().toISOString(), reason }));
         console.log(`[sandbox-grant] granted ${mode} on ${dirPath}${reason ? ` (${reason})` : ""}`);
-        return json({ ok: true, data: { granted: true, detail: `granted ${mode === "rw" ? "read-write" : "read-only"} access to ${dirPath} - standing until the user revokes it in the Security panel (${applied.detail})` } });
+        return json({ ok: true, data: { granted: true, detail: `granted ${mode === "rw" ? "read-write" : "read-only"} access to ${dirPath} until revoked in Security (${applied.detail}). Restart affected MXC agents to use it.` } });
       }
       // P-SANDBOX.17 (ADR-0399): the contained agent's git. Git for Windows cannot start inside the
       // AppContainer, so its shim asks the engine to run the real git as the user. git_broker.ts owns
@@ -3114,7 +3114,7 @@ return Bun.serve({
         if (!applied.ok) return json({ ok: true, data: { added: false, detail: `the permission did not apply: ${applied.detail}` } });
         saveGrants(addGrant(loadGrants(), { path: picked.path, mode, grantedAt: new Date().toISOString(), reason: "added by you in the Security panel" }));
         console.log(`[sandbox-grant] user added ${mode} on ${picked.path}`);
-        return json({ ok: true, data: { added: true, path: picked.path, detail: `the sandbox can now ${mode === "rw" ? "read and write" : "read"} ${picked.path}` } });
+        return json({ ok: true, data: { added: true, path: picked.path, detail: `${mode === "rw" ? "Read-write" : "Read-only"} access saved for ${picked.path}. Restart affected MXC agents to use it.` } });
       }
       // P-SANDBOX.8: revoke one standing directory grant from the Security panel. The record leaves the
       // list ONLY when the helper's `--revoke-acl` succeeded — a failed revoke keeps the row visible

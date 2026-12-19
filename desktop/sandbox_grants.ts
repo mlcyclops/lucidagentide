@@ -10,7 +10,7 @@
 //
 //   - the agent calls `sandbox_grant_dir` (harness/omp/sandbox_grant_extension.ts); omp PROMPTS
 //     (acp_config.yml) and acp_backend shows the approval dialog;
-//   - on the user's "Grant until revoked", acp_backend records the approved {path,mode} in this store's
+//   - on the user's "Grant until revoked", acp_backend records the approved {path,mode} in the desktop engine's
 //     ONE-SHOT `pending` slot BEFORE replying allow (defense in depth: the loopback endpoint refuses a
 //     POST that no fresh user approval matches — a forged/replayed request applies nothing);
 //   - the /api/sandbox/grant endpoint (dev.ts) consumes the pending slot, applies the DACL ACE via the
@@ -22,11 +22,11 @@
 // Store shape mirrors egress_policy (pure updaters over a small JSON file); persistence mirrors
 // settings_store (one fd for write + fchmod 0600 best-effort).
 
-import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { managedConfig, managedSandboxFolders } from "./managed_config.ts";
-import { policyFolderPlan, type PolicyFolderPlan } from "./sandbox_control.ts";
+import { policyFolderPlan, refuseGrantPath, type PolicyFolderPlan } from "./sandbox_control.ts";
 
 /** "rx" = read-only (GENERIC_READ|GENERIC_EXECUTE); "rw" = read-write (GENERIC_ALL). Helper vocabulary. */
 export type GrantMode = "rx" | "rw";
@@ -96,6 +96,19 @@ export function consumePending(store: SandboxGrantsStore, path: string, mode: Gr
   return { store: cleared, ok: true };
 }
 
+// Both the dialog and the endpoint run in the desktop engine. The child can edit the JSON,
+// so a pending approval must never be read from or written to that file.
+let approvals: SandboxGrantsStore = { grants: [] };
+export function approveFolder(pending: PendingGrant): void {
+  approvals = setPending(approvals, pending);
+}
+
+export function claimFolder(path: string, mode: GrantMode, nowMs: number) {
+  const { store, ok, reason } = consumePending(approvals, path, mode, nowMs);
+  approvals = store;
+  return { ok, reason };
+}
+
 // ── thin persistence (env seam for tests, like LUCID_GUI_SETTINGS_FILE) ───────────────────────────────
 function grantsFile(): string {
   return process.env.LUCID_SANDBOX_GRANTS_FILE || join(homedir(), ".omp", "lucid-sandbox-grants.json");
@@ -106,7 +119,7 @@ export function loadGrants(): SandboxGrantsStore {
     const fd = openSync(grantsFile(), "r"); // throws when missing → empty store
     try {
       const s = JSON.parse(readFileSync(fd, "utf8")) as SandboxGrantsStore;
-      return { grants: Array.isArray(s.grants) ? s.grants : [], ...(s.pending ? { pending: s.pending } : {}) };
+      return { grants: Array.isArray(s.grants) ? s.grants.filter(g => typeof g?.path === "string" && (g.mode === "rx" || g.mode === "rw") && typeof g.grantedAt === "string" && typeof g.reason === "string") : [] };
     } finally { closeSync(fd); }
   } catch { return { grants: [] }; }
 }
@@ -116,7 +129,7 @@ export function saveGrants(s: SandboxGrantsStore): void {
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   const fd = openSync(file, "w");
   try {
-    writeFileSync(fd, JSON.stringify(s, null, 2), "utf8");
+    writeFileSync(fd, JSON.stringify({ grants: s.grants }, null, 2), "utf8");
     try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }
   } finally { closeSync(fd); }
 }
@@ -163,15 +176,26 @@ export function checkGrantAce(helper: string, path: string): boolean {
 
 /**
  * Apply the inheritable container-SID ACE for `mode` on `path` via `--apply-acl`. When the un-elevated
- * attempt fails with err=5 (no WRITE_DAC), retry ONCE elevated (UAC prompt) and trust only a `--check-acl`
- * re-probe — never the elevated exit path alone. Returns a human-readable verdict for the agent.
+ * attempt fails with err=5 (no WRITE_DAC), retry ONCE elevated (UAC prompt) and trust only a mode-specific
+ * --verify-grant check, never the elevated exit path alone. Returns a human-readable verdict for the agent.
  */
 export function applyGrantAce(helper: string, mode: GrantMode, path: string): { ok: boolean; detail: string } {
+  // GRANT_ACCESS merges rights. It cannot downgrade a previous write ACE to read-only.
+  const refused = refuseGrantPath(path, homedir());
+  if (refused) return { ok: false, detail: refused };
+  try {
+    if (normalizeGrantPath(realpathSync.native(path)) !== normalizeGrantPath(path)) {
+      return { ok: false, detail: "choose the resolved local directory directly" };
+    }
+  } catch { return { ok: false, detail: "the directory is unavailable" }; }
+  if (mode === "rx" && runHelper(helper, ["--verify-grant", "rw", path]).code === 0) {
+    return { ok: false, detail: "Revoke the existing read-write grant before adding read-only access." };
+  }
   const r = runHelper(helper, ["--apply-acl", mode, path]);
   if (r.code === 0) return { ok: true, detail: `acl grant ${mode} applied` };
   if (r.stderr.includes("err=5")) {
     const launched = runHelperElevated(helper, ["--apply-acl", mode, path]);
-    if (launched && checkGrantAce(helper, path)) return { ok: true, detail: `acl grant ${mode} applied (elevated)` };
+    if (launched && runHelper(helper, ["--verify-grant", mode, path]).code === 0) return { ok: true, detail: `acl grant ${mode} applied (elevated)` };
     return { ok: false, detail: `elevated retry ${launched ? "did not take effect" : "was refused"} · ${r.stderr || `exit ${r.code}`}` };
   }
   return { ok: false, detail: r.stderr || `helper exit ${r.code}` };
@@ -191,6 +215,42 @@ export function revokeGrantAce(helper: string, path: string): { ok: boolean; det
 }
 
 // ── P-SANDBOX.14 (ADR-0394): the admin-approved folders, resolved for this user and host ───────────────
+/** ADR-0812. The store is under the agent's writable home. It supplies candidates only.
+ * Unlike managed paths, user picks are literal. Never expand variables or follow a moved junction. */
+export function mxcFolderPlan(policy: PolicyFolderPlan, grants: readonly SandboxGrant[], home: string,
+  verify: (path: string, mode: GrantMode) => boolean): PolicyFolderPlan {
+  const seen = new Set([...policy.grantRx, ...policy.grantRw].map(normalizeGrantPath));
+  const plan: PolicyFolderPlan = { grantRx: [], grantRw: [], skipped: [] };
+  const readers = policy.grantRx.map(p => normalizeGrantPath(p) + "\\");
+  for (const row of grants) {
+    if (typeof row?.path !== "string" || (row.mode !== "rx" && row.mode !== "rw")) continue;
+    const path = row.path.replace(/\//g, "\\").replace(/\\+$/, "");
+    if (refuseGrantPath(path, home) || win32.normalize(path) !== path || /[\x00-\x1f:*?"<>|]/.test(path.slice(2))) continue;
+    const key = normalizeGrantPath(path);
+    if (seen.has(key)) continue;
+    seen.add(key); // newest first; never fall through to an older, broader permission
+    if (row.mode === "rw" && readers.some(p => key.startsWith(p) || p.startsWith(key + "\\"))) continue;
+    if (!verify(path, row.mode)) {
+      plan.skipped.push({ entry: path, why: "no verified Windows grant for this folder and mode" });
+      continue;
+    }
+    (row.mode === "rw" ? plan.grantRw : plan.grantRx).push(path);
+  }
+  return plan;
+}
+
+/** A stale, replaced or inaccessible directory must not break startup or create a new ACL. */
+export function verifiedMxcFolders(helper: string, policy: PolicyFolderPlan): PolicyFolderPlan {
+  const plan = mxcFolderPlan(policy, loadGrants().grants, homedir(), (path, mode) => {
+    try {
+      if (!statSync(path).isDirectory() || normalizeGrantPath(realpathSync.native(path)) !== normalizeGrantPath(path)) return false;
+      return runHelper(helper, ["--verify-grant", mode, path]).code === 0;
+    } catch { return false; }
+  });
+  for (const skip of plan.skipped) console.error("[sandbox] skipped folder: %s (%s)", skip.entry, skip.why);
+  return plan;
+}
+
 /** The managed folder lists expanded and checked against this machine (see policyFolderPlan). Impure edge:
  *  reads managed policy, the environment, and the filesystem. `log` names each skipped entry in the engine
  *  log (the spawn path logs; the panel's poll reads quietly). */

@@ -9,11 +9,12 @@
 // revokeGrantAce) is Windows-FFI and verified live (see the P-SANDBOX.8 acceptance run).
 
 import { afterEach, expect, test } from "bun:test";
+import { mxcRequest } from "../harness/runs/sandbox_mxc.ts";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  addGrant, consumePending, loadGrants, normalizeGrantPath, PENDING_MAX_AGE_MS, removeGrant,
+  addGrant, approveFolder, claimFolder, consumePending, loadGrants, mxcFolderPlan, normalizeGrantPath, PENDING_MAX_AGE_MS, removeGrant,
   sandboxGrantsView, saveGrants, setPending, type SandboxGrantsStore,
 } from "./sandbox_grants.ts";
 
@@ -47,6 +48,33 @@ test("normalizeGrantPath folds separators, trailing slashes, and case", () => {
 
 // ── the one-shot approval handshake ───────────────────────────────────────────
 const now = Date.parse("2026-01-01T12:00:00.000Z");
+
+test("MXC separates approved literal paths, honors downgrade and drops a revoked grant on the next launch", () => {
+  const plan = { grantRx: [], grantRw: [], skipped: [] };
+  const launch = (store: SandboxGrantsStore) => {
+    const folders = mxcFolderPlan(plan, store.grants, "C:\\Users\\dev", () => true);
+    return mxcRequest({ canWrite: true, canExec: true, canNetwork: false, isolation: "none" },
+      { workspace: "C:\\repo", ...folders }, "base-container").filesystem;
+  };
+  const before = addGrant(addGrant(empty, grant("D:/Shared %Data%/")), grant("C:/Outputs", "rw"));
+  expect(launch(before)).toEqual({ readonlyPaths: ["D:\\Shared %Data%"], readwritePaths: ["C:\\repo", "C:\\Outputs"] });
+  const after = removeGrant(addGrant(before, grant("c:/outputs")), "d:/shared %data%");
+  expect(launch(after)).toEqual({ readonlyPaths: ["c:\\outputs"], readwritePaths: ["C:\\repo"] });
+});
+
+test("MXC ignores stale, unverified, duplicate and policy-conflicting folders without upgrading read access", () => {
+  const policy = { grantRx: ["C:\\Managed\\Private"], grantRw: [], skipped: [] };
+  const rows = [grant("D:/Gone"), grant("C:/Data", "rw"), grant("D:/New"), grant("d:/NEW", "rw"),
+    grant("C:/Managed/Private", "rw"), grant("C:/Managed/Private/sub", "rw"), grant("C:/Managed", "rw"),
+    grant("C:/"), grant("//host/share"), grant("C:/Users/dev"), grant("C:/Data/../Windows"), grant("C:/Windows/System32")];
+  const result = mxcFolderPlan(policy, rows, "C:\\Users\\dev", (path, mode) => {
+    if (path === "D:\\Gone") return false;
+    return path !== "C:\\Data" || mode === "rx";
+  });
+  expect(result.grantRx).toEqual(["D:\\New"]);
+  expect(result.grantRw).toEqual([]);
+  expect(result.skipped.map(s => s.entry)).toEqual(["D:\\Gone", "C:\\Data"]);
+});
 const pendingAt = new Date(now - 1_000).toISOString();
 
 test("consumePending: a fresh exact {path,mode} match claims the slot exactly once", () => {
@@ -91,7 +119,11 @@ test("save/load round-trip under LUCID_SANDBOX_GRANTS_FILE; a missing file is an
   saveGrants(s);
   const back = loadGrants();
   expect(back.grants).toEqual(s.grants);
-  expect(back.pending).toEqual(s.pending);
+  expect(back.pending).toBeUndefined();
+  expect(claimFolder("C:\\next", "rx", now).ok).toBe(false);
+  approveFolder(s.pending!);
+  expect(claimFolder("C:\\next", "rx", now).ok).toBe(true);
+  expect(claimFolder("C:\\next", "rx", now).ok).toBe(false);
   expect(sandboxGrantsView()).toEqual(s.grants);
 });
 
@@ -99,6 +131,9 @@ test("loadGrants tolerates a corrupt file (empty store, never a throw)", async (
   tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
   const file = join(tmp, "grants.json");
   process.env.LUCID_SANDBOX_GRANTS_FILE = file;
+  await Bun.write(file, JSON.stringify({ pending: { path: "C:\\data", mode: "rw", at: pendingAt }, grants: [null, { path: 42 }] }));
+  expect(loadGrants()).toEqual({ grants: [] });
+  expect(claimFolder("C:\\data", "rw", now).ok).toBe(false);
   await Bun.write(file, "not json {");
   expect(loadGrants()).toEqual({ grants: [] });
 });

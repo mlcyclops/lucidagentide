@@ -64,7 +64,7 @@ import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
 import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
-import { loadGrants, managedPolicyFolderPlan, saveGrants, setPending, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { caps, type ProfileCaps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
 import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
@@ -482,7 +482,7 @@ interface AgentRuntimeRoots {
 
 /** The sandbox context for `ompBin` in `workspace` under the resolved backend: grants and environment for an
  *  AppContainer runtime (helper or MXC), just the workspace and proxy for the others. */
-function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx {
+function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx & { hasUserFolders?: boolean } {
   if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy };
   // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
   // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
@@ -493,6 +493,15 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
   // P-SANDBOX.14 (ADR-0394): the admin-approved folders ride every contained spawn (the runtime probe
   // uses the same ctx, so a grant the helper cannot apply keeps the session off the container).
   const policy = managedPolicyFolderPlan();
+  // MXC snapshots the folder list at launch. AppContainer already consumes the Windows ACE directly.
+  const grantRx = [...g.grantRx, ...policy.grantRx];
+  const grantRw = [...g.grantRw, ...policy.grantRw];
+  const user = res.backend.name === "mxc" && !managedSandboxFoldersLocked(managedConfig().config)
+    ? verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx, grantRw, skipped: [] }) : null;
+  if (user) {
+    grantRx.push(...user.grantRx);
+    grantRw.push(...user.grantRw);
+  }
   // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
   // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
   // P-SANDBOX.20 (ADR-0810): the backend sets the contained child's PATH (the spawn's, broker shim first: an MXC
@@ -504,7 +513,7 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
   const pathKey = Object.keys(roots.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   const env: Record<string, string> = { ...carriedAgentEnv(roots.env), [pathKey]: roots.env[pathKey] ?? "", ...prependPathOverlay(roots.env, join(roots.repoRoot, "tools", "git-broker")), OMP_DAEMON_DIR: join(homedir(), ".omp", "run", "daemon-contained") };
   try { mkdirSync(g.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
-  return { workspace, proxy, grantRx: [...g.grantRx, ...policy.grantRx], grantRw: [...g.grantRw, ...policy.grantRw], tmpDir: g.tmpDir, env };
+  return { workspace, proxy, grantRx, grantRw, tmpDir: g.tmpDir, env, hasUserFolders: !!(user?.grantRx.length || user?.grantRw.length) };
 }
 
 /** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0811): did the real runtime start through `plan`'s wrap? The
@@ -536,6 +545,7 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
   if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
     const verdict = await containedRuntimeVerdict(res.backend, d.plan, spawn.cmd, profileCaps, ctx);
     if (!verdict.ok) {
+      if (ctx.hasUserFolders) throw new Error(`agent "${laneId}" was not started: folder grants require isolation, but ${verdict.reason}`);
       if (requireIso) throw new Error(`agent "${laneId}" was not started: managed policy requires runtime isolation, but ${verdict.reason}`);
       console.error(`[sandbox] agent "${laneId}" runs as the disclosed passthrough: it could not start inside the ${res.backend.name === "mxc" ? "MXC container" : "AppContainer"}: ${verdict.reason} (ADR-0811)`);
       return spawn;
@@ -1153,6 +1163,7 @@ class Backend {
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
       const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
       if (!verdict.ok) {
+        if (ctx.hasUserFolders) throw new Error(`The agent was not started: folder grants require isolation, but ${verdict.reason}`);
         const requireIso = managedRequireIsolation(managedConfig().config);
         console.error(`[sandbox] the AppContainer is available but ${verdict.reason} - ${requireIso ? "exec is BLOCKED (managed policy requires isolation)" : "this session runs as the disclosed passthrough"} (ADR-0387).`);
         this.sandboxExecBlock = requireIso ? `managed policy requires runtime isolation, but ${verdict.reason}` : null;
@@ -1786,7 +1797,7 @@ class Backend {
     });
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
-   *  "Grant until revoked", park the approved {path,mode} in the grants store's ONE-SHOT pending slot
+   *  "Grant until revoked", park the approved {path,mode} in the desktop engine's ONE-SHOT pending slot
    *  BEFORE replying allow — the loopback endpoint consumes it and refuses any POST no fresh approval
    *  matches (defense in depth). Fail-closed: non-Windows, a missing helper, a malformed call, no live
    *  UI, or a timeout ⇒ deny (cancelled), logged/audited. */
@@ -1845,15 +1856,8 @@ class Backend {
       const granted = optionId === "grant:allow";
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: granted ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${granted ? "grant until revoked" : gateDenyReason(optionId)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
       if (!granted) { settle(block()); return; }
-      // Park the approval BEFORE replying allow, so the extension's POST finds it on file. A failed
-      // write denies the call (fail-closed) — an allow the endpoint would refuse anyway helps nobody.
-      try {
-        saveGrants(setPending(loadGrants(), { path: dirPath, mode, reason, at: new Date().toISOString() }));
-      } catch (e) {
-        console.error("[sandbox-grant] could not record the approval - denying:", e);
-        settle(block());
-        return;
-      }
+      // Park the approval in the engine before allowing the extension's POST.
+      approveFolder({ path: dirPath, mode, reason, at: new Date().toISOString() });
       settle(approve());
     });
     return promise;

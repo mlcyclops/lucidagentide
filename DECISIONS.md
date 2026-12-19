@@ -29601,3 +29601,14 @@ A dock over the titlebar also hid the handle that moves the window.
 **Consequences.** Every lane gets the same posture as the main session, and managed require-isolation now covers lanes. Lanes started before this build keep running as they were until they are restarted. Known limits: the per-lane posture is logged (`[sandbox] agent "<id>" runs contained ...`) but not yet shown on the lane card; a held lane's engine-scoped variables (interject and grant URLs with the engine's token) still go stale across an engine restart, as they did before; the proxy port is only as stable as the port being free. Relates to ADR-0387, ADR-0390, ADR-0441, ADR-0574 and ADR-0810.
 
 **Amendment 1 (2026-12-19): a contained lane's git.** On the owner's workstation every `git` in a contained held lane failed with `git: LUCID's git broker answered 403`. The lane's channel opened only `CHANNEL_ROUTES`, which left out `/api/git/exec` on the assumption that a held lane runs the real git; this ADR made held lanes contained, with the broker shim first on their PATH and Git for Windows unable to start inside. Reproduced with `apiAuthorized`: the agent token opens the route, the same request authenticated as a lane does not. Decision: `/api/git/exec` is a channel route whose speaker is the body's `target`, which must be the lane itself (it is who the checkout gate holds responsible for a sweep), so a lane cannot run git as another lane or as nobody. Proof: `lane_channel.test.ts` (its own target passes; another lane's or none is refused). Inside the broker the workspace limit still applies, so a lane works only on repositories under its own workspace folder.
+## ADR-0812: Verify standing folder grants at MXC launch (2026-12-18)
+
+**Status:** Accepted for the local fix branch.
+
+**Context:** ADR-0441 requires user folders on the MXC request. In 01a8fa41f, the Windows ACL changed when the user selected a folder but the launcher included only runtime and managed folders. The grant list resides in the agent's writable state.
+
+**Decision:** Treat saved rows as candidates, not authority. Require an explicit Windows grant to the sandbox SID covering the requested rights on the folder and its children. Keep only literal local directories with unchanged resolved paths. Respect managed locks and existing read-only boundaries. Apply on fresh main and fleet launches. If a verified grant participates in a failed launch probe, refuse to run outside containment.
+
+**Not adopted:** Trusting a writable file alone, granting a missing permission during launch, or stopping active work when a folder is selected.
+
+**Consequences:** Restart affected agents after changing access. Removing a grant revokes the Windows ACL and removes it from future launch lists. Restart held lanes too. A folder grant does not override protections on individual files.
