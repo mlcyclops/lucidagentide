@@ -146,7 +146,7 @@ function grantsSection(grants: SandboxGrantView[]): string {
     .map(
       (g) => `<div class="sbx-grant">
         <div class="sbx-grant-head"><span class="pill${g.mode === "rw" ? " dismissed" : ""}">${GRANT_MODE_LABEL[g.mode] ?? g.mode}</span><b class="sbx-host">${esc(g.path)}</b>
-          <button class="btn-mini dismiss" data-grant-revoke="${esc(g.path)}" data-tip="Revoke|Remove the sandbox's ACE on this directory (helper --revoke-acl) and drop it from this list. The agent loses access immediately.">${icon("close", 13)} Revoke</button></div>
+          <button class="btn-mini dismiss" data-grant-revoke="${esc(g.path)}" data-tip="Revoke|Remove the Windows permission and the saved grant. Restart affected MXC agents to clear their launch permissions.">${icon("close", 13)} Revoke</button></div>
         <div class="sbx-blk-reason">${esc(g.reason || "no reason given")} · ${esc(g.grantedAt.slice(0, 10))}</div></div>`,
     )
     .join("");

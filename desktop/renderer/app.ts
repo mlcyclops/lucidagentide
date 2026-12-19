@@ -20785,7 +20785,7 @@ function wire(): void {
         const r = await bridge.sandboxGrantRevoke(path);
         await refresh(); // repaint the grants list (row gone on success, kept on failure)
         showToast(r?.revoked
-          ? { title: "Grant revoked", desc: `The sandbox no longer has access to ${path}.`, actions: [{ label: "OK" }], timeout: 4000 }
+          ? { title: "Grant revoked", desc: `Removed the grant for ${path}. Restart affected MXC agents to clear their launch permissions.`, actions: [{ label: "OK" }], timeout: 4000 }
           : { tone: "warn", title: "Revoke failed", desc: r?.detail || "The ACL change did not apply. The grant stays listed.", actions: [{ label: "OK" }], timeout: 5000 });
       })();
       return;
