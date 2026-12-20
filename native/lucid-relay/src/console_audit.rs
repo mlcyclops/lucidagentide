@@ -427,6 +427,16 @@ impl Audit {
         self.exported_through
     }
 
+    /// An offline export of every kept entry through `through` (`lucid-relay fleet audit export`): moves
+    /// exportedThrough and exportedAt as an online export does, so `audit-not-exported` clears.
+    pub fn mark_exported(&mut self, through: u64, t: i64) {
+        if through > self.exported_through {
+            self.exported_through = through.min(self.seq);
+        }
+        self.exported_at = Some(t);
+        self.write_head();
+    }
+
     /// Append one entry: the whole entry as written (with seq and hash), or why not.
     pub fn append(&mut self, ts: i64, r: &Record) -> Result<Value, String> {
         let seq = self.seq + 1;

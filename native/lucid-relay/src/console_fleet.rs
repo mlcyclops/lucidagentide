@@ -2610,7 +2610,13 @@ impl Fleet {
             if rec.state != RelayState::Active {
                 return Err(relay_words("relay-unconfirmed", &rec.name));
             }
-            crate::fleet_trust::write_scopes_ok(row, &rec.scopes).map_err(scope_err)?;
+            if row.health == crate::fleet_trust::Health::Write {
+                crate::fleet_trust::write_scopes_ok(row, &rec.scopes).map_err(scope_err)?;
+            } else if crate::fleet_trust::read_projection(row, &rec.scopes).map_err(scope_err)? != crate::fleet_trust::Projection::Full {
+                // A POST read (`logs/export`, `audit/export`): the relay serves it as a read with the full scopes and a
+                // fleet step-up (fleet_exec `export_read`), so the console asks the same instead of the write scopes.
+                return Err(scope_err(crate::fleet_trust::Refused::scope("people")));
+            }
             if c.profile_high() && (rec.profile != "high" || !rec.fips) {
                 return Err(ApiError::of("fleet-profile"));
             }
@@ -8930,6 +8936,26 @@ mod tests {
         let audit = h.c.audit.lock().entries().iter().map(|e| stringify(&Value::Object(e.clone()))).collect::<String>();
         assert!(audit.contains("fleet.call"));
         assert!(!audit.contains(&b64u(&[7u8; 32])), "nonces never enter the audit");
+    }
+
+    #[test]
+    fn a_relay_audit_export_goes_through_the_proxy() {
+        let mut h = boot("audit-export");
+        h.f.sync_roster(&h.c, crate::codec::now_ms());
+        let relay = h.seed(Product::Meet);
+        h.hello(&relay, "done", &["read-health", "read-logs", "people"]);
+        {
+            let mut reg = h.f.registry();
+            reg.relays.get_mut(&relay).unwrap().scopes = vec!["read-health".into(), "read-logs".into(), "people".into()];
+        }
+        h.confirm(&relay);
+        let params = json!({ "from": 1, "to": 5 });
+        let su = h.fleet_stepup("audit.export", "-", &params, &[&relay], "stepup").unwrap();
+        let mut body = params.clone();
+        body["stepup"] = su;
+        let (s, v) = h.post(&format!("/console/api/fleet/relays/{relay}/p/audit/export"), body);
+        assert_ne!(v["code"].as_str(), Some("fleet-route"), "{s} {v}");
+        assert!(h.sent("call").iter().any(|c| c["path"] == "audit/export"), "{s} {v}");
     }
 
     #[test]
