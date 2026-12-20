@@ -11,6 +11,7 @@
 // header parsers below are unit-tested; the live fetch only wraps them.
 
 import { load } from "./settings_store.ts";
+import { parseDuration } from "./usage_meter.ts"; // P-USAGE.1: one OpenAI duration parser for the probe and the meter
 
 export interface ProbedLimit {
   provider: string;
@@ -38,18 +39,6 @@ export function parseOpenAI(h: Headers, nowMs?: number): ProbedLimit | null {
   const remaining = Number(h.get("x-ratelimit-remaining-tokens"));
   if (!Number.isFinite(limit) || !Number.isFinite(remaining) || limit <= 0) return null;
   return { provider: "openai", label: "OpenAI API", limit, remaining, used: clamp01(1 - remaining / limit), resetsAt: parseDuration(h.get("x-ratelimit-reset-tokens"), nowMs) };
-}
-
-/** Parse an OpenAI-style duration ("6m0s", "1.5s", "100ms", "1h2m") → absolute epoch-ms (or null). */
-export function parseDuration(d: string | null, nowMs?: number): number | null {
-  if (!d) return null;
-  let ms = 0, matched = false;
-  for (const m of d.matchAll(/([\d.]+)(ms|s|m|h|d)/g)) {
-    matched = true;
-    const v = Number(m[1]);
-    ms += m[2] === "ms" ? v : m[2] === "s" ? v * 1e3 : m[2] === "m" ? v * 6e4 : m[2] === "h" ? v * 36e5 : v * 864e5;
-  }
-  return matched ? (nowMs ?? Date.now()) + ms : null;
 }
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
