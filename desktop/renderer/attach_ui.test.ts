@@ -111,6 +111,23 @@ describe("tray", () => {
     expect(tray.items().every((i) => i.state === "ready")).toBe(true);
   });
 
+  // P-PICK.1 (ADR-0786): a picked element's chip shows its selector; the staged file keeps LUCID's own name, which is
+  // what the prompt's trusted header line carries.
+  test("a display label names the chip while the file keeps its own name", async () => {
+    const f = fake();
+    const tray = createTrayModel({ bridge: f.bridge, onImages: () => {}, readBase64 });
+    const doc = file("picked-element-1.md");
+    await tray.add([doc, file("plain.md")], { display: new Map([[doc, "button.buy|now"]]) });
+    expect(f.stagedNames).toEqual(["picked-element-1.md", "plain.md"]);
+    const [picked, plain] = tray.items();
+    expect(picked).toMatchObject({ name: "picked-element-1.md", display: "button.buy|now", state: "ready" });
+    expect(plain!.display).toBeUndefined();
+    const t = parseTip(chipTip(picked!));
+    expect(t.title).toBe("button.buy|now");
+    expect(t.desc.split("\n")[0]).toBe("File: picked-element-1.md");
+    expect(parseTip(chipTip(plain!)).desc).not.toContain("File:");
+  });
+
   test("enforces the file count, images on the bar included", async () => {
     const f = fake({ policy: { ...ON, files: 3 } });
     const tray = createTrayModel({ bridge: f.bridge, onImages: () => {}, imageCount: () => 1, readBase64 });
