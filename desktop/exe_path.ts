@@ -10,7 +10,12 @@
 // never the bare name back (fail-closed).
 
 import { statSync } from "node:fs";
-import { posix, win32 } from "node:path";
+import * as nodePath from "node:path";
+
+// Resolved at call time: the renderer bundle reaches this module through managed_config.ts (preview_resolve -> egress_policy),
+// and the browser polyfill of node:path has no `win32` export, so a named import would fail the renderer build.
+const win32 = (): typeof nodePath.win32 => nodePath.win32;
+const posix = (): typeof nodePath.posix => nodePath.posix;
 
 /** The bits of the environment PATH lookup needs. */
 export interface PathEnv { platform: string; path: string; pathExt?: string }
@@ -42,7 +47,7 @@ export function pathEnvFrom(env: Record<string, string | undefined>, platform: s
  *  would let a file the agent wrote there stand in for the real CLI. */
 export function findOnPath(bin: string, env: PathEnv, isExec: IsExec = isExecutable): string | null {
   // The lookup's own platform decides the path rules (S1, #885): a win32 lookup joins with `\`, never the host's `/`.
-  const { isAbsolute: absolute, join: joinPath } = env.platform === "win32" ? win32 : posix;
+  const { isAbsolute: absolute, join: joinPath } = env.platform === "win32" ? win32() : posix();
   const dirs = env.path.split(env.platform === "win32" ? ";" : ":").map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter((d) => d && absolute(d));
   const exts = env.platform === "win32"
     ? (env.pathExt || ".COM;.EXE;.BAT;.CMD").split(";").map((e) => e.trim().toLowerCase()).filter((e) => e.startsWith("."))
@@ -60,8 +65,8 @@ export function findOnPath(bin: string, env: PathEnv, isExec: IsExec = isExecuta
  *  cmd.exe by absolute path, else `<SystemRoot>\System32\cmd.exe`, else null. Never a bare "cmd.exe": a bare
  *  name is searched in the working folder first, which is the agent's own worktree. Pure. */
 export function systemShell(comspec: string | undefined, systemRoot: string | undefined): string | null {
-  if (comspec && win32.isAbsolute(comspec) && win32.basename(comspec).toLowerCase() === "cmd.exe") return comspec;
-  if (systemRoot && win32.isAbsolute(systemRoot)) return win32.join(systemRoot, "System32", "cmd.exe");
+  if (comspec && win32().isAbsolute(comspec) && win32().basename(comspec).toLowerCase() === "cmd.exe") return comspec;
+  if (systemRoot && win32().isAbsolute(systemRoot)) return win32().join(systemRoot, "System32", "cmd.exe");
   return null;
 }
 
@@ -69,12 +74,12 @@ export function systemShell(comspec: string | undefined, systemRoot: string | un
  *  else C:\Windows. */
 export function system32Exe(name: string, env: Record<string, string | undefined> = process.env): string {
   const root = envValue(env, "SystemRoot");
-  return win32.join(root && win32.isAbsolute(root) ? root : "C:\\Windows", "System32", name);
+  return win32().join(root && win32().isAbsolute(root) ? root : "C:\\Windows", "System32", name);
 }
 
 /** Windows PowerShell 5.1 by its absolute path (it lives under System32\WindowsPowerShell\v1.0, not in System32). */
 export function powershellExe(env: Record<string, string | undefined> = process.env): string {
-  return system32Exe(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), env);
+  return system32Exe(win32().join("WindowsPowerShell", "v1.0", "powershell.exe"), env);
 }
 
 /** A program named on PATH (`gh`) as an absolute path from PATH's absolute entries, or null when it is not installed. */
@@ -84,7 +89,7 @@ export function programPath(bin: string, env: Record<string, string | undefined>
 
 /** An argv[0] a caller passes through: kept when it is already an absolute path, else resolved like requireProgram. */
 export function absoluteProgram(cmd: string, env: Record<string, string | undefined> = process.env, platform: string = process.platform, isExec: IsExec = isExecutable): string {
-  return (platform === "win32" ? win32 : posix).isAbsolute(cmd) ? cmd : requireProgram(cmd, env, platform, isExec);
+  return (platform === "win32" ? win32() : posix()).isAbsolute(cmd) ? cmd : requireProgram(cmd, env, platform, isExec);
 }
 
 /** A tool both platforms ship (tar): Windows' own System32 copy, else the absolute PATH entry (requireProgram). */
