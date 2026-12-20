@@ -9,7 +9,7 @@ and a cited **Notes and References** section. The structure is defined in
 > Roles change **defaults and chrome, never enforcement** (see
 > [`ADR-0088`](../../DECISIONS.md)). Whatever guide you read, the fail-closed
 > security gate is identical, nothing is ever hidden for good (every panel is one
-> `⌘K` / `Ctrl+K` away, or **Settings → Show all panels**), and a real security
+> `⌘K`, `Ctrl+K` or `/` away, or **Settings → Show all panels**), and a real security
 > block surfaces the Security panel for *every* role.
 
 ## Which guide is me?
