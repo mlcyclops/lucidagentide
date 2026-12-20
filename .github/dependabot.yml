@@ -61,6 +61,19 @@ updates:
         patterns: ["*"]
     labels: ["dependencies"]
 
+  # The lane holder bundled in every desktop build. Same grouping; its PRs run the cargo audit
+  # (lucid-relay-audit.yml) and the holder build and tests in ci.yml.
+  - package-ecosystem: cargo
+    directory: "/native/lucid-holder"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      lucid-holder-cargo:
+        applies-to: version-updates
+        patterns: ["*"]
+    labels: ["dependencies"]
+
   # Python scanner sidecar (pyproject; zero runtime deps today, pytest dev only).
   - package-ecosystem: pip
     directory: "/scanner-sidecar"

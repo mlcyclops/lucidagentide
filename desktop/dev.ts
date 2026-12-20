@@ -114,7 +114,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, consumePending, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, claimFolder, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { clearAllOauthCredentials, clearDisabledCredential, credentialSnapshot, disconnectCredential, landedFreshCredential } from "./auth_vault.ts";
@@ -3001,15 +3001,17 @@ return Bun.serve({
         if (process.platform !== "win32") return deny("directory grants are Windows-only (AppContainer ACEs)");
         const helper = repoAsset("bin", "lucid-appcontainer.exe");
         if (!existsSync(helper)) return deny("the bundled lucid-appcontainer helper is missing");
-        let isDir = false;
-        try { isDir = statSync(dirPath).isDirectory(); } catch { /* missing → not a dir */ }
-        if (!dirPath || !isDir) return deny(`not an existing directory: ${dirPath || "(no path)"}`);
+        // ADR-0824: the same breadth rules as the Security panel's own picker (drive roots, home, OS folders, UNC).
+        const refused = refuseGrantPath(dirPath, homedir());
+        if (refused) return deny(refused);
         // P-SANDBOX.14 (ADR-0394): managed policy owns the folder list (checked before the one-shot claim).
         if (managedSandboxFoldersLocked(managedConfig().config)) return deny("your organization manages which folders the sandbox can reach");
-        // ONE-SHOT claim: any attempt consumes the parked approval; only a fresh exact match proceeds.
-        const claim = consumePending(loadGrants(), dirPath, mode, Date.now());
-        saveGrants(claim.store);
+        // ONE-SHOT claim from engine memory (never the agent-writable JSON, ADR-0824): any attempt consumes
+        // the parked approval; only a fresh exact match proceeds.
+        const claim = claimFolder(dirPath, mode, Date.now());
         if (!claim.ok) return deny(`no matching user approval (${claim.reason ?? "unknown"}) - ask again so the user sees the dialog`);
+        try { if (!statSync(dirPath).isDirectory()) return deny("not a directory"); }
+        catch { return deny("folder is missing or inaccessible"); }
         const applied = applyGrantAce(helper, mode, dirPath);
         emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: applied.ok ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${applied.ok ? "acl granted" : `acl grant failed: ${applied.detail}`} · ${mode} ${dirPath}`.slice(0, 200) });
         if (!applied.ok) return deny(`the ACL grant did not apply: ${applied.detail}`);

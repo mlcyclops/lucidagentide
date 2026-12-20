@@ -27,7 +27,7 @@ const KINDS: readonly (readonly [string, string])[] = [
   ["#orbitView", "Fleet Orbit map"],
   ["#fleetDock", "Fleet grid"],
   [".share-dock", "Docked panel"],
-  [".palette", "Command palette"],
+  [".palette", "Global search"],
   [".coach-card", "Guided tour"],
   [".ctx-menu", "Menu"],
   [".modal-ov, .goal-scrim, .figma-scrim, .mkt-scrim, .fb", "Dialog"],

@@ -63,7 +63,7 @@ import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
 import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
-import { loadGrants, managedPolicyFolderPlan, saveGrants, setPending, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { approveFolder, managedPolicyFolderPlan, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { caps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
 import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
@@ -1756,15 +1756,9 @@ class Backend {
       const granted = optionId === "grant:allow";
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: granted ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${granted ? "grant until revoked" : gateDenyReason(optionId)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
       if (!granted) { settle(block()); return; }
-      // Park the approval BEFORE replying allow, so the extension's POST finds it on file. A failed
-      // write denies the call (fail-closed) — an allow the endpoint would refuse anyway helps nobody.
-      try {
-        saveGrants(setPending(loadGrants(), { path: dirPath, mode, reason, at: new Date().toISOString() }));
-      } catch (e) {
-        console.error("[sandbox-grant] could not record the approval - denying:", e);
-        settle(block());
-        return;
-      }
+      // Park the approval in engine memory BEFORE replying allow, so the extension's POST finds it.
+      // Never on disk: the contained agent can write ~/.omp and would approve itself (ADR-0824).
+      approveFolder({ path: dirPath, mode, reason, at: new Date().toISOString() });
       settle(approve());
     });
     return promise;
