@@ -525,21 +525,33 @@ export function hostFromAbsoluteUri(line: string): string {
 
 // ── shared singleton for the live spawn wiring ─────────────────────────────────────────────────────────
 let shared: EgressProxy | null = null;
+/** The last start in flight: starts run one at a time. */
+let starting: Promise<unknown> = Promise.resolve();
 
 /** Lazily start (once) a process-wide mediated-egress proxy for the live omp spawn. Returns the running
  *  endpoint, or null if it could not come up — in which case the sandbox wiring FALLS BACK to network-off
  *  (`--unshare-net`), never to raw unmediated network (fail-closed, invariant #3). Callers gate this on an
- *  ISOLATING backend + `canNetwork:true`; on a passthrough there is nothing to steer, so they skip it. */
-export async function ensureEgressProxy(o: { host?: string; dnsPort?: number; httpPort?: number; onEvent?: (e: ProxyEvent) => void } = {}): Promise<EgressProxyEndpoint | null> {
-  try {
-    // The first caller's audit sink wins (one proxy per process); a later call just reuses it.
-    if (!shared) shared = new EgressProxy({ onEvent: o.onEvent });
-    if (shared.running()) return shared.endpoint();
-    return await shared.start(o);
-  } catch {
-    shared = null;
-    return null;
-  }
+ *  ISOLATING backend + `canNetwork:true`; on a passthrough there is nothing to steer, so they skip it.
+ *  P-SANDBOX.21 (ADR-0811 amendment 2): calls are serialized, so lanes starting together get the one proxy (two
+ *  overlapping starts bound two sets of listeners and kept the second), and a start that fails half way (the DNS
+ *  listener bound, the HTTP port taken) closes what it bound before the next caller tries. */
+export function ensureEgressProxy(o: { host?: string; dnsPort?: number; httpPort?: number; onEvent?: (e: ProxyEvent) => void } = {}): Promise<EgressProxyEndpoint | null> {
+  const next = starting.then(async (): Promise<EgressProxyEndpoint | null> => {
+    let proxy: EgressProxy | null = null;
+    try {
+      // The first caller's audit sink wins (one proxy per process); a later call just reuses it.
+      if (!shared) shared = new EgressProxy({ onEvent: o.onEvent });
+      if (shared.running()) return shared.endpoint();
+      proxy = shared;
+      return await proxy.start(o);
+    } catch {
+      shared = null;
+      await proxy?.stop().catch(() => { /* nothing more to release */ });
+      return null;
+    }
+  });
+  starting = next;
+  return next;
 }
 
 /** The shared proxy's HTTP URL when it is running, else null. Never starts one: P-SANDBOX.17's git broker

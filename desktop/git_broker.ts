@@ -278,9 +278,28 @@ export function findRepo(cwd: string, workspace: string, io: { kind(p: string): 
   }
 }
 
+/** PURE (P-SANDBOX.21, ADR-0811 amendment 2): the folder a brokered call is confined to. A call that authenticated as a
+ *  held lane on its channel (`laneId`) works in that lane's own folder, the only one its sandbox grants it, wherever
+ *  the main workspace is; a lane this engine does not run (`laneFolder` null) has none and is refused. Any other caller
+ *  (the main session, with the agent token) works in the main workspace. The cwd is checked here lexically, so the
+ *  refusal names the lane's folder; runBrokeredGit checks it again with real paths. */
+export function brokerScope(call: { laneId: string | null; cwd: string }, laneFolder: (laneId: string) => string | null, mainWorkspace: string): { ok: true; workspace: string } | { ok: false; reason: string } {
+  if (call.laneId === null) return { ok: true, workspace: mainWorkspace };
+  const folder = laneFolder(call.laneId);
+  if (!folder) return { ok: false, reason: `agent "${call.laneId}" is not running in this engine, so it has no folder to run git in` };
+  if (!within(w.resolve(folder, call.cwd), w.resolve(folder))) return { ok: false, reason: `the working directory ${call.cwd} is outside this agent's folder ${folder}` };
+  return { ok: true, workspace: folder };
+}
+
 // ── the Windows runner ───────────────────────────────────────────────────────────────────────────────
 
 export interface BrokerResult { code: number; stdout: Uint8Array; stderr: string; refused: string | null; sub: string }
+
+/** A refused call as the shim reads it: exit 128 and the reason on stderr. */
+export function refusedGitCall(args: readonly string[], why: string): BrokerResult {
+  return { code: 128, stdout: new Uint8Array(), stderr: `lucid-git: refused: ${why}\n`, refused: why, sub: String(args[0] ?? "") };
+}
+
 export interface BrokerDeps {
   workspace: string; gitExe: string | null; proxyUrl: string | null; env?: Record<string, string | undefined>;
   /** P-OWN.1: the checkout commit gate for the contained agent's git, which never passes through bash.
@@ -382,7 +401,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
 /** Run one agent git call on the host, or refuse it. Never throws: every failure is a refusal (exit 128). */
 export async function runBrokeredGit(req: { args: readonly string[]; cwd: string }, d: BrokerDeps): Promise<BrokerResult> {
   const sub = String(req.args[0] ?? "");
-  const refuse = (why: string): BrokerResult => ({ code: 128, stdout: new Uint8Array(), stderr: `lucid-git: refused: ${why}\n`, refused: why, sub });
+  const refuse = (why: string): BrokerResult => refusedGitCall(req.args, why);
   try {
     if (process.platform !== "win32") return refuse("the git broker exists for the Windows AppContainer only");
     const workspace = realish(d.workspace);

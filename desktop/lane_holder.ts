@@ -26,8 +26,9 @@ import { CHANNEL_ENV, mintChannelKey } from "../harness/omp/engine_channel.ts";
 import { LaneChannels } from "./lane_channel.ts";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { LaneRuntime } from "./lane_runtime.ts";
+import { verifyMxcExecutorFile } from "./mxc_runtime.ts";
 import { tokenValid } from "./origin_guard.ts";
 import { repoAsset } from "./repo_root.ts";
 import type { LaneTurnRecord } from "./fleet_lanes.ts";
@@ -406,15 +407,18 @@ export interface HeldLaneRecord {
   runtime?: string | null;
 }
 
-/** A held lane's command, arguments and environment. */
-export interface HeldSpawn { cmd: string; args: string[]; env: Record<string, string | undefined> }
+/** A held lane's command, arguments and environment. `release` (P-SANDBOX.21, ADR-0811 amendment 2), set by the
+ *  sandbox: deletes what the spawn staged for its child to read once (the MXC request file). Called on the child's
+ *  first output or its end, whichever comes first. */
+export interface HeldSpawn { cmd: string; args: string[]; env: Record<string, string | undefined>; release?: () => void }
 
 /** P-SANDBOX.21 (ADR-0811): puts a held lane's spawn in the sandbox. `copy` is the lane runtime copy the spawn was
  *  mapped onto, null when it runs from where the engine found it. Throws to refuse the lane. */
 export type LaunchContain = (spawn: HeldSpawn, copy: string | null) => Promise<HeldSpawn>;
 
-/** `runtime`: the lane runtime copy the holder and its agent run from, or null for the install folder. */
-export interface LaunchedHolder extends HolderIdentity { holderId: string; endpoint: string; token: string; channel: string; link: HolderLink; runtime: string | null }
+/** `runtime`: the lane runtime copy the holder and its agent run from, or null for the install folder. `release`: the
+ *  contained spawn's (HeldSpawn), for the client to call on the agent's first output or its end. */
+export interface LaunchedHolder extends HolderIdentity { holderId: string; endpoint: string; token: string; channel: string; link: HolderLink; runtime: string | null; release?: () => void }
 
 /** The holders of this engine's data root: launching them, and the records that bring their lanes back. */
 export class HolderPool {
@@ -472,7 +476,7 @@ export class HolderPool {
     // so an update can replace the install folder while this lane lives on. No copy: the install folder, as before.
     const copy = this.runtime ? await this.runtime.prepare() : null;
     const holder = copy ? this.runtime!.holderIn(copy) : null;
-    let plan = copy && holder ? this.runtime!.map(copy, cmd, args, env, cwd) : { cmd, args, env };
+    let plan: HeldSpawn = copy && holder ? this.runtime!.map(copy, cmd, args, env, cwd) : { cmd, args, env };
     // P-SANDBOX.21 (ADR-0811): contained after the mapping, so the container's grants name the files the agent
     // really runs; the container runtime itself (wxc-exec, the helper) then runs from the copy too when it has one.
     if (contain) {
@@ -480,7 +484,18 @@ export class HolderPool {
       // The channel key goes in before the sandbox sees the environment: an MXC container gets only what its
       // request carries, and the agent needs the key to call the engine back (LH-03).
       const c = await contain({ ...plan, env: { ...plan.env, [CHANNEL_ENV]: channel } }, inCopy);
-      plan = { ...c, cmd: inCopy ? this.runtime!.mapPath(c.cmd, inCopy) : c.cmd };
+      let runner = inCopy ? this.runtime!.mapPath(c.cmd, inCopy) : c.cmd;
+      // Amendment 2: the copy is reused on its completion marker and lives in a folder the user can write, so its MXC
+      // executor is checked against the pin before every use. One that does not match is not run: the install's
+      // executor, which the sandbox verified just now, runs instead (that lane then holds the install folder).
+      if (runner !== c.cmd && basename(runner).toLowerCase() === "wxc-exec.exe") {
+        const pinned = verifyMxcExecutorFile(runner);
+        if (!pinned.ok) {
+          console.warn(`[lane-holder] lane "${laneId}": the lane runtime copy's MXC executor is not the pinned one (${pinned.reason}); using the install's`);
+          runner = c.cmd;
+        }
+      }
+      plan = { ...c, cmd: runner };
     }
     const fromInstall = !(copy && holder);
     if (fromInstall) {
@@ -488,12 +503,18 @@ export class HolderPool {
         : !copy ? "the lane runtime copy could not be prepared"
         : `the lane runtime copy ${copy} has no lane holder`;
       // An install the person committed to may be replacing these files right now: no new lane starts from them.
-      if (this.#installCommitted) throw new Error(`agent "${laneId}" did not start: an update is installing, and ${why}, so it would run from the install folder`);
+      if (this.#installCommitted) {
+        plan.release?.();
+        throw new Error(`agent "${laneId}" did not start: an update is installing, and ${why}, so it would run from the install folder`);
+      }
       console.warn(`[lane-holder] lane "${laneId}" runs from the install folder, so an update cannot install while it runs: ${why}`);
       this.#installLaunches++;
     }
     try {
-      return await this.#start(laneId, holderId, token, channel, holder ?? this.binary, cwd, plan, copy && holder ? this.runtime!.key : null);
+      return { ...(await this.#start(laneId, holderId, token, channel, holder ?? this.binary, cwd, plan, copy && holder ? this.runtime!.key : null)), release: plan.release };
+    } catch (e) {
+      plan.release?.(); // no agent will read what the sandbox staged for it
+      throw e;
     } finally {
       if (fromInstall) this.#installLaunches--;
     }

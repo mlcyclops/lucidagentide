@@ -483,7 +483,7 @@ import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsks
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
-import { runBrokeredGit } from "./git_broker.ts"; // P-SANDBOX.17 (ADR-0399)
+import { brokerScope, refusedGitCall, runBrokeredGit } from "./git_broker.ts"; // P-SANDBOX.17 (ADR-0399)
 import { startRelayServer, type RelayHandle } from "./collab/relay_server.ts"; // P-COLLAB.7 (ADR-0193): the optional embedded relay
 import { localBindAddresses } from "./collab/net_addrs.ts"; // P-COLLAB.14 (ADR-0199): LAN/VPN bind options
 import { asksageConfig, listDatasets, listPersonas, monthlyTokens, scanPersona, wrapPersona } from "./asksage.ts";
@@ -3036,8 +3036,12 @@ return Bun.serve({
         // P-OWN.1: the shim names its session; a shim that names none is gated as "unknown", which owns
         // nothing, so any sweep over another session's dirty files is refused (fail-closed on identity).
         const gateTarget = String(b.target ?? "").trim() || "unknown";
-        const r = await runBrokeredGit({ args, cwd: String(b.cwd ?? "") }, {
-          workspace: currentWorkspace(), gitExe: cmdDir ? join(cmdDir, "git.exe") : null, proxyUrl: runningEgressProxyUrl(),
+        // P-SANDBOX.21 (ADR-0811 amendment 2): a held lane's call (it authenticated on the lane's channel) is confined
+        // to that lane's own folder, the one its sandbox grants, not to the main workspace.
+        const gitCwd = String(b.cwd ?? "");
+        const scope = brokerScope({ laneId: channel?.laneId ?? null, cwd: gitCwd }, (laneId) => fleet.sessionsView().find((s) => s.id === laneId)?.cwd ?? null, currentWorkspace());
+        const r = !scope.ok ? refusedGitCall(args, scope.reason) : await runBrokeredGit({ args, cwd: gitCwd }, {
+          workspace: scope.workspace, gitExe: cmdDir ? join(cmdDir, "git.exe") : null, proxyUrl: runningEgressProxyUrl(),
           sweepGate: async (command, cwd) => { const d = await checkouts.gate(gateTarget, cwd, command); return d.block ? d.reason ?? "refused by the checkout gate" : null; },
         });
         emitSecurityEvent({ category: "exec", type: "git_broker", decision: r.refused ? "block" : "allow", severity: r.refused ? "medium" : "info", tool: "git", reason: `${r.sub || "(none)"}${r.refused ? ` refused: ${r.refused}` : ` exit ${r.code}`}`.slice(0, 200) });

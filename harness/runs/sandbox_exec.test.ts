@@ -18,8 +18,10 @@ import {
   APPCONTAINER_PROBE_MARKER,
   carriedAgentEnv,
   discoverGitRoot,
+  laneContainmentRefusal,
   WINDOWS_COMMAND_LINE_MAX,
   windowsCommandLineLength,
+  windowsCommandLineVerdict,
   parseOmpShellPath,
   prependPathOverlay,
   proxyChildEnv,
@@ -331,6 +333,22 @@ test("windowsCommandLineLength (P-SANDBOX.21) bounds the command line from above
   const quoted = argv.map((a) => `"${a.replace(/(["\\])/g, "\\$1")}"`).join(" ");
   expect(windowsCommandLineLength(argv)).toBeGreaterThanOrEqual(quoted.length);
   expect(windowsCommandLineLength(["x".repeat(WINDOWS_COMMAND_LINE_MAX)])).toBeGreaterThan(WINDOWS_COMMAND_LINE_MAX);
+});
+
+test("P-SANDBOX.21 (ADR-0811 amendment 2): a lane whose agent cannot start in the container, the 32,767-character limit included, is refused with what to do, never run uncontained", () => {
+  const long = ["C:\\mxc\\wxc-exec.exe", "--config", "C:\\data\\mxc-requests\\r.json", "--", "omp", "--append-system-prompt", "p".repeat(WINDOWS_COMMAND_LINE_MAX)];
+  const verdict = windowsCommandLineVerdict(long);
+  expect(verdict.ok).toBe(false);
+  if (verdict.ok) return;
+  expect(verdict.reason).toContain(`over the Windows limit of ${WINDOWS_COMMAND_LINE_MAX}`);
+  expect(windowsCommandLineVerdict(long.slice(0, -1)).ok).toBe(true);
+  // Without managed policy the lane is still refused (before, it ran as the disclosed passthrough with only a log
+  // line), and the refusal names the runtime, the measured cause and the two ways forward.
+  const byDefault = laneContainmentRefusal("lane-1", "mxc", verdict.reason, false);
+  expect(byDefault).toStartWith('agent "lane-1" was not started: it could not start inside the MXC container (the contained command line would be ');
+  expect(byDefault).toContain("does not run an agent outside the sandbox");
+  expect(byDefault).toContain("turn the Windows sandbox off in the Security panel");
+  expect(laneContainmentRefusal("lane-1", "appcontainer", "omp exited 1", true)).toBe('agent "lane-1" was not started: managed policy requires runtime isolation, but it could not start inside the AppContainer: omp exited 1');
 });
 
 test("appContainer preserves the wrapped argv verbatim after the -- separator", () => {

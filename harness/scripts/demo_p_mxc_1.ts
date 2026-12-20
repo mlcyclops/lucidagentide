@@ -14,7 +14,8 @@
 //   (f) one flipped byte in the executor refuses before any child starts, naming both hashes; a malformed
 //       request refuses in --dry-run;
 //   (g) the posture carries the backend and its tier;
-//   (i) no request file: the plan carries the request on argv and names no path on disk;
+//   (i) P-SANDBOX.21 (ADR-0811 amendment 2): the plan carries the request in a staged file (`--config <path>`), so
+//       the agent's environment (tokens, vault credentials) is never on the executor's command line;
 //   (j) P-SANDBOX.20 (ADR-0810): omp's bin shim finds bun only with the engine's PATH in the request, and
 //       omp's native addon loads only with Win32k on (clipboard and input injection still off).
 // (h), every prior demo staying green, is `make test`.
@@ -27,7 +28,7 @@ import { join } from "node:path";
 import { MXC_ASSETS } from "../runs/mxc_assets.ts";
 import { caps } from "../runs/profiles.ts";
 import { resolveBackend, APPCONTAINER_MONIKER } from "../runs/sandbox_exec.ts";
-import { MXC_CONTAINER_ID, MxcBackend, mxcArgs, mxcProbeArgv, mxcProbePassed, mxcRequest, type MxcHost, type MxcRequest } from "../runs/sandbox_mxc.ts";
+import { MXC_CONTAINER_ID, MxcBackend, mxcArgs, mxcProbeArgv, mxcProbePassed, mxcRequest, mxcRequestFileOf, type MxcHost, type MxcRequest } from "../runs/sandbox_mxc.ts";
 import { mxcHost, mxcRoundTripProbe, parseMxcProbe, verifiedMxcExecutors } from "../../desktop/mxc_runtime.ts";
 
 const fail = (m: string): never => { console.error(`FAIL: ${m}`); process.exit(1); };
@@ -45,7 +46,11 @@ const run = async (cmd: string[], opts: { stdin?: string } = {}) => {
 console.log("== #ADR-0441 P-MXC.1: MXC behind the sandbox seam ==\n");
 
 console.log("[a] resolution order on the pure seam");
-const host = (pass: boolean, tier: MxcHost["tier"] = "appcontainer-dacl"): MxcHost => ({ exe: "C:\\mxc\\wxc-exec.exe", tier, probe: () => pass });
+const stagedRequests = new Map<string, string>();
+const host = (pass: boolean, tier: MxcHost["tier"] = "appcontainer-dacl"): MxcHost => ({
+  exe: "C:\\mxc\\wxc-exec.exe", tier, probe: () => pass,
+  stageRequest: (json) => { const p = `C:\\data\\mxc-requests\\${stagedRequests.size}.json`; stagedRequests.set(p, json); return p; },
+});
 const helperOk = { which: (b: string) => b === "C:\\bin\\lucid-appcontainer.exe", probe: () => true };
 const none = { which: () => false, probe: () => false };
 let r = resolveBackend({ platform: "win32", ...helperOk, mxc: host(true), appContainerHelper: "C:\\bin\\lucid-appcontainer.exe" });
@@ -56,10 +61,11 @@ r = resolveBackend({ platform: "win32", ...none, mxc: host(false), requireIsolat
 ok(!r.ok, "managed require-isolation with neither runtime REFUSES (no passthrough)");
 ok(MXC_CONTAINER_ID === APPCONTAINER_MONIKER, "mxc runs under the helper's moniker: one loopback exemption for both");
 
-console.log("\n[i] the plan names no file on disk");
-const plan = new MxcBackend(host(true)).wrap(["C:\\bun\\bun.exe", "x.ts"], caps("trusted-local"), { workspace: "C:\\w" });
-ok(plan.args[0] === "--config-base64" && !plan.args.some((a) => /\.json$/i.test(a) && existsSync(a)), "request travels as --config-base64 on argv; no request file");
-const decoded = JSON.parse(Buffer.from(plan.args[1]!, "base64").toString("utf8")) as { network: { egress: { default: string } } };
+console.log("\n[i] the plan carries its request in a staged file, never on argv (P-SANDBOX.21, ADR-0811 amendment 2)");
+const plan = new MxcBackend(host(true)).wrap(["C:\\bun\\bun.exe", "x.ts"], caps("trusted-local"), { workspace: "C:\\w", env: { LUCID_SECRET_REQUEST_TOKEN: "demo-secret" } });
+const requestFile = mxcRequestFileOf(plan.args);
+ok(plan.args[0] === "--config" && !!requestFile && stagedRequests.has(requestFile) && !plan.args.includes("--config-base64") && !plan.args.join(" ").includes("demo-secret"), "request travels as --config <staged file>; the environment is not on argv");
+const decoded = JSON.parse(stagedRequests.get(requestFile!)!) as { network: { egress: { default: string } } };
 ok(decoded.network.egress.default === "deny", "egress.default is deny in the emitted request");
 
 
