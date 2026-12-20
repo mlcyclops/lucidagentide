@@ -3002,11 +3002,13 @@ return Bun.serve({
         if (process.platform !== "win32") return deny("directory grants are Windows-only (AppContainer ACEs)");
         const helper = repoAsset("bin", "lucid-appcontainer.exe");
         if (!existsSync(helper)) return deny("the bundled lucid-appcontainer helper is missing");
+        // ADR-0824: the same breadth rules as the Security panel's own picker (drive roots, home, OS folders, UNC).
         const refused = refuseGrantPath(dirPath, homedir());
         if (refused) return deny(refused);
         // P-SANDBOX.14 (ADR-0394): managed policy owns the folder list (checked before the one-shot claim).
         if (managedSandboxFoldersLocked(managedConfig().config)) return deny("your organization manages which folders the sandbox can reach");
-        // ONE-SHOT claim: any attempt consumes the parked approval; only a fresh exact match proceeds.
+        // ONE-SHOT claim from engine memory (never the agent-writable JSON, ADR-0824): any attempt consumes
+        // the parked approval; only a fresh exact match proceeds.
         const claim = claimFolder(dirPath, mode, Date.now());
         if (!claim.ok) return deny(`no matching user approval (${claim.reason ?? "unknown"}) - ask again so the user sees the dialog`);
         try { if (!statSync(dirPath).isDirectory()) return deny("not a directory"); }

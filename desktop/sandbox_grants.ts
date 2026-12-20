@@ -10,9 +10,10 @@
 //
 //   - the agent calls `sandbox_grant_dir` (harness/omp/sandbox_grant_extension.ts); omp PROMPTS
 //     (acp_config.yml) and acp_backend shows the approval dialog;
-//   - on the user's "Grant until revoked", acp_backend records the approved {path,mode} in the desktop engine's
-//     ONE-SHOT `pending` slot BEFORE replying allow (defense in depth: the loopback endpoint refuses a
-//     POST that no fresh user approval matches — a forged/replayed request applies nothing);
+//   - on the user's "Grant until revoked", acp_backend records the approved {path,mode} in the engine's
+//     in-memory ONE-SHOT `pending` slot (approveFolder; never the JSON file, ADR-0824) BEFORE replying
+//     allow (defense in depth: the loopback endpoint refuses a POST that no fresh user approval
+//     matches, so a forged/replayed request applies nothing);
 //   - the /api/sandbox/grant endpoint (dev.ts) consumes the pending slot, applies the DACL ACE via the
 //     bundled helper (`lucid-appcontainer --apply-acl`), and records the grant here;
 //   - the Security panel lists `grants` with a Revoke button → /api/security/sandbox-grant/revoke →
@@ -96,14 +97,18 @@ export function consumePending(store: SandboxGrantsStore, path: string, mode: Gr
   return { store: cleared, ok: true };
 }
 
-// Both the dialog and the endpoint run in the desktop engine. The child can edit the JSON,
-// so a pending approval must never be read from or written to that file.
+// ADR-0824: both the dialog (acp_backend) and the endpoint (dev.ts) run in the desktop engine. The
+// contained agent can edit the grants JSON under ~/.omp, so a pending approval must never be read from
+// or written to that file: a forged `pending` row would let the agent approve its own grant.
 let approvals: SandboxGrantsStore = { grants: [] };
+
+/** Park the user-approved {path,mode} in engine memory (only the latest approval is claimable). */
 export function approveFolder(pending: PendingGrant): void {
   approvals = setPending(approvals, pending);
 }
 
-export function claimFolder(path: string, mode: GrantMode, nowMs: number) {
+/** Claim the parked approval: one-shot and fail-closed, exactly as consumePending. */
+export function claimFolder(path: string, mode: GrantMode, nowMs: number): { ok: boolean; reason?: string } {
   const { store, ok, reason } = consumePending(approvals, path, mode, nowMs);
   approvals = store;
   return { ok, reason };
@@ -119,6 +124,7 @@ export function loadGrants(): SandboxGrantsStore {
     const fd = openSync(grantsFile(), "r"); // throws when missing → empty store
     try {
       const s = JSON.parse(readFileSync(fd, "utf8")) as SandboxGrantsStore;
+      // ADR-0824: never `pending` (approvals live in engine memory), and only well-formed rows.
       return { grants: Array.isArray(s.grants) ? s.grants.filter(g => typeof g?.path === "string" && (g.mode === "rx" || g.mode === "rw") && typeof g.grantedAt === "string" && typeof g.reason === "string") : [] };
     } finally { closeSync(fd); }
   } catch { return { grants: [] }; }
@@ -180,7 +186,8 @@ export function checkGrantAce(helper: string, path: string): boolean {
  * --verify-grant check, never the elevated exit path alone. Returns a human-readable verdict for the agent.
  */
 export function applyGrantAce(helper: string, mode: GrantMode, path: string): { ok: boolean; detail: string } {
-  // GRANT_ACCESS merges rights. It cannot downgrade a previous write ACE to read-only.
+  // ADR-0824: every caller gets the same breadth check, and a junction, symlink, 8.3 name or subst
+  // drive cannot carry the ACE to a folder the path does not name.
   const refused = refuseGrantPath(path, homedir());
   if (refused) return { ok: false, detail: refused };
   try {
@@ -188,6 +195,7 @@ export function applyGrantAce(helper: string, mode: GrantMode, path: string): { 
       return { ok: false, detail: "choose the resolved local directory directly" };
     }
   } catch { return { ok: false, detail: "the directory is unavailable" }; }
+  // GRANT_ACCESS merges rights. It cannot downgrade a previous write ACE to read-only.
   if (mode === "rx" && runHelper(helper, ["--verify-grant", "rw", path]).code === 0) {
     return { ok: false, detail: "Revoke the existing read-write grant before adding read-only access." };
   }

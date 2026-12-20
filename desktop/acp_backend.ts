@@ -1856,7 +1856,8 @@ class Backend {
       const granted = optionId === "grant:allow";
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: granted ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${granted ? "grant until revoked" : gateDenyReason(optionId)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
       if (!granted) { settle(block()); return; }
-      // Park the approval in the engine before allowing the extension's POST.
+      // Park the approval in engine memory BEFORE replying allow, so the extension's POST finds it.
+      // Never on disk: the contained agent can write ~/.omp and would approve itself (ADR-0824).
       approveFolder({ path: dirPath, mode, reason, at: new Date().toISOString() });
       settle(approve());
     });

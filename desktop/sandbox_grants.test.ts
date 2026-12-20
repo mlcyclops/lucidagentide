@@ -10,12 +10,12 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { mxcRequest } from "../harness/runs/sandbox_mxc.ts";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  addGrant, approveFolder, claimFolder, consumePending, loadGrants, mxcFolderPlan, normalizeGrantPath, PENDING_MAX_AGE_MS, removeGrant,
-  sandboxGrantsView, saveGrants, setPending, type SandboxGrantsStore,
+  addGrant, applyGrantAce, approveFolder, claimFolder, consumePending, loadGrants, mxcFolderPlan, normalizeGrantPath, PENDING_MAX_AGE_MS,
+  removeGrant, sandboxGrantsView, saveGrants, setPending, type SandboxGrantsStore,
 } from "./sandbox_grants.ts";
 
 const grant = (path: string, mode: "rx" | "rw" = "rx") => ({ path, mode, grantedAt: "2026-01-01T00:00:00.000Z", reason: "test" });
@@ -119,12 +119,59 @@ test("save/load round-trip under LUCID_SANDBOX_GRANTS_FILE; a missing file is an
   saveGrants(s);
   const back = loadGrants();
   expect(back.grants).toEqual(s.grants);
-  expect(back.pending).toBeUndefined();
+  expect(back.pending).toBeUndefined(); // ADR-0824: an approval never reaches the agent-writable file
   expect(claimFolder("C:\\next", "rx", now).ok).toBe(false);
   approveFolder(s.pending!);
   expect(claimFolder("C:\\next", "rx", now).ok).toBe(true);
   expect(claimFolder("C:\\next", "rx", now).ok).toBe(false);
   expect(sandboxGrantsView()).toEqual(s.grants);
+});
+
+// ── ADR-0824: approvals live in engine memory, never in the agent-writable JSON ─────────────────────
+test("claimFolder: an approval parked by approveFolder claims exactly once, and a probe burns it", () => {
+  claimFolder("C:\\reset", "rx", now); // any claim clears whatever an earlier test parked
+  expect(claimFolder("C:\\data", "rx", now)).toEqual({ ok: false, reason: "no pending approval" });
+  approveFolder({ path: "C:\\data", mode: "rx", reason: "r", at: pendingAt });
+  expect(claimFolder("c:/data", "rx", now).ok).toBe(true);
+  expect(claimFolder("c:/data", "rx", now).ok).toBe(false);
+  approveFolder({ path: "C:\\data", mode: "rx", reason: "r", at: pendingAt });
+  expect(claimFolder("C:\\data", "rw", now).ok).toBe(false); // mode mismatch
+  expect(claimFolder("C:\\data", "rx", now).ok).toBe(false); // ...and it burned the slot
+});
+
+test("a fresh pending row written into the grants file is not an approval (the contained agent can write it)", async () => {
+  claimFolder("C:\\reset", "rx", now);
+  tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
+  const file = join(tmp, "grants.json");
+  process.env.LUCID_SANDBOX_GRANTS_FILE = file;
+  await Bun.write(file, JSON.stringify({ grants: [grant("C:\\keep")], pending: { path: "C:\\secrets", mode: "rw", reason: "forged", at: pendingAt } }));
+  expect(loadGrants()).toEqual({ grants: [grant("C:\\keep")] });
+  expect(claimFolder("C:\\secrets", "rw", now)).toEqual({ ok: false, reason: "no pending approval" });
+});
+
+test("loadGrants keeps only well-formed rows", async () => {
+  tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
+  const file = join(tmp, "grants.json");
+  process.env.LUCID_SANDBOX_GRANTS_FILE = file;
+  await Bun.write(file, JSON.stringify({ grants: [grant("C:\\ok", "rw"), { path: "C:\\bad", mode: "full" }, null, { path: 7, mode: "rx", grantedAt: "x", reason: "y" }] }));
+  expect(loadGrants()).toEqual({ grants: [grant("C:\\ok", "rw")] });
+});
+
+test("applyGrantAce refuses a too-broad or missing folder before the helper runs", () => {
+  const helper = join(tmpdir(), "no-such-lucid-appcontainer.exe"); // spawning it would throw
+  expect(applyGrantAce(helper, "rw", "C:\\")).toEqual({ ok: false, detail: "a whole drive is too broad - pick a folder inside it" });
+  expect(applyGrantAce(helper, "rw", "\\\\server\\share\\data").ok).toBe(false);
+  expect(applyGrantAce(helper, "rx", "C:\\lucid-no-such-folder-0824")).toEqual({ ok: false, detail: "the directory is unavailable" });
+});
+
+test.skipIf(process.platform !== "win32")("applyGrantAce refuses a junction: the ACE would land on the folder it points at", () => {
+  tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
+  const target = join(tmp, "target");
+  const link = join(tmp, "link");
+  mkdirSync(target);
+  symlinkSync(target, link, "junction");
+  const helper = join(tmp, "no-such-lucid-appcontainer.exe");
+  expect(applyGrantAce(helper, "rw", link)).toEqual({ ok: false, detail: "choose the resolved local directory directly" });
 });
 
 test("loadGrants tolerates a corrupt file (empty store, never a throw)", async () => {
