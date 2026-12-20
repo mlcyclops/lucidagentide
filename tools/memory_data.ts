@@ -24,6 +24,7 @@ import { mirrorPathFor, readHarnessMirror, snapshotHarnessMemory, type HarnessMe
 import { obsDbPath } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742): packaged -> data root
 import { pathWithin } from "../desktop/path_guard.ts";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
+import { requireProgram } from "../desktop/exe_path.ts";
 import { aggregateAiLoc, readAiLocSamples } from "../desktop/ailoc_read.ts"; // P-LOC.4 (ADR-0211): AI-LOC from the GUI-owned ledger
 
 // Session / context / KV-cache / spend metrics live in the DuckDB-FREE session_metrics.ts (so the
@@ -451,7 +452,7 @@ export function ompBin(): string {
   for (const c of [join(homedir(), ".bun", "bin", "omp.exe"), join(homedir(), ".bun", "bin", "omp")]) {
     if (existsSync(c)) return c;
   }
-  return "omp";
+  return requireProgram("omp"); // P-SEC.SPAWNPATH1 (ADR-0833): by absolute path, never the bare name
 }
 
 /** P-BOOTPERF.1 (ADR-pending): a fixed argv run OFF the event loop. stdout when it exits 0, null when it

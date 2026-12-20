@@ -23,6 +23,8 @@
 // commit c2d8cf9 exists solely because the broker resolved a DIFFERENT omp than the model list. One
 // resolver means that class of bug cannot come back.
 
+import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+
 /** Can this candidate actually be executed?
  *
  *  `true` it ran, `false` it ran and failed, `"timeout"` it did not answer in time. The third case is
@@ -48,6 +50,11 @@ export interface OmpCandidateInput {
   exeSuffix: string;
   /** Path join, injected so this module needs no node:path and stays trivially testable cross-platform. */
   join: (...parts: string[]) => string;
+  /** P-SEC.SPAWNPATH1 (ADR-0833): the omp on PATH as an ABSOLUTE path (exe_path.programPath: PATH's absolute
+   *  entries only), or null when there is none. Omitted: looked up here. Never the bare name `omp`: the chosen
+   *  binary is spawned with the agent's workspace as its working folder, and Windows searches that folder
+   *  before PATH, so a bare `omp` would run an omp.exe the agent wrote there, outside the sandbox. */
+  pathBin?: string | null;
 }
 
 /** The candidate order, most specific first. Pure. Exported for the test and for diagnostics: when every
@@ -57,15 +64,16 @@ export function ompCandidates(i: OmpCandidateInput): string[] {
   if (i.envBin && i.envBin.trim()) out.push(i.envBin.trim());
   for (const c of i.installed ?? []) if (c && c.trim()) out.push(c.trim());
   out.push(i.join(i.home, ".bun", "bin", `omp${i.exeSuffix}`));
-  // Bare name last: let the OS PATH answer. On a dev box this is usually the right omp anyway, and it is
-  // the one candidate that cannot be an unreadable file inside a protected install directory.
-  out.push("omp");
+  // PATH last: on a dev box this is usually the right omp anyway, and it is the one candidate that cannot be
+  // an unreadable file inside a protected install directory. By its absolute path, never the bare name.
+  const onPath = i.pathBin === undefined ? programPath("omp") : i.pathBin;
+  if (onPath) out.push(onPath);
   return [...new Set(out)]; // main's `installed` can repeat envBin; probing the same path twice is waste
 }
 
 export interface OmpResolution {
-  /** The binary to spawn. Never empty: the bare name is the final fallback, so a caller always has
-   *  something to try and the OS reports a missing binary in its own words. */
+  /** The binary to spawn, never the bare name `omp`. Never empty: the last candidate tried is the final
+   *  fallback, so a caller always has something to try and the OS reports a missing binary in its own words. */
   bin: string;
   /** True when a probe actually CONFIRMED this binary runs. */
   proven: boolean;
@@ -120,11 +128,12 @@ export async function resolveOmpBinAsync(i: OmpCandidateInput, canRun: (candidat
   return unproven(rejected, timedOut);
 }
 
-/** Nothing answered successfully. A candidate that timed out beats the bare name, which on a packaged
- *  install is the ONLY candidate we know is absent. */
+/** Nothing answered successfully. A candidate that timed out beats the rest. Otherwise the LAST candidate tried
+ *  (the omp on PATH, else ~/.bun/bin/omp): an absolute path, so the spawn fails in the OS's own words naming it,
+ *  and never the bare name a working folder could supply (P-SEC.SPAWNPATH1, ADR-0833). */
 function unproven(rejected: string[], timedOut: string[]): OmpResolution {
   if (timedOut.length) return { bin: timedOut[0]!, proven: false, indeterminate: true, rejected, timedOut };
-  return { bin: "omp", proven: false, rejected, timedOut };
+  return { bin: rejected[rejected.length - 1]!, proven: false, rejected, timedOut };
 }
 
 /** How long a capability probe may take before we call it INDETERMINATE rather than failed.
@@ -188,7 +197,9 @@ export function isOmpSpawnFailure(e: unknown): boolean {
   if (!msg) return false;
   if (/agent process failed to start/i.test(msg)) return true;
   if (/Executable not found in \$PATH/i.test(msg)) return true;
-  const namesOmpBinary = /[\\/]\.bin[\\/]omp(\.exe)?\b/i.test(msg) || /pi-coding-agent/i.test(msg);
+  // `.bin/omp` (the bundled shim) or `bin/omp` (~/.bun/bin/omp, a PATH dir): the resolver's all-fail answer is
+  // now the last absolute candidate rather than the bare name (P-SEC.SPAWNPATH1), so its ENOENT names one of these.
+  const namesOmpBinary = /[\\/]\.?bin[\\/]omp(\.exe)?\b/i.test(msg) || /pi-coding-agent/i.test(msg);
   return namesOmpBinary && /\b(ENOENT|EPERM|EACCES)\b/.test(msg);
 }
 

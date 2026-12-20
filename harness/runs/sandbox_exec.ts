@@ -39,6 +39,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
+import { requireProgram, system32Exe } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
 // from here, so this value import is the single direction the cycle runs at module init.
 import { MxcBackend, type MxcHost } from "./sandbox_mxc.ts";
@@ -166,7 +167,7 @@ export function loopbackExempted(): boolean {
   if (loopbackExemptCache !== undefined) return loopbackExemptCache;
   let ok = false;
   try {
-    const r = Bun.spawnSync({ cmd: ["CheckNetIsolation.exe", "LoopbackExempt", "-s"], stdin: "ignore", stderr: "ignore" });
+    const r = Bun.spawnSync({ cmd: [system32Exe("CheckNetIsolation.exe"), "LoopbackExempt", "-s"], stdin: "ignore", stderr: "ignore" });
     ok = r.exitCode === 0 && listingExemptsMoniker(r.stdout.toString());
   } catch {
     ok = false;
@@ -331,11 +332,17 @@ let gitExeCache: string | undefined;
  *  spawn of git goes through this rather than a bare "git": the installed app's PATH commonly has no git,
  *  and a bare spawn then throws ENOENT. The engine's own PATH is deliberately left alone, because the
  *  contained agent inherits it behind its git broker shim (P-SANDBOX.17) and a real git.exe there would let
- *  a PATHEXT-less lookup (libuv searches .com/.exe only) step past the broker's git.cmd. */
+ *  a PATHEXT-less lookup (libuv searches .com/.exe only) step past the broker's git.cmd.
+ *  P-SEC.SPAWNPATH1 (ADR-0833): always an ABSOLUTE path, never a bare "git" (Windows would run a git.exe the
+ *  agent planted in the spawn's working folder). No git found throws; a later install is picked up because
+ *  only a found path is cached. */
 export function gitExe(): string {
   if (gitExeCache !== undefined) return gitExeCache;
-  const dir = process.platform === "win32" ? gitCmdDir() : null;
-  gitExeCache = dir ? win32Path.join(dir, "git.exe") : "git";
+  if (process.platform === "win32") {
+    const dir = gitCmdDir();
+    if (!dir) throw new Error("no git is installed on this machine (LUCID looked on PATH and in the usual Git for Windows, MinGit, scoop, Chocolatey, winget and GitHub Desktop locations)");
+    gitExeCache = win32Path.join(dir, "git.exe");
+  } else gitExeCache = requireProgram("git");
   return gitExeCache;
 }
 

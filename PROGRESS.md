@@ -6956,3 +6956,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-19):** the one-shot `sandbox_grant_dir` approval moved from the agent-writable `~/.omp/lucid-sandbox-grants.json` into engine memory, so a contained agent can no longer forge its own folder grant; `/api/sandbox/grant` and `applyGrantAce` refuse too-broad and redirected (junction, symlink, 8.3, subst) paths; `make demo-P-SANDBOX.GRANT1`.
 - **stubbed:** no packaged-app run of the grant dialog on this branch; the unit proof covers the handshake and the refusals.
 - **next:** rebase #878 onto this, then grant and revoke a folder in a packaged build.
+
+## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder
+- **shipped (2026-12-20):** `desktop/exe_path.ts` is the one resolver (PATH's absolute entries only, System32 for Windows tools, fail-closed); `gitExe()`, the omp resolver, gh, reg, taskkill, powershell and every other bare host spawn in desktop/, harness/ and plugins/ route through it; `make demo-P-SEC.SPAWNPATH1` (planted git.exe/gh.exe never run, static deny-list guard).
+- **stubbed:** no packaged-app run on this branch; the Windows real-process test covers git and gh, the static guard covers the rest.
+- **next:** merge the #885 capability branches onto this resolver, then plant omp.exe in a lane worktree on a packaged build and start a turn.

@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   APPENDED_POLICY,
   assets,
@@ -113,10 +113,12 @@ test("resolveOmp prefers an existing LUCID_OMP_BIN and never uses a bogus one", 
     // an existing explicit binary wins over every fallback
     expect(resolveOmp({ LUCID_OMP_BIN: fakeOmp }, dir)).toBe(fakeOmp);
     // a NON-existent LUCID_OMP_BIN is never returned blindly — it falls through to repo/bun/PATH
-    // (resolves to a real omp or the bare name, machine-dependent, but never the bogus path)
+    // (resolves to a real omp by absolute path or to null, machine-dependent, but never the bogus path and
+    // never the bare name a working folder could supply: P-SEC.SPAWNPATH1, ADR-0833)
     const r = resolveOmp({ LUCID_OMP_BIN: join(dir, "nope") }, join(dir, "empty"));
     expect(r).not.toBe(join(dir, "nope"));
-    expect(r.length).toBeGreaterThan(0);
+    expect(r).not.toBe("omp");
+    if (r !== null) expect(isAbsolute(r)).toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -12,7 +12,7 @@
 // signer, PowerShell missing or slow, unparseable output) is a refusal.
 
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { powershellExe } from "../exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 export const AUTHENTICODE_PUBLISHER_CN = "TECHLEAD 187 LLC";
 const PROBE_TIMEOUT_MS = 30_000;
@@ -46,8 +46,7 @@ export type AuthenticodeProbe = (absPath: string) => { ok: boolean; reason: stri
 
 /** Run the real check on one file (Windows only). */
 export const probeAuthenticode: AuthenticodeProbe = (absPath) => {
-  const ps = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const r = spawnSync(ps, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT], {
+  const r = spawnSync(powershellExe(), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT], {
     env: { ...process.env, LUCID_AUTHENTICODE_PATH: absPath },
     encoding: "utf8", timeout: PROBE_TIMEOUT_MS, windowsHide: true,
   });

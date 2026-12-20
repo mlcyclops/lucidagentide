@@ -24,6 +24,7 @@ import { createInitialAssistantMessage } from "@oh-my-pi/pi-ai/providers/assista
 import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { getProxyForUrl } from "@oh-my-pi/pi-ai/utils/proxy";
+import { envValue, requireProgram, systemShell } from "../../desktop/exe_path.ts";
 
 /** Selects the sign-in: `key` (default, omp's own path), `managed-identity`, or `azure-cli`. */
 export const AZURE_AUTH_MODE_ENV = "AZURE_OPENAI_AUTH_MODE";
@@ -145,9 +146,18 @@ export function imdsTokenFetcher(opts: { clientId?: string; fetch?: FetchImpl; e
   };
 }
 
-/** Run the Azure CLI. On Windows `az` is a .cmd script, so it goes through cmd.exe (fixed arguments only). */
+/** Run the Azure CLI. On Windows `az` is a .cmd script, so it goes through cmd.exe (fixed arguments only). Both are
+ *  named by absolute path (P-SEC.SPAWNPATH1, ADR-0833): az from PATH's absolute entries, cmd.exe by systemShell,
+ *  so neither a working folder nor cmd's own current-directory search can supply them. No /s: with exactly the
+ *  one quoted script path cmd keeps its quotes (the fixed az arguments carry none). */
 const runAz: AzRunner = async (args) => {
-  const argv = process.platform === "win32" ? ["cmd.exe", "/d", "/s", "/c", "az", ...args] : ["az", ...args];
+  const az = requireProgram("az");
+  let argv: string[];
+  if (process.platform === "win32") {
+    const shell = systemShell(envValue(process.env, "ComSpec"), envValue(process.env, "SystemRoot"));
+    if (!shell) throw new AzureEntraError("Azure CLI: cannot locate cmd.exe (SystemRoot is not an absolute path)");
+    argv = [shell, "/d", "/c", az, ...args];
+  } else argv = [az, ...args];
   const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
   const timer = setTimeout(() => proc.kill(), AZ_TIMEOUT_MS);
   try {

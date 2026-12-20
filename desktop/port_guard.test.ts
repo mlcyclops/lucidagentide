@@ -9,6 +9,7 @@
 // that attribution failed.
 
 import { describe, expect, test } from "bun:test";
+import { powershellExe } from "./exe_path.ts";
 import {
   formatPortIncident,
   healthVerdict,
@@ -98,10 +99,10 @@ describe("formatPortIncident", () => {
 });
 
 describe("ownerProbeSpec", () => {
-  test("win32 is a single powershell.exe -NoProfile -Command invocation", () => {
+  test("win32 is a single powershell.exe -NoProfile -Command invocation, by its absolute path", () => {
     const spec = ownerProbeSpec("win32", 5319);
     expect(spec).not.toBeNull();
-    expect(spec!.cmd).toBe("powershell.exe");
+    expect(spec!.cmd).toBe(powershellExe());
     expect(spec!.args[0]).toBe("-NoProfile");
     expect(spec!.args[1]).toBe("-Command");
     expect(spec!.args).toHaveLength(3);

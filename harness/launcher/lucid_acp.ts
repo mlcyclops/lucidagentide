@@ -37,6 +37,7 @@ import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 
 import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
+import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 type Env = Record<string, string | undefined>;
 const EXE = process.platform === "win32" ? ".exe" : "";
@@ -140,17 +141,21 @@ export function assets(repo: string = repoRoot()): LaunchAssets {
 }
 
 /** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
- *  bin → bare `omp` on PATH. Mirrors acp_backend.ts ompBin(), and ALSO checks the bundled
- *  node_modules/.bin/omp that the desktop findOmp() misses (so a packaged launch needs no install). */
-export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): string {
+ *  bin → the omp on PATH, by its absolute path. Mirrors acp_backend.ts ompBin(), and ALSO checks the bundled
+ *  node_modules/.bin/omp that the desktop findOmp() misses (so a packaged launch needs no install). Null when
+ *  there is none: never the bare `omp`, which Windows looks up in the working folder first (P-SEC.SPAWNPATH1,
+ *  ADR-0833), and the launcher's working folder is usually the project the agent writes to. */
+export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): string | null {
   const candidates = [
     env.LUCID_OMP_BIN,
     join(repo, "node_modules", ".bin", `omp${EXE}`),
     join(homedir(), ".bun", "bin", `omp${EXE}`),
   ].filter((c): c is string => !!c);
   for (const c of candidates) if (existsSync(c)) return c;
-  return "omp";
+  return programPath("omp", env);
 }
+
+const NO_OMP = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
 
 /** The appended policy, byte-identical to acp_backend.ts:124 (DELEGATION then BUILD). Reproducing
  *  these bytes exactly keeps the cache prefix stable across the desktop shell and the IDE (inv. #6). */
@@ -352,6 +357,7 @@ export async function runAcp(o: RunAcpOpts = {}): Promise<number> {
   }
 
   const omp = resolveOmp(env, a.repo);
+  if (!omp) { err(`[lucid acp] ${NO_OMP}`); return 1; }
   const asksage = existsSync(a.asksage) ? a.asksage : undefined;
   const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
   // A missing --config file is a hard error in omp, so the overlay is present-only (as on the desktop).
@@ -405,6 +411,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   }
 
   const omp = resolveOmp(env, a.repo);
+  if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
   const asksage = existsSync(a.asksage) ? a.asksage : undefined;
   const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
   const mcpResultGate = existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined;
@@ -444,6 +451,7 @@ export async function runRpc(o: RunRpcOpts): Promise<number> {
     return 1;
   }
   const omp = resolveOmp(env, a.repo);
+  if (!omp) { err(`[lucid rpc] ${NO_OMP}`); return 1; }
   const args = buildRpcArgs({
     gate: a.gate,
     asksage: existsSync(a.asksage) ? a.asksage : undefined,
