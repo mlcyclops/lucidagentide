@@ -1,10 +1,13 @@
 # Knowledge Item Envelope, version 1
 
 **Status:** frozen wire format; `memory.fact` **body** schema provisional (see §4.2).
+**Revision:** 1.1 (2026-09-29) - ADDITIVE: §9 adds the per-device journal hash chain, the
+reader's clock bound, reader size limits and pairing-request rules. §2-§6 are unchanged,
+`envelope_v` stays 1, and every v1.0 line remains valid.
 **Owners:** `mlcyclops/lucidagentide` (host) and `mlcyclops/LUCIDMeetingHub` (pins a
 vendored copy). Approved by the owner ruling on LUCIDMeetingHub#5, 2026-09-22.
 **Conformance vectors:** `knowledge-envelope-v1.vectors.json`,
-sha256 `7afaffb29b038bac01768daef736b370c58111d0ba902547356a35b094266d6d`.
+sha256 `1c5625073104ad58d30d0ad77e360159f72643a8f06b99db1bbbc161e2350faa`.
 
 The key words MUST, MUST NOT, SHOULD, MAY are to be interpreted as in RFC 2119.
 
@@ -323,3 +326,136 @@ The envelope version changes only for a header-shape change. A frozen body schem
 via its class's `body_v`. Both repos pin this file by sha256 and fail their own test suite
 on divergence, mirroring the `omp` CLI-surface drift monitor that already keeps the two
 repos honest (LUCIDMeetingHub `docs/INTEGRATION.md`).
+
+Revision 1.1 (§9) adds one OPTIONAL header field under §3's unknown-field rule, which a
+v1.0 reader already verifies and ignores, so it is a revision of this document rather
+than a new envelope version.
+
+---
+
+## 9. Revision 1.1 - journal integrity and reader bounds (normative, additive)
+
+A sync folder is untrusted. Anyone who can write to it cannot forge a signature, but can
+delete, truncate, roll back, reorder, replay or pad a device's journal, stamp nothing new
+yet serve old bytes, and flood `devices/pending/`. This section closes what can be closed
+without a server. It is additive: `envelope_v` stays 1, nothing in §2-§6 changes meaning,
+and a v1.0 implementation remains conformant for everything it reads.
+
+### 9.1 The per-device hash chain
+
+A 1.1 writer adds one header field to every journal record it appends:
+
+```jsonc
+"chain": { "seq": 1, "prev": null }        // first chained record of this device
+"chain": { "seq": 2, "prev": "<64 hex>" }  // every later one
+```
+
+- `chain` MUST be an object with exactly the keys `seq` and `prev`. `seq` is an integer
+  `>= 1` (within §2's safe range) that counts the device's chained records from 1 and
+  increases by exactly 1 per record; a device MUST NOT reuse a `seq`. `prev` is `null`
+  when `seq` is 1 and otherwise the chain digest of the record numbered `seq - 1`, as 64
+  lowercase hex characters.
+- **Chain digest** = lowercase hex `SHA-256( SHA-256(canonical_header) ||
+  SHA-256(body_ciphertext) )` - the SHA-256 of the exact 64-byte message the device
+  signed (§5). The header includes the record's own `chain`, so each digest commits to the
+  whole history before it, and the value does not depend on how the line was serialized.
+- `chain` is an ordinary header field: canonicalized (§2), covered by the signature and
+  used as AEAD associated data (§5).
+- **Why still v1.** §3 requires a reader to preserve and not interpret unknown header
+  fields, so a v1.0 reader verifies and folds a 1.1 record unchanged. Bumping
+  `envelope_v` would instead make every v1.0 device degrade to no-sync at the §7
+  handshake.
+- **Writer duties.** Keep `(seq, digest)` of the last appended record in local encrypted
+  state, written AFTER the line. Before appending, if the device's own last line verifies
+  under its OWN signing key and carries a higher `seq`, continue from it (a crash between
+  the two writes must not reuse a number). A torn final line in its own segment MUST be
+  terminated with `\n` before appending. A writer MUST NOT write a line over 1 MiB
+  (1,048,576 bytes including the newline) or an out-of-line body (§6.1) over 64 MiB.
+
+**Reader duties.** Per remote device, persisted atomically with the merged state:
+the position just past the last line processed (segment, byte offset); an *anchor* - the
+segment, byte range and SHA-256 of the raw bytes of the last ACCEPTED record; the highest
+accepted HLC (*watermark*); the chain position (`seq`, digest); and whether the history
+was read from its first byte.
+
+1. Before reading on, the reader MUST confirm the journal still extends what it folded:
+   the position's segment exists, is at least that many bytes long, and the anchor's bytes
+   are unchanged. If not - truncated, rolled back, rewritten, deleted - it raises an
+   integrity alert naming the device and folds nothing more from it.
+2. A record MUST sit in `journal/<fp>/` of its own `device`, and its HLC MUST name the
+   same device; otherwise it is skipped as unverified.
+3. For each authentic CHAINED record, with `known` the last accepted `seq` (0 before
+   any) and `tip` its digest:
+   - `seq <= known`: a duplicate, skipped - unless `seq == known` and the digest differs
+     from `tip`, which is a **fork** alert (a restored or cloned device, or tampering).
+   - `known == 0`: accept when `seq == 1`, or when the reader's state was adopted from a
+     pre-1.1 read cursor (it has seen chained records it could not track, and trusts the
+     chain from here). Otherwise a **start** alert: earlier records are missing.
+   - otherwise accept only `seq == known + 1` with `prev == tip`; anything else is a
+     **gap** alert: records missing, reordered or replaced.
+4. An UNCHAINED record is accepted only while no chained record of that device has been
+   accepted, and one whose HLC is at or below the watermark is a duplicate. After the
+   device's first chained record, an unchained record is an alert (a downgraded writer,
+   or tampering).
+5. An alert HOLDS the device at the offending record: the reader never skips past it,
+   reports it every poll, and resumes by itself once the history extends what it folded
+   again (for example when replication completes).
+6. The reader MUST NOT move into segment N+1 while segment N ends in a partial line. A gap
+   at the start of N+1 leaves the position inside N, so a tail of N that replicates late
+   still folds instead of being skipped for good.
+
+`knowledge-envelope-v1.vectors.json` → `chain` carries three consecutive records of one
+device with their digests, and `reader_cases`: the verdicts a fresh reader (one that read
+the history from its start) MUST reach when the records arrive in the listed orders.
+
+### 9.2 Clock bound
+
+A reader MUST NOT fold a record whose HLC milliseconds exceed its own wall clock by more
+than **300,000 ms (5 minutes)**. It holds the device at that record, reports the device and
+the skew, and folds it on a later poll once it is within bound. Per-device HLCs are
+monotonic, so every later record of that device waits too. Five minutes is Kerberos'
+long-standing clock tolerance: NTP-synced hosts agree to well under a second, while a
+device further ahead than that would otherwise win every last-writer-wins race for as long
+as its clock stays wrong.
+
+Consent revocations (§4.4) are causal, not temporal. A reader SHOULD therefore apply the
+revocation in a held record at once - the revocation alone, not the record's other fields
+and not its HLC - so no clock, local or remote, can delay a revocation.
+
+### 9.3 Reader bounds
+
+A reader fails CLOSED, with a reason naming the device, rather than read without limit:
+
+- a line longer than 1 MiB is not parsed, and the device is held at it;
+- a segment larger than 8 MiB + 1 MiB (the rotation size plus one line) is not read;
+- an out-of-line body is read only up to its signed `bytes` and never beyond 64 MiB; a
+  larger one is `unreadable` with a reason, as is a reference without `sha256`;
+- a line whose JSON nesting exhausts the parser is unparseable, never fatal;
+- per-poll budgets are implementation-defined; records past a budget fold on a later
+  poll and are never dropped. *Informative:* the Hub folds at most 20,000 lines and
+  64 MiB per poll, 5,000 lines and 24 MiB per device, and lists at most 64 device
+  journals.
+
+### 9.4 Pairing requests (`devices/pending/`)
+
+- The file is `<code>.json`; `code` is six digits and equals the file's own `code`.
+- `sign_pub` and `wrap_pub` are 32-byte keys, and `device` MUST equal
+  `fingerprint("d", sign_pub)` (§3.3); a request that disagrees is invalid, not shown.
+- `created` (`YYYY-MM-DDTHH:MM:SSZ`) older than 15 minutes is expired; more than 5
+  minutes in the future is invalid.
+- The approver shows the fingerprint RECOMPUTED from `sign_pub` for the user to compare
+  out of band, never the request's own claim, and a label cut to 64 characters.
+- More than 8 live requests, or more than 64 entries in the directory, is a flood:
+  nothing is listed or approvable until it is cleared, and the reason says so.
+- The new device MUST accept `devices/user.json` only when `fingerprint("u", user_pub)`
+  equals the user fingerprint it asked to join.
+
+### 9.5 What 1.1 does not close
+
+- **Withholding.** A reader cannot learn that records it has never seen exist: a folder
+  that serves a consistent but stale prefix to a reader with no prior state, or that
+  withholds a device's newest records (including a revocation), is not detected.
+- **Metadata in the clear.** Header fields - type, hashed key, device, HLC, `chain` - are
+  readable by anyone with access to the folder.
+- **Recovery.** An alert stays until the device's history is back in the folder; there is
+  no automatic re-publication of lost records.
