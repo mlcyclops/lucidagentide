@@ -15,6 +15,7 @@ on:
       - "desktop/build/fetch-runtimes.ts"
       - "harness/scripts/appcontainer_smoke.ps1"
       - ".github/workflows/appcontainer-smoke.yml"
+      - ".github/actions/setup-bundled-bun/action.yml"
 
 jobs:
   smoke:
@@ -22,16 +23,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: Read the bundled bun version
-        id: bun
-        shell: pwsh
-        run: |
-          $v = [regex]::Match((Get-Content desktop/build/fetch-runtimes.ts -Raw), 'const BUN_VERSION = "([0-9.]+)"').Groups[1].Value
-          if (-not $v) { throw "BUN_VERSION not found in fetch-runtimes.ts" }
-          "version=$v" >> $env:GITHUB_OUTPUT
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ steps.bun.outputs.version }}
+      - uses: ./.github/actions/setup-bundled-bun
       - name: Build the helper
         run: |
           bun install

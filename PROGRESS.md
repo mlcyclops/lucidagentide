@@ -6934,6 +6934,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-09):** the fly-out beside the rail holds only while the rail is there; over Knowledge, the Fleet Orbit, Visualize or the Knowledge World he takes the edge and the view shrinks beside him; full-window views give way by the dock's real width; the Fleet Orbit header wraps; demo_p_asklucid_edge_1.mjs proves it wide and narrow (ADR-0807).
 - **stubbed:** none.
 - **next:** let the floating Fleet grid dock shift clear of a docked Ask Lucid too, since its right end still sits under him on the chat.
+## CI: match the bundled Bun runtime (2026-12-19, ADR-0526)
+- **shipped:** CI, AppContainer smoke, OMP compatibility checks and desktop builds read the Bun version from the desktop runtime pin. Bun 1.5.0 could not load OMP 19.4.10's `streamSimple` export, which also left the skills directory empty.
+- **stubbed:** No tests skipped or skill trust rules changed. This does not make the upstream shim compatible with Bun 1.5.0.
+- **next:** Verify the SDK import and native skill discovery before raising the bundled Bun pin.
+
 ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra plan card (beta)
 - **shipped (2026-12-10):** omp 19.4.10 (LSP source-policy port in the welcome extension; R-07 at 103 ids); a "Google · AI Ultra plan (pilot)" card on omp's own `google-ai-ultra` login, gated behind LUCID's acceptance (personal accounts only, Unpaid Services Terms, pilot through 2027-01-09) with omp's terms line read live; gated cards take their words from the engine; CUI lockdown refuses the sign-in and never routes its models; Herd's classic TUI alias patched onto the 19.4.10 stack; relay host lists Helium; demo_p_ultra_1.mjs (both themes, two widths).
 - **stubbed:** cost showback labels these models as omp-reported cost, not plan allowance; `ultraPilotEnded` is not yet shown on the card; eligibility of an omp-SDK host is unconfirmed with Google and omp.
@@ -6954,3 +6959,12 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 ## 2026-12-16: Reopening fleet chats in Main
 - **shipped locally:** Tool history opens as collapsed steps. Commands no longer become math or appear in the answer when copying, saving or reading it aloud. Older title-only conversations keep their steps.
 - **next:** check a previously affected chat on the installed desktop.
+## Lane holder: RustSec coverage and patched serde_json (2026-12-19)
+- **shipped:** `native/lucid-holder/Cargo.lock` to serde_json 1.0.157 (RUSTSEC-2026-0649, 0650, 0659) and serde 1.0.230 (1.0.229 yanked); the RustSec workflow audits the holder beside the relay; Dependabot watches the holder's cargo deps.
+- **stubbed:** none.
+- **next:** none; the weekly audit now covers both shipped Rust crates.
+
+## P-SANDBOX.GRANT1 (ADR-0824): sandbox folder approvals live in engine memory
+- **shipped (2026-12-19):** the one-shot `sandbox_grant_dir` approval moved from the agent-writable `~/.omp/lucid-sandbox-grants.json` into engine memory, so a contained agent can no longer forge its own folder grant; `/api/sandbox/grant` and `applyGrantAce` refuse too-broad and redirected (junction, symlink, 8.3, subst) paths; `make demo-P-SANDBOX.GRANT1`.
+- **stubbed:** no packaged-app run of the grant dialog on this branch; the unit proof covers the handshake and the refusals.
+- **next:** rebase #878 onto this, then grant and revoke a folder in a packaged build.
