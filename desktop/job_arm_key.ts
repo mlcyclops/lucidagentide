@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/job_arm_key.ts - P-WAKE.1 (ADR-0483): the key that signs each job's arm-time snapshot (job_wake.ts
-// armSnapshot, an HMAC). It lives in the engine vault (engine_vault.ts, ADR-0472): sealed under the OS-held
-// master key, so a process that can write the job store (an agent tool included) cannot recompute a valid
-// snapshot after changing a job's prompt, folder or auto-approve.
+// armSnapshot, an HMAC). It is derived from the engine vault's OS-held master key (engine_vault.ts
+// vaultDerivedKey, ADR-0472), so a process that can write the job store (an agent tool included) cannot
+// recompute a valid snapshot after changing a job's prompt, folder or auto-approve. Derived, not stored: it
+// never shows up as an entry in the user's vault list.
 //
 // No OS vault backend (or a vault that cannot be read right now, which is never written over): the key falls
 // back to a 0600 file in the vault directory, the same custody rule settings_store.ts uses for saved keys.
@@ -14,29 +15,24 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { mutateVault, readVault, vaultStatus, type VaultDelta } from "./engine_vault.ts";
+import { vaultDerivedKey, vaultStatus } from "./engine_vault.ts";
 
-/** The vault ref the key is stored under. */
-export const JOB_ARM_KEY_REF = "lucid-scheduled-jobs-arm-key";
-/** The fallback file in the vault directory when no OS vault can hold the key. */
+/** The derivation purpose for vaultDerivedKey. Changing it changes the key, which suspends every armed job. */
+export const JOB_ARM_KEY_PURPOSE = "scheduled-jobs-arm-snapshot";
+/** The fallback file in the vault directory when no OS vault can produce the key. */
 export const JOB_ARM_KEY_FILE = "job-arm.key";
 
 export interface JobArmKey { key: Buffer; sealed: boolean }
 
 const KEY_RE = /^[0-9a-f]{64}$/;
 
-/** The arm key for this vault directory, minted on first use. Throws only when neither the vault nor the
- *  fallback file can produce a key (the caller then refuses to arm, and the scheduler fires nothing). */
+/** The arm key for this vault directory. Throws only when neither the vault nor the fallback file can produce
+ *  a key (the caller then refuses to arm, and the scheduler fires nothing). */
 export function loadJobArmKey(vaultDir: string): JobArmKey {
   if (vaultStatus(vaultDir).state === "ok") {
-    const have = readVault(vaultDir).secrets[JOB_ARM_KEY_REF];
-    const value = have && KEY_RE.test(have) ? have : mutateVault(vaultDir, (cur): VaultDelta => {
-      const existing = cur[JOB_ARM_KEY_REF]?.value;
-      if (existing && KEY_RE.test(existing)) return { set: {}, del: [] };
-      return { set: { [JOB_ARM_KEY_REF]: randomBytes(32).toString("hex") }, del: [], meta: { [JOB_ARM_KEY_REF]: { kind: "other", label: "Scheduled jobs arm key (LUCID internal)" } }, source: "typed" };
-    })[JOB_ARM_KEY_REF]?.value;
-    if (!value || !KEY_RE.test(value)) throw new Error("the vault did not return the scheduled jobs arm key");
-    return { key: Buffer.from(value, "hex"), sealed: true };
+    const key = vaultDerivedKey(vaultDir, JOB_ARM_KEY_PURPOSE);
+    if (!key) throw new Error("the vault master key is unavailable, so the scheduled jobs arm key cannot be derived");
+    return { key, sealed: true };
   }
   const file = join(vaultDir, JOB_ARM_KEY_FILE);
   mkdirSync(vaultDir, { recursive: true, mode: 0o700 });

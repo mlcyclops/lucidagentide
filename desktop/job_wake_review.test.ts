@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _setVaultBackendForTest, type OsKeyStore } from "./engine_vault.ts";
+import { _setVaultBackendForTest, readVault, type OsKeyStore } from "./engine_vault.ts";
 import { JOB_ARM_KEY_FILE, loadJobArmKey } from "./job_arm_key.ts";
 import { externalWakeState, reconcileJobOsTasks } from "./job_os_task.ts";
 import { JobScheduler } from "./job_scheduler.ts";
@@ -57,6 +57,7 @@ describe("finding 2: the arm snapshot is keyed", () => {
     expect(a.key.length).toBe(32);
     expect(loadJobArmKey(dir).key.equals(a.key)).toBe(true);
     expect(() => readFileSync(join(dir, JOB_ARM_KEY_FILE))).toThrow(); // never the plaintext fallback
+    expect(Object.keys(readVault(dir).entries)).toEqual([]); // derived, never a vault entry the user sees
   });
   test("no OS vault: a 0600 file key, reported unsealed", () => {
     _setVaultBackendForTest(() => null);
