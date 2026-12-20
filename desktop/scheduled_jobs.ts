@@ -16,7 +16,8 @@
 // agent's loopback token never reaches the routes that write it). Jobs reference lanes across workspaces,
 // so the store is per user, not per workspace (P-GOAL.5's goal automations stay per workspace).
 
-import { closeSync, fchmodSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, fchmodSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { nextFire, parseCron } from "./cron.ts";
@@ -244,26 +245,58 @@ const pidAlive = (pid: number): boolean => {
 export function claimFire(jobId: string, now: number = Date.now()): (() => void) | null {
   const file = `${storeFile()}.fire-${jobId.replace(/[^A-Za-z0-9_-]/g, "_")}.claim`;
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
+  // The body is `<pid>:<nonce>`: release removes only this claim, never one that took over after it went stale.
+  const token = `${process.pid}:${randomBytes(8).toString("hex")}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(file, "wx", 0o600);
-      try { writeFileSync(fd, String(process.pid), "utf8"); } finally { closeSync(fd); }
+      try { writeFileSync(fd, token, "utf8"); } finally { closeSync(fd); }
       let released = false;
-      return () => { if (!released) { released = true; try { unlinkSync(file); } catch { /* already gone */ } } };
+      return () => {
+        if (released) return;
+        released = true;
+        const tomb = takeClaimFile(file);
+        if (tomb && tomb.body !== token) restoreClaimFile(tomb.path, file); // someone else's claim: put it back
+        else if (tomb) try { unlinkSync(tomb.path); } catch { /* already gone */ }
+      };
     } catch (e) {
       if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") return null; // cannot claim: fail closed, nothing fires
-      let stale = false;
-      try {
-        const st = statSync(file);
-        const owner = readFileSync(file, "utf8").trim();
+      const seen = readClaimFile(file);
+      if (seen) {
+        const pid = Number(seen.body.split(":")[0]);
         // An empty body is a claim being written right now (create, then write): only abandoned when old.
-        stale = now - st.mtimeMs > FIRE_CLAIM_STALE_MS || (owner ? !pidAlive(Number(owner)) : now - st.mtimeMs > 10_000);
-      } catch { stale = true; } // vanished between the open and the read: retry the create
-      if (!stale) return null;
-      try { unlinkSync(file); } catch { /* another process took it over first; the retry decides */ }
+        const stale = now - seen.mtimeMs > FIRE_CLAIM_STALE_MS || (seen.body ? !pidAlive(pid) : now - seen.mtimeMs > 10_000);
+        if (!stale) return null;
+        // Take over by renaming the stale claim aside (a rename succeeds once), then confirm it was the one judged
+        // stale. Another engine that re-claimed in between gets its claim back.
+        const tomb = takeClaimFile(file);
+        if (tomb && tomb.body !== seen.body) { restoreClaimFile(tomb.path, file); return null; }
+        if (tomb) try { unlinkSync(tomb.path); } catch { /* already gone */ }
+      } // else it vanished between the create and the read: retry the create
     }
   }
   return null;
+}
+
+/** The claim's body and mtime, read through one handle (no check-then-use on the path). Null when it is gone. */
+function readClaimFile(path: string): { body: string; mtimeMs: number } | null {
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return null; }
+  try { return { body: readFileSync(fd, "utf8").trim(), mtimeMs: fstatSync(fd).mtimeMs }; } catch { return null; } finally { closeSync(fd); }
+}
+
+/** Atomically move the claim aside to a unique name and read it there. Null when it was already gone. */
+function takeClaimFile(path: string): { path: string; body: string } | null {
+  const tomb = `${path}.${process.pid}-${randomBytes(6).toString("hex")}.taken`;
+  try { renameSync(path, tomb); } catch { return null; }
+  const read = readClaimFile(tomb);
+  return { path: tomb, body: read?.body ?? "" };
+}
+
+/** Put a claim taken by mistake back, never over a newer one (a hard link fails when the name exists). */
+function restoreClaimFile(tomb: string, path: string): void {
+  try { linkSync(tomb, path); } catch { /* a newer claim holds the name */ }
+  try { unlinkSync(tomb); } catch { /* already gone */ }
 }
 
 export function updateJob(id: string, patch: (j: ScheduledJob) => ScheduledJob): ScheduledJob | null {

@@ -112,7 +112,9 @@ describe("finding 3: two engines on one store", () => {
       writeFileSync(`${file}.fire-job_x.claim`, "2147483646"); // a crashed owner
       const again = claimFire("job_x");
       expect(again).not.toBeNull();
-      again!();
+      writeFileSync(`${file}.fire-job_x.claim`, `${process.pid}:another-claim`); // taken over after it went stale
+      again!(); // releasing the old claim leaves the newer one in place
+      expect(readFileSync(`${file}.fire-job_x.claim`, "utf8")).toBe(`${process.pid}:another-claim`);
     } finally {
       if (prev === undefined) delete process.env.LUCID_SCHEDULED_JOBS_FILE; else process.env.LUCID_SCHEDULED_JOBS_FILE = prev;
     }
