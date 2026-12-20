@@ -6119,7 +6119,12 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .lp-rekey{display:flex;gap:6px;align-items:center;padding:8px 10px;border-top:1px solid var(--line)}
 .lp-rekey-input{flex:1;min-width:0}
 .lp-meta{flex:1;min-width:0}
-.lp-name{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--txt);font-weight:600}
+.lp-name{display:flex;align-items:center;gap:7px;min-width:0;font-size:12.5px;color:var(--txt);font-weight:600}
+/* P-LOCAL.8 (invariant 11): in a narrow row the name and its status pill both ellipsize (full text in `title`)
+   instead of the pill running into the row's button; the button never shrinks. */
+.lp-name-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lp-name>.lp-pill{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lp-row>.btn-mini,.lp-row>.lp-pill{flex:none;white-space:nowrap}
 .lp-sub{font-size:11.5px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .lp-pill{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--line)}
 .lp-pill.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent);background:color-mix(in srgb,var(--green) 12%,transparent)}
@@ -8960,6 +8965,13 @@ html.ask-r #toasts{right:calc(var(--ask-r,0px) + 18px)}
    viewport width (--ask-r), not the zoom-corrected one (that left their right end, the Close button, under him). */
 html.ask-r .viz-view,html.ask-r .orbit-view{right:var(--ask-r,0px)}
 html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b,0px)}
+/* P-LOCAL.8: Settings (moved to <body> by init, so the viewport lengths apply) gives way as well. Open Settings counts
+   as an overlay of the right rail, so a right dock takes the edge and reserves --ask-r while it is up. The window
+   layout re-centres in what is left; the panel layout sits beside the dock. */
+html.ask-r #settings{right:var(--ask-r,0px)}
+html.ask-b #settings{bottom:var(--ask-b,0px)}
+html.ask-r #settings[data-layout="window"]{width:min(1100px,calc(94vw - var(--ask-r,0px)))}
+html.ask-b #settings[data-layout="window"]{height:min(760px,calc(100vh - 64px - var(--ask-b,0px)))}
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 

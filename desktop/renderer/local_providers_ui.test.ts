@@ -4,9 +4,20 @@
 // desktop/renderer/local_providers_ui.test.ts - P-LOCAL.3 (ADR-0135): the Settings Local Providers card.
 
 import { test, expect, describe } from "bun:test";
-import { localProvidersCardBody, providerStatus, draftFromForm, modelsFieldValue, providerWithDiscovered } from "./local_providers_ui.ts";
+import {
+  contextFieldValue,
+  draftFromForm,
+  localProvidersCardBody,
+  modelEndpointsHtml,
+  modelsFieldValue,
+  parseContextWindowField,
+  providerFromModelEndpoint,
+  providerStatus,
+  providerWithDiscovered,
+} from "./local_providers_ui.ts";
 import { enrichModelFromCatalog } from "./local_presets.ts";
-import type { LocalProviderDef } from "../local_providers.ts";
+import { validateLocalProvider, type LocalProviderDef } from "../local_providers.ts";
+import type { ModelEndpointConfig } from "../model_endpoints.ts";
 
 function def(over: Partial<LocalProviderDef> = {}): LocalProviderDef {
   const now = 1_700_000_000_000;
@@ -169,6 +180,101 @@ describe("providerWithDiscovered", () => {
 test("modelsFieldValue writes the ids back in the form's own format", () => {
   expect(modelsFieldValue([{ id: "a" }, { id: "b", contextWindow: 9 }])).toBe("a, b");
   expect(modelsFieldValue([])).toBe("");
+});
+
+// ── Context window field ─────────────────────────────────────────────────────────────────────────
+
+describe("context window field", () => {
+  const now = 1_700_000_000_000;
+  test("the add form has the field", () => {
+    expect(localProvidersCardBody([], new Set(), true)).toContain('id="lpCtx"');
+  });
+  test("a typed window lands on every model and beats the catalog's guess", () => {
+    const r = draftFromForm({ name: "Spark", baseUrl: "http://10.0.0.5:8000/v1", auth: "none", models: "glm-5.3-flash, bespoke-merge-v9", contextWindow: "131,072" }, now);
+    expect(r.errors).toEqual([]);
+    expect(r.def!.models.map((m) => m.contextWindow)).toEqual([131072, 131072]);
+  });
+  test("blank keeps the old behavior: catalog value when known, else unset (omp writes 8192)", () => {
+    const r = draftFromForm({ name: "Spark", baseUrl: "http://10.0.0.5:8000/v1", auth: "none", models: "glm-5.3-flash, bespoke-merge-v9", contextWindow: "  " }, now);
+    expect(r.def!.models.map((m) => m.contextWindow)).toEqual([524288, undefined]);
+  });
+  test("a typo is refused, not saved as a window that truncates every request", () => {
+    for (const bad of ["8", "8k", "-4096", "12.5", "1e6"]) {
+      const r = draftFromForm({ name: "Spark", baseUrl: "http://10.0.0.5:8000/v1", auth: "none", models: "m", contextWindow: bad }, now);
+      expect(r.def).toBeUndefined();
+      expect(r.errors.join()).toContain("context window");
+    }
+    expect(parseContextWindowField("32_768")).toEqual({ value: 32768 });
+    expect(parseContextWindowField(undefined)).toEqual({});
+  });
+  test("Discover fills the smallest reported window, and nothing when the server reported none", () => {
+    expect(contextFieldValue([{ id: "a", contextWindow: 131072 }, { id: "b", contextWindow: 32768 }, { id: "c" }])).toBe("32768");
+    expect(contextFieldValue([{ id: "a" }])).toBe("");
+  });
+});
+
+// ── Private AI Platform model endpoint handoff ──────────────────────────────────────────────────
+
+function endpoint(over: Partial<ModelEndpointConfig> = {}): ModelEndpointConfig {
+  return {
+    kind: "lucid-model-endpoint", version: 1, id: "alex-dgx", label: "Alex DGX", engine: "vllm",
+    baseUrl: "http://10.20.30.40:8000/v1", zone: "internal",
+    auth: { kind: "bearer", credentialName: "ALEX_DGX_VLLM_KEY" },
+    models: [
+      { id: "zai-org/GLM-5.3-Flash-FP8", name: "zai-org/GLM-5.3-Flash-FP8 (Alex DGX)", contextWindow: 65536, reasoning: true, supportsTools: true, compat: { thinkingFormat: "qwen-chat-template", reasoningContentField: "reasoning", supportsReasoningEffort: true } },
+      { id: "milgis-phi4", contextWindow: 16384, supportsTools: true },
+    ],
+    exportedAt: 1_790_000_000_000, source: "dgx-loader 1.4.0", ...over,
+  };
+}
+
+describe("providerFromModelEndpoint", () => {
+  const now = 1_800_000_000_000;
+  test("a keyed endpoint becomes a bearer provider reading the vault entry the file names", () => {
+    const d = providerFromModelEndpoint(endpoint(), now);
+    expect(validateLocalProvider(d)).toEqual([]);
+    expect(d).toMatchObject({ name: "Alex DGX", ompProvider: "alex_dgx", baseUrl: "http://10.20.30.40:8000/v1", authKind: "bearer", vaultRef: "ALEX_DGX_VLLM_KEY", zone: "internal", enclave: true, enabled: true });
+    expect(d.models.map((m) => m.contextWindow)).toEqual([65536, 16384]); // the server's windows, not the catalog's
+    expect(d.models[0]!.compat?.reasoningContentField).toBe("reasoning");
+  });
+  test("no vault name means an open provider", () => {
+    const d = providerFromModelEndpoint(endpoint({ auth: { kind: "none" } }), now);
+    expect(d.authKind).toBe("none");
+    expect(d.vaultRef).toBeUndefined();
+  });
+  test("only a platform-written internal file attests the enclave", () => {
+    expect(providerFromModelEndpoint(endpoint({ source: "hand-written" }), now).enclave).toBeUndefined();
+    expect(providerFromModelEndpoint(endpoint({ zone: "external" }), now).enclave).toBeUndefined();
+  });
+});
+
+describe("modelEndpointsHtml", () => {
+  test("nothing in the mailbox leaves the card unchanged", () => {
+    expect(modelEndpointsHtml(null, [], new Set())).toBe("");
+    expect(modelEndpointsHtml({ endpoints: [], rejects: [] }, [], new Set())).toBe("");
+  });
+  test("lists name, base URL, models and context window with an Add button; a matching provider shows added", () => {
+    const h = modelEndpointsHtml({ endpoints: [endpoint()], rejects: [] }, [], new Set());
+    expect(h).toContain('data-me-id="alex-dgx"');
+    expect(h).toContain("Alex DGX");
+    expect(h).toContain("http://10.20.30.40:8000/v1");
+    expect(h).toContain("milgis-phi4");
+    expect(h).toContain("16,384 to 65,536 token context");
+    expect(h).toContain("data-me-add");
+    expect(h).toContain("needs key ALEX_DGX_VLLM_KEY");
+    const added = modelEndpointsHtml({ endpoints: [endpoint()] , rejects: [] }, [def({ baseUrl: "http://10.20.30.40:8000/v1/" })], new Set(["ALEX_DGX_VLLM_KEY"]));
+    expect(added).not.toContain("data-me-add");
+    expect(added).toContain("added");
+    expect(added).toContain("key ALEX_DGX_VLLM_KEY in vault");
+  });
+  test("names skipped files and escapes everything from the file", () => {
+    const h = modelEndpointsHtml({ endpoints: [endpoint({ label: "<img src=x onerror=1>" })], rejects: [{ file: "bad.json", reason: "not JSON" }] }, [], new Set());
+    expect(h).not.toContain("<img src=x");
+    expect(h).toContain("bad.json (not JSON)");
+  });
+  test("the card body includes the section when the mailbox has endpoints", () => {
+    expect(localProvidersCardBody([], new Set(), true, null, { endpoints: [endpoint()], rejects: [] })).toContain("data-me-add");
+  });
 });
 
 test("the card offers discovery in the add form and on every saved row", () => {
