@@ -27,10 +27,15 @@ describe("detection", () => {
     expect(findOnPath("codex-acp", win, onDisk(["C:\\a\\codex-acp"]))).toBeNull();
   });
 
+  test("S1 (#885): the lookup joins with its own platform's separator, whatever machine runs it", () => {
+    expect(findOnPath("claude", { platform: "win32", path: "D:\\x;C:\\Tools\\", pathExt: ".EXE" }, onDisk(["C:\\Tools\\claude.exe"]))).toBe("C:\\Tools\\claude.exe");
+    expect(findOnPath("claude", { platform: "linux", path: "/opt/x:/usr/bin/", pathExt: undefined }, onDisk(["/usr/bin/claude"]))).toBe("/usr/bin/claude");
+  });
+
   test("relative PATH entries are skipped, so a file in the agent's working folder never stands in for the CLI", () => {
     const win = { platform: "win32", path: ".;bin;C:\\tools", pathExt: ".EXE" };
-    expect(findOnPath("codex-acp", win, onDisk([join(".", "codex-acp.exe"), join("bin", "codex-acp.exe")]))).toBeNull();
-    expect(findOnPath("codex-acp", win, onDisk([join("C:\\tools", "codex-acp.exe")]))).toBe(join("C:\\tools", "codex-acp.exe"));
+    expect(findOnPath("codex-acp", win, onDisk([".\\codex-acp.exe", "bin\\codex-acp.exe"]))).toBeNull();
+    expect(findOnPath("codex-acp", win, onDisk(["C:\\tools\\codex-acp.exe"]))).toBe("C:\\tools\\codex-acp.exe");
     const nix = { platform: "linux", path: "node_modules/.bin:/usr/bin", pathExt: undefined };
     expect(findOnPath("gemini", nix, onDisk([join("node_modules/.bin", "gemini")]))).toBeNull();
   });

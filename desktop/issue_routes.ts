@@ -40,6 +40,7 @@ import {
 import { tokenValid } from "./origin_guard.ts";
 import { featureAllowed, type FeatureVerdict, type RegulatedFeature } from "./regulated_policy.ts";
 import { vaultDelete, vaultGet, vaultPut } from "./vault_store.ts";
+import { programPath } from "./exe_path.ts";
 
 export const ISSUE_ROUTES: readonly string[] = ["/api/issues", "/api/issues/prepare", "/api/issues/link", "/api/issues/linear/key", "/api/issues/linear/forget"];
 export const LINEAR_KEY_REF = "linear:apikey";
@@ -87,7 +88,10 @@ const runGh: GhRunner = async (args) => {
   let started = false;
   try {
     // stdin ignored and no TTY: gh never prompts. Same spawn as repo_probe.ts ghRepos (PATH resolves `gh`).
-    const p = Bun.spawn(["gh", ...args], { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+    // #885: gh by its absolute PATH location, never a bare name a folder could supply.
+    const gh = programPath("gh");
+    if (!gh) return { missing: true, code: -1, out: "", err: "" };
+    const p = Bun.spawn([gh, ...args], { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
     started = true;
     const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, GH_TIMEOUT_MS);
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -204,6 +208,8 @@ async function linear(d: IssueRouteDeps, key: string, body: { query: string; var
   try {
     const res = await (d.fetchImpl ?? fetch)(LINEAR_ENDPOINT, {
       method: "POST", headers: { Authorization: key, "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(LINEAR_TIMEOUT_MS),
+      // #885: never follow a redirect: the request carries the key, and a redirect could hand it to another host.
+      redirect: "error",
     });
     const json: unknown = await res.json().catch(() => null);
     answered = res.ok;
@@ -287,7 +293,12 @@ export async function handleIssueRoutes(req: Request, p: string, d: IssueRouteDe
     if (!got.ok) return fail(502, got.error);
     const branch = issueBranch(got.issue);
     const built = await buildIssuePrompt(got.issue, branch, d.scan);
-    if (!built.ok) return fail(422, built.error);
+    if (!built.ok) {
+      // S5 (#885): a ticket the scanner stops (or could not scan) is a security decision, so it is audited like
+      // every other scanner block; the reason names the ticket, never its text.
+      (d.emit ?? emitSecurityEvent)({ category: "scanner", type: "scanner_block", decision: "block", severity: "high", tool: "issues", reason: `${got.issue.key}: ${built.error}`.slice(0, 200) });
+      return fail(422, built.error);
+    }
     const plan: IssueStartPlan = { key: got.issue.key, mapKey: got.issue.mapKey, name: issueLaneName(got.issue), branch, cwd: d.workspace(), prompt: built.prompt };
     return ok(plan);
   }

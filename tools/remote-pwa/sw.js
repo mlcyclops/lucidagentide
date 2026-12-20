@@ -50,11 +50,14 @@ self.addEventListener("fetch", (e) => {
 // transcript, no room key, no link. The notification names the agent and what it needs. A payload that does not parse
 // still shows a generic notice (a push the user subscribed to must never be silent).
 // P-PUSHOPEN.1 (ADR-0797): `laneId` is the agent's opaque id; the notification keeps it so a tap opens that agent.
+// `who` is `Agent "<name>"`, or the bare "An agent" the engine sends when policy hides names (ADR-0804
+// notificationAgentName, the desktop's attention.ts rule), never `Agent "An agent"`.
+const HIDDEN_NAME = "An agent";
 const PUSH_TEXT = {
-  "needs-approval": (lane) => [`Agent "${lane}" needs your approval`, "Open LUCID Remote to allow or deny the request."],
-  "needs-input": (lane) => [`Agent "${lane}" is waiting on you`, "Open LUCID Remote to send the next prompt."],
-  stuck: (lane) => [`Agent "${lane}" is likely stuck`, "A running tool call shows no activity."],
-  done: (lane) => [`Agent "${lane}" finished its turn`, "Open LUCID Remote to review the result."],
+  "needs-approval": (who) => [`${who} needs your approval`, "Open LUCID Remote to allow or deny the request."],
+  "needs-input": (who) => [`${who} is waiting on you`, "Open LUCID Remote to send the next prompt."],
+  stuck: (who) => [`${who} is likely stuck`, "A running tool call shows no activity."],
+  done: (who) => [`${who} finished its turn`, "Open LUCID Remote to review the result."],
 };
 
 // An opaque lane id (desktop/collab/push_open.ts pushLaneId, the same pattern: this file is plain JS, not bundled).
@@ -66,7 +69,7 @@ function pushNotice(data) {
   const lane = data && typeof data.lane === "string" ? data.lane.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80) : "";
   const laneId = data ? laneIdOf(data.laneId) : null;
   if (!kind || !lane) return { title: "An agent needs you", body: "Open LUCID Remote to see which one.", tag: "lucid-attention", laneId };
-  const [title, body] = PUSH_TEXT[kind](lane);
+  const [title, body] = PUSH_TEXT[kind](lane === HIDDEN_NAME ? HIDDEN_NAME : `Agent "${lane}"`);
   return { title, body, tag: `lucid-attention:${laneId ?? lane}`, laneId };
 }
 

@@ -7,7 +7,9 @@
 import { describe, expect, test } from "bun:test";
 import { scrubChildEnv } from "./child_env.ts";
 import { parseRegistryPolicy, type ManagedConfig } from "./managed_config.ts";
+import { externalAgentPolicy } from "./external_agents.ts";
 import { FEATURES, featureVerdict, regulatedPosture, type PolicyContext, type RegulatedFeature } from "./regulated_policy.ts";
+import { terminalPolicy } from "./terminal_policy.ts";
 
 const ALL = Object.keys(FEATURES) as RegulatedFeature[];
 const ctx = (over: Partial<PolicyContext> = {}): PolicyContext => ({ managed: null, lockdown: false, enclaveHosts: new Set(), fips: false, ...over });
@@ -39,6 +41,21 @@ describe("regulated feature gate", () => {
     expect(allowed("linear", ctx({ managed: { security: { exec: { requireIsolation: true } }, features: { linear: true } } }))).toBe(true);
   });
 
+  // S6 (#885): a damaged policy file (managed_config marks it) is a regulated posture: what it required is unknown.
+  test("a damaged policy file keeps the regulated defaults, says the file cannot be read, and blocks the terminal and outside agents", () => {
+    const managed: ManagedConfig = { policyDamaged: "C:\\ProgramData\\LucidAgentIDE\\managed-config.json" };
+    expect(regulatedPosture(managed)).toBe(true);
+    for (const f of ["linear", "phonePush", "gitPush", "agentNames", "worktreeSetup"] as const) {
+      const v = featureVerdict(f, ctx({ managed }));
+      expect([v.allowed, v.by]).toEqual([false, "regulated"]);
+      expect(v.reason).toContain("cannot be read");
+    }
+    expect(terminalPolicy(managed)).toMatchObject({ allowed: false, managed: true, reason: expect.stringContaining("cannot be read") });
+    expect(terminalPolicy({ ...managed, terminal: { allow: true } }).allowed).toBe(true); // a valid file's explicit allow
+    const outside = externalAgentPolicy({ userEnabled: true, userLockdown: false, managed: { ...managed, externalAgents: { allow: true } }, fipsBy: [] });
+    expect(outside).toMatchObject({ allowed: false, managed: true, reason: expect.stringContaining("cannot be read") });
+  });
+
   test("CUI lockdown turns off what reaches a service that is not CUI-authorized; an admin switch cannot undo it", () => {
     const managed: ManagedConfig = { features: { github: true, linear: true, phonePush: true, gitPush: true, agentNames: true } };
     for (const f of ["github", "linear", "phonePush", "agentNames"] as const) expect(featureVerdict(f, ctx({ managed, lockdown: true })).by).toBe("lockdown");
@@ -54,9 +71,13 @@ describe("regulated feature gate", () => {
     expect(allowed("gitPush", ctx({ lockdown: true, managed: { security: { egress: { allowedHosts: ["git.corp.mil"] } } } }), "git.corp.mil")).toBe(true);
   });
 
-  test("FIPS turns phone push off; the egress host lists bound every feature that names a host", () => {
+  test("FIPS turns phone push, GitHub and Linear off; the egress host lists bound every feature that names a host", () => {
     expect(featureVerdict("phonePush", ctx({ fips: true })).by).toBe("fips");
-    expect(allowed("github", ctx({ fips: true }))).toBe(true);
+    // S2 (#885): FIPS required by any source (here no managed config at all) keeps gh and the Linear request off.
+    expect(featureVerdict("github", ctx({ fips: true }), { host: "api.github.com" }).by).toBe("fips");
+    expect(featureVerdict("linear", ctx({ fips: true }), { host: "api.linear.app" }).by).toBe("fips");
+    expect(allowed("gitPush", ctx({ fips: true }), "git.corp.mil")).toBe(true);
+    expect(allowed("github", ctx())).toBe(true);
     const deny = ctx({ managed: { security: { egress: { deniedHosts: ["api.linear.app"] } } } });
     expect(featureVerdict("linear", deny, { host: "api.linear.app" }).by).toBe("egress");
     const only = ctx({ managed: { security: { egress: { allowedHosts: ["git.corp.mil"] } } } });

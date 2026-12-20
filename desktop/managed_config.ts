@@ -262,6 +262,10 @@ export interface ManagedConfig {
    *  host lists still apply on top. GPO flat values (DWORD): FeatureGitHub, FeatureLinear, FeaturePhonePush,
    *  FeatureGitPush, FeatureCoordinator, NotificationAgentNames, FeatureWorktreeSetup. */
   features?: ManagedFeatures;
+  /** Set by this module, never by an admin: the path of a policy file that is there but cannot be parsed (S6, #885).
+   *  It is a regulated posture (regulated_policy.regulatedPosture) and blocks outside agents, so a damaged policy
+   *  never leaves a managed machine open. */
+  policyDamaged?: string;
   /** Reserved/extensible: pinned mcpServers, BI endpoint, etc. */
   [k: string]: unknown;
 }
@@ -297,16 +301,19 @@ let cached: { config: ManagedConfig | null; path: string | null } | undefined;
 /** The GPO registry policy, read (reg.exe spawned) once per process and shared by both readers. */
 let cachedRegistry: { config: ManagedConfig | null; path: string | null } | undefined;
 
-/** First trustworthy policy FILE candidate (the canonical MDM channel). Null ⇒ no file policy. */
+/** First trustworthy policy FILE candidate (the canonical MDM channel). Null ⇒ no file policy. S6 (#885): a policy
+ *  file that is there but cannot be parsed is never read as "unmanaged". The next candidate still applies, and the
+ *  result carries `policyDamaged` (alone when no candidate parses), which keeps the features only managed policy
+ *  controls off (regulated_policy.regulatedPosture, external_agents.externalAgentPolicy) until it is repaired. */
 function fileConfig(): { config: ManagedConfig | null; path: string | null } {
+  let damaged: string | null = null;
   for (const p of candidatePaths()) {
     if (!existsSync(p) || !trustworthy(p)) continue;
-    try {
-      const c = JSON.parse(readFileSync(p, "utf8"));
-      if (c && typeof c === "object") return { config: c as ManagedConfig, path: p };
-    } catch { /* malformed admin file → run unmanaged rather than lock users out */ }
+    const c = policyFileAt(p);
+    if (c) return { config: damaged ? { ...c, policyDamaged: damaged } : c, path: p };
+    damaged ??= p;
   }
-  return { config: null, path: null };
+  return damaged ? { config: { policyDamaged: damaged }, path: damaged } : { config: null, path: null };
 }
 
 /** Load + cache the effective managed config: the Windows Group-Policy registry (admin-only HKLM)

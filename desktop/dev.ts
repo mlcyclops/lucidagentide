@@ -149,7 +149,7 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
-import { runPrecheck } from "./job_precheck.ts"; // P-JOBPRE.1 (ADR-0788): job precheck under the lane's containment
+import { precheckSaveRefusal, runPrecheck } from "./job_precheck.ts"; // P-JOBPRE.1 (ADR-0788): job precheck under the lane's containment
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
@@ -1994,7 +1994,8 @@ function ledgerLookup(target: { laneId?: string; name: string; cwd: string }): L
 }
 const jobScheduler = new JobScheduler({
   lanes: async () => (await fleet.status()).lanes.map((l) => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove })),
-  laneBusy: (id) => fleet.laneRunning(id),
+  // #885: a lane its worktree setup holds stages a prompt instead of running it, so the job waits as for a busy lane.
+  laneBusy: (id) => fleet.laneRunning(id) || fleet.laneHeld(id),
   prompt: (laneId, text, sink) => fleet.prompt(laneId, text, sink),
   recover: async (hit) => {
     let resume: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } | undefined;
@@ -7136,6 +7137,9 @@ return Bun.serve({
       if (p === "/api/jobs" && req.method === "POST") {
         const v = normalizeJobSpec(await readBody<unknown>(req));
         if (!v.ok) return json({ ok: false, error: v.reason });
+        // S8 (#885): a precheck the policy refuses on every fire is refused when it is saved.
+        const preRefused = precheckSaveRefusal(v.spec.precheck, () => managedRequireIsolation(managedConfig().config));
+        if (preRefused) return json({ ok: false, error: preRefused });
         const job = createScheduledJob(v.spec);
         saveJobs([job, ...loadJobs()]);
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `created ${job.name} [${job.id}] ${job.cron}${job.armed ? " armed" : " disarmed"}`.slice(0, 200) });
@@ -7149,6 +7153,9 @@ return Bun.serve({
         if (!current) return json({ ok: false, error: "no such job" });
         const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, precheck: current.precheck, precheckTimeoutSec: current.precheckTimeoutSec, graceMinutes: current.graceMinutes, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
+        // S8 (#885): setting a precheck the policy refuses is refused; an edit that leaves it alone still saves.
+        const preRefused = "precheck" in patch ? precheckSaveRefusal(merged.spec.precheck, () => managedRequireIsolation(managedConfig().config)) : null;
+        if (preRefused) return json({ ok: false, error: preRefused });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
         const rearmed = merged.spec.armed && (!current.armed || current.suspended);

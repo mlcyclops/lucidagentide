@@ -208,21 +208,26 @@ export async function handleWorktreeRoutes(req: Request, p: string, ctx: Worktre
     ctx.holdOpen?.(req);
     const path = typeof b.path === "string" ? b.path : "";
     if (!path) return refuse("no worktree named");
+    // The folder must be one of this repository's LUCID worktrees (git lists it under <root>.lucid-worktrees)
+    // BEFORE anything is stopped: a request naming the main checkout, a drive root or any other folder ends no
+    // agent and cancels no setup (#885).
+    const listed = await listLaneWorktrees(root);
+    if (!listed.ok) return refuse(`git could not list the worktrees: ${listed.reason}`);
+    const row = listed.worktrees.find((w) => folderKey(w.path) === folderKey(path));
+    if (!row) return refuse("that folder is not a LUCID worktree of this repository any more. Refresh the list.");
     // A plain Remove that git is going to refuse (uncommitted changes, a lock) is refused here, before the agent
     // working in the folder is stopped for nothing; the refusal offers Force remove.
-    if (b.force !== true) {
-      const listed = await listLaneWorktrees(root);
-      const row = listed.ok ? listed.worktrees.find((w) => folderKey(w.path) === folderKey(path)) : undefined;
-      const why = row && !row.stale ? [row.dirty ? `it has ${row.dirty} uncommitted change${row.dirty === 1 ? "" : "s"}` : "", row.locked !== null ? "it is locked" : ""].filter(Boolean).join(" and ") : "";
+    if (b.force !== true && !row.stale) {
+      const why = [row.dirty ? `it has ${row.dirty} uncommitted change${row.dirty === 1 ? "" : "s"}` : "", row.locked !== null ? "it is locked" : ""].filter(Boolean).join(" and ");
       if (why) return reply({ ok: true, data: { ok: false, error: `git refuses to remove it: ${why}. Force remove discards the changes and removes it anyway.`, canForce: true, repo: await repoView(root, ctx) } });
     }
     // The agent working in the folder ends first, and a setup still running there is stopped, so neither keeps
     // files open while git removes it.
-    const lane = laneIn(path, ctx.lanes());
+    const lane = laneIn(row.path, ctx.lanes());
     if (lane) await ctx.endLane(lane.id);
-    const runLane = lane?.id ?? ctx.runs.all().find((r) => folderKey(r.path) === folderKey(path))?.laneId;
+    const runLane = lane?.id ?? ctx.runs.all().find((r) => folderKey(r.path) === folderKey(row.path))?.laneId;
     if (runLane) await ctx.runs.cancel(runLane);
-    const r = await removeLaneWorktreeAt(root, path, b.force === true);
+    const r = await removeLaneWorktreeAt(root, row.path, b.force === true);
     if (!r.ok) return reply({ ok: true, data: { ok: false, error: r.reason, canForce: r.canForce, repo: await repoView(root, ctx) } });
     if (runLane) ctx.runs.forget(runLane);
     return reply({ ok: true, data: { ok: true, branch: r.branch, branchDeleted: r.branchDeleted, note: r.note, endedLane: lane?.name ?? null, repo: await repoView(root, ctx) } });

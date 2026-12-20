@@ -48,7 +48,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { GitAi, MESSAGE_MAX, type CommitFailureKind, type FailureView, type Run, type ScanVerdict } from "../git_ai.ts";
+import { FILES_MAX, GitAi, MESSAGE_MAX, plainText, type CommitFailureKind, type FailureView, type Run, type ScanVerdict } from "../git_ai.ts";
 import { readLaneReview } from "../lane_review.ts";
 import type { LaneReviewResult } from "../lane_review_model.ts";
 import { readRepoSetup, REPO_SETUP_FILE, setupPlan, WorktreeSetupRuns, type LaneWorktreeRef, type RepoSetupFile, type SetupRun, type WorktreeSetupDeps } from "../worktree_setup.ts";
@@ -327,11 +327,17 @@ export class ControllerChanges {
     return ok({ snapshot: snap.id, part, parts, size: snap.bytes.length, sha256: snap.sha256, chunk });
   }
 
-  /** Why the lane's worktree cannot be committed from here, or null once everything in it is staged. */
-  async #prepare(cwd: string): Promise<string | null> {
+  /** Why git cannot be used in the lane's worktree from here, or null. */
+  async #repoRefusal(cwd: string): Promise<string | null> {
     const top = await this.#d.git(cwd, ["rev-parse", "--show-toplevel"], GIT_MS);
     if (top.refused) return top.refused; // host_git: a config key that could make git run a program, named
-    if (top.code !== 0 || !top.out.trim()) return "This agent's folder is not a git repository.";
+    return top.code !== 0 || !top.out.trim() ? "This agent's folder is not a git repository." : null;
+  }
+
+  /** Why the lane's worktree cannot be committed from here, or null once everything in it is staged. */
+  async #prepare(cwd: string): Promise<string | null> {
+    const refused = await this.#repoRefusal(cwd);
+    if (refused) return refused;
     const add = await this.#d.git(cwd, ["-c", `core.hooksPath=${NO_HOOKS}`, "add", "-A"], GIT_MS);
     return add.code === 0 ? null : `git could not stage the agent's changes: ${(add.err.trim().split("\n").pop() ?? "").slice(0, 200) || "unknown error"}`;
   }
@@ -348,12 +354,23 @@ export class ControllerChanges {
     return { waiting: this.#jobs.get(laneId)?.askId ?? null, last: this.#last.get(laneId) ?? null };
   }
 
+  /** A read (the GET the hub polls while the agent works): it never stages or writes the index (#885). The files are
+   *  what the commit's own `git add -A` would take, from `git status` (untracked included, ignored files not) with
+   *  optional locks off, so not even the index's stat cache is rewritten. */
   async #status(c: ChangesCall): Promise<ChangesReply> {
-    const prep = await this.#prepare(c.cwd);
-    if (prep) return refuse(prep);
-    const [s, hooks] = await Promise.all([this.#ai.status(c.laneId), this.#hooks(c.cwd)]);
+    const refused = await this.#repoRefusal(c.cwd);
+    if (refused) return refuse(refused);
+    const [s, hooks, changed] = await Promise.all([
+      this.#ai.status(c.laneId),
+      this.#hooks(c.cwd),
+      this.#d.git(c.cwd, ["--no-optional-locks", "-c", `core.hooksPath=${NO_HOOKS}`, "-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"], GIT_MS),
+    ]);
     if (!s.ok) return refuse(s.error);
-    return ok({ ...s.data, hooks, commit: this.#commitState(c.laneId) });
+    if (changed.refused) return refuse(changed.refused);
+    if (changed.code !== 0) return refuse(`git could not read the agent's changes: ${(changed.err.trim().split("\n").pop() ?? "").slice(0, 200) || "unknown error"}`);
+    // Each -z entry is "XY <path>" (renames off, so one path each).
+    const all = changed.out.split("\0").filter((e) => e.length > 3).map((e) => plainText(e.slice(3)));
+    return ok({ ...s.data, files: all.slice(0, FILES_MAX), filesMore: Math.max(0, all.length - FILES_MAX), hooks, commit: this.#commitState(c.laneId) });
   }
 
   async #draft(c: ChangesCall): Promise<ChangesReply> {

@@ -17,7 +17,7 @@ import { basename, posix, win32 } from "node:path";
 import { scrubChildEnv } from "./child_env.ts";
 import { findOnPath, insideWorktree, pathEnvFrom, envValue, systemShell, type IsExec, isExecutable } from "./external_agents.ts";
 import type { ManagedConfig } from "./managed_config.ts";
-import { regulatedPosture } from "./regulated_policy.ts";
+import { damagedPolicyReason, regulatedPosture } from "./regulated_policy.ts";
 
 // ── managed switch ───────────────────────────────────────────────────────────────────────────────────
 
@@ -39,7 +39,8 @@ export function terminalPolicy(mc: ManagedConfig | null): TerminalPolicyView {
     const org = typeof mc.orgName === "string" && mc.orgName.trim() ? mc.orgName.trim() : undefined;
     const reason = allow === false
       ? `${org ?? "Your organization"} turned the built-in terminal off.`
-      : `${org ?? "Your organization"} runs LUCID under a regulated policy, so the built-in terminal is off until an admin sets TerminalAllow=1.`;
+      : damagedPolicyReason(mc, "the built-in terminal")
+        ?? `${org ?? "Your organization"} runs LUCID under a regulated policy, so the built-in terminal is off until an admin sets TerminalAllow=1.`;
     return { allowed: false, reason, managed: true, ...(org ? { org } : {}) };
   }
   return { allowed: true, reason: "", managed: false };
@@ -135,6 +136,8 @@ export function defaultShell(env: Record<string, string | undefined>, platform: 
 }
 
 const SAFE_ARG = /^[^\0\r\n]{0,4096}$/;
+/** Characters cmd.exe treats as syntax anywhere on a line it runs. */
+const CMD_SYNTAX = /["%^&|<>!]/;
 
 /** A program the engine was asked to run (P-TERM.2's handoff API): an absolute path, or a bare name found on PATH
  *  (absolute PATH entries only). Arguments are passed as they are, one per element; none may hold NUL or a line
@@ -147,10 +150,13 @@ export function resolveCommand(command: string, args: readonly string[], env: Re
   else if (/^[A-Za-z0-9_.+-]{1,128}$/.test(command)) program = findOnPath(command, pathEnvFrom(env, platform), isExec);
   if (!program) return null;
   const label = program.split(/[\\/]/).pop() || program;
-  // Windows cannot start a .cmd or .bat by itself: it runs through cmd.exe /d /c by absolute path.
+  // Windows cannot start a .cmd or .bat by itself: it runs through cmd.exe /d /c by absolute path. cmd.exe re-parses
+  // that whole line, quotes or not, so neither the path nor any argument may hold a character it reads as syntax
+  // (`&|<>^` chain or redirect, `%` and `!` expand, `"` ends the quoting): one such argument would run a second
+  // command outside the one the user named (#885).
   if (platform === "win32" && /\.(cmd|bat)$/i.test(program)) {
     const cmd = systemShell(envValue(env, "ComSpec"), envValue(env, "SystemRoot"));
-    if (!cmd || /["%^&|<>!]/.test(program)) return null;
+    if (!cmd || CMD_SYNTAX.test(program) || args.some((a) => CMD_SYNTAX.test(a))) return null;
     return { program: cmd, args: ["/d", "/c", program, ...args], label };
   }
   return { program, args: [...args], label };

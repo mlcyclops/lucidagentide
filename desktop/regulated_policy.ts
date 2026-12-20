@@ -6,8 +6,8 @@
 //
 //   feature       reaches                              off by default under a    CUI lockdown          FIPS
 //                                                      regulated managed posture
-//   github        GitHub through the gh CLI            no                        off                   -
-//   linear        api.linear.app                       yes                       off                   -
+//   github        GitHub through the gh CLI            no                        off                   off
+//   linear        api.linear.app                       yes                       off                   off
 //   phonePush     the phone vendors' push services     yes                       off                   off
 //   gitPush       the repository's remote (and gh)     yes                       local, enclave or     -
 //                                                                                org-allowed hosts only
@@ -48,8 +48,9 @@ interface FeatureSpec {
 }
 
 export const FEATURES: Readonly<Record<RegulatedFeature, FeatureSpec>> = {
-  github: { label: "GitHub through the gh CLI", gpo: "FeatureGitHub", regulatedDefaultOff: false, lockdown: "off", reaches: "GitHub", fipsOff: false },
-  linear: { label: "Linear issues", gpo: "FeatureLinear", regulatedDefaultOff: true, lockdown: "off", reaches: "Linear", fipsOff: false },
+  // S2 (#885): gh's TLS (Go crypto) and the Linear request (the engine's own fetch) do not go through LUCID's FIPS module.
+  github: { label: "GitHub through the gh CLI", gpo: "FeatureGitHub", regulatedDefaultOff: false, lockdown: "off", reaches: "GitHub", fipsOff: true },
+  linear: { label: "Linear issues", gpo: "FeatureLinear", regulatedDefaultOff: true, lockdown: "off", reaches: "Linear", fipsOff: true },
   phonePush: { label: "Phone push", gpo: "FeaturePhonePush", regulatedDefaultOff: true, lockdown: "off", reaches: "the phone vendors' push services", fipsOff: true },
   gitPush: { label: "Push and Create PR", gpo: "FeatureGitPush", regulatedDefaultOff: true, lockdown: "host", reaches: "the repository's remote", fipsOff: false },
   coordinator: { label: "Coordinator agents", gpo: "FeatureCoordinator", regulatedDefaultOff: false, lockdown: "none", reaches: "", fipsOff: false },
@@ -71,9 +72,15 @@ export interface PolicyContext {
 export type FeatureBlocker = "managed" | "regulated" | "fips" | "lockdown" | "egress";
 export interface FeatureVerdict { allowed: boolean; by: FeatureBlocker | null; reason: string }
 
-/** A managed config that requires the gov gateway, a FIPS module or exec isolation. */
+/** A managed config that requires the gov gateway, a FIPS module or exec isolation, or one whose policy file is
+ *  damaged (S6, #885: what it required cannot be known, so the regulated defaults hold). */
 export function regulatedPosture(mc: ManagedConfig | null): boolean {
-  return !!mc && (managedAsksageOnly(mc) || managedRequireFips(mc) || managedRequireIsolation(mc));
+  return !!mc && (!!mc.policyDamaged || managedAsksageOnly(mc) || managedRequireFips(mc) || managedRequireIsolation(mc));
+}
+
+/** The refusal for a damaged policy file, or null. */
+export function damagedPolicyReason(mc: ManagedConfig | null, what: string): string | null {
+  return mc?.policyDamaged ? `The managed policy file ${mc.policyDamaged} cannot be read, so LUCID keeps ${what} off until an administrator repairs it.` : null;
 }
 
 const norm = (h: string): string => h.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -90,6 +97,8 @@ export function featureVerdict(feature: RegulatedFeature, ctx: PolicyContext, ta
   const Org = org.charAt(0).toUpperCase() + org.slice(1);
   if (value === false) return block("managed", `${Org} turned off ${spec.label} (${spec.gpo}).`);
   if (spec.regulatedDefaultOff && value !== true && regulatedPosture(ctx.managed)) {
+    const damaged = damagedPolicyReason(ctx.managed, spec.label);
+    if (damaged) return block("regulated", damaged);
     return block("regulated", `${Org}'s regulated policy (CUI, FIPS or required isolation) keeps ${spec.label} off. An administrator can turn it on with ${spec.gpo}=1.`);
   }
   if (spec.fipsOff && ctx.fips) return block("fips", `LUCID keeps ${spec.label} off while a FIPS 140-validated crypto module is required: its encryption does not go through LUCID's FIPS module.`);

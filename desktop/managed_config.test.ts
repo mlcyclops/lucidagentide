@@ -320,6 +320,35 @@ describe("requireFips is the OR of every policy source (no source can turn it of
     expect(managedRequireFipsBy().some((s) => s.includes("LUCID_MANAGED_CONFIG"))).toBe(true);
   });
 
+  // S6 (#885): a damaged policy file is never "unmanaged".
+  test("live: a damaged policy file is a managed config marked damaged; absent is unmanaged", () => {
+    const root = mkdtempSync(join(tmpdir(), "lucid-damaged-policy-"));
+    roots.push(root);
+    process.env.ProgramData = join(root, "ProgramData"); // no machine file on the win32 path
+    for (const text of ["{ \"security\": ", "[]", "null", "\u0000\u0001"]) {
+      const p = join(root, `bad-${text.length}.json`);
+      writeFileSync(p, text);
+      process.env.LUCID_MANAGED_CONFIG = p;
+      __resetManagedCache();
+      expect(managedConfig().config).toMatchObject({ policyDamaged: p }); // (a machine GPO, if any, merges under it)
+    }
+    process.env.LUCID_MANAGED_CONFIG = join(root, "absent.json");
+    __resetManagedCache();
+    expect(managedConfig().config?.policyDamaged).toBeUndefined();
+  });
+
+  test.skipIf(process.platform !== "win32")("live: a damaged LUCID_MANAGED_CONFIG still lets the machine file apply, marked damaged", () => {
+    const root = mkdtempSync(join(tmpdir(), "lucid-damaged-policy-"));
+    roots.push(root);
+    process.env.ProgramData = join(root, "ProgramData");
+    policyFile(join(root, "ProgramData", "LucidAgentIDE"), ON);
+    const bad = join(root, "bad.json");
+    writeFileSync(bad, "{");
+    process.env.LUCID_MANAGED_CONFIG = bad;
+    __resetManagedCache();
+    expect(managedConfig().config).toMatchObject({ policyDamaged: bad, security: { crypto: { requireFips: true } } });
+  });
+
   test.skipIf(process.platform !== "win32")("live: a user LUCID_MANAGED_CONFIG saying false cannot override the machine file saying true", () => {
     const root = mkdtempSync(join(tmpdir(), "lucid-fips-policy-"));
     roots.push(root);

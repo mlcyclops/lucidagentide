@@ -166,8 +166,17 @@ describe("ADR-0799: commit help on the spoke", () => {
     const cwd = await e.cwdOf(lane.id);
     writeFileSync(join(cwd, "src", "b.ts"), "export const b = 1;\n");
 
+    // #885: commit-status is a read: it lists what the commit would take (changed and new files) and stages nothing.
+    writeFileSync(join(cwd, "src", "a.ts"), "export const a = 2;\n");
+    writeFileSync(join(cwd, "notes.txt"), "new file\n");
+    const listed = await e.status(pairing, lane.id);
+    expect([...(listed.files as string[])].sort()).toEqual(["notes.txt", "src/a.ts", "src/b.ts"]);
+    expect(git(cwd, "diff", "--cached", "--name-only").out).toBe("");
+    rmSync(join(cwd, "notes.txt"));
+    git(cwd, "checkout", "--", "src/a.ts");
     const s = await e.status(pairing, lane.id);
-    expect(s.files).toEqual(["src/b.ts"]); // everything the agent changed, staged on the spoke
+    expect(s.files).toEqual(["src/b.ts"]); // everything the agent changed, as the commit would stage it
+    expect(git(cwd, "diff", "--cached", "--name-only").out).toBe("");
     expect(s.hooks).toEqual([]);
     expect((await e.call("commit-draft", pairing, { laneId: lane.id })).json.data).toMatchObject({ message: "Add b" });
     const done = await e.call("commit", pairing, { laneId: lane.id, message: "Add b" });

@@ -46,6 +46,8 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { system32Exe } from "./exe_path.ts";
+import { systemShell } from "./external_agents.ts";
 import { buildRedactor, type VaultSecret } from "../harness/omp/vault_redact_extension.ts";
 import { writeAtomic } from "./atomic_file.ts";
 import { liveProviderNames, scrubChildEnv } from "./child_env.ts";
@@ -302,7 +304,8 @@ export function setupRedactor(env: Readonly<Record<string, string | undefined>>)
  *  /bin/sh. Its own process group on POSIX so a timeout can end the whole tree. */
 function startShell(command: string, cwd: string, env: NodeJS.ProcessEnv): ChildProcess {
   if (process.platform === "win32") {
-    const comspec = env.ComSpec || process.env.ComSpec || "cmd.exe";
+    // #885: cmd.exe by absolute path (systemShell); a bare "cmd.exe" is looked up in the new worktree first.
+    const comspec = systemShell(env.ComSpec ?? process.env.ComSpec, env.SystemRoot ?? process.env.SystemRoot) ?? system32Exe("cmd.exe");
     return spawn(comspec, ["/d", "/s", "/c", `"${command}"`], { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: true });
   }
   return spawn("/bin/sh", ["-c", command], { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: true });

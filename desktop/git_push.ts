@@ -53,6 +53,7 @@ import {
   type GhState, type GitAiDeps, type PrInfo, type Reply, type RunResult,
 } from "./git_ai.ts";
 import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
+import { managedRequireIsolation } from "./managed_config.ts";
 import { featureAllowed, featureVerdict, livePolicyContext, type FeatureTarget, type FeatureVerdict, type RegulatedFeature } from "./regulated_policy.ts";
 
 /** GitPush's deps: git_ai's, plus the regulated policy and the audit sink a push that runs is recorded in (default
@@ -61,10 +62,16 @@ import { featureAllowed, featureVerdict, livePolicyContext, type FeatureTarget, 
 export interface GitPushDeps extends GitAiDeps {
   pushPolicy?: (feature: RegulatedFeature, tool: string, target: FeatureTarget | undefined, audit: boolean) => FeatureVerdict;
   audit?: (e: SecurityEventInput) => void;
+  /** Whether the managed policy requires agent commands to run isolated (default managed_config's RequireIsolation). */
+  isolationRequired?: () => boolean;
 }
 
 /** The host Create PR's gh calls reach. */
 const GITHUB_API = "api.github.com";
+
+/** The repository's own hooks a `git push` can run on this computer: pre-push before it sends, reference-transaction as
+ *  it updates the remote-tracking ref. */
+export const PUSH_HOOKS = ["pre-push", "reference-transaction"] as const;
 
 // ── caps ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -133,7 +140,24 @@ export function shownUrl(url: string): string {
 export function pushHost(url: string): { host: string | null } | null {
   const u = url.trim();
   if (!u) return null;
-  if (/^file:\/\//i.test(u) || /^[a-z]:[\\/]/i.test(u) || /^[\\/.~]/.test(u)) return { host: null };
+  // #885: a UNC path (`\\server\share`, `//server/share`, `\\?\UNC\server\share`) and `file://server/...` reach
+  // another machine over SMB, so they name that server; only `file:///`, `file://localhost/` and a drive or device
+  // path (`\\?\C:\`, `\\.\C:\`) are this machine. `\\?\` and `\\.\` with anything else is unreadable: refused.
+  const file = /^file:\/\/([^/]*)\//i.exec(u);
+  if (file) {
+    const host = file[1]!.replace(/^\[|\]$/g, "").toLowerCase();
+    return host === "" || host === "localhost" ? { host: null } : { host };
+  }
+  if (/^file:/i.test(u)) return null;
+  if (/^[\\/]{2}[?.][\\/]/.test(u)) {
+    const unc = /^[\\/]{2}[?.][\\/]unc[\\/]([^\\/]+)[\\/]/i.exec(u);
+    if (unc) return { host: unc[1]!.toLowerCase() };
+    return /^[\\/]{2}[?.][\\/][a-z]:[\\/]/i.test(u) ? { host: null } : null;
+  }
+  const share = /^[\\/]{2}([^\\/]+)[\\/]/.exec(u);
+  if (share) return { host: share[1]!.toLowerCase() };
+  if (/^[\\/]{2}/.test(u)) return null;
+  if (/^[a-z]:[\\/]/i.test(u) || /^[\\/.~]/.test(u)) return { host: null };
   const full = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?(\[[^\]/]+\]|[^/:?#]+)/i.exec(u);
   if (full) return { host: full[1]!.replace(/^\[|\]$/g, "").toLowerCase() };
   if (u.includes("::")) return null;
@@ -142,10 +166,12 @@ export function pushHost(url: string): { host: string | null } | null {
   return u.includes(":") ? null : { host: null }; // git reads a bare relative name with no colon as a folder
 }
 
-/** PURE: the digest Push and Create PR send back: the remote's fetch URLs (gh resolves the repository from them) and
- *  its push URLs (where git sends the commits). */
-export function remoteUrlKey(fetchUrls: string, pushUrls: string): string {
-  return createHash("sha256").update(`${fetchUrls.trim()}\0${pushUrls.trim()}`).digest("hex").slice(0, 32);
+/** PURE: the digest Push and Create PR send back: the remote's fetch URLs (gh resolves the repository from them), its
+ *  push URLs (where git sends the commits) and the push target (the remote and the upstream branch from
+ *  `branch.<name>.remote` / `.merge`, "" with no upstream), so an agent repointing the upstream at a branch the user was
+ *  never shown changes the digest just as a new URL does (#885). */
+export function remoteUrlKey(fetchUrls: string, pushUrls: string, target = ""): string {
+  return createHash("sha256").update(`${fetchUrls.trim()}\0${pushUrls.trim()}\0${target}`).digest("hex").slice(0, 32);
 }
 
 /** PURE: whether a remote branch is the repository's default: main, master, or the one the remote's HEAD names. */
@@ -178,6 +204,12 @@ export interface PushFacts {
   urlWas: string;
   /** The repository's own pre-push hook is there, so Push runs it first (said before the press: an agent can write it). */
   prePush: boolean;
+  /** Every PUSH_HOOKS hook the repository has (pre-push, and reference-transaction, which runs as the push updates the
+   *  remote-tracking ref), named before the press. Absent reads as none. */
+  pushHooks?: string[];
+  /** Why Push and force push are refused for the repository's hooks (a managed RequireIsolation and a PUSH_HOOKS hook
+   *  present), or absent. Unlike `blocked` it leaves Create PR alone: opening a pull request runs no hook. */
+  hookBlocked?: string;
   /** The hosts `remote`'s push URLs reach ("local" for a folder on this machine); hostnames only, never a URL. */
   hosts: string[];
   /** Why this machine's policy (managed switch, regulated default, CUI lockdown, egress host lists) does not push
@@ -190,12 +222,16 @@ export interface PushView extends PushFacts { canPush: boolean; canForce: boolea
  *  upstream the branch diverged from, and never the default branch. */
 export function describePush(f: PushFacts): PushView {
   const moved = f.state === "ready" && f.urlWas ? `${f.remote}'s address changed (it was ${f.urlWas}). Check the address below before you push. ` : "";
-  const v = (canPush: boolean, canForce: boolean, text: string): PushView => ({ ...f, canPush, canForce, text: moved + text });
+  // The panel names pre-push itself; any other hook a push runs is named here (#885).
+  const others = (f.pushHooks ?? []).filter((h) => h !== "pre-push");
+  const hooks = f.state === "ready" && !f.blocked && !f.hookBlocked && others.length ? ` Push also runs this repository's ${others.join(" and ")} hook${others.length === 1 ? "" : "s"}.` : "";
+  const v = (canPush: boolean, canForce: boolean, text: string): PushView => ({ ...f, canPush, canForce, text: moved + text + hooks });
   if (f.state === "detached") return v(false, false, "No branch is checked out (detached HEAD), so there is nothing to push. Check out a branch first.");
   if (f.state === "bad-name") return v(false, false, `LUCID does not push a branch or remote whose name it cannot pass to git safely (${f.branch}). Push it from a terminal.`);
   if (f.state === "no-remote") return v(false, false, "This repository has no remote, so there is nowhere to push. Add one in a terminal (git remote add origin <url>).");
   if (f.state === "pick-remote") return v(false, false, "This repository has several remotes and none is named origin. Push once from a terminal to choose one; after that LUCID pushes there.");
   if (f.blocked) return v(false, false, f.blocked);
+  if (f.hookBlocked) return v(false, false, f.hookBlocked);
   const up = f.upstream;
   if (!up || up.gone) {
     const commits = f.ahead ? ` (${plural(f.ahead, "commit")} not on ${f.remote})` : "";
@@ -397,11 +433,16 @@ export class GitPush {
     return { ok: r.code === 0, out: r.out };
   }
 
-  /** Whether the repository's own pre-push hook (`<common git dir>/hooks/pre-push`, the only one a push runs) is there. */
-  async #prePush(cwd: string): Promise<boolean> {
+  /** The PUSH_HOOKS present in the repository's own hooks folder (`<common git dir>/hooks`, the only one a push runs). */
+  async #pushHooks(cwd: string): Promise<string[]> {
     const r = await this.#git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     const common = r.ok ? r.out.trim() : "";
-    return !!common && this.#d.hookExists(join(common, "hooks", "pre-push"));
+    return common ? PUSH_HOOKS.filter((h) => this.#d.hookExists(join(common, "hooks", h))) : [];
+  }
+
+  /** Whether the managed policy requires agent commands to run isolated. An unreadable answer is "yes" (fail-closed). */
+  #isolated(): boolean {
+    try { return (this.#d.isolationRequired ?? managedRequireIsolation)(); } catch { return true; }
   }
 
   async #facts(cwd: string, audit: boolean): Promise<PushFacts> {
@@ -421,18 +462,26 @@ export class GitPush {
     const remote = up?.remote ?? pickRemote(remotes);
     if (!remote) return { ...none, state: "pick-remote", branch };
     if (!safeRefName(remote) || (up && !safeRefName(up.branch))) return { ...none, state: "bad-name", branch: up ? `${remote}/${up.branch}` : remote };
-    const [fetchUrls, pushUrls, headRef, prePush] = await Promise.all([
+    const [fetchUrls, pushUrls, headRef, pushHooks] = await Promise.all([
       this.#git(cwd, ["remote", "get-url", "--all", remote]),
       this.#git(cwd, ["remote", "get-url", "--push", "--all", remote]),
       this.#git(cwd, ["symbolic-ref", "-q", `refs/remotes/${remote}/HEAD`]),
-      this.#prePush(cwd),
+      this.#pushHooks(cwd),
     ]);
+    const prePush = pushHooks.includes("pre-push");
     if (!fetchUrls.ok || !pushUrls.ok || !pushUrls.out.trim()) return { ...none, state: "no-remote", branch };
     const url = pushUrls.out.split("\n").map(shownUrl).filter(Boolean).join(", ");
-    const urlKey = remoteUrlKey(fetchUrls.out, pushUrls.out);
+    const urlKey = remoteUrlKey(fetchUrls.out, pushUrls.out, `${remote}\0${up ? up.branch : ""}`);
     const known = this.#known.get(cwd);
     if (!known) this.#known.set(cwd, { key: urlKey, url });
-    const addr = { url, urlKey, urlWas: known && known.key !== urlKey ? known.url : "", prePush, ...this.#pushGate(pushUrls.out, audit) };
+    const gate = this.#pushGate(pushUrls.out, audit);
+    // #885: under a managed RequireIsolation a repository hook would run on this computer, outside the sandbox, as
+    // the user; the agent can write it. Push is refused while one is there (and a push runs with no hooks at all).
+    const hookRefusal = !gate.blocked && pushHooks.length > 0 && this.#isolated()
+      ? `Your organization's policy requires agent commands to run isolated, and this repository's ${pushHooks.join(" and ")} hook${pushHooks.length === 1 ? "" : "s"} would run on this computer outside the sandbox, so LUCID does not push here. Push from a terminal, or remove the hook.`
+      : "";
+    // urlWas calls out a changed ADDRESS; a changed upstream alone changes the digest (Push refuses) but not the URL.
+    const addr = { url, urlKey, urlWas: known && known.key !== urlKey && known.url !== url ? known.url : "", prePush, pushHooks, ...gate, ...(hookRefusal ? { hookBlocked: hookRefusal } : {}) };
     const prefix = `refs/remotes/${remote}/`;
     const headName = plainText(headRef.out).trim();
     const defaultBranch = headRef.ok && headName.startsWith(prefix) ? headName.slice(prefix.length) : "";
@@ -453,7 +502,7 @@ export class GitPush {
   /** The refusal when the remote's address is not the one the panel showed (`urlKey` from the view), or null. */
   #addressRefusal(v: Pick<PushView, "url" | "urlKey">, rawKey: unknown): string | null {
     if (typeof rawKey === "string" && rawKey && rawKey === v.urlKey) return null;
-    return `The remote's address changed since the panel read it. It now points at ${v.url || "nothing"}. Check it, then press the button again.`;
+    return `The remote's address or the branch a push goes to changed since the panel read it. It now points at ${v.url || "nothing"}. Check it, then press the button again.`;
   }
 
   /** After a push or pull request the user pressed: the address they sent to is the one later changes are told from. */
@@ -472,18 +521,20 @@ export class GitPush {
   }
 
   async #run(cwd: string, v: PushView, force: boolean, args: string[], success: string): Promise<Reply<PushOutcome>> {
-    if (v.blocked) return refuse(v.blocked); // never reached past the callers' checks; kept so no push skips the gate
+    const barred = v.blocked || v.hookBlocked;
+    if (barred) return refuse(barred); // never reached past the callers' checks; kept so no push skips the gate
     const target = v.upstream && !v.upstream.gone ? `${v.upstream.remote}/${v.upstream.branch}` : `${v.remote}/${v.branch}`;
     this.#audit({
       category: "egress", type: "egress_decision", decision: "allow", severity: "medium", tool: "git-push",
       reason: `${v.hosts.join(",") || "local"} ${target}${force ? " force-with-lease" : ""}`.slice(0, 199),
     });
-    // The pre-push hook runs from the repository's own hooks folder only (the section named it before this press).
-    const r = await this.#d.git(cwd, args, PUSH_MS, { repoHooks: true, push: true });
+    // The push hooks run from the repository's own hooks folder only (the section named them before this press); under
+    // RequireIsolation none runs, even one written after the section was read (#885).
+    const r = await this.#d.git(cwd, args, PUSH_MS, { repoHooks: !this.#isolated(), push: true });
     if (r.refused) return refuse(r.refused);
     if (r.code === 0) return { ok: true, data: { pushed: true, text: success, detail: "", view: await this.#view(cwd) } };
     const output = plainText([r.err, r.out].filter((s) => s.trim()).join("\n")).trim();
-    const why = classifyPushFailure(output, await this.#prePush(cwd));
+    const why = classifyPushFailure(output, (await this.#pushHooks(cwd)).includes("pre-push"));
     return { ok: true, data: { pushed: false, text: why.text, detail: capTail(output, DETAIL_CHARS, DETAIL_LINES).text, view: await this.#view(cwd) } };
   }
 

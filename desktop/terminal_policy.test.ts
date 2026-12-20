@@ -145,4 +145,15 @@ describe("shell and commands", () => {
     expect(plan?.args.map((a) => slash(a))).toEqual(["/d", "/c", "C:/Tools/fmt.cmd", "--check"]);
     expect(plan?.label).toBe("fmt.cmd");
   });
+
+  test("#885: a .cmd or .bat argument holding cmd.exe syntax is refused; the same argument to an .exe is passed as is", () => {
+    const env = { Path: "C:\\Tools", PATHEXT: ".EXE;.CMD", ComSpec: "C:\\Windows\\System32\\cmd.exe" };
+    for (const arg of ["x&calc", "a|b", "a^b", "%PATH%", "!x!", "a<b", "a>b", "\"&calc&\"", "--out=a>>b"]) {
+      expect(resolveCommand("fmt", [arg], env, "win32", isExec)).toBeNull();
+      expect(resolveCommand("C:\\Tools\\fmt.cmd", ["--ok", arg], env, "win32", isExec)).toBeNull();
+    }
+    expect(resolveCommand("fmt", ["--check", "src/a b.ts", "-x=1"], env, "win32", isExec)?.args.slice(3)).toEqual(["--check", "src/a b.ts", "-x=1"]);
+    expect(resolveCommand("pwsh", ["-c", "a&b|c"], env, "win32", isExec)?.args).toEqual(["-c", "a&b|c"]);
+    expect(resolveCommand("git", ["log", "--format=%H|%s"], { PATH: "/usr/bin" }, "linux", isExec)?.args).toEqual(["log", "--format=%H|%s"]);
+  });
 });

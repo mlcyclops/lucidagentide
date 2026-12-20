@@ -37,6 +37,7 @@ import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
+import { programPath } from "./exe_path.ts";
 import { hostGit } from "./host_git.ts";
 import { featureAllowed, type FeatureVerdict, type RegulatedFeature } from "./regulated_policy.ts";
 
@@ -607,7 +608,11 @@ export const realGitAiIo = {
     const r = await hostGit(cwd, args, { timeoutMs: ms ?? GIT_MS, repoHooks: o?.repoHooks, push: o?.push });
     return { code: r.code, out: r.out, err: r.err, refused: r.refused };
   },
-  gh: (cwd: string, args: string[], ms?: number) => runProcess("gh", cwd, args, ms),
+  // #885: gh by its absolute PATH location; a bare "gh" would be looked up in the agent's folder first.
+  gh: async (cwd: string, args: string[], ms?: number): Promise<RunResult> => {
+    const gh = programPath("gh");
+    return gh ? runProcess(gh, cwd, args, ms) : { code: -1, out: "", err: "", missing: true };
+  },
   hookExists: hookFileRuns,
 } satisfies Pick<GitAiDeps, "git" | "gh" | "hookExists">;
 

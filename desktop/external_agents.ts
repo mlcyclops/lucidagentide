@@ -159,14 +159,15 @@ export function pathEnvFrom(env: Record<string, string | undefined>, platform: s
  *  "node_modules/.bin") are skipped: the agent runs with its worktree as the working folder, so a relative entry
  *  would let a file the agent wrote there stand in for the real CLI. */
 export function findOnPath(bin: string, env: PathEnv, isExec: IsExec = isExecutable): string | null {
-  const absolute = env.platform === "win32" ? win32.isAbsolute : posix.isAbsolute;
+  // The lookup's own platform decides the path rules (S1, #885): a win32 lookup joins with `\`, never the host's `/`.
+  const { isAbsolute: absolute, join: joinPath } = env.platform === "win32" ? win32 : posix;
   const dirs = env.path.split(env.platform === "win32" ? ";" : ":").map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter((d) => d && absolute(d));
   const exts = env.platform === "win32"
     ? (env.pathExt || ".COM;.EXE;.BAT;.CMD").split(";").map((e) => e.trim().toLowerCase()).filter((e) => e.startsWith("."))
     : [""];
   for (const dir of dirs) {
     for (const ext of exts) {
-      const p = join(dir, bin + ext);
+      const p = joinPath(dir, bin + ext);
       if (isExec(p, env.platform)) return p;
     }
   }
@@ -337,6 +338,8 @@ export function externalAgentPolicy(i: PolicyInput): PolicyView {
   if (mc || i.fipsBy.length > 0) {
     const org = typeof mc?.orgName === "string" && mc.orgName.trim() ? mc.orgName.trim() : undefined;
     const block = (reason: string): PolicyView => ({ allowed: false, reason, managed: true, enabled, ...(org ? { org } : {}) });
+    // S6 (#885): a damaged policy file blocks, whatever else the merged config says.
+    if (mc?.policyDamaged) return block(`The managed policy file ${mc.policyDamaged} cannot be read, so LUCID keeps outside agents off until an administrator repairs it.`);
     const gate = gateRequiredBy(mc ?? {}, i.fipsBy);
     if (gate) return block(gate);
     if (mc && mc.externalAgents?.allow !== true) return block(mc.externalAgents?.allow === false ? "Your organization turned outside agents off." : "Your organization has not allowed outside agents.");

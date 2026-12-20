@@ -95,6 +95,33 @@ describe("approving a repository's setup commands", () => {
 });
 
 describe("removing a worktree from the list", () => {
+  test("#885: a folder that is not a LUCID worktree of the repository ends no agent, even with force", async () => {
+    const wt = await createLaneWorktree(repo, "keep");
+    if (!wt.ok) throw new Error(wt.reason);
+    lanes.push({ id: "lane-main", name: "main", cwd: repo, running: true }, { id: "lane-keep", name: "keep", cwd: wt.laneCwd, running: true });
+    const outside = [
+      repo, // the main checkout
+      base, // a folder holding the repository and every worktree
+      join(wt.path, ".."), // the worktrees folder itself, by traversal
+      join(wt.path, "..", "..", "app"), // the main checkout by traversal
+      join(wt.path, "nested"), // a folder inside a worktree
+      join(base, "elsewhere.lucid-worktrees", "keep"), // a look-alike outside this repository
+    ];
+    for (const path of outside) {
+      const r = await call("/api/worktrees/remove", { root: repo, path, force: true });
+      expect(r.json.data).toMatchObject({ ok: false, error: "that folder is not a LUCID worktree of this repository any more. Refresh the list." });
+    }
+    expect(ended).toEqual([]);
+    expect(lanes.map((l) => l.id)).toEqual(["lane-main", "lane-keep"]);
+    expect(existsSync(wt.path)).toBe(true);
+    // The real worktree still goes, its own agent ended and the main checkout's agent untouched.
+    const forced = await call("/api/worktrees/remove", { root: repo, path: wt.path, force: true });
+    expect(forced.json.data).toMatchObject({ ok: true, endedLane: "keep" });
+    expect(ended).toEqual(["lane-keep"]);
+    lanes.splice(0, lanes.length);
+    ended.splice(0, ended.length);
+  });
+
   test("a dirty worktree's plain Remove is refused before its agent is stopped; Force remove stops it and removes it", async () => {
     const wt = await createLaneWorktree(repo, "busy");
     if (!wt.ok) throw new Error(wt.reason);

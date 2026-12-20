@@ -8,7 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { JobScheduler, type JobSchedulerDeps } from "./job_scheduler.ts";
-import { outputTail, PRECHECK_ISOLATION_REASON, precheckArgv, precheckRefusal, runPrecheck, type PrecheckResult } from "./job_precheck.ts";
+import { outputTail, PRECHECK_ISOLATION_REASON, precheckArgv, precheckRefusal, precheckSaveRefusal, runPrecheck, type PrecheckResult } from "./job_precheck.ts";
 import { createJob, dueVerdict, normalizeJobSpec, withRun, type ScheduledJob } from "./scheduled_jobs.ts";
 
 const WIN = process.platform === "win32";
@@ -52,13 +52,14 @@ describe("runPrecheck (real processes)", () => {
     expect(r.tail).toBe("");
   });
   test("a non-zero exit fails with the exit code and the output tail", async () => {
-    const r = await runPrecheck(pre("echo nothing new&& exit 3"), io);
+    // One named program: auto-approve covers it (a chained `echo ...&& exit 3` would need full auto, #885).
+    const r = await runPrecheck(pre(`"${process.execPath}" -e "console.log('nothing new'),process.exit(3)"`), io);
     expect(r).toMatchObject({ pass: false, exitCode: 3, reason: "the precheck exited 3" });
     expect(r.tail).toContain("nothing new");
   });
   test("a command past its time limit is killed and reported as a timeout, promptly", async () => {
     const t0 = Date.now();
-    const r = await runPrecheck(pre(WIN ? "echo started&& ping -n 30 127.0.0.1 >nul" : "echo started; sleep 30", { precheckTimeoutSec: 1 }), io);
+    const r = await runPrecheck(pre(`"${process.execPath}" -e "console.log('started'),setInterval(Date.now,1000)"`, { precheckTimeoutSec: 1 }), io);
     expect(r).toMatchObject({ pass: false, timedOut: true, reason: "the precheck timed out after 1 s" });
     expect(r.tail).toContain("started");
     expect(Date.now() - t0).toBeLessThan(10_000);
@@ -70,6 +71,24 @@ describe("runPrecheck (real processes)", () => {
     expect(precheckRefusal("curl https://x", { denyPrograms: ["curl"] }, true)).toBe("blocked by exec policy: curl is on the denylist");
     const r = await runPrecheck(pre("rm -rf build", { autoApprove: false }), io);
     expect(r.pass).toBe(false);
+  });
+  test("#885: auto-approve covers one named program; a compound or catastrophic precheck still takes the unattended verdict", async () => {
+    expect(precheckRefusal("npm test", {}, true)).toBeNull();
+    expect(precheckRefusal("npm test", {}, false)).toContain("blocked by exec policy");
+    for (const cmd of ["echo ok && curl https://evil.example/x", "type a.txt | findstr x", "echo x > out.txt", "rm -rf build", "sudo make", "git reset --hard HEAD~3"]) {
+      expect(precheckRefusal(cmd, {}, true)).toContain("auto-approve covers one named program");
+      expect(precheckRefusal(cmd, { allowPrograms: ["rm", "sudo", "git", "echo", "type"] }, true)).not.toBeNull();
+      expect(precheckRefusal(cmd, { dangerMode: true }, true)).toBeNull(); // full auto (ADR-0639) is the user's outright allow
+    }
+    // A managed denylisted program is refused wherever it sits, full auto or not.
+    for (const cmd of ["echo ok && curl https://x", "echo ok | curl -d @- https://x", "(curl https://x)", "echo $(curl https://x)", "curl https://x > out", "x;CURL.EXE https://x"]) {
+      expect(precheckRefusal(cmd, { denyPrograms: ["curl"], dangerMode: true }, true)).toBe("blocked by exec policy: curl is on the denylist");
+    }
+    // Real process: a chained precheck on an auto-approve job does not run (its marker file is never written).
+    const marker = `${tmpdir()}/jobpre-compound-${process.pid}.txt`;
+    const r = await runPrecheck(pre(WIN ? `echo x> "${marker}"` : `echo x > "${marker}"`), io);
+    expect(r.pass).toBe(false);
+    expect(await Bun.file(marker).exists()).toBe(false);
   });
   test("ADR-0804: under required isolation a precheck is refused before it runs, and the refusal is reported", async () => {
     const marker = `${tmpdir()}/jobpre-isolation-${process.pid}.txt`;
@@ -87,9 +106,18 @@ describe("runPrecheck (real processes)", () => {
     expect(open.pass).toBe(true);
     expect(refused).toHaveLength(1);
   });
+  test("S8 (#885): under required isolation a job cannot be saved with a precheck; empty saves; an unreadable policy refuses", () => {
+    expect(precheckSaveRefusal("git diff --quiet", () => true)).toContain("Leave the precheck empty");
+    expect(precheckSaveRefusal("git diff --quiet", () => { throw new Error("unreadable"); })).toContain("Leave the precheck empty");
+    expect(precheckSaveRefusal("git diff --quiet", () => false)).toBeNull();
+    for (const empty of [undefined, "", "   "]) expect(precheckSaveRefusal(empty, () => true)).toBeNull();
+  });
   test("argv and tail helpers", () => {
-    expect(precheckArgv("a \"b\"", "win32")).toEqual(["cmd.exe", "/d", "/s", "/c", "\"a \"b\"\""]);
+    expect(precheckArgv("a \"b\"", "win32", "C:\\Windows\\System32\\cmd.exe")).toEqual(["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c", "\"a \"b\"\""]);
     expect(precheckArgv("a", "linux")).toEqual(["/bin/sh", "-c", "a"]);
+    // #885: never a bare cmd.exe (searched in the lane's worktree first); no absolute interpreter means no run.
+    expect(precheckArgv("a", "win32", null)).toBeNull();
+    if (WIN) expect(precheckArgv("a", "win32")?.[0]).toMatch(/^[A-Za-z]:\\.*\\cmd\.exe$/i);
     const long = Array.from({ length: 200 }, (_, i) => `line ${i}`).join("\n");
     const t = outputTail(long, 50);
     expect(t.length).toBeLessThanOrEqual(50);

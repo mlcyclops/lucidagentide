@@ -1435,6 +1435,12 @@ export class FleetLaneManager {
     return lane ? lane.busy : null;
   }
 
+  /** P-WTSETUP.1 / P-HOLDDRAIN.1: is the lane held by its worktree setup, or draining its staged prompts? A prompt
+   *  sent now is staged, not run, so a scheduled job waits for it like a busy lane (#885). */
+  laneHeld(laneId: string): boolean {
+    return this.#holds.has(laneId) || this.#draining.has(laneId);
+  }
+
   /** The lane the composer is attached to, if any. */
   promotedLane(): LaneView | null {
     const lane = [...this.#lanes.values()].find((l) => l.promoted);

@@ -6,7 +6,7 @@
 // and its parser, gh argument building, then real repositories with a bare local remote and a stubbed gh.
 
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
@@ -133,11 +133,22 @@ describe("push host", () => {
     expect(pushHost("git@github.com:a/b.git")).toEqual({ host: "github.com" });
     expect(pushHost("enclave-git:team/repo.git")).toEqual({ host: "enclave-git" });
     expect(pushHost("ssh://[::1]/r.git")).toEqual({ host: "::1" });
-    for (const local of ["/srv/remote.git", "./up.git", "C:\\repos\\r.git", "C:/repos/r.git", "file:///srv/r.git", "\\\\nas\\r.git"]) {
+    for (const local of ["/srv/remote.git", "./up.git", "C:\\repos\\r.git", "C:/repos/r.git", "file:///srv/r.git", "file:///C:/repos/r.git", "file://localhost/srv/r.git", "\\\\?\\C:\\repos\\r.git"]) {
       expect(pushHost(local)).toEqual({ host: null });
     }
     expect(pushHost("foo::bar")).toBeNull();
     expect(pushHost("")).toBeNull();
+  });
+
+  test("#885: a UNC share and file://<server>/ reach another machine, so they name it", () => {
+    expect(pushHost("\\\\nas\\r.git")).toEqual({ host: "nas" });
+    expect(pushHost("\\\\NAS.corp.example\\share\\r.git")).toEqual({ host: "nas.corp.example" });
+    expect(pushHost("//nas/share/r.git")).toEqual({ host: "nas" });
+    expect(pushHost("\\\\?\\UNC\\nas\\share\\r.git")).toEqual({ host: "nas" });
+    expect(pushHost("file://nas/share/r.git")).toEqual({ host: "nas" });
+    expect(pushHost("FILE://Evil.Example/r.git")).toEqual({ host: "evil.example" });
+    // Shapes with no readable machine are refused, never read as this one.
+    for (const odd of ["\\\\", "\\\\?\\pipe\\x", "\\\\.\\pipe\\x", "file:relative.git", "file://nas"]) expect(pushHost(odd)).toBeNull();
   });
 });
 
@@ -306,6 +317,7 @@ function deps(cwd: string, over: Partial<GitPushDeps> = {}): GitPushDeps & { com
   return {
     ...realGitAiIo,
     pushPolicy: () => ALLOW,
+    isolationRequired: () => false,
     audit: (e) => { events.push(e); },
     events,
     complete: async (_s, user) => { completes.push(user); return "Add the greeting helper\n\nTrims the name before greeting."; },
@@ -426,6 +438,71 @@ describe("real git: push", () => {
       expect(hasRef(r.bare, "refs/heads/feat/x")).toBe(false);
       rmSync(hook);
       expect((await pushNow(gp)).ok).toBe(true);
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // #885: reference-transaction runs too (as the push updates the remote-tracking ref), so it is named; under a managed
+  // RequireIsolation no repository hook runs on this computer: Push is refused while one is there, and a hook written
+  // after the section was read does not run either.
+  test("push hooks: reference-transaction is named; under RequireIsolation Push is refused with a hook and runs none", async () => {
+    const r = await repos();
+    try {
+      const marker = join(r.root, "hook-ran.txt");
+      const writeHook = (name: string): void => {
+        const hook = join(r.work, ".git", "hooks", name);
+        writeFileSync(hook, `#!/bin/sh\necho ${name} >> "${marker.replace(/\\/g, "/")}"\n`);
+        chmodSync(hook, 0o755);
+      };
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      writeHook("reference-transaction");
+      const open = await new GitPush(deps(r.work)).state("lane");
+      expect(open.ok && [open.data.canPush, open.data.pushHooks]).toEqual([true, ["reference-transaction"]]);
+      expect(open.ok && open.data.text).toContain("Push also runs this repository's reference-transaction hook.");
+
+      // Each policy read takes the next answer; an empty list reads as required.
+      let answers: boolean[] = [];
+      const gp = new GitPush(deps(r.work, { isolationRequired: () => answers.shift() ?? true }));
+      const s = await gp.state("lane");
+      expect(s.ok && [s.data.canPush, s.data.canForce]).toEqual([false, false]);
+      expect(s.ok && s.data.text).toContain("requires agent commands to run isolated");
+      expect(s.ok && s.data.text).toContain("reference-transaction hook");
+      expect((await gp.push("lane", s.ok ? s.data.urlKey : "")).ok).toBe(false);
+      expect(hasRef(r.bare, "refs/heads/feat/x")).toBe(false);
+      expect(existsSync(marker)).toBe(false);
+
+      // The policy turns isolation on between the press's read and the push itself: no hook runs.
+      writeHook("pre-push");
+      answers = [false];
+      const key = await shownKey(gp);
+      answers = [false, true];
+      const p = await gp.push("lane", key);
+      expect(p.ok && p.data.pushed).toBe(true);
+      expect(hasRef(r.bare, "refs/heads/feat/x")).toBe(true);
+      expect(existsSync(marker)).toBe(false);
+
+      // An unreadable policy answer counts as isolation required (fail-closed).
+      const broken = await new GitPush(deps(r.work, { isolationRequired: () => { throw new Error("policy unreadable"); } })).state("lane");
+      expect(broken.ok && broken.data.canPush).toBe(false);
+    } finally { rmSync(r.root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  test("#885: an upstream repointed after the panel read it is refused, so a push never lands on a branch the user was not shown", async () => {
+    const r = await repos();
+    try {
+      const gp = new GitPush(deps(r.work));
+      await commitFile(r.work, "b.txt", "two\n", "Add b");
+      expect((await pushNow(gp)).ok).toBe(true);
+      const mainBefore = await git(r.bare, "rev-parse", "refs/heads/main");
+      await commitFile(r.work, "c.txt", "three\n", "Add c");
+      const shown = await gp.state("lane");
+      expect(shown.ok && shown.data.text).toContain("origin/feat/x");
+      await git(r.work, "config", "branch.feat/x.merge", "refs/heads/main"); // what an agent can write to .git/config
+      const p = await gp.push("lane", shown.ok ? shown.data.urlKey : "");
+      expect(p.ok).toBe(false);
+      expect(await git(r.bare, "rev-parse", "refs/heads/main")).toBe(mainBefore);
+      const now = await gp.state("lane");
+      expect(now.ok && now.data.urlWas).toBe(""); // the address did not change, only the target
+      expect(now.ok && now.data.urlKey).not.toBe(shown.ok ? shown.data.urlKey : "");
     } finally { rmSync(r.root, { recursive: true, force: true }); }
   }, 60_000);
 

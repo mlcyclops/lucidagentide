@@ -46,6 +46,8 @@ export interface JobSchedulerDeps {
 }
 
 export const JOB_TICK_MS = 30_000;
+/** The history note of a run whose prompt the lane staged (its worktree setup held it): it runs on release. */
+export const STAGED_NOTE = "the agent's worktree setup was still running, so the prompt was staged; it runs when the setup finishes";
 
 interface InFlight { jobId: string; laneId: string; startedAt: number; fireAt: number; restoreAuto: boolean | null; timer: Timer }
 
@@ -138,8 +140,11 @@ export class JobScheduler {
     this.#inFlight.set(job.id, flight);
     let error: string | null = null;
     let sawError = false;
+    let staged = false;
     try {
-      await this.deps.prompt(laneId, job.prompt, (e) => { if (e.type === "error") { sawError = true; error = e.message ?? "error"; } });
+      // A lane its worktree setup holds (P-WTSETUP.1) stages the prompt instead of running it: the run is then
+      // waiting for the lane, never "ok" (#885). laneBusy() reports a held lane, so this is the race behind it.
+      await this.deps.prompt(laneId, job.prompt, (e) => { if (e.type === "staged") staged = true; else if (e.type === "error") { sawError = true; error = e.message ?? "error"; } });
     } catch (e) { sawError = true; error = e instanceof Error ? e.message : String(e); }
     finally {
       clearTimeout(timer);
@@ -148,9 +153,10 @@ export class JobScheduler {
     }
     const endedAt = this.#now();
     const timedOut = endedAt - startedAt >= job.maxMinutes * 60_000 - 1000;
-    const outcome: RunOutcome = timedOut ? "timeout" : sawError ? "error" : "ok";
-    this.#patch(job.id, (j) => ({ ...j, lastOutcome: outcome, history: j.history.map((h, i) => (i === 0 && h.startedAt === startedAt ? { ...h, endedAt, outcome, note: timedOut ? `canceled after ${job.maxMinutes} min` : (error ?? undefined) } : h)) }));
-    this.deps.audit({ jobId: job.id, name: job.name, outcome, laneId, note: error ?? undefined });
+    const outcome: RunOutcome = timedOut ? "timeout" : sawError ? "error" : staged ? "waiting" : "ok";
+    const note = timedOut ? `canceled after ${job.maxMinutes} min` : sawError ? (error ?? undefined) : staged ? STAGED_NOTE : undefined;
+    this.#patch(job.id, (j) => ({ ...j, lastOutcome: outcome, history: j.history.map((h, i) => (i === 0 && h.startedAt === startedAt ? { ...h, endedAt, outcome, note } : h)) }));
+    this.deps.audit({ jobId: job.id, name: job.name, outcome, laneId, note });
   }
 
   #now(): number { return (this.deps.now ?? Date.now)(); }

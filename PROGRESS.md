@@ -7014,3 +7014,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+
+## #885 review fixes from the 2026-12-20 live sweep (fix/orca-next-review-2026-12-20, into feat/orca-next)
+- **shipped:** worktree remove checks the path before ending a lane; unattended job precheck goes through exec policy and is refused under isolation; push refuses a repointed upstream and runs no hooks under isolation (reference-transaction named); UNC and file://host remotes name their server; a damaged policy file keeps regulated defaults; gh and Linear off under FIPS; Linear fetch refuses redirects; commit-status stages nothing; one exe resolver (`desktop/exe_path.ts`) so gh, cmd.exe and taskkill never run a copy planted in the working folder (live probe `qa_885_live.mjs --phases plant`).
+- **stubbed:** S3/S4 (gh from a temp folder with `--repo`, host from the parsed origin) and S7 (coordinator chip) left for the GitHub and coordinator capability PRs; B1/F3/F4/F6 left to the author's local branches per #885.
+- **next:** carry these commits into each capability PR split from #850/#851; land the master-wide spawn fix (P-SEC.SPAWNPATH1).

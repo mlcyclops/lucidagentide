@@ -27,6 +27,14 @@ describe("sw.js push", () => {
     expect(w.shown[0]!.options.data).toEqual({ laneId: LANE });
   });
 
+  it("#885: names the agent, or says just An agent when policy hides names", async () => {
+    const w = await loadServiceWorker(SW_URL);
+    await w.push({ kind: "needs-approval", lane: "Refactor auth", laneId: LANE });
+    await w.push({ kind: "needs-approval", lane: "An agent", laneId: LANE });
+    await w.push({ kind: "done", lane: "An agent", laneId: LANE });
+    expect(w.shown.map((n) => n.title)).toEqual(["Agent \"Refactor auth\" needs your approval", "An agent needs your approval", "An agent finished its turn"]);
+  });
+
   it("accepts exactly the ids the app will act on (push_open.ts)", async () => {
     const ids: unknown[] = [LANE, "coord:worker_1.2", "A", "_x", "x".repeat(64), "x".repeat(65), "lane/1", "lane#key", "a b", "lane%201", "\u00e9", 7, null];
     const w = await loadServiceWorker(SW_URL);

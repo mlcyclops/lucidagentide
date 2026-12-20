@@ -8,6 +8,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { FleetLaneManager, type LaneEvent } from "./fleet_lanes.ts";
+import { JobScheduler, STAGED_NOTE, type JobSchedulerDeps } from "./job_scheduler.ts";
+import { createJob, normalizeJobSpec, type ScheduledJob } from "./scheduled_jobs.ts";
 import type { SystemSnapshot } from "./system_profile.ts";
 
 const FAKE = join(import.meta.dir, "..", "harness", "mcp", "testing", "fake_acp_agent.ts");
@@ -51,4 +53,46 @@ test("a held lane stages its first prompt, refuses to drain, and drains it once 
   expect((await live.status()).lanes[0]!.queued.map((q) => q.text)).toEqual(["and lint"]);
   // Released: a prompt runs at once, not staged.
   expect(live.stageIfBusy(id, "now", [], [], "stage-2")).toBeNull();
+}, TIMEOUT);
+
+// #885: a scheduled job firing on a held lane recorded a false "ok" (the prompt was only staged). With the engine's
+// wiring (laneBusy = running or held) it waits without consuming the fire; if a hold lands between that check and
+// the prompt, the staged prompt is recorded as waiting, never ok.
+test("a scheduled job on a held lane waits for it, and never records a staged prompt as ok", async () => {
+  const fleet = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy });
+  live = fleet;
+  const r = await fleet.spawn({ cwd: import.meta.dir });
+  const id = r.lane!.id;
+  fleet.setHold(id, "the worktree setup is running");
+  const FIRE = new Date(2026, 9, 8, 2, 0).getTime();
+  const spec = normalizeJobSpec({ name: "nightly", prompt: "run the nightly", target: { name: r.lane!.name, cwd: import.meta.dir, laneId: id }, cron: "0 2 * * *", armed: true });
+  if (!spec.ok) throw new Error(spec.reason);
+  let jobs: ScheduledJob[] = [createJob(spec.spec, FIRE - 3_600_000, "j1")];
+  const audit: string[] = [];
+  const deps: JobSchedulerDeps = {
+    lanes: async () => (await fleet.status()).lanes.map((l) => ({ id: l.id, name: l.name, cwd: l.cwd, model: l.model, status: l.status, autoApprove: l.autoApprove })),
+    laneBusy: (laneId) => fleet.laneRunning(laneId) || fleet.laneHeld(laneId),
+    prompt: (laneId, text, sink) => fleet.prompt(laneId, text, sink),
+    recover: async () => ({ ok: false, reason: "unused" }),
+    ledgerLookup: () => null,
+    setAuto: (laneId, on) => { fleet.setAuto(laneId, on); },
+    cancel: () => {},
+    audit: (e) => { audit.push(e.outcome); },
+    now: () => FIRE + 5_000,
+    exists: () => true,
+    load: () => jobs,
+    save: (j) => { jobs = j; },
+  };
+  await new JobScheduler(deps).tick();
+  expect(jobs[0]!.lastOutcome).toBe("waiting");
+  expect(jobs[0]!.lastFireAt).toBeUndefined(); // the fire is still owed
+  expect((await fleet.status()).lanes[0]!.queued).toEqual([]);
+  expect(audit).toEqual([]);
+
+  // The race: the hold check passes, then the lane is held before the prompt reaches it.
+  await new JobScheduler({ ...deps, laneBusy: () => false }).tick();
+  expect(jobs[0]!.lastOutcome).toBe("waiting");
+  expect(jobs[0]!.history[0]).toMatchObject({ outcome: "waiting", note: STAGED_NOTE });
+  expect(audit).toEqual(["started", "waiting"]);
+  expect((await fleet.status()).lanes[0]!.queued.map((q) => q.text)).toEqual(["run the nightly"]);
 }, TIMEOUT);

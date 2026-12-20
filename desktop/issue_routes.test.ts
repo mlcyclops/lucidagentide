@@ -178,6 +178,8 @@ describe("Start lane", () => {
     const blocked = await call<IssueStartPlan>(deps({ scan: async () => ({ block: true, reason: "quarantined: zero-width" }) }), "/api/issues/prepare", { source: "github", kind: "issue", id: "42" });
     expect(blocked.status).toBe(422);
     expect(blocked.error).toContain("did not pass the security scan");
+    // S5 (#885): the block is audited like every scanner block.
+    expect(events.filter((e) => e.category === "scanner")).toEqual([expect.objectContaining({ type: "scanner_block", decision: "block", tool: "issues", reason: expect.stringContaining("#42") })]);
     ghCalls = [];
     const bad = await call<IssueStartPlan>(deps(), "/api/issues/prepare", { source: "github", kind: "issue", id: "42; rm -rf /" });
     expect(bad.status).toBe(400);
@@ -207,6 +209,27 @@ describe("the Linear key", () => {
     const junk = await call(deps(), "/api/issues/linear/key", { key: "short" });
     expect(junk.status).toBe(400);
     expect(vaultKey).toBeUndefined();
+  });
+
+  // #885: real sockets. The "Linear" endpoint answers 302 to a second local server; with the fetch the route makes,
+  // the second server must never see a request, so the key never reaches the host a redirect names.
+  test("a redirect from Linear is refused, never followed with the key", async () => {
+    const leaked: string[] = [];
+    const sink = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (r) => { leaked.push(r.headers.get("authorization") ?? "(none)"); return new Response(text("linear_viewer.json"), { headers: { "content-type": "application/json" } }); } });
+    const hop = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${sink.port}/graphql` } }) });
+    try {
+      const viaHop = ((_url: string | URL | Request, init?: RequestInit) => fetch(`http://127.0.0.1:${hop.port}/graphql`, init)) as typeof fetch;
+      const saved = await call(deps({ fetchImpl: viaHop }), "/api/issues/linear/key", { key: KEY });
+      expect(saved.status).toBe(400);
+      expect(vaultKey).toBeUndefined();
+      vaultKey = KEY;
+      const listed = await call<IssueListReply>(deps({ fetchImpl: viaHop }), "/api/issues?source=linear");
+      expect(listed.data?.status).toBe("error");
+      expect(leaked).toEqual([]);
+    } finally {
+      hop.stop(true);
+      sink.stop(true);
+    }
   });
 
   test("forget removes it", async () => {
