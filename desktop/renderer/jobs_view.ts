@@ -25,7 +25,9 @@ export interface JobView {
   osTask?: { platform: string; registered: boolean; reason?: string };
 }
 export interface UpcomingFire { at: number; jobId: string; name: string; lane: string; repo: string }
-export interface JobsData { jobs: JobView[]; running: string[]; upcoming: UpcomingFire[] }
+/** P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch. Off by default; `managed` pins it. */
+export interface ExternalWakeView { userOn: boolean; on: boolean; offReason?: string; managed: "on" | "off" | null }
+export interface JobsData { jobs: JobView[]; running: string[]; upcoming: UpcomingFire[]; externalWake?: ExternalWakeView }
 export interface JobTargetView { laneId: string; name: string; cwd: string; model?: string; live: boolean; repo?: string }
 
 const DAY = 86_400_000;
@@ -174,12 +176,25 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
   </div>`;
 }
 
+/** P-WAKE.1 (ADR-0483): the sheet's external wake switch, or "" for an engine older than it. Off by default; a
+ *  managed value disables the checkbox and says so; the line under it is why wake is off right now, if it is. */
+export function externalWakeHtml(w: ExternalWakeView | undefined): string {
+  if (!w) return "";
+  const checked = w.managed === "on" || (w.managed !== "off" && w.userOn);
+  const note = w.managed === "off" ? "Your organization keeps scheduled jobs in-app."
+    : w.managed === "on" ? "Your organization turned this on."
+    : w.on ? "Each armed job registers an OS task that wakes this machine and starts LUCID."
+    : w.userOn && w.offReason ? `Off: ${w.offReason}.` : "Off by default: armed jobs run only while LUCID is open.";
+  return `<label class="job-wake-switch" data-job-wake-row><input type="checkbox" data-job-wake${checked ? " checked" : ""}${w.managed ? " disabled" : ""} /><span>Run armed jobs while LUCID is closed</span></label><div class="job-target job-os${w.on ? "" : " off"}" data-job-wake-note>${icon(w.on ? "clock" : "info", 11)}<span data-tip="${esc(tipEsc(note))}">${esc(note)}</span></div>`;
+}
+
 /** The whole sheet body: the list, then the add form. */
 export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: number): string {
   const rows = data.jobs.map((j) => jobRowHtml(j, now, data.running.includes(j.id))).join("");
   const opts = targets.map((t) => `<option value="${esc(t.laneId)}">${esc(`${t.name} · ${repoLabel(t)}${t.live ? "" : " (remembered)"}`)}</option>`).join("");
   return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">${esc(jobsSubText(data.jobs))}</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
   <div class="jobs-body">
+    <div class="jobs-wake" data-jobs-wake>${externalWakeHtml(data.externalWake)}</div>
     <div class="jobs-list">${rows || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`}</div>
     <form class="job-form" data-job-form>
       <div class="job-form-h">${icon("plus", 13)} New job</div>

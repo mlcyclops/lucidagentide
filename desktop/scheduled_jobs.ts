@@ -16,7 +16,7 @@
 // agent's loopback token never reaches the routes that write it). Jobs reference lanes across workspaces,
 // so the store is per user, not per workspace (P-GOAL.5's goal automations stay per workspace).
 
-import { closeSync, fchmodSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { nextFire, parseCron } from "./cron.ts";
@@ -226,6 +226,44 @@ export function saveJobs(jobs: ScheduledJob[]): void {
     writeFileSync(fd, JSON.stringify({ wakeVersion: WAKE_STORE_VERSION, jobs }, null, 2), "utf8");
     try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }
   } finally { closeSync(fd); }
+}
+
+/** P-WAKE.1: a fire claim older than this is abandoned even if its pid looks alive (pid reuse); above the 720-minute cap. */
+export const FIRE_CLAIM_STALE_MS = 13 * 3600_000;
+
+const pidAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException)?.code === "EPERM"; }
+};
+
+/** P-WAKE.1: the store-level fire claim, so two engines sharing one store (the desktop app's and one a wake started,
+ *  ADR-0483) never fire the same job at once. An O_EXCL lock file beside the store, `<store>.fire-<id>.claim`, holding
+ *  the owner pid. Returns the release function, or null when another live process holds the claim. A claim whose
+ *  owner is gone (or older than FIRE_CLAIM_STALE_MS) is taken over. The caller re-reads the cursor after claiming:
+ *  a fire the other engine already acted on is not owed any more. */
+export function claimFire(jobId: string, now: number = Date.now()): (() => void) | null {
+  const file = `${storeFile()}.fire-${jobId.replace(/[^A-Za-z0-9_-]/g, "_")}.claim`;
+  try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(file, "wx", 0o600);
+      try { writeFileSync(fd, String(process.pid), "utf8"); } finally { closeSync(fd); }
+      let released = false;
+      return () => { if (!released) { released = true; try { unlinkSync(file); } catch { /* already gone */ } } };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") return null; // cannot claim: fail closed, nothing fires
+      let stale = false;
+      try {
+        const st = statSync(file);
+        const owner = readFileSync(file, "utf8").trim();
+        // An empty body is a claim being written right now (create, then write): only abandoned when old.
+        stale = now - st.mtimeMs > FIRE_CLAIM_STALE_MS || (owner ? !pidAlive(Number(owner)) : now - st.mtimeMs > 10_000);
+      } catch { stale = true; } // vanished between the open and the read: retry the create
+      if (!stale) return null;
+      try { unlinkSync(file); } catch { /* another process took it over first; the retry decides */ }
+    }
+  }
+  return null;
 }
 
 export function updateJob(id: string, patch: (j: ScheduledJob) => ScheduledJob): ScheduledJob | null {

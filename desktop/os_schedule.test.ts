@@ -115,10 +115,12 @@ test("shipped cloud template files are the generated templates, with no secret i
   }
 });
 
-test("managed jobs policy: unset is today's behavior, every junk value fails closed", () => {
-  expect(managedJobsPolicy(null)).toEqual({ enabled: true, allowExternalWake: true, maxAutoTier: null, maxArmed: null, lock: false });
+test("managed jobs policy: unset is today's behavior except external wake (off), every junk value fails closed", () => {
+  expect(managedJobsPolicy(null)).toEqual({ enabled: true, allowExternalWake: false, externalWakeForcedOff: false, maxAutoTier: null, maxArmed: null, lock: false });
+  expect(managedJobsPolicy({ jobs: { allowExternalWake: true } })).toMatchObject({ allowExternalWake: true, externalWakeForcedOff: false });
+  expect(managedJobsPolicy({ jobs: { allowExternalWake: false } })).toMatchObject({ allowExternalWake: false, externalWakeForcedOff: true });
   expect(managedJobsPolicy({ jobs: { enabled: false, allowExternalWake: "yes" as never, maxArmed: -1, maxAutoTier: "high" as never, lock: "false" as never } }))
-    .toEqual({ enabled: false, allowExternalWake: false, maxAutoTier: "T0", maxArmed: 0, lock: true });
+    .toEqual({ enabled: false, allowExternalWake: false, externalWakeForcedOff: true, maxAutoTier: "T0", maxArmed: 0, lock: true });
   expect(managedJobsPolicy({ jobs: { maxArmed: "3" as never, lock: 0 as never } })).toMatchObject({ maxArmed: 0, lock: true });
   expect(managedJobsPolicy({ jobs: { maxArmed: 2.7, lock: false, maxAutoTier: "T2" } })).toMatchObject({ maxArmed: 2, lock: false, maxAutoTier: "T2" });
   expect(managedJobsPolicy({ jobs: "off" as never })).toEqual(managedJobsPolicy(null));

@@ -138,7 +138,7 @@ import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGE
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
 import { openSessionWithConsent } from "./session_consent.ts";
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
-import { cadenceToCron, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
+import { cadenceToCron, externalWakeHtml, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, nextThree, type CadenceKind, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
 import { exportActionPlan } from "./kg_export.ts";
 import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } from "../collab/webrtc_session.ts"; // P-COLLAB.15/.16/.17: WebRTC diagnostics
@@ -4693,8 +4693,16 @@ async function openJobsSheet(): Promise<void> {
     // P-WAKE.1: the subtitle counts the armed jobs that need LUCID open, so it follows every arm and disarm too.
     const sub = ov.querySelector(".jobs-sub");
     if (sub) sub.textContent = jobsSubText(fresh.jobs);
+    const wake = ov.querySelector("[data-jobs-wake]");
+    if (wake) wake.innerHTML = externalWakeHtml(fresh.externalWake);
     lastRailSig = ""; renderMetricsRail();
   };
+  // P-WAKE.1 (ADR-0483): the external wake switch (off by default). The engine registers or disables every armed
+  // job's OS task, so the rows and the subtitle are redrawn from its answer.
+  ov.addEventListener("change", (ev) => {
+    const box = (ev.target as HTMLElement).closest("[data-job-wake]") as HTMLInputElement | null;
+    if (box) void bridge.jobsExternalWake(box.checked).then(redraw);
+  });
   const form = ov.querySelector("[data-job-form]") as HTMLFormElement | null;
   const nextOut = ov.querySelector("[data-job-next]") as HTMLElement | null;
   const readCron = (): string | null => {

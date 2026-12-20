@@ -134,6 +134,9 @@ export interface GuiSettings {
   // P10.3: opt-in live rate-limit probe for API-KEY providers (Anthropic/OpenAI). OFF by default —
   // it makes a tiny request per provider to read the rate-limit headers, which costs a token or two.
   rateLimitProbe?: boolean;
+  /** P-WAKE.1 (ADR-0483): run armed scheduled jobs while LUCID is closed (an OS task per armed job). OFF by default;
+   *  managed `jobs.allowExternalWake: false` keeps it off whatever this says. */
+  jobsExternalWake?: boolean;
   /** P-SANDBOX.12 (ADR-0390): the user's Windows AppContainer switch. "off" = the disclosed passthrough by
    *  choice (no admin needed); absent/"auto" = isolate when the host can. Managed require-isolation wins. */
   sandboxWindowsMode?: "auto" | "off";
@@ -344,6 +347,9 @@ export function setPersonalAiExtract(enabled: boolean): GuiSettings {
 }
 export function setRateLimitProbe(enabled: boolean): GuiSettings {
   const s = load(); s.rateLimitProbe = enabled; save(s); return s;
+}
+export function setJobsExternalWake(enabled: boolean): GuiSettings {
+  const s = load(); s.jobsExternalWake = enabled; save(s); return s;
 }
 export function setSandboxWindowsMode(mode: "auto" | "off"): GuiSettings {
   const s = load(); s.sandboxWindowsMode = mode; save(s); return s;

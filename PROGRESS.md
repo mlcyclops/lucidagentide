@@ -6956,3 +6956,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-19):** the one-shot `sandbox_grant_dir` approval moved from the agent-writable `~/.omp/lucid-sandbox-grants.json` into engine memory, so a contained agent can no longer forge its own folder grant; `/api/sandbox/grant` and `applyGrantAce` refuse too-broad and redirected (junction, symlink, 8.3, subst) paths; `make demo-P-SANDBOX.GRANT1`.
 - **stubbed:** no packaged-app run of the grant dialog on this branch; the unit proof covers the handshake and the refusals.
 - **next:** rebase #878 onto this, then grant and revoke a folder in a packaged build.
+
+## P-WAKE.1 review fixes (ADR-0483 review addendum): external wake off by default, keyed snapshot, cross-engine fire claim
+- **shipped (2026-12-19):** a wake-spawned engine never serves the UI token in its HTML; the arm snapshot is an HMAC under a key in the engine vault; a store-level fire claim stops the app's engine and a wake-started engine firing one job twice; external wake is off by default under every posture, with a Jobs-sheet switch ("Run armed jobs while LUCID is closed") that managed `jobs.allowExternalWake: false` overrides; turning it off disables stale OS tasks; the task launcher comes from the install; a failed registration audits as `block`. Tests in `desktop/job_wake_review.test.ts`, run by `make demo-P-WAKE.1`.
+- **stubbed:** the GET / token check is proven on the decision helper (`injectTokenMeta`), not on a live wake-spawned engine.
+- **next:** owner decision on whether external wake should ever default on; agree merge order with #859 (its folder move rewrites `target.cwd` outside the job routes, which suspends armed jobs as changed outside LUCID).

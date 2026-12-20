@@ -3558,6 +3558,11 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-opts label>span{min-width:0}
 .job-opts .prov-key{flex:none}
 .job-num{width:70px}
+/* P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch above the job list */
+.jobs-wake:empty{display:none}
+.job-wake-switch{display:flex;align-items:center;gap:6px;min-height:30px;font-size:12px;color:var(--txt-2)}
+.job-wake-switch>input{flex:none;margin:0}
+.job-wake-switch>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-form-acts{display:flex;gap:10px;align-items:center}
 .job-form-err{font-size:12px;color:var(--red-txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 

@@ -94,7 +94,8 @@ for (const provider of ["azure", "aws", "gcp"] as const) {
 }
 
 console.log("\n[f] managed policy");
-ok(managedJobsPolicy({ jobs: { allowExternalWake: false } }).allowExternalWake === false, "jobs.allowExternalWake: false keeps jobs in-app");
+ok(managedJobsPolicy({ jobs: { allowExternalWake: false } }).externalWakeForcedOff, "jobs.allowExternalWake: false keeps jobs in-app (the user switch cannot turn it on)");
+ok(!managedJobsPolicy(null).allowExternalWake && !managedJobsPolicy(null).externalWakeForcedOff, "unset jobs.allowExternalWake: off until the user turns it on");
 ok(managedJobsPolicy({ jobs: { enabled: false } }).enabled === false, "jobs.enabled: false refuses arming and stops the scheduler");
 ok(managedJobsPolicy({ jobs: { maxAutoTier: "T9" as never, lock: "no" as never, maxArmed: "3" as never } }).maxAutoTier === "T0" && managedJobsPolicy({ jobs: { lock: "no" as never } }).lock && managedJobsPolicy({ jobs: { maxArmed: "3" as never } }).maxArmed === 0, "junk maxAutoTier, lock and maxArmed fail closed (T0, locked, 0)");
 

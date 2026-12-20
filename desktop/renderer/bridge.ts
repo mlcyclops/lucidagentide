@@ -306,7 +306,7 @@ export interface ConfigOption {
 import type { ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1 (DOM-free, types only)
 import type { SeedRecord } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
 import type { NetView } from "./net_status.ts"; // P-NETSTAT.1 (ADR-0423): the network indicator's view (owned there)
-import type { JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
+import type { ExternalWakeView, JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
 export type { NetView };
 import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
 import type { AosControl, AosSnapshot } from "../aos.ts"; // P-AOS.1 (ADR-0452): the fleet goal (types only, owned there)
@@ -960,6 +960,8 @@ export interface LucidBridge {
   jobsUpdate(id: string, patch: Record<string, unknown>): Promise<JobView | null>;
   jobsDelete(id: string): Promise<{ deleted: boolean } | null>;
   jobsRun(id: string): Promise<{ started: boolean } | null>;
+  /** P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch (off by default). */
+  jobsExternalWake(enabled: boolean): Promise<ExternalWakeView | null>;
   /** Release one quarantined call - the audited fail-closed override (ADR-0019 C). */
   securityApprove(id: string): Promise<BlockRecord | null>;
   /** P-SANDBOX.8: revoke one standing directory grant (helper --revoke-acl + store removal). */
@@ -2193,6 +2195,7 @@ export const bridge: LucidBridge = {
   jobsUpdate: (id, patch) => post("/api/jobs/update", { id, patch }),
   jobsDelete: (id) => post("/api/jobs/delete", { id }),
   jobsRun: (id) => post("/api/jobs/run", { id }),
+  jobsExternalWake: (enabled) => post("/api/jobs/external-wake", { enabled }),
   sandboxGrantAdd: (mode) => post("/api/security/sandbox-grant/add", { mode }),
   securityDismiss: (id) => post("/api/security/dismiss", { id }),
   securityDismissAll: () => post("/api/security/dismiss-all", {}),

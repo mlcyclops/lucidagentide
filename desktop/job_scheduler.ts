@@ -18,7 +18,7 @@
 // overnight work sits in the same audit as daytime work.
 
 import { existsSync } from "node:fs";
-import { dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
+import { claimFire, dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
 import { armSnapshot } from "./job_wake.ts";
 
 export interface SchedulerLaneView { id: string; name: string; cwd: string; model: string; status: string; autoApprove: boolean }
@@ -50,6 +50,9 @@ export interface JobSchedulerDeps {
   exists?: (path: string) => boolean;
   load?: () => ScheduledJob[];
   save?: (jobs: ScheduledJob[]) => void;
+  /** P-WAKE.1: take the cross-process fire claim for a job; the release function, or null when another engine holds
+   *  it. Default: scheduled_jobs.ts claimFire when the real store is used. */
+  claim?: (jobId: string) => (() => void) | null;
 }
 
 export const JOB_TICK_MS = 30_000;
@@ -65,7 +68,12 @@ export class JobScheduler {
   /** Jobs whose fire() has started and not finished, claimed synchronously before fire's first await, so a
    *  tick and a wake (or two ticks' worth of callers) can never fire the same job twice. */
   #firing = new Set<string>();
-  constructor(private readonly deps: JobSchedulerDeps) {}
+  /** The store-level fire claim: `deps.claim`, else claimFire on the real store. An injected in-memory store (`load`
+   *  without `claim`) has no second process, so it takes none. */
+  readonly #claim: ((jobId: string) => (() => void) | null) | null;
+  constructor(private readonly deps: JobSchedulerDeps) {
+    this.#claim = deps.claim ?? (deps.load ? null : (id) => claimFire(id));
+  }
 
   start(): void {
     if (this.#timer) return;
@@ -137,8 +145,17 @@ export class JobScheduler {
   /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). A job already firing is a no-op. */
   async fire(job: ScheduledJob, fireAt: number, now = this.#now(), manual = false): Promise<void> {
     if (this.#firing.has(job.id) || this.#inFlight.has(job.id) || this.deps.enabled?.() === false) return;
+    // P-WAKE.1: the store-level claim, taken (synchronously, beside the in-process one) before the lane is resolved, so
+    // a second engine on the same store (the app opened during a wake) cannot fire the job in the gap before the cursor
+    // moves. Held for the whole run.
+    const release = this.#claim ? this.#claim(job.id) : () => {};
+    if (!release) return;
     this.#firing.add(job.id); // synchronous claim, before the first await
-    try { await this.#fire(job, fireAt, now, manual); } finally { this.#firing.delete(job.id); }
+    try {
+      // Compare after claiming: a fire the other engine already acted on (the cursor moved past it) is not owed.
+      const current = this.#claim && !manual ? this.#load().find((j) => j.id === job.id) : job;
+      if (current && (manual || (current.lastFireAt ?? -Infinity) < fireAt)) await this.#fire(job, fireAt, now, manual);
+    } finally { this.#firing.delete(job.id); release(); }
   }
 
   async #fire(job: ScheduledJob, fireAt: number, now: number, manual: boolean): Promise<void> {

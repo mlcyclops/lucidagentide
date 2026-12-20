@@ -149,9 +149,11 @@ import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsB
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, wakeMigrationDue } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
-import { armJob, armSnapshot, CLI_CLIENT_HEADER, isUiHeartbeat, shutdownRefusal, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
+import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, setArmKey, shutdownRefusal, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { reconcileJobOsTasks, syncJobOsTask as syncOsTask, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { externalWakeState, reconcileJobOsTasks, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
+import { keyVaultDir } from "./settings_store.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
@@ -224,7 +226,7 @@ import { mkdir as mkdirAsync, rm as rmAsync, writeFile as writeFileAsync } from 
 import { realpathSync } from "node:fs"; // P-ASKLUCID.9: Save image as / download containment
 import { discoveryHeaders, MAX_DISCOVERY_BYTES, parseDiscoveredModels, providerEnvVar, providerModelsUrl, type LocalProviderDef } from "./local_providers.ts";
 import { listRemoteAgents, upsertRemoteAgent, removeRemoteAgent, setRemoteAgentEnabled } from "../harness/mcp/registry.ts";
-import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type UserRole } from "./settings_store.ts";
+import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setJobsExternalWake, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type UserRole } from "./settings_store.ts";
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
 // route reports (both flavors resolve it through the same seam).
 import { listCreatorEndpoints, listCreatorTargets, personalBaseDir, removeCreatorEndpoint, removeCreatorTarget, upsertCreatorEndpoint, upsertCreatorTarget, type CreatorRemoteTargetDef } from "./settings_store.ts";
@@ -1941,19 +1943,36 @@ function lucidHostCommand(): string[] | null {
  *  gated launcher on LUCID's bun. Never process.execPath alone: in a packaged engine that is lucid-engine, and a
  *  task running it would start a full engine. Neither found: the arm is refused (LUCID must stay open). */
 function wakeLauncher(): { exe: string; exeArgs: string[] } {
-  if (process.env.LUCID_LAUNCHER) return { exe: process.env.LUCID_LAUNCHER, exeArgs: [] };
   const bin = join(REPO_DIR, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
   if (existsSync(bin)) return { exe: bin, exeArgs: [] };
   const cmd = lucidHostCommand();
   if (!cmd) throw new Error("no lucid launcher was found (bin/lucid, or LUCID's bun with lucid_acp.ts)");
   return { exe: cmd[0]!, exeArgs: cmd.slice(1) };
 }
+/** P-WAKE.1 (ADR-0483): the arm-snapshot key, read (or minted) once from the engine vault. A failure is not cached, so
+ *  a vault that comes back is used; until then armSnapshot throws and nothing arms or fires. */
+let jobArmKeyCache: JobArmKey | null = null;
+function jobArmKey(): JobArmKey { return (jobArmKeyCache ??= loadJobArmKey(keyVaultDir())); }
+setArmKey(() => jobArmKey().key);
+/** P-WAKE.1 (ADR-0483): external wake, OFF by default: managed policy, the user's Jobs-sheet switch, the key custody. */
+function externalWake(): ExternalWakeState {
+  const m = managedJobsPolicy();
+  let keySealed = false;
+  try { keySealed = jobArmKey().sealed; } catch (e) { console.error(`[jobs] the scheduled jobs arm key is unavailable: ${e instanceof Error ? e.message : String(e)}`); }
+  return externalWakeState({ enabled: m.enabled, managedOn: m.allowExternalWake, managedOff: m.externalWakeForcedOff, userOn: loadSettings().jobsExternalWake === true, keySealed });
+}
+/** What the Jobs sheet's switch shows: the user's choice, whether wake is on, why not, and whether policy pins it. */
+function externalWakeView(): { userOn: boolean; on: boolean; offReason?: string; managed: "on" | "off" | null } {
+  const m = managedJobsPolicy();
+  const s = externalWake();
+  return { userOn: loadSettings().jobsExternalWake === true, on: s.allowExternalWake, offReason: s.offReason, managed: m.externalWakeForcedOff || !m.enabled ? "off" : m.allowExternalWake ? "on" : null };
+}
 const osTaskDeps: OsTaskDeps = {
   platform: process.platform as OsPlatform,
-  policy: () => managedJobsPolicy(),
+  policy: externalWake,
   launcher: wakeLauncher,
   apply: (plan, action) => applyWakeTask(plan, action),
-  onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
+  onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
 /** Register, disable or remove a job's OS task (job_os_task.ts). Never throws; the result is stored on the job. */
 const syncJobOsTask = (job: ScheduledJob, action: WakeTaskAction) => syncOsTask(job, action, osTaskDeps);
@@ -1998,7 +2017,7 @@ const jobScheduler = new JobScheduler({
     emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
   },
   enabled: () => managedJobsPolicy().enabled,
-  wakeAllowed: () => { const p = managedJobsPolicy(); return p.enabled && p.allowExternalWake; },
+  wakeAllowed: () => externalWake().allowExternalWake,
   autoAllowed: () => jobAutoAllowed(),
   osDisarm: (job) => { updateJob(job.id, (j) => ({ ...j, osTask: syncJobOsTask(job, "disable") })); },
 });
@@ -7039,7 +7058,19 @@ return Bun.serve({
         const jobs = loadJobs().map((j) => ({ ...j, nextFireAt: j.armed && !j.suspended ? nextFireAt(j, now) : null }));
         const upcoming = jobs.flatMap((j) => (j.armed && !j.suspended ? firesBetween(j.cron, new Date(now), new Date(now + 7 * 86_400_000), 64).map((d) => ({ at: d.getTime(), jobId: j.id, name: j.name, lane: j.target.name, repo: j.target.repo ?? j.target.cwd.split(/[\\/]/).filter(Boolean).pop() ?? "" })) : []))
           .sort((a, b) => a.at - b.at).slice(0, 200);
-        return json({ ok: true, data: { jobs: jobs.map(publicJob), running: jobScheduler.running(), upcoming, uiAttached: uiAttachedAt(uiSeenAt, now) } });
+        return json({ ok: true, data: { jobs: jobs.map(publicJob), running: jobScheduler.running(), upcoming, uiAttached: uiAttachedAt(uiSeenAt, now), externalWake: externalWakeView() } });
+      }
+      // P-WAKE.1 (ADR-0483): the user's "Run armed jobs while LUCID is closed" switch (UI token; off by default). Turning
+      // it on registers an OS task for every armed job; turning it off (or managed policy keeping it off) disables them.
+      if (p === "/api/jobs/external-wake" && req.method === "POST") {
+        const b = await readBody<{ enabled?: unknown }>(req);
+        const on = b.enabled === true;
+        if (on && managedJobsPolicy().externalWakeForcedOff) return json({ ok: false, error: "your organization keeps scheduled jobs in-app (jobs.allowExternalWake is off)" });
+        setJobsExternalWake(on);
+        const r = reconcileJobOsTasks(loadJobs(), { migrate: false, platform: process.platform, arm: (j) => armJob(j), sync: syncJobOsTask, wake: externalWake(), register: on });
+        if (r.changed.length) saveJobs(r.jobs);
+        emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: on ? "medium" : "info", tool: "scheduled_job", reason: `run armed jobs while LUCID is closed turned ${on ? "on" : "off"} (${r.changed.length} OS tasks changed)` });
+        return json({ ok: true, data: externalWakeView() });
       }
       if (p === "/api/jobs" && req.method === "POST") {
         if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
@@ -7122,8 +7153,7 @@ return Bun.serve({
       if (wakeM && req.method === "POST") {
         const b = await readBody<{ trigger?: unknown; nonce?: unknown }>(req);
         const trigger = String(b.trigger ?? "os").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 32) || "os";
-        const policy = managedJobsPolicy();
-        const r = await wakeJob(wakeM[1]!, { nonce: typeof b.nonce === "string" ? b.nonce : undefined, trigger, now: Date.now(), allowExternalWake: policy.allowExternalWake && policy.enabled }, {
+        const r = await wakeJob(wakeM[1]!, { nonce: typeof b.nonce === "string" ? b.nonce : undefined, trigger, now: Date.now(), allowExternalWake: externalWake().allowExternalWake }, {
           load: loadJobs,
           running: () => jobScheduler.running(),
           fire: (job, fireAt, now) => jobScheduler.wake(job, fireAt, now),
@@ -8130,7 +8160,8 @@ return Bun.serve({
         const html = (await Bun.file(join(ROOT, rel)).text())
           // ADR-0458: the window and taskbar title is the page title, so Creator beside Agent reads "Lucid Creator".
           .replace("<title>Lucid Agent</title>", `<title>${BUILD.displayName}</title>`)
-          .replace("</head>", HAS_MAIN ? "</head>" : `  <meta name="lucid-token" content="${TOKEN}">\n</head>`);
+          // P-WAKE.1: nor when `lucid job wake` spawned us: that engine runs unattended with no window to serve.
+          .replace("</head>", injectTokenMeta({ hasMain: HAS_MAIN, wakeSpawned: WAKE_SPAWNED }) ? `  <meta name="lucid-token" content="${TOKEN}">\n</head>` : "</head>");
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
       const file = Bun.file(join(ROOT, rel));
@@ -8306,7 +8337,7 @@ backend.startAutomationScheduler();
 // snapshot as an edit.
 {
   const migrate = wakeMigrationDue();
-  const r = reconcileJobOsTasks(loadJobs(), { migrate, platform: process.platform, arm: (j) => armJob(j), sync: syncJobOsTask });
+  const r = reconcileJobOsTasks(loadJobs(), { migrate, platform: process.platform, arm: (j) => armJob(j), sync: syncJobOsTask, wake: externalWake() });
   if (r.changed.length || migrate) saveJobs(r.jobs); // saving stamps WAKE_STORE_VERSION: the migration is done
 }
 jobScheduler.start();

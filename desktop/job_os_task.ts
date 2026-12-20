@@ -13,9 +13,25 @@ import type { ScheduledJob } from "./scheduled_jobs.ts";
 
 export type OsTaskState = NonNullable<ScheduledJob["osTask"]>;
 
+/** Whether external wake is on, and why not (the sheet shows `offReason` as is). */
+export interface ExternalWakeState { enabled: boolean; allowExternalWake: boolean; offReason?: string }
+
+/** PURE (ADR-0483): external wake is OFF by default under every posture. It is on only when scheduled jobs are on,
+ *  managed policy did not force it off, the organization (managed `jobs.allowExternalWake: true`) or the user (the
+ *  Jobs sheet's "Run armed jobs while LUCID is closed") turned it on, and the arm key is sealed by the OS vault
+ *  (job_arm_key.ts): with an unsealed key a job-store writer could forge the snapshot of a job the OS would run. */
+export function externalWakeState(o: { enabled: boolean; managedOn: boolean; managedOff: boolean; userOn: boolean; keySealed: boolean }): ExternalWakeState {
+  const off = (offReason: string): ExternalWakeState => ({ enabled: o.enabled, allowExternalWake: false, offReason });
+  if (!o.enabled) return off("your organization has turned scheduled jobs off (jobs.enabled is false)");
+  if (o.managedOff) return off("your organization keeps scheduled jobs in-app (jobs.allowExternalWake is off)");
+  if (!o.managedOn && !o.userOn) return off("running while LUCID is closed is off (turn it on at the top of this sheet)");
+  if (!o.keySealed) return off("no OS key store is available to protect the jobs (running while LUCID is closed needs one)");
+  return { enabled: true, allowExternalWake: true };
+}
+
 export interface OsTaskDeps {
   platform: Platform;
-  policy: () => { enabled: boolean; allowExternalWake: boolean };
+  policy: () => ExternalWakeState;
   launcher: () => { exe: string; exeArgs: string[] };
   /** applyWakeTask in production. Method syntax: tests may type `plan` as the full WakeTaskPlan. */
   apply(plan: WakeTaskPlan | WakeTaskControl, action: WakeTaskAction): { ok: boolean; output: string };
@@ -41,7 +57,7 @@ export function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction, deps: O
   }
   const policy = deps.policy();
   if (!policy.enabled) return { platform, registered: false, reason: `your organization has turned scheduled jobs off (jobs.enabled is false); ${STAY_OPEN}` };
-  if (!policy.allowExternalWake) return { platform, registered: false, reason: `your organization keeps scheduled jobs in-app (jobs.allowExternalWake is off); ${STAY_OPEN}` };
+  if (!policy.allowExternalWake) return { platform, registered: false, reason: `${policy.offReason ?? "running while LUCID is closed is off"}; ${STAY_OPEN}` };
   let plan: WakeTaskPlan;
   try {
     plan = wakeTaskPlan({ platform, job, ...deps.launcher() });
@@ -64,9 +80,13 @@ export const REARM_FOR_OS_TASK = "re-arm to run while LUCID is closed";
  *    OS task: running while LUCID is closed is opt-in, by re-arming. Once the store is saved at the new version, a
  *    missing snapshot is an edit for good, and its wake stays refused `unarmed-legacy`.
  *  - always: a job that is no longer armed (or is suspended) but still says its task is registered (a disarm made
- *    while the engine was down, or by an older engine) has its task disabled. */
-export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { migrate: boolean; platform: string; arm: (j: ScheduledJob) => ScheduledJob; sync: (j: ScheduledJob, action: WakeTaskAction) => OsTaskState }): { jobs: ScheduledJob[]; changed: string[] } {
+ *    while the engine was down, or by an older engine) has its task disabled.
+ *  - `wake` off (externalWakeState: policy, the user setting or the key custody turned it off): every task still
+ *    registered is disabled too, so a stale task no longer boots a full engine only to be refused. Its reason says why.
+ *  - `wake` on and `register` set (the user just turned it on): every armed job without a registered task gets one. */
+export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { migrate: boolean; platform: string; arm: (j: ScheduledJob) => ScheduledJob; sync: (j: ScheduledJob, action: WakeTaskAction) => OsTaskState; wake?: ExternalWakeState; register?: boolean }): { jobs: ScheduledJob[]; changed: string[] } {
   const changed: string[] = [];
+  const wakeOff = o.wake !== undefined && !o.wake.allowExternalWake;
   const out = jobs.map((j) => {
     if (o.migrate && j.armed && !j.suspended && !j.wakeNonce && !j.armedSnapshot) {
       changed.push(j.id);
@@ -75,6 +95,15 @@ export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { migrate:
     if ((!j.armed || j.suspended) && j.osTask?.registered) {
       changed.push(j.id);
       return { ...j, osTask: o.sync(j, "disable") };
+    }
+    if (wakeOff && j.osTask?.registered) {
+      changed.push(j.id);
+      const r = o.sync(j, "disable");
+      return { ...j, osTask: r.reason ? r : { ...r, reason: `${o.wake!.offReason ?? "running while LUCID is closed is off"}; ${STAY_OPEN}` } };
+    }
+    if (o.register && !wakeOff && j.armed && !j.suspended && j.wakeNonce && !j.osTask?.registered) {
+      changed.push(j.id);
+      return { ...j, osTask: o.sync(j, "register") };
     }
     return j;
   });

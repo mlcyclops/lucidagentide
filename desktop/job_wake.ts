@@ -16,7 +16,7 @@
 // boundary, ADR-0022, ADR-0483 build addendum 9). A replayed wake is bounded by the window: once a fire has been
 // acted on, the job's cursor moves past it, so the same nonce outside the next fire's window is `stale`.
 
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { dueVerdict, nextFireAt, type ScheduledJob } from "./scheduled_jobs.ts";
 export { cloudWakeTemplate, wakeTaskPlan } from "./os_schedule.ts";
 
@@ -34,11 +34,25 @@ export function mintWakeNonce(): string {
   return randomBytes(24).toString("base64url");
 }
 
-/** A hash of everything that decides what an unattended run does. */
+/** Until dev.ts installs the engine's arm key (job_arm_key.ts, held in the OS vault), a per-process random key:
+ *  a snapshot then verifies only inside the process that took it, never against a hash a store writer computed. */
+let armKey: () => Buffer = (() => { const k = randomBytes(32); return () => k; })();
+/** Install the key armSnapshot signs with. A getter that throws makes armSnapshot throw (nothing arms or verifies). */
+export function setArmKey(get: () => Buffer): void { armKey = get; }
+
+/** An HMAC-SHA-256, under the engine's arm key (kept outside the job store), of everything that decides what an
+ *  unattended run does. A writer of the job store cannot recompute it after editing the job. */
 export function armSnapshot(job: ScheduledJob): string {
   const t = job.target;
   const canon = JSON.stringify([job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true]);
-  return createHash("sha256").update(canon).digest("hex");
+  return createHmac("sha256", armKey()).update(canon).digest("hex");
+}
+
+/** Whether GET / may carry the UI token as a meta tag (ADR-0024, P-SANDBOX.15): only in a standalone browser dev
+ *  run. Never under an Electron main (it hands the token over IPC), and never in an engine `lucid job wake`
+ *  spawned: that one runs unattended with no window, and any local process could read the tag. */
+export function injectTokenMeta(o: { hasMain: boolean; wakeSpawned: boolean }): boolean {
+  return !o.hasMain && !o.wakeSpawned;
 }
 
 /** Arm (or re-arm) a job: a fresh nonce every time, so a nonce read before the re-arm stops working. */

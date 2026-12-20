@@ -653,7 +653,9 @@ export function managedBrowserRelay(mc: ManagedConfig | null = managedConfig().c
   return { mode, extensionDir: dir && isAbsolute(dir) ? dir : null, managed: raw !== "" || dir !== "" };
 }
 
-export interface JobsPolicy { enabled: boolean; allowExternalWake: boolean; maxAutoTier: RiskTier | null; maxArmed: number | null; lock: boolean }
+/** `allowExternalWake`: the organization turned external wake ON (managed `true`). `externalWakeForcedOff`: it set any
+ *  other value, so the user setting cannot turn it on. Both false: unset, and the user setting decides (default off). */
+export interface JobsPolicy { enabled: boolean; allowExternalWake: boolean; externalWakeForcedOff: boolean; maxAutoTier: RiskTier | null; maxArmed: number | null; lock: boolean }
 
 /** A managed count: unset = no cap (null); anything but a finite number >= 0 fails CLOSED to 0. */
 const managedCount = (v: unknown): number | null => (v === undefined ? null : typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
@@ -661,14 +663,17 @@ const managedCount = (v: unknown): number | null => (v === undefined ? null : ty
 /** ADR-0483 item 6: `jobs.enabled: false` refuses arming (and the scheduler fires nothing); `allowExternalWake:
  *  false` registers no OS task and the wake route refuses; `maxAutoTier` caps what a job may auto-approve
  *  (jobAutoAllowed); `maxArmed` caps armed jobs; `lock: true` refuses creating, editing, arming and deleting jobs
- *  (disarming stays allowed). Unset = today's behavior. A value of the wrong type fails CLOSED: a switch reads
- *  off, a tier reads T0, a count reads 0, a lock reads locked. Pure when given `mc`. */
+ *  (disarming stays allowed). Unset = today's behavior, EXCEPT external wake: unset `allowExternalWake` is OFF under
+ *  every posture (an unattended run with LUCID closed is opt-in through the user's Jobs setting, ADR-0483), `true`
+ *  turns it on for the organization, and anything else forces it off. A value of the wrong type fails CLOSED: a
+ *  switch reads off, a tier reads T0, a count reads 0, a lock reads locked. Pure when given `mc`. */
 export function managedJobsPolicy(mc: ManagedConfig | null = managedConfig().config): JobsPolicy {
   const j: Record<string, unknown> = mc?.jobs && typeof mc.jobs === "object" ? mc.jobs : {};
   const on = (v: unknown) => v === undefined || v === true;
   return {
     enabled: on(j.enabled),
-    allowExternalWake: on(j.allowExternalWake),
+    allowExternalWake: j.allowExternalWake === true,
+    externalWakeForcedOff: j.allowExternalWake !== undefined && j.allowExternalWake !== true,
     maxAutoTier: j.maxAutoTier === undefined ? null : isRiskTier(j.maxAutoTier) ? j.maxAutoTier : "T0",
     maxArmed: managedCount(j.maxArmed),
     lock: j.lock !== undefined && j.lock !== false,
