@@ -22,6 +22,7 @@
 
 import { tokenValid } from "../../desktop/origin_guard.ts";
 import { hmacSha256, randomBytes, sha256 } from "../crypto/fips_crypto.ts";
+import { ENDPOINT_ENV, retargetToEngine } from "./engine_endpoint.ts";
 
 export const CHANNEL_ENV = "LUCID_LANE_CHANNEL";
 export const CHANNEL_NONCE_HEADER = "x-lucid-channel-nonce";
@@ -81,12 +82,14 @@ function bodyBytes(body: RequestInit["body"]): Buffer {
 }
 
 /** fetch() for a call back to the engine. Without a channel key in `env` it is a plain fetch. With one, the
- *  request drops the URL's `t` and carries a nonce, its time and its MAC, and the reply is returned only when its
- *  proof verifies; otherwise this throws ChannelProofError (the body is never handed back). */
+ *  request goes to the port the engine endpoint file names now (P-ENDPOINT.1: the engine that holds the lane may
+ *  have come back on another port), drops the URL's `t` and carries a nonce, its time and its MAC, and the reply is
+ *  returned only when its proof verifies; otherwise this throws ChannelProofError (the body is never handed back). */
 export async function engineFetch(url: string, init: RequestInit = {}, env: Record<string, string | undefined> = process.env): Promise<Response> {
   const key = env[CHANNEL_ENV];
   if (!isChannelKey(key)) return fetch(url, init);
   const target = new URL(url);
+  retargetToEngine(target, env[ENDPOINT_ENV]); // read on every call: the file changes when an engine binds
   target.searchParams.delete("t"); // the engine that minted that token may be gone; the MAC is the credential
   const method = (init.method ?? "GET").toUpperCase();
   const body = bodyBytes(init.body);
