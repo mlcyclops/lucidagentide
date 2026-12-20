@@ -28,14 +28,21 @@ import { buildIncident, incidentId, isIncidentKind, isIncidentOutcome, LOG_TAIL_
 
 export const INCIDENT_KEEP = 20;
 
-/** `<dataRoot>/incidents`, or null when there is no usable data root: unset, relative, or inside ~/.omp,
- *  which the contained agent may write. Main passes its userData; the engine reads LUCID_DATA_ROOT. */
-export function incidentDir(dataRoot: string | undefined = process.env.LUCID_DATA_ROOT, home: string = homedir()): string | null {
+/** The engine's own data root, resolved, or null when there is no usable one: unset, relative, or inside
+ *  ~/.omp, which the contained agent may write. Main passes its userData; the engine reads LUCID_DATA_ROOT.
+ *  Shared by every store the contained agent must not plant or edit (incidents, sandbox folder grants). */
+export function engineDataRoot(dataRoot: string | undefined = process.env.LUCID_DATA_ROOT, home: string = homedir()): string | null {
   if (!dataRoot || !isAbsolute(dataRoot)) return null;
   const root = resolve(dataRoot);
   const fromOmp = relative(resolve(home, ".omp"), root);
   if (fromOmp === "" || (fromOmp !== ".." && !fromOmp.startsWith(`..${sep}`) && !isAbsolute(fromOmp))) return null;
-  return join(root, "incidents");
+  return root;
+}
+
+/** `<dataRoot>/incidents`, or null when there is no usable data root (see engineDataRoot). */
+export function incidentDir(dataRoot: string | undefined = process.env.LUCID_DATA_ROOT, home: string = homedir()): string | null {
+  const root = engineDataRoot(dataRoot, home);
+  return root ? join(root, "incidents") : null;
 }
 
 /** An incident's input as it is stored: every text redacted, logs without diagnostics, bounded, no `home`. */

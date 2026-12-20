@@ -1113,6 +1113,9 @@ demo-P-SANDBOX.20: ## P-SANDBOX.20 (ADR-0810): the agent starts inside the MXC c
 .PHONY: demo-P-SANDBOX.21
 demo-P-SANDBOX.21: ## P-SANDBOX.21 (ADR-0811): fleet lanes run in the main session's sandbox: a held lane is contained after its spawn is mapped onto the runtime copy (which carries the container runtimes and the ALL APPLICATION PACKAGES read entry), a lane without a holder through startContained; managed require-isolation refuses a lane it cannot contain; the egress proxy keeps its port across engine runs
 	$(BUN) test $(TEST_IGNORES) desktop/fleet_lanes.test.ts desktop/lane_holder.test.ts desktop/lane_runtime.test.ts harness/runs/sandbox_mxc.test.ts harness/runs/sandbox_exec.test.ts harness/adr_numbering.test.ts
+.PHONY: demo-P-SANDBOX.22
+demo-P-SANDBOX.22: ## P-SANDBOX.22 (ADR-0812): approved folders on Windows MXC launches - the grant list lives in the engine data root (never the agent-writable ~/.omp), a forged row in the old file is not launched even when the folder carries the sandbox ACE, old rows move once and only when they verify, at most 16 checks per launch, and a parent of home is refused
+	$(BUN) test $(TEST_IGNORES) desktop/sandbox_grants.test.ts desktop/sandbox_control.test.ts desktop/incident_report.test.ts desktop/renderer/sandbox_panel.test.ts tools/appcontainer/lucid_appcontainer.test.ts harness/adr_numbering.test.ts
 .PHONY: demo-P-GAME.1
 demo-P-GAME.1: ## P-GAME.1: original offline games pass the Preview gate and exercise win/loss/replay from their inline scripts
 	$(BUN) test desktop/arcade_games.test.ts

@@ -6,6 +6,7 @@
 import { expect, test } from "bun:test";
 import { addFolderRow, controlSection, renderSandboxSection } from "./sandbox_panel.ts";
 import type { SandboxStateView, SandboxStatusView } from "./bridge.ts";
+import { folderGrantRefusal } from "../sandbox_status.ts";
 
 const st = (over: Partial<SandboxStateView> = {}): SandboxStatusView => ({
   state: { backend: "seatbelt", isolated: true, disclosed: false, platform: "darwin", execBlocked: null, proxied: true, at: "t", ...over },
@@ -43,6 +44,15 @@ test("fail-closed exec-blocked renders the red posture with the reason and auto-
   expect(h).toContain("fail-closed BLOCKED");
   expect(h).toContain("no bwrap installed");
   expect(h).toContain('class="acc open"');
+});
+
+test("ADR-0812: a start refused for a granted folder shows the folder and the way out, not a managed-policy claim", () => {
+  const refused = folderGrantRefusal(["D:\\Data", "E:\\Out"], "the contained agent runtime exited 1", "win32", "t");
+  const h = renderSandboxSection({ state: refused, egressBlocks: [] });
+  expect(h).toContain("sbx-row bad");
+  expect(h).toContain("Revoke D:\\Data, E:\\Out in Security to start.");
+  expect(h).toContain("the contained agent runtime exited 1");
+  expect(h).not.toContain("managed policy");
 });
 
 test("refused subprocess reach-outs are listed with a count; hostile host/reason are ESCAPED (no HTML injection)", () => {

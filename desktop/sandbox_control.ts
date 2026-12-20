@@ -95,7 +95,10 @@ export function refuseGrantPath(path: string, home: string): string | null {
   const lower = n.toLowerCase();
   if (!/^[a-z]:\\/i.test(n + "\\")) return "pick a folder on a local drive (a network path cannot be granted)";
   if (/^[a-z]:$/i.test(n)) return "a whole drive is too broad - pick a folder inside it";
-  if (lower === home.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase()) return "your whole user folder is too broad - pick a folder inside it";
+  // The home folder itself and every folder that contains it (C:\Users), which would grant all of it.
+  const h = home.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  if (lower === h) return "your whole user folder is too broad - pick a folder inside it";
+  if (h.startsWith(lower + "\\")) return "this folder holds your whole user folder, which is too broad - pick a folder inside your user folder";
   if (/^[a-z]:\\windows(\\|$)/.test(lower) || /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(lower)) return "Windows and Program Files are already readable by the sandbox and cannot be changed here";
   return null;
 }

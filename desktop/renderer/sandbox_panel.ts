@@ -73,7 +73,7 @@ function postureLine(s: SandboxStateView, c?: SandboxControlView): string {
   }
   if (s.execBlocked) {
     return `<div class="sbx-row bad"><span class="pill quarantined">exec blocked</span>
-      <span>Exec is <b>fail-closed BLOCKED</b> - managed policy requires runtime isolation and none is available. ${esc(s.execBlocked)}</span></div>`;
+      <span>Exec is <b>fail-closed BLOCKED</b>: ${esc(s.execBlocked)}</span></div>`;
   }
   if (s.isolated) {
     return `<div class="sbx-row good"><span class="pill">${icon("shield", 12)} isolated</span>

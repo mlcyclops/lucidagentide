@@ -61,7 +61,7 @@ import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0811)
 import { mxcHost, mxcOffer } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
 import { ensureEgressProxy } from "../harness/runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
-import { setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
+import { folderGrantRefusal, setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
 import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
@@ -482,7 +482,7 @@ interface AgentRuntimeRoots {
 
 /** The sandbox context for `ompBin` in `workspace` under the resolved backend: grants and environment for an
  *  AppContainer runtime (helper or MXC), just the workspace and proxy for the others. */
-function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx & { hasUserFolders?: boolean } {
+function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx & { userFolders?: string[] } {
   if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy };
   // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
   // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
@@ -513,7 +513,7 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
   const pathKey = Object.keys(roots.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   const env: Record<string, string> = { ...carriedAgentEnv(roots.env), [pathKey]: roots.env[pathKey] ?? "", ...prependPathOverlay(roots.env, join(roots.repoRoot, "tools", "git-broker")), OMP_DAEMON_DIR: join(homedir(), ".omp", "run", "daemon-contained") };
   try { mkdirSync(g.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
-  return { workspace, proxy, grantRx, grantRw, tmpDir: g.tmpDir, env, hasUserFolders: !!(user?.grantRx.length || user?.grantRw.length) };
+  return { workspace, proxy, grantRx, grantRw, tmpDir: g.tmpDir, env, userFolders: user ? [...user.grantRw, ...user.grantRx] : [] };
 }
 
 /** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0811): did the real runtime start through `plan`'s wrap? The
@@ -545,7 +545,7 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
   if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
     const verdict = await containedRuntimeVerdict(res.backend, d.plan, spawn.cmd, profileCaps, ctx);
     if (!verdict.ok) {
-      if (ctx.hasUserFolders) throw new Error(`agent "${laneId}" was not started: folder grants require isolation, but ${verdict.reason}`);
+      if (ctx.userFolders?.length) throw new Error(`agent "${laneId}" was not started: ${folderGrantRefusal(ctx.userFolders, verdict.reason, process.platform, new Date().toISOString()).execBlocked}`);
       if (requireIso) throw new Error(`agent "${laneId}" was not started: managed policy requires runtime isolation, but ${verdict.reason}`);
       console.error(`[sandbox] agent "${laneId}" runs as the disclosed passthrough: it could not start inside the ${res.backend.name === "mxc" ? "MXC container" : "AppContainer"}: ${verdict.reason} (ADR-0811)`);
       return spawn;
@@ -1163,7 +1163,13 @@ class Backend {
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
       const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
       if (!verdict.ok) {
-        if (ctx.hasUserFolders) throw new Error(`The agent was not started: folder grants require isolation, but ${verdict.reason}`);
+        if (ctx.userFolders?.length) {
+          // ADR-0812: the panel shows the refusal and the way out, not the previous session's posture.
+          const refused = folderGrantRefusal(ctx.userFolders, verdict.reason, process.platform, at);
+          this.sandboxExecBlock = refused.execBlocked;
+          setSandboxState(refused);
+          throw new Error(`The agent was not started: ${refused.execBlocked}`);
+        }
         const requireIso = managedRequireIsolation(managedConfig().config);
         console.error(`[sandbox] the AppContainer is available but ${verdict.reason} - ${requireIso ? "exec is BLOCKED (managed policy requires isolation)" : "this session runs as the disclosed passthrough"} (ADR-0387).`);
         this.sandboxExecBlock = requireIso ? `managed policy requires runtime isolation, but ${verdict.reason}` : null;

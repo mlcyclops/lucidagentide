@@ -15,7 +15,8 @@
 //     allow (defense in depth: the loopback endpoint refuses a POST that no fresh user approval
 //     matches, so a forged/replayed request applies nothing);
 //   - the /api/sandbox/grant endpoint (dev.ts) consumes the pending slot, applies the DACL ACE via the
-//     bundled helper (`lucid-appcontainer --apply-acl`), and records the grant here;
+//     bundled helper (`lucid-appcontainer --apply-acl`), and records the grant here, in the engine data
+//     root the contained agent cannot write (ADR-0812);
 //   - the Security panel lists `grants` with a Revoke button → /api/security/sandbox-grant/revoke →
 //     `--revoke-acl` + removeGrant.
 //
@@ -26,6 +27,7 @@
 import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, win32 } from "node:path";
+import { engineDataRoot } from "./incident_store.ts";
 import { managedConfig, managedSandboxFolders } from "./managed_config.ts";
 import { policyFolderPlan, refuseGrantPath, type PolicyFolderPlan } from "./sandbox_control.ts";
 
@@ -97,9 +99,9 @@ export function consumePending(store: SandboxGrantsStore, path: string, mode: Gr
   return { store: cleared, ok: true };
 }
 
-// ADR-0824: both the dialog (acp_backend) and the endpoint (dev.ts) run in the desktop engine. The
-// contained agent can edit the grants JSON under ~/.omp, so a pending approval must never be read from
-// or written to that file: a forged `pending` row would let the agent approve its own grant.
+// ADR-0824: both the dialog (acp_backend) and the endpoint (dev.ts) run in the desktop engine. A pending
+// approval is never read from or written to the grants file (an older build kept it in the agent-writable
+// ~/.omp, where a forged `pending` row let the agent approve its own grant).
 let approvals: SandboxGrantsStore = { grants: [] };
 
 /** Park the user-approved {path,mode} in engine memory (only the latest approval is claimable). */
@@ -115,13 +117,33 @@ export function claimFolder(path: string, mode: GrantMode, nowMs: number): { ok:
 }
 
 // ── thin persistence (env seam for tests, like LUCID_GUI_SETTINGS_FILE) ───────────────────────────────
-function grantsFile(): string {
-  return process.env.LUCID_SANDBOX_GRANTS_FILE || join(homedir(), ".omp", "lucid-sandbox-grants.json");
+// ADR-0812: a saved row puts a folder on every MXC launch, so the store lives in the engine data root
+// (Electron's userData), which the contained agent is never granted. ~/.omp is agent-writable: a row
+// there is unauthenticated, and an explicit ACE on the folder proves nothing (the helper backend leaves
+// one on every workspace it ever launched in).
+
+/** Why no folder can be granted when there is no engine store (a standalone dev engine). */
+export const NO_GRANT_STORE = "folder grants need the desktop app's data folder (LUCID_DATA_ROOT outside ~/.omp)";
+
+/** The grant store: LUCID_SANDBOX_GRANTS_FILE (test seam), else `<engine data root>/sandbox-grants.json`,
+ *  else null (no data root outside ~/.omp: nothing is read, and nothing can be granted). */
+export function grantsFile(env: Record<string, string | undefined> = process.env, home: string = homedir()): string | null {
+  if (env.LUCID_SANDBOX_GRANTS_FILE) return env.LUCID_SANDBOX_GRANTS_FILE;
+  // `?? ""`: an undefined argument would fall back to engineDataRoot's process.env default.
+  const root = engineDataRoot(env.LUCID_DATA_ROOT ?? "", home);
+  return root ? join(root, "sandbox-grants.json") : null;
 }
 
-export function loadGrants(): SandboxGrantsStore {
+/** The pre-ADR-0812 store in the agent-writable ~/.omp. Read only by migrateLegacyGrants; none under the
+ *  test seam, so a test never reads the real profile. */
+export function legacyGrantsFile(env: Record<string, string | undefined> = process.env, home: string = homedir()): string | null {
+  return env.LUCID_SANDBOX_GRANTS_FILE ? null : join(home, ".omp", "lucid-sandbox-grants.json");
+}
+
+export function loadGrants(file: string | null = grantsFile()): SandboxGrantsStore {
+  if (!file) return { grants: [] };
   try {
-    const fd = openSync(grantsFile(), "r"); // throws when missing → empty store
+    const fd = openSync(file, "r"); // throws when missing → empty store
     try {
       const s = JSON.parse(readFileSync(fd, "utf8")) as SandboxGrantsStore;
       // ADR-0824: never `pending` (approvals live in engine memory), and only well-formed rows.
@@ -130,8 +152,10 @@ export function loadGrants(): SandboxGrantsStore {
   } catch { return { grants: [] }; }
 }
 
-export function saveGrants(s: SandboxGrantsStore): void {
-  const file = grantsFile();
+/** Callers that apply an ACE check grantsFile() first (NO_GRANT_STORE), so a grant is never applied
+ *  without a row the panel can list and revoke. */
+export function saveGrants(s: SandboxGrantsStore, file: string | null = grantsFile()): void {
+  if (!file) throw new Error(NO_GRANT_STORE);
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   const fd = openSync(file, "w");
   try {
@@ -223,13 +247,19 @@ export function revokeGrantAce(helper: string, path: string): { ok: boolean; det
 }
 
 // ── P-SANDBOX.14 (ADR-0394): the admin-approved folders, resolved for this user and host ───────────────
-/** ADR-0812. The store is under the agent's writable home. It supplies candidates only.
+/** At most this many saved folders are verified per launch: each check spawns the helper synchronously on
+ *  the launch path, and the MXC request rides a command line with a hard length limit. */
+export const MXC_FOLDER_CHECKS_MAX = 16;
+
+/** ADR-0812. `grants` come from the engine store (loadGrants), which the contained agent cannot write; each
+ *  row must still pass `verify` (an explicit Windows grant for the mode), so a stale row adds nothing.
  * Unlike managed paths, user picks are literal. Never expand variables or follow a moved junction. */
 export function mxcFolderPlan(policy: PolicyFolderPlan, grants: readonly SandboxGrant[], home: string,
   verify: (path: string, mode: GrantMode) => boolean): PolicyFolderPlan {
   const seen = new Set([...policy.grantRx, ...policy.grantRw].map(normalizeGrantPath));
   const plan: PolicyFolderPlan = { grantRx: [], grantRw: [], skipped: [] };
   const readers = policy.grantRx.map(p => normalizeGrantPath(p) + "\\");
+  let checks = 0;
   for (const row of grants) {
     if (typeof row?.path !== "string" || (row.mode !== "rx" && row.mode !== "rw")) continue;
     const path = row.path.replace(/\//g, "\\").replace(/\\+$/, "");
@@ -238,6 +268,11 @@ export function mxcFolderPlan(policy: PolicyFolderPlan, grants: readonly Sandbox
     if (seen.has(key)) continue;
     seen.add(key); // newest first; never fall through to an older, broader permission
     if (row.mode === "rw" && readers.some(p => key.startsWith(p) || p.startsWith(key + "\\"))) continue;
+    if (checks >= MXC_FOLDER_CHECKS_MAX) {
+      plan.skipped.push({ entry: path, why: `over the limit of ${MXC_FOLDER_CHECKS_MAX} saved folders per launch` });
+      continue;
+    }
+    checks++;
     if (!verify(path, row.mode)) {
       plan.skipped.push({ entry: path, why: "no verified Windows grant for this folder and mode" });
       continue;
@@ -247,14 +282,48 @@ export function mxcFolderPlan(policy: PolicyFolderPlan, grants: readonly Sandbox
   return plan;
 }
 
-/** A stale, replaced or inaccessible directory must not break startup or create a new ACL. */
-export function verifiedMxcFolders(helper: string, policy: PolicyFolderPlan): PolicyFolderPlan {
-  const plan = mxcFolderPlan(policy, loadGrants().grants, homedir(), (path, mode) => {
+/**
+ * ADR-0812: carry rows from the pre-0812 store in ~/.omp into the engine store, ONCE: it runs only while the
+ * engine store does not exist, and writes it (possibly empty) so the agent-writable file is never read again.
+ * Those rows are unauthenticated, so each must pass the launch checks (literal, not too broad, `verify`), at
+ * most MXC_FOLDER_CHECKS_MAX of them. Returns how many rows were carried.
+ */
+export function migrateLegacyGrants(verify: (path: string, mode: GrantMode) => boolean,
+  file: string | null = grantsFile(), legacy: string | null = legacyGrantsFile(), home: string = homedir()): number {
+  if (!file || existsSync(file)) return 0;
+  const candidates = legacy ? loadGrants(legacy).grants : [];
+  const kept = mxcFolderPlan({ grantRx: [], grantRw: [], skipped: [] }, candidates, home, verify);
+  // The first row per folder is the one the plan judged (newest first); delete() keeps exactly that one.
+  const carried = new Set([...kept.grantRx, ...kept.grantRw].map(normalizeGrantPath));
+  const grants = candidates.filter(g => carried.delete(normalizeGrantPath(g.path)));
+  saveGrants({ grants }, file);
+  if (candidates.length) console.error(`[sandbox] moved ${grants.length} of ${candidates.length} saved folder grants out of ~/.omp (ADR-0812)`);
+  return grants.length;
+}
+
+/** The launch check for one saved folder: an existing, literal directory carrying the helper's explicit,
+ *  inheritable grant for `mode`. A stale, replaced or inaccessible directory is false, never a new ACL. */
+function verifiedFolder(helper: string): (path: string, mode: GrantMode) => boolean {
+  return (path, mode) => {
     try {
       if (!statSync(path).isDirectory() || normalizeGrantPath(realpathSync.native(path)) !== normalizeGrantPath(path)) return false;
       return runHelper(helper, ["--verify-grant", mode, path]).code === 0;
     } catch { return false; }
-  });
+  };
+}
+
+/** Migrate the pre-0812 store when the helper can check its rows (a missing helper would drop them all).
+ *  Never throws into boot or a launch: an unwritable store just stays absent (no saved folders). */
+export function migrateLegacyGrantsWith(helper: string): void {
+  if (process.platform !== "win32" || !existsSync(helper)) return;
+  try { migrateLegacyGrants(verifiedFolder(helper)); }
+  catch (e) { console.error(`[sandbox] saved folder grants not migrated: ${(e as Error).message} (ADR-0812)`); }
+}
+
+/** A stale, replaced or inaccessible directory must not break startup or create a new ACL. */
+export function verifiedMxcFolders(helper: string, policy: PolicyFolderPlan): PolicyFolderPlan {
+  migrateLegacyGrantsWith(helper);
+  const plan = mxcFolderPlan(policy, loadGrants().grants, homedir(), verifiedFolder(helper));
   for (const skip of plan.skipped) console.error("[sandbox] skipped folder: %s (%s)", skip.entry, skip.why);
   return plan;
 }

@@ -52,6 +52,8 @@ test("refuseGrantPath allows a normal folder and refuses the too-broad or pointl
   expect(refuseGrantPath("C:\\", home)).toContain("whole drive");
   expect(refuseGrantPath("c:", home)).toContain("whole drive");
   expect(refuseGrantPath("c:\\users\\user\\", home)).toContain("whole user folder");
+  expect(refuseGrantPath("C:\\Users", home)).toContain("holds your whole user folder"); // a parent grants all of home
+  expect(refuseGrantPath("C:\\Users\\UserData", home)).toBeNull(); // a sibling that only shares the prefix
   expect(refuseGrantPath("C:\\Windows\\System32", home)).toContain("already readable");
   expect(refuseGrantPath("C:\\Program Files (x86)\\Tool", home)).toContain("already readable");
   expect(refuseGrantPath("\\\\server\\share\\x", home)).toContain("network");

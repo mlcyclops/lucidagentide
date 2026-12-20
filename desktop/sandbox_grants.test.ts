@@ -14,8 +14,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  addGrant, applyGrantAce, approveFolder, claimFolder, consumePending, loadGrants, mxcFolderPlan, normalizeGrantPath, PENDING_MAX_AGE_MS,
-  removeGrant, sandboxGrantsView, saveGrants, setPending, type SandboxGrantsStore,
+  addGrant, applyGrantAce, approveFolder, claimFolder, consumePending, grantsFile, legacyGrantsFile, loadGrants, migrateLegacyGrants,
+  MXC_FOLDER_CHECKS_MAX, mxcFolderPlan, normalizeGrantPath, PENDING_MAX_AGE_MS, removeGrant, sandboxGrantsView, saveGrants, setPending,
+  type SandboxGrantsStore,
 } from "./sandbox_grants.ts";
 
 const grant = (path: string, mode: "rx" | "rw" = "rx") => ({ path, mode, grantedAt: "2026-01-01T00:00:00.000Z", reason: "test" });
@@ -183,4 +184,61 @@ test("loadGrants tolerates a corrupt file (empty store, never a throw)", async (
   expect(claimFolder("C:\\data", "rw", now).ok).toBe(false);
   await Bun.write(file, "not json {");
   expect(loadGrants()).toEqual({ grants: [] });
+});
+
+// ── ADR-0812: the grant list lives where the contained agent cannot write ─────────────────────────────
+const noPolicy = { grantRx: [], grantRw: [], skipped: [] };
+
+test("grantsFile is the engine data root, never ~/.omp; with no such root nothing can be granted", () => {
+  tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
+  const home = join(tmp, "home");
+  expect(grantsFile({ LUCID_DATA_ROOT: join(tmp, "data") }, home)).toBe(join(tmp, "data", "sandbox-grants.json"));
+  expect(grantsFile({}, home)).toBeNull();
+  expect(grantsFile({ LUCID_DATA_ROOT: join(home, ".omp") }, home)).toBeNull();
+  expect(grantsFile({ LUCID_DATA_ROOT: join(home, ".omp", "userData") }, home)).toBeNull();
+  expect(loadGrants(null)).toEqual({ grants: [] });
+  expect(() => saveGrants({ grants: [grant("D:\\data")] }, null)).toThrow();
+  expect(legacyGrantsFile({ LUCID_SANDBOX_GRANTS_FILE: join(tmp, "seam.json") }, home)).toBeNull(); // a test never reads the real profile
+});
+
+test("a forged row in the agent-writable ~/.omp is never launched, even with a Windows ACE; an engine-store row is", async () => {
+  tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
+  const env = { LUCID_DATA_ROOT: join(tmp, "data") };
+  const home = join(tmp, "home");
+  const file = grantsFile(env, home)!;
+  const legacy = legacyGrantsFile(env, home)!;
+  saveGrants({ grants: [grant("D:\\Approved")] }, file);
+  mkdirSync(join(home, ".omp"), { recursive: true });
+  // The agent appends a former helper-backend workspace: that folder really carries the sandbox SID's ACE.
+  await Bun.write(legacy, JSON.stringify({ grants: [grant("D:\\FormerWorkspace", "rw")] }));
+  const aceEverywhere = () => true;
+  expect(migrateLegacyGrants(aceEverywhere, file, legacy, "C:\\Users\\dev")).toBe(0); // the engine store exists: never re-read
+  const plan = mxcFolderPlan(noPolicy, loadGrants(file).grants, "C:\\Users\\dev", aceEverywhere);
+  expect(plan.grantRx).toEqual(["D:\\Approved"]);
+  expect(plan.grantRw).toEqual([]);
+});
+
+test("the one-time move out of ~/.omp keeps only rows that pass the launch checks", async () => {
+  tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
+  const file = join(tmp, "data", "sandbox-grants.json");
+  const legacy = join(tmp, "home", ".omp", "lucid-sandbox-grants.json");
+  mkdirSync(join(tmp, "home", ".omp"), { recursive: true });
+  await Bun.write(legacy, JSON.stringify({ grants: [grant("D:/Kept/"), grant("d:/kept", "rw"), grant("D:\\NoAce", "rw"), grant("C:\\"), grant("C:\\Users"), { path: "D:\\Bad", mode: "full" }] }));
+  const checked: string[] = [];
+  const verify = (path: string) => { checked.push(path); return normalizeGrantPath(path) === "d:\\kept"; };
+  expect(migrateLegacyGrants(verify, file, legacy, "C:\\Users\\dev")).toBe(1);
+  expect(loadGrants(file).grants).toEqual([grant("D:/Kept/")]); // the newest row per folder, as the plan judged it
+  expect(checked).toEqual(["D:\\Kept", "D:\\NoAce"]); // too-broad and malformed rows never reach the helper
+  await Bun.write(legacy, JSON.stringify({ grants: [grant("D:\\Later", "rw")] }));
+  expect(migrateLegacyGrants(() => true, file, legacy, "C:\\Users\\dev")).toBe(0); // once only
+  expect(loadGrants(file).grants).toEqual([grant("D:/Kept/")]);
+});
+
+test(`MXC verifies at most ${MXC_FOLDER_CHECKS_MAX} saved folders per launch`, () => {
+  const rows = Array.from({ length: MXC_FOLDER_CHECKS_MAX + 3 }, (_, i) => grant(`D:\\F${i}`));
+  let checks = 0;
+  const plan = mxcFolderPlan(noPolicy, rows, "C:\\Users\\dev", () => { checks++; return true; });
+  expect(checks).toBe(MXC_FOLDER_CHECKS_MAX);
+  expect(plan.grantRx).toEqual(rows.slice(0, MXC_FOLDER_CHECKS_MAX).map(r => r.path));
+  expect(plan.skipped.map(s => s.entry)).toEqual(rows.slice(MXC_FOLDER_CHECKS_MAX).map(r => r.path));
 });

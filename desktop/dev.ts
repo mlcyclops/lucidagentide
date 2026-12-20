@@ -114,7 +114,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, claimFolder, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrantsWith, NO_GRANT_STORE, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { clearAllOauthCredentials, clearDisabledCredential, credentialSnapshot, disconnectCredential, landedFreshCredential } from "./auth_vault.ts";
@@ -2121,6 +2121,9 @@ function publishLocalAgentManifest(port: number): void {
 // that finds nothing wrong does no IO at all. Both calls are fail-quiet - a watchdog that can throw into
 // the event loop is a worse bug than the stall it watches for.
 backend.startHealthWatch();
+// ADR-0812: carry verified folder grants out of the agent-writable ~/.omp into the engine store, once, before
+// the Security panel or any grant reads it (a launch also runs it; it is a no-op once the store exists).
+migrateLegacyGrantsWith(repoAsset("bin", "lucid-appcontainer.exe"));
 setInterval(() => { void fleet.healthTick().catch(() => {}); }, 30_000).unref?.();
 // P-LIVENESS.1 (ADR-0418): evidence for OPEN tool calls. The watchdog above never touches a turn with an open
 // call (ADR-0263), so a hung command and a long build looked identical. While any worker has an open call
@@ -3002,6 +3005,8 @@ return Bun.serve({
         if (process.platform !== "win32") return deny("directory grants are Windows-only (AppContainer ACEs)");
         const helper = repoAsset("bin", "lucid-appcontainer.exe");
         if (!existsSync(helper)) return deny("the bundled lucid-appcontainer helper is missing");
+        // ADR-0812: no ACE without a row in the engine store the panel lists and revokes.
+        if (!grantsFile()) return deny(NO_GRANT_STORE);
         // ADR-0824: the same breadth rules as the Security panel's own picker (drive roots, home, OS folders, UNC).
         const refused = refuseGrantPath(dirPath, homedir());
         if (refused) return deny(refused);
@@ -3101,7 +3106,7 @@ return Bun.serve({
         const b = await readBody<{ mode?: unknown }>(req);
         const mode: GrantMode = b.mode === "rw" ? "rw" : "rx";
         // P-SANDBOX.14 (ADR-0394): refused before any dialog opens when policy owns the folder list.
-        const refusedAdd = refuseUserFolderAdd(sandboxControlNow());
+        const refusedAdd = refuseUserFolderAdd(sandboxControlNow()) ?? (grantsFile() ? null : NO_GRANT_STORE); // ADR-0812
         if (refusedAdd) return json({ ok: true, data: { added: false, detail: refusedAdd } });
         // P-SANDBOX.13b (ADR-0393): helperFallback opens the shell's folder dialog through the bundled helper
         // when PowerShell's Constrained Language Mode (Smart App Control / WDAC) refuses the scripted picker.
@@ -3130,7 +3135,7 @@ return Bun.serve({
         const r = revokeGrantAce(helper, dirPath);
         emitSecurityEvent({ category: "approval", type: "sandbox_grant_revoke", decision: r.ok ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${r.ok ? "acl revoked" : `revoke failed: ${r.detail}`} · ${dirPath}`.slice(0, 200) });
         if (r.ok) {
-          saveGrants(removeGrant(loadGrants(), dirPath));
+          if (grantsFile()) saveGrants(removeGrant(loadGrants(), dirPath)); // no engine store: no row to drop (ADR-0812)
           console.log(`[sandbox-grant] revoked ${dirPath}`);
         } else {
           console.error(`[sandbox-grant] revoke failed for ${dirPath}: ${r.detail}`);
