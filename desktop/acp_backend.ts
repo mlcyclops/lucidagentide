@@ -55,6 +55,7 @@ import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type Resolve
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
+import { hostGit } from "./host_git.ts";
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type SandboxDecision, type SandboxFallback, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
 import type { MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
 import { mxcHost, mxcOffer } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
@@ -2247,7 +2248,7 @@ class Backend {
     // LOC: pin a baseline COMMIT now; at the end, diff the tree against it (captures committed-since +
     // uncommitted) and subtract any changes that were already present at start. Best-effort, git-only.
     const startRef = this.gitHead();
-    const startDiff = startRef ? this.gitDiffVs(startRef) : null;
+    const startDiff = startRef ? await this.gitDiffVs(startRef) : null;
     let terminalOutcome: LoopOutcome = "stopped";
     let terminalReason = `stopped: hit the ${maxIters}-iteration cap without meeting the condition`;
 
@@ -2346,7 +2347,7 @@ class Backend {
       try {
         let loc: LocStat | null = null;
         if (startRef) {
-          const end = this.gitDiffVs(startRef);
+          const end = await this.gitDiffVs(startRef);
           if (end) loc = { added: Math.max(0, end.added - (startDiff?.added ?? 0)), removed: Math.max(0, end.removed - (startDiff?.removed ?? 0)), files: end.files };
         }
         const metrics: LoopMetrics = {
@@ -2385,10 +2386,12 @@ class Backend {
     catch { return null; }
   }
   /** P-GOAL.9: parsed `git diff --numstat <ref>` for the working tree vs `ref` (tracked changes,
-   *  staged + unstaged + committed-since). Null on any git failure — LOC tracking is best-effort. */
-  private gitDiffVs(ref: string): LocStat | null {
-    try { return parseNumstat(execFileSync(gitExe(), ["diff", "--numstat", ref], { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] })); }
-    catch { return null; }
+   *  staged + unstaged + committed-since). Null on any git failure or refusal: LOC tracking is best-effort.
+   *  A working-tree diff in the agent's workspace would run a `core.fsmonitor` command or a clean filter the
+   *  agent put in .git/config, so it goes through host_git.ts (ADR-0804) and never enters a submodule. */
+  private async gitDiffVs(ref: string): Promise<LocStat | null> {
+    const r = await hostGit(currentWorkspace(), ["diff", "--numstat", "--no-textconv", "--no-ext-diff", "--ignore-submodules=dirty", ref], { timeoutMs: 5_000, cap: 4 * 1024 * 1024 });
+    return r.ok && !r.capped ? parseNumstat(r.out) : null;
   }
 
   /** P-GOAL.2: stop a running /goal loop — aborts the current maker turn and halts further iterations.

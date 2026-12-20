@@ -7001,3 +7001,12 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-20):** host git's own config predicate (`core.hooksPath=.githooks` repos get lane worktrees and Review changes again, exec-capable keys still refused); a packaged engine reads its build capabilities from the stamped package.json in `app.asar`, intersected with main's handoff; P-CAPS.1 renumbered ADR-0829; a damaged managed policy refuses Commit and every hook-running Commit is audited; Commit hooks no longer see `*_TOKEN`/`*_SECRET`/`*_PASSWORD` variables; capped git-ai, usage-report and attention bodies; the Needs you bell names agents in-app, opens above toasts and keeps focus; Pick element and the review gutter work by keyboard; Edit and Delete wait for a send; a failed endpoint publish removes the stale file; `make demo-P-ATTN.KEYS1`.
 - **stubbed:** the packaged-engine capability read is proven on in-memory asar archives, not on a packaged build; S9 (bell names under a regulated posture) is proven by route tests, not in the real UI.
 - **next:** run the capability read on a packaged build when the first capability PR (`externalAgents`) lands.
+
+## Host git: submodules and the two calls outside the guard (ADR-0804 amendment)
+- **shipped (2026-12-20):**
+  - The checkout registry's `git status` and the goal loop's `git diff --numstat` now go through `hostGit`, so an agent's `core.fsmonitor` or clean filter no longer runs on the host.
+  - Every host status and working-tree diff passes `--ignore-submodules=dirty`, so a submodule's own config never runs.
+  - A lane close refuses to snapshot a worktree holding a nested repository, and keeps the worktree.
+  - `submodule.active` is allowed, so `--recurse-submodules` clones get lane worktrees again.
+- **stubbed:** none. Proven by real-git tests on Windows, not run in a packaged build.
+- **next:** the other plain host git calls on repositories a user picks (`repo_collect.ts`, `dev.ts` `gitOut`, `vault_env_import.ts`, `tools/memory_data.ts`) run commit-to-commit diffs, logs and fetches; review them for config-run programs (`diff.*.textconv`, `core.sshCommand`).

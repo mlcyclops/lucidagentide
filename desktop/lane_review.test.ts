@@ -7,7 +7,7 @@
 // repository whose config could run a program, which is refused).
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { composeReviewPrompt, mainCheckout, parseReviewNotes, readLaneReview, REVIEW_MAX_NOTES, sendReviewNotes, type ReviewSendDeps } from "./lane_review.ts";
@@ -197,6 +197,38 @@ describe("readLaneReview against real repositories", () => {
     if (!r.ok) return;
     expect(r.review.baseLabel).toContain("uncommitted changes");
     expect(r.review.files.map((f) => f.path)).toEqual(["src/app.ts"]);
+  });
+
+  // A submodule's own config is not host git's to check, and `ignore = none` in .gitmodules overrides the forced
+  // diff.ignoreSubmodules=all; Review changes passes --ignore-submodules=dirty, so git never runs the submodule's status.
+  test("Review changes never enters a submodule, so a filter in the submodule's own config never runs", async () => {
+    const dir = repo();
+    const root = join(dir, "..");
+    const src = join(root, "sub");
+    mkdirSync(src);
+    writeFileSync(join(src, "a.txt"), "a\n");
+    git(src, "init", "-q", "-b", "main");
+    git(src, "add", "-A");
+    git(src, "commit", "-q", "-m", "sub");
+    git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "../sub", "lib");
+    git(dir, "config", "-f", ".gitmodules", "submodule.lib.ignore", "none");
+    git(dir, "commit", "-q", "-am", "add lib");
+    const lib = join(dir, "lib");
+    const marker = join(root, "ran").replace(/\\/g, "/");
+    git(lib, "config", "filter.x.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+    const libGit = git(lib, "rev-parse", "--absolute-git-dir");
+    mkdirSync(join(libGit, "info"), { recursive: true });
+    writeFileSync(join(libGit, "info", "attributes"), "*.txt filter=x\n");
+    const stale = (): void => utimesSync(join(lib, "a.txt"), new Date(2001, 0, 1), new Date(2001, 0, 1)); // git re-reads it
+    writeFileSync(join(dir, "README.md"), "# readme\nmore\n");
+    stale();
+    const r = await readLaneReview(dir);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.review.files.map((f) => f.path)).toEqual(["README.md"]);
+    expect(existsSync(marker)).toBe(false);
+    stale();
+    git(dir, "status", "--porcelain");
+    expect(existsSync(marker)).toBe(true); // plain git enters the submodule, so the filter is real
   });
 
   test("a repository whose config could make git run a program is refused, not diffed", async () => {
