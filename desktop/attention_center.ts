@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/attention_center.ts - P-ATTN.1 (ADR-0781): the engine's "Needs you" inbox. dev.ts starts ONE center over the
-// lane manager's synchronous views (FleetLaneManager.laneViews); every look runs attention.ts's rules, keeps the open
-// items in memory and hands each event to the onAttention listeners. /api/attention (attention_routes.ts) reads it.
+// lane manager's synchronous views (FleetLaneManager.laneViews); every look runs attention.ts's rules and keeps the open
+// items. /api/attention (attention_routes.ts) reads it.
 //
 // One open item per lane: a newer event about a lane replaces its older one (the bell says what the lane needs NOW).
 // Bounded: at most ATTENTION_MAX_ITEMS, oldest dropped first. A lane that leaves the fleet takes its item with it. Items
@@ -19,7 +19,7 @@
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { attentionTransitions, EMPTY_ATTENTION, publishAttention, type AttentionEvent, type AttentionKind, type AttentionLane, type AttentionSnapshot } from "./attention.ts";
+import { attentionTransitions, EMPTY_ATTENTION, type AttentionEvent, type AttentionKind, type AttentionLane, type AttentionSnapshot } from "./attention.ts";
 import { writeAtomic } from "./atomic_file.ts";
 
 export const ATTENTION_MAX_ITEMS = 50;
@@ -129,7 +129,6 @@ export class AttentionCenter {
     }
     if (this.#items.length > this.#max) this.#items.length = this.#max;
     if (this.#items !== before) this.#save();
-    publishAttention(events);
     return events;
   }
 

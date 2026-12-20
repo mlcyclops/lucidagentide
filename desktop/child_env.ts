@@ -12,10 +12,12 @@ import { load as loadSettings } from "./settings_store.ts";
 const SCRUB_PREFIX = /^(LUCID_|OMP_|PI_|ASKSAGE_)/i;
 /** Process switches the engine runs under that would break a program it starts (an Electron app run as Node). */
 const SCRUB_EXACT: Readonly<Record<string, true>> = { electron_run_as_node: true, electron_no_attach_console: true };
-/** A provider key by its shape, also when LUCID does not list that provider. */
-const KEY_SHAPE = /_API_KEY$/i;
+/** A credential by its shape, also when LUCID does not list that provider: an API key, and (review of #868, N1) any
+ *  token, secret, password or access key, so GITHUB_TOKEN, GH_TOKEN, HF_TOKEN, AWS_SECRET_ACCESS_KEY,
+ *  AWS_SESSION_TOKEN and the like never reach a repository hook an agent can write. */
+const KEY_SHAPE = /(_API_KEY|_TOKEN|_SECRET|_SECRET_KEY|_PASSWORD|_ACCESS_KEY|_ACCESS_KEY_ID)$/i;
 
-/** PURE: `src` minus the LUCID prefixes, the exact switches, anything shaped like an API key and every name in
+/** PURE: `src` minus the LUCID prefixes, the exact switches, anything shaped like a credential and every name in
  *  `providerNames` (any case). `keep` names variables the caller set on purpose and that survive the scrub. */
 export function scrubChildEnv(src: Readonly<Record<string, string | undefined>>, providerNames: Iterable<string>, keep: Iterable<string> = []): Record<string, string> {
   const drop = new Set<string>([...providerNames].map((n) => n.toLowerCase()));

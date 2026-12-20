@@ -47,7 +47,7 @@ import { parseKeyCombo } from "./browser_keys.ts"; // P-BROWSER.2: agent key com
 import { BROWSER_POLICY_WORLD, SNAPSHOT_JS, freshnessJs, isBrowserAction, isBrowserPageShape, settleJs, targetJs, type BrowserAction, type BrowserFreshness } from "./browser_snapshot.ts"; // P-JEV.4 (ADR-0379): the Jev policy's page scripts
 import { captureCropFromCssRect } from "./preview_capture.ts"; // P-PREVIEW.1: CSS-px rect -> DIP crop (zoom-aware)
 import { flavorInfo, resolveBuildFlavor } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279): the product-line identity
-import { engineBuildCapabilitiesEnv, fixBuildCapabilities, resolveBuildCapabilities } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0809)
+import { engineBuildCapabilitiesEnv, fixBuildCapabilities, resolveBuildCapabilities } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0829)
 import { installAppNavigation, openExternalHttp } from "./navigation_policy.ts";
 import { ADMIN_BOUNDS_FILE, ADMIN_MIN_SIZE, ADMIN_PARTITION, ADMIN_WINDOW_TITLE, adminBounds, adminNavigation, adminOpenAction } from "./admin_window.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { pluginOrigin } from "./plugins/ports.ts";
@@ -91,7 +91,7 @@ if (BUILD.creatorBuild) {
   app.setName(BUILD.productName);
   if (process.platform === "win32") { try { app.setAppUserModelId(BUILD.appId); } catch { /* taskbar grouping only */ } }
 }
-// P-CAPS.1 (ADR-0809): the build capabilities, default none. Packaged: ONLY the stamped
+// P-CAPS.1 (ADR-0829): the build capabilities, default none. Packaged: ONLY the stamped
 // `lucidBuildCapabilities` (an inherited LUCID_BUILD_CAPABILITIES is ignored); a dev run: only the env var.
 // Fixed once for this process; the engine gets the same list through engineBuildCapabilitiesEnv (startDevServer).
 const BUILD_CAPS = fixBuildCapabilities(resolveBuildCapabilities({ packaged: app.isPackaged, packageJson: packagedMetaText, env: process.env }));
@@ -519,7 +519,7 @@ function startDevServer(): void {
   // auxiliary ports (relay + managed whisper both bind, so two flavors cannot share them).
   const flavorEnv: Record<string, string> = {
     LUCID_BUILD_FLAVOR: BUILD.flavor,
-    // P-CAPS.1 (ADR-0809): main's resolved list, written over anything inherited ("" = none).
+    // P-CAPS.1 (ADR-0829): main's resolved list, written over anything inherited ("" = none).
     ...engineBuildCapabilitiesEnv(BUILD_CAPS),
     LUCID_APP_ID: BUILD.appId,
     LUCID_PRODUCT_NAME: BUILD.productName,

@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  barText, isStale, parseUsageHeaders, pickUsageHeaders, providerView, resetIn, seenAgo, STALE_MS, UsageMeterStore, usageLevel, WARN_AT,
+  barText, isStale, parseDuration, parseUsageHeaders, pickUsageHeaders, providerView, resetIn, seenAgo, STALE_MS, UsageMeterStore, usageLevel, usedPercent, WARN_AT,
 } from "./usage_meter.ts";
 
 interface RecordedResponse { provider: string; model: string; status: number; headers: Record<string, string> }
@@ -113,6 +113,21 @@ describe("the 80% threshold", () => {
     expect(usageLevel(0.2, "rejected")).toBe("limit");
     expect(usageLevel(null, "allowed")).toBe("unknown");
     expect(usageLevel(null)).toBe("unknown");
+  });
+  // Review of #868: a window at 99.5% is not full, so it never reads "100%" while the level still says warn.
+  test("only a full window reads 100%; from 99% one decimal shows, cut rather than rounded", () => {
+    expect([0, 0.004, 0.5, 0.826, 0.9849].map(usedPercent)).toEqual([0, 0, 50, 83, 98]);
+    expect([0.99, 0.995, 0.999, 0.99999].map(usedPercent)).toEqual([99, 99.5, 99.9, 99.9]);
+    expect(usedPercent(1)).toBe(100);
+  });
+});
+
+describe("parseDuration", () => {
+  test("reads whole OpenAI durations only; anything else around the parts is not a duration", () => {
+    expect(parseDuration("6m0s", 0)).toBe(360_000);
+    expect(parseDuration(" 1h2m ", 0)).toBe(3_720_000);
+    expect(parseDuration("100ms", 0)).toBe(100);
+    for (const bad of ["abc5s", "5s later", "1..2s", "5", "s", "-5s", "5 s", "5x3s"]) expect(parseDuration(bad, 0)).toBeNull();
   });
 });
 

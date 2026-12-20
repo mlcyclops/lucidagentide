@@ -118,16 +118,20 @@ function epochMs(v: string | undefined): number | null {
   return n < 1e12 ? n * 1000 : n;
 }
 
-/** Parse an OpenAI-style duration ("6m0s", "1.5s", "100ms", "1h2m") to an absolute epoch ms, or null. */
+/** The whole of an OpenAI-style duration: one or more number-unit parts and nothing else. */
+const DURATION_RE = /^(?:\d+(?:\.\d+)?(?:ms|s|m|h|d))+$/;
+
+/** Parse an OpenAI-style duration ("6m0s", "1.5s", "100ms", "1h2m") to an absolute epoch ms, or null. Anchored: a value
+ *  with anything else in it ("abc5s", "5s later", "1..2s") is not a duration. */
 export function parseDuration(d: string | null | undefined, nowMs?: number): number | null {
-  if (!d) return null;
-  let ms = 0, matched = false;
-  for (const m of d.matchAll(/([\d.]+)(ms|s|m|h|d)/g)) {
-    matched = true;
+  const s = d?.trim();
+  if (!s || !DURATION_RE.test(s)) return null;
+  let ms = 0;
+  for (const m of s.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h|d)/g)) {
     const v = Number(m[1]);
     ms += m[2] === "ms" ? v : m[2] === "s" ? v * 1e3 : m[2] === "m" ? v * 6e4 : m[2] === "h" ? v * 36e5 : v * 864e5;
   }
-  return matched && Number.isFinite(ms) ? (nowMs ?? Date.now()) + ms : null;
+  return Number.isFinite(ms) ? (nowMs ?? Date.now()) + ms : null;
 }
 
 function rfc3339(v: string | undefined): number | null {
@@ -274,12 +278,20 @@ export function worstLevel(a: UsageLevel, b: UsageLevel): UsageLevel { return RA
 /** Whether a reading is older than STALE_MS at `now`. */
 export function isStale(observedAt: number, now: number): boolean { return now - observedAt > STALE_MS; }
 
+/** PURE: a used fraction (0..1) as the percent shown. Whole numbers below 99; from 99 one decimal, cut rather than
+ *  rounded, so only a full window reads 100 (0.995 is 99.5, never 100). */
+export function usedPercent(fraction: number): number {
+  if (fraction >= 1) return 100;
+  const p = fraction * 100;
+  return p >= 99 ? Math.floor(fraction * 1000 + 1e-9) / 10 : Math.round(p);
+}
+
 export function windowView(w: UsageWindow, now: number): UsageWindowView {
   const expired = w.resetsAt !== null && w.resetsAt <= now;
   const fraction = expired ? null : w.usedFraction;
   return {
     id: w.id, label: w.label,
-    percent: fraction === null ? null : Math.round(fraction * 100),
+    percent: fraction === null ? null : usedPercent(fraction),
     resetsAt: w.resetsAt, expired,
     level: expired ? "unknown" : usageLevel(fraction, w.status),
     limit: w.limit, remaining: expired ? null : w.remaining,

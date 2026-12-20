@@ -16,7 +16,7 @@
 // lane, so a file naming the wrong port gets a refused or unproven answer, never a trusted one. The file carries no
 // credential.
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The variable a held lane finds the endpoint file in. */
@@ -33,12 +33,19 @@ export function endpointPath(dir: string): string { return join(dir, ENDPOINT_FI
 const validPort = (p: unknown): p is number => typeof p === "number" && Number.isInteger(p) && p > 0 && p < 65536;
 
 /** Write the file 0600 via a temp file and a rename, so a lane reading it sees the old port or the new one, never a
- *  torn file. The temp name carries the pid, so a crashed write leaves only a temp file nobody reads. */
+ *  torn file. The temp name carries the pid, so a crashed write leaves only a temp file nobody reads. A write that
+ *  fails removes the old file (and the temp file) before it throws: a file left naming the previous engine's port
+ *  would send held lanes there, while no file sends them to the port they were launched with (review of #868). */
 export function writeEngineEndpoint(path: string, port: number, pid: number = process.pid): void {
-  if (!validPort(port)) throw new RangeError(`not a port: ${port}`);
   const tmp = `${path}.${pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ v: 1, port, pid } satisfies EngineEndpoint), { mode: 0o600 });
-  renameSync(tmp, path);
+  try {
+    if (!validPort(port)) throw new RangeError(`not a port: ${port}`);
+    writeFileSync(tmp, JSON.stringify({ v: 1, port, pid } satisfies EngineEndpoint), { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    for (const p of [tmp, path]) { try { rmSync(p, { force: true }); } catch { /* best effort: nothing more to do */ } }
+    throw err;
+  }
 }
 
 /** The port the file names, or null when there is no file or it is unreadable or off-shape. */

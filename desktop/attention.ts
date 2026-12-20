@@ -97,23 +97,6 @@ function entryKind(was: string, now: string, turnFinished: boolean, freshStuck: 
   return null;
 }
 
-// ── the engine-side listener hook ──────────────────────────────────────────────────────────────────────────
-
-type AttentionListener = (event: AttentionEvent) => void;
-const listeners = new Set<AttentionListener>();
-
-/** Hear every attention event the engine raises. Returns the disposer. A
- *  throwing listener never stops the others or the inbox. */
-export function onAttention(fn: AttentionListener): () => void {
-  listeners.add(fn);
-  return () => { listeners.delete(fn); };
-}
-
-/** Hand events to every listener (attention_center.ts calls this once per look). */
-export function publishAttention(events: readonly AttentionEvent[]): void {
-  for (const ev of events) for (const fn of [...listeners]) { try { fn(ev); } catch { /* a broken listener is its own problem */ } }
-}
-
 // ── the user's notification settings ───────────────────────────────────────────────────────────────────────
 
 /** Kept in the engine settings as a renderer preference (ui_pref_keys.ts), so the desktop notifier can read it too. */

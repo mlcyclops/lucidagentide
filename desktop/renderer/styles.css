@@ -11780,6 +11780,8 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 .dnr-plus{width:16px;height:16px;margin:2px 4px;padding:0;border:0;border-radius:5px;display:grid;place-items:center;
   background:var(--accent);color:var(--on-fill);font:700 12px/1 var(--mono);cursor:pointer;opacity:0;transition:opacity var(--t)}
 .dnr-row:hover .dnr-plus{opacity:1}
+.dnr-plus:focus{opacity:1}
+.dnr-plus:focus-visible{opacity:1;outline:2px solid var(--accent-2);outline-offset:1px}
 .dnr-no{padding-right:8px;text-align:right;color:var(--txt-4);user-select:none;white-space:nowrap}
 .dnr-code{padding-right:10px;white-space:pre-wrap;overflow-wrap:anywhere}
 .dnr-box{margin:8px 10px 10px 32px;padding:10px;border:1px solid var(--accent);border-radius:9px;background:var(--bg-2)}

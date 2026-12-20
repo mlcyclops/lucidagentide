@@ -272,7 +272,7 @@ function trustworthy(path: string): boolean {
 
 let cached: { config: ManagedConfig | null; path: string | null } | undefined;
 /** The GPO registry policy, read (reg.exe spawned) once per process and shared by both readers. */
-let cachedRegistry: { config: ManagedConfig | null; path: string | null } | undefined;
+let cachedRegistry: { config: ManagedConfig | null; path: string | null; damaged?: string } | undefined;
 
 /** First trustworthy policy FILE candidate (the canonical MDM channel). Null ⇒ no file policy. */
 function fileConfig(): { config: ManagedConfig | null; path: string | null } {
@@ -284,6 +284,31 @@ function fileConfig(): { config: ManagedConfig | null; path: string | null } {
     } catch { /* malformed admin file → run unmanaged rather than lock users out */ }
   }
   return { config: null, path: null };
+}
+
+/** ADR-0783 amendment (F5, PR #868 review item 5): the policy source that is present but cannot be used, or null.
+ *  managedConfig() runs unmanaged past such a file so users are not locked out, but a caller that refuses under a
+ *  managed policy (Commit, which runs repository hooks on the host) must not read "damaged" as "unmanaged": it
+ *  refuses while this names a source. A policy file candidate that exists but is unreadable, not a JSON object, or
+ *  writable by non-admins (POSIX), and a GPO `Json` blob that does not parse, are damaged. The files are read on
+ *  every call (a repaired file takes effect at once); the registry is read once per process, as managedConfig reads it. */
+export function managedPolicyDamaged(): string | null {
+  for (const p of candidatePaths()) {
+    if (!existsSync(p)) continue;
+    if (!trustworthy(p) || !policyFileAt(p)) return p;
+  }
+  const reg = (cachedRegistry ??= registryConfig());
+  return reg.damaged ?? null;
+}
+
+/** PURE: the GPO `Json` value in `reg query` output is present and is not a JSON object. */
+export function registryJsonDamaged(regOutput: string): boolean {
+  for (const line of regOutput.split(/\r?\n/)) {
+    const m = /^\s+Json\s{4,}REG_\w+\s{4,}(.*)$/.exec(line);
+    if (!m || !m[1]!.trim()) continue;
+    try { const o: unknown = JSON.parse(m[1]!.trim()); return !(o && typeof o === "object" && !Array.isArray(o)); } catch { return true; }
+  }
+  return false;
 }
 
 /** Load + cache the effective managed config: the Windows Group-Policy registry (admin-only HKLM)
@@ -515,7 +540,7 @@ export function parseRegistryPolicy(regOutput: string): ManagedConfig | null {
 }
 
 /** Read the Windows Group-Policy registry. Non-Windows ⇒ null; any failure ⇒ null (fail-safe). */
-function registryConfig(): { config: ManagedConfig | null; path: string | null } {
+function registryConfig(): { config: ManagedConfig | null; path: string | null; damaged?: string } {
   if (process.platform !== "win32") return { config: null, path: null };
   try {
     // stderr is discarded: with no policy key (the normal unmanaged case) reg.exe prints "ERROR: The system
@@ -524,7 +549,8 @@ function registryConfig(): { config: ManagedConfig | null; path: string | null }
     // non-zero exit to "unmanaged".
     const out = execFileSync("reg", ["query", GPO_KEY, "/s"], { encoding: "utf8", windowsHide: true, timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
     const cfg = parseRegistryPolicy(out);
-    return cfg ? { config: cfg, path: GPO_KEY } : { config: null, path: null };
+    const damaged = registryJsonDamaged(out) ? `${GPO_KEY}\\Json` : undefined;
+    return { ...(cfg ? { config: cfg, path: GPO_KEY } : { config: null, path: null }), ...(damaged ? { damaged } : {}) };
   } catch { return { config: null, path: null }; }
 }
 

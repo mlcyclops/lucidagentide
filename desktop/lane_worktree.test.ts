@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { createLaneWorktree, remoteWorktreePlan, worktreePlan } from "./lane_worktree.ts";
+import { closeLaneWorktree, createLaneWorktree, remoteWorktreePlan, worktreePlan } from "./lane_worktree.ts";
 
 const root = join("C:", "work", "myrepo");
 
@@ -85,6 +85,46 @@ describe("host git on an agent-writable repository", () => {
       expect(existsSync(s.marker)).toBe(false);
       s.git(s.repo, "-c", `core.hooksPath=${fwd(join(s.repo, ".git", "hooks"))}`, "worktree", "add", "-q", "-b", "plain", join(s.base, "plain"), "HEAD");
       expect(existsSync(s.marker)).toBe(true); // the hook is real
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // PR #868 review item 1: `make install` sets core.hooksPath=.githooks (husky does the same), and VS Code and gh write
+  // inert keys. The forced `-c core.hooksPath=<empty folder>` overrides the repository's, so such a repository still
+  // gets a lane worktree, closes it, and no hook from .githooks or .git/hooks runs.
+  test("a repository with core.hooksPath=.githooks and tool-written keys gets a worktree, closes it, and runs no hook", async () => {
+    const s = scratch();
+    try {
+      const hookBody = `#!/bin/sh\necho ran >> "${fwd(s.marker)}"\n`;
+      const writeHooks = (d: string): void => {
+        mkdirSync(d, { recursive: true });
+        for (const name of ["post-checkout", "pre-commit", "post-commit", "reference-transaction"]) {
+          writeFileSync(join(d, name), hookBody);
+          chmodSync(join(d, name), 0o755);
+        }
+      };
+      // .githooks is committed (as in this repository), so every worktree carries it; .git/hooks is filled after the
+      // commit so the setup itself runs none of them.
+      writeHooks(join(s.repo, ".githooks"));
+      s.git(s.repo, "add", ".githooks");
+      s.git(s.repo, "commit", "-q", "--no-verify", "-m", "hooks");
+      writeHooks(join(s.repo, ".git", "hooks"));
+      s.git(s.repo, "config", "core.hooksPath", ".githooks");
+      s.git(s.repo, "config", "core.fsmonitor", "false");
+      s.git(s.repo, "config", "branch.main.vscode-merge-base", "origin/main");
+      s.git(s.repo, "config", "remote.origin.url", "https://example.invalid/r.git");
+      s.git(s.repo, "config", "remote.origin.gh-resolved", "base");
+      const wt = await createLaneWorktree(s.repo, "githooks");
+      if (!wt.ok) throw new Error(wt.reason);
+      expect(existsSync(join(wt.path, "a.txt"))).toBe(true);
+      writeFileSync(join(wt.path, "b.txt"), "agent work\n");
+      const closed = await closeLaneWorktree(wt, "lane snapshot");
+      if (!closed.ok) throw new Error(closed.reason);
+      expect(closed.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(existsSync(wt.path)).toBe(false);
+      expect(s.git(s.repo, "show", `${wt.branch}:b.txt`)).toBe("agent work");
+      expect(existsSync(s.marker)).toBe(false);
+      s.git(s.repo, "worktree", "add", "-q", "-b", "plain", join(s.base, "plain"), "HEAD");
+      expect(existsSync(s.marker)).toBe(true); // the .githooks hook is real
     } finally { rmSync(s.base, { recursive: true, force: true }); }
   }, 60_000);
 

@@ -47,6 +47,8 @@ export interface PreviewPick {
 }
 
 const START_MS = 1500;
+/** S12: the keys that move the frame's highlight (preview_pick.ts PICK_MODE_JS reads the same from inside the frame). */
+const PICK_DIRS: Readonly<Record<string, string>> = { ArrowDown: "next", ArrowUp: "prev", ArrowLeft: "parent", ArrowRight: "child" };
 const NO_CAPTURE = "not captured (the browser build cannot capture the preview; the desktop app attaches one)";
 const PICK_SVG = `<svg class="ic" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4.5H6A1.5 1.5 0 0 0 4.5 6v8.5"/><path d="M4.5 18v.5A1.5 1.5 0 0 0 6 20h.5"/><path d="M18 4.5h.5A1.5 1.5 0 0 1 20 6v.5"/><path d="M11 11l8.5 3.3-3.7 1.4-1.4 3.7z"/></svg>`;
 
@@ -58,7 +60,8 @@ export function pickShortcutLabel(): string {
 /** The Pick button for the Preview header (P-PREVIEW.20 keeps the header to the actions used every minute). */
 export function pickButtonHtml(): string {
   const tip = tipValue(`Pick element \u00b7 ${pickShortcutLabel()}`, "Hover the page and click an element to attach its selector, HTML, styles and a screenshot to the chat. Pick as many as you like; Esc stops.");
-  return `<button class="btn-mini" id="prevPick" aria-pressed="false" data-tip="${esc(tip)}">${PICK_SVG}<span class="bl">Pick</span></button>`;
+  // S12 (review of #868): the button names itself (its label can collapse to the icon in a narrow header).
+  return `<button class="btn-mini" id="prevPick" aria-pressed="false" aria-label="Pick element" aria-keyshortcuts="${isMac() ? "Meta+Shift+C" : "Control+Shift+C"}" data-tip="${esc(tip)}">${PICK_SVG}<span class="bl">Pick</span></button>`;
 }
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -97,7 +100,7 @@ export function mountPreviewPick(deps: PreviewPickDeps): PreviewPick {
   tag.setAttribute("aria-hidden", "true");
   const hint = part("pick-hint");
   hint.setAttribute("role", "status");
-  hint.textContent = "Click an element to pick it. Esc stops.";
+  hint.textContent = "Click an element to pick it, or use the arrow keys and Enter. Esc stops.";
   box.hidden = true;
   tag.hidden = true;
   layer.append(box, tag, hint);
@@ -117,7 +120,16 @@ export function mountPreviewPick(deps: PreviewPickDeps): PreviewPick {
     deps.button?.setAttribute("aria-pressed", String(on));
   };
   const hideHover = (): void => { box.hidden = true; tag.hidden = true; };
-  const closeCard = (): void => { card?.remove(); card = null; };
+  /** S11 (review of #868): closing the card (Esc, Cancel, Attach, a stop) puts focus back on the Pick button when it
+   *  was in the card, never on the page body. */
+  const closeCard = (): void => {
+    if (!card) return;
+    const a = document.activeElement;
+    const back = !a || a === document.body || card.contains(a);
+    card.remove();
+    card = null;
+    if (back) deps.button?.focus();
+  };
   /** A window rect in the layer's own CSS px (the browser build CSS-zooms #app), plus the layer's own size. */
   const inLayer = (r: WinRect): { rect: WinRect; width: number; height: number } => {
     const l = layer.getBoundingClientRect();
@@ -247,6 +259,14 @@ export function mountPreviewPick(deps: PreviewPickDeps): PreviewPick {
     go.addEventListener("click", run);
     cancel.addEventListener("click", closeCard);
     note.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+    // S11 (review of #868): the card is a dialog, so Tab and Shift+Tab stay in it (note, Cancel, Attach).
+    c.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const stops = [note, cancel, go].filter((x) => !x.disabled);
+      const at = stops.indexOf(document.activeElement as HTMLInputElement | HTMLButtonElement);
+      e.preventDefault();
+      stops[(at + (e.shiftKey ? stops.length - 1 : 1)) % stops.length]?.focus();
+    });
     // Beside the element: under it when there is room, else above it, always inside the panel.
     const { rect: r, width, height } = inLayer(el);
     const left = Math.max(8, Math.min(r.x, width - c.offsetWidth - 8));
@@ -306,8 +326,22 @@ export function mountPreviewPick(deps: PreviewPickDeps): PreviewPick {
       e.preventDefault();
       e.stopPropagation();
       toggle();
+      return;
     }
+    // S12 (review of #868): with the focus outside the frame (on Pick, in the panel, or nowhere), the arrow keys move
+    // the highlight in the frame and Enter picks what it shows. Typing in a field is never taken.
+    const f = bound;
+    if (!on || !f || card || e.ctrlKey || e.metaKey || e.altKey || !keysForPick(e.target)) return;
+    const dir = Object.hasOwn(PICK_DIRS, e.key) ? PICK_DIRS[e.key] : undefined;
+    if (dir) { e.preventDefault(); e.stopPropagation(); void deps.inspect(f, nextId(), { pick: "move", dir }, START_MS); }
+    else if (e.key === "Enter" && !box.hidden) { e.preventDefault(); e.stopPropagation(); void deps.inspect(f, nextId(), { pick: "choose" }, START_MS); }
   }, true);
+  /** Whether a key on `t` may drive the pick: the Pick button, the page body, or a non-field spot in the panel. */
+  function keysForPick(t: EventTarget | null): boolean {
+    if (!(t instanceof HTMLElement) || t === document.body) return true;
+    if (t === deps.button) return true;
+    return !!deps.panel?.contains(t) && !t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])");
+  }
   if (deps.panel) new MutationObserver(() => { if (deps.panel?.hidden) stop(); }).observe(deps.panel, { attributes: true, attributeFilter: ["hidden"] });
   deps.button?.addEventListener("click", toggle);
 

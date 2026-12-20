@@ -5,7 +5,8 @@
 // route modules:
 //   const at = await handleAttentionRoutes(req, p, { uiToken: TOKEN, center: attention, ... }); if (at) return at;
 //
-//   GET  /api/attention                          -> { items, unread, epoch, viewing, prefs }
+//   GET  /api/attention[?names=app]              -> { items, unread, epoch, viewing, prefs }
+//        (agent names masked by policy for OS notifications; `names=app` is the in-app bell's unmasked view)
 //   POST /api/attention/ack  { laneId } | { all: true } -> { acked, unread }
 //
 // UI token only, header only (the renderer's bell and the Electron main's notifier, which minted that token): neither
@@ -52,16 +53,22 @@ export async function handleAttentionRoutes(req: Request, p: string, ctx: Attent
   if (!tokenValid(req.headers.get("x-lucid-token"), ctx.uiToken)) return fail(403, "forbidden");
   if (p === "/api/attention") {
     if (req.method !== "GET") return fail(405, "method not allowed");
-    // ADR-0804: names are masked here, on the engine, so the Electron notifier needs no policy of its own.
+    // ADR-0804: names are masked here, on the engine, so the Electron notifier needs no policy of its own. The policy
+    // governs what LUCID shows OUTSIDE itself (OS notifications, lock screens), so the masked feed is the default and
+    // the in-app bell, which sits beside the fleet cards that name every agent anyway, asks for names with
+    // `?names=app` (S9, review of #868: under a regulated posture every bell row read "An agent").
     const view = ctx.center.view();
     let named: (n: string) => string;
-    if (ctx.agentName) named = ctx.agentName;
+    if (new URL(req.url).searchParams.get("names") === "app") named = (n) => n;
+    else if (ctx.agentName) named = ctx.agentName;
     else { const pc = livePolicyContext(); named = (n) => notificationAgentName(n, pc); }
     const items = view.items.map((i) => ({ ...i, lane_name: named(i.lane_name) }));
     const feed: AttentionFeed = { ...view, items, viewing: ctx.viewing(), prefs: parseAttentionPrefs(ctx.prefs()) };
     return reply(200, { ok: true, data: feed });
   }
   if (req.method !== "POST") return fail(405, "method not allowed");
+  // A declared body past the cap is refused before it is read (review of #868, N3).
+  if (Number(req.headers.get("content-length") ?? "0") > MAX_BODY) return fail(413, "the request body is too large");
   const text = await req.text().catch(() => "");
   let b: unknown = null;
   if (text.length <= MAX_BODY) { try { b = JSON.parse(text); } catch { b = null; } }

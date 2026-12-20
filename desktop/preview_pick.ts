@@ -194,27 +194,59 @@ function pickDetail(el,doc,win){
 
 /** Pick mode inside the frame: capture-phase listeners that report the hovered element, report a click as a pick
  *  (swallowing it, so the page's own handler never runs), and report Esc. Uses the bridge's postMessage channel
- *  only; `pick(cmd)` is routed from the bridge's message handler. Never writes to the page. */
+ *  only; `pick(cmd)` is routed from the bridge's message handler. Never writes to the page.
+ *  S12 (review of #868): a pick is not click-only. The arrow keys move the highlight (Down and Up: the next and
+ *  previous visible element in document order; Left: the parent; Right: the first visible child), Enter picks the
+ *  highlighted element; the same moves come from the renderer as `{ pick: 'move', dir }` and `{ pick: 'choose' }`
+ *  while the focus is outside the frame. */
 export const PICK_MODE_JS = String.raw`
 var pickOn=false, pickLast=null;
+var PICK_KEYS={ ArrowDown:'next', ArrowUp:'prev', ArrowLeft:'parent', ArrowRight:'child' };
 function pickPost(m){ try{ window.parent.postMessage(m,'*'); }catch(_){} }
 function pickTargetOf(e){ var t=e&&e.target; while(t&&t.nodeType!==1) t=t.parentNode; return t||null; }
 function pickHover(el){ pickLast=el; try{ pickPost({ __lucid:'pick-hover', rect:pickBox(el), label:pickLabel(el) }); }catch(_){} }
 function pickSwallow(e){ if(!pickOn) return; if(e.cancelable) e.preventDefault(); e.stopPropagation(); if(e.stopImmediatePropagation) e.stopImmediatePropagation(); }
+function pickVisible(el){ try{ var r=el.getBoundingClientRect(); return r.width>0&&r.height>0; }catch(_){ return false; } }
+function pickAll(){ var l=[], out=[]; try{ l=document.querySelectorAll('body *'); }catch(_){ l=[]; } for(var i=0;i<l.length;i++) if(pickVisible(l[i])) out.push(l[i]); return out; }
+function pickMove(dir){
+  var cur=pickLast, t=null;
+  if(dir==='parent'){ t=cur&&cur.parentElement; if(t&&t===document.documentElement) t=null; }
+  else if(dir==='child'){ t=cur&&cur.firstElementChild; while(t&&!pickVisible(t)) t=t.nextElementSibling; }
+  else { var all=pickAll(); if(!all.length) return { ok:false, error:'nothing to pick on this page' };
+    var i=cur?all.indexOf(cur):-1; t=dir==='prev'?all[i<=0?all.length-1:i-1]:all[(i+1)%all.length]; }
+  if(!t) return { ok:true, moved:false };
+  try{ if(t.scrollIntoView) t.scrollIntoView({ block:'nearest' }); }catch(_){}
+  pickHover(t);
+  return { ok:true, moved:true, label:pickLabel(t) };
+}
+function pickChoose(t){
+  if(!t) return { ok:false, error:'nothing is highlighted' };
+  var d; try{ d=pickDetail(t,document,window); }catch(err){ d={ error:String(err&&err.message||err) }; }
+  pickPost({ __lucid:'pick-select', detail:d });
+  return { ok:true };
+}
 window.addEventListener('mousemove', function(e){ if(!pickOn) return; var t=pickTargetOf(e); if(t&&t!==pickLast) pickHover(t); }, true);
 window.addEventListener('click', function(e){
   if(!pickOn) return; pickSwallow(e);
   var t=pickTargetOf(e); if(!t) return;
-  var d; try{ d=pickDetail(t,document,window); }catch(err){ d={ error:String(err&&err.message||err) }; }
-  pickPost({ __lucid:'pick-select', detail:d });
+  pickChoose(t);
 }, true);
 ['mousedown','mouseup','pointerdown','pointerup','dblclick','auxclick','contextmenu','submit'].forEach(function(k){ window.addEventListener(k, pickSwallow, true); });
-window.addEventListener('keydown', function(e){ if(pickOn&&e.key==='Escape'){ pickSwallow(e); pickPost({ __lucid:'pick-exit' }); } }, true);
+window.addEventListener('keydown', function(e){
+  if(!pickOn) return;
+  if(e.key==='Escape'){ pickSwallow(e); pickPost({ __lucid:'pick-exit' }); return; }
+  if(e.ctrlKey||e.metaKey||e.altKey) return;
+  var dir=Object.prototype.hasOwnProperty.call(PICK_KEYS,e.key)?PICK_KEYS[e.key]:null;
+  if(dir){ pickSwallow(e); pickMove(dir); return; }
+  if(e.key==='Enter'&&pickLast){ pickSwallow(e); pickChoose(pickLast); }
+}, true);
 window.addEventListener('scroll', function(){ if(pickOn&&pickLast) pickHover(pickLast); }, true);
 function pick(cmd){
   var m=String(cmd&&cmd.pick||'');
   if(m==='start'){ pickOn=true; pickLast=null; return { ok:true, picking:true }; }
   if(m==='stop'){ pickOn=false; pickLast=null; return { ok:true, picking:false }; }
+  if(m==='move'){ if(!pickOn) return { error:'not picking' }; return pickMove(String(cmd.dir||'next')); }
+  if(m==='choose'){ if(!pickOn) return { error:'not picking' }; return pickChoose(pickLast); }
   return { error:'unknown pick mode: '+m };
 }
 `;

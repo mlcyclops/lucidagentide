@@ -62,4 +62,10 @@ describe("child process environment", () => {
     );
     expect(env).toEqual({ PATH: "/bin", HOME: "/h", LUCID_WORKTREE: "/w" });
   });
+
+  test("review of #868 (N1): tokens, secrets, passwords and cloud access keys of any service are dropped by shape", () => {
+    const creds = ["GITHUB_TOKEN", "GH_TOKEN", "HF_TOKEN", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ACCESS_KEY_ID", "AZURE_CLIENT_SECRET", "DB_PASSWORD", "STRIPE_SECRET_KEY", "my_token"];
+    const env = scrubChildEnv({ PATH: "/bin", TOKENIZERS_PARALLELISM: "false", GIT_ASKPASS_HINT: "x", ...Object.fromEntries(creds.map((k) => [k, "secret-value"])) }, []);
+    expect(env).toEqual({ PATH: "/bin", TOKENIZERS_PARALLELISM: "false", GIT_ASKPASS_HINT: "x" });
+  });
 });

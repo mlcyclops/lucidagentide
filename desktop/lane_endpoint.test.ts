@@ -6,7 +6,7 @@
 // so a call that goes to the dead engine's port fails for real instead of hitting a mock.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHANNEL_ENV, ChannelProofError, engineFetch, mintChannelKey } from "../harness/omp/engine_channel.ts";
@@ -109,13 +109,27 @@ describe("the endpoint file", () => {
     writeEngineEndpoint(path, 5319);
     expect(readEnginePort(path)).toBe(5319);
     expect(() => writeEngineEndpoint(path, 70000)).toThrow(RangeError);
-    expect(readEnginePort(path)).toBe(5319);
+    expect(existsSync(path)).toBe(false); // a failed publish leaves no stale port behind (review of #868)
+    writeEngineEndpoint(path, 5319);
     for (const bad of ["", "[]", "null", "{\"v\":2,\"port\":5319}", "{\"v\":1,\"port\":0}", "{\"v\":1,\"port\":\"5319\"}", "{\"v\":1,\"port\":5319.5}"]) {
       writeFileSync(path, bad);
       expect(readEnginePort(path)).toBeNull();
     }
     expect(readEnginePort(undefined)).toBeNull();
     expect(readEnginePort(join(dir, "absent.json"))).toBeNull();
+  });
+
+  test("a write that fails on disk removes the previous engine's file, so held lanes fall back to their launch port", () => {
+    const dir = tempDir();
+    const path = join(dir, "engine-endpoint.json");
+    writeEngineEndpoint(path, 53190, 4242);
+    mkdirSync(`${path}.777.tmp`); // the temp file cannot be written: a directory holds its name
+    expect(() => writeEngineEndpoint(path, 61234, 777)).toThrow();
+    expect(existsSync(path)).toBe(false);
+    expect(readEnginePort(path)).toBeNull();
+    const url = new URL("http://127.0.0.1:5319/api/x");
+    retargetToEngine(url, path);
+    expect(url.port).toBe("5319");
   });
 
   test("moves only the port of a loopback URL", () => {

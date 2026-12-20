@@ -3,7 +3,7 @@
 
 // P-GITAI.1 (ADR-0783): the commit panel. The draft prompt (fencing, caps), hook-failure parsing, the engine flow over
 // injected deps, the refusal under required isolation (ADR-0783 amendment), and real git repositories: a failing
-// pre-commit hook in .git/hooks, a config an agent could plant (core.hooksPath, a filter driver) refused by key, a
+// pre-commit hook in .git/hooks, a config an agent could plant (a filter driver; core.hooksPath for Commit) refused by key, a
 // textconv driver Draft never runs, and a hook that never runs when the policy requires isolation.
 
 import { describe, expect, test } from "bun:test";
@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
 import {
-  COMMIT_ISOLATION_REASON, DIFF_CAP, DRAFT_SYSTEM, GitAi, HOOK_TAIL_CHARS, HOOK_TAIL_LINES,
+  BODY_MAX, COMMIT_ISOLATION_REASON, DIFF_CAP, DRAFT_SYSTEM, GitAi, HOOK_TAIL_CHARS, HOOK_TAIL_LINES, commitPolicyDamagedReason,
   capTail, classifyCommitFailure, cleanDraft, draftUserPrompt, handleGitAiRoute, plainText, realGitAiIo,
   type GitAiDeps, type RunResult,
 } from "./git_ai.ts";
@@ -88,9 +88,9 @@ describe("hook failures", () => {
 
 // ── the engine flow over injected deps ───────────────────────────────────────────────────────────────────
 
-interface Fake { deps: GitAiDeps; git: string[][]; completes: number; refusals: string[] }
-function fake(o: { git?: (args: string[]) => RunResult; scan?: (t: string) => { block: boolean; reason: string }; reply?: string; isolation?: () => boolean } = {}): Fake {
-  const f: Fake = { git: [], completes: 0, refusals: [], deps: null as unknown as GitAiDeps };
+interface Fake { deps: GitAiDeps; git: string[][]; completes: number; refusals: string[]; allows: [string, string[]][] }
+function fake(o: { git?: (args: string[]) => RunResult; scan?: (t: string) => { block: boolean; reason: string }; reply?: string; isolation?: () => boolean; damaged?: () => string | null } = {}): Fake {
+  const f: Fake = { git: [], completes: 0, refusals: [], allows: [], deps: null as unknown as GitAiDeps };
   f.deps = {
     git: async (_cwd, args) => { f.git.push(args); return o.git?.(args) ?? { code: 0, out: "", err: "" }; },
     complete: async () => { f.completes++; return o.reply ?? "Add a"; },
@@ -98,7 +98,9 @@ function fake(o: { git?: (args: string[]) => RunResult; scan?: (t: string) => { 
     laneCwd: async (id) => (id === "lane-1" ? "/repo" : null),
     hookExists: (p) => p.replace(/\\/g, "/").endsWith("hooks/pre-commit"),
     isolationRequired: o.isolation ?? (() => false),
+    policyDamaged: o.damaged ?? (() => null),
     refused: (reason) => { f.refusals.push(reason); },
+    allowed: (laneId, hooks) => { f.allows.push([laneId, hooks]); },
   };
   return f;
 }
@@ -155,6 +157,51 @@ describe("GitAi", () => {
     expect(threw.git.some((a) => a[0] === "commit")).toBe(false);
   });
 
+  // PR #868 review item 5: managedConfig() runs unmanaged past a malformed policy file. Commit must not read that as
+  // unmanaged: a damaged policy may be the one that requires isolation.
+  test("a damaged managed policy refuses Commit before any git call, names the source, is audited, and status says so", async () => {
+    const f = fake({ git: hookRepo, damaged: () => "/etc/lucidagentide/managed-config.json" });
+    const ai = new GitAi(f.deps);
+    const c = await ai.commit("lane-1", "Add a");
+    expect(c).toEqual({ ok: false, error: commitPolicyDamagedReason("/etc/lucidagentide/managed-config.json") });
+    expect(f.git).toHaveLength(0);
+    expect(f.refusals).toEqual(["managed policy damaged: lane-1"]);
+    expect(f.allows).toHaveLength(0);
+    const st = await ai.status("lane-1");
+    expect(st.ok && st.data.commitBlocked).toContain("damaged");
+    const threw = fake({ git: hookRepo, damaged: () => { throw new Error("cannot stat"); } });
+    expect((await new GitAi(threw.deps).commit("lane-1", "Add a")).ok).toBe(false);
+    expect(threw.git.some((a) => a[0] === "commit")).toBe(false);
+  });
+
+  test("every Commit that runs the repository's hooks is audited once, before git, with the hooks named", async () => {
+    const f = fake({ git: hookRepo });
+    const ai = new GitAi(f.deps);
+    await ai.commit("lane-1", "Add a");
+    await ai.commit("lane-1", "Add a");
+    expect(f.allows).toEqual([["lane-1", ["pre-commit"]], ["lane-1", ["pre-commit"]]]);
+    expect(f.git.filter((a) => a[0] === "commit")).toHaveLength(2);
+    const empty = fake({ git: (args) => (args.includes("--name-only") ? { code: 0, out: "", err: "" } : hookRepo(args)) });
+    await new GitAi(empty.deps).commit("lane-1", "Add a"); // nothing staged: git commit never runs, nothing to audit
+    expect(empty.allows).toHaveLength(0);
+  });
+
+  test("a git-ai request body over BODY_MAX is refused with 413 before it is parsed", async () => {
+    const f = fake({ git: hookRepo });
+    const ai = new GitAi(f.deps);
+    const big = JSON.stringify({ laneId: "lane-1", message: "x".repeat(BODY_MAX) });
+    const declared = await handleGitAiRoute(new Request("http://x/api/git-ai/commit", { method: "POST", body: big }), "/api/git-ai/commit", ai);
+    expect(declared?.status).toBe(413);
+    const stream = new ReadableStream<Uint8Array>({ start(c) { for (let i = 0; i < 4; i++) c.enqueue(new Uint8Array(BODY_MAX / 2).fill(32)); c.close(); } });
+    const chunked = await handleGitAiRoute(new Request("http://x/api/git-ai/commit", { method: "POST", body: stream, duplex: "half" } as RequestInit), "/api/git-ai/commit", ai);
+    expect(chunked?.status).toBe(413);
+    for (const bad of ["{not json", "[]", "null", ""]) { // N4: not a JSON object is 400, like the attention and review routes
+      const r = await handleGitAiRoute(new Request("http://x/api/git-ai/status", { method: "POST", body: bad }), "/api/git-ai/status", ai);
+      expect(r?.status).toBe(400);
+    }
+    expect(f.git).toHaveLength(0);
+  });
+
   test("the routes are status, draft and commit only; GitHub and Fix with AI routes are gone", async () => {
     const ai = new GitAi(fake({ git: hookRepo }).deps);
     const post = (path: string) => handleGitAiRoute(new Request(`http://x${path}`, { method: "POST", body: JSON.stringify({ laneId: "lane-1" }) }), path, ai);
@@ -194,7 +241,7 @@ function scratchRepo(): { root: string; dir: string; marker: string; script: str
 }
 
 function realAi(dir: string, isolation = false): GitAi {
-  return new GitAi({ ...realGitAiIo, complete: async () => "Add two", scan: async () => ({ block: false, reason: "" }), laneCwd: async () => dir, isolationRequired: () => isolation });
+  return new GitAi({ ...realGitAiIo, complete: async () => "Add two", scan: async () => ({ block: false, reason: "" }), laneCwd: async () => dir, isolationRequired: () => isolation, policyDamaged: () => null });
 }
 
 describe("real git", () => {
@@ -242,20 +289,41 @@ describe("real git", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   }, 60_000);
 
-  // ADR-0783 amendment: an agent can write the repository config. A hooksPath it sets would redirect Commit's hooks to
-  // code of its choosing, and a filter driver would run on Draft's diff, so both refuse every git call by key.
-  test("a repository whose config sets core.hooksPath or a filter driver is refused by the panel, Draft and Commit, the key named, and nothing runs", async () => {
-    for (const key of ["core.hooksPath", "filter.x.clean"]) {
+  // PR #868 review item 1: a hooksPath is overridden by host git's forced empty hooks folder on every call that runs no
+  // repository hook, so the panel and Draft work on such a repository (this one sets core.hooksPath=.githooks). Commit,
+  // the one call that runs the repository's hooks, is refused with the key named; the status view says so first.
+  test("a repository whose config sets core.hooksPath: the panel and Draft work, Commit is refused with the key named, and no hook runs", async () => {
+    const { root, dir, marker } = scratchRepo();
+    try {
+      const agentHooks = join(root, "agent-hooks");
+      mkdirSync(agentHooks);
+      writeFileSync(join(agentHooks, "pre-commit"), `#!/bin/sh\necho ran >> "${fwd(marker)}"\n`);
+      chmodSync(join(agentHooks, "pre-commit"), 0o755);
+      writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
+      plainGit(dir, "add", "-A");
+      plainGit(dir, "config", "core.hooksPath", fwd(agentHooks));
+      const head = plainGit(dir, "rev-parse", "HEAD");
+      const ai = realAi(dir);
+      const st = await ai.status("lane");
+      expect(st.ok && st.data.commitBlocked).toContain(`"core.hookspath"`);
+      expect((await ai.draft("lane")).ok).toBe(true);
+      const c = await ai.commit("lane", "Add two");
+      expect(!c.ok && c.error).toContain(`"core.hookspath"`);
+      expect(existsSync(marker)).toBe(false);
+      expect(plainGit(dir, "rev-parse", "HEAD")).toBe(head);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // ADR-0783 amendment: an agent can write the repository config. A filter driver would run on Draft's diff, so it
+  // refuses every git call by key.
+  test("a repository whose config sets a filter driver is refused by the panel, Draft and Commit, the key named, and nothing runs", async () => {
+    for (const key of ["filter.x.clean"]) {
       const { root, dir, marker, script } = scratchRepo();
       try {
-        const agentHooks = join(root, "agent-hooks");
-        mkdirSync(agentHooks);
-        writeFileSync(join(agentHooks, "pre-commit"), `#!/bin/sh\necho ran >> "${fwd(marker)}"\n`);
-        chmodSync(join(agentHooks, "pre-commit"), 0o755);
         writeFileSync(join(dir, ".gitattributes"), "*.txt filter=x\n");
         writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
         plainGit(dir, "add", "-A");
-        plainGit(dir, "config", key, key === "core.hooksPath" ? fwd(agentHooks) : `sh "${fwd(script)}"`);
+        plainGit(dir, "config", key, `sh "${fwd(script)}"`);
         const head = plainGit(dir, "rev-parse", "HEAD");
         const ai = realAi(dir);
         for (const r of [await ai.status("lane"), await ai.draft("lane"), await ai.commit("lane", "Add two")]) {

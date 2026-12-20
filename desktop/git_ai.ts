@@ -15,8 +15,11 @@
 //                    attempted message) until a commit succeeds, so the panel shows it when it opens again.
 //   Isolation        ADR-0783 amendment (F5): a managed policy that requires exec isolation (managed RequireIsolation)
 //                    refuses Commit with a plain reason, because the repository's hooks would run on the host outside
-//                    that isolation. The status view says so before the press; every refusal is audited by the caller
-//                    (deps.refused). Draft is unaffected: it runs no repository code.
+//                    that isolation. So does a policy source that is present but damaged (managedPolicyDamaged): it
+//                    may be one that requires isolation, so it never reads as unmanaged here. The status view says so
+//                    before the press; every refusal is audited by the caller (deps.refused), and so is every Commit
+//                    that goes on to run the repository's hooks (deps.allowed, one per press, hooks named). Draft is
+//                    unaffected: it runs no repository code.
 //
 // WHAT IS UNTRUSTED (invariant 5). The diff and file names are scanned and fenced with fenceUntrusted before they
 // reach the model, and the drafted message is scanned before it reaches the box.
@@ -35,7 +38,7 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
 import { hostGit } from "./host_git.ts";
-import { managedConfig, managedRequireIsolation } from "./managed_config.ts";
+import { managedConfig, managedPolicyDamaged, managedRequireIsolation } from "./managed_config.ts";
 
 // ── caps ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -56,6 +59,9 @@ const COMMIT_MS = 180_000; // a pre-commit hook may run a linter or a test suite
 
 /** ADR-0783 amendment (F5): why Commit is refused under a managed policy that requires exec isolation. */
 export const COMMIT_ISOLATION_REASON = "Commit is turned off here: your organization's policy requires agent commands to run isolated, and a commit runs this repository's hooks on this computer, outside that isolation. Nothing was committed. Commit from your own git tool, or ask your administrator.";
+/** ADR-0783 amendment (F5, PR #868 review item 5): why Commit is refused while a managed policy source is damaged. */
+export const commitPolicyDamagedReason = (source: string): string =>
+  `Commit is turned off here: your organization's policy (${source}) is damaged or cannot be read, so LUCID cannot tell whether it allows running this repository's hooks on this computer. Nothing was committed. Ask your administrator to repair the policy, or commit from your own git tool.`;
 
 // ── text hygiene ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -182,8 +188,15 @@ export interface GitAiDeps {
   /** ADR-0783 amendment: whether a managed policy requires exec isolation (Commit is then refused). Default: this
    *  machine's managed policy (managed_config.managedRequireIsolation). */
   isolationRequired?(): boolean;
+  /** ADR-0783 amendment (F5, PR #868 review item 5): the managed policy source that is present but unusable (unreadable,
+   *  malformed, writable by non-admins), or null. Commit is refused while it names one, since a damaged policy may be
+   *  one that requires isolation. Default: managed_config.managedPolicyDamaged. */
+  policyDamaged?(): string | null;
   /** Told each refused Commit, with the reason, for the audit trail. */
   refused?(reason: string): void;
+  /** Told each Commit that is about to run with the repository's own hooks (one per Commit press that reaches git),
+   *  with the hooks it names, for the audit trail. */
+  allowed?(laneId: string, hooks: string[]): void;
 }
 
 export type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -217,11 +230,22 @@ export class GitAi {
     return top.code === 0 ? { ok: true, data: cwd } : refuse(NOT_A_REPO);
   }
 
-  /** Why Commit is refused here, or null. A policy that cannot be read refuses (fail-closed). */
-  #commitBlocked(): string | null {
+  /** Why Commit is refused by policy, or null. A policy that is damaged or cannot be read refuses (fail-closed). */
+  #policyBlocked(): string | null {
     try {
+      const damaged = (this.#d.policyDamaged ?? managedPolicyDamaged)();
+      if (damaged) return commitPolicyDamagedReason(damaged);
       return (this.#d.isolationRequired ?? (() => managedRequireIsolation(managedConfig().config)))() ? COMMIT_ISOLATION_REASON : null;
     } catch { return COMMIT_ISOLATION_REASON; }
+  }
+
+  /** Why Commit is refused here, or null: the policy, then the repository's config as host git checks it for a
+   *  hook-running call (a hooksPath the repository set). The rev-parse runs no hook. */
+  async #commitBlocked(cwd: string): Promise<string | null> {
+    const policy = this.#policyBlocked();
+    if (policy) return policy;
+    const probe = await this.#d.git(cwd, ["rev-parse", "--git-dir"], GIT_MS, { repoHooks: true });
+    return probe.refused ?? null;
   }
 
   async #staged(cwd: string): Promise<{ files: string[]; filesMore: number }> {
@@ -243,8 +267,8 @@ export class GitAi {
   async status(laneId: string): Promise<Reply<StatusView>> {
     const repo = await this.#repo(laneId);
     if (!repo.ok) return repo;
-    const [branch, staged, hooks] = await Promise.all([this.#d.git(repo.data, ["symbolic-ref", "--short", "-q", "HEAD"], GIT_MS), this.#staged(repo.data), this.#hooks(repo.data)]);
-    return { ok: true, data: { branch: branch.code === 0 ? plainText(branch.out).trim() : "", ...staged, hooks, failure: this.#failures.get(laneId) ?? null, commitBlocked: this.#commitBlocked() } };
+    const [branch, staged, hooks, commitBlocked] = await Promise.all([this.#d.git(repo.data, ["symbolic-ref", "--short", "-q", "HEAD"], GIT_MS), this.#staged(repo.data), this.#hooks(repo.data), this.#commitBlocked(repo.data)]);
+    return { ok: true, data: { branch: branch.code === 0 ? plainText(branch.out).trim() : "", ...staged, hooks, failure: this.#failures.get(laneId) ?? null, commitBlocked } };
   }
 
   /** Draft with AI: a commit message for the staged diff. Never commits. */
@@ -274,8 +298,8 @@ export class GitAi {
 
   /** The user's commit: hooks run (never --no-verify). Refused under required isolation before git runs at all. */
   async commit(laneId: string, rawMessage: unknown): Promise<Reply<{ head: string } | { refused: CommitFailureKind; text: string; failure: FailureView | null }>> {
-    const blocked = this.#commitBlocked();
-    if (blocked) { this.#d.refused?.(`required isolation: ${laneId}`); return refuse(blocked); }
+    const blocked = this.#policyBlocked();
+    if (blocked) { this.#d.refused?.(`${blocked === COMMIT_ISOLATION_REASON ? "required isolation" : "managed policy damaged"}: ${laneId}`); return refuse(blocked); }
     const message = typeof rawMessage === "string" ? rawMessage.replace(/\r\n?/g, "\n").trim() : "";
     if (!message) return refuse("Write a commit message first, or press Draft with AI.");
     if (message.length > MESSAGE_MAX) return refuse(`The commit message is longer than ${MESSAGE_MAX} characters.`);
@@ -284,16 +308,21 @@ export class GitAi {
     const cwd = repo.data;
     const staged = await this.#staged(cwd);
     if (!staged.files.length) return { ok: true, data: { refused: "nothing-staged", text: commitFailureText("nothing-staged"), failure: null } };
-    // Hooks run, from the repository's own hooks folder only (the status view named them before this press).
+    // A repository config host git refuses for a hook-running call (a hooksPath) refuses here, audited, before the allow.
+    const cfg = await this.#commitBlocked(cwd);
+    if (cfg) { this.#d.refused?.(`repository config: ${laneId}`); return refuse(cfg); }
+    // Hooks run, from the repository's own hooks folder only (the status view named them before this press). The
+    // allow is audited once, with the hooks named, before git runs them.
+    const hooks = await this.#hooks(cwd);
+    this.#d.allowed?.(laneId, hooks);
     const r = await this.#d.git(cwd, ["commit", "-m", message], COMMIT_MS, { repoHooks: true });
-    if (r.refused) return refuse(r.refused);
+    if (r.refused) { this.#d.refused?.(`repository config: ${laneId}`); return refuse(r.refused); }
     if (r.code === 0) {
       this.#failures.delete(laneId);
       const head = await this.#d.git(cwd, ["rev-parse", "--short", "HEAD"], GIT_MS);
       return { ok: true, data: { head: head.out.trim() } };
     }
     const output = plainText([r.err, r.out].filter((s) => s.trim()).join("\n"));
-    const hooks = await this.#hooks(cwd);
     const why = classifyCommitFailure(output, { preCommit: hooks.includes("pre-commit"), commitMsg: hooks.includes("commit-msg") });
     if (why.kind !== "hook" || !why.hook) return { ok: true, data: { refused: why.kind, text: commitFailureText(why.kind), failure: null } };
     const tail = capTail(output.trim() || "(the hook printed nothing)", HOOK_TAIL_CHARS, HOOK_TAIL_LINES);
@@ -323,16 +352,42 @@ export const realGitAiIo = {
   hookExists: hookFileRuns,
 } satisfies Pick<GitAiDeps, "git" | "hookExists">;
 
+/** A git-ai request body in bytes: a lane id and a message of at most MESSAGE_MAX characters, JSON-escaped (a \uXXXX
+ *  escape is 6 bytes per character), with room to spare. */
+export const BODY_MAX = 64 * 1024;
+
+/** The request body as text, or null once it passes `max` bytes (the read stops there; a declared length past it is
+ *  refused before any read). A body that cannot be read is empty. */
+async function bodyText(req: Request, max: number): Promise<string | null> {
+  if (Number(req.headers.get("content-length") ?? "0") > max) return null;
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) { void reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+  } catch { return ""; }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 /** The HTTP surface: POST /api/git-ai/<action> with `{ laneId, message? }`. UI token only (dev.ts never lists
  *  these in AGENT_ROUTES). Null when the path is not one of these routes. */
 export async function handleGitAiRoute(req: Request, path: string, ai: GitAi): Promise<Response | null> {
   if (!path.startsWith("/api/git-ai/")) return null;
   if (req.method !== "POST") return Response.json({ ok: false, error: "POST only" }, { status: 405 });
-  let body: Record<string, unknown> = {};
-  try {
-    const raw: unknown = await req.json();
-    body = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  } catch { body = {}; }
+  const text = await bodyText(req, BODY_MAX);
+  if (text === null) return Response.json({ ok: false, error: `That request is over the ${BODY_MAX / 1024} KB limit.` }, { status: 413 });
+  let raw: unknown = null;
+  try { raw = JSON.parse(text); } catch { raw = null; }
+  // Review of #868 (N4): a body that is not a JSON object is the caller's error, as on the attention and review routes.
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return Response.json({ ok: false, error: "a JSON body is required" }, { status: 400 });
+  const body = raw as Record<string, unknown>;
   const laneId = typeof body.laneId === "string" ? body.laneId : "";
   if (!laneId) return Response.json({ ok: false, error: "Which agent? (laneId is missing)" });
   const reply = async (): Promise<Reply<unknown> | null> => {

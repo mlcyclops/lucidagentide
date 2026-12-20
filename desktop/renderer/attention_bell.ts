@@ -20,6 +20,8 @@ import { uiPrefs } from "./ui_prefs.ts";
 
 /** How often the bell asks the engine (and on every window focus). */
 const POLL_MS = 3000;
+/** The Needs you dropdown's layer: above Toast (310), below Context menu (400). docs/UX-REVIEW.md "Overlay stack". */
+const ATTN_POP_Z = 315;
 
 interface BellItem { seq: number; lane_id: string; lane_name: string; kind: AttentionKind; at: number }
 
@@ -73,8 +75,9 @@ export function initAttentionBell(btn: HTMLElement, deps: AttentionBellDeps): { 
     if (count) { count.textContent = n > 99 ? "99+" : String(n); count.hidden = n === 0; }
     btn.classList.toggle("has-attn", n > 0);
     // Shown only while something needs you (like the Skills chip); kept in the DOM so the count updates in place.
-    // An open dropdown keeps the bell until it closes, so "all clear" can still be read there.
-    btn.hidden = n === 0 && !menu;
+    // An open dropdown keeps the bell until it closes, so "all clear" can still be read there, and so does focus on
+    // the bell (S11: Esc returns focus here; the bell goes once focus moves on).
+    btn.hidden = n === 0 && !menu && document.activeElement !== btn;
     btn.setAttribute("aria-label", n ? `Needs you: ${n} open` : "Needs you: nothing open");
     const host = menu?.node.querySelector<HTMLElement>(".attn-menu");
     if (host && menu) {
@@ -89,7 +92,8 @@ export function initAttentionBell(btn: HTMLElement, deps: AttentionBellDeps): { 
     if (loading) return;
     loading = true;
     try {
-      const r: unknown = await fetch("/api/attention", { cache: "no-store", headers: authHeaders() }).then((x): Promise<unknown> => x.json()).catch(() => null);
+      // `names=app`: the bell is inside LUCID, so it names agents as the fleet cards do; the policy masks OS notifications.
+      const r: unknown = await fetch("/api/attention?names=app", { cache: "no-store", headers: authHeaders() }).then((x): Promise<unknown> => x.json()).catch(() => null);
       const next = itemsOf(r && typeof r === "object" && "data" in r ? r.data : null);
       if (!next) return;
       items = next;
@@ -112,13 +116,32 @@ export function initAttentionBell(btn: HTMLElement, deps: AttentionBellDeps): { 
   };
 
   const openMenu = (): void => {
-    const p = popover(btn, `<div class="attn-menu cfg-sec" role="menu" aria-label="Needs you">${menuBody()}</div>`, () => { menu = null; btn.setAttribute("aria-expanded", "false"); paint(); });
+    const p = popover(btn, `<div class="attn-menu cfg-sec" role="menu" aria-label="Needs you" tabindex="-1">${menuBody()}</div>`, () => {
+      // S11 (review of #868): Esc, or a close while focus was inside the dropdown, puts focus back on the bell, never
+      // on the page body. An outside press moves focus to what was pressed, after this.
+      const a = document.activeElement;
+      const back = !a || a === document.body || p.node.contains(a);
+      menu = null;
+      btn.setAttribute("aria-expanded", "false");
+      if (back) btn.focus();
+      paint();
+    });
     menu = p;
     p.node.classList.add("attn-pop");
+    // S10 (review of #868): the dropdown the user just opened sits above toasts (310), so a first-run toast in the
+    // same top-right corner never covers it. Below context menus (400) and the tooltip (1200). docs/UX-REVIEW.md.
+    p.node.style.zIndex = String(ATTN_POP_Z);
     btn.setAttribute("aria-expanded", "true");
     p.node.addEventListener("click", (e) => {
       const t = e.target as HTMLElement;
-      if (t.closest(".attn-clear")) { items = []; paint(); void ack({ all: true }).then(refresh); return; }
+      if (t.closest(".attn-clear")) {
+        items = [];
+        paint();
+        // S11: the Clear button is gone with the list; focus stays in the dropdown, which now says "all clear".
+        p.node.querySelector<HTMLElement>(".attn-menu")?.focus();
+        void ack({ all: true }).then(refresh);
+        return;
+      }
       const row = t.closest<HTMLElement>("[data-attn-lane]");
       if (row?.dataset.attnLane) openItem(row.dataset.attnLane);
     });
@@ -132,6 +155,7 @@ export function initAttentionBell(btn: HTMLElement, deps: AttentionBellDeps): { 
   };
 
   btn.addEventListener("click", () => { if (menu) menu.close(); else { openMenu(); void refresh(); } });
+  btn.addEventListener("blur", () => { if (!menu) paint(); }); // an empty bell kept for focus goes once focus moves on
   window.lucid?.onAttentionOpen?.((laneId) => openItem(laneId));
   window.addEventListener("focus", () => void refresh());
   window.setInterval(() => void refresh(), POLL_MS);

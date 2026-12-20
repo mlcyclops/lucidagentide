@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/attention_center.test.ts - P-ATTN.1 (ADR-0781): the engine's "Needs you" inbox and its routes. Pinned: one open
-// item per lane (the newest replaces the older), the bound, a dismissed lane taking its item along, acks, the listener
-// hook the remote push attaches to, and the routes refusing anything but the UI token.
+// item per lane (the newest replaces the older), the bound, a dismissed lane taking its item along, acks, and the routes
+// refusing anything but the UI token.
 
 import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attentionText, onAttention, type AttentionEvent, type AttentionLane } from "./attention.ts";
+import { attentionText, type AttentionEvent, type AttentionLane } from "./attention.ts";
 import { AttentionCenter, loadAttentionInbox } from "./attention_center.ts";
 import { handleAttentionRoutes } from "./attention_routes.ts";
 
@@ -67,18 +67,6 @@ describe("AttentionCenter", () => {
     expect(c.view().items.map((i) => i.kind)).toEqual(["needs-approval"]);
   });
 
-  it("hands every event to the onAttention listeners; a throwing one stops nothing", () => {
-    const { c, tick } = center();
-    const heard: AttentionEvent[] = [];
-    const offBad = onAttention(() => { throw new Error("broken listener"); });
-    const off = onAttention((e) => heard.push(e));
-    tick(); c.observe([lane("lane-0000000a", "needs-approval")]);
-    expect(heard.map((e) => e.kind)).toEqual(["needs-approval"]);
-    expect(c.view().unread).toBe(1);
-    off(); offBad();
-    tick(); c.observe([lane("lane-0000000a", "done", { turns: 1 })]);
-    expect(heard).toHaveLength(1);
-  });
 });
 
 describe("attention routes", () => {
@@ -118,6 +106,19 @@ describe("attention routes", () => {
     expect(body.data.items.map((i) => i.lane_name)).toEqual(["An agent", "An agent"]);
     expect(JSON.stringify(body)).not.toContain("Agent a");
     expect(attentionText(body.data.items[0]!).title).not.toContain("Agent a");
+  });
+
+  it("S9 (review of #868): the in-app bell's view (?names=app) names the agents under the same policy", async () => {
+    const { ctx } = setup();
+    const masked = { ...ctx, agentName: () => "An agent" };
+    const r = await handleAttentionRoutes(req("/api/attention?names=app"), "/api/attention", masked);
+    const body = await r!.json() as { data: { items: AttentionEvent[] } };
+    expect(body.data.items.map((i) => i.lane_name).sort()).toEqual(["Agent a", "Agent b"]);
+    for (const q of ["?names=os", "?names=APP", "?x=app"]) {
+      const other = await (await handleAttentionRoutes(req(`/api/attention${q}`), "/api/attention", masked))!.json() as { data: { items: AttentionEvent[] } };
+      expect(other.data.items.map((i) => i.lane_name)).toEqual(["An agent", "An agent"]);
+    }
+    expect((await handleAttentionRoutes(req("/api/attention?names=app", { token: "" }), "/api/attention", masked))!.status).toBe(403);
   });
 
   it("POST ack ends one lane's item or all of them, and refuses a malformed body", async () => {

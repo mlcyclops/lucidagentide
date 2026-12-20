@@ -186,7 +186,7 @@ bun run dist:win       # → release/LucidAgentIDE-<ver>-Setup.exe (+ portable.e
 Features that change the security posture (a host terminal, a GitHub or Linear
 client, phone push, git push, the coordinator, worktree setup commands, job
 prechecks, external agent CLIs, remote changes) are **absent unless the build
-names them** ([`build_capabilities.ts`](build_capabilities.ts), ADR-0809). The
+names them** ([`build_capabilities.ts`](build_capabilities.ts), ADR-0829). The
 closed set of names: `github`, `linear`, `phonePush`, `gitPush`, `coordinator`,
 `worktreeSetup`, `jobPrecheck`, `externalAgents`, `terminal`, `remoteChanges`.
 
@@ -203,8 +203,11 @@ closed set of names: `github`, `linear`, `phonePush`, `gitPush`, `coordinator`,
   Tahiti stamps nothing either and needs no patch when it repins core.
 - **A dev run** (not packaged) takes a comma list from the environment, for
   developers and the QA fleet: `LUCID_BUILD_CAPABILITIES=terminal,github`.
-- Main hands its resolved list to the engine; `GET /api/build-info` reports it as
-  `capabilities` and the main log prints `[main] build capabilities: ...`.
+- Main hands its resolved list to the engine. A packaged engine also reads the
+  stamped `package.json` itself (inside `<resources>/app.asar`, found from its own
+  executable) and keeps only names both carry, so the handoff variable can narrow
+  it but never widen it. `GET /api/build-info` reports the list as `capabilities`
+  and the main log prints `[main] build capabilities: ...`.
 
 ### Zero-prerequisite install (bundled runtimes + first-run setup)
 

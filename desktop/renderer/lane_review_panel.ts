@@ -238,7 +238,9 @@ function fileHtml(f: ReviewFile, fi: number): string {
 
 function rowHtml(r: ReviewRow, ri: number): string {
   const mark = r.kind === "add" ? "+" : r.kind === "del" ? "-" : " ";
-  return `<div class="dnr-row" data-kind="${r.kind}" data-r="${ri}"><button class="dnr-plus" type="button" tabindex="-1" data-dnr-plus aria-label="Add a note on this line">+</button><span class="dnr-no">${r.old ?? ""}</span><span class="dnr-no">${r.new ?? ""}</span><span class="dnr-code">${mark}${esc(r.text)}</span></div>`;
+  // S12 (review of #868): the gutter "+" is reachable by keyboard. Roving tab stop: Tab reaches each hunk's first "+",
+  // Up and Down move between lines (onKey), Enter notes the line, Shift+Enter extends the selection to it.
+  return `<div class="dnr-row" data-kind="${r.kind}" data-r="${ri}"><button class="dnr-plus" type="button" tabindex="${ri === 0 ? "0" : "-1"}" data-dnr-plus aria-label="Add a note on this line">+</button><span class="dnr-no">${r.old ?? ""}</span><span class="dnr-no">${r.new ?? ""}</span><span class="dnr-code">${mark}${esc(r.text)}</span></div>`;
 }
 
 const hunkEl = (file: number, hunk: number): HTMLElement | null => q(`.dnr-hunk[data-f="${file}"][data-h="${hunk}"]`);
@@ -280,8 +282,8 @@ function paintNotes(): void {
         ${n.at || !cur?.review ? "" : `<p class="dnr-note-stale">These lines changed since. The note quotes them as you saw them.</p>`}
         ${body}
         <div class="dnr-note-act">
-          <button class="btn-mini" type="button" data-dnr-edit>${n.id === editing ? "Save" : "Edit"}</button>
-          <button class="btn-mini" type="button" data-dnr-del>Delete</button>
+          <button class="btn-mini" type="button" data-dnr-edit${cur?.sending ? " disabled" : ""}>${n.id === editing ? "Save" : "Edit"}</button>
+          <button class="btn-mini" type="button" data-dnr-del${cur?.sending ? " disabled" : ""}>Delete</button>
         </div>
       </li>`;
     }).join("") : `<li class="dnr-none">No notes yet.</li>`;
@@ -378,6 +380,17 @@ function onKey(e: KeyboardEvent): void {
     if (cur.sel) { cur.sel = null; paintMarks(); } else closeLaneReview();
     return;
   }
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && t instanceof HTMLButtonElement && t.matches("[data-dnr-plus]") && cur.ov.contains(t)) {
+    const all = [...cur.ov.querySelectorAll<HTMLButtonElement>("[data-dnr-plus]")];
+    const next = all[all.indexOf(t) + (e.key === "ArrowDown" ? 1 : -1)];
+    if (!next) return;
+    e.preventDefault(); e.stopPropagation();
+    t.setAttribute("tabindex", t.closest(".dnr-row")?.getAttribute("data-r") === "0" ? "0" : "-1");
+    next.setAttribute("tabindex", "0");
+    next.focus();
+    next.scrollIntoView({ block: "nearest" });
+    return;
+  }
   if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey && cur.sel && !cur.box) {
     e.preventDefault(); e.stopPropagation();
     openBox();
@@ -461,6 +474,20 @@ function onClick(e: MouseEvent): void {
   if (t.closest("[data-dnr-save]")) { saveBox(); return; }
   if (t.closest("[data-dnr-cancel]")) { closeBox(); return; }
   if (t.closest("[data-dnr-send]")) { void send(); return; }
+  const plus = t.closest("[data-dnr-plus]") as HTMLElement | null;
+  if (plus) {
+    // A pointer press selected the line (and its release opened the box); a keyboard press (detail 0) does both here.
+    if (e.detail !== 0 || cur.box) return;
+    const hit = rowAt(plus);
+    if (!hit) return;
+    const keep = e.shiftKey && cur.sel && cur.sel.file === hit.file && cur.sel.hunk === hit.hunk;
+    const anchor = keep ? cur.sel!.anchor : hit.row;
+    const r = selectInHunk(rowEls(hit.file, hit.hunk).length, anchor, hit.row);
+    cur.sel = { file: hit.file, hunk: hit.hunk, from: r.from, to: r.to, anchor };
+    paintMarks();
+    if (!e.shiftKey) openBox(); // Shift+Enter only extends; C (or Enter without Shift) opens the box
+    return;
+  }
   const commit = t.closest("[data-dnr-commit]") as HTMLElement | null;
   if (commit) { openGitAiPanel(commit, { id: cur.laneId, name: cur.name }); return; }
   const item = t.closest(".dnr-note") as HTMLElement | null;
@@ -469,6 +496,9 @@ function onClick(e: MouseEvent): void {
   const notes = notesOf(cur.laneId);
   const n = notes.find((x) => x.id === id);
   if (!n) return;
+  // Review of #868 (item 6): the notes in flight are the ones the lane gets. An edit or a delete made meanwhile would be
+  // dropped (the sent notes are removed on success), so both wait for the send to finish (the buttons are disabled).
+  if (cur.sending && t.closest("[data-dnr-del], [data-dnr-edit]")) return;
   if (t.closest("[data-dnr-del]")) {
     notes.splice(notes.indexOf(n), 1);
     saveNotes(cur.laneId);

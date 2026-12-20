@@ -305,6 +305,62 @@ describe("pick mode inside the frame (P-PICK.1)", () => {
     expect(f.fire("click", f.buy)).toEqual([]);
   });
 
+  // S12 (review of #868): a pick is not click-only.
+  test("keyboard: arrows move the highlight (document order, parent, child), Enter picks; the renderer's move and choose do the same", () => {
+    const { root, buy } = pricingPage();
+    const body = root.children[1]!;
+    for (const e of all(root)) {
+      Object.assign(e, { firstElementChild: e.children[0] ?? null });
+      e.children.forEach((k, i) => Object.assign(k, { nextElementSibling: e.children[i + 1] ?? null }));
+    }
+    body.children.at(-1)!.box = { left: 0, top: 0, width: 0, height: 0 }; // the script: not visible, never highlighted
+    buy.box = { left: 300, top: 220, width: 90, height: 34 };
+    const listeners: Record<string, ((e: unknown) => void)[]> = {};
+    const posted: Record<string, unknown>[] = [];
+    const win = {
+      addEventListener: (t: string, fn: (e: unknown) => void) => { (listeners[t] ??= []).push(fn); },
+      parent: { postMessage: (m: Record<string, unknown>) => { posted.push(JSON.parse(JSON.stringify(m))); } },
+      getComputedStyle: () => ({ getPropertyValue: () => "" }),
+      scrollX: 0, scrollY: 0, innerWidth: 800, innerHeight: 600, location: { hash: "" },
+    };
+    const ctx = createContext({ window: win, document: { documentElement: root, querySelectorAll: (s: string) => (s === "body *" ? all(body).slice(1) : query(root, s)) } });
+    runInContext(PICK_FRAME_JS, ctx);
+    const key = (k: string, mods: { ctrlKey?: boolean } = {}): string[] => {
+      const calls: string[] = [];
+      const ev = { type: "keydown", key: k, cancelable: true, ctrlKey: false, metaKey: false, altKey: false, ...mods,
+        preventDefault: () => calls.push("preventDefault"), stopPropagation: () => calls.push("stopPropagation"), stopImmediatePropagation: () => calls.push("stopImmediatePropagation") };
+      for (const fn of listeners.keydown ?? []) fn(ev);
+      return calls;
+    };
+    const label = (): unknown => posted.at(-1)?.label;
+    const swallowed = ["preventDefault", "stopPropagation", "stopImmediatePropagation"];
+
+    expect(key("ArrowDown")).toEqual([]); // off: the page keeps its keys
+    expect(posted).toEqual([]);
+    runInContext("pick({ pick: 'start' })", ctx);
+    expect(key("Enter")).toEqual([]); // nothing highlighted yet: Enter is the page's
+    expect(key("ArrowDown")).toEqual(swallowed);
+    expect(label()).toBe("header#top");
+    key("ArrowRight");
+    expect(label()).toBe("h1");
+    key("ArrowLeft");
+    expect(label()).toBe("header#top");
+    key("ArrowUp"); // wraps to the last visible element; the hidden script is skipped
+    expect(label()).toBe("li");
+    expect(key("ArrowDown", { ctrlKey: true })).toEqual([]);
+    expect(key("toString")).toEqual([]);
+    for (let i = 0; i < 20 && label() !== "button.cta.buy-now"; i++) runInContext("pick({ pick: 'move', dir: 'next' })", ctx);
+    expect(label()).toBe("button.cta.buy-now");
+    expect(key("Enter")).toEqual(swallowed);
+    expect(posted.at(-1)).toMatchObject({ __lucid: "pick-select", detail: { selector: "button.buy-now", unique: true, rect: { x: 300, y: 220, w: 90, h: 34 } } });
+    posted.length = 0;
+    expect(plain(runInContext("pick({ pick: 'choose' })", ctx))).toEqual({ ok: true });
+    expect(posted.at(-1)).toMatchObject({ __lucid: "pick-select", detail: { selector: "button.buy-now" } });
+    runInContext("pick({ pick: 'stop' })", ctx);
+    expect(plain(runInContext("pick({ pick: 'move', dir: 'next' })", ctx))).toEqual({ error: "not picking" });
+    expect(key("ArrowDown")).toEqual([]);
+  });
+
   test("the bridge carries pick mode, routes it first, and still parses as one script", () => {
     expect(PREVIEW_BRIDGE_JS).toContain(PICK_FRAME_JS);
     expect(PREVIEW_BRIDGE_JS).toContain("cmd.pick ? pick(cmd) : cmd.capture ? capture(cmd) : cmd.action ? act(cmd) : inspect(cmd)");

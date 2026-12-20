@@ -8,13 +8,13 @@ import { AGENT_FLAVOR, buildInfoView } from "./build_flavor.ts";
 import {
   BUILD_CAPABILITIES_ENV, BUILD_CAPABILITIES_PACKAGE_KEY, BUILD_CAPABILITY_NAMES, buildCapabilities,
   engineBuildCapabilitiesEnv, fixBuildCapabilities, hasBuildCapability, isBuildCapability,
-  normalizeBuildCapabilities, packagedBuildCapabilities, parseBuildCapabilitiesList,
-  resolveBuildCapabilities, resolveEngineBuildCapabilities,
+  normalizeBuildCapabilities, packageJsonFromAsar, packagedBuildCapabilities, parseBuildCapabilitiesList,
+  resolveBuildCapabilities, resolveEngineBuildCapabilities, stampedPackageJson, type ReadRange,
 } from "./build_capabilities.ts";
 
 const stamped = (caps: unknown): string => JSON.stringify({ name: "lucidagentide", lucidBuildFlavor: "agent", [BUILD_CAPABILITIES_PACKAGE_KEY]: caps });
 
-describe("build capability names (P-CAPS.1, ADR-0809)", () => {
+describe("build capability names (P-CAPS.1, ADR-0829)", () => {
   test("the set is closed and exactly the ten names of the review on #851", () => {
     expect([...BUILD_CAPABILITY_NAMES]).toEqual([
       "github", "linear", "phonePush", "gitPush", "coordinator", "worktreeSetup", "jobPrecheck", "externalAgents", "terminal", "remoteChanges",
@@ -77,30 +77,75 @@ describe("packaged resolution reads only the stamped key", () => {
   });
 });
 
-describe("the engine gets main's list and cannot be widened by env", () => {
-  test("packaged: main's handoff overwrites an inherited LUCID_BUILD_CAPABILITIES, and the engine reads main's list", () => {
-    const inherited = { PATH: "/usr/bin", [BUILD_CAPABILITIES_ENV]: "terminal,coordinator,github" };
-    // main.ts: packaged, nothing stamped, the inherited variable is ignored.
-    const mainCaps = resolveBuildCapabilities({ packaged: true, packageJson: JSON.stringify({ name: "lucidagentide" }), env: inherited });
-    expect(mainCaps).toEqual([]);
-    // main.ts startDevServer: `{ ...process.env, ..., ...flavorEnv }` with the handoff inside flavorEnv.
-    const engineEnv = { ...inherited, ...engineBuildCapabilitiesEnv(mainCaps) };
-    expect(engineEnv[BUILD_CAPABILITIES_ENV]).toBe("");
-    expect(resolveEngineBuildCapabilities(engineEnv, { packaged: true, fromMain: true })).toEqual([]);
-    // A stamped build hands exactly its stamp down, never more.
-    const stampedCaps = resolveBuildCapabilities({ packaged: true, packageJson: stamped(["github"]), env: inherited });
-    const stampedEnv = { ...inherited, ...engineBuildCapabilitiesEnv(stampedCaps) };
-    expect(resolveEngineBuildCapabilities(stampedEnv, { packaged: true, fromMain: true })).toEqual(["github"]);
+/** An Electron asar archive (the layout `@electron/asar` writes) holding `files`, as bytes. */
+function asar(files: Record<string, string>, o: { unpacked?: string } = {}): Uint8Array {
+  const table: Record<string, { size: number; offset: string; unpacked?: boolean }> = {};
+  const bodies: Uint8Array[] = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const b = new TextEncoder().encode(text);
+    table[name] = { size: b.byteLength, offset: String(at), ...(o.unpacked === name ? { unpacked: true } : {}) };
+    bodies.push(b);
+    at += b.byteLength;
+  }
+  const json = new TextEncoder().encode(JSON.stringify({ files: table }));
+  const padded = (json.byteLength + 3) & ~3;
+  const headerSize = 8 + padded; // header pickle: payload size, string length, string, pad
+  const out = new Uint8Array(8 + headerSize + at);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, 4, true);
+  dv.setUint32(4, headerSize, true);
+  dv.setUint32(8, headerSize - 4, true);
+  dv.setUint32(12, json.byteLength, true);
+  out.set(json, 16);
+  let p = 8 + headerSize;
+  for (const b of bodies) { out.set(b, p); p += b.byteLength; }
+  return out;
+}
+
+/** A ReadRange over an in-memory file system. */
+const memRead = (fs: Record<string, Uint8Array>): ReadRange => (path, offset, length) => {
+  const f = fs[path];
+  return f ? f.subarray(offset, Math.min(f.byteLength, offset + length)) : null;
+};
+
+describe("the engine reads the build's own stamp and env can only narrow it (PR #868 review item 2)", () => {
+  const R = "/opt/Lucid/resources";
+  const packagedWith = (caps: unknown): string | null => stampedPackageJson(R, memRead({ [`${R}/app.asar`]: asar({ "package.json": stamped(caps), "dist/main.js": "x" }) }));
+
+  test("the stamped package.json is read out of app.asar, else app/package.json; anything else is null", () => {
+    expect(packagedBuildCapabilities(packagedWith(["github", "terminal"]))).toEqual(["github", "terminal"]);
+    expect(stampedPackageJson(R, memRead({ [`${R}/app/package.json`]: new TextEncoder().encode(stamped(["linear"])) }))).toBe(stamped(["linear"]));
+    expect(stampedPackageJson(R, memRead({}))).toBeNull();
+    expect(stampedPackageJson(R, memRead({ [`${R}/app.asar`]: new TextEncoder().encode("not an asar at all") }))).toBeNull();
+    expect(packageJsonFromAsar("/a", memRead({ "/a": asar({ "dist/main.js": "x" }) }))).toBeNull();
+    expect(packageJsonFromAsar("/a", memRead({ "/a": asar({ "package.json": stamped(["github"]) }, { unpacked: "package.json" }) }))).toBeNull();
+    expect(packageJsonFromAsar("/a", memRead({ "/a": asar({ "package.json": stamped(["github"]) }).subarray(0, 40) }))).toBeNull(); // truncated
   });
 
-  test("a packaged engine started without its main reads none, whatever the env says", () => {
-    expect(resolveEngineBuildCapabilities({ [BUILD_CAPABILITIES_ENV]: "terminal" }, { packaged: true, fromMain: false })).toEqual([]);
+  test("a packaged engine handed a wider list than its stamp (LUCID_MAIN_TOKEN and LUCID_BUILD_CAPABILITIES set by hand) gets the stamp, never more", () => {
+    const wide = { LUCID_MAIN_TOKEN: "x", [BUILD_CAPABILITIES_ENV]: "terminal,coordinator,github" };
+    expect(resolveEngineBuildCapabilities(wide, { packaged: true, stamped: packagedWith([]) })).toEqual([]);
+    expect(resolveEngineBuildCapabilities(wide, { packaged: true, stamped: packagedWith(["github"]) })).toEqual(["github"]);
+    expect(resolveEngineBuildCapabilities(wide, { packaged: true, stamped: JSON.stringify({ name: "lucidagentide" }) })).toEqual([]);
+    expect(resolveEngineBuildCapabilities(wide, { packaged: true, stamped: null })).toEqual([]);
+  });
+
+  test("packaged: main's handoff and the engine's own read of the same stamp agree; a narrower handoff narrows", () => {
+    const inherited = { PATH: "/usr/bin", [BUILD_CAPABILITIES_ENV]: "terminal,coordinator,github" };
+    const pkgText = packagedWith(["github", "linear"]);
+    const mainCaps = resolveBuildCapabilities({ packaged: true, packageJson: pkgText, env: inherited });
+    expect(mainCaps).toEqual(["github", "linear"]);
+    const engineEnv = { ...inherited, ...engineBuildCapabilitiesEnv(mainCaps) };
+    expect(resolveEngineBuildCapabilities(engineEnv, { packaged: true, stamped: pkgText })).toEqual(["github", "linear"]);
+    expect(resolveEngineBuildCapabilities({ [BUILD_CAPABILITIES_ENV]: "linear" }, { packaged: true, stamped: pkgText })).toEqual(["linear"]);
+    expect(resolveEngineBuildCapabilities({}, { packaged: true, stamped: pkgText })).toEqual([]); // no handoff: none
   });
 
   test("a dev engine reads the variable (main's handoff, or a standalone run's own)", () => {
-    expect(resolveEngineBuildCapabilities({ [BUILD_CAPABILITIES_ENV]: "terminal" }, { packaged: false, fromMain: false })).toEqual(["terminal"]);
-    expect(resolveEngineBuildCapabilities({ [BUILD_CAPABILITIES_ENV]: "terminal" }, { packaged: false, fromMain: true })).toEqual(["terminal"]);
-    expect(resolveEngineBuildCapabilities({}, { packaged: false, fromMain: false })).toEqual([]);
+    expect(resolveEngineBuildCapabilities({ [BUILD_CAPABILITIES_ENV]: "terminal" }, { packaged: false })).toEqual(["terminal"]);
+    expect(resolveEngineBuildCapabilities({ [BUILD_CAPABILITIES_ENV]: "terminal" }, { packaged: false, stamped: stamped([]) })).toEqual(["terminal"]);
+    expect(resolveEngineBuildCapabilities({}, { packaged: false })).toEqual([]);
   });
 
   test("the handoff carries only canonical known names", () => {

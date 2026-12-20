@@ -15,10 +15,14 @@
 //   pin      GIT_DIR, GIT_COMMON_DIR and GIT_WORK_TREE name what was found, so a rewritten `.git` or `commondir`
 //            file, or a new `.git` in a subfolder, is never followed. On Windows the common dir and the git dir are
 //            held against rename and the config against any write (git_broker.hold) for the whole call, so the
-//            config that is checked is the config git reads.
-//   check    the common dir's config may hold only the keys the agent's broker allows (git_broker.refusedConfigKey):
-//            a hooksPath, fsmonitor, filter, diff or merge driver, include, pager, editor or credential helper
-//            refuses the call with the key named, and so does a config that cannot be read. That config is all the
+//            config that is checked is the config git reads. Not for a repoHooks call: it runs the repository's
+//            own hooks, which can do anything a config could, so the hold would only block their `git config`.
+//   check    the common dir's config may hold only the keys the agent's broker allows (git_broker.refusedConfigKey)
+//            plus host git's own (hostRefusedConfigKey): keys the forced `-c` set below overrides (fsmonitor, and
+//            hooksPath when no repository hook runs) and inert keys tools write (VS Code, gh, submodule
+//            registrations). A filter, diff or merge driver, include, pager, editor, ssh command, credential helper
+//            or submodule update command refuses the call with the key named, and so does a config that cannot be
+//            read. That config is all the
 //            repository config git reads: a worktree's config.worktree counts only under extensions.worktreeConfig,
 //            which the allowlist refuses.
 //   forced   the broker's own `-c` set (git_broker.forcedConfig: hooks from an empty host-only folder, fsmonitor off,
@@ -128,11 +132,35 @@ export async function hostRepoPaths(dir: string, o: { providerNames?: Iterable<s
   return { gitDir: resolve(gitDir), commonDir: resolve(commonDir), top: resolve(top) };
 }
 
+/** Keys host git may read beyond the broker's allowlist. Each is either overridden by the forced `-c` set on every
+ *  call (command-line config beats every config file, so the repository's value is never used) or written by a
+ *  common tool and never read by git to run anything. Exec-capable keys (filter.*, diff.*.textconv, diff.*.command,
+ *  diff.external, merge.*.driver, include*, core.sshCommand, core.pager, core.editor, credential.*,
+ *  submodule.*.update, alias.*) match none of these and stay refused. */
+const HOST_ALLOW: readonly RegExp[] = [
+  // Forced on every call by forcedConfig (fsmonitor off, no submodule recursion, no auto setup, no detached gc).
+  /^core\.fsmonitor$/i, /^submodule\.recurse$/i, /^diff\.ignoresubmodules$/i, /^fetch\.recursesubmodules$/i,
+  /^push\.recursesubmodules$/i, /^branch\.autosetupmerge$/i, /^gc\.autodetach$/i, /^maintenance\.autodetach$/i,
+  // Inert keys tools write: VS Code's merge base, the GitHub PR extension's PR link, gh's resolved remote.
+  /^branch\..+\.(vscode-merge-base|github-pr-owner-number)$/i, /^remote\..+\.gh-resolved$/i,
+  // An initialized submodule's registration. With submodule.recurse forced off git never enters it; `update`
+  // (which may name a command) is not listed.
+  /^submodule\..+\.(url|active|branch|shallow)$/i,
+];
+
+/** PURE: the first repository config key host git must not read, or null. The broker's allowlist plus HOST_ALLOW;
+ *  `core.hooksPath` too when the call runs no repository hook (`repoHooks` false), since the forced
+ *  `core.hooksPath=<empty folder>` overrides it. With `repoHooks` the repository asked for hooks somewhere LUCID
+ *  would not run them from, so the call is refused with that key named rather than running a different hook set. */
+export function hostRefusedConfigKey(keys: readonly string[], o: { repoHooks: boolean }): string | null {
+  return keys.find((k) => refusedConfigKey([k]) !== null && !HOST_ALLOW.some((re) => re.test(k)) && (o.repoHooks || !/^core\.hookspath$/i.test(k))) ?? null;
+}
+
 /** Null when every key in the repository config is one host git may read; else why git does not run there. */
-async function configRefusal(config: string, providerNames: readonly string[]): Promise<string | null> {
+async function configRefusal(config: string, providerNames: readonly string[], repoHooks: boolean): Promise<string | null> {
   const r = await run(["config", "--file", config, "--list", "--name-only", "-z"], baseEnv(providerNames), TIMEOUT_MS, 1024 * 1024);
   if (r.code !== 0) return `LUCID could not read ${config} to check it, so it does not run git on this repository: ${r.err.split(/\r?\n/).pop() || "unknown error"}`;
-  const bad = refusedConfigKey(r.out.split("\0").filter(Boolean));
+  const bad = hostRefusedConfigKey(r.out.split("\0").filter(Boolean), { repoHooks });
   return bad
     ? `This repository's config (${config}) sets "${bad}", which could make git run a program as you, so LUCID does not run git on it. Remove that setting (git config --unset ${bad}) or use your own git tool.`
     : null;
@@ -151,14 +179,17 @@ export async function hostGit(dir: string, args: readonly string[], o: HostGitOp
     if (process.platform === "win32") {
       const pins: [string, { dir?: boolean }][] = [[found.commonDir, { dir: true }]];
       if (found.gitDir.toLowerCase() !== found.commonDir.toLowerCase()) pins.push([found.gitDir, { dir: true }]);
-      if (!o.writesConfig) pins.push([config, {}]);
+      // A repoHooks call (Commit) runs the repository's own hooks, agent-writable code the user chose to run, so a
+      // config hold would guard nothing there; it would only make a hook's own `git config`, or the user's in a
+      // terminal, fail for as long as the hooks run (review of #868, N2). The config is still checked.
+      if (!o.writesConfig && !o.repoHooks) pins.push([config, {}]);
       for (const [path, how] of pins) {
         const h = hold(path, how);
         if (!h) return refuse(`LUCID could not hold ${path} while git runs (another program has it open or it is gone), so it did not run git. Try again.`);
         held.push(h);
       }
     }
-    const bad = await configRefusal(config, names);
+    const bad = await configRefusal(config, names, !!o.repoHooks);
     if (bad) return refuse(bad);
     const env = { ...baseEnv(names), ...o.env, GIT_DIR: found.gitDir, GIT_COMMON_DIR: found.commonDir, GIT_WORK_TREE: found.top };
     const hooksDir = o.repoHooks ? join(found.commonDir, "hooks") : emptyHooksDir();
