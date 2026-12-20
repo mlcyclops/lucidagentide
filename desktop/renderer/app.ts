@@ -39,7 +39,7 @@ import { PREVIEW_ALLOW, PREVIEW_SANDBOX, canPreviewRemote, resolvePreview } from
 import { PREVIEW_ZOOM_MAX, PREVIEW_ZOOM_MIN, previewLayout, PreviewWheelSteps, stepPreviewZoom, type PreviewContentSize } from "./preview_zoom.ts"; // whole-10% Preview zoom steps
 import { ASK_LUCID_TAB_ID, PREVIEW_KIND_ICON, isAutoPreviewPath, laneTabId, pluginTabId, previewKindLabel, previewPathKind, removeLaneTab, upsertAskLucidTab, upsertLaneTab, upsertPluginTab, type PreviewTab } from "./preview_tabs.ts";
 import { imageForAction } from "./ask_image_card.ts"; // P-ASKLUCID.9 (ADR-0600): the image an Edit image card names
-import { tipEsc, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): data-tip values for new controls
+import { parseTip, tipEsc, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): data-tip values for new controls
 import { roleIcon } from "./role_icons.ts";
 import { budgetWindowState, providerBudgetRows, providerForModel, providerHasApiKey, providerKeywords } from "./budget_gate.ts";
 import { cachedSessions, cachedShareSnapshot, cachedSkills, cachedTranscript, cachedWorkspace, setCachedSessions, setCachedShareSnapshot, setCachedSkills, setCachedTranscript, setCachedWorkspace, transcriptSig } from "./swr_cache.ts";
@@ -138,6 +138,7 @@ import { acceptAttachment, promptImageBlocks, thumbStripHtml, MAX_ATTACHMENT_BYT
 import { imageFileName } from "./chat_images.ts"; // P-IMG.1 (ADR-0208): inline render + download of tool images
 import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGENT.2b
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
+import { openSessionWithConsent } from "./session_consent.ts";
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
 import { cadenceToCron, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
@@ -153,6 +154,12 @@ import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } 
 // P-DOCS.2 (ADR-0681): shows the onboarding Connect a provider modal regardless of the configured-provider gate, so
 // demo_p_docs_2.mjs can prove its docs link on a QA engine that already has a provider. Cosmetic, never gates.
 (window as unknown as { __lucidShowProviderPrompt?: () => void }).__lucidShowProviderPrompt = () => showProviderPrompt();
+// P-UPDATE.1 (ADR-0741): the update card. Main's updater sends each state over IPC; demo_p_update_1.mjs calls the
+// same function through this hook on a QA engine.
+(window as unknown as { __lucidUpdateCard?: typeof renderUpdateCard }).__lucidUpdateCard = renderUpdateCard;
+import { OPEN_OVERLAY } from "./overlays.ts";
+import { initUpdateCard, renderUpdateCard, updateBridge, updatesPossible } from "./update_card.ts";
+initUpdateCard((text) => showToast({ title: "Updates", desc: text, tone: "info", timeout: 6000 }));
 import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
 // direct connection" toggle runs the share peer-to-peer over WebRTC, with the relay used only to signal + fall back.
@@ -196,7 +203,7 @@ import { buildHubSections, configuredProviderCount, credentialedProviderIds, HUB
 import { LOCAL_MODEL_PRESETS } from "./local_presets.ts"; // P-LOCAL.4: one-click local-model presets in the hub
 import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0169)
 import { installVaultEnvPanel, offerVaultEnvImport, VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_panel.ts"; // P-VAULT-ENV.1 (ADR-0477)
-import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
+import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, SETTINGS_SECTIONS, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId, type SettingsSectionDef } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
 import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
@@ -497,7 +504,9 @@ function buildShell(): void {
         <button class="mode-seg" data-mode="cui" type="button">${icon("shield", 12)} CUI</button>
         <button class="mode-seg" data-mode="search" type="button">${icon("search", 12)} Search</button>
       </div>
-      <div class="tb-spacer"></div>
+      <!-- P-SEARCH.1 (ADR-0746): global search. The pill sits out of flow inside the spacer, so the spacer still
+           measures the bar's slack for titlebar_fit.ts; it narrows to an icon, then hides, as that room runs out. -->
+      <div class="tb-spacer"><button class="tb-search" id="tbSearch" type="button" aria-label="Search LUCID" aria-keyshortcuts="/ Control+K Meta+K" data-tip="Search everything|Views, settings, sessions, agents, plugins, models and commands. Press / (outside a text field) or ${modCombo("K")} from anywhere." data-tip-side="bottom">${icon("search", 14)}<span class="tb-search-l">Search LUCID</span><kbd>/</kbd></button></div>
       <!-- P-SETUX.1 (ADR-0620): text zoom is one magnifier icon; hovering (or focusing / clicking) it drops the
            zoom out / reset / zoom in controls down beneath it. -->
       <div class="zoom-wrap" id="zoomWrap">
@@ -543,7 +552,7 @@ function buildShell(): void {
         <button class="rail-btn" id="railLogs" data-rail="dev" hidden data-tip="Logs|Read-only developer logs: telemetry, run lineage, transcripts, gate-block audit, AskSage tool-call diagnostics" data-tip-icon="logs">${icon("logs", 20)}</button>
         <div class="spacer"></div>
         <button class="rail-btn rail-about" id="railAbout" data-tip="About LUCID Agent IDE|Version, license & credits" data-tip-icon="info">${readmeMark()}</button>
-        <button class="rail-btn" id="railCmd" data-tip="Commands|${modCombo("K")}" data-tip-icon="command">${icon("command", 20)}</button>
+        <button class="rail-btn" id="railCmd" data-tip="Search|/ or ${modCombo("K")}" data-tip-icon="command">${icon("command", 20)}</button>
         <button class="rail-btn" data-rail="settings" data-tip="Settings" data-tip-icon="sliders">${icon("sliders", 20)}</button>
       </nav>
 
@@ -5906,7 +5915,7 @@ function maybeSuggest(): void {
     enabled,
     shownThisLaunch: suggestionsShown,
     streaming: state.streaming,
-    overlayOpen: !!document.querySelector(".modal-ov, .coach-card, .palette.show, .goal-scrim"),
+    overlayOpen: !!document.querySelector(OPEN_OVERLAY),
     tourSeen: state.tourSeen,
     holiday: holidayOffer({ now: new Date(), enabled, memory: readHolidayMemory(store), followsCalendar: prefs.auto, pinned: prefs.pick }),
     news: nextNews(readSeenNews(store)),
@@ -6338,8 +6347,14 @@ function secDeveloper(): string {
   const on = state.developerMode;
   const body = `<label class="set-toggle"><input type="checkbox" id="devModeToggle" ${on ? "checked" : ""}/>
       <span><b>Developer mode</b> - reveal a read-only <b>Logs</b> panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on <b>AskSage tool-call diagnostics</b>. Read-only, on this machine, off by default.</span></label>
-    <div class="set-note">${icon("info", 12)} <span>Turning this on respawns the agent so the diagnostics take effect immediately, then adds a <b>Logs</b> panel to the left rail. Open it and expand <b>AskSage tool calls</b> to watch each request live.</span></div>`;
+    <div class="set-note">${icon("info", 12)} <span>Turning this on respawns the agent so the diagnostics take effect immediately, then adds a <b>Logs</b> panel to the left rail. Open it and expand <b>AskSage tool calls</b> to watch each request live.</span></div>${crashDumpNote()}`;
   return setCard("developer", "Developer", "logs · diagnostics", body, true);
+}
+// P-CRASHDUMP.1 (ADR-0748): where crash dumps are kept, and the honest caveat about what is in them.
+function crashDumpNote(): string {
+  const dir = state.buildInfo?.crashDumpDir;
+  if (!dir) return "";
+  return `<div class="set-note" id="crashDumpNote">${icon("info", 12)} <span>Crash dumps are kept in <code>${esc(dir)}</code>; old ones are pruned at startup. They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust.</span></div>`;
 }
 // "More providers" = third-party / non-U.S. / custom aggregators. The list is HIDDEN behind a typed
 // ACKNOWLEDGE gate (mirrors the China-origin unlock) because these route outside U.S. jurisdiction or
@@ -7874,7 +7889,6 @@ let setOpener: HTMLElement | null = null; // focus goes back here on close
 let setRailBefore: HTMLElement | null = null; // the rail button that was lit before Settings took it
 /** A child overlay Settings can open (or one opened over it) owns Esc while it is up. A popover counts only while shown:
  *  the agents rail and the Agent buddy keep theirs in the DOM between openings (P-WORLDS.TALK1 found every Esc lost). */
-const SET_CHILD_OVERLAYS = ".popover.show, .modal-ov, .fb, .ctx-menu, .palette.show, .coach-card, .figma-scrim, .mkt-scrim, .goal-scrim";
 
 /** Open Settings on a category (the remembered one when none is named). */
 function openSettings(cat: SettingsCatId = setCat): void {
@@ -7906,7 +7920,8 @@ function openSettingsTo(target: string): void {
     card.scrollIntoView({ behavior: "smooth", block: "start" });
     card.classList.add("set-flash");
     setTimeout(() => card.classList.remove("set-flash"), 1600);
-    (card.querySelector(".set-coll-h, [data-set-jump], button") as HTMLElement | null)?.focus({ preventScroll: true });
+    // Not while search is open again: the user is typing a new query (P-SEARCH.1).
+    if (!document.querySelector(".palette.show")) (card.querySelector(".set-coll-h, [data-set-jump], button") as HTMLElement | null)?.focus({ preventScroll: true });
   }, 140);
 }
 function closeSettings(): void {
@@ -8008,7 +8023,7 @@ function initSettingsChrome(): void {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !state.settingsOpen || e.defaultPrevented) return;
     // Esc inside Ask Lucid never gets here: its window capture-phase listener stops it first.
-    if (document.querySelector(SET_CHILD_OVERLAYS)) return; // an open child overlay owns this Esc
+    if (document.querySelector(OPEN_OVERLAY)) return; // an open child overlay owns this Esc
     e.preventDefault();
     if (document.activeElement === search && search.value) { search.value = ""; renderSetNav(); return; }
     closeSettings();
@@ -17687,12 +17702,13 @@ function openFolderBrowser(opts: { title?: string; confirm?: string } = {}): Pro
 // Single instance; closes on the X / Close button, a backdrop click, or Escape.
 function openAbout(): void {
   if ($("#aboutModal")) return; // already open - don't stack
-  const ov = el(`<div id="aboutModal" class="modal-ov about-ov">${aboutHtml(APP_VERSION)}</div>`);
+  const ov = el(`<div id="aboutModal" class="modal-ov about-ov">${aboutHtml(APP_VERSION, updatesPossible())}</div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
   ov.addEventListener("click", (ev) => {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-about-tour]")) { close(); startTour(state.userRole ?? "developer"); return; } // ADR-0089: replay
+    if (t.closest("[data-about-update]")) { close(); void updateBridge()?.checkForUpdates?.(); return; } // ADR-0741: manual check
     if (t.closest("[data-about-whatsnew]")) { close(); openWhatsNew(latestNotes(APP_VERSION), false); return; } // ADR-0686: read-only replay
     if (t === ov || t.closest("[data-about-close]")) close(); // backdrop or a close control
   });
@@ -19280,8 +19296,7 @@ function wire(): void {
     }
   });
   $("#railCmd")!.addEventListener("click", () => palette.show());
-  // (the titlebar "Commands" button was removed - the palette opens from the rail glyph #railCmd + Ctrl/⌘+K)
-  $("#cmdkBtn")?.addEventListener("click", () => palette.show());
+  $("#tbSearch")!.addEventListener("click", () => palette.show()); // P-SEARCH.1 (ADR-0746)
   $("#railAbout")?.addEventListener("click", () => openAbout());
   $("#railMarket")?.addEventListener("click", () => openPluginsDrawer()); // P-PLUGINS.1 (ADR-0461); P-PLUGINS.PREMIUM2 (ADR-0699): lands on Premium
   $("#prevPlugins")?.addEventListener("click", (e) => pluginsFlyout.toggle(e.currentTarget as HTMLElement)); // P-PLUGINS.1
@@ -21103,19 +21118,8 @@ function wire(): void {
     const s = t.closest(".sess") as HTMLElement | null;
     if (!s?.dataset.sid) return;
     const sid = s.dataset.sid;
-    // P-SESSXFER.1 (ADR-0682): an imported session came from a file; opening it hands its turns to the model as
-    // context, so the user says yes first (the import already scanned it, fail-closed).
-    if (s.hasAttribute("data-imported")) {
-      showToast({
-        tone: "warn",
-        title: "Open an imported session?",
-        desc: "It came from a history file, so its content is untrusted. It passed the scanner, but opening it gives its turns to the model as context.",
-        actions: [{ label: "Cancel" }, { label: "Open", run: () => void openSession(sid) }],
-        timeout: 0,
-      });
-      return;
-    }
-    void openSession(sid); // P-SWITCH.1: asks first when Main is working
+    // P-SESSXFER.1 (ADR-0682): an imported session asks first (session_consent.ts). P-SWITCH.1: so does a busy Main.
+    openSessionWithConsent({ id: sid, imported: s.hasAttribute("data-imported") || undefined }, (id) => void openSession(id), showToast);
   });
   $("#sessHistory")?.addEventListener("click", (e) => openHistoryMenu(e.currentTarget as HTMLElement, () => void renderSessions()));
   // P-SESS-SEARCH.1 (ADR-0515): search box (debounced; Esc clears) and the persisted Spokes toggle.
@@ -21247,14 +21251,18 @@ function runCommand(c: OmpCommand): void {
   showToast({ title: `/${c.name}`, desc: `${c.description ?? "omp command"} - press Enter to run${c.hint ? ` (args: ${c.hint})` : ""}.`, actions: [{ label: "OK" }], timeout: 3400 });
 }
 
+// P-SEARCH.1 (ADR-0746): the palette is global search. Views and tools come first, read from the live DOM so a
+// control a role, build or plugin hides is not offered either; then actions, models, commands and skills; then
+// every Settings card (deep-linked) and the recent sessions. Fleet agents and running plugins arrive a moment later.
 const palette = createPalette(() => {
-  const acts: Action[] = [
+  const acts: Action[] = $$(".rail-btn[data-tip]:not([hidden]):not(#railCmd), #composerTools .ctool[data-tip]:not([hidden]), #tbAskLucid").map((b) => {
+    const tip = parseTip((b as HTMLElement).dataset.tip!);
+    return { id: "ui:" + (b.id || (b as HTMLElement).dataset.rail), title: tip.title || tip.desc, icon: "command", iconHtml: b.querySelector("svg")?.outerHTML, hint: b.classList.contains("rail-btn") ? "view" : "tool", keywords: tip.title ? tip.desc : "", run: () => (b as HTMLElement).click() };
+  });
+  acts.push(
     { id: "cfg", title: "Choose model · mode · thinking…", icon: "spark", hint: "config", run: () => openConfigPopover($("#modelBadge")!) },
     { id: "prov", title: "Connect a provider…", icon: "plug", hint: "providers", run: () => openProviderHub() }, // P-PROV.2: Provider Hub
     { id: "docs", title: "Help: open the documentation", icon: "info", hint: "docs.lucid-agents.com", run: () => void openAuthUrl(docsUrl()) }, // P-DOCS.2 (ADR-0681)
-    { id: "sec", title: "Open Security panel", icon: "shield", hint: "panel", run: () => { closeDockedViews(); focusInspector("security"); } },
-    { id: "mem", title: "Open Memory & context panel", icon: "layers", hint: "panel", run: () => { closeDockedViews(); focusInspector("memory"); } },
-    { id: "mkt", title: "Open Plugins", icon: "plugins", hint: "drawer", run: () => openPluginsDrawer() }, // P-PLUGINS.1 (ADR-0461)
     { id: "kgpacks", title: "Browse Role KG Packs", icon: "package", hint: "popup", run: () => openKgPacks() }, // P-KGPACK.5 (ADR-0205)
     { id: "sysres", title: "Open System resources", icon: "gauge", hint: "popup", run: () => void openResourcePanelLive() }, // P-SYSRES.1
     { id: "jobs", title: "Scheduled jobs", icon: "calendar", hint: "wake a Fleet agent while you are away", run: () => void openJobsSheet() }, // P-SCHED.2 (ADR-0443)
@@ -21274,15 +21282,37 @@ const palette = createPalette(() => {
     { id: "winmax", title: "Maximize / restore window", icon: "expand", hint: "window", run: () => window.lucid?.win?.toggleMaximize() },
     { id: "winclose", title: "Close window", icon: "close", hint: "window", run: () => confirmWindowClose() },
     { id: "stage", title: state.immersive ? "Leave the immersive stage" : "Enter the immersive stage", icon: "spark", hint: "Esc exits", run: () => setImmersive(!state.immersive) },
-  ];
+  );
   const model = state.config.find((c) => c.id === "model");
-  if (model) for (const o of model.options.slice(0, 10)) acts.push({ id: "m:" + o.value, title: `Model: ${o.name}`, icon: "spark", hint: o.value === model.currentValue ? "current" : "", run: () => applyConfig("model", o.value) });
+  // The picker's own gates (curatedModels: lockdown, gov, data sovereignty; unavailableReason: ITAR, Claude auth) apply here too.
+  if (model) for (const o of curatedModels(model)) if (!unavailableReason(o.value)) acts.push({ id: "m:" + o.value, title: `Model: ${o.name}`, icon: "spark", hint: o.value === model.currentValue ? "current" : "", run: () => applyConfig("model", o.value) });
   for (const c of state.commands) acts.push({ id: "cmd:" + c.name, title: `/${c.name}${c.hint ? " " + c.hint : ""}`, icon: "command", hint: (c.description ?? "omp").slice(0, 26), run: () => runCommand(c) });
   // P-IDE.2: bundled skills + /task proforma, then project (omp-native) skills.
   acts.push({ id: "task", title: "/task - delegate to subagents", icon: "bolt", hint: "proforma", run: () => insertTaskProforma() });
   for (const s of installedSkills(!!state.buildInfo?.creatorBuild)) acts.push({ id: "bskill:" + s.command, title: `Skill: ${s.name}`, icon: "bolt", hint: s.command === state.activeSkill?.command ? "active" : s.description.slice(0, 24), run: () => void activateBundledSkill(s.command) });
   for (const s of enabledNativeSkills()) acts.push({ id: "skill:" + s.name, title: `Project skill: ${s.name}`, icon: "bolt", hint: (s.description ?? "").slice(0, 26), run: () => useSkill(s.name) });
+  for (const s of SETTINGS_SECTIONS as readonly SettingsSectionDef[]) {
+    const cat = settingsCategory(s.cat);
+    if (!s.unlisted) acts.push({ id: "set:" + s.sec, title: `Settings: ${s.title}`, icon: cat?.icon ?? "sliders", hint: cat?.label, keywords: [s.sub, cat?.blurb, ...s.keywords].join("/"), run: () => openSettingsTo(s.sec) });
+  }
+  for (const s of lastSessionList?.sessions ?? []) acts.push({ id: "sess:" + s.id, title: s.title || "Untitled session", icon: "chat", hint: s.imported ? "imported session" : "session", run: () => openSessionWithConsent(s, (id) => void openSession(id), showToast) });
   return acts;
+}, async () => {
+  // Fleet agents (drive one from the composer, as clicking it in the Orbit does) and running plugin apps (their Preview tab).
+  const [fleet, plg] = await Promise.all([bridge.fleetStatus().catch(() => null), bridge.pluginsList().catch(() => null)]);
+  const more: Action[] = [];
+  const attached = isLaneTarget(state.composerTarget) ? state.composerTarget.laneId : null;
+  // Only lanes the engine would let the composer attach to (promoteRefusal), so a hit never flickers out of the thread and back.
+  for (const l of fleet?.lanes ?? []) if (promoteRefusal(l.status) === null) more.push({ id: "lane:" + l.id, title: `Agent: ${l.name}`, icon: "bolt", hint: l.id === attached ? "current" : l.status, keywords: l.cwd, run: () => void promoteLane(l.id) });
+  for (const p of plg?.plugins ?? []) {
+    const url = p.url;
+    if (p.state !== "running" || !url || (p.kind !== "web" && p.kind !== "server") || p.id === REMOTE_SPOKES_PLUGIN) continue;
+    const tab = pluginTabId(p.id);
+    // An already-open tab is only switched to: openPluginTab reloads its frame, which would lose the app's state.
+    more.push({ id: "plg:" + p.id, title: `Plugin: ${p.name}`, icon: "plugins", hint: "running",
+      run: () => { if (!laneTabFrames.get(tab)?.isConnected) openPluginTab(p.id, p.name, url); else if (previewOpen) switchPrevLane(tab); else openPreview({ reveal: tab }); } });
+  }
+  return more;
 });
 
 // ───────────────────────── session config (model / mode / thinking) ─────────────────────────

@@ -74,6 +74,13 @@ contextBridge.exposeInMainWorld("lucid", {
   onAuthCallback: (cb: (url: string) => void): void => { ipcRenderer.on("lucid:authCallback", (_e, url: string) => cb(url)); },
   // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked; main focused the window, the renderer opens the lane.
   onAttentionOpen: (cb: (laneId: string) => void): void => { ipcRenderer.on("lucid:attentionOpen", (_e, laneId: unknown) => { if (typeof laneId === "string") cb(laneId); }); },
+  // P-UPDATE.1 (ADR-0741): the in-app update card. Main sends each card state (null hides it) and short notices; the
+  // card hands back the chosen index; About asks for a check now.
+  onUpdateCard: (cb: (s: unknown) => void): void => { ipcRenderer.on("lucid:updateCard", (_e, s) => cb(s)); },
+  onUpdateNotice: (cb: (text: string) => void): void => { ipcRenderer.on("lucid:updateNotice", (_e, t: string) => cb(t)); },
+  updateChoice: (i: number): void => ipcRenderer.send("lucid:updateChoice", i),
+  checkForUpdates: (): Promise<void> => ipcRenderer.invoke("lucid:checkForUpdates"),
+  canCheckForUpdates: (): Promise<boolean> => ipcRenderer.invoke("lucid:canCheckForUpdates"),
   win: {
     minimize: () => ipcRenderer.send("lucid:win", "minimize"),
     toggleMaximize: () => ipcRenderer.send("lucid:win", "toggleMaximize"),

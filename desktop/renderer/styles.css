@@ -1037,6 +1037,28 @@ button{font-family:inherit}
 @keyframes piGlow{0%,100%{filter:drop-shadow(0 0 4px rgb(var(--cyan-rgb) / .4));opacity:.92}
   50%{filter:drop-shadow(0 0 10px rgb(var(--cyan-rgb) / .95)) drop-shadow(0 0 20px rgb(var(--cyan-rgb) / .45));opacity:1}}
 .tb-spacer{flex:1}
+/* P-SEARCH.1 (ADR-0746): the global search pill, centered in the bar's free room. Out of flow, so the spacer's own
+   width still measures the slack titlebar_fit.ts folds by; the container queries narrow it to an icon, then hide it
+   (/ and Ctrl/Cmd+K still open search). The pill takes at most half the spacer, so a quarter on each side stays
+   a window drag area. */
+.titlebar .tb-spacer{position:relative;align-self:stretch;container-type:inline-size}
+.tb-search{-webkit-app-region:no-drag;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(340px,50%);height:28px;display:flex;align-items:center;gap:8px;padding:0 5px 0 11px;
+  background:linear-gradient(180deg,var(--bg-1),var(--bg-2));border:1px solid var(--line);border-radius:999px;
+  color:var(--txt-4);font:inherit;font-size:12.5px;cursor:text;
+  box-shadow:inset 0 1px 2px rgb(var(--sh-rgb) / .28);
+  transition:border-color var(--t) var(--ease),color var(--t) var(--ease),box-shadow var(--t) var(--ease)}
+.tb-search:hover{border-color:var(--line-strong);color:var(--txt-3);
+  box-shadow:inset 0 1px 2px rgb(var(--sh-rgb) / .28),0 0 0 3px rgb(var(--accent-rgb) / .08)}
+.tb-search .ic{flex:none;transition:color var(--t)}
+.tb-search:hover .ic{color:var(--accent-2)}
+.tb-search-l{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-search kbd,.pal-foot kbd{flex:none;font-family:var(--mono);background:linear-gradient(180deg,var(--bg-3),var(--bg-2));
+  border:1px solid var(--line);border-bottom-width:2px;border-bottom-color:var(--line-strong);
+  border-radius:5px;padding:0 6px;color:var(--txt-3);font-size:10.5px;line-height:16px;
+  box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .05)}
+@container (max-width:200px){.tb-search{width:28px;padding:0;justify-content:center}.tb-search-l,.tb-search kbd{display:none}}
+@container (max-width:40px){.tb-search{display:none}}
 .model-badge{
   -webkit-app-region:no-drag; display:flex;align-items:center;gap:7px; cursor:pointer;
   background:var(--bg-2);border:1px solid var(--line);border-radius:999px;
@@ -2965,11 +2987,11 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   border:0;border-left:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong)}
 
 /* ───────────────────────── command palette ───────────────────────── */
-#scrim{position:fixed;inset:0;z-index:100;background:radial-gradient(120% 90% at 50% 0%,rgb(var(--scrim-2-rgb) / .5),rgb(var(--scrim-rgb) / .62));
+#scrim{position:fixed;inset:0;z-index:255;background:radial-gradient(120% 90% at 50% 0%,rgb(var(--scrim-2-rgb) / .5),rgb(var(--scrim-rgb) / .62));
   backdrop-filter:blur(5px) saturate(115%);-webkit-backdrop-filter:blur(5px) saturate(115%);
   opacity:0;pointer-events:none;transition:opacity var(--t) var(--ease-out)}
 #scrim.show{opacity:1;pointer-events:auto}
-.palette{position:fixed;z-index:101;left:50%;top:16%;transform:translate(-50%,-14px) scale(.97);
+.palette{position:fixed;z-index:256;left:50%;top:16%;transform:translate(-50%,-14px) scale(.97);
   width:min(580px,92vw);background:var(--bg-1);background-image:var(--emboss);
   border:1px solid var(--line-strong);border-radius:16px;
   box-shadow:var(--shadow-lg),0 0 0 1px rgb(var(--tint-rgb) / .02) inset;
@@ -2981,19 +3003,21 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .palette.show .pal-input:focus-within .ic{color:var(--accent-2)}
 .pal-input input{flex:1;background:transparent;border:0;outline:none;box-shadow:none;color:var(--txt);font-size:15px;font-family:inherit}
 .pal-input input::placeholder{color:var(--txt-4)}
-.pal-list{max-height:340px;overflow:auto;padding:8px;scroll-behavior:smooth}
+.pal-list{max-height:min(380px,56vh);overflow:auto;padding:8px;scroll-behavior:smooth}
+.pal-item>svg{flex:none;width:17px;height:17px;color:var(--txt-3);transition:color var(--t-fast)} /* cloned rail glyphs keep their 20px size attributes */
 .pal-item{position:relative;display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:10px;cursor:pointer;color:var(--txt-2);
   transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
-.pal-item .ic{color:var(--txt-3);transition:color var(--t-fast)}
-.pal-item .t{flex:1;font-size:13.5px;color:var(--txt)}
-.pal-item .hint{font-size:11px;color:var(--txt-4);font-family:var(--mono);transition:color var(--t-fast)}
+.pal-item .t{flex:1;min-width:0;font-size:13.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pal-item .hint{flex:none;max-width:40%;font-size:11px;color:var(--txt-4);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color var(--t-fast)}
 .pal-item.sel{background:linear-gradient(90deg,var(--accent-dim),color-mix(in srgb,var(--accent-dim) 55%,transparent));
   color:var(--txt);box-shadow:0 1px 2px rgb(var(--sh-rgb) / .18)}
 .pal-item.sel::before{content:"";position:absolute;left:4px;top:50%;transform:translateY(-50%);
   width:3px;height:18px;border-radius:3px;background:var(--accent);box-shadow:0 0 8px var(--accent)}
-.pal-item.sel .ic{color:var(--accent-2)}
+.pal-item.sel>svg{color:var(--accent-2)}
 .pal-item.sel .hint{color:var(--accent-2)}
 .pal-empty{padding:18px;text-align:center;color:var(--txt-4);font-size:13px}
+.pal-foot{display:flex;gap:16px;padding:9px 17px;border-top:1px solid var(--line-soft);color:var(--txt-4);font-size:11px}
+.pal-foot span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 
 /* ───────────────────────── config popover (model / mode / thinking) ───────────────────────── */
 /* P-VOICE.2 (ADR-0247): placePopover() sets an inline max-height when the card is taller than the room on
@@ -3102,7 +3126,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
    snapshot a phone guest keeps forever (the field report's card carried an "Opening the preview" pill).
    Hidden via a body class rather than per-element, so a toast that arrives mid-capture is covered too.
    `visibility` not `display`, so nothing reflows and no toast animation is restarted by the round trip. */
-body.lucid-capturing #toasts{visibility:hidden}
+body.lucid-capturing #toasts,body.lucid-capturing .upd-card{visibility:hidden}
 /* --tone: the toast's accent color; defaults to the positive (green) look - most toasts are
    confirmations. Error/failure callers opt into tone:"danger" (red); warnings into tone:"warn". */
 .toast{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2);
@@ -3165,6 +3189,25 @@ body.lucid-capturing #toasts{visibility:hidden}
 .toast.ok{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2)}
 .toast.info{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt)}
 .toast.warn{--tone:var(--amber);--tone-tint:var(--amber-dim);--tone-h:var(--amber-txt-2)}
+/* P-UPDATE.1 (ADR-0741): the in-app update card. The toast card's slab (.toast-card) in the info tone, bottom right,
+   so it never sits on the toast stack. Choices stack full width so the longest ADR-0574 label stays on one line.
+   z-index under .modal-ov (200): an open modal is the person's current task, so its scrim dims the card, never the reverse. */
+.upd-card{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt);position:fixed;right:18px;bottom:18px;z-index:190;
+  width:min(380px,calc(100vw - 36px));display:block;padding:14px 14px 16px;
+  background-color:var(--bg-1)} /* opaque: a dialog that asks to restart must read cleanly over any panel */
+.upd-card[hidden]{display:none}
+#railAbout[data-upd-held]::after{content:"";position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--accent)} /* update card held beside Ask Lucid (update_card.ts place) */
+.upd-title{font-size:13px;font-weight:700;color:var(--tone-h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upd-phases{list-style:none;margin:10px 0 0;padding:0;display:flex;gap:8px}
+.upd-phase{flex:1;min-width:0;text-align:center;font-size:11px;font-weight:600;color:var(--txt-3);padding:3px 6px;border-radius:6px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upd-phase.on{color:var(--tone-h);background:var(--tone-tint)}
+.upd-bar{margin-top:10px;height:6px;border-radius:3px;background:var(--bg-3);overflow:hidden}
+.upd-bar i{display:block;height:100%;background:var(--tone);border-radius:inherit;transition:width .3s var(--ease-out)}
+.upd-meta{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-size:11px;color:var(--txt-3);white-space:nowrap}
+.upd-detail{margin:10px 0 0;font-size:12px;line-height:1.5;color:var(--txt-2)}
+.upd-choices{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.upd-choice{display:block;text-align:center;padding:7px 12px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @keyframes toastIn{from{opacity:0;transform:translateY(-8px) scale(.965);filter:blur(7px)}to{opacity:1;transform:none;filter:none}}
 @keyframes toastInFade{from{opacity:0}to{opacity:1}}
 @keyframes toastDraw{to{stroke-dashoffset:0}}

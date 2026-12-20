@@ -72,6 +72,8 @@ export interface BuildInfoView {
   port: number;
   authProtocol: string;
   dataRoot: string;
+  /** P-CRASHDUMP.1: the real crash dump folder. Absent from an older engine. */
+  crashDumpDir?: string;
   settingsFile: string;
   personalDir: string;
   vaultScope: string;

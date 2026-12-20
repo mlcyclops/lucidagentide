@@ -38,7 +38,8 @@ import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
 import { assessSystem, sampleSystem, topProcesses, type ProcGroup, type ProfileIo, type SystemSnapshot, type SystemVerdict } from "./system_profile.ts"; // P-SYSRES.1: resource guard
 import { flavorInfo, buildInfoView, normalizeUiMode, resolveBuildFlavor, uiModePosture, type UiMode } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279)
-import { buildCapabilities, fixBuildCapabilities, resolveEngineBuildCapabilities } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0809)
+import { buildCapabilities, fixBuildCapabilities, resolveEngineBuildCapabilities, stampedPackageJson, type ReadRange } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0829)
+import { reportedCrashDumpDir } from "./crash_dumps.ts"; // P-CRASHDUMP.1 (ADR-0748)
 import { buildLocalAgentManifest, writeLocalAgentManifest } from "./local_agent_manifest.ts"; // P-LEGIBLE.1 (ADR-0384)
 import { mcpServersForAcp } from "./settings_store.ts"; // P-LEGIBLE.1: the configured MCP servers the manifest declares
 import { APP_VERSION } from "./version.ts"; // CREATOR-0: /api/build-info reports the single-sourced version
@@ -115,7 +116,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, consumePending, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, claimFolder, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { clearAllOauthCredentials, clearDisabledCredential, credentialSnapshot, disconnectCredential, landedFreshCredential } from "./auth_vault.ts";
@@ -486,7 +487,7 @@ function whisperDeps(): WhisperRuntimeDeps {
     },
   };
 }
-import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
+import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedPolicyDamaged, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
@@ -655,7 +656,7 @@ import { readEditorFile, saveEditorFile } from "./editor.ts";
 import { cancelImport, importJobStatus, startImport } from "./import_job.ts";
 import type { CompleteFn } from "../harness/personal/distiller.ts";
 import { homedir } from "node:os";
-import { readdirSync, statSync, openSync, fstatSync, closeSync } from "node:fs";
+import { readdirSync, statSync, openSync, fstatSync, closeSync, readSync } from "node:fs";
 import { listDir } from "./fs_browse.ts";
 import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): real OS folder dialog for the browser build
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
@@ -1355,14 +1356,31 @@ const visionFinalizing = new Set<string>();
 /** The engine's request body limit (Bun's default maxRequestBodySize). */
 const ENGINE_MAX_BODY = 128 * 1024 * 1024;
 
-/** Read a JSON body of at most `max` bytes. */
+/** P-USAGE.1 (review of #868, N3): an agent's rate-limit report is a handful of headers. */
+const USAGE_REPORT_MAX = 64 * 1024;
+
+/** Read a JSON body of at most `max` bytes. A declared length past it is refused before any read, and an undeclared
+ *  (chunked) body stops being read once it passes `max`, so a caller never buffers more than the cap. */
 async function readJsonCapped(req: Request, max: number): Promise<{ ok: true; body: unknown; bytes: number } | { ok: false; error: string }> {
-  const limitMb = Math.round(max / (1024 * 1024));
-  if (Number(req.headers.get("content-length") ?? "0") > max) return { ok: false, error: `That request is over the ${limitMb} MB limit.` };
-  let text: string;
-  try { text = await req.text(); } catch { return { ok: false, error: "That request body could not be read." }; }
-  if (text.length > max) return { ok: false, error: `That request is over the ${limitMb} MB limit.` };
-  try { return { ok: true, body: JSON.parse(text), bytes: text.length }; } catch { return { ok: false, error: "That request was not JSON." }; }
+  const limit = max >= 1024 * 1024 ? `${Math.round(max / (1024 * 1024))} MB` : `${Math.round(max / 1024)} KB`;
+  const over = { ok: false as const, error: `That request is over the ${limit} limit.` };
+  if (Number(req.headers.get("content-length") ?? "0") > max) return over;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (req.body) {
+      const reader = req.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > max) { void reader.cancel().catch(() => {}); return over; }
+        chunks.push(value);
+      }
+    }
+  } catch { return { ok: false, error: "That request body could not be read." }; }
+  const text = Buffer.concat(chunks).toString("utf8");
+  try { return { ok: true, body: JSON.parse(text), bytes: size }; } catch { return { ok: false, error: "That request was not JSON." }; }
 }
 
 const VISION_INPUT_MIMES: readonly string[] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/apng"];
@@ -1783,12 +1801,26 @@ const TOKEN = process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
 // child or fleet lane (they inherit process.env) ever holds the UI token.
 const HAS_MAIN = !!process.env.LUCID_MAIN_TOKEN;
 delete process.env.LUCID_MAIN_TOKEN;
-// P-CAPS.1 (ADR-0809): this engine's build capabilities, fixed once at startup (a gate that asks before
-// this line reads none). Must run while HAS_MAIN is known, i.e. before anything else reads the list.
-// Spawned by a main: main's resolved list (it overwrote LUCID_BUILD_CAPABILITIES). A packaged engine (the
-// compiled binary, or LUCID_RESOURCES set) without its main gets none, so env never widens a packaged
-// build. A standalone dev run may name capabilities in LUCID_BUILD_CAPABILITIES.
-fixBuildCapabilities(resolveEngineBuildCapabilities(process.env, { packaged: !!process.env.LUCID_RESOURCES || DESKTOP_DIR !== import.meta.dir, fromMain: HAS_MAIN }));
+// P-CAPS.1 (ADR-0829): this engine's build capabilities, fixed once at startup (a gate that asks before
+// this line reads none). A packaged engine (the compiled binary, LUCID_RESOURCES set, or a desktop folder that
+// sits in a packaged app's resources beside app.asar) reads the build's own stamped package.json from the
+// resources folder its desktop folder lives in (derived from its executable, never from env) and keeps only
+// the names main's LUCID_BUILD_CAPABILITIES handoff also names: env can narrow it, never widen it. A
+// standalone dev run may name capabilities in LUCID_BUILD_CAPABILITIES.
+{
+  const resources = join(DESKTOP_DIR, "..", "..");
+  const packaged = !!process.env.LUCID_RESOURCES || DESKTOP_DIR !== import.meta.dir || existsSync(join(resources, "app.asar"));
+  const readRange: ReadRange = (path, offset, length) => {
+    let fd: number | null = null;
+    try {
+      fd = openSync(path, "r");
+      const n = Math.max(0, Math.min(length, fstatSync(fd).size - offset));
+      const buf = Buffer.alloc(n);
+      return buf.subarray(0, readSync(fd, buf, 0, n, offset));
+    } catch { return null; } finally { if (fd !== null) { try { closeSync(fd); } catch { /* already closed */ } } }
+  };
+  fixBuildCapabilities(resolveEngineBuildCapabilities(process.env, { packaged, stamped: packaged ? stampedPackageJson(resources, readRange) : null }));
+}
 // P-BROWSER.4 (ADR-0415): before any omp child spawns, own a HIDDEN console window so those children can
 // attach to it (acp.ts spawns them with windowsHide only when there is none). omp decides from its own
 // console whether ITS children (the shared headed Chromium, the Python kernel, hub daemons) are spawned
@@ -2503,9 +2535,11 @@ const gitAiDeps: GitAiDeps = {
     if (d.block) recordBlock({ tool: "git_ai", severity: "high", findings: String(d.findings.length), reason: `Commit help blocked: ${d.reason}`.slice(0, 200) });
     return { block: d.block, reason: d.reason };
   },
-  laneCwd: async (laneId) => (await fleet.status()).lanes.find((l) => l.id === laneId)?.cwd ?? null,
+  laneCwd: async (laneId) => fleet.laneViews().find((l) => l.id === laneId)?.cwd ?? null,
   isolationRequired: () => managedRequireIsolation(managedConfig().config),
+  policyDamaged: managedPolicyDamaged,
   refused: (reason) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: "medium", tool: "git_ai.commit", reason: reason.slice(0, 200) }),
+  allowed: (laneId, hooks) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "allow", severity: "medium", tool: "git_ai.commit", reason: `Commit runs the repository's own hooks on the host (${hooks.length ? hooks.join(", ") : "none present"}): ${laneId}`.slice(0, 200) }),
 };
 const gitAi = new GitAi(gitAiDeps);
 
@@ -3051,15 +3085,17 @@ return Bun.serve({
         if (process.platform !== "win32") return deny("directory grants are Windows-only (AppContainer ACEs)");
         const helper = repoAsset("bin", "lucid-appcontainer.exe");
         if (!existsSync(helper)) return deny("the bundled lucid-appcontainer helper is missing");
-        let isDir = false;
-        try { isDir = statSync(dirPath).isDirectory(); } catch { /* missing → not a dir */ }
-        if (!dirPath || !isDir) return deny(`not an existing directory: ${dirPath || "(no path)"}`);
+        // ADR-0824: the same breadth rules as the Security panel's own picker (drive roots, home, OS folders, UNC).
+        const refused = refuseGrantPath(dirPath, homedir());
+        if (refused) return deny(refused);
         // P-SANDBOX.14 (ADR-0394): managed policy owns the folder list (checked before the one-shot claim).
         if (managedSandboxFoldersLocked(managedConfig().config)) return deny("your organization manages which folders the sandbox can reach");
-        // ONE-SHOT claim: any attempt consumes the parked approval; only a fresh exact match proceeds.
-        const claim = consumePending(loadGrants(), dirPath, mode, Date.now());
-        saveGrants(claim.store);
+        // ONE-SHOT claim from engine memory (never the agent-writable JSON, ADR-0824): any attempt consumes
+        // the parked approval; only a fresh exact match proceeds.
+        const claim = claimFolder(dirPath, mode, Date.now());
         if (!claim.ok) return deny(`no matching user approval (${claim.reason ?? "unknown"}) - ask again so the user sees the dialog`);
+        try { if (!statSync(dirPath).isDirectory()) return deny("not a directory"); }
+        catch { return deny("folder is missing or inaccessible"); }
         const applied = applyGrantAce(helper, mode, dirPath);
         emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: applied.ok ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${applied.ok ? "acl granted" : `acl grant failed: ${applied.detail}`} · ${mode} ${dirPath}`.slice(0, 200) });
         if (!applied.ok) return deny(`the ACL grant did not apply: ${applied.detail}`);
@@ -3304,7 +3340,12 @@ return Bun.serve({
       // P-USAGE.1 (ADR-0790): the status-bar usage meter. GET is the per-provider view; POST is the usage_capture
       // extension forwarding one response's rate-limit headers (re-validated in UsageMeterStore.record).
       if (p === "/api/usage/limits") return json({ ok: true, data: usageMeter.view(Date.now()) });
-      if (p === "/api/usage/limits/report" && req.method === "POST") return json({ ok: true, data: { recorded: usageMeter.record(await readBody<unknown>(req), Date.now()) } });
+      if (p === "/api/usage/limits/report" && req.method === "POST") {
+        // An agent-token route: a report is a few rate-limit headers, so the body is capped (review of #868, N3).
+        const read = await readJsonCapped(req, USAGE_REPORT_MAX);
+        if (!read.ok) return Response.json({ ok: false, error: read.error }, { status: 413, headers: { "cache-control": "no-store" } });
+        return json({ ok: true, data: { recorded: usageMeter.record(read.body, Date.now()) } });
+      }
       // ADR-0030 P-CODE.1: per-workspace git diffstat for the current month (repo
       // activity, not AI authorship). Read-only, metadata-only, fail-closed per workspace.
       // P-PERF.IDLE1: the dashboard poll reads the remembered counts and spawns nothing; `?count=1` (the user clicked
@@ -4700,10 +4741,11 @@ return Bun.serve({
           version: APP_VERSION,
           port: ENGINE_PORT,
           dataRoot: process.env.LUCID_DATA_ROOT || "",
+          crashDumpDir: reportedCrashDumpDir(process.env.LUCID_CRASH_DUMP_DIR), // set by main only when its reporter started
           settingsFile: process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"),
           personalDir: personalBaseDir(),
           platform: process.platform,
-          capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0809): the renderer hides what this build lacks
+          capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0829): the renderer hides what this build lacks
           ...(IDENTITY_PORT !== PORT ? { portRolledFrom: IDENTITY_PORT, portRollHolder: (process.env.LUCID_PORT_ROLL_HOLDER || "").slice(0, 200) } : {}),
         }) });
       }
@@ -7446,7 +7488,7 @@ return Bun.serve({
       // line notes staged back on it as ONE prompt through the queue above. UI token only (never AGENT_ROUTES).
       if (p === "/api/fleet/review" && req.method === "GET") {
         const laneId = url.searchParams.get("laneId") ?? "";
-        const lane = (await fleet.status()).lanes.find((l) => l.id === laneId);
+        const lane = fleet.laneViews().find((l) => l.id === laneId);
         return json({ ok: true, data: lane ? await readLaneReview(lane.cwd) : { ok: false, reason: `unknown agent "${laneId}"` } });
       }
       if (p === "/api/fleet/review/send" && req.method === "POST") {
