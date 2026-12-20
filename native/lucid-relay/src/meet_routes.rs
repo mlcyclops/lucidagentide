@@ -2,7 +2,7 @@
 // caller, body and gate in the order the Python handler does, so the same request gets the same first refusal.
 
 use crate::meet::{self as m, run, Ctx, R, CAPTIONS_LIMIT_MAX};
-use crate::meet_hub::{ai, bridge, ce, files, parity, pc, photos, push, E2EE_BODY_MAX, E2EE_ROSTER_BODY_MAX};
+use crate::meet_hub::{ai, backup, bridge, ce, files, parity, pc, photos, push, E2EE_BODY_MAX, E2EE_ROSTER_BODY_MAX};
 use crate::meet_json::{self as pj, obj, Obj};
 use crate::meet_tls::{crl_path, read_bytes};
 use crate::meet_x509::pem_blocks;
@@ -284,6 +284,25 @@ fn get_route(path: &str) -> Option<Route> {
             let session = c.q("session", "");
             c.gate(&who, None, "", &session)?;
             c.relay.hub.ce_log_get(&session, &who, &c.q("cid", ""), &c.q("after", "0"), &c.q("limit", "500"))
+        },
+        // MV-2d: the person's sealed message key backup
+        "/v1/backup" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.gate(&who, None, "", &session)?;
+            c.relay.hub.backup_get(&session, &who)
+        },
+        "/v1/backup/entries" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.gate(&who, None, "", &session)?;
+            c.relay.hub.backup_entries_get(&session, &who, &c.q("after", "0"), &c.q("limit", "1000"))
+        },
+        "/v1/backup/have" => |c: &mut Ctx| {
+            let who = c.who(false)?;
+            let session = c.q("session", "");
+            c.gate(&who, None, "", &session)?;
+            c.relay.hub.backup_have(&session, &who, &c.q("cid", ""))
         },
         // parity wave C
         "/v1/org/policy" => |c: &mut Ctx| {
@@ -824,6 +843,19 @@ fn post_route(path: &str) -> Option<Route> {
         "/v1/chat/log" => |c: &mut Ctx| {
             let (who, b, session) = session_gate(c)?;
             c.relay.hub.ce_log_post(&session, &who, b.get("cid"), b.get("entry"))
+        },
+        // MV-2d: the person's sealed message key backup
+        "/v1/backup" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate(c)?;
+            c.relay.hub.backup_put(&session, &who, b.get("header"))
+        },
+        "/v1/backup/delete" => |c: &mut Ctx| {
+            let (who, _, session) = session_gate(c)?;
+            c.relay.hub.backup_delete(&session, &who)
+        },
+        "/v1/backup/entries" => |c: &mut Ctx| {
+            let (who, b, session) = session_gate_max(c, backup::ENTRIES_BODY_MAX)?;
+            c.relay.hub.backup_entries_post(&session, &who, b.get("items"))
         },
         // parity wave C: org policies and the apps directory
         "/v1/org/policy" => |c: &mut Ctx| {
