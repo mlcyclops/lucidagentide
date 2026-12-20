@@ -78,9 +78,11 @@ test("a gate-less argv refuses the lane by NAME and creates nothing", async () =
 // lane managed policy refuses (it requires isolation the machine cannot give) is a named refusal with no lane.
 test("a lane runs the spawn the sandbox returns for it, with its own id and folder", async () => {
   const seen: { laneId: string; cmd: string; args: string[]; cwd: string; copy: string | null }[] = [];
+  let released = 0;
   live = new FleetLaneManager({
     argv: () => ({ cmd: "bun", args: [join(import.meta.dir, "no-such-agent.ts")] }), // would die if run as is
-    contain: async (laneId, spawn, cwd, copy) => { seen.push({ laneId, cmd: spawn.cmd, args: spawn.args, cwd, copy }); return { ...spawn, args: [FAKE] }; },
+    // ADR-0811 amendment 2: `release` (the MXC request file) runs once the agent has spoken, exactly once.
+    contain: async (laneId, spawn, cwd, copy) => { seen.push({ laneId, cmd: spawn.cmd, args: spawn.args, cwd, copy }); return { ...spawn, args: [FAKE], release: () => { released++; } }; },
     masterModel: () => "master-model-a",
     sample: async () => healthy,
   });
@@ -88,6 +90,7 @@ test("a lane runs the spawn the sandbox returns for it, with its own id and fold
   expect(r.ok).toBe(true);
   expect(r.lane!.status).toBe("awaiting-input");
   expect(seen).toEqual([{ laneId: r.lane!.id, cmd: "bun", args: [join(import.meta.dir, "no-such-agent.ts")], cwd: import.meta.dir, copy: null }]);
+  expect(released).toBe(1);
 }, TIMEOUT);
 
 test("a lane the sandbox refuses is a named refusal and leaves no orphan lane", async () => {

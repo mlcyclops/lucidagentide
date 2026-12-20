@@ -5,7 +5,7 @@
 // user's full reach, so each test here is a way the contained agent could turn it into a confused deputy.
 
 import { describe, expect, test } from "bun:test";
-import { brokerEnv, findRepo, forcedConfig, planGitCall, pushUpstreamCalls, refusedConfigKey } from "./git_broker.ts";
+import { brokerEnv, brokerScope, findRepo, forcedConfig, planGitCall, pushUpstreamCalls, refusedConfigKey, refusedGitCall } from "./git_broker.ts";
 
 const WS = "C:\\Users\\U\\ws";
 const plan = (argv: string[], cwd = WS) => planGitCall(argv, cwd, WS);
@@ -60,6 +60,43 @@ describe("paths stay inside the workspace", () => {
     expect(plan(["clone", "https://github.com/o/r.git", "vendor\\r"]).ok).toBe(true);
     expect(refused(["add", ".."], `${WS}\\sub`)).toBeNull();
     expect(refused(["add", ".."])).toContain("outside the workspace");
+  });
+});
+
+describe("P-SANDBOX.21 (ADR-0811 amendment 2): a held lane's git is confined to its own folder", () => {
+  const LANE = "D:\\lanes\\lane-1"; // outside the main workspace WS
+  const folders: Record<string, string> = { "lane-1": LANE, "lane-2": `${WS}\\sub` };
+  const laneFolder = (id: string) => folders[id] ?? null;
+  // The plan as dev.ts runs it: the scope picks the workspace, then the broker plans inside it.
+  const laneCall = (laneId: string | null, argv: string[], cwd: string) => {
+    const scope = brokerScope({ laneId, cwd }, laneFolder, WS);
+    if (!scope.ok) return scope.reason;
+    const r = planGitCall(argv, cwd, scope.workspace);
+    return r.ok ? null : r.reason;
+  };
+
+  test("(a) a lane outside the main workspace runs git in its own folder", () => {
+    expect(brokerScope({ laneId: "lane-1", cwd: `${LANE}\\pkg` }, laneFolder, WS)).toEqual({ ok: true, workspace: LANE });
+    expect(laneCall("lane-1", ["status"], LANE)).toBeNull();
+    expect(laneCall("lane-1", ["add", "src\\a.ts"], `${LANE}\\pkg`)).toBeNull();
+    // Confined to the main workspace (the behavior this replaces), the same call was refused.
+    expect(refused(["add", `${LANE}\\pkg\\src\\a.ts`])).toContain("outside the workspace");
+  });
+
+  test("(b) a lane that sends a cwd inside the main workspace, outside its folder, is refused", () => {
+    expect(laneCall("lane-1", ["reset", "--hard"], `${WS}\\repo`)).toBe(`the working directory ${WS}\\repo is outside this agent's folder ${LANE}`);
+    expect(laneCall("lane-1", ["status"], WS)).toContain("outside this agent's folder");
+    expect(laneCall("lane-1", ["status"], `${LANE}\\..\\..\\Users\\U\\ws`)).toContain("outside this agent's folder");
+    // A path argument out of its folder into the main workspace is refused too.
+    expect(laneCall("lane-1", ["add", `${WS}\\repo\\x.ts`], LANE)).toContain("outside the workspace");
+    // A lane whose folder is inside the main workspace still cannot reach the rest of it.
+    expect(laneCall("lane-2", ["clean", "-fd"], WS)).toContain("outside this agent's folder");
+  });
+
+  test("a lane this engine does not run gets no folder; the main session keeps the main workspace", () => {
+    expect(laneCall("lane-9", ["status"], LANE)).toContain('agent "lane-9" is not running in this engine');
+    expect(brokerScope({ laneId: null, cwd: `${WS}\\repo` }, laneFolder, WS)).toEqual({ ok: true, workspace: WS });
+    expect(refusedGitCall(["push"], "why")).toEqual({ code: 128, stdout: new Uint8Array(), stderr: "lucid-git: refused: why\n", refused: "why", sub: "push" });
   });
 });
 

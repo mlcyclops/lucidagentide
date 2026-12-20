@@ -20,8 +20,8 @@
 //
 // Pure decisions are in harness/runs/sandbox_mxc.ts; this file is the IO.
 
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { MXC_ASSETS, MXC_TARBALL_INTEGRITY, MXC_TARBALL_URL, mxcAssetsFor, mxcPlatformKey, verifyMxcAsset, type MxcPlatformKey } from "../harness/runs/mxc_assets.ts";
@@ -74,6 +74,70 @@ export function verifiedMxcExecutors(dir: MxcDir, platform: NodeJS.Platform = pr
   }
   const prepSha256 = mxcAssetsFor(key).find((s) => s.name === "wxc-host-prep.exe")!.sha256;
   return { ok: true, executors: { exe: join(dir.dir, "wxc-exec.exe"), prep: join(dir.dir, "wxc-host-prep.exe"), prepSha256, platform: key, source: dir.source } };
+}
+
+/** P-SANDBOX.21 (ADR-0811 amendment 2): does the file at `path` hold this platform's pinned `wxc-exec.exe`? A lane
+ *  runtime copy's executor is checked before each use, not only when the copy was made: the copy is reused on its
+ *  completion marker, and its folder is the user's to write. */
+export function verifyMxcExecutorFile(path: string, platform: NodeJS.Platform = process.platform, arch: string = process.arch): { ok: true } | { ok: false; reason: string } {
+  const key = mxcPlatformKey(platform, arch);
+  const spec = key ? mxcAssetsFor(key).find((s) => s.name === "wxc-exec.exe") : undefined;
+  if (!spec) return { ok: false, reason: `MXC executors are not pinned for ${platform}-${arch}` };
+  let measured: { bytes: number; sha256: string };
+  try { measured = sha256File(path); } catch (e) { return { ok: false, reason: `${path}: ${e instanceof Error ? e.message : String(e)}` }; }
+  return verifyMxcAsset(spec, measured.bytes, measured.sha256);
+}
+
+// ── request files (P-SANDBOX.21, ADR-0811 amendment 2) ────────────────────────────────────────────────────
+// An agent's MXC request carries its environment: the engine's token'd URLs, the secret-request token, a lane's
+// channel key and the vault credentials. On a command line those are readable by any process lister and by
+// process-creation logging, so the request is a file the executor reads once at start (`--config <path>`).
+
+/** How long a staged request may stay when nobody released it (a spawn that never reported back). The executor
+ *  reads it within its first moments; this only bounds what a lost release leaves on disk. */
+export const MXC_REQUEST_TTL_MS = 120_000;
+
+/** Where requests are staged: under the engine's data root (userData), which no container is granted, or, for an
+ *  engine without one, under %LOCALAPPDATA%. Never ~/.omp, %TEMP% or a workspace: a container can be granted
+ *  those. The folder inherits the profile's ACL (the account, SYSTEM, Administrators), so only the user reads it. */
+export function mxcRequestDir(env: Record<string, string | undefined> = process.env): string {
+  return join(env.LUCID_DATA_ROOT || join(env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "LucidAgentIDE"), "mxc-requests");
+}
+
+const stagedRequests = new Map<string, ReturnType<typeof setTimeout>>();
+const sweptRequestDirs = new Set<string>();
+
+/** Write `requestJson` to a new, unguessable file in `dir` (owner-only where the platform has modes) and return its
+ *  path. It is deleted by `releaseMxcRequest` once the child has read it, or after MXC_REQUEST_TTL_MS. The first
+ *  stage in a folder removes requests older than that, which an engine that ended mid-spawn left behind. */
+export function stageMxcRequest(requestJson: string, dir: string = mxcRequestDir()): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!sweptRequestDirs.has(dir)) {
+    sweptRequestDirs.add(dir);
+    const now = Date.now();
+    for (const name of readdirSync(dir)) {
+      if (!/^[0-9a-f]{32}\.json$/.test(name)) continue;
+      const p = join(dir, name);
+      try { if (now - statSync(p).mtimeMs > MXC_REQUEST_TTL_MS) rmSync(p, { force: true }); } catch { /* gone meanwhile */ }
+    }
+  }
+  const path = join(dir, `${randomBytes(16).toString("hex")}.json`);
+  writeFileSync(path, requestJson, { mode: 0o600, flag: "wx" });
+  const timer = setTimeout(() => releaseMxcRequest(path), MXC_REQUEST_TTL_MS);
+  timer.unref?.();
+  stagedRequests.set(path, timer);
+  return path;
+}
+
+/** Delete a request this engine staged (`path` from `mxcRequestFileOf` on the executor's argv). Anything else,
+ *  null included, is left alone: an argv never decides which file the engine deletes. */
+export function releaseMxcRequest(path: string | null): void {
+  if (!path) return;
+  const timer = stagedRequests.get(path);
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  stagedRequests.delete(path);
+  try { rmSync(path, { force: true }); } catch { /* still open somewhere (Windows): the next engine run's first stage sweeps it */ }
 }
 
 export interface MxcProbe {
@@ -162,7 +226,7 @@ export function mxcHost(opts: { resourcesPath?: string } = {}, io: MxcHostIo = d
   if (!v.ok) return no("mxc-refused", `MXC executor refused: ${v.reason}`);
   const probe = io.readProbe(v.executors.exe);
   if (!probe) return no("mxc-no-probe", `MXC --probe did not answer (${v.executors.exe})`);
-  return { host: { exe: v.executors.exe, tier: probe.tier, probe: mxcRoundTripProbe, probeDetail: mxcRoundTripFailure }, executors: v.executors, probe };
+  return { host: { exe: v.executors.exe, tier: probe.tier, probe: mxcRoundTripProbe, probeDetail: mxcRoundTripFailure, stageRequest: stageMxcRequest }, executors: v.executors, probe };
 }
 
 /** PURE (P-SANDBOX.WIN1 gate): may this staged executor be OFFERED to `resolveBackend`? Host prep pending

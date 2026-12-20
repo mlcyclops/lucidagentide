@@ -5,11 +5,11 @@
 // --probe reading, and the one elevated prep script. No executor is spawned here.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MXC_ASSETS } from "../harness/runs/mxc_assets.ts";
-import { MXC_BOOT_DIR_NAME, MXC_BOOT_TASK, mxcBootPrepPath, mxcHost, mxcHostPrepScript, mxcOffer, mxcRoundTripDetail, parseMxcProbe, resolveMxcDir, verifiedMxcExecutors, type MxcDir, type MxcHostIo, type MxcHostResult, type MxcProbe } from "./mxc_runtime.ts";
+import { MXC_BOOT_DIR_NAME, MXC_BOOT_TASK, MXC_REQUEST_TTL_MS, mxcBootPrepPath, mxcHost, mxcHostPrepScript, mxcOffer, mxcRequestDir, mxcRoundTripDetail, parseMxcProbe, releaseMxcRequest, resolveMxcDir, stageMxcRequest, verifiedMxcExecutors, verifyMxcExecutorFile, type MxcDir, type MxcHostIo, type MxcHostResult, type MxcProbe } from "./mxc_runtime.ts";
 import { mxcHostPrepSteps, sandboxControlView } from "./sandbox_control.ts";
 
 const PREP_SHA = MXC_ASSETS.find((a) => a.platform === "win32-x64" && a.name === "wxc-host-prep.exe")!.sha256;
@@ -147,7 +147,7 @@ describe("P-SANDBOX.WIN1: the concrete reason and the prep gate", () => {
 
   test("prep pending answers at once and NEVER runs the round trip; loopback is the next gate; then offered", () => {
     let roundTrips = 0;
-    const withProbe = (p: MxcProbe): MxcHostResult => ({ host: { exe: executors.exe, tier: p.tier, probe: () => { roundTrips++; return true; } }, executors, probe: p });
+    const withProbe = (p: MxcProbe): MxcHostResult => ({ host: { exe: executors.exe, tier: p.tier, probe: () => { roundTrips++; return true; }, stageRequest: () => "C:\\data\\mxc-requests\\r.json" }, executors, probe: p });
     const pending = mxcOffer(withProbe(dacl(["prepare-system-drive", "prepare-null-device"])), { needsNetwork: true, loopbackExempted: () => { throw new Error("not read when prep is pending"); } });
     expect(pending).toEqual({ fallback: { kind: "mxc-prep-pending", detail: "MXC staged but host prep pending: prepare-system-drive, prepare-null-device" } });
     const loop = mxcOffer(withProbe(dacl([])), { needsNetwork: true, loopbackExempted: () => false });
@@ -163,5 +163,53 @@ describe("P-SANDBOX.WIN1: the concrete reason and the prep gate", () => {
     expect(mxcRoundTripDetail({ exitCode: null, stdout: "", stderr: "" })).toBe("no exit code (timed out after 30 s)");
     expect(mxcRoundTripDetail({ exitCode: 0, stdout: "", stderr: "" })).toBe("exit 0 but the marker never came back through stdout");
     expect(mxcRoundTripDetail({ exitCode: 5, stdout: "", stderr: "  Access is\r\n denied. " })).toBe("exit 5: Access is denied.");
+  });
+});
+
+describe("P-SANDBOX.21 (ADR-0811 amendment 2): request files", () => {
+  test("staged under the engine's data root, never ~/.omp or %TEMP%; %LOCALAPPDATA% only for an engine without one", () => {
+    expect(mxcRequestDir({ LUCID_DATA_ROOT: "C:\\Users\\U\\AppData\\Roaming\\LUCID Agent IDE", LOCALAPPDATA: "C:\\L" })).toBe(join("C:\\Users\\U\\AppData\\Roaming\\LUCID Agent IDE", "mxc-requests"));
+    expect(mxcRequestDir({ LOCALAPPDATA: "C:\\Users\\U\\AppData\\Local" })).toBe(join("C:\\Users\\U\\AppData\\Local", "LucidAgentIDE", "mxc-requests"));
+  });
+  test("a staged request holds the JSON at an unguessable path until released; release deletes only what this engine staged", () => {
+    const dir = join(scratch, "requests");
+    const a = stageMxcRequest('{"process":{"env":["LUCID_SECRET_REQUEST_TOKEN=s"]}}', dir);
+    const b = stageMxcRequest("{}", dir);
+    expect(a).not.toBe(b);
+    expect(a.startsWith(dir)).toBe(true);
+    expect(readFileSync(a, "utf8")).toContain("LUCID_SECRET_REQUEST_TOKEN=s");
+    if (process.platform !== "win32") expect(statSync(a).mode & 0o077).toBe(0);
+    const foreign = join(dir, "not-staged.json");
+    writeFileSync(foreign, "{}");
+    releaseMxcRequest(foreign); // an argv naming some other file never makes the engine delete it
+    releaseMxcRequest(null);
+    expect(existsSync(foreign)).toBe(true);
+    releaseMxcRequest(a);
+    expect(existsSync(a)).toBe(false);
+    expect(existsSync(b)).toBe(true);
+    releaseMxcRequest(b);
+    expect(existsSync(b)).toBe(false);
+  });
+  test("the first stage in a folder removes requests a previous engine left behind, and keeps fresh ones", () => {
+    const dir = join(scratch, "leftovers");
+    mkdirSync(dir, { recursive: true });
+    const old = join(dir, `${"a".repeat(32)}.json`);
+    const fresh = join(dir, `${"b".repeat(32)}.json`);
+    writeFileSync(old, "{}");
+    writeFileSync(fresh, "{}");
+    const past = (Date.now() - MXC_REQUEST_TTL_MS - 60_000) / 1000;
+    utimesSync(old, past, past);
+    releaseMxcRequest(stageMxcRequest("{}", dir));
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+  });
+  test("verifyMxcExecutorFile: a copy whose bytes are not the pin is refused by name", () => {
+    mkdirSync(join(scratch, "lane-copy"), { recursive: true });
+    const fake = join(scratch, "lane-copy", "wxc-exec.exe");
+    writeFileSync(fake, "not the executor");
+    const v = verifyMxcExecutorFile(fake, "win32", "x64");
+    expect(v.ok).toBe(false);
+    if (!v.ok) expect(v.reason).toContain("wxc-exec.exe");
+    expect(verifyMxcExecutorFile(join(scratch, "missing.exe"), "win32", "x64").ok).toBe(false);
   });
 });

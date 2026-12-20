@@ -384,12 +384,30 @@ export function carriedAgentEnv(env: Readonly<Record<string, string | undefined>
 export const WINDOWS_COMMAND_LINE_MAX = 32_767;
 
 /** PURE (P-SANDBOX.21, ADR-0811): an upper bound on the Windows command line `argv` becomes (each argument
- *  quoted and space-separated, each quote and backslash escaped). An MXC request rides argv as base64, so a
- *  large environment can push a spawn whose probe passed (`--version`) past the limit. */
+ *  quoted and space-separated, each quote and backslash escaped). The agent's own argv (its extensions, overlays and
+ *  appended policy) can push a spawn whose probe passed (`--version`) past the limit; the MXC request no longer rides
+ *  argv (amendment 2). */
 export function windowsCommandLineLength(argv: readonly string[]): number {
   let n = 0;
   for (const a of argv) n += a.length + (a.match(/["\\]/g)?.length ?? 0) + 3;
   return n;
+}
+
+/** PURE (P-SANDBOX.21, ADR-0811): the command-line half of the contained runtime check. The `--version` probe is
+ *  short, so it cannot show that the real spawn would not fit; a spawn over the limit fails the check by name. */
+export function windowsCommandLineVerdict(argv: readonly string[]): { ok: true } | { ok: false; reason: string } {
+  const length = windowsCommandLineLength(argv);
+  return length > WINDOWS_COMMAND_LINE_MAX ? { ok: false, reason: `the contained command line would be ${length} characters, over the Windows limit of ${WINDOWS_COMMAND_LINE_MAX}` } : { ok: true };
+}
+
+/** PURE (P-SANDBOX.21, ADR-0811 amendment 2): why a fleet lane is refused when the sandbox resolved a container runtime
+ *  but the lane's agent cannot start inside it (`reason`: the failed runtime check, the command-line limit included).
+ *  A lane is never started outside the container in its place, so the Security panel's "isolated" stays true of
+ *  every agent running; the refusal says what to do instead. */
+export function laneContainmentRefusal(laneId: string, runtime: "mxc" | "appcontainer", reason: string, requireIsolation: boolean): string {
+  const where = runtime === "mxc" ? "the MXC container" : "the AppContainer";
+  if (requireIsolation) return `agent "${laneId}" was not started: managed policy requires runtime isolation, but it could not start inside ${where}: ${reason}`;
+  return `agent "${laneId}" was not started: it could not start inside ${where} (${reason}), and LUCID does not run an agent outside the sandbox in its place. Fix that cause and start the agent again, or turn the Windows sandbox off in the Security panel to run agents uncontained, disclosed.`;
 }
 
 /** What the contained agent runtime is granted (P-SANDBOX.9, ADR-0386): see `SandboxCtx`. */

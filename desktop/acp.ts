@@ -184,12 +184,13 @@ export class ACPClient {
 
   /** P-SANDBOX.21 (ADR-0811): start what `contain` makes of this client's spawn (a fleet lane put in the sandbox).
    *  A contained spawn stays console-less, like the main session's (P-BROWSER.4). */
-  async startContained(contain: (spawn: { cmd: string; args: string[]; env: Record<string, string> }) => Promise<{ cmd: string; args: string[]; env: Record<string, string | undefined> }>): Promise<void> {
+  async startContained(contain: (spawn: { cmd: string; args: string[]; env: Record<string, string> }) => Promise<{ cmd: string; args: string[]; env: Record<string, string | undefined>; release?: () => void }>): Promise<void> {
     const s = await contain({ cmd: this.cmd, args: this.args, env: this.env });
     if (s.cmd !== this.cmd) this.spawnOpts = { ...this.spawnOpts, windowsHide: true };
     this.cmd = s.cmd;
     this.args = s.args;
     this.env = Object.fromEntries(Object.entries(s.env).filter((e): e is [string, string] => e[1] !== undefined));
+    this.releaseAfterStart(s.release);
     this.start();
   }
 
@@ -313,8 +314,19 @@ export class ACPClient {
     this.pending.clear();
     for (const p of waiting) p.cleanup();
     if (this.detached) return; // the agent runs on under its holder; nobody here may act on its end
+    this.started();
     for (const p of waiting) p.reject(new Error(reason));
     this.onExit(code);
+  }
+
+  /** P-SANDBOX.21 (ADR-0811 amendment 2): what to run once the agent has started, which its first stdout (or its
+   *  end) proves. A contained spawn's container runtime has read its staged request file by then, so it is deleted. */
+  private afterStart: (() => void) | null = null;
+  releaseAfterStart(release: (() => void) | undefined): void { this.afterStart = release ?? null; }
+  private started(): void {
+    const release = this.afterStart;
+    this.afterStart = null;
+    release?.();
   }
 
   /** True once the child has exited or failed to spawn: the connection can never answer again. */
@@ -327,6 +339,7 @@ export class ACPClient {
   get isHeld(): boolean { return this.held !== null; }
 
   private onData(s: string): void {
+    this.started();
     this.buf += s;
     let nl: number;
     while ((nl = this.buf.indexOf("\n")) >= 0) {

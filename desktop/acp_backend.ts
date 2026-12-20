@@ -55,10 +55,10 @@ import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type Resolve
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
-import { appContainerRuntimeGrants, carriedAgentEnv, WINDOWS_COMMAND_LINE_MAX, windowsCommandLineLength, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
-import type { MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
 import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0811)
-import { mxcHost, mxcOffer } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
+import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
 import { ensureEgressProxy } from "../harness/runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
@@ -363,14 +363,17 @@ function logSandboxFallbackOnce(f: SandboxFallback): void {
 }
 /** P-SANDBOX.10 (ADR-0387): run the wrapped `<omp> --version` once per distinct plan and judge it with
  *  runtimeProbeVerdict. Cached per engine process: a runtime that could not boot is not re-probed on
- *  every respawn, and one that did is not paid for twice. Never throws. */
+ *  every respawn, and one that did is not paid for twice. Never throws.
+ *  P-SANDBOX.21 (ADR-0811 amendment 2): keyed by what the plan is made of (`key`), and wrapped only on a miss: an MXC
+ *  plan names a fresh request file each time it is wrapped, which is deleted once the probe has run. */
 const runtimeProbeCache = new Map<string, Promise<ReturnType<typeof runtimeProbeVerdict>>>();
-function appContainerRuntimeProbe(plan: { cmd: string; args: string[]; env: Record<string, string> }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
-  const key = JSON.stringify(plan);
+function appContainerRuntimeProbe(key: string, wrap: () => SandboxPlan): Promise<ReturnType<typeof runtimeProbeVerdict>> {
   let p = runtimeProbeCache.get(key);
   if (!p) {
     p = (async () => {
+      let plan: SandboxPlan | undefined;
       try {
+        plan = wrap();
         const child = Bun.spawn([plan.cmd, ...plan.args], { env: { ...process.env, ...plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
         let timedOut = false;
         const timer = setTimeout(() => { timedOut = true; child.kill(); }, 60_000);
@@ -379,6 +382,8 @@ function appContainerRuntimeProbe(plan: { cmd: string; args: string[]; env: Reco
         return runtimeProbeVerdict({ exitCode, stdout, stderr, timedOut });
       } catch (e) {
         return { ok: false as const, reason: `the contained agent runtime could not be probed (${String((e as Error).message ?? e)})` };
+      } finally {
+        if (plan) releaseMxcRequest(mxcRequestFileOf(plan.args));
       }
     })();
     runtimeProbeCache.set(key, p);
@@ -509,18 +514,22 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
 
 /** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0811): did the real runtime start through `plan`'s wrap? The
  *  probe runs `<omp> --version` through the same wrap; and on Windows the real spawn must also fit in a command
- *  line, which the short probe does not show (the MXC request, environment included, rides argv). */
+ *  line, which the short probe does not show. */
 async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompBin: string, profileCaps: ProfileCaps, ctx: SandboxCtx): Promise<ReturnType<typeof runtimeProbeVerdict>> {
-  const length = process.platform === "win32" ? windowsCommandLineLength([plan.cmd, ...plan.args]) : 0;
-  if (length > WINDOWS_COMMAND_LINE_MAX) return { ok: false, reason: `the contained command line would be ${length} characters, over the Windows limit of ${WINDOWS_COMMAND_LINE_MAX}` };
-  return appContainerRuntimeProbe(backend.wrap([ompBin, "--version"], profileCaps, ctx));
+  if (process.platform === "win32") {
+    const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
+    if (!fits.ok) return fits;
+  }
+  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx));
 }
 
 /** P-SANDBOX.21 (ADR-0811): a fleet lane's omp spawn, contained the way the main session's is. `copy` is the lane
  *  runtime copy the spawn was mapped onto (P-HOLDER.2), null when it runs from the install or a checkout.
  *  No isolating runtime (or the Off switch): the spawn unchanged, the disclosed passthrough lanes always were.
- *  Managed require-isolation with no runtime, or with a runtime the agent cannot start in: throws, so the lane
- *  is refused rather than started unisolated. The agent that cannot start inside otherwise runs as before. */
+ *  Amendment 2: a runtime the agent cannot start in (the runtime check failed, the Windows command-line limit
+ *  included) refuses the lane by name, with or without managed policy: a lane never runs uncontained beside a main
+ *  session the Security panel shows as isolated. `release` deletes the MXC request file once the child has read it
+ *  (the caller calls it on the child's first output or its end). */
 export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: string, copy: string | null): Promise<HeldSpawn> {
   const { profileCaps, res } = resolveAgentSandbox();
   if (!res.ok) throw new Error(`agent "${laneId}" was not started: ${res.reason}`);
@@ -533,16 +542,19 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
   const d = wrapForProfile({ argv: [spawn.cmd, ...spawn.args], caps: profileCaps, ctx, resolution: res });
   const requireIso = managedRequireIsolation(managedConfig().config);
   if (d.action === "refuse") throw new Error(`agent "${laneId}" was not started: ${d.reason}`);
-  if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
+  const runtime = res.backend.name;
+  const request = runtime === "mxc" ? mxcRequestFileOf(d.plan.args) : null;
+  if (runtime === "appcontainer" || runtime === "mxc") {
     const verdict = await containedRuntimeVerdict(res.backend, d.plan, spawn.cmd, profileCaps, ctx);
     if (!verdict.ok) {
-      if (requireIso) throw new Error(`agent "${laneId}" was not started: managed policy requires runtime isolation, but ${verdict.reason}`);
-      console.error(`[sandbox] agent "${laneId}" runs as the disclosed passthrough: it could not start inside the ${res.backend.name === "mxc" ? "MXC container" : "AppContainer"}: ${verdict.reason} (ADR-0811)`);
-      return spawn;
+      releaseMxcRequest(request);
+      const refusal = laneContainmentRefusal(laneId, runtime, verdict.reason, requireIso);
+      console.error(`[sandbox] ${refusal} (ADR-0811)`);
+      throw new Error(refusal);
     }
   }
   console.error(`[sandbox] agent "${laneId}" runs contained (${res.backend.name}${proxy ? ", network through the egress proxy" : ", network off"}) (ADR-0811)`);
-  return { cmd: d.plan.cmd, args: d.plan.args, env: { ...spawn.env, ...d.plan.env } };
+  return { cmd: d.plan.cmd, args: d.plan.args, env: { ...spawn.env, ...d.plan.env }, release: () => releaseMxcRequest(request) };
 }
 
 function ompBin(): string {
@@ -1153,6 +1165,7 @@ class Backend {
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
       const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
       if (!verdict.ok) {
+        releaseMxcRequest(mxcRequestFileOf(d.plan.args)); // ADR-0811 amendment 2: this plan is not spawned
         const requireIso = managedRequireIsolation(managedConfig().config);
         console.error(`[sandbox] the AppContainer is available but ${verdict.reason} - ${requireIso ? "exec is BLOCKED (managed policy requires isolation)" : "this session runs as the disclosed passthrough"} (ADR-0387).`);
         this.sandboxExecBlock = requireIso ? `managed policy requires runtime isolation, but ${verdict.reason}` : null;
@@ -1250,6 +1263,10 @@ class Backend {
         const planSetsPath = Object.keys(spawnPlan.env).some((k) => k.toUpperCase() === "PATH");
         const gitEnv = process.platform === "win32" && !planSetsPath ? prependPathOverlay(process.env, gitCmdDir()) : {};
         const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...sessionEnv }, spawnPlan.contained ? { windowsHide: true } : {});
+        // P-SANDBOX.21 (ADR-0811 amendment 2): an MXC plan's request file (the session's tokens and vault credentials,
+        // kept off the command line) is deleted once the agent has started.
+        const requestFile = mxcRequestFileOf(spawnPlan.args);
+        if (spawnPlan.contained && requestFile) acp.releaseAfterStart(() => releaseMxcRequest(requestFile));
         acp.onNotify = (method, params) => {
           if (method !== "session/update") return;
           const u = params?.update ?? params;

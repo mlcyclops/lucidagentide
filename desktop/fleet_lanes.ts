@@ -1499,6 +1499,7 @@ export class FleetLaneManager {
       await lane.client.startHeld(async (cmd, args, cwd, env) => {
         const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined);
         lane.held = { holderId: h.holderId, endpoint: h.endpoint, token: h.token, channel: h.channel, pid: h.pid, childPid: h.childPid, start: h.start, childStart: h.childStart, inFlight: null, runtime: h.runtime };
+        lane.client.releaseAfterStart(h.release); // ADR-0811 amendment 2: the MXC request file goes once the agent speaks
         return h.link;
       });
     } else {
