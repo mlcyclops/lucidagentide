@@ -2149,8 +2149,8 @@ demo-P-SANDBOX.GRANT1: ## P-SANDBOX.GRANT1 (ADR-0824): a sandbox folder approval
 	$(BUN) test $(TEST_IGNORES) desktop/sandbox_grants.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-SEC.SPAWNPATH1
-demo-P-SEC.SPAWNPATH1: ## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder - git, gh, omp and every Windows system tool are named by absolute path (System32 or PATH's absolute entries), a git.exe/gh.exe planted in the spawn folder never runs (Windows real-process proof), and no desktop/ or harness/ source spawns a deny-listed bare name
-	$(BUN) test $(TEST_IGNORES) desktop/exe_path.test.ts desktop/spawn_plant.test.ts desktop/spawn_bare_name.test.ts desktop/omp_bin.test.ts harness/adr_numbering.test.ts
+demo-P-SEC.SPAWNPATH1: ## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder - git, gh, omp and every Windows system tool are named by absolute path (System32 or PATH's absolute entries), a git.exe/gh.exe planted in the spawn folder never runs (Windows real-process proof), the sandbox helper and a remote agent command are located by absolute path, the Azure CLI runs from a Program Files (x86) path, and no desktop/, harness/, tools/ or plugins/ source spawns a deny-listed bare name
+	$(BUN) test $(TEST_IGNORES) desktop/exe_path.test.ts desktop/spawn_plant.test.ts desktop/spawn_bare_name.test.ts desktop/omp_bin.test.ts harness/runs/sandbox_exec.test.ts harness/omp/azure_entra.test.ts harness/mcp/acp_client.test.ts harness/launcher/lucid_acp.test.ts tools/appcontainer/lucid_appcontainer.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-AUTH.RELOGIN1
 demo-P-AUTH.RELOGIN1: ## P-AUTH.RELOGIN1 (ADR-0640): a sign-in omp dropped (or that vanished) gets a callout under the model pill and a Login row under the picker's model name; logging back in restores the displaced model. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_auth_relogin_1.mjs against a seeded QA engine (ADR-0640)

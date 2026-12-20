@@ -279,7 +279,9 @@ export interface RunAcpOpts {
 }
 
 /** ADR-0157 (P-SANDBOX.1): the real backend resolution for this machine — platform + PATH + the
- *  managed require-isolation knob (admin-only file/registry, never env-forgeable). */
+ *  managed require-isolation knob (admin-only file/registry, never env-forgeable). P-SEC.SPAWNPATH1 (ADR-0833):
+ *  the child runs with the project as its working folder, so on Windows the `lucid-appcontainer` helper is
+ *  located once on PATH's absolute entries and spawned by that path (resolveBackend); not found = unavailable. */
 function liveSandboxResolution(): BackendResolution {
   return resolveBackend({ requireIsolation: managedRequireIsolation(managedConfig().config) });
 }

@@ -7,11 +7,11 @@
 // helpers with that folder as the working folder, and prove the planted copies did not run.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitDirtyPaths } from "./checkout_registry.ts";
-import { system32Exe } from "./exe_path.ts";
+import { programPath, system32Exe } from "./exe_path.ts";
 import { ghOut } from "./repo_collect.ts";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
 
@@ -43,14 +43,19 @@ describe.skipIf(!WIN)("a program planted in the spawn's working folder never run
     const out = Bun.spawnSync([git, "--version"], { cwd: plant }).stdout.toString();
     expect(out).toStartWith("git version");
     expect(out).not.toContain(planted);
-    // The real helper LUCID runs in a lane's folder: the plant is not a repo, so real git fails (null); the planted
-    // whoami would have exited 0 and its output parsed as a dirty path.
-    expect(await gitDirtyPaths(git, plant)).toBeNull();
+    // The real helper LUCID runs in a lane's folder, made a repo so only the REAL git can answer: it lists the
+    // untracked marker file. A planted whoami rejects these arguments and exits non-zero (null), so this fails the
+    // moment the git that ran is the plant.
+    expect(Bun.spawnSync([git, "init", "-q"], { cwd: plant }).exitCode).toBe(0);
+    writeFileSync(join(plant, "lane-marker.txt"), "x");
+    expect(await gitDirtyPaths(gitExe(), plant)).toContain("lane-marker.txt");
   });
 
   test("LUCID's gh (repo_collect, in the user's repo): the planted gh.exe never answers", async () => {
-    const r = await ghOut(plant, ["--version"]);
+    // No arguments: exactly the call the planted whoami answers (exit 0, prints `planted`), so a bare `gh` fails here.
+    const r = await ghOut(plant, []);
     expect(r.out).not.toContain(planted);
-    if (r.ok) expect(r.out).toStartWith("gh version");
+    if (programPath("gh") !== null) expect(r.ok).toBe(true);
+    else expect(r).toEqual({ ok: false, out: "" });
   });
 });

@@ -113,7 +113,8 @@ async function buildOne(entry: PackCatalogEntry, a: QueueArgs, env: Record<strin
   // until it finishes cannot be monitored, which is half of why the July run's failures were undiagnosable.
   const sink = createWriteStream(logPath, { flags: "a" });
   const startedAt = new Date();
-  const child = spawn("bun", args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  // The bun running this queue, by absolute path (P-SEC.SPAWNPATH1, ADR-0833), never the bare name.
+  const child = spawn(process.execPath, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
 
   const { promise, resolve: settle } = Promise.withResolvers<"built" | "failed" | "timeout">();
   let out = "";

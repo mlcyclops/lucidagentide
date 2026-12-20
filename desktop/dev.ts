@@ -1170,7 +1170,8 @@ function creatorSecretFor(id: CreatorProviderId): string {
 
 const probeDeps: ProbeDeps = {
   fetchImpl: fetch,
-  exec: (argv) => execFileSync(argv[0]!, argv.slice(1), { encoding: "utf8", timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 }),
+  // P-SEC.SPAWNPATH1 (ADR-0833): the creator executable's `--version` probe, by absolute path (throws when absent).
+  exec: (argv) => execFileSync(absoluteProgram(argv[0]!), argv.slice(1), { encoding: "utf8", timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 }),
   exists: (path) => existsSync(path),
   now: () => Date.now(),
   secret: creatorSecretFor,

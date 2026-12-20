@@ -9,7 +9,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { absoluteProgram, findOnPath, powershellExe, programPath, requireProgram, system32Exe, systemShell, systemTool } from "./exe_path.ts";
+import { absoluteProgram, findOnPath, isFullyQualified, powershellExe, programPath, requireProgram, system32Exe, systemShell, systemTool } from "./exe_path.ts";
 
 const root = mkdtempSync(join(tmpdir(), "lucid-exe-path-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -38,6 +38,25 @@ describe("programPath", () => {
     expect(seen).toEqual(["C:\\tools\\gh.exe", "C:\\tools\\gh.cmd"]); // the relative "bin" was never probed
     expect(findOnPath("gh", { platform: "linux", path: "::./bin:/usr/bin" }, (p) => p === "/usr/bin/gh")).toBe("/usr/bin/gh");
     expect(findOnPath("gh", { platform: "linux", path: "::./bin" }, () => true)).toBeNull(); // empty and relative entries = cwd
+  });
+
+  test("win32: a drive-less rooted (\\tools) or drive-relative (C:tools) entry is the working folder's drive, so skipped", () => {
+    const seen: string[] = [];
+    expect(findOnPath("gh", { platform: "win32", path: "\\tools;C:tools;/tools;\\\\srv\\share\\bin;D:/bin", pathExt: ".EXE" }, (p) => { seen.push(p); return false; })).toBeNull();
+    expect(seen).toEqual(["\\\\srv\\share\\bin\\gh.exe", "D:\\bin\\gh.exe"]);
+    expect(isFullyQualified("\\tools", "win32")).toBe(false);
+    expect(isFullyQualified("C:tools", "win32")).toBe(false);
+    expect(isFullyQualified("C:\\tools", "win32")).toBe(true);
+    expect(isFullyQualified("\\\\srv\\share", "win32")).toBe(true);
+    expect(isFullyQualified("tools", "linux")).toBe(false);
+  });
+
+  test("a name that already has a PATHEXT extension is matched as given; a name with a folder is never a PATH lookup", () => {
+    expect(findOnPath("blender.exe", { platform: "win32", path: "C:\\B", pathExt: ".EXE;.CMD" }, (p) => p === "C:\\B\\blender.exe")).toBe("C:\\B\\blender.exe");
+    expect(absoluteProgram("blender.exe", { PATH: "C:\\B", PATHEXT: ".EXE" }, "win32", (p) => p === "C:\\B\\blender.exe")).toBe("C:\\B\\blender.exe");
+    expect(findOnPath("app.js", { platform: "win32", path: "C:\\B", pathExt: ".EXE" }, (p) => p === "C:\\B\\app.js.exe")).toBe("C:\\B\\app.js.exe"); // .js is not runnable
+    expect(findOnPath("bin\\gh", { platform: "win32", path: "C:\\B", pathExt: ".EXE" }, () => true)).toBeNull();
+    expect(findOnPath("./gh", { platform: "linux", path: "/usr/bin" }, () => true)).toBeNull();
   });
 });
 
@@ -78,5 +97,8 @@ describe("fail-closed", () => {
     expect(absoluteProgram("/opt/blender/blender", { PATH: "" }, "linux")).toBe("/opt/blender/blender");
     expect(absoluteProgram("C:\\B\\blender.exe", { PATH: "" }, "win32")).toBe("C:\\B\\blender.exe");
     expect(absoluteProgram("blender", { PATH: "/opt/b" }, "linux", (p) => p === "/opt/b/blender")).toBe("/opt/b/blender");
+    // Not fully qualified, so never kept as given: a drive-less root and a relative path with a folder throw.
+    expect(() => absoluteProgram("\\B\\blender.exe", { PATH: "" }, "win32", () => true)).toThrow(/is not installed/);
+    expect(() => absoluteProgram("bin/blender", { PATH: "/opt/b" }, "linux", () => true)).toThrow(/is not installed/);
   });
 });

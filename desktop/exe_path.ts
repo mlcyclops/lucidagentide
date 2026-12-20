@@ -46,27 +46,39 @@ export function pathEnvFrom(env: Record<string, string | undefined>, platform: s
  *  "node_modules/.bin") are skipped: the agent runs with its worktree as the working folder, so a relative entry
  *  would let a file the agent wrote there stand in for the real CLI. */
 export function findOnPath(bin: string, env: PathEnv, isExec: IsExec = isExecutable): string | null {
+  // A name with a folder in it is a relative path, not a PATH lookup: it would resolve against the working folder.
+  if (!bin || /[\\/]/.test(bin)) return null;
   // The lookup's own platform decides the path rules (S1, #885): a win32 lookup joins with `\`, never the host's `/`.
-  const { isAbsolute: absolute, join: joinPath } = env.platform === "win32" ? win32() : posix();
-  const dirs = env.path.split(env.platform === "win32" ? ";" : ":").map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter((d) => d && absolute(d));
-  const exts = env.platform === "win32"
+  const win = env.platform === "win32";
+  const joinPath = (win ? win32() : posix()).join;
+  const dirs = env.path.split(win ? ";" : ":").map((d) => d.trim().replace(/^"(.*)"$/, "$1")).filter((d) => d && isFullyQualified(d, env.platform));
+  const exts = win
     ? (env.pathExt || ".COM;.EXE;.BAT;.CMD").split(";").map((e) => e.trim().toLowerCase()).filter((e) => e.startsWith("."))
     : [""];
+  // A name that already carries a runnable extension (`blender.exe`) is looked up as given, like Windows does.
+  const names = win && exts.includes(win32().extname(bin).toLowerCase()) ? [bin] : exts.map((e) => bin + e);
   for (const dir of dirs) {
-    for (const ext of exts) {
-      const p = joinPath(dir, bin + ext);
+    for (const name of names) {
+      const p = joinPath(dir, name);
       if (isExec(p, env.platform)) return p;
     }
   }
   return null;
 }
 
+/** Is `p` an absolute path that names one place whatever the working folder is? POSIX: starts with `/`. Windows:
+ *  a drive and a root (`C:\`) or a UNC/device path (`\\server\share`); a drive-less rooted `\tools` (resolved on
+ *  the working folder's drive) and a drive-relative `C:tools` are not. Pure. */
+export function isFullyQualified(p: string, platform: string = process.platform): boolean {
+  return platform === "win32" ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(p) : p.startsWith("/");
+}
+
 /** The Windows command interpreter a .cmd shim runs through, as an absolute path: `ComSpec` when it names a
  *  cmd.exe by absolute path, else `<SystemRoot>\System32\cmd.exe`, else null. Never a bare "cmd.exe": a bare
  *  name is searched in the working folder first, which is the agent's own worktree. Pure. */
 export function systemShell(comspec: string | undefined, systemRoot: string | undefined): string | null {
-  if (comspec && win32().isAbsolute(comspec) && win32().basename(comspec).toLowerCase() === "cmd.exe") return comspec;
-  if (systemRoot && win32().isAbsolute(systemRoot)) return win32().join(systemRoot, "System32", "cmd.exe");
+  if (comspec && isFullyQualified(comspec, "win32") && win32().basename(comspec).toLowerCase() === "cmd.exe") return comspec;
+  if (systemRoot && isFullyQualified(systemRoot, "win32")) return win32().join(systemRoot, "System32", "cmd.exe");
   return null;
 }
 
@@ -74,7 +86,7 @@ export function systemShell(comspec: string | undefined, systemRoot: string | un
  *  else C:\Windows. */
 export function system32Exe(name: string, env: Record<string, string | undefined> = process.env): string {
   const root = envValue(env, "SystemRoot");
-  return win32().join(root && win32().isAbsolute(root) ? root : "C:\\Windows", "System32", name);
+  return win32().join(root && isFullyQualified(root, "win32") ? root : "C:\\Windows", "System32", name);
 }
 
 /** Windows PowerShell 5.1 by its absolute path (it lives under System32\WindowsPowerShell\v1.0, not in System32). */
@@ -87,9 +99,10 @@ export function programPath(bin: string, env: Record<string, string | undefined>
   return findOnPath(bin, pathEnvFrom(env, platform), isExec);
 }
 
-/** An argv[0] a caller passes through: kept when it is already an absolute path, else resolved like requireProgram. */
+/** An argv[0] a caller passes through: kept when it is already a fully qualified path, else resolved like
+ *  requireProgram (a relative path with a folder in it, or a drive-less `\x.exe`, is refused). */
 export function absoluteProgram(cmd: string, env: Record<string, string | undefined> = process.env, platform: string = process.platform, isExec: IsExec = isExecutable): string {
-  return (platform === "win32" ? win32() : posix()).isAbsolute(cmd) ? cmd : requireProgram(cmd, env, platform, isExec);
+  return isFullyQualified(cmd, platform) ? cmd : requireProgram(cmd, env, platform, isExec);
 }
 
 /** A tool both platforms ship (tar): Windows' own System32 copy, else the absolute PATH entry (requireProgram). */

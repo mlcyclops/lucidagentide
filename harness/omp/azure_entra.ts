@@ -146,19 +146,29 @@ export function imdsTokenFetcher(opts: { clientId?: string; fetch?: FetchImpl; e
   };
 }
 
-/** Run the Azure CLI. On Windows `az` is a .cmd script, so it goes through cmd.exe (fixed arguments only). Both are
- *  named by absolute path (P-SEC.SPAWNPATH1, ADR-0833): az from PATH's absolute entries, cmd.exe by systemShell,
- *  so neither a working folder nor cmd's own current-directory search can supply them. No /s: with exactly the
- *  one quoted script path cmd keeps its quotes (the fixed az arguments carry none). */
+/** The spawn for an absolute `az` with `args`. On Windows `az` is a .cmd script, so it runs through cmd.exe as
+ *  `cmd /d /s /c ""<az.cmd>" args"` passed verbatim (Node's own shell form): with /s cmd strips only the outer quote
+ *  pair, so the inner quotes keep a script path like `C:\Program Files (x86)\...\wbin\az.cmd` whole (without /s cmd
+ *  drops the quotes whenever the quoted text holds one of `&<>()@^|`, and ran `C:\Program`). Nothing is quoted for
+ *  cmd, so a path holding `"` or `%` and any argument holding whitespace or a cmd metacharacter is refused instead
+ *  of reaching cmd's parser. Pure. */
+export function azSpawn(az: string, args: readonly string[], platform: string, shell: string | null): { argv: string[]; windowsVerbatimArguments: boolean } {
+  if (platform !== "win32") return { argv: [az, ...args], windowsVerbatimArguments: false };
+  if (!shell) throw new AzureEntraError("Azure CLI: cannot locate cmd.exe (SystemRoot is not an absolute path)");
+  if (/["%]/.test(az)) throw new AzureEntraError("Azure CLI: refusing an az path that holds a quote or %");
+  for (const a of args) {
+    if (!a || /[\s"&<>()@^|%!]/.test(a)) throw new AzureEntraError("Azure CLI: refusing an argument cmd.exe would reinterpret");
+  }
+  return { argv: [shell, "/d", "/s", "/c", `""${az}"${args.map((a) => ` ${a}`).join("")}"`], windowsVerbatimArguments: true };
+}
+
+/** Run the Azure CLI. Both programs are named by absolute path (P-SEC.SPAWNPATH1, ADR-0833): az from PATH's absolute
+ *  entries, cmd.exe by systemShell, so neither a working folder nor cmd's own current-directory search can supply
+ *  them; azSpawn builds the argv. */
 const runAz: AzRunner = async (args) => {
-  const az = requireProgram("az");
-  let argv: string[];
-  if (process.platform === "win32") {
-    const shell = systemShell(envValue(process.env, "ComSpec"), envValue(process.env, "SystemRoot"));
-    if (!shell) throw new AzureEntraError("Azure CLI: cannot locate cmd.exe (SystemRoot is not an absolute path)");
-    argv = [shell, "/d", "/c", az, ...args];
-  } else argv = [az, ...args];
-  const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+  const shell = process.platform === "win32" ? systemShell(envValue(process.env, "ComSpec"), envValue(process.env, "SystemRoot")) : null;
+  const { argv, windowsVerbatimArguments } = azSpawn(requireProgram("az"), args, process.platform, shell);
+  const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true, windowsVerbatimArguments });
   const timer = setTimeout(() => proc.kill(), AZ_TIMEOUT_MS);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
