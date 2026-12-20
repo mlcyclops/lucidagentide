@@ -365,6 +365,18 @@ function onKey(e: KeyboardEvent): void {
   if (!cur) return;
   // The commit panel sits above the dialog: Esc closes it alone (its own handler), and typing in it is not a shortcut here.
   if (gitAiPanelOpen() && (e.key === "Escape" || !cur.ov.contains(e.target as Node))) return;
+  // The dialog is aria-modal: Tab and Shift+Tab wrap at its ends instead of walking out to the page behind it
+  // (review of #868, D3). Inside, the browser's own order stands.
+  if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    const stops = [...cur.ov.querySelectorAll<HTMLElement>("button:not([disabled]):not([tabindex=\"-1\"]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex=\"-1\"]):not(button)")]
+      .filter((x) => x.getClientRects().length > 0);
+    const at = stops.indexOf(document.activeElement as HTMLElement);
+    if (stops.length && (at < 0 || (e.shiftKey ? at === 0 : at === stops.length - 1))) {
+      e.preventDefault(); e.stopPropagation();
+      stops[e.shiftKey ? stops.length - 1 : 0]?.focus();
+    }
+    return;
+  }
   const t = e.target as HTMLElement | null;
   const inBox = !!t?.matches?.("[data-dnr-input]") && cur.ov.contains(t);
   if (inBox) {

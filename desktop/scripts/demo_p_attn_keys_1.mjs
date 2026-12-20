@@ -405,6 +405,16 @@ export async function verifyAttnKeys(page, qaRoot) {
     await page.keyboard.press("Enter");
     await until(async () => (await page.$$(".dnr-note")).length === 1 && !(await page.$("[data-dnr-box]")), "Enter did not save the keyboard note");
     await audit(".dnr-panel", "review dialog");
+    // D3 (live QA of #868): the aria-modal dialog keeps Tab and Shift+Tab inside it.
+    const escaped = [];
+    for (const shift of [false, true]) {
+      for (let i = 0; i < 45; i++) {
+        if (shift) { await page.keyboard.down("Shift"); await page.keyboard.press("Tab"); await page.keyboard.up("Shift"); } else await page.keyboard.press("Tab");
+        const inside = await page.evaluate(() => !!document.activeElement?.closest?.(".modal-ov"));
+        if (!inside) { escaped.push(`${shift ? "Shift+Tab" : "Tab"} #${i + 1}: ${(await focusInfo()).id || (await focusInfo()).cls || "body"}`); break; }
+      }
+    }
+    soft(escaped.length === 0, `Tab left the review dialog: ${escaped.join("; ")}`);
     results.push({ gutter: "Tab reaches the +, it shows, ArrowDown moves a line, Enter opens the note box there, Enter saves" });
 
     await page.setRequestInterception(true);

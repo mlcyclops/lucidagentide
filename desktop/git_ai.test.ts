@@ -186,6 +186,19 @@ describe("GitAi", () => {
     expect(empty.allows).toHaveLength(0);
   });
 
+  // Review of #868 (D4): the commit went through; a refused sha read says so instead of an empty head.
+  test("a commit whose follow-up sha read is refused reports the commit and why its id is unknown", async () => {
+    const f = fake({ git: (args) => {
+      if (args[0] === "rev-parse" && args.includes("--short")) return { code: 128, out: "", err: "", refused: 'This repository\'s config sets "qa.x"' };
+      if (args[0] === "commit") return { code: 0, out: "", err: "" };
+      return hookRepo(args);
+    } });
+    const c = await new GitAi(f.deps).commit("lane-1", "Add a");
+    expect(c.ok && "head" in c.data && c.data.head).toBe("");
+    expect(c.ok && "note" in c.data && c.data.note).toContain('"qa.x"');
+    expect(c.ok && "note" in c.data && c.data.note).toContain("The commit was made");
+  });
+
   test("a git-ai request body over BODY_MAX is refused with 413 before it is parsed", async () => {
     const f = fake({ git: hookRepo });
     const ai = new GitAi(f.deps);

@@ -17,7 +17,7 @@ import { popover } from "./ui.ts";
 import type { CommitFailureKind, FailureView, StatusView } from "../git_ai.ts";
 
 type Reply<T> = { ok: true; data: T } | { ok: false; error: string };
-type CommitData = { head: string } | { refused: CommitFailureKind; text: string; failure: FailureView | null };
+type CommitData = { head: string; note?: string } | { refused: CommitFailureKind; text: string; failure: FailureView | null };
 type Tone = "ok" | "bad" | "busy";
 
 const NO_ANSWER = "The engine did not answer. Try again in a moment.";
@@ -164,7 +164,7 @@ export function openGitAiPanel(anchor: HTMLElement, lane: { id: string; name: st
       void call<CommitData>("commit", { laneId: lane.id, message: msg.value }).then(async (r) => {
         busy(false);
         if (!r.ok) { say("[data-gitai-note]", r.error, "bad"); return; }
-        if ("head" in r.data) { msg.value = ""; say("[data-gitai-note]", `Committed ${r.data.head}.`, "ok"); }
+        if ("head" in r.data) { msg.value = ""; say("[data-gitai-note]", r.data.head ? `Committed ${r.data.head}.` : (r.data.note ?? "Committed."), "ok"); }
         else { say("[data-gitai-note]", r.data.text, "bad"); showFailure(r.data.failure); }
         await refresh();
       });

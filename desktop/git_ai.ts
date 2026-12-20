@@ -297,7 +297,7 @@ export class GitAi {
   }
 
   /** The user's commit: hooks run (never --no-verify). Refused under required isolation before git runs at all. */
-  async commit(laneId: string, rawMessage: unknown): Promise<Reply<{ head: string } | { refused: CommitFailureKind; text: string; failure: FailureView | null }>> {
+  async commit(laneId: string, rawMessage: unknown): Promise<Reply<{ head: string; note?: string } | { refused: CommitFailureKind; text: string; failure: FailureView | null }>> {
     const blocked = this.#policyBlocked();
     if (blocked) { this.#d.refused?.(`${blocked === COMMIT_ISOLATION_REASON ? "required isolation" : "managed policy damaged"}: ${laneId}`); return refuse(blocked); }
     const message = typeof rawMessage === "string" ? rawMessage.replace(/\r\n?/g, "\n").trim() : "";
@@ -319,8 +319,11 @@ export class GitAi {
     if (r.refused) { this.#d.refused?.(`repository config: ${laneId}`); return refuse(r.refused); }
     if (r.code === 0) {
       this.#failures.delete(laneId);
+      // The commit is made. A hook may have changed the repository config since (a key host git refuses), so the
+      // sha read can be refused: say the commit went through and why its sha is not shown (review of #868, D4).
       const head = await this.#d.git(cwd, ["rev-parse", "--short", "HEAD"], GIT_MS);
-      return { ok: true, data: { head: head.out.trim() } };
+      const sha = head.code === 0 && !head.refused ? head.out.trim() : "";
+      return { ok: true, data: sha ? { head: sha } : { head: "", note: `The commit was made, but LUCID could not read its id: ${head.refused ?? (head.err.trim() || "git did not answer")}` } };
     }
     const output = plainText([r.err, r.out].filter((s) => s.trim()).join("\n"));
     const why = classifyCommitFailure(output, { preCommit: hooks.includes("pre-commit"), commitMsg: hooks.includes("commit-msg") });
