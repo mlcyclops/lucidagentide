@@ -194,7 +194,7 @@ import { ensureHiddenConsole, ompWindowsHide } from "./console_host.ts"; // P-BR
 import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
 import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
-import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled } from "./settings_store.ts";
+import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
@@ -225,8 +225,8 @@ import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } f
 import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, insideDir, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
 import { mkdir as mkdirAsync, rm as rmAsync, writeFile as writeFileAsync } from "node:fs/promises"; // P-ASKLUCID.9: saveEditedImage's fs
 import { realpathSync } from "node:fs"; // P-ASKLUCID.9: Save image as / download containment
-import { discoveryHeaders, MAX_DISCOVERY_BYTES, parseDiscoveredModels, providerEnvVar, providerModelsUrl, type LocalProviderDef } from "./local_providers.ts";
-import { scanModelEndpointDir } from "./model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
+import { discoveryHeaders, HostConfirmRequired, MAX_DISCOVERY_BYTES, parseDiscoveredModels, providerEnvVar, providerModelsUrl, type LocalProviderDef } from "./local_providers.ts";
+import { modelEndpointFsIo, planModelEndpointAdd, scanModelEndpointDir } from "./model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import { listRemoteAgents, upsertRemoteAgent, removeRemoteAgent, setRemoteAgentEnabled } from "../harness/mcp/registry.ts";
 import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type UserRole } from "./settings_store.ts";
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
@@ -3589,11 +3589,16 @@ return Bun.serve({
       // fail-closed (an invalid provider is refused, never persisted).
       if (p === "/api/local-providers") {
         if (req.method === "POST") {
-          const b = await readBody<{ provider?: unknown }>(req);
+          const b = await readBody<{ provider?: unknown; confirmOrigin?: unknown }>(req);
           try {
-            const saved = upsertLocalProvider(b.provider as LocalProviderDef);
+            // Sending an existing vault entry to a new host needs the user's confirm naming that origin.
+            const saved = upsertLocalProvider(b.provider as LocalProviderDef, { confirmOrigin: typeof b.confirmOrigin === "string" ? b.confirmOrigin : undefined });
             return json({ ok: true, data: { saved: true, id: saved.id } });
           } catch (e) {
+            if (e instanceof HostConfirmRequired) {
+              const msg = `confirm ${e.origin} first: ${e.reasons.join("; ")}`;
+              return json({ ok: false, error: msg, data: { errors: [msg], confirm: { origin: e.origin, reasons: e.reasons } } });
+            }
             const msg = clientError(e, "could not save the provider");
             return json({ ok: false, error: msg, data: { errors: [msg] } });
           }
@@ -3610,11 +3615,33 @@ return Bun.serve({
         return json({ ok: true, data: { setting, model, contextTokens, window: resolveResultWindow(setting, contextTokens) } });
       }
       // The Private AI Platform's "Send to LUCID" writes <home>/.omp/model_endpoints/<id>.json (lucid-model-endpoint
-      // v1). Read-only listing for the Local Providers card: every file passes the fail-closed contract gate or is
-      // reported by name as skipped. Nothing is saved here; Add goes through the validated upsert above.
+      // v1). The mailbox is untrusted (anything that can write ~/.omp can drop a file there), so the GET lists every
+      // file that passes the fail-closed contract gate with the engine's review of what Add would do, and names the
+      // rest as skipped. Add builds the provider HERE from the file, never from the request: the request carries
+      // only the endpoint id and, when the review asks for it, the confirm naming the host's origin.
       if (p === "/api/model-endpoints") {
-        const scan = scanModelEndpointDir({ listJson: (dir) => readdirSync(dir), readText: (path) => readFileSync(path, "utf8") }, join(homedir(), ".omp", "model_endpoints"));
-        return json({ ok: true, data: scan });
+        const scan = await scanModelEndpointDir(modelEndpointFsIo, join(homedir(), ".omp", "model_endpoints"));
+        const providers = listLocalProviders();
+        const reviews = scan.endpoints.map((cfg) => planModelEndpointAdd(cfg, providers, vaultHoldsRef, Date.now()).review);
+        return json({ ok: true, data: { ...scan, reviews } });
+      }
+      if (p === "/api/model-endpoints/add" && req.method === "POST") {
+        const b = await readBody<{ id?: unknown; confirmOrigin?: unknown }>(req);
+        const scan = await scanModelEndpointDir(modelEndpointFsIo, join(homedir(), ".omp", "model_endpoints"));
+        const cfg = typeof b.id === "string" ? scan.endpoints.find((e) => e.id === b.id) : undefined;
+        if (!cfg) return json({ ok: false, error: "that endpoint file is no longer in the mailbox", data: { errors: ["that endpoint file is no longer in the mailbox"] } });
+        // No await between this plan and the save, so a second click sees the provider the first one saved.
+        const { def, review } = planModelEndpointAdd(cfg, listLocalProviders(), vaultHoldsRef, Date.now());
+        if (review.action === "added") return json({ ok: true, data: { status: "added", review } });
+        const confirmOrigin = typeof b.confirmOrigin === "string" ? b.confirmOrigin : undefined;
+        if (review.confirm.length && confirmOrigin !== review.origin) return json({ ok: true, data: { status: "confirm", review } });
+        try {
+          const saved = upsertLocalProvider(def, { confirmOrigin });
+          return json({ ok: true, data: { status: review.action === "update" ? "updated" : "saved", review, provider: { id: saved.id, name: saved.name, vaultRef: saved.vaultRef ?? null } } });
+        } catch (e) {
+          const msg = clientError(e, "could not add the endpoint");
+          return json({ ok: false, error: msg, data: { errors: [msg] } });
+        }
       }
       if (p === "/api/local-providers/delete" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);

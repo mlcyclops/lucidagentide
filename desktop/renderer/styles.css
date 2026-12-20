@@ -6171,6 +6171,8 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .lp-row{display:flex;align-items:center;gap:8px;padding:8px 10px}
 .lp-rekey{display:flex;gap:6px;align-items:center;padding:8px 10px;border-top:1px solid var(--line)}
 .lp-rekey-input{flex:1;min-width:0}
+/* P-LOCAL.8: the in-row host confirm for a model endpoint file: a prose note block, then its buttons. */
+.lp-me-confirm{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
 .lp-meta{flex:1;min-width:0}
 .lp-name{display:flex;align-items:center;gap:7px;min-width:0;font-size:12.5px;color:var(--txt);font-weight:600}
 /* P-LOCAL.8 (invariant 11): in a narrow row the name and its status pill both ellipsize (full text in `title`)
@@ -9023,6 +9025,8 @@ html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b,0px)}
    layout re-centres in what is left; the panel layout sits beside the dock. */
 html.ask-r #settings{right:var(--ask-r,0px)}
 html.ask-b #settings{bottom:var(--ask-b,0px)}
+/* The panel layout keeps its left edge on screen: 560px, or whatever the dock leaves when that is less. */
+html.ask-r #settings[data-layout="panel"]{width:min(560px,calc(100vw - var(--ask-r,0px)))}
 html.ask-r #settings[data-layout="window"]{width:min(1100px,calc(94vw - var(--ask-r,0px)))}
 html.ask-b #settings[data-layout="window"]{height:min(760px,calc(100vh - 64px - var(--ask-b,0px)))}
 body.ald-dragging{user-select:none;-webkit-user-select:none}

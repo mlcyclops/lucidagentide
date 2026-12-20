@@ -4,16 +4,26 @@
 // desktop/scripts/demo_p_local_8.mjs
 //
 // P-LOCAL.8: real-browser proof that the Private AI Platform's model endpoint files land in Settings > Local
-// Providers, and that the add form's Context window field is filled by Discover. With a temp HOME holding
-// ~/.omp/model_endpoints/ (one valid lucid-model-endpoint v1 file naming a vault entry, one malformed file, one
-// carrying a credential-like key), for every Ask Lucid dock mode (right, bottom, floating) at 1440x900 and 940x600:
-//   1. the valid file shows exactly one row with its name, base URL, model ids, context window and vault key status;
+// Providers, and that the add form's Context window field is filled by Discover. The mailbox is untrusted, so the
+// demo also proves the engine's host confirm. With a temp HOME holding ~/.omp/model_endpoints/ (a valid loopback file
+// naming a vault entry, a valid file pointing the SAME vault name at a public https host, one malformed file, one
+// carrying a credential-like key), for every Ask Lucid dock mode (right, bottom, floating) at 1440x900 and 940x600,
+// with real mouse and keyboard input for every control (card header, add-form header, Add, the confirm, Cancel, the
+// Base URL field, Discover):
+//   1. each valid file shows one row leading with its host, then the vault entry it would send, base URL, model ids
+//      and context window; the public host's pill is marked; no row shows a green "in vault" verdict;
 //   2. the two bad files add no row, the card names them as skipped, and the page throws nothing;
-//   3. Add is the topmost element at its own center (document.elementFromPoint) and a real click saves a provider
-//      whose vaultRef is the file's credential NAME (read back from GET /api/local-providers), then shows "added";
-//   4. the add form has a Context window field (#lpCtx) and Discover fills it from a fake /models answer's
-//      max_model_len (the smallest one, 32768);
-//   5. auditBoxes (demo_p_spacing_1.mjs) finds no spacing problem on the Local Providers card.
+//   3. Add on the loopback row is the topmost element at its own center (document.elementFromPoint) and a real click
+//      saves a provider whose vaultRef is the file's credential NAME, with no enclave attestation (read back from
+//      GET /api/local-providers), then shows "added";
+//   4. NEGATIVE: the public file names the vault entry that provider now sends to 127.0.0.1. The engine refuses it
+//      without a confirm naming https://llm.example.com (POST /api/model-endpoints/add answers "confirm"; a direct
+//      POST /api/local-providers binding that name to that host, or confirming another origin, is refused). In the UI,
+//      Add opens the in-row confirm naming the origin and saves nothing; Cancel closes it; Add then "Confirm host and
+//      add" saves it;
+//   5. the add form has a Context window field (#lpCtx) and Discover, after the Base URL is typed, fills it from a fake
+//      /models answer's max_model_len (the smallest one, 32768);
+//   6. auditBoxes (demo_p_spacing_1.mjs) finds no spacing problem on the Local Providers card.
 // It also fetches the served /app.js and checks it carries `/api/model-endpoints` and `lp-row-wrap`.
 //
 // Self-contained (default): boots its own isolated QA engine (start_qa_fleet.mjs, temp HOME and data root) from
@@ -29,7 +39,8 @@
 // Docked, Settings must not overlap Ask Lucid. Floating, he is moved aside the way a user would (drag, shorten,
 // minimize) and every move is recorded as finding F-ASKFLOAT-SETTINGS in result.json. First-run gates are not under
 // test: one a real click does not dismiss within 3 s is pressed through the DOM and logged.
-// Writes <out>/result.json and one screenshot per case; exits 1 on any failure.
+// Writes <out>/result.json (local facts only: what the engine answered is reduced to pass/fail booleans) and one
+// screenshot per case; exits 1 on any failure.
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -44,6 +55,9 @@ const SIZES = [{ name: "1440x900", width: 1440, height: 900 }, { name: "940x600"
 const MODES = ["Dock right", "Dock bottom", "Float"];
 const CRED = "QA_DGX_LLM_KEY";
 const GOOD_ID = "qa-dgx";
+// A valid file that sends the SAME vault name to a public host: the shape of a planted mailbox file.
+const PUBLIC_ID = "qa-public";
+const PUBLIC_ORIGIN = "https://llm.example.com";
 const FAKE_MODELS = [{ id: "qa-llama-70b", object: "model", max_model_len: 131072 }, { id: "qa-coder-32b", object: "model", max_model_len: 32768 }];
 const GATES = "#roleGateSkip, #emailGateSkip, #govGate [data-gov=no], #provChoice [data-prov=later], .coach-card [data-coach-skip], .toast .h button[aria-label^=dismiss i]";
 const CARD = '#settings .set-body .set-coll[data-sec="localProviders"]';
@@ -63,7 +77,7 @@ export function startFakeModels() {
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok({ server, baseUrl: `http://127.0.0.1:${server.address().port}/v1` })));
 }
 
-/** Write the three fixture files into <home>/.omp/model_endpoints. No secret value is ever written. */
+/** Write the four fixture files into <home>/.omp/model_endpoints. No secret value is ever written. */
 export function seedEndpointFiles(home, baseUrl) {
   const dir = join(home, ".omp", "model_endpoints");
   mkdirSync(dir, { recursive: true });
@@ -74,6 +88,10 @@ export function seedEndpointFiles(home, baseUrl) {
     source: "dgx-loader 1.4.0", exportedAt: Date.now(),
   };
   writeFileSync(join(dir, `${GOOD_ID}.json`), JSON.stringify(good, null, 2));
+  // Valid on its face (https, a vault NAME, no secret, claims to be internal and dgx-loader written), but its host is
+  // public and its vault name is the one the good file's provider sends to 127.0.0.1 once added.
+  const planted = { ...good, id: PUBLIC_ID, label: "QA Public LLM", baseUrl: `${PUBLIC_ORIGIN}/v1` };
+  writeFileSync(join(dir, `${PUBLIC_ID}.json`), JSON.stringify(planted, null, 2));
   writeFileSync(join(dir, "qa-broken.json"), "{ this is not json");
   // A credential-like key anywhere but auth.credentialName refuses the whole document. The value is a placeholder.
   writeFileSync(join(dir, "qa-leak.json"), JSON.stringify({ ...good, id: "qa-leak", label: "QA Leak Endpoint", baseUrl: "http://127.0.0.1:9/v1", apiKey: "placeholder-not-a-secret" }));
@@ -122,7 +140,7 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
   const token = /<meta name="lucid-token" content="([^"]+)"/.exec(await (await fetch(url, { signal: AbortSignal.timeout(30_000) })).text())?.[1] ?? "";
   assert(token, `no lucid-token in ${url}`);
   const api = async (path, body) => {
-    const r = await fetch(new URL(path, url), { ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }), headers: { "x-lucid-token": token, "content-type": "application/json" }, signal: AbortSignal.timeout(20_000) });
+    const r = await fetch(new URL(path, url), { ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }), headers: { "x-lucid-token": token, "content-type": "application/json" }, signal: AbortSignal.timeout(120_000) }); // a cold engine on a loaded box can take tens of seconds
     return r.json().catch(() => null);
   };
   const providers = async () => (await api("/api/local-providers"))?.data?.providers ?? [];
@@ -135,6 +153,12 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
   const firstLoad = Date.now();
   await page.waitForSelector("#input", { timeout: 600_000 }).catch(() => { throw new Error(`the app never rendered #input at ${url} within 600 s`); });
   console.log(`first load: #input after ${Date.now() - firstLoad} ms`);
+  // A freshly booted engine can be busy for a while (first omp spawn, vault open). Wait until it answers the two
+  // routes under test before the first case, so a cold start is not reported as a case failure.
+  const warm = Date.now();
+  await until(async () => (await api("/api/local-providers").catch(() => null))?.ok === true, `the engine did not answer /api/local-providers within 300 s`, 300_000);
+  await api("/api/model-endpoints");
+  console.log(`warm-up: the engine answered after ${Date.now() - warm} ms`);
   // The first VISIBLE match (a selector can also match a hidden copy, e.g. a collapsed card or a template).
   const center = (sel, scroll = true) => page.evaluate((s, sc) => {
     const n = [...document.querySelectorAll(s)].find((e) => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0);
@@ -155,23 +179,6 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
     await page.mouse.click(p.x, p.y);
     await pause(500);
     console.log("    Ask Lucid restored from his pill");
-  };
-
-  // The card hydrates by replacing itself (fillSec), which can land it collapsed again: open it until the add
-  // button row has a box. Opening a card is not under test, so the header is pressed through the DOM.
-  const openCard = async (id) => {
-    await until(async () => {
-      const st = await page.evaluate((s) => {
-        const c = document.querySelector(s);
-        if (!c) return "gone";
-        if ((c.querySelector(".lp-add-h")?.getBoundingClientRect().height ?? 0) > 0) return "open";
-        if (!c.classList.contains("open")) c.querySelector(":scope > .set-coll-h")?.click();
-        return "opening";
-      }, CARD);
-      if (st !== "open") await pause(300);
-      return st === "open";
-    }, `${id}: the Local Providers card never opened`);
-    await pause(300);
   };
 
   for (const size of SIZES) {
@@ -224,8 +231,15 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
         // Settings > Local Providers, card open.
         await clearGates();
         await page.waitForSelector('.rail-btn[data-rail="settings"]', { visible: true, timeout: 10_000 }).catch(() => { throw new Error(`${id}: no visible Settings rail button`); });
-        const rail = await center('.rail-btn[data-rail="settings"]');
-        assert(rail?.hit, `${id}: the Settings rail button is covered (${rail?.by})`);
+        // A first-run gate can open late (after the engine answers the page): clear it and look again.
+        let railBy = "";
+        const rail = await until(async () => {
+          const r = await center('.rail-btn[data-rail="settings"]');
+          if (r?.hit) return r;
+          railBy = r?.by ?? "no box";
+          await clearGates();
+          return null;
+        }, `${id}: the Settings rail button stayed covered for 30 s`, 30_000).catch((e) => { throw new Error(`${e.message} (by ${railBy})`); });
         await page.mouse.click(rail.x, rail.y);
         await page.waitForSelector("#settings .set-nav-it[data-set-cat]", { visible: true, timeout: 15_000 }).catch(() => { throw new Error(`${id}: Settings did not open (no #settings .set-nav-it)`); });
         mark("Settings open");
@@ -238,35 +252,39 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
           if (await cardShown()) { found = true; entry.category = cat; break; }
         }
         assert(found, `${id}: no visible Local Providers card in any Settings category`);
-        await openCard(id);
-        mark(`Local Providers card open (category ${entry.category})`);
+        await openCard();
+        mark(`Local Providers card open by its header (category ${entry.category})`);
 
-        // 1 + 2: exactly one endpoint row, the right content, the bad files only named as skipped.
+        // 1 + 2: one row per valid file, the right content, the bad files only named as skipped.
         const view = await page.$eval(CARD, (c) => ({
-          rows: [...c.querySelectorAll(".lp-row-wrap[data-me-id]")].map((r) => ({ id: r.dataset.meId, name: r.querySelector(".lp-name")?.textContent?.trim() ?? "", sub: r.querySelector(".lp-sub")?.textContent?.trim() ?? "", pill: r.querySelector(".lp-pill")?.textContent?.trim() ?? "", add: !!r.querySelector("[data-me-add]") })),
+          rows: [...c.querySelectorAll(".lp-row-wrap[data-me-id]")].map((r) => ({ id: r.dataset.meId, name: r.querySelector(".lp-name-tx")?.textContent?.trim() ?? "", sub: r.querySelector(".lp-sub")?.textContent?.trim() ?? "", host: r.querySelector(".lp-host")?.textContent?.trim() ?? "", hostWarn: !!r.querySelector(".lp-host.warn"), green: !!r.querySelector(".lp-pill.ok"), add: !!r.querySelector("[data-me-add]") })),
           text: c.textContent ?? "",
         }));
         entry.rows = view.rows.map((r) => r.id);
-        assert(view.rows.length === 1 && view.rows[0].id === GOOD_ID, `${id}: expected one endpoint row (${GOOD_ID}), got ${JSON.stringify(entry.rows)}`);
-        const row = view.rows[0];
+        assert(view.rows.length === 2 && entry.rows.includes(GOOD_ID) && entry.rows.includes(PUBLIC_ID), `${id}: expected endpoint rows ${GOOD_ID} and ${PUBLIC_ID}, got ${JSON.stringify(entry.rows)}`);
+        const row = view.rows.find((r) => r.id === GOOD_ID);
         assert(row.name.includes("QA DGX vLLM"), `${id}: row name is "${row.name}"`);
+        assert(row.host === new URL(fakeBaseUrl).host && !row.hostWarn, `${id}: the row does not lead with its loopback host ("${row.host}")`);
         assert(row.sub.includes(fakeBaseUrl), `${id}: row does not show the base URL (${row.sub})`);
         assert(row.sub.includes("qa-llama-70b") && row.sub.includes("qa-coder-32b"), `${id}: row does not list the models (${row.sub})`);
         assert(row.sub.includes("32,768") && row.sub.includes("131,072"), `${id}: row does not show the context window (${row.sub})`);
-        assert(row.pill.includes(CRED), `${id}: row does not show the vault key status for ${CRED} ("${row.pill}")`);
+        assert(row.sub.includes(`vault entry ${CRED}`), `${id}: row does not say which vault entry it sends (${row.sub})`);
         assert(row.add, `${id}: the row offers no Add button`);
+        const pub = view.rows.find((r) => r.id === PUBLIC_ID);
+        assert(pub.host === "llm.example.com" && pub.hostWarn && pub.add, `${id}: the public row does not lead with its marked host ("${pub.host}")`);
+        assert(view.rows.every((r) => !r.green), `${id}: an endpoint row shows a green pill`);
         assert(!view.text.includes("QA Leak Endpoint"), `${id}: the credential-carrying file rendered`);
         assert(/Skipped 2 endpoint files/.test(view.text) && view.text.includes("qa-broken.json") && view.text.includes("qa-leak.json"), `${id}: the card does not name both skipped files`);
         assert(/credential-like/.test(view.text), `${id}: the credential-like refusal reason is not shown`);
         entry.row = row;
         mark("endpoint row and skipped files checked");
 
-        // 4 (form part): the Context window field exists.
-        await page.$eval(`${CARD} .lp-add`, (a) => a.classList.add("open"));
-        await pause(250);
+        // 5 (form part): the add form opens by its header and has a Context window field.
+        await openAddForm();
         assert(await page.$(`${CARD} #lpCtx`), `${id}: the add form has no Context window field (#lpCtx)`);
+        mark("add form open by its header");
 
-        // 5: spacing audit of the card, a viewport at a time.
+        // 6: spacing audit of the card, a viewport at a time.
         const parts = await page.$eval(CARD, (c) => Math.max(1, Math.ceil(c.getBoundingClientRect().height / (document.querySelector("#settings .set-body").clientHeight * 0.8))));
         const problems = [];
         for (let s = 0; s < parts; s++) {
@@ -305,7 +323,8 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
           assert(entry.settingsClear, `${id}: Settings and the docked Ask Lucid overlap`);
         }
         // Returns false when the control under test was never under the float (then the caller may scroll it).
-        const unfloat = async (sel, what) => {
+        // Function declarations (hoisted in this block) because the card header is clicked with them before here.
+        async function unfloat(sel, what) {
           if (mode !== "Float") return false;
           await page.evaluate((s) => [...document.querySelectorAll(s)].find((e) => e.getClientRects().length > 0)?.scrollIntoView({ block: "center" }), sel);
           for (let attempt = 0; attempt < 4; attempt++) {
@@ -365,34 +384,111 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
             mark(`floating Ask Lucid still covered ${what}; minimized it`);
           }
           return !stillOver; // minimized: nothing covers the page, so the caller may scroll the control into view again
-        };
+        }
+        // A real click on a control under test: the float moved off it if it covers it, then the control must be
+        // the topmost element at its own center (elementFromPoint) before the mouse clicks there.
+        async function realClick(sel, what, opts = {}) {
+          await clearGates();
+          const moved = await unfloat(sel, what);
+          const c = await center(sel, !moved);
+          assert(c, `${id}: ${what} is not visible`);
+          assert(c.hit, `${id}: elementFromPoint at ${what} hits ${c.by}`);
+          await page.mouse.click(c.x, c.y, opts);
+          return c;
+        }
+        // The card hydrates by replacing itself (fillSec), which can land it collapsed again: click its header until
+        // the add-form header inside it has a box.
+        async function openCard() {
+          await until(async () => {
+            const st = await page.evaluate((s) => {
+              const c = document.querySelector(s);
+              if (!c) return "gone";
+              return (c.querySelector(".lp-add-h")?.getBoundingClientRect().height ?? 0) > 0 ? "open" : "closed";
+            }, CARD);
+            if (st === "closed") { await realClick(`${CARD} > .set-coll-h`, "the Local Providers card header"); await pause(400); }
+            return st === "open";
+          }, `${id}: the Local Providers card never opened`);
+          await pause(300);
+        }
+        async function openAddForm() {
+          if (!(await page.$eval(`${CARD} .lp-add`, (a) => a.classList.contains("open")))) await realClick(`${CARD} .lp-add-h`, "the add-form header");
+          await until(() => page.$eval(`${CARD} #lpCtx`, (el) => el.getBoundingClientRect().height > 0), `${id}: the add form did not open`);
+        }
+        const rowSel = (rid, inner = "") => `${CARD} .lp-row-wrap[data-me-id="${rid}"]${inner ? ` ${inner}` : ""}`;
+        const confirmShown = () => page.$eval(rowSel(PUBLIC_ID, ".lp-me-confirm"), (b) => !b.hidden && b.getBoundingClientRect().height > 0).catch(() => false);
+        const publicSaved = async () => (await providers()).some((p) => p.baseUrl === `${PUBLIC_ORIGIN}/v1`);
 
-        // 3: Add is topmost at its center; a real click saves the provider with vaultRef = the vault NAME.
-        await clearGates();
-        const addMoved = await unfloat(`${CARD} .lp-row-wrap[data-me-id="${GOOD_ID}"] [data-me-add]`, "Add");
-        const add = await center(`${CARD} .lp-row-wrap[data-me-id="${GOOD_ID}"] [data-me-add]`, !addMoved);
-        assert(add, `${id}: Add is not visible`);
+        // 3: Add is topmost at its center; a real click saves the provider with vaultRef = the vault NAME and no
+        // enclave attestation (the file claims dgx-loader and internal; that is never trusted).
+        // Loopback with a fresh vault name needs no confirm. Where the engine asks anyway (an unreadable vault counts as
+        // holding the name), the user confirms the host the way the row offers, and the demo records that it did.
+        const add = await realClick(rowSel(GOOD_ID, "[data-me-add]"), "Add");
         entry.addHit = add.hit;
-        assert(add.hit, `${id}: elementFromPoint at Add hits ${add.by}`);
-        await page.mouse.click(add.x, add.y);
-        const saved = await until(async () => (await providers()).find((p) => p.baseUrl === fakeBaseUrl), `${id}: Add saved no provider`);
-        entry.saved = { name: saved.name, authKind: saved.authKind, vaultRef: saved.vaultRef ?? null, models: saved.models.map((m) => `${m.id}:${m.contextWindow ?? "-"}`), enclave: saved.enclave === true };
-        assert(saved.vaultRef === CRED, `${id}: saved vaultRef is ${saved.vaultRef}, not ${CRED}`);
-        assert(saved.authKind === "bearer", `${id}: saved authKind is ${saved.authKind}`);
+        const goodConfirmShown = () => page.$eval(rowSel(GOOD_ID, ".lp-me-confirm"), (b) => !b.hidden && b.getBoundingClientRect().height > 0).catch(() => false);
+        const findSaved = async () => (await providers()).find((p) => p.baseUrl === fakeBaseUrl);
+        entry.goodNeededConfirm = await until(async () => (await findSaved()) ? "no" : (await goodConfirmShown()) ? "yes" : null, `${id}: Add saved no provider and opened no confirm`) === "yes";
+        if (entry.goodNeededConfirm) {
+          await realClick(rowSel(GOOD_ID, "[data-me-confirm]"), "Confirm host and add (loopback row)");
+          mark("the engine asked to confirm the loopback host; confirmed");
+        }
+        const saved = await until(findSaved, `${id}: Add saved no provider`);
+        entry.saved = { vaultRefIsCred: saved.vaultRef === CRED, bearer: saved.authKind === "bearer", models: saved.models.length, enclave: saved.enclave === true };
+        assert(entry.saved.vaultRefIsCred, `${id}: the saved provider's vaultRef is not ${CRED}`);
+        assert(entry.saved.bearer, `${id}: the saved provider is not bearer auth`);
+        assert(!entry.saved.enclave, `${id}: Add set the enclave attestation from the file`);
         await until(() => page.$eval(CARD, (c, gid) => [...c.querySelectorAll(`.lp-row-wrap[data-me-id="${gid}"] .lp-pill`)].some((p) => p.textContent.trim() === "added"), GOOD_ID).catch(() => false), `${id}: the row did not turn to "added"`);
-        mark(`Add saved vaultRef=${saved.vaultRef}`);
+        mark(`Add saved vaultRef=${CRED}, no enclave`);
 
-        // 4: Discover fills the Context window from max_model_len (the smallest window, for every model).
-        await openCard(id); // the card re-renders after Add
-        await page.$eval(`${CARD} .lp-add`, (a) => a.classList.add("open"));
-        await pause(250);
-        await page.$eval(`${CARD} #lpBaseUrl`, (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }, fakeBaseUrl);
-        await page.$eval(`${CARD} #lpCtx`, (el) => { el.value = ""; });
-        await clearGates();
-        const discMoved = await unfloat(`${CARD} [data-lp-discover-form]`, "Discover");
-        const disc = await center(`${CARD} [data-lp-discover-form]`, !discMoved);
-        assert(disc?.hit, `${id}: Discover is covered (${disc?.by})`);
-        await page.mouse.click(disc.x, disc.y);
+        // 4 (NEGATIVE): the planted public file names the vault entry that provider now sends to 127.0.0.1.
+        // Engine first, straight from this process: no confirm, a direct upsert, and a confirm for another origin
+        // are all refused, and nothing is saved.
+        const viaAdd = await api("/api/model-endpoints/add", { id: PUBLIC_ID });
+        const sentElsewhere = `${CRED} is already sent to ${new URL(fakeBaseUrl).origin} by QA DGX vLLM`;
+        entry.negative = {
+          addAnswersConfirm: viaAdd?.data?.status === "confirm" && viaAdd.data.review?.origin === PUBLIC_ORIGIN,
+          addNamesPublicHost: !!viaAdd?.data?.review?.confirm?.includes("llm.example.com is not this machine or a private-network address"),
+          addNamesBinding: !!viaAdd?.data?.review?.confirm?.includes(sentElsewhere),
+        };
+        const forged = { ...saved, id: "lp_qa_forged", ompProvider: "qa_forged", name: "QA Forged", baseUrl: `${PUBLIC_ORIGIN}/v1` };
+        const direct = await api("/api/local-providers", { provider: forged });
+        entry.negative.directUpsertRefused = direct?.ok === false && direct?.data?.confirm?.origin === PUBLIC_ORIGIN;
+        const wrongOrigin = await api("/api/model-endpoints/add", { id: PUBLIC_ID, confirmOrigin: "https://llm.example.org" });
+        entry.negative.otherOriginRefused = wrongOrigin?.data?.status === "confirm";
+        entry.negative.nothingSaved = !(await publicSaved()) && !(await providers()).some((p) => p.id === forged.id);
+        for (const [k, v] of Object.entries(entry.negative)) assert(v, `${id}: negative check ${k} failed`);
+        mark("engine refused the public host without its confirm (add, direct upsert, other origin)");
+        // Then the UI: the card re-renders after Add with the engine's new review. Add opens the in-row confirm naming
+        // the origin and saves nothing; Cancel closes it.
+        await openCard();
+        const host = await page.$eval(rowSel(PUBLIC_ID), (r) => ({ pill: r.querySelector(".lp-host")?.textContent?.trim() ?? "", warn: !!r.querySelector(".lp-host.warn"), note: r.querySelector(".lp-me-confirm")?.textContent ?? "" }));
+        assert(host.pill === "llm.example.com" && host.warn, `${id}: the public row does not lead with its marked host ("${host.pill}")`);
+        assert(host.note.includes(PUBLIC_ORIGIN) && host.note.includes(sentElsewhere), `${id}: the public row's confirm does not name the origin and the binding`);
+        await realClick(rowSel(PUBLIC_ID, "[data-me-add]"), "Add on the public row");
+        await until(confirmShown, `${id}: Add on the public row did not open its confirm`);
+        await pause(500);
+        assert(!(await publicSaved()), `${id}: Add on the public row saved without the confirm`);
+        await realClick(rowSel(PUBLIC_ID, "[data-me-cancel]"), "Cancel");
+        await until(async () => !(await confirmShown()), `${id}: Cancel did not close the confirm`);
+        assert(!(await publicSaved()), `${id}: Cancel saved the public provider`);
+        mark("public row: Add opened the confirm naming the origin, saved nothing; Cancel closed it");
+        // The positive path: Add, then the confirm's own button, saves it.
+        await realClick(rowSel(PUBLIC_ID, "[data-me-add]"), "Add on the public row");
+        await until(confirmShown, `${id}: the confirm did not reopen`);
+        await realClick(rowSel(PUBLIC_ID, "[data-me-confirm]"), "Confirm host and add");
+        await until(publicSaved, `${id}: Confirm host and add saved no provider`);
+        entry.negative.confirmedSaves = true;
+        mark("public row: Confirm host and add saved it");
+
+        // 5: Discover fills the Context window from max_model_len (the smallest window, for every model). The Base URL
+        // is typed with the keyboard into the field a real click focused.
+        await openCard(); // the card re-renders after Add
+        await openAddForm();
+        await realClick(`${CARD} #lpBaseUrl`, "the Base URL field", { clickCount: 3 });
+        await page.keyboard.type(fakeBaseUrl);
+        assert(await page.$eval(`${CARD} #lpBaseUrl`, (el, v) => el.value === v && document.activeElement === el, fakeBaseUrl), `${id}: typing did not put the base URL in the Base URL field`);
+        assert(await page.$eval(`${CARD} #lpCtx`, (el) => el.value === ""), `${id}: the Context window field is not empty before Discover`);
+        mark("Base URL typed");
+        await realClick(`${CARD} [data-lp-discover-form]`, "Discover");
         entry.discoveredCtx = await until(() => page.$eval(`${CARD} #lpCtx`, (el) => el.value).then((v) => v || null), `${id}: Discover did not fill the Context window`);
         assert(entry.discoveredCtx === "32768", `${id}: Context window is ${entry.discoveredCtx}, expected 32768`);
         entry.discoveredModels = await page.$eval(`${CARD} #lpModels`, (el) => el.value);

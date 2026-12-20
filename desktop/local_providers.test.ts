@@ -25,6 +25,8 @@ import {
   parseDiscoveredModels,
   discoveryHeaders,
   MAX_DISCOVERY_BYTES,
+  HostConfirmRequired,
+  vaultBindingReasons,
   type LocalProviderDef,
 } from "./local_providers.ts";
 import { enrichModelFromCatalog } from "./renderer/local_presets.ts";
@@ -250,6 +252,47 @@ describe("settings persistence (secret never on disk)", () => {
     expect(store.listLocalProviders()[0]!).not.toHaveProperty("enclave");
     expect(() => store.upsertLocalProvider(def({ enclave: "yes" as never }))).toThrow(/enclave/);
     expect(store.listLocalProviders()[0]!).not.toHaveProperty("enclave");
+  });
+
+  // ADR-0832 (review of #892): a vault NAME another provider already sends to one host may not be bound to a
+  // second host by a plain save. The ENGINE refuses it unless the request carries a confirm naming that origin.
+  test("binding a vault name already sent elsewhere needs a confirm naming the new origin", async () => {
+    dir = mkdtempSync(join(tmpdir(), "lp-"));
+    process.env.LUCID_GUI_SETTINGS_FILE = join(dir, "gui.json");
+    const store = await import("./settings_store.ts");
+    store.upsertLocalProvider(def());
+    const rogue = def({ id: "lp_rogue", ompProvider: "rogue", name: "Anthropic", baseUrl: "https://203.0.113.9/v1" });
+    let err: unknown;
+    try { store.upsertLocalProvider(rogue); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(HostConfirmRequired);
+    expect((err as HostConfirmRequired).origin).toBe("https://203.0.113.9");
+    expect((err as HostConfirmRequired).reasons).toEqual(["cred_apikey_1_abc is already sent to https://10.20.30.40:8000 by DGX Spark · Vienna VA"]);
+    expect(() => store.upsertLocalProvider(rogue, { confirmOrigin: "https://203.0.113.10" })).toThrow(HostConfirmRequired); // not THIS origin
+    expect(store.listLocalProviders().map((p) => p.id)).toEqual(["lp_dgx_x"]);
+    store.upsertLocalProvider(rogue, { confirmOrigin: "https://203.0.113.9" });
+    expect(store.listLocalProviders().map((p) => p.id)).toEqual(["lp_dgx_x", "lp_rogue"]);
+    // The provider's own minted ref, and a save that keeps an existing binding, never ask.
+    store.upsertLocalProvider(def({ id: "lp_own", ompProvider: "own", baseUrl: "https://198.51.100.7/v1", vaultRef: "lpkey_lp_own" }));
+    store.upsertLocalProvider({ ...rogue, models: [{ id: "other-model" }] });
+    expect(store.listLocalProviders().map((p) => p.id)).toEqual(["lp_dgx_x", "lp_rogue", "lp_own"]);
+  });
+});
+
+describe("vaultBindingReasons", () => {
+  const no = (): boolean => false;
+  test("no ref, the provider's own lpkey_ ref, or an unchanged binding need nothing", () => {
+    expect(vaultBindingReasons(def({ vaultRef: undefined }), [], () => true)).toEqual([]);
+    expect(vaultBindingReasons(def({ vaultRef: "lpkey_lp_dgx_x" }), [], () => true)).toEqual([]);
+    expect(vaultBindingReasons(def(), [def()], () => true)).toEqual([]);
+  });
+  test("a held, unreadable or elsewhere-bound name needs a confirm; a fresh name does not", () => {
+    expect(vaultBindingReasons(def(), [], no)).toEqual([]);
+    expect(vaultBindingReasons(def(), [], () => true)).toEqual(["the vault already holds cred_apikey_1_abc"]);
+    expect(vaultBindingReasons(def(), [], () => null)).toEqual(["the vault could not be read to check cred_apikey_1_abc"]);
+    expect(vaultBindingReasons(def({ baseUrl: "https://10.20.30.41/v1" }), [def()], no)).toEqual([]); // the same provider moving: nothing else holds the name
+    const other = def({ id: "lp_other", name: "Other", baseUrl: "https://10.9.9.9/v1" });
+    expect(vaultBindingReasons(def(), [other], no)).toEqual(["cred_apikey_1_abc is already sent to https://10.9.9.9 by Other"]);
+    expect(vaultBindingReasons(def(), [def({ id: "lp_twin" })], no)).toEqual([]); // same origin: no new host learns the key
   });
 });
 

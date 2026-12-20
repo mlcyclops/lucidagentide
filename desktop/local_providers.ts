@@ -242,6 +242,54 @@ export function validateLocalProvider(def: LocalProviderDef): string[] {
   return errs;
 }
 
+/** `scheme://host[:port]` of an http(s) base URL, or null. The unit a vault key is bound to. */
+export function baseUrlOrigin(url: string): string | null {
+  let u: URL;
+  try { u = new URL((url ?? "").trim()); } catch { return null; }
+  return u.protocol === "http:" || u.protocol === "https:" ? u.origin : null;
+}
+
+/** The vault ref the Local Providers card mints for a key the user types for ONE provider. Nothing else
+ *  stores under it, so binding it to that provider's host never needs a host confirm. */
+export function localProviderOwnVaultRef(id: string): string {
+  return `lpkey_${id}`;
+}
+
+/** Why saving `def` would send an EXISTING vault entry to a host the user has not confirmed for it.
+ *  [] when the save needs no confirm: no vaultRef, the provider's own minted ref, or the same binding the
+ *  stored provider already has. Otherwise one reason per conflict: the vault already holds the name (or
+ *  cannot be read, which counts as held: fail-closed), or another provider sends it to a different origin.
+ *  `vaultHas(ref)` is true/false, or null when the vault is unreadable. The engine refuses such a save
+ *  unless the request carries a confirm naming this exact origin (settings_store.upsertLocalProvider). */
+export function vaultBindingReasons(def: Pick<LocalProviderDef, "id" | "vaultRef" | "baseUrl">, providers: readonly LocalProviderDef[], vaultHas: (ref: string) => boolean | null): string[] {
+  const ref = def.vaultRef;
+  if (!ref || ref === localProviderOwnVaultRef(def.id)) return [];
+  const origin = baseUrlOrigin(def.baseUrl);
+  const prior = providers.find((p) => p.id === def.id);
+  if (prior && prior.vaultRef === ref && baseUrlOrigin(prior.baseUrl) === origin) return [];
+  const reasons: string[] = [];
+  const held = vaultHas(ref);
+  if (held !== false) reasons.push(held ? `the vault already holds ${ref}` : `the vault could not be read to check ${ref}`);
+  for (const p of providers) {
+    if (p.id === def.id || p.vaultRef !== ref) continue;
+    const other = baseUrlOrigin(p.baseUrl);
+    if (other !== origin) reasons.push(`${ref} is already sent to ${other ?? "another host"} by ${p.name}`);
+  }
+  return reasons;
+}
+
+/** The engine refused a save that needs the user to confirm `origin` (see vaultBindingReasons). Carries
+ *  the origin and the reasons so the route can hand both to the UI. */
+export class HostConfirmRequired extends Error {
+  readonly origin: string;
+  readonly reasons: string[];
+  constructor(origin: string, reasons: string[]) {
+    super(`confirm ${origin} before it receives this key: ${reasons.join("; ")}`);
+    this.origin = origin;
+    this.reasons = reasons;
+  }
+}
+
 /** Whether a provider is usable right now: enabled, valid, and (open OR its secret is present). */
 export function providerRunnable(def: LocalProviderDef, hasSecret: boolean): { ok: boolean; reason?: string } {
   if (!def.enabled) return { ok: false, reason: "disabled" };

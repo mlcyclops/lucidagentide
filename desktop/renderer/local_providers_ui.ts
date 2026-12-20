@@ -20,7 +20,7 @@ import {
   type LocalProviderDef,
 } from "../local_providers.ts";
 import { OMP_DEFAULT_THRESHOLD_KB, RESULT_WINDOW_FIXED_KB, type ResultWindow, type ResultWindowSetting } from "../result_window.ts"; // P-CTX.2b (ADR-0579)
-import type { ModelEndpointConfig, ModelEndpointScan } from "../model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
+import type { ModelEndpointConfig, ModelEndpointListing, ModelEndpointReview } from "../model_endpoints.ts"; // types only: the mailbox reader is engine code
 
 // CUI lockdown: the DGX enclave attestation, shown on the add form and on each internal provider's row.
 const ENCLAVE_LABEL = "DGX enclave host, CUI-authorized";
@@ -109,7 +109,7 @@ export function resultWindowControlHtml(v: ResultWindowControlView | null): stri
 /** The card body: intro + the list of providers + the add form. `vaultRefs` = the refs currently in the
  *  vault (so a provider shows "key in vault" vs "needs a key"); `isElectron` gates the key/vault affordances.
  *  `windowView` (P-CTX.2b) adds the tool-output window control under the list; null leaves it out. */
-export function localProvidersCardBody(providers: LocalProviderDef[], vaultRefs: Set<string>, isElectron: boolean, windowView: ResultWindowControlView | null = null, endpoints: ModelEndpointScan | null = null): string {
+export function localProvidersCardBody(providers: LocalProviderDef[], vaultRefs: Set<string>, isElectron: boolean, windowView: ResultWindowControlView | null = null, endpoints: ModelEndpointListing | null = null): string {
   const list = providers.length
     ? `<div class="lp-list">${providers.map((p) => providerRow(p, vaultRefs)).join("")}</div>`
     : `<div class="set-note">${icon("info", 12)} No local providers yet. Add a self-hosted or custom OpenAI-compatible endpoint below.</div>`;
@@ -121,7 +121,7 @@ export function localProvidersCardBody(providers: LocalProviderDef[], vaultRefs:
   return `
     <div class="set-note">${icon("info", 12)} Point LUCID at a self-hosted or custom OpenAI-compatible LLM - Ollama, llama.cpp, vLLM, LM Studio, or a box reached over a VPN tunnel (bring the tunnel up in your VPN client first). The endpoint + models live here; the API key goes only into the OS-encrypted vault. Changes apply on the next app restart.</div>
     ${list}
-    ${modelEndpointsHtml(endpoints, providers, vaultRefs)}
+    ${modelEndpointsHtml(endpoints, vaultRefs)}
     ${resultWindowControlHtml(windowView)}
     ${applyBtn}
     ${vaultWarn}
@@ -151,7 +151,7 @@ export function localProvidersCardBody(providers: LocalProviderDef[], vaultRefs:
 /** omp's window for a model that declares none (`toModelEntry` in local_providers.ts writes the same). */
 export const DEFAULT_CONTEXT_WINDOW = 8192;
 /** Below this a typed window is a typo ("8" for 8K), not a model: it would truncate every request silently. */
-const MIN_CONTEXT_WINDOW = 1024;
+export const MIN_CONTEXT_WINDOW = 1024;
 /** Same ceiling as discovery's `positiveInt`. */
 const MAX_CONTEXT_WINDOW = 100_000_000;
 
@@ -170,10 +170,13 @@ export function parseContextWindowField(raw: string | undefined): { value?: numb
 
 /** PURE: what Discover writes into the Context window field. The SMALLEST window the server reported,
  *  because the field applies to every model in the list and a window larger than what the server loaded
- *  truncates silently; "" when the server reported none, so the field is left as the user had it. */
+ *  truncates silently; "" when the server reported none, so the field is left as the user had it. Also ""
+ *  when the smallest is under MIN_CONTEXT_WINDOW: the field would refuse that value on Add, and a larger
+ *  one would overrun the small model, so the user decides. */
 export function contextFieldValue(models: LocalModelDef[]): string {
   const sizes = models.map((m) => m.contextWindow).filter((n): n is number => typeof n === "number" && n > 0);
-  return sizes.length ? String(Math.min(...sizes)) : "";
+  const least = sizes.length ? Math.min(...sizes) : 0;
+  return least >= MIN_CONTEXT_WINDOW ? String(least) : "";
 }
 
 export interface LpFormInput { name: string; baseUrl: string; auth: string; models: string; contextWindow?: string; headerName?: string; external?: boolean; enclave?: boolean }
@@ -215,49 +218,17 @@ export function draftFromForm(inp: LpFormInput, now: number): { def?: LocalProvi
 }
 
 // ── The Private AI Platform's model endpoint handoff (~/.omp/model_endpoints) ─────────────────────
+// The mailbox is untrusted, so the ENGINE decides what Add does (model_endpoints.ts planModelEndpointAdd)
+// and builds the provider itself; the card only shows the engine's review. The row puts the host up
+// front, says nothing that reads as a trust verdict, and keeps the confirm (when the engine asks for one)
+// in the row, naming the origin the key would go to.
 
-/** The saved provider an endpoint file already became, matched on its base URL (case and trailing
- *  slash insensitive), so the card shows "added" instead of offering a duplicate. */
-export function providerForEndpoint(cfg: ModelEndpointConfig, providers: LocalProviderDef[]): LocalProviderDef | undefined {
-  const norm = (u: string): string => u.trim().replace(/\/+$/, "").toLowerCase();
-  const want = norm(cfg.baseUrl);
-  return providers.find((p) => norm(p.baseUrl) === want);
-}
-
-/** PURE: the Local Provider an endpoint file becomes on Add. Auth is a bearer (or header) key read from
- *  the vault entry the file NAMES; with no name the provider is open. The key itself is never in the file
- *  and never here. A file written by the Private AI Platform for an internal box carries its enclave
- *  attestation, the same rule the voice handoff applies (`/^dgx-loader\b/`); the row's checkbox still
- *  lets the user withdraw it. Each model keeps the window the server declared; the catalog fills only
- *  what the file left out. */
-export function providerFromModelEndpoint(cfg: ModelEndpointConfig, now: number): LocalProviderDef {
-  const credential = cfg.auth.kind !== "none" ? cfg.auth.credentialName : undefined;
-  const authKind: LocalAuthKind = credential ? (cfg.auth.kind === "apikey" ? "apikey" : "bearer") : "none";
-  const enclave = cfg.zone === "internal" && /^dgx-loader\b/i.test(cfg.source ?? "");
-  return {
-    id: newLocalProviderId(cfg.id, now),
-    name: cfg.label,
-    ompProvider: slugify(cfg.id),
-    baseUrl: cfg.baseUrl,
-    api: "openai-completions",
-    authKind,
-    ...(credential ? { vaultRef: credential } : {}),
-    ...(authKind === "apikey" && cfg.auth.headerName ? { headerName: cfg.auth.headerName } : {}),
-    zone: cfg.zone,
-    ...(enclave ? { enclave: true } : {}),
-    models: cfg.models.map((m) => enrichModelFromCatalog({
-      id: m.id,
-      ...(m.name ? { name: m.name } : {}),
-      ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
-      ...(m.reasoning ? { reasoning: true } : {}),
-      ...(m.supportsTools !== undefined ? { supportsTools: m.supportsTools } : {}),
-      ...(m.compat ? { compat: m.compat } : {}),
-    })),
-    enabled: true,
-    createdAt: now,
-    updatedAt: now,
-  };
-}
+const HOST_NOTE: Record<ModelEndpointReview["hostClass"], string> = {
+  loopback: "this machine",
+  private: "a private-network address",
+  "link-local": "a link-local address",
+  public: "not this machine or a private-network address",
+};
 
 function endpointModelSummary(models: ModelEndpointConfig["models"]): string {
   const n = models.length;
@@ -272,40 +243,61 @@ function endpointModelSummary(models: ModelEndpointConfig["models"]): string {
   return `${n} model${n === 1 ? "" : "s"} \u00b7 ${head}${n > 3 ? " \u2026" : ""} \u00b7 ${ctx}`;
 }
 
-function endpointAuthPill(cfg: ModelEndpointConfig, vaultRefs: Set<string>): { label: string; tone: "ok" | "warn" } {
+/** The key part of an endpoint row: which vault entry it would send, stated, not judged. */
+function endpointKeyText(cfg: ModelEndpointConfig, vaultRefs: Set<string>): string {
   const ref = cfg.auth.kind !== "none" ? cfg.auth.credentialName : undefined;
-  if (!ref) return { label: "open \u00b7 no key", tone: "ok" };
-  return vaultRefs.has(ref) ? { label: `key ${ref} in vault`, tone: "ok" } : { label: `needs key ${ref}`, tone: "warn" };
+  if (!ref) return "no key";
+  return vaultRefs.has(ref) ? `sends vault entry ${ref}` : `sends vault entry ${ref} (not stored yet)`;
 }
 
-/** PURE: the endpoint files the Private AI Platform left in ~/.omp/model_endpoints, each with an Add
- *  button (or "added" once a provider has its base URL), plus one note naming any file that was skipped.
- *  Empty when the mailbox is empty or unreadable, so the card is unchanged for users without the platform. */
-export function modelEndpointsHtml(scan: ModelEndpointScan | null, providers: LocalProviderDef[], vaultRefs: Set<string>): string {
-  if (!scan || (!scan.endpoints.length && !scan.rejects.length)) return "";
-  const rows = scan.endpoints.map((cfg) => {
-    const pill = endpointAuthPill(cfg, vaultRefs);
-    const sub = `${cfg.baseUrl} \u00b7 ${endpointModelSummary(cfg.models)}`;
-    const action = providerForEndpoint(cfg, providers)
-      ? `<span class="lp-pill ok">added</span>`
-      : `<button class="btn-mini ok" data-me-add data-tip="Add this endpoint as a local provider">${icon("plus", 12)} Add</button>`;
+/** PURE: the in-row confirm the engine asked for. Names the origin the requests (and the key) would go
+ *  to and every reason; the button carries that exact origin back to the engine. */
+export function endpointConfirmHtml(cfg: ModelEndpointConfig, review: ModelEndpointReview): string {
+  const ref = cfg.auth.kind !== "none" ? cfg.auth.credentialName : undefined;
+  const what = `${review.action === "update" ? "Update" : "Add"} sends this provider's requests${ref ? ` and the key in vault entry ${ref}` : ""} to ${review.origin}.`;
+  return `<div class="lp-me-confirm" hidden>
+      <div class="set-note">${icon("shield", 12)} ${esc(`${what} Confirm only if you know this host. LUCID asks because ${review.confirm.join("; ")}.`)}</div>
+      <div class="lp-add-actions"><button class="btn-mini" data-me-cancel>Cancel</button><button class="btn-mini" data-me-confirm data-origin="${esc(review.origin)}">${icon("check", 12)} Confirm host and ${review.action === "update" ? "update" : "add"}</button></div>
+    </div>`;
+}
+
+/** PURE: the endpoint files the Private AI Platform left in ~/.omp/model_endpoints, as the engine reviewed
+ *  them: each row leads with its host, then the vault entry it would send, the base URL and models, and
+ *  offers Add (Update when the endpoint's provider exists with other settings; "added" when it is already
+ *  there). One note names any file that was skipped and any file past the scan's cap. Empty when the
+ *  mailbox is empty or unreadable, so the card is unchanged for users without the platform. An endpoint
+ *  the engine did not review gets no row: Add exists only where the engine decided what it does. */
+export function modelEndpointsHtml(listing: ModelEndpointListing | null, vaultRefs: Set<string>): string {
+  if (!listing || (!listing.endpoints.length && !listing.rejects.length && !listing.overflow)) return "";
+  const rows = listing.endpoints.map((cfg) => {
+    const review = listing.reviews.find((r) => r.id === cfg.id);
+    if (!review) return "";
+    const hostTip = `${review.host}: ${HOST_NOTE[review.hostClass]}`;
+    const sub = `${endpointKeyText(cfg, vaultRefs)} \u00b7 ${cfg.baseUrl} \u00b7 ${endpointModelSummary(cfg.models)}`;
+    const action = review.action === "added"
+      ? `<span class="lp-pill" title="${esc(`Saved as ${review.provider?.name ?? cfg.label}`)}">added</span>`
+      : review.action === "update"
+        ? `<button class="btn-mini" data-me-add data-tip="${esc(`Update ${review.provider?.name ?? cfg.label} from this file`)}">${icon("refresh", 12)} Update</button>`
+        : `<button class="btn-mini" data-me-add data-tip="Add this endpoint as a local provider">${icon("plus", 12)} Add</button>`;
     return `<div class="lp-row-wrap" data-me-id="${esc(cfg.id)}">
       <div class="lp-row">
         <div class="lp-meta">
-          <div class="lp-name"><span class="lp-name-tx" title="${esc(cfg.label)}">${esc(cfg.label)}</span><span class="lp-pill ${pill.tone}" title="${esc(pill.label)}">${esc(pill.label)}</span></div>
+          <div class="lp-name"><span class="lp-name-tx" title="${esc(cfg.label)}">${esc(cfg.label)}</span><span class="lp-pill lp-host${review.hostClass === "public" ? " warn" : ""}" title="${esc(hostTip)}">${esc(review.host)}</span></div>
           <div class="lp-sub" title="${esc(sub)}">${esc(sub)}</div>
         </div>
         ${action}
       </div>
+      ${review.confirm.length && review.action !== "added" ? endpointConfirmHtml(cfg, review) : ""}
     </div>`;
   }).join("");
-  const skipped = scan.rejects.length
-    ? `<div class="set-note">${icon("info", 12)} ${esc(`Skipped ${scan.rejects.length} endpoint file${scan.rejects.length === 1 ? "" : "s"}: ${scan.rejects.map((r) => `${r.file} (${r.reason})`).join("; ")}`)}</div>`
-    : "";
+  const skippedText = [
+    listing.rejects.length ? `Skipped ${listing.rejects.length} endpoint file${listing.rejects.length === 1 ? "" : "s"}: ${listing.rejects.map((r) => `${r.file} (${r.reason})`).join("; ")}.` : "",
+    listing.overflow ? `${listing.overflow} more endpoint file${listing.overflow === 1 ? " was" : "s were"} not read: LUCID reads at most ${listing.endpoints.length + listing.rejects.length} per scan.` : "",
+  ].filter(Boolean).join(" ");
   return `
-    <div class="set-note">${icon("info", 12)} Model endpoints the Private AI Platform sent to this machine (~/.omp/model_endpoints). Add one to put its models in the picker; a keyed endpoint reads its key from the vault entry it names.</div>
+    <div class="set-note">${icon("info", 12)} Model endpoint files in ~/.omp/model_endpoints, written by the Private AI Platform or by any program on this machine. Check the host before you add one: Add puts its models in the picker and sends the key in the vault entry it names to that host.</div>
     ${rows ? `<div class="lp-list">${rows}</div>` : ""}
-    ${skipped}`;
+    ${skippedText ? `<div class="set-note">${icon("info", 12)} ${esc(skippedText)}</div>` : ""}`;
 }
 
 // ── P-LOCAL.6: what the endpoint answered, turned into something the UI can use ──────────────────
