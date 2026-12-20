@@ -74,6 +74,7 @@ Every overlay a PR adds names its tier here. Settings currently has no tier: it 
 | Settings | 97, 98 | `#setScrim`, `#settings` window or panel (ADR-0615); popovers opened from Settings lift to 99 |
 | Sheet | 110, 111, 115, 120, 121 | `.fb-scrim`/`.fb` (4935-4939), `.plg-layer` (1975), `.dod-scrim`/`.fb.dod` (5657) |
 | Coach | 142 | `.coach-card` tour (3572) |
+| Update card | 190 | `.upd-card` (P-UPDATE.1, ADR-0741): under Modal and Ask Lucid. It is held (hidden) while a modal, the coach tour, the palette or a goal dialog is open, and moves clear of Ask Lucid in every dock mode, the composer row (input, Send, tools) and the rail; when no spot clears them (narrow window with Ask Lucid open) it is held too and the About rail button shows a dot (`#railAbout[data-upd-held]`) until there is room, so it never covers another control |
 | Modal | 200 | `.modal-ov` (4130), `.figma-scrim` (1853), `.mkt-scrim` (1937), `.goal-scrim` (2127) |
 | Ask Lucid | 250 | `.ald`, `.ald-pill` (7999, 8050); popovers opened from inside it lift to 251 (`popoverLayer`, ADR-0632); when docked, `.viz-view` and `.orbit-view` end at its edge |
 | Global search | 255, 256 | `#scrim`, `.palette` (P-SEARCH.1, ADR-0746): the box the user just opened is on top, above a docked or floating Ask Lucid and its popovers; `/` stays closed while a modal or Ask Lucid holds focus |
