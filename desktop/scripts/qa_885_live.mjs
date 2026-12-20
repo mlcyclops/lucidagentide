@@ -146,6 +146,12 @@ async function startEngine({ managed = null, pathFirst = null } = {}) {
     child.on("exit", (code) => { clearTimeout(timer); fail(new Error(`engine launcher exited ${code}:\n${out}`)); });
   });
   const fleet = JSON.parse(readFileSync(join(QA_ROOT, "fleet.json"), "utf8"));
+  // master's start_qa_fleet.mjs writes no enginePid: the engine is the launcher's child running desktop/dev.ts.
+  if (!fleet.enginePid && WIN) {
+    const kid = snapshot().find((p) => p.ParentProcessId === child.pid && typeof p.CommandLine === "string" && p.CommandLine.includes("dev.ts"));
+    fleet.enginePid = kid?.ProcessId ?? null;
+    log(`enginePid from the process table: ${fleet.enginePid}`);
+  }
   const base = `http://127.0.0.1:${PORT}/`;
   const html = await (await fetch(base)).text();
   const token = /<meta name="lucid-token" content="([^"]+)"/.exec(html)?.[1] ?? "";
@@ -481,6 +487,10 @@ async function phaseTerminal() {
 
 // ── phase: performance ──────────────────────────────────────────────────────────────────────────────────────
 
+/** One decimal, or null when the engine's stats could not be read. */
+const fix1 = (v) => (typeof v === "number" && Number.isFinite(v) ? +v.toFixed(1) : null);
+/** The engine's CPU share between two stats samples, or null when either is missing. */
+const cpuPct = (a, b) => (a.cpuS === null || b.cpuS === null || b.at <= a.at ? null : +(((b.cpuS - a.cpuS) / ((b.at - a.at) / 1000)) * 100).toFixed(2));
 const pct = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))] : null; };
 
 function browserPath() {
@@ -529,7 +539,7 @@ async function phasePerf() {
     const i0 = engineStats(e.pid);
     await pause(IDLE_S * 1000);
     const i1 = engineStats(e.pid);
-    results.perf.idle = { seconds: IDLE_S, rssMB: +i1.rssMB.toFixed(1), cpuPct: +(((i1.cpuS - i0.cpuS) / ((i1.at - i0.at) / 1000)) * 100).toFixed(2), handles: i1.handles, descendants: i1.descendants };
+    results.perf.idle = { seconds: IDLE_S, enginePid: e.pid, rssMB: fix1(i1.rssMB), cpuPct: cpuPct(i0, i1), handles: i1.handles, descendants: i1.descendants };
 
     const routes = ["/api/fleet/status", "/api/jobs", "/api/worktrees", "/api/terminal", "/api/attention", "/api/xagents"];
     results.perf.routes = {};
@@ -571,19 +581,20 @@ async function phasePerf() {
     await poller;
     results.perf.rendererLoad = await rendererLoad;
     const last = samples[samples.length - 1];
-    const firstHalf = samples.slice(1, Math.ceil(samples.length / 2)).map((s) => s.rssMB);
-    const secondHalf = samples.slice(Math.ceil(samples.length / 2)).map((s) => s.rssMB);
-    const mean = (xs) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+    const rss = (xs) => xs.map((s) => s.rssMB).filter((v) => v !== null);
+    const firstHalf = rss(samples.slice(1, Math.ceil(samples.length / 2)));
+    const secondHalf = rss(samples.slice(Math.ceil(samples.length / 2)));
+    const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
     results.perf.load = {
-      seconds: PERF_S, lanes: lanes.length,
-      cpuPct: +(((last.cpuS - t0.cpuS) / ((last.at - t0.at) / 1000)) * 100).toFixed(2),
-      rssStartMB: +t0.rssMB.toFixed(1), rssEndMB: +last.rssMB.toFixed(1), rssMaxMB: +Math.max(...samples.map((s) => s.rssMB)).toFixed(1),
-      rssFirstHalfMeanMB: +mean(firstHalf).toFixed(1), rssSecondHalfMeanMB: +mean(secondHalf).toFixed(1),
-      handlesStart: t0.handles, handlesEnd: last.handles, descendantsEnd: last.descendants, treeRssEndMB: +last.treeRssMB.toFixed(1),
+      seconds: PERF_S, lanes: lanes.length, enginePid: e.pid,
+      cpuPct: cpuPct(t0, last),
+      rssStartMB: fix1(t0.rssMB), rssEndMB: fix1(last.rssMB), rssMaxMB: fix1(rss(samples).length ? Math.max(...rss(samples)) : null),
+      rssFirstHalfMeanMB: fix1(mean(firstHalf)), rssSecondHalfMeanMB: fix1(mean(secondHalf)),
+      handlesStart: t0.handles, handlesEnd: last.handles, descendantsEnd: last.descendants, treeRssEndMB: fix1(last.treeRssMB),
       statusP50: +pct(lat.status, 50).toFixed(2), statusP95: +pct(lat.status, 95).toFixed(2),
       reviewP50: lat.review.length ? +pct(lat.review, 50).toFixed(2) : null, reviewP95: lat.review.length ? +pct(lat.review, 95).toFixed(2) : null,
       pushP50: lat.push.length ? +pct(lat.push, 50).toFixed(2) : null, pushP95: lat.push.length ? +pct(lat.push, 95).toFixed(2) : null,
-      samples: samples.map((s) => ({ t: Math.round((s.at - t0.at) / 1000), rssMB: +s.rssMB.toFixed(1), handles: s.handles, descendants: s.descendants })),
+      samples: samples.map((s) => ({ t: Math.round((s.at - t0.at) / 1000), rssMB: fix1(s.rssMB), handles: s.handles, descendants: s.descendants })),
     };
   } catch (err) { results.notes.push(`perf: ${String(err).slice(0, 300)}`); } finally {
     try { await r?.browser?.disconnect(); } catch { /* gone */ }
