@@ -109,7 +109,7 @@ describe("the endpoint file", () => {
     writeEngineEndpoint(path, 5319);
     expect(readEnginePort(path)).toBe(5319);
     expect(() => writeEngineEndpoint(path, 70000)).toThrow(RangeError);
-    expect(existsSync(path)).toBe(false); // a failed publish leaves no stale port behind (review of #868)
+    expect(readdirSync(dir)).toEqual([]); // a failed publish leaves no stale port (or temp file) behind (review of #868)
     writeEngineEndpoint(path, 5319);
     for (const bad of ["", "[]", "null", "{\"v\":2,\"port\":5319}", "{\"v\":1,\"port\":0}", "{\"v\":1,\"port\":\"5319\"}", "{\"v\":1,\"port\":5319.5}"]) {
       writeFileSync(path, bad);

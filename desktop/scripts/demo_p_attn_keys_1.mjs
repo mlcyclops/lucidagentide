@@ -463,7 +463,8 @@ if (process.argv[1]?.endsWith("demo_p_attn_keys_1.mjs")) {
   const url = process.env.LUCID_DEMO_URL;
   if ((!endpoint && !browserURL) || !url) throw new Error("Set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to an isolated QA browser and engine.");
   assert127(url);
-  const qaRoot = process.env.LUCID_DEMO_QA_ROOT || join(tmpdir(), `lucid-qa-fleet-${new URL(url).port}`);
+  // The QA root as the launcher recorded it in fleet.json (not rebuilt from tmpdir(): CodeQL js/insecure-temporary-file).
+  const qaRoot = process.env.LUCID_DEMO_QA_ROOT || JSON.parse(readFileSync(join(tmpdir(), `lucid-qa-fleet-${new URL(url).port}`, "fleet.json"), "utf8")).root;
   if (!existsSync(join(qaRoot, "fleet.json"))) throw new Error(`No QA engine root at ${qaRoot} (start one with bun desktop/scripts/fleet_demo/start_qa_fleet.mjs <port>, or set LUCID_DEMO_QA_ROOT).`);
   const { default: puppeteer } = await import("puppeteer-core");
   const browser = await puppeteer.connect({ ...(endpoint ? { browserWSEndpoint: endpoint } : { browserURL }), defaultViewport: null, protocolTimeout: 180_000 });
