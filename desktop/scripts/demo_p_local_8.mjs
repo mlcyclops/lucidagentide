@@ -32,7 +32,7 @@
 // Writes <out>/result.json and one screenshot per case; exits 1 on any failure.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -496,7 +496,9 @@ async function bootEngine(repo, port) {
     if (child.exitCode !== null) throw new Error(`QA engine exited (${child.exitCode}):\n${log}`);
     if (Date.now() > end) { killTree(child); throw new Error(`QA engine not ready in time:\n${log}`); }
   }
-  return { child, home: join(tmpdir(), `lucid-qa-fleet-${port}`, "home"), url: `http://127.0.0.1:${port}/` };
+  // The QA root as the launcher recorded it in fleet.json (not rebuilt from tmpdir(): CodeQL js/insecure-temporary-file).
+  const { root } = JSON.parse(readFileSync(join(tmpdir(), `lucid-qa-fleet-${port}`, "fleet.json"), "utf8"));
+  return { child, home: join(root, "home"), url: `http://127.0.0.1:${port}/` };
 }
 
 async function bootBrowser(cdpPort, url) {
