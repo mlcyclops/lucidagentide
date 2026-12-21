@@ -7819,23 +7819,24 @@ async function addLocalProviderFromForm(): Promise<void> {
 
 /** Add (or update) the provider a model endpoint file describes. The mailbox is untrusted, so the ENGINE
  *  re-reads the file and builds the provider; this sends only the endpoint id. When the engine's review
- *  wants the host confirmed, Add opens the row's confirm (which names the origin) instead, and only that
- *  confirm's button sends the origin back. Never touches the vault: the provider's Key button stores a key
- *  under the name the file gave. */
-async function addLocalProviderFromEndpoint(wrap: HTMLElement, confirmOrigin?: string): Promise<void> {
+ *  wants the host confirmed, Add opens the row's confirm (which names the origin and vault entry) instead,
+ *  and only that confirm's button sends both back; the engine asks again if the file changed meanwhile.
+ *  Never touches the vault: the provider's Key button stores a key under the name the file gave. */
+async function addLocalProviderFromEndpoint(wrap: HTMLElement, confirm?: { origin: string; vaultRef: string }): Promise<void> {
   const id = wrap.dataset.meId ?? "";
   const openConfirm = (root: ParentNode): boolean => {
     const box = root.querySelector(".lp-me-confirm") as HTMLElement | null;
     if (box) box.hidden = false;
     return !!box;
   };
-  if (!confirmOrigin && openConfirm(wrap)) return;
+  if (!confirm && openConfirm(wrap)) return;
   const buttons = [...wrap.querySelectorAll("button")];
   for (const b of buttons) b.disabled = true; // one request per click: a double click cannot race a second save
-  const r = await bridge.modelEndpointAdd(id, confirmOrigin).catch(() => null);
+  const r = await bridge.modelEndpointAdd(id, confirm).catch(() => null);
   for (const b of buttons) b.disabled = false;
   if (r?.status === "confirm") {
-    // The vault or the provider list changed since the card was drawn: redraw it with the engine's new review.
+    // The file, the vault or the provider list changed since the card was drawn: redraw it with the engine's
+    // new review, whose confirm names what the engine sees now.
     await hydrateLocalProviders();
     const fresh = document.querySelector(`#setBody [data-me-id="${CSS.escape(id)}"]`);
     if (!fresh || !openConfirm(fresh)) showToast({ tone: "warn", title: "Confirm the host first", desc: r.review?.confirm.join("; ") ?? "" });
@@ -7911,8 +7912,8 @@ async function discoverLocalProviderModels(): Promise<void> {
   showToast({ tone: "ok", title: `Found ${models.length} model${models.length === 1 ? "" : "s"}`, desc: `${extra}. Edit the list if you only want some of them.` });
 }
 
-/** P-LOCAL.6: refresh a SAVED provider's model list from its endpoint. Authenticates from the vault
- *  (main injected the secret into the engine's env at spawn), so a credentialed box works here. */
+/** P-LOCAL.6: refresh a SAVED provider's model list from its endpoint. The engine authenticates with the
+ *  engine-vault entry the provider names now (ADR-0832), so a credentialed box works here. */
 async function rediscoverLocalProvider(id: string): Promise<void> {
   const def = state.localProviders.find((p) => p.id === id);
   if (!def) return;
@@ -7920,7 +7921,7 @@ async function rediscoverLocalProvider(id: string): Promise<void> {
   const r = await bridge.localProviderDiscover({ id }).catch(() => null);
   if (!r?.reachable) { showToast({ tone: "danger", title: "Not reachable", desc: r?.error ?? "no response." }); return; }
   if (r.authRequired) {
-    showToast({ tone: "warn", title: "The endpoint refused the key", desc: "Add or update the key with the Key button, then restart LUCID so the engine picks it up." });
+    showToast({ tone: "warn", title: "The endpoint refused the key", desc: "Add or update the key with the Key button, then try again." });
     return;
   }
   const { def: next, added, removed } = providerWithDiscovered(def, r.models ?? [], Date.now());
@@ -20456,7 +20457,7 @@ function wire(): void {
     if (t.closest("[data-lp-add]")) { await addLocalProviderFromForm(); return; }
     if (t.closest("[data-me-add]")) { const w = t.closest("[data-me-id]") as HTMLElement | null; if (w) await addLocalProviderFromEndpoint(w); return; }
     const meConfirm = t.closest("[data-me-confirm]") as HTMLElement | null;
-    if (meConfirm) { const w = meConfirm.closest("[data-me-id]") as HTMLElement | null; if (w && meConfirm.dataset.origin) await addLocalProviderFromEndpoint(w, meConfirm.dataset.origin); return; }
+    if (meConfirm) { const w = meConfirm.closest("[data-me-id]") as HTMLElement | null; if (w && meConfirm.dataset.origin) await addLocalProviderFromEndpoint(w, { origin: meConfirm.dataset.origin, vaultRef: meConfirm.dataset.vaultRef ?? "" }); return; }
     if (t.closest("[data-me-cancel]")) { const box = t.closest(".lp-me-confirm") as HTMLElement | null; if (box) box.hidden = true; return; }
     // P-STT.2b: managed offline Whisper - one button downloads (if needed) + starts the local server + wires STT.
     if (t.closest("[data-whisper-start]")) {

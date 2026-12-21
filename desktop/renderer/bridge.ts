@@ -1085,9 +1085,10 @@ export interface LucidBridge {
    *  fail-closed, the files that were skipped and why, and the engine's review of what Add would do. */
   modelEndpoints(): Promise<ModelEndpointListing | null>;
   /** Add (or update) the provider an endpoint file describes. The ENGINE builds it from the file; this
-   *  sends only the id and, once the user confirmed the host, its origin. `status: "confirm"` means the
-   *  review lists why the host needs that confirm and nothing was saved. */
-  modelEndpointAdd(id: string, confirmOrigin?: string): Promise<{
+   *  sends only the id and, once the user confirmed, the origin AND vault entry ("" for none) they saw.
+   *  `status: "confirm"` means nothing was saved: the review lists why, and names the origin and vault
+   *  entry the engine now sees (a file rewritten since the row was drawn asks again). */
+  modelEndpointAdd(id: string, confirm?: { origin: string; vaultRef: string }): Promise<{
     status?: "saved" | "updated" | "added" | "confirm"; review?: ModelEndpointReview;
     provider?: { id: string; name: string; vaultRef: string | null }; errors?: string[];
   } | null>;
@@ -2314,7 +2315,7 @@ export const bridge: LucidBridge = {
   localProviderTest: (baseUrl) => post("/api/local-providers/test", { baseUrl }), // P-LOCAL.3 polish
   localProviderDiscover: (input) => post("/api/local-providers/discover", input), // P-LOCAL.6 (no key in the body)
   modelEndpoints: () => getData("/api/model-endpoints"), // the Private AI Platform's handoff mailbox
-  modelEndpointAdd: (id, confirmOrigin) => post("/api/model-endpoints/add", { id, ...(confirmOrigin ? { confirmOrigin } : {}) }), // engine builds the provider
+  modelEndpointAdd: (id, confirm) => post("/api/model-endpoints/add", { id, ...(confirm ? { confirmOrigin: confirm.origin, confirmVaultRef: confirm.vaultRef } : {}) }), // engine builds the provider
   relaunch: () => (shell?.relaunch ? shell.relaunch() : Promise.resolve()), // P-LOCAL.3 polish (Electron only)
   figmaImport: (fileUrl, pat) => post("/api/figma/import", { fileUrl, ...(pat ? { pat } : {}) }), // P-FIGMA.1
   designDoc: () => getData("/api/design"), // P-FIGMA.2

@@ -251,13 +251,14 @@ function endpointKeyText(cfg: ModelEndpointConfig, vaultRefs: Set<string>): stri
 }
 
 /** PURE: the in-row confirm the engine asked for. Names the origin the requests (and the key) would go
- *  to and every reason; the button carries that exact origin back to the engine. */
-export function endpointConfirmHtml(cfg: ModelEndpointConfig, review: ModelEndpointReview): string {
-  const ref = cfg.auth.kind !== "none" ? cfg.auth.credentialName : undefined;
-  const what = `${review.action === "update" ? "Update" : "Add"} sends this provider's requests${ref ? ` and the key in vault entry ${ref}` : ""} to ${review.origin}.`;
+ *  to, the vault entry the ENGINE reviewed (not the file as the card read it) and every reason; the button
+ *  carries that exact origin and vault entry back, so a file rewritten since then asks again. */
+export function endpointConfirmHtml(review: ModelEndpointReview): string {
+  const ref = review.vaultRef;
+  const what = `${review.action === "update" ? "Update" : "Add"} sends this provider's requests${ref ? ` and the key in vault entry ${ref}` : " (no key)"} to ${review.origin}.`;
   return `<div class="lp-me-confirm" hidden>
       <div class="set-note">${icon("shield", 12)} ${esc(`${what} Confirm only if you know this host. LUCID asks because ${review.confirm.join("; ")}.`)}</div>
-      <div class="lp-add-actions"><button class="btn-mini" data-me-cancel>Cancel</button><button class="btn-mini" data-me-confirm data-origin="${esc(review.origin)}">${icon("check", 12)} Confirm host and ${review.action === "update" ? "update" : "add"}</button></div>
+      <div class="lp-add-actions"><button class="btn-mini" data-me-cancel>Cancel</button><button class="btn-mini" data-me-confirm data-origin="${esc(review.origin)}" data-vault-ref="${esc(ref)}">${icon("check", 12)} Confirm host and ${review.action === "update" ? "update" : "add"}</button></div>
     </div>`;
 }
 
@@ -287,12 +288,12 @@ export function modelEndpointsHtml(listing: ModelEndpointListing | null, vaultRe
         </div>
         ${action}
       </div>
-      ${review.confirm.length && review.action !== "added" ? endpointConfirmHtml(cfg, review) : ""}
+      ${review.confirm.length && review.action !== "added" ? endpointConfirmHtml(review) : ""}
     </div>`;
   }).join("");
   const skippedText = [
     listing.rejects.length ? `Skipped ${listing.rejects.length} endpoint file${listing.rejects.length === 1 ? "" : "s"}: ${listing.rejects.map((r) => `${r.file} (${r.reason})`).join("; ")}.` : "",
-    listing.overflow ? `${listing.overflow} more endpoint file${listing.overflow === 1 ? " was" : "s were"} not read: LUCID reads at most ${listing.endpoints.length + listing.rejects.length} per scan.` : "",
+    listing.overflow ? `${listing.overflow} more endpoint file${listing.overflow === 1 ? " was" : "s were"} not read: LUCID reads a bounded number per scan.` : "",
   ].filter(Boolean).join(" ");
   return `
     <div class="set-note">${icon("info", 12)} Model endpoint files in ~/.omp/model_endpoints, written by the Private AI Platform or by any program on this machine. Check the host before you add one: Add puts its models in the picker and sends the key in the vault entry it names to that host.</div>

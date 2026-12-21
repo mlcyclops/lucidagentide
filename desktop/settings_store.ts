@@ -619,9 +619,10 @@ export function vaultHoldsRef(ref: string): boolean | null {
 }
 /** Add or update (by id) a Local Provider. Validates first (invalid → throws, never persisted) and
  *  writes a CLEAN copy carrying only known fields (no inline secret can ride along). A save that would
- *  send an existing vault entry to a new host (vaultBindingReasons) throws HostConfirmRequired unless
- *  `confirmOrigin` names that exact origin: the user saw the host and said yes. */
-export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin?: string } = {}): LocalProviderDef {
+ *  send an existing vault entry to a new host, or rebind a keyed provider (vaultBindingReasons), throws
+ *  HostConfirmRequired unless `confirmOrigin` names that exact origin AND `confirmVaultRef` that exact vault
+ *  entry ("" for none): the user saw both and said yes. A confirm for anything else is no confirm. */
+export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin?: string; confirmVaultRef?: string } = {}): LocalProviderDef {
   const clean: LocalProviderDef = {
     id: def.id, name: def.name?.trim() ?? "", ompProvider: def.ompProvider, baseUrl: def.baseUrl?.trim() ?? "",
     api: def.api, authKind: def.authKind, vaultRef: def.vaultRef || undefined, headerName: def.headerName?.trim() || undefined,
@@ -650,7 +651,8 @@ export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin
   const s = load(); s.localProviders = s.localProviders ?? [];
   const reasons = vaultBindingReasons(clean, s.localProviders, vaultHoldsRef);
   const origin = baseUrlOrigin(clean.baseUrl) ?? clean.baseUrl;
-  if (reasons.length && opts.confirmOrigin !== origin) throw new HostConfirmRequired(origin, reasons);
+  const vaultRef = clean.vaultRef ?? "";
+  if (reasons.length && (opts.confirmOrigin !== origin || opts.confirmVaultRef !== vaultRef)) throw new HostConfirmRequired(origin, vaultRef, reasons);
   const i = s.localProviders.findIndex((x) => x.id === clean.id);
   if (i >= 0) s.localProviders[i] = clean; else s.localProviders.push(clean);
   save(s); return clean;

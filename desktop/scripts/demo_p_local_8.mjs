@@ -13,14 +13,16 @@
 //   1. each valid file shows one row leading with its host, then the vault entry it would send, base URL, model ids
 //      and context window; the public host's pill is marked; no row shows a green "in vault" verdict;
 //   2. the two bad files add no row, the card names them as skipped, and the page throws nothing;
-//   3. Add on the loopback row is the topmost element at its own center (document.elementFromPoint) and a real click
-//      saves a provider whose vaultRef is the file's credential NAME, with no enclave attestation (read back from
-//      GET /api/local-providers), then shows "added";
+//   3. Add on the loopback row is the topmost element at its own center (document.elementFromPoint). The file is
+//      keyed, so a real click opens the in-row confirm and saves nothing; the confirm's button carries exactly the
+//      row's origin and vault entry, and its real click saves a provider whose vaultRef is the file's credential
+//      NAME, with no enclave attestation (read back from GET /api/local-providers), then the row shows "added";
 //   4. NEGATIVE: the public file names the vault entry that provider now sends to 127.0.0.1. The engine refuses it
-//      without a confirm naming https://llm.example.com (POST /api/model-endpoints/add answers "confirm"; a direct
-//      POST /api/local-providers binding that name to that host, or confirming another origin, is refused). In the UI,
-//      Add opens the in-row confirm naming the origin and saves nothing; Cancel closes it; Add then "Confirm host and
-//      add" saves it;
+//      without a confirm naming https://llm.example.com AND that vault entry (POST /api/model-endpoints/add answers
+//      "confirm" with no confirm, with the origin alone, with the origin and "no key", and with another origin; a
+//      direct POST /api/local-providers binding that name to that host is refused with no confirm and with the
+//      origin alone). In the UI, Add opens the in-row confirm, whose button carries exactly that origin and vault
+//      entry, and saves nothing; Cancel closes it; Add then "Confirm host and add" saves it;
 //   5. the add form has a Context window field (#lpCtx) and Discover, after the Base URL is typed, fills it from a fake
 //      /models answer's max_model_len (the smallest one, 32768);
 //   6. auditBoxes (demo_p_spacing_1.mjs) finds no spacing problem on the Local Providers card.
@@ -418,21 +420,23 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
         const confirmShown = () => page.$eval(rowSel(PUBLIC_ID, ".lp-me-confirm"), (b) => !b.hidden && b.getBoundingClientRect().height > 0).catch(() => false);
         const publicSaved = async () => (await providers()).some((p) => p.baseUrl === `${PUBLIC_ORIGIN}/v1`);
 
-        // 3: Add is topmost at its center; a real click saves the provider with vaultRef = the vault NAME and no
-        // enclave attestation (the file claims dgx-loader and internal; that is never trusted).
-        // Loopback with a fresh vault name needs no confirm. Where the engine asks anyway (an unreadable vault counts as
-        // holding the name), the user confirms the host the way the row offers, and the demo records that it did.
+        // 3: Add is topmost at its center. The file is keyed, so the engine asks for a confirm even on loopback with a
+        // fresh vault name: Add opens the in-row confirm and saves nothing. The confirm's button carries exactly this
+        // row's origin and vault entry; its click saves the provider with vaultRef = the vault NAME and no enclave
+        // attestation (the file claims dgx-loader and internal; that is never trusted).
         const add = await realClick(rowSel(GOOD_ID, "[data-me-add]"), "Add");
         entry.addHit = add.hit;
         const goodConfirmShown = () => page.$eval(rowSel(GOOD_ID, ".lp-me-confirm"), (b) => !b.hidden && b.getBoundingClientRect().height > 0).catch(() => false);
         const findSaved = async () => (await providers()).find((p) => p.baseUrl === fakeBaseUrl);
-        entry.goodNeededConfirm = await until(async () => (await findSaved()) ? "no" : (await goodConfirmShown()) ? "yes" : null, `${id}: Add saved no provider and opened no confirm`) === "yes";
-        if (entry.goodNeededConfirm) {
-          await realClick(rowSel(GOOD_ID, "[data-me-confirm]"), "Confirm host and add (loopback row)");
-          mark("the engine asked to confirm the loopback host; confirmed");
-        }
+        await until(goodConfirmShown, `${id}: Add on the keyed loopback row did not open its confirm`);
+        await pause(500);
+        assert(!(await findSaved()), `${id}: Add on the keyed loopback row saved without the confirm`);
+        const goodConfirm = await page.$eval(rowSel(GOOD_ID, "[data-me-confirm]"), (b, cred, origin) => b.dataset.origin === origin && b.dataset.vaultRef === cred, CRED, new URL(fakeBaseUrl).origin);
+        assert(goodConfirm, `${id}: the loopback row's confirm does not carry exactly its origin and ${CRED}`);
+        await realClick(rowSel(GOOD_ID, "[data-me-confirm]"), "Confirm host and add (loopback row)");
+        mark("keyed loopback row: Add opened the confirm and saved nothing; Confirm saved it");
         const saved = await until(findSaved, `${id}: Add saved no provider`);
-        entry.saved = { vaultRefIsCred: saved.vaultRef === CRED, bearer: saved.authKind === "bearer", models: saved.models.length, enclave: saved.enclave === true };
+        entry.saved = { vaultRefIsCred: saved.vaultRef === CRED, bearer: saved.authKind === "bearer", twoModels: saved.models.length === 2, enclave: saved.enclave === true };
         assert(entry.saved.vaultRefIsCred, `${id}: the saved provider's vaultRef is not ${CRED}`);
         assert(entry.saved.bearer, `${id}: the saved provider is not bearer auth`);
         assert(!entry.saved.enclave, `${id}: Add set the enclave attestation from the file`);
@@ -440,29 +444,40 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
         mark(`Add saved vaultRef=${CRED}, no enclave`);
 
         // 4 (NEGATIVE): the planted public file names the vault entry that provider now sends to 127.0.0.1.
-        // Engine first, straight from this process: no confirm, a direct upsert, and a confirm for another origin
-        // are all refused, and nothing is saved.
+        // Engine first, straight from this process: no confirm, a confirm naming only the origin, the origin with "no
+        // key", another origin, and a direct upsert (no confirm, origin only) are all refused; nothing is saved.
         const viaAdd = await api("/api/model-endpoints/add", { id: PUBLIC_ID });
         const sentElsewhere = `${CRED} is already sent to ${new URL(fakeBaseUrl).origin} by QA DGX vLLM`;
         entry.negative = {
-          addAnswersConfirm: viaAdd?.data?.status === "confirm" && viaAdd.data.review?.origin === PUBLIC_ORIGIN,
+          addAnswersConfirm: viaAdd?.data?.status === "confirm" && viaAdd.data.review?.origin === PUBLIC_ORIGIN && viaAdd.data.review?.vaultRef === CRED,
           addNamesPublicHost: !!viaAdd?.data?.review?.confirm?.includes("llm.example.com is not this machine or a private-network address"),
           addNamesBinding: !!viaAdd?.data?.review?.confirm?.includes(sentElsewhere),
         };
         const forged = { ...saved, id: "lp_qa_forged", ompProvider: "qa_forged", name: "QA Forged", baseUrl: `${PUBLIC_ORIGIN}/v1` };
         const direct = await api("/api/local-providers", { provider: forged });
-        entry.negative.directUpsertRefused = direct?.ok === false && direct?.data?.confirm?.origin === PUBLIC_ORIGIN;
-        const wrongOrigin = await api("/api/model-endpoints/add", { id: PUBLIC_ID, confirmOrigin: "https://llm.example.org" });
+        entry.negative.directUpsertRefused = direct?.ok === false && direct?.data?.confirm?.origin === PUBLIC_ORIGIN && direct?.data?.confirm?.vaultRef === CRED;
+        const directOriginOnly = await api("/api/local-providers", { provider: forged, confirmOrigin: PUBLIC_ORIGIN });
+        entry.negative.directOriginOnlyRefused = directOriginOnly?.ok === false && !!directOriginOnly?.data?.confirm;
+        const originOnly = await api("/api/model-endpoints/add", { id: PUBLIC_ID, confirmOrigin: PUBLIC_ORIGIN });
+        entry.negative.originOnlyRefused = originOnly?.data?.status === "confirm";
+        const noKeyConfirm = await api("/api/model-endpoints/add", { id: PUBLIC_ID, confirmOrigin: PUBLIC_ORIGIN, confirmVaultRef: "" });
+        entry.negative.noKeyConfirmRefused = noKeyConfirm?.data?.status === "confirm";
+        const wrongOrigin = await api("/api/model-endpoints/add", { id: PUBLIC_ID, confirmOrigin: "https://llm.example.org", confirmVaultRef: CRED });
         entry.negative.otherOriginRefused = wrongOrigin?.data?.status === "confirm";
         entry.negative.nothingSaved = !(await publicSaved()) && !(await providers()).some((p) => p.id === forged.id);
         for (const [k, v] of Object.entries(entry.negative)) assert(v, `${id}: negative check ${k} failed`);
-        mark("engine refused the public host without its confirm (add, direct upsert, other origin)");
-        // Then the UI: the card re-renders after Add with the engine's new review. Add opens the in-row confirm naming
-        // the origin and saves nothing; Cancel closes it.
+        mark("engine refused the public host without a confirm naming its origin and vault entry (add, direct upsert)");
+        // Then the UI: the card re-renders after Add with the engine's new review. The confirm's button carries back
+        // exactly the origin and vault entry (compared for equality, not searched for in prose); Add opens the
+        // confirm and saves nothing; Cancel closes it.
         await openCard();
-        const host = await page.$eval(rowSel(PUBLIC_ID), (r) => ({ pill: r.querySelector(".lp-host")?.textContent?.trim() ?? "", warn: !!r.querySelector(".lp-host.warn"), note: r.querySelector(".lp-me-confirm")?.textContent ?? "" }));
+        const host = await page.$eval(rowSel(PUBLIC_ID), (r) => {
+          const btn = r.querySelector("[data-me-confirm]");
+          return { pill: r.querySelector(".lp-host")?.textContent?.trim() ?? "", warn: !!r.querySelector(".lp-host.warn"), confirmOrigin: btn?.dataset.origin ?? "", confirmVaultRef: btn?.dataset.vaultRef ?? "", note: r.querySelector(".lp-me-confirm")?.textContent ?? "" };
+        });
         assert(host.pill === "llm.example.com" && host.warn, `${id}: the public row does not lead with its marked host ("${host.pill}")`);
-        assert(host.note.includes(PUBLIC_ORIGIN) && host.note.includes(sentElsewhere), `${id}: the public row's confirm does not name the origin and the binding`);
+        assert(host.confirmOrigin === PUBLIC_ORIGIN && host.confirmVaultRef === CRED, `${id}: the public row's confirm button does not carry exactly its origin and vault entry`);
+        assert(host.note.includes(sentElsewhere), `${id}: the public row's confirm does not name the binding`);
         await realClick(rowSel(PUBLIC_ID, "[data-me-add]"), "Add on the public row");
         await until(confirmShown, `${id}: Add on the public row did not open its confirm`);
         await pause(500);
@@ -563,7 +578,8 @@ export async function verifyLocal8(page, url, fakeBaseUrl, shotDir, extra = fals
 /** The served bundle carries the new code (renderer edits are invisible until build-renderer). */
 export async function servedBytes(url) {
   const js = await (await fetch(new URL("app.js", url))).text();
-  return { appJsBytes: js.length, hasModelEndpointsRoute: js.includes("/api/model-endpoints"), hasLpRowWrap: js.includes("lp-row-wrap"), hasLpCtx: js.includes("lpCtx") };
+  // Booleans only: nothing fetched reaches result.json (CodeQL js/http-to-file-access).
+  return { hasModelEndpointsRoute: js.includes("/api/model-endpoints"), hasLpRowWrap: js.includes("lp-row-wrap"), hasLpCtx: js.includes("lpCtx") };
 }
 
 function killTree(child) {

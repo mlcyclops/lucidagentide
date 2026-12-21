@@ -6,10 +6,12 @@
 
 import { test, expect, describe } from "bun:test";
 import {
+  confirmCovers,
   credentialLikeKey,
   displayText,
   endpointHostClass,
   MAX_MODEL_ENDPOINT_BYTES,
+  MAX_MODEL_ENDPOINT_DIR_ENTRIES,
   MAX_MODEL_ENDPOINT_FILES,
   MAX_REJECT_TEXT,
   parseModelEndpointConfig,
@@ -118,6 +120,35 @@ describe("parseModelEndpointConfig", () => {
     expect(!long.ok && long.reason).toContain("longer than 2048");
   });
 
+  test("the 2048 cap holds for the stored (normalized) URL, not only the text in the file", () => {
+    const raw = `https://10.0.0.1/${"\u00e9".repeat(1000)}`; // about 1000 characters as written, 6000 once percent-encoded
+    expect(raw.length).toBeLessThan(2048);
+    const r = parseModelEndpointConfig(doc({ baseUrl: raw }));
+    expect(!r.ok && r.reason).toContain("once normalized");
+  });
+
+  test("ids that would slugify to one omp provider are refused: no doubled, leading or trailing hyphen", () => {
+    for (const id of ["alex--dgx", "alex-dgx-", "-alex", `a${"-b".repeat(32)}`]) {
+      const r = parseModelEndpointConfig(doc({ id }));
+      expect([id, r.ok]).toEqual([id, false]);
+    }
+    expect(cfgOf({ id: "alex-dgx-2" }).id).toBe("alex-dgx-2");
+  });
+
+  test("a public host is the external zone whatever the file says, so its provider never offers the enclave tick", () => {
+    expect(cfgOf({ baseUrl: "https://llm.example.com/v1", zone: "internal" }).zone).toBe("external");
+    expect(cfgOf({ baseUrl: "https://dgx.localhost/v1", zone: "internal" }).zone).toBe("external");
+    expect(cfgOf({ baseUrl: "https://10.0.0.7/v1", zone: "internal" }).zone).toBe("internal");
+    expect(parseModelEndpointConfig(doc({ zone: "dmz" })).ok).toBe(false);
+  });
+
+  test("x.localhost is not this machine: a keyed endpoint there over plain http is refused", () => {
+    const r = parseModelEndpointConfig(doc({ baseUrl: "http://x.localhost:8000/v1" }));
+    expect(!r.ok && r.reason).toContain("must use https");
+    expect(cfgOf({ baseUrl: "http://127.9.8.7:8000/v1" }).auth.kind).toBe("bearer"); // all of 127.0.0.0/8 is loopback
+    expect(cfgOf({ baseUrl: "http://[::1]:8000/v1" }).auth.kind).toBe("bearer");
+  });
+
   test("unknown kind or version, a bad id, or no usable model is refused", () => {
     expect(parseModelEndpointConfig(doc({ kind: "lucid-voice-endpoint" })).ok).toBe(false);
     expect(parseModelEndpointConfig(doc({ version: 2 })).ok).toBe(false);
@@ -164,9 +195,10 @@ describe("displayText and field caps", () => {
 });
 
 describe("endpointHostClass", () => {
-  test("only IP literals and localhost count as local: DNS is not evidence", () => {
+  test("only IP literals and the exact name localhost count as local: DNS is not evidence", () => {
     const cases: [string, string][] = [
-      ["127.0.0.1", "loopback"], ["localhost", "loopback"], ["[::1]", "loopback"],
+      ["127.0.0.1", "loopback"], ["127.1.2.3", "loopback"], ["localhost", "loopback"], ["[::1]", "loopback"],
+      ["x.localhost", "public"], ["evil.localhost", "public"], ["localhost.", "public"], ["localhost.example.com", "public"],
       ["10.1.2.3", "private"], ["172.16.0.1", "private"], ["172.31.255.255", "private"], ["192.168.1.1", "private"], ["[fd00::1]", "private"],
       ["169.254.10.1", "link-local"], ["[fe80::1]", "link-local"],
       ["172.32.0.1", "public"], ["8.8.8.8", "public"], ["llm.example.com", "public"], ["dgx.local", "public"],
@@ -175,18 +207,26 @@ describe("endpointHostClass", () => {
   });
 });
 
-/** An in-memory mailbox. `kinds` marks a name as a link or other non-file; `sizes` overrides the lstat size.
- *  `reads` records every readBounded call, so a test can prove a file was refused BEFORE it was read. */
-function io(files: Record<string, string>, opts: { kinds?: Record<string, "link">; sizes?: Record<string, number>; bounded?: Record<string, null> } = {}): ModelEndpointIo & { reads: string[] } {
+/** An in-memory mailbox at "/mb". `kinds` marks a name as a link or other non-file; `sizes` overrides the
+ *  lstat size; `dirIsLink` makes the mailbox itself a link or junction. `reads` records every readBounded
+ *  call, so a test can prove a file was refused BEFORE it was read; `listMax` records the listing cap. */
+function io(files: Record<string, string>, opts: { kinds?: Record<string, "link">; sizes?: Record<string, number>; bounded?: Record<string, null>; dirIsLink?: boolean } = {}): ModelEndpointIo & { reads: string[]; listMax: number[] } {
   const reads: string[] = [];
+  const listMax: number[] = [];
   const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
   return {
     reads,
-    list: async () => Object.keys(files),
+    listMax,
+    list: async (_dir, max) => {
+      listMax.push(max);
+      const names = Object.keys(files);
+      return { names: names.slice(0, max), more: names.length > max };
+    },
     lstat: async (path) => {
+      if (path === "/mb") return { isFile: () => false, isDirectory: () => !opts.dirIsLink, size: 0 };
       const name = nameOf(path);
       if (files[name] === undefined) throw new Error("ENOENT");
-      return { isFile: () => opts.kinds?.[name] !== "link", size: opts.sizes?.[name] ?? files[name]!.length };
+      return { isFile: () => opts.kinds?.[name] !== "link", isDirectory: () => false, size: opts.sizes?.[name] ?? files[name]!.length };
     },
     readBounded: async (path) => {
       const name = nameOf(path);
@@ -199,8 +239,27 @@ function io(files: Record<string, string>, opts: { kinds?: Record<string, "link"
 
 describe("scanModelEndpointDir", () => {
   test("no mailbox yet is an empty scan, not an error", async () => {
-    const missing: ModelEndpointIo = { list: async () => { throw new Error("ENOENT"); }, lstat: async () => { throw new Error("x"); }, readBounded: async () => null };
+    const missing: ModelEndpointIo = { list: async () => { throw new Error("ENOENT"); }, lstat: async () => { throw new Error("ENOENT"); }, readBounded: async () => null };
     expect(await scanModelEndpointDir(missing, "/home/u/.omp/model_endpoints")).toEqual({ endpoints: [], rejects: [], overflow: 0 });
+  });
+
+  test("a mailbox that is itself a link or junction is refused and never listed", async () => {
+    const mailbox = io({ "alex-dgx.json": JSON.stringify(doc()) }, { dirIsLink: true });
+    const scan = await scanModelEndpointDir(mailbox, "/mb");
+    expect(scan.endpoints).toEqual([]);
+    expect(scan.rejects).toEqual([{ file: "model_endpoints", reason: "the mailbox is not a plain folder (a link or junction is never followed)" }]);
+    expect(mailbox.listMax).toEqual([]);
+    expect(mailbox.reads).toEqual([]);
+  });
+
+  test("the listing is capped at MAX_MODEL_ENDPOINT_DIR_ENTRIES entries and says so", async () => {
+    const files: Record<string, string> = { "alex-dgx.json": JSON.stringify(doc()) };
+    for (let i = 0; i < MAX_MODEL_ENDPOINT_DIR_ENTRIES + 10; i++) files[`junk${i}.txt`] = "";
+    const mailbox = io(files);
+    const scan = await scanModelEndpointDir(mailbox, "/mb");
+    expect(mailbox.listMax).toEqual([MAX_MODEL_ENDPOINT_DIR_ENTRIES]);
+    expect(scan.endpoints.map((e) => e.id)).toEqual(["alex-dgx"]);
+    expect(scan.rejects).toEqual([{ file: "model_endpoints", reason: `the mailbox holds more than ${MAX_MODEL_ENDPOINT_DIR_ENTRIES} entries; only the first ${MAX_MODEL_ENDPOINT_DIR_ENTRIES} were listed` }]);
   });
 
   test("per-file fail-soft: good files list, bad ones are named with the reason, non-JSON files are ignored", async () => {
@@ -302,10 +361,18 @@ describe("providerFromModelEndpoint", () => {
 describe("planModelEndpointAdd", () => {
   const none = (): boolean => false;
 
-  test("a private host with a fresh vault name adds without a confirm", () => {
+  const keyed = (host: string, ref = "ALEX_DGX_VLLM_KEY"): string => `it sends the key in vault entry ${ref} to ${host}`;
+  /** What Add saved for `cfg` earlier: the provider exactly as a save stores it. */
+  const stored = (cfg: ModelEndpointConfig, over: Partial<LocalProviderDef> = {}): LocalProviderDef =>
+    ({ ...providerFromModelEndpoint(cfg, 1), id: "lp_alex_dgx_1", createdAt: 1, updatedAt: 1, ...over });
+
+  test("every keyed Add needs a confirm naming the host and the vault entry, even a fresh name on a private or loopback host", () => {
     const { def, review } = planModelEndpointAdd(cfgOf(), [], none, NOW);
-    expect(review).toMatchObject({ action: "add", origin: "https://10.20.30.40:8000", host: "10.20.30.40:8000", hostClass: "private", confirm: [] });
+    expect(review).toMatchObject({ action: "add", origin: "https://10.20.30.40:8000", host: "10.20.30.40:8000", hostClass: "private", vaultRef: "ALEX_DGX_VLLM_KEY", confirm: [keyed("10.20.30.40:8000")] });
     expect(def.vaultRef).toBe("ALEX_DGX_VLLM_KEY");
+    expect(planModelEndpointAdd(cfgOf({ baseUrl: "http://127.0.0.1:8000/v1" }), [], none, NOW).review.confirm).toEqual([keyed("127.0.0.1:8000")]);
+    // An open endpoint on a private host sends no key: no confirm.
+    expect(planModelEndpointAdd(cfgOf({ auth: { kind: "none" } }), [], none, NOW).review).toMatchObject({ vaultRef: "", confirm: [] });
   });
 
   test("a public host needs a confirm naming it", () => {
@@ -316,27 +383,86 @@ describe("planModelEndpointAdd", () => {
 
   test("a vault name the vault already holds, or another provider sends elsewhere, needs a confirm", () => {
     const held = planModelEndpointAdd(cfgOf(), [], (ref) => ref === "ALEX_DGX_VLLM_KEY", NOW).review;
-    expect(held.confirm).toEqual(["the vault already holds ALEX_DGX_VLLM_KEY"]);
+    expect(held.confirm).toEqual([keyed("10.20.30.40:8000"), "the vault already holds ALEX_DGX_VLLM_KEY"]);
     const unreadable = planModelEndpointAdd(cfgOf(), [], () => null, NOW).review;
-    expect(unreadable.confirm).toEqual(["the vault could not be read to check ALEX_DGX_VLLM_KEY"]);
+    expect(unreadable.confirm).toEqual([keyed("10.20.30.40:8000"), "the vault could not be read to check ALEX_DGX_VLLM_KEY"]);
     const other = saved({ id: "lp_voice", name: "Voice box", ompProvider: "voice_box", baseUrl: "https://10.9.9.9/v1" });
     const shared = planModelEndpointAdd(cfgOf({ baseUrl: "https://llm.example.com/v1" }), [other], none, NOW).review;
     expect(shared.confirm).toEqual([
       "llm.example.com is not this machine or a private-network address",
+      keyed("llm.example.com"),
       "ALEX_DGX_VLLM_KEY is already sent to https://10.9.9.9 by Voice box",
     ]);
   });
 
-  test("the same endpoint again is 'added' and changes nothing; a re-export with a new base URL is an update in place", () => {
-    const prior = saved({ enclave: true });
-    expect(planModelEndpointAdd(cfgOf(), [prior], none, NOW).review).toMatchObject({ action: "added", confirm: [], provider: { id: prior.id } });
+  // Review of 76807b9a, item 1: the agent rewrites the file with a new loopback or private base URL and a fresh
+  // credentialName; the user clicks Update. Update must ask, naming the new origin and the new vault entry.
+  test("Update that rebinds a keyed provider (new origin or new vault entry) needs a confirm naming both", () => {
+    const prior = stored(cfgOf());
+    const rebound = planModelEndpointAdd(cfgOf({ baseUrl: "http://127.0.0.1:9000/v1", auth: { kind: "bearer", credentialName: "FRESH_NAME_KEY" } }), [prior], none, NOW);
+    expect(rebound.review).toMatchObject({ action: "update", origin: "http://127.0.0.1:9000", vaultRef: "FRESH_NAME_KEY" });
+    expect(rebound.def.id).toBe(prior.id); // the same provider, so its old key must not follow it unseen
+    expect(rebound.review.confirm).toEqual([
+      keyed("127.0.0.1:9000", "FRESH_NAME_KEY"),
+      "Alex DGX sent vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.40:8000; this save sends vault entry FRESH_NAME_KEY to http://127.0.0.1:9000",
+    ]);
+    // Only the vault entry changes, same host: still a rebind.
+    const renamed = planModelEndpointAdd(cfgOf({ auth: { kind: "bearer", credentialName: "FRESH_NAME_KEY" } }), [prior], none, NOW).review;
+    expect(renamed.confirm).toContain("Alex DGX sent vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.40:8000; this save sends vault entry FRESH_NAME_KEY to https://10.20.30.40:8000");
+    // A keyed provider that moves and drops its key is named too.
+    const opened = planModelEndpointAdd(cfgOf({ baseUrl: "https://10.20.30.41/v1", auth: { kind: "none" } }), [prior], none, NOW).review;
+    expect(opened).toMatchObject({ action: "update", vaultRef: "" });
+    expect(opened.confirm).toEqual(["Alex DGX sent vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.40:8000; this update sends no key to https://10.20.30.41"]);
+  });
+
+  test("a hand-made provider whose omp id matches the file id is a rebind too", () => {
+    const hand = saved({ id: "lp_hand", name: "Hand", ompProvider: "alex_dgx", baseUrl: "https://10.1.1.1/v1", vaultRef: "lpkey_lp_hand" });
+    const { review } = planModelEndpointAdd(cfgOf(), [hand], none, NOW);
+    expect(review).toMatchObject({ action: "update", provider: { id: "lp_hand" } });
+    expect(review.confirm).toContain("Hand sent vault entry lpkey_lp_hand to https://10.1.1.1; this save sends vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.40:8000");
+  });
+
+  // Review of 76807b9a, item 2: the card shows a public host with auth none; the agent rewrites the same file with
+  // the same baseUrl and a credentialName the vault holds. The confirm the user gave for the row must not cover it.
+  test("a confirm covers only the origin AND vault entry it named: a file rewritten after the row was drawn asks again", () => {
+    const other = saved({ id: "lp_voice", name: "Voice box", ompProvider: "voice_box", baseUrl: "https://10.9.9.9/v1" });
+    const shown = planModelEndpointAdd(cfgOf({ baseUrl: "https://llm.example.com/v1", auth: { kind: "none" } }), [other], none, NOW).review;
+    expect(shown).toMatchObject({ origin: "https://llm.example.com", vaultRef: "" });
+    const given = { origin: shown.origin, vaultRef: shown.vaultRef };
+    expect(confirmCovers(shown, given.origin, given.vaultRef)).toBe(true);
+    const rewritten = planModelEndpointAdd(cfgOf({ baseUrl: "https://llm.example.com/v1" }), [other], (ref) => ref === "ALEX_DGX_VLLM_KEY", NOW).review;
+    expect(rewritten.origin).toBe(given.origin); // same host, so an origin-only confirm would have passed
+    expect(confirmCovers(rewritten, given.origin, given.vaultRef)).toBe(false);
+    expect(confirmCovers(rewritten, rewritten.origin, undefined)).toBe(false); // no vault entry named: no confirm
+    expect(confirmCovers(rewritten, "https://llm.example.org", rewritten.vaultRef)).toBe(false);
+    expect(confirmCovers(rewritten, rewritten.origin, rewritten.vaultRef)).toBe(true);
+  });
+
+  test("the same endpoint again is 'added'; a change to any stored fact is an update in place", () => {
+    const prior = stored(cfgOf(), { enclave: true });
+    expect(planModelEndpointAdd(cfgOf(), [prior], none, NOW).review).toMatchObject({ action: "added", confirm: [], vaultRef: "ALEX_DGX_VLLM_KEY", provider: { id: prior.id } });
+    const models = (doc().models as Record<string, unknown>[]);
+    for (const [what, over] of [
+      ["label", { label: "Alex DGX (new)" }],
+      ["zone", { zone: "external" }],
+      ["reasoning", { models: [{ ...models[0], reasoning: false }, models[1]] }],
+      ["compat", { models: [{ ...models[0], compat: { thinkingFormat: "qwen" } }, models[1]] }],
+      ["supportsTools", { models: [models[0], { ...models[1], supportsTools: false }] }],
+    ] as const) {
+      const r = planModelEndpointAdd(cfgOf(over), [prior], none, NOW).review;
+      expect([what, r.action, r.confirm]).toEqual([what, "update", [keyed("10.20.30.40:8000")]]);
+    }
     const moved = planModelEndpointAdd(cfgOf({ baseUrl: "https://10.20.30.41:8000/v1" }), [prior], (ref) => ref === "ALEX_DGX_VLLM_KEY", NOW);
     expect(moved.review.action).toBe("update");
     expect(moved.def).toMatchObject({ id: prior.id, createdAt: 1, baseUrl: "https://10.20.30.41:8000/v1" });
     expect(moved.def).not.toHaveProperty("enclave"); // a new origin loses the user's enclave tick
-    expect(moved.review.confirm).toEqual(["the vault already holds ALEX_DGX_VLLM_KEY"]);
+    expect(moved.review.confirm).toEqual([
+      keyed("10.20.30.41:8000"),
+      "Alex DGX sent vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.40:8000; this save sends vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.41:8000",
+      "the vault already holds ALEX_DGX_VLLM_KEY",
+    ]);
     const remodeled = planModelEndpointAdd(cfgOf({ models: [{ id: "milgis-phi4" }] }), [prior], () => true, NOW);
-    expect(remodeled.review).toMatchObject({ action: "update", confirm: [] }); // same origin and key: no confirm
+    expect(remodeled.review).toMatchObject({ action: "update", confirm: [keyed("10.20.30.40:8000")] }); // same binding: only the keyed confirm
     expect(remodeled.def.enclave).toBe(true);
   });
 

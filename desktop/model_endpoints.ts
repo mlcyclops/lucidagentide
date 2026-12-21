@@ -13,21 +13,23 @@
 //   - NO SECRETS ride the file. The only credential-shaped key allowed is `auth.credentialName`, and its
 //     value must be an environment-variable shaped vault NAME; any other credential-like key, or a base
 //     URL with userinfo, rejects the whole document. A keyed kind with no vault name is refused too;
-//   - a keyed endpoint off this machine must be https, so its key never crosses the network in clear;
+//   - a keyed endpoint off this machine (anything but localhost, ::1 and 127.0.0.0/8) must be https;
 //   - every string from the file shown in the UI (fields, reasons, file names) is control-character free
 //     and length capped;
-//   - the scan reads at most MAX_MODEL_ENDPOINT_FILES regular files of at most MAX_MODEL_ENDPOINT_BYTES,
-//     never follows a link, and never blocks the engine's event loop;
-//   - nothing in the file is trusted to say where a key may go or what the CUI lockdown allows. Add
-//     needs the user's confirm naming the host when the host is not loopback, private or link-local, or
-//     when the vault name is already held or already sent elsewhere; the engine enforces it. The enclave
-//     attestation is never taken from the file: the user ticks it on the saved provider.
+//   - the scan lists at most MAX_MODEL_ENDPOINT_DIR_ENTRIES directory entries and reads at most
+//     MAX_MODEL_ENDPOINT_FILES regular files of at most MAX_MODEL_ENDPOINT_BYTES, through async fs. It
+//     refuses a mailbox that is itself a link or junction and never opens a file that lstat reports as a
+//     link (a swap between the directory lstat and its open is not caught);
+//   - nothing in the file is trusted to say where a key may go or what the CUI lockdown allows. Add of a
+//     keyed endpoint ALWAYS needs the user's confirm naming the host and the vault entry; an open one
+//     needs it when the host is not loopback, private or link-local. The confirm binds both the origin and
+//     the vault entry, so a file rewritten after the row was drawn asks again; the engine enforces it. The
+//     enclave attestation is never taken from the file, and a public host is always the external zone.
 // The directory read is injected, so the scan is unit-testable without touching $HOME.
 
 import { constants as fsc } from "node:fs";
-import { lstat, open, readdir } from "node:fs/promises";
-import { baseUrlOrigin, newLocalProviderId, sanitizeModelCompat, slugify, vaultBindingReasons, type LocalAuthKind, type LocalModelCompat, type LocalProviderDef } from "./local_providers.ts";
-import { isLoopbackHost } from "./lockdown_route.ts";
+import { lstat, open, opendir } from "node:fs/promises";
+import { baseUrlOrigin, newLocalProviderId, sanitizeModelCompat, slugify, vaultBindingReasons, type LocalAuthKind, type LocalModelCompat, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
 import { isIpv4, matchIp } from "./network_whitelist.ts";
 import { enrichModelFromCatalog } from "./renderer/local_presets.ts";
 
@@ -83,7 +85,8 @@ export interface ModelEndpointScan {
   overflow: number;
 }
 
-/** Where a base URL's host sits. Only IP literals and `localhost` count as local: DNS is not evidence. */
+/** Where a base URL's host sits. Only IP literals and the exact name `localhost` count as local (no
+ *  `*.localhost`, no other name): DNS is not evidence. */
 export type EndpointHostClass = "loopback" | "private" | "link-local" | "public";
 
 /** What Add would do for one listed endpoint, as the engine decided it (GET /api/model-endpoints). */
@@ -94,7 +97,9 @@ export interface ModelEndpointReview {
   /** `host[:port]`, as the row shows it. */
   host: string;
   hostClass: EndpointHostClass;
-  /** Why Add needs the user to confirm this host. Empty: Add needs no confirm. */
+  /** The vault entry Add would send there ("" for none): what a confirm must name next to `origin`. */
+  vaultRef: string;
+  /** Why Add needs the user to confirm this host and vault entry. Empty: Add needs no confirm. */
   confirm: string[];
   /** "add" a new provider; "update" the provider this endpoint already became (same omp provider id, a
    *  changed base URL, key or model list); "added": it is already there and Add does nothing. */
@@ -108,7 +113,10 @@ export interface ModelEndpointListing extends ModelEndpointScan {
   reviews: ModelEndpointReview[];
 }
 
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** Hyphen-separated runs only (no `--`, no leading or trailing hyphen), so two ids never slugify to one
+ *  omp provider id (`alex-dgx` and `alex--dgx` would both become `alex_dgx`). */
+const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_ID_LEN = 64;
 /** The platform's vault-name rule (CREDENTIAL_NAME_RE there), and a valid cred_vault ref here. */
 const CREDENTIAL_NAME_RE = /^[A-Z][A-Z0-9_]{2,63}$/;
 const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,64}$/;
@@ -126,7 +134,9 @@ const MAX_CONTEXT_WINDOW = 100_000_000;
 export const MAX_MODEL_ENDPOINT_BYTES = 256_000;
 /** Files read per scan. A real mailbox holds a handful; the rest are counted, not read. */
 export const MAX_MODEL_ENDPOINT_FILES = 64;
-/** Longest base URL accepted. */
+/** Directory entries listed per scan (any kind of entry): a mailbox stuffed with names is not walked to the end. */
+export const MAX_MODEL_ENDPOINT_DIR_ENTRIES = 1024;
+/** Longest base URL accepted, as written in the file and as stored after normalizing. */
 export const MAX_BASE_URL_LEN = 2048;
 /** Longest reason or file name the card shows for a skipped file. */
 export const MAX_REJECT_TEXT = 160;
@@ -134,6 +144,7 @@ export const MAX_REJECT_TEXT = 160;
 const MAX_ECHO = 60;
 const PRIVATE_V4: readonly string[] = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
 const LINK_LOCAL_V4 = "169.254.0.0/16";
+const LOOPBACK_V4 = "127.0.0.0/8";
 
 /** Display-safe text: every \p{C} character (controls, format characters including bidi overrides and
  *  zero-width ones, unpaired surrogates) removed, then at most `max` code points, never splitting a pair. */
@@ -174,11 +185,14 @@ export function credentialLikeKey(key: string): boolean {
   return words.some((w) => SECRET_WORDS.includes(w));
 }
 
-/** Loopback, RFC 1918 private, link-local, or anything else. IPv6 unique-local (fc00::/7) counts as private. */
+/** Loopback (exactly `localhost`, `::1` or 127.0.0.0/8), RFC 1918 private, link-local, or anything else.
+ *  IPv6 unique-local (fc00::/7) counts as private. Deliberately narrower than lockdown_route's
+ *  isLoopbackHost: `x.localhost` is a NAME here, and a name is public. */
 export function endpointHostClass(hostname: string): EndpointHostClass {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (isLoopbackHost(h)) return "loopback";
+  if (h === "localhost" || h === "::1") return "loopback";
   if (isIpv4(h)) {
+    if (matchIp(LOOPBACK_V4, h)) return "loopback";
     if (PRIVATE_V4.some((c) => matchIp(c, h))) return "private";
     return matchIp(LINK_LOCAL_V4, h) ? "link-local" : "public";
   }
@@ -219,7 +233,7 @@ export function parseModelEndpointConfig(raw: unknown): ModelEndpointParse {
   const r = raw as Record<string, unknown>;
   if (r.kind !== "lucid-model-endpoint") return { ok: false, reason: "not a lucid-model-endpoint file" };
   if (r.version !== 1) return { ok: false, reason: `unsupported version (${r.version === undefined ? "missing" : echo(r.version)}): this LUCID understands version 1` };
-  if (typeof r.id !== "string" || !SLUG_RE.test(r.id)) return { ok: false, reason: "id must be a 1-64 char lowercase slug (a-z, 0-9, hyphen)" };
+  if (typeof r.id !== "string" || r.id.length > MAX_ID_LEN || !SLUG_RE.test(r.id)) return { ok: false, reason: "id must be a 1-64 char lowercase slug (a-z and 0-9 runs joined by single hyphens)" };
   const label = str(r.label, 80);
   if (!label) return { ok: false, reason: "label must be a non-empty string without control characters" };
   if (r.api !== undefined && r.api !== "openai-completions") return { ok: false, reason: `unsupported api (${echo(r.api)}): this LUCID speaks openai-completions` };
@@ -229,10 +243,13 @@ export function parseModelEndpointConfig(raw: unknown): ModelEndpointParse {
   try { url = new URL(r.baseUrl.trim()); } catch { return { ok: false, reason: `baseUrl does not parse (${echo(r.baseUrl)})` }; }
   if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, reason: `baseUrl must be http(s), got ${echo(url.protocol)}` };
   if (url.username || url.password) return { ok: false, reason: "baseUrl must not embed credentials: secrets never travel in endpoint exports" };
+  // What is stored is the normalized form (percent-encoding and punycode can make it longer than the raw text).
+  const baseUrl = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  if (baseUrl.length > MAX_BASE_URL_LEN) return { ok: false, reason: `baseUrl is longer than ${MAX_BASE_URL_LEN} characters once normalized` };
   const hostClass = endpointHostClass(url.hostname);
-  // A host off the local network is external unless the file says otherwise; either way, Add confirms it.
-  const zone = r.zone === undefined ? (hostClass === "public" ? "external" : "internal") : r.zone === "internal" ? "internal" : r.zone === "external" ? "external" : null;
-  if (!zone) return { ok: false, reason: 'zone must be "internal" or "external"' };
+  if (r.zone !== undefined && r.zone !== "internal" && r.zone !== "external") return { ok: false, reason: 'zone must be "internal" or "external"' };
+  // A public host is the external zone whatever the file says, so its provider is never offered the enclave tick.
+  const zone: ModelEndpointConfig["zone"] = hostClass === "public" || r.zone === "external" ? "external" : "internal";
 
   const a = r.auth;
   if (!a || typeof a !== "object" || Array.isArray(a)) return { ok: false, reason: "auth is required" };
@@ -286,7 +303,7 @@ export function parseModelEndpointConfig(raw: unknown): ModelEndpointParse {
       id: r.id,
       label,
       engine,
-      baseUrl: `${url.origin}${url.pathname.replace(/\/+$/, "")}`,
+      baseUrl,
       zone,
       auth,
       models,
@@ -298,18 +315,31 @@ export function parseModelEndpointConfig(raw: unknown): ModelEndpointParse {
 }
 
 export interface ModelEndpointIo {
-  /** Entry names in the mailbox; rejects when the directory does not exist yet. */
-  list(dir: string): Promise<string[]>;
-  /** Never follows a link: a symlink reports as a link, not as its target. */
-  lstat(path: string): Promise<{ isFile(): boolean; size: number }>;
+  /** At most `max` entry names in directory order; `more` is true when entries were left unlisted. Rejects
+   *  when the directory does not exist yet. */
+  list(dir: string, max: number): Promise<{ names: string[]; more: boolean }>;
+  /** Never follows a link: a symlink or junction reports as a link, not as its target. */
+  lstat(path: string): Promise<{ isFile(): boolean; isDirectory(): boolean; size: number }>;
   /** The text of a regular file of at most `max` bytes, else null. Checks again on the open handle, so
    *  a file swapped for a link, a FIFO or a bigger file after lstat is still refused. */
   readBounded(path: string, max: number): Promise<string | null>;
 }
 
-/** The real mailbox, through async fs so a listing never blocks the engine's event loop. */
+/** The real mailbox, through async fs. The listing reads the directory one entry at a time and stops at
+ *  `max`, so a mailbox with a huge number of names costs at most `max` entries. */
 export const modelEndpointFsIo: ModelEndpointIo = {
-  list: (dir) => readdir(dir),
+  async list(dir, max) {
+    const d = await opendir(dir);
+    const names: string[] = [];
+    try {
+      for (;;) {
+        const e = await d.read();
+        if (!e) return { names, more: false };
+        if (names.length === max) return { names, more: true };
+        names.push(e.name);
+      }
+    } finally { await d.close(); }
+  },
   lstat: (path) => lstat(path),
   async readBounded(path, max) {
     // O_NOFOLLOW and O_NONBLOCK exist on POSIX only (0 elsewhere): a FIFO swapped in must not block the open.
@@ -324,14 +354,28 @@ export const modelEndpointFsIo: ModelEndpointIo = {
   },
 };
 
-/** Read the mailbox's `<id>.json` files. Bounded: at most MAX_MODEL_ENDPOINT_FILES files (the rest are
- *  counted in `overflow`), regular files only, size checked before any read. Per-file fail-soft: a bad
- *  file is reported by (display-safe) name with its reason and skipped, never fatal. A file whose name is
- *  not its id is refused, so one file cannot stand in for another endpoint. */
+/** The name a mailbox-level problem is reported under. */
+const MAILBOX_NAME = "model_endpoints";
+
+/** Read the mailbox's `<id>.json` files. Bounded: the mailbox itself must be a real directory (a link or
+ *  junction there is refused, not followed), at most MAX_MODEL_ENDPOINT_DIR_ENTRIES entries are listed,
+ *  and at most MAX_MODEL_ENDPOINT_FILES files are read (the other listed `.json` files are counted in
+ *  `overflow`), regular files only, size checked before any read. Per-file fail-soft: a bad file is
+ *  reported by (display-safe) name with its reason and skipped, never fatal. A file whose name is not its
+ *  id is refused, so one file cannot stand in for another endpoint. */
 export async function scanModelEndpointDir(io: ModelEndpointIo, dir: string): Promise<ModelEndpointScan> {
   const scan: ModelEndpointScan = { endpoints: [], rejects: [], overflow: 0 };
-  let files: string[];
-  try { files = (await io.list(dir)).filter((f) => f.endsWith(".json")).sort(); } catch { return scan; } // no mailbox yet
+  let listed: { names: string[]; more: boolean };
+  try {
+    const st = await io.lstat(dir);
+    if (!st.isDirectory()) {
+      scan.rejects.push({ file: MAILBOX_NAME, reason: "the mailbox is not a plain folder (a link or junction is never followed)" });
+      return scan;
+    }
+    listed = await io.list(dir, MAX_MODEL_ENDPOINT_DIR_ENTRIES);
+  } catch { return scan; } // no mailbox yet
+  if (listed.more) scan.rejects.push({ file: MAILBOX_NAME, reason: `the mailbox holds more than ${MAX_MODEL_ENDPOINT_DIR_ENTRIES} entries; only the first ${MAX_MODEL_ENDPOINT_DIR_ENTRIES} were listed` });
+  let files = listed.names.filter((f) => f.endsWith(".json")).sort();
   if (files.length > MAX_MODEL_ENDPOINT_FILES) {
     scan.overflow = files.length - MAX_MODEL_ENDPOINT_FILES;
     files = files.slice(0, MAX_MODEL_ENDPOINT_FILES);
@@ -395,14 +439,31 @@ export function providerFromModelEndpoint(cfg: ModelEndpointConfig, now: number)
 }
 
 const normUrl = (u: string): string => u.trim().replace(/\/+$/, "").toLowerCase();
-const modelKey = (p: Pick<LocalProviderDef, "models">): string => p.models.map((m) => `${m.id}:${m.contextWindow ?? ""}`).join(",");
+/** Whether the user's confirm covers what the engine would save NOW: the exact origin and the exact vault
+ *  entry ("" for none). A confirm given for what the row showed before the file was rewritten does not.
+ *  POST /api/model-endpoints/add saves nothing a review asks about unless this holds. */
+export function confirmCovers(review: Pick<ModelEndpointReview, "origin" | "vaultRef">, origin: string | undefined, vaultRef: string | undefined): boolean {
+  return origin === review.origin && vaultRef === review.vaultRef;
+}
+
+/** Every fact a save stores (provider and per model), in the shape upsertLocalProvider stores it, so a
+ *  stored provider and a freshly built one compare equal exactly when saving would change nothing. */
+const providerFacts = (p: LocalProviderDef): string => JSON.stringify([
+  normUrl(p.baseUrl), p.name.trim(), p.zone, p.authKind, p.vaultRef ?? "", p.headerName ?? "",
+  p.models.map((m: LocalModelDef) => [
+    m.id, m.name?.trim() || "", m.contextWindow ?? null, m.maxTokens ?? null, !!m.reasoning, !!m.vision, m.supportsTools ?? null,
+    sanitizeModelCompat(m.compat) ?? null,
+  ]),
+]);
 
 /** The engine's plan for Add: the provider to save and the review the row shows. An endpoint already
  *  saved under its omp provider id is UPDATED in place (its id, creation time, on/off state kept; its
  *  enclave tick kept only while the origin stays the same), never added twice; one whose base URL a saved
- *  provider already uses is "added" and Add does nothing. `confirm` lists why the user must confirm the
- *  host first: it is not loopback, private or link-local, or the vault name is already held or sent to
- *  another origin (vaultBindingReasons). */
+ *  provider already uses, or whose every stored fact (URL, label, zone, auth, models with their reasoning,
+ *  compat and tool support) is unchanged, is "added" and Add does nothing. `confirm` lists why the user
+ *  must confirm the host and vault entry first: the endpoint is keyed (always), the host is not loopback,
+ *  private or link-local, the update rebinds a keyed provider, or the vault name is already held or sent
+ *  to another origin (vaultBindingReasons). */
 export function planModelEndpointAdd(cfg: ModelEndpointConfig, providers: readonly LocalProviderDef[], vaultHas: (ref: string) => boolean | null, now: number): { def: LocalProviderDef; review: ModelEndpointReview } {
   const fresh = providerFromModelEndpoint(cfg, now);
   const url = new URL(cfg.baseUrl);
@@ -411,17 +472,21 @@ export function planModelEndpointAdd(cfg: ModelEndpointConfig, providers: readon
   const byUrl = same ? undefined : providers.find((p) => normUrl(p.baseUrl) === normUrl(cfg.baseUrl));
   const base = { id: cfg.id, origin: url.origin, host: url.host, hostClass };
   const matched = same ?? byUrl;
-  const unchanged = !!same && normUrl(same.baseUrl) === normUrl(fresh.baseUrl) && same.authKind === fresh.authKind && same.vaultRef === fresh.vaultRef && same.headerName === fresh.headerName && modelKey(same) === modelKey(fresh);
-  if (matched && (byUrl || unchanged)) {
-    return { def: matched, review: { ...base, confirm: [], action: "added", provider: { id: matched.id, name: matched.name } } };
+  if (matched && (byUrl || providerFacts(matched) === providerFacts(fresh))) {
+    return { def: matched, review: { ...base, vaultRef: matched.vaultRef ?? "", confirm: [], action: "added", provider: { id: matched.id, name: matched.name } } };
   }
   const sameOrigin = !!same && baseUrlOrigin(same.baseUrl) === url.origin;
   const def: LocalProviderDef = same
     ? { ...fresh, id: same.id, createdAt: same.createdAt, enabled: same.enabled, ...(same.enclave === true && sameOrigin && fresh.zone === "internal" ? { enclave: true } : {}) }
     : fresh;
+  const ref = def.vaultRef ?? "";
   const confirm = [
     ...(hostClass === "public" && !sameOrigin ? [`${url.host} is not this machine or a private-network address`] : []),
+    // Every keyed Add or Update is confirmed, so a name nothing holds yet cannot be bound to a host unseen.
+    ...(ref ? [`it sends the key in vault entry ${ref} to ${url.host}`] : []),
+    // A keyed provider dropping its key while it moves: vaultBindingReasons covers the keyed case.
+    ...(!ref && same?.vaultRef && !sameOrigin ? [`${same.name} sent vault entry ${same.vaultRef} to ${baseUrlOrigin(same.baseUrl) ?? "its host"}; this update sends no key to ${url.origin}`] : []),
     ...vaultBindingReasons(def, providers, vaultHas),
   ];
-  return { def, review: { ...base, confirm, action: same ? "update" : "add", ...(same ? { provider: { id: same.id, name: same.name } } : {}) } };
+  return { def, review: { ...base, vaultRef: ref, confirm, action: same ? "update" : "add", ...(same ? { provider: { id: same.id, name: same.name } } : {}) } };
 }

@@ -235,7 +235,7 @@ function endpoint(over: Partial<ModelEndpointConfig> = {}): ModelEndpointConfig 
 }
 
 function review(over: Partial<ModelEndpointReview> = {}): ModelEndpointReview {
-  return { id: "alex-dgx", origin: "https://10.20.30.40:8000", host: "10.20.30.40:8000", hostClass: "private", confirm: [], action: "add", ...over };
+  return { id: "alex-dgx", origin: "https://10.20.30.40:8000", host: "10.20.30.40:8000", hostClass: "private", vaultRef: "ALEX_DGX_VLLM_KEY", confirm: [], action: "add", ...over };
 }
 function listing(over: Partial<ModelEndpointListing> = {}): ModelEndpointListing {
   return { endpoints: [endpoint()], rejects: [], overflow: 0, reviews: [review()], ...over };
@@ -266,7 +266,7 @@ describe("modelEndpointsHtml", () => {
     expect(h).toContain('<div class="lp-me-confirm" hidden>');
     expect(h).toContain("to https://llm.example.com.");
     for (const r of why) expect(h).toContain(r);
-    expect(h).toContain('data-me-confirm data-origin="https://llm.example.com"');
+    expect(h).toContain('data-me-confirm data-origin="https://llm.example.com" data-vault-ref="ALEX_DGX_VLLM_KEY"');
     expect(h).toContain("data-me-cancel");
     expect(modelEndpointsHtml(listing(), new Set())).not.toContain("lp-me-confirm"); // no reasons: no confirm
   });
@@ -286,8 +286,19 @@ describe("modelEndpointsHtml", () => {
     expect(h).toContain("3 more endpoint files were not read");
   });
   test("the confirm wording names the key only for a keyed endpoint", () => {
-    expect(endpointConfirmHtml(endpoint({ auth: { kind: "none" } }), review({ confirm: ["x"] }))).not.toContain("vault entry");
-    expect(endpointConfirmHtml(endpoint(), review({ confirm: ["x"], action: "update" }))).toContain("Update sends this provider's requests and the key in vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.40:8000.");
+    const open = endpointConfirmHtml(review({ vaultRef: "", confirm: ["x"] }));
+    expect(open).not.toContain("vault entry");
+    expect(open).toContain(" (no key) to https://10.20.30.40:8000.");
+    expect(open).toContain('data-vault-ref=""');
+    expect(endpointConfirmHtml(review({ confirm: ["x"], action: "update" }))).toContain("Update sends this provider's requests and the key in vault entry ALEX_DGX_VLLM_KEY to https://10.20.30.40:8000.");
+  });
+  // Review of 76807b9a, item 2: the confirm names, and its button carries back, the vault entry the ENGINE
+  // reviewed. The engine saves only when both the origin and that entry still match the file at click time.
+  test("the confirm button carries the reviewed origin AND vault entry, and the text names that entry", () => {
+    const h = modelEndpointsHtml(listing({ reviews: [review({ vaultRef: "OTHER_HELD_KEY", confirm: ["it sends the key in vault entry OTHER_HELD_KEY to 10.20.30.40:8000"] })] }), new Set());
+    expect(h).toContain('data-origin="https://10.20.30.40:8000" data-vault-ref="OTHER_HELD_KEY"');
+    expect(h).toContain("the key in vault entry OTHER_HELD_KEY to https://10.20.30.40:8000.");
+    expect(endpointConfirmHtml(review({ vaultRef: '"><img src=x>', confirm: ["x"] }))).not.toContain("<img src=x>");
   });
   test("the card body includes the section when the mailbox has endpoints", () => {
     expect(localProvidersCardBody([], new Set(), true, null, listing())).toContain("data-me-add");
