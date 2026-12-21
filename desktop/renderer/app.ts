@@ -432,6 +432,8 @@ const shortModelId = (v: string) => v.replace(/^anthropic\//, "").replace(/^asks
 // omp's reported usage `size` is unreliable for the AskSage gateway models (it reports
 // 256k for a 1M Gemini), so we prefer this. Keep in sync with tools/memory_data.ts CTX_WINDOW.
 const MODEL_CTX: Record<string, number> = {
+  // P-MODEL.12 (ADR-0828): GPT-6.3 Astra's window depends on the route; keep in sync with tools/session_metrics.ts.
+  "openai-codex/gpt-6.3-astra": 922_000, "openai/gpt-6.3-astra": 272_000,
   // P-MODEL.2: Fable/Mythos 5.1 and Opus 5.5 / Opus 5 are all 1M-context; GPT-6 (astra) ships at 1M too,
   // which is the first OpenAI generation to match Claude's window, so it must not inherit the 256K GPT-5 default.
   // P-MODEL.10 (ADR-pending): Fable/Mythos 5.2 (omp 18.18.6 catalog): 1M context, 128K max output.
@@ -22128,11 +22130,11 @@ const MODEL_INFO: Record<string, ModelInfo> = {
   // It rolls out in stages, so it may be absent from a given account's list; when the provider offers it
   // the picker shows it, and when it does not, nothing here fabricates it.
   "gpt-6-astra": { exp: 4, iq: 5, eff: "The first GPT-6 Astra flagship, with a 1M context window.", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
-  // P-MODEL.12 (ADR-0809): GPT-6.3 Astra (omp 19.6.0): $8/$40 per Mtok ($16/$60 past 272K input on the
+  // P-MODEL.12 (ADR-0828): GPT-6.3 Astra (omp 19.6.0): $8/$40 per Mtok ($16/$60 past 272K input on the
   // OpenAI API), 1.05M context, 272K by default on every route; acp_config.yml opens Codex's 922K input window
   // for this model only (on the API it stays 272K unless extended context is on). 128K output, text, image and
-  // audio input. Codex lists it on paid plans only.
-  "gpt-6.3-astra": { exp: 4, iq: 5, eff: "OpenAI's newest flagship: GPT-6.3 Astra at $8/$40 per Mtok, doubling input past 272K on the API; 922K context on Codex (272K on the API unless extended context is on).", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "1M" },
+  // audio input. Codex lists it on paid plans only. The card shows 922K, the largest window LUCID opens.
+  "gpt-6.3-astra": { exp: 4, iq: 5, eff: "OpenAI's newest flagship: GPT-6.3 Astra at $8/$40 per Mtok, doubling input past 272K on the API; 922K context on Codex (272K on the API unless extended context is on).", best: "Hard reasoning, architecture, and very long-context analysis.", ctx: "922K" },
   // GPT-6 tier codenames (omp 18.2.10, 2026-09-23): Sol is the mid tier at a fifth of Astra's price, Luna the
   // fast tier at a hundredth. Same 1M window and effort levels; the picker offers whichever the provider carries.
   "gpt-6-sol": { exp: 2, iq: 4, eff: "GPT-6 mid tier: most of Astra's reasoning at $2/$10 per Mtok; 1M context.", best: "Everyday coding, analysis and long-context work at a workhorse price.", ctx: "1M" },

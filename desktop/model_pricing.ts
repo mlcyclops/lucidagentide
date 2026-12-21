@@ -67,7 +67,7 @@ const TABLE: [RegExp, Price][] = [
   // GPT-6 tiers (2026-09-23, from omp 18.2.10's catalog, provider openai): Astra $10/$50, Sol $2/$10,
   // Luna $0.10/$0.50 per Mtok. Ordered before the generic GPT row, which stays the estimate for ids the
   // catalog has not priced (a bare `gpt-6`, GPT-7). `[-.]?` tolerates `gpt-6.1-sol` style revisions.
-  // P-MODEL.12 (ADR-0809): GPT-6.2 and 6.3 Astra (omp 19.6.0's catalog, openai and openai-codex) list at
+  // P-MODEL.12 (ADR-0828): GPT-6.2 and 6.3 Astra (omp 19.6.0's catalog, openai and openai-codex) list at
   // $8/$40, below GPT-6 Astra. On the OpenAI API a prompt over 272K input tokens bills $16/$60, which Price
   // cannot express, so the base rate is the estimate. Must precede the GPT-6 Astra row.
   [/gpt-?6\.[23]-astra/, { inPerM: 8.0, outPerM: 40.0 }],

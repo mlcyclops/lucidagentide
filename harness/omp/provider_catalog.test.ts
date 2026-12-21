@@ -107,7 +107,7 @@
 //     matches `isChinaModel` through the `minimax` provider prefix and sits behind the ACKNOWLEDGE; never a
 //     default, never resolvable in lockdown.
 //
-// 19.4.10 -> 19.6.0 (P-MODEL.12, ADR-0809, GPT-6.3 Astra) ADDED one, REMOVED none, reviewed 2026-12-13:
+// 19.4.10 -> 19.6.0 (P-MODEL.12, ADR-0828, GPT-6.3 Astra) ADDED one, REMOVED none, reviewed 2026-12-13:
 //   - coralbricks-subscription: CoralBricks' flat-rate plan (`CORAL_SUBSCRIPTION_KEY`, one request at a time),
 //     the same gateway as `coralbricks`. Bundled ids `deepseek-v4.1-flash-value` (the default),
 //     `deepseek-v4.1-flash-abliterated` and `amazon-ergo-1.0-value`: both DeepSeek ids match `isChinaModel`

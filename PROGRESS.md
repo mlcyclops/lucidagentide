@@ -6979,18 +6979,17 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
-## P-MODEL.12 (ADR-0809): omp 19.6.0 and GPT-6.3 Astra
+## P-MODEL.12 (ADR-0828): omp 19.6.0 and GPT-6.3 Astra
 - **shipped (2026-12-13):** omp 19.6.0 (GPT-6.3 Astra on openai, openai-codex, opencode-zen, openrouter, vercel-ai-gateway); the MCP and artifact gates take omp's audio and video blocks and pass neither; R-07 at 104 ids; $8/$40 price row for GPT-6.2/6.3 Astra, a picker card, 6.3 Astra the GPT default when listed; `make demo-P-MODEL.12`.
+- **shipped (2026-12-16):** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes; a fleet restart preserves partial output and offers Retry once the agent is ready (ADR-0828 item 7).
+- **shipped (2026-12-19):** the 922K Codex window for GPT-6.3 Astra only (ADR-0828 item 5).
+- **shipped (2026-12-21, review of #869):**
+  - omp 19.5's idle compaction and Claude cache keepalive pinned off (item 6).
+  - A 30-minute ceiling on how long a compaction holds the watchdog off.
+  - Route-qualified GPT-6.3 Astra windows in the ring and in Memory (item 8), and the picker card shows 922K.
+  - The seeded-transcript rewrite was dropped for #866's (ADR-0830).
 - **stubbed:** no live GPT-6.3 Astra request from LUCID yet (needs a paid Codex or OpenAI API account); `desktop/tsconfig.server.json` still reports the `kgw_url_fetch.ts` TextDecoder error.
-- **next:** run one turn on `openai-codex/gpt-6.3-astra` on a signed-in engine; cut it into the next beta.
-
-## 2026-12-16: Keep long conversation summaries running
-- **shipped locally:** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes. A fleet restart preserves partial output and offers Retry once the agent is ready.
-- **installed:** Windows build ef6476d40f. Next: check a long Astra conversation on the updated desktop.
-
-## 2026-12-16: Reopening fleet chats in Main
-- **shipped locally:** Tool history opens as collapsed steps. Commands no longer become math or appear in the answer when copying, saving or reading it aloud. Older title-only conversations keep their steps.
-- **next:** check a previously affected chat on the installed desktop.
+- **next:** run one turn on `openai-codex/gpt-6.3-astra` on a signed-in engine, including one long compaction; cut it into the next beta.
 ## P-ACCT.2 (ADR-0831): second subscription account without signing out; one-click switch after a usage limit
 - **shipped (2026-12-12):** "Add another account" on a signed-in provider card; a login lands its identity as the one active account and parks the others (no more waking every parked row); a usage limit (before output or mid-run) offers "Continue on <other account>", which switches and re-sends; never automatic (Anthropic Usage Policy).
 - **shipped (2026-12-20, review of #867):** the add resolves only when the second account lands (baseline of the provider's accounts before the sign-in; a failed add is reported; no client respawn under a running turn); one active OAuth account per provider enforced at engine start and before every omp spawn; an abandoned add with a token refresh no longer switches accounts; usage limit classified in the engine on the full error and flagged on `no-response`/`done`, `done` carries the model; the offer is guarded against an in-flight turn and re-sends the prompt that hit the limit.

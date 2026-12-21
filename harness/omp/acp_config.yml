@@ -75,15 +75,27 @@ tools:
   # enabled tool stays a top-level tool call, so each keeps its own approval rule, gate and ACP card.
   commands: false
 
-# P-MODEL.12 (ADR-0809): GPT-6.3 Astra on Codex (ChatGPT plans) opens at a 272K window; OpenAI documents 922K
+# P-MODEL.12 (ADR-0828): GPT-6.3 Astra on Codex (ChatGPT plans) opens at a 272K window; OpenAI documents 922K
 # input (1.05M total) there, and omp keeps the larger window behind an opt-in. A token entry past the standard
 # window opts this one model in and stands in for the window when omp sizes compaction, so compaction scales to
 # 922K instead of firing near 231K. Global `extendedContext` stays off, so no other model's window or pricing tier
 # moves. 922000 is the ceiling: omp clamps Codex windows to it, and a larger base would plan compaction past the
 # window Codex accepts.
+# `idleEnabled: false` keeps the behavior LUCID had before omp 19.5, which turned idle compaction on by default:
+# once the prompt cache goes cold, a session over a FIXED 200K tokens compacts before the next prompt. That would
+# undo the 922K window above for any paused long session, and it changes every 1M-context model the same way.
 compaction:
+  idleEnabled: false
   modelThresholds:
     openai-codex/gpt-6.3-astra: 922000
+
+# P-MODEL.12 (ADR-0828): omp 19.5 also turned on `cacheKeepalive` for Claude subscriptions by default. It renews the
+# prompt cache with a request every 30 seconds while the user is active, and while renewed the cache lapses about 5
+# minutes after the last renewal instead of 1 hour after the last request. Off keeps the pre-19.5 behavior: no
+# background requests LUCID did not choose, and the 1-hour cache.
+providers:
+  anthropic:
+    cacheKeepalive: false
 
 # P-OMP.1941 (ADR-0723): omp's auto-QA `report_issue` tool (a top-level tool since omp 19) records tool
 # complaints and, once a user consents, posts them to the omp maintainers' collector. LUCID ships no consent
