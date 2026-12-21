@@ -30150,3 +30150,74 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+
+## ADR-R001 -- The Electron desktop app is replaced by a native Rust app: egui shell, system webview for web content, one Cargo workspace under `native/` (2026-12-21)
+
+**Status:** Proposed. Becomes Accepted when the owner approves PR `staging/rust-integration` into `master`. The owner asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
+
+**Numbering.** ADRs written on `staging/rust-integration` use the series `ADR-R001`, `ADR-R002` and so on, as the managed-config decisions use `ADR-A0..`. Master allocates plain numbers every day (0837 and 0838 are in open PRs today), so a plain number picked on a long-lived branch would collide. `harness/adr_numbering.test.ts` is extended to check the R series in the workspace scaffold PR.
+
+**Context.** Measured on `staging/rust-integration` at 83896e85:
+- `desktop/renderer/` is 348 TypeScript modules (160,262 lines, tests excluded) and 11,867 lines of CSS. `app.ts` alone is 23,285 lines. It talks to the engine over loopback HTTP only: 401 distinct `/api/` paths, NDJSON for streams, no WebSocket and no EventSource.
+- The Electron main process is `main.ts` (1,784 lines) plus `preload.ts`, `updater.ts`, `splash.ts`, `runtime.ts` and `attention_notifier.ts`: three windows (app, agent browser, remote spokes admin) and a splash, about 30 `lucid:*` IPC channels (file and folder dialogs, the credential vault through `safeStorage`, open external, reveal path, window controls, updates, the `lucid://` deep link), single-instance lock, crash and GPU watchdogs. It starts the engine as a child process with a per-launch token and nonce and loads the window from it.
+- The engine is `desktop/dev.ts` (8,703 lines, one `Bun.serve` on 127.0.0.1, 461 `/api/` route branches) and 294 more top-level modules (78,332 lines together, with 283 test files). 19 of those modules import `@oh-my-pi/*` and 72 import `../harness/`. 108 modules (15,591 lines) import no other local module.
+- What the UI has to draw, by evidence: a markdown chat transcript with KaTeX math (`markdown.ts`: marked, katex, dompurify); one code editor, Monaco, in the IDE panel (`ide_panel.ts`); web content in sandboxed iframes (preview pane, trainer, plugin tabs, artifact games: `app.ts:826`, `:840`, `:19069`, `viz_artifact_popup.ts:187`) and the agent browser window (`main.ts:1172`); three.js scenes in about 37 `kgw_*` and `viz_*` modules (Knowledge World, Agent Worlds, Visualize); a tiled canvas in the Design editor; microphone capture and audio playback (`dictation_mic.ts`, `audio_clip.ts`); PDF view and write (pdfjs-dist, pdf-lib).
+- There is no terminal emulator in the desktop app: no xterm.js, no PTY. Herd is a terminal program of its own under `plugins/herd` and is not part of this port.
+- The precedent is `TechLead187/tl187-dgx-loader` PR #251 (its ADR-0043 and ADR-0046 to 0048): the same replacement through `staging/rust-integration`, gated by a parity inventory.
+
+Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness runs in its process, and the quarantine gate must run inside omp's runtime. A Rust process cannot host omp without forking it.
+
+**Decision.**
+1. **Scope.** A native Rust app replaces the Electron main process, the preload and the whole renderer. The engine keeps running as the child process it is today, and the Rust app is a client of the same loopback HTTP API with the same per-launch token and nonce. The harness, the hooks, the gate, the tools, the prompt prefix and every engine module that imports `@oh-my-pi/*` or the harness stay TypeScript in the Bun engine (invariants 1, 3, 4, 5 and 6 unchanged). `scanner-sidecar/` stays Python. Engine modules that do not touch omp are ported to Rust library crates, tests first; switching the engine to call them, or moving their routes into a Rust process, is a later ADR per area and not part of this one.
+2. **UI toolkit: egui/eframe 0.38** (MIT or Apache-2.0), wgpu renderer with glow fallback, AccessKit, `egui_kittest` for headless snapshots. It is the toolkit of the dgx-loader port, so the theme, text-field, spell-check, context-menu and snapshot-test code written there carries over.
+3. **Web content: the system webview through `wry` 0.58** (WebView2, WKWebView, WebKitGTK), as child views inside the egui window, and only for surfaces whose content is web content: the preview pane, plugin tabs, the trainer, artifact games, the agent browser window and OAuth pages. No LUCID interface is drawn in a webview. Each child view gets the navigation policy of `desktop/navigation_policy.ts` and the sandbox rules the iframes carry today.
+4. **Editor.** The IDE panel is ported to an egui text editor with `syntect` highlighting. A spike (first wave) measures it against the Monaco features the panel uses and is recorded as ADR-R002; if it falls short, the fallback is Monaco hosted in a child webview for that one panel, which rule 3 then lists as an exception.
+5. **3D scenes.** Knowledge World, Agent Worlds and Visualize are ported to wgpu paint callbacks in the egui window. They are the last wave, and a spike picks the scene layer (raw wgpu or a scene crate) before it starts.
+6. **Terminal panes.** None are needed today. If a terminal pane is added, it is `alacritty_terminal` 0.26 behind an egui widget (`egui_term` 0.1.0 has had no release since 2025-04 and is not used).
+7. **Workspace.** One Cargo workspace at `native/Cargo.toml`, members `native/crates/*` and `native/xtask`, edition 2024, one committed `Cargo.lock`, shared `[workspace.lints]` and `clippy.toml`. `native/lucid-relay` and `native/lucid-holder` are excluded from it and keep their own lock files, profiles and workflows. This amends ADR-0533 item 1 (one crate per folder directly under `native/`) for the app workspace only.
+
+   | Crate | Holds | Replaces |
+   | --- | --- | --- |
+   | `lucid-base`, `lucid-attach`, `lucid-policy`, `lucid-vault`, `lucid-models`, `lucid-jobs`, `lucid-workspace`, `lucid-skills`, `lucid-media`, `lucid-session`, `lucid-relay-client`, `lucid-features` | ports of engine modules that do not touch omp (`docs/parity/modules.md`) | top-level `desktop/*.ts` |
+   | `lucid-api` | typed client of the engine HTTP API: request and response types, NDJSON streams, token handling | `renderer/bridge.ts` |
+   | `lucid-shell` | engine start and supervision, single instance, `lucid://` links, dialogs, notifications, open and reveal, window state, crash markers | `main.ts`, `preload.ts`, `splash.ts`, `runtime.ts`, `attention_notifier.ts` |
+   | `lucid-updater` | update check, download, verification, hand-over from electron-updater | `updater.ts` |
+   | `lucid-webview` | `wry` child views with navigation policy and sandbox | iframes, the agent browser window |
+   | `lucid-audio` | microphone capture, playback, WAV for whisper.cpp | `dictation*.ts`, `audio_clip.ts` |
+   | `lucid-scene` | wgpu scenes | `kgw_*`, `viz_*` scene modules |
+   | `lucid-ui-kit` | theme tokens from `styles.css`, shared widgets, markdown and math, the box audit | `ui.ts`, `theme.ts`, `markdown.ts`, `dock.ts`, shared CSS |
+   | `lucid-ui` | one module tree per feature area | the rest of `renderer/` |
+   | `lucid-app` | the binary | Electron |
+   | `xtask` | parity table check, golden fixture export, packaging | |
+
+   Dependencies point one way: `lucid-app` -> `lucid-ui` -> `lucid-ui-kit`, `lucid-api`, `lucid-webview`, `lucid-audio`, `lucid-scene`; `lucid-shell` and `lucid-updater` depend on `lucid-base` only. The engine-module crates never depend on a UI crate.
+8. **Policy.** UI and shell crates hold no security policy: they render what the engine decided, as the renderer does. Trust labels and event names in Rust are generated from, or tested against, `harness/contracts.ts`; they are never redefined by hand.
+9. **User data.** The Rust app reads and writes the same files at the same paths as the Electron app. A credential the Electron app stored with `safeStorage` is read through a migration path decided in the vault unit, or the user signs in again; that choice gets its own ADR.
+10. **Merge gate.** `docs/parity/README.md`. Electron is removed from `master` only when every inventory row is `parity` or `retired`, on Windows, macOS and Linux, at one commit.
+11. **Electron keeps shipping.** `master` keeps releasing the Electron app while the port runs. `staging/rust-integration` takes `master` by merge, never by rebase. Nothing under `desktop/` is edited on staging except by such a merge.
+
+**Options considered.**
+
+| Option | License | Screen reader | Web content | Code editor | 3D | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| egui/eframe 0.38 + wry child views | MIT or Apache-2.0 | AccessKit, on by default | system webview where the content is web | to build on `TextEdit` and `syntect` | wgpu callbacks | chosen |
+| gpui 0.3.0 | Apache-2.0 | off in Zed itself | none | Zed's editor and terminal crates are GPL-3.0 and cannot be linked into a BUSL product | own renderer, no callback for foreign wgpu scenes | rejected |
+| iced 0.14 | MIT | none, and no release in 12 months | none | `text_editor` widget | wgpu shader widget | rejected: invariant 12 requires keyboard and focus support |
+| Slint 1.19 | GPL-3.0 or Slint's own terms | yes | none | none | limited | rejected by the owner for its license on 2026-12-09 (dgx-loader ADR-0043) |
+| Tauri 2, renderer kept | MIT or Apache-2.0 | browser | all of it | Monaco stays | three.js stays | rejected: 160,000 lines of TypeScript and the web attack surface stay, and the owner asked for a Rust app |
+| Dioxus 0.7 desktop | MIT or Apache-2.0 | browser | all of it | web | web | rejected: its desktop target draws in a webview, so it is Tauri with a Rust front end |
+| xilem 0.5, floem 0.2, freya 0.5 | permissive | partial | none | none | none | rejected: under 25,000 recent downloads each, no production app of this size |
+
+Numbers carried from the dgx-loader prototypes (its `docs/rust-rewrite/inventory/toolkit-decision.md`, one screen, Linux): egui 195 MB resident with wgpu and a 21 MB stripped binary, against 634 to 654 MB and 283 MB for Electron. They are re-measured for this app in the scaffold PR's smoke launch.
+
+**Proof.** `docs/parity/README.md` states the gate. The counts in Context come from `wc -l`, `grep` and `ls` over `desktop/` at 83896e85; crate versions and licenses from the crates.io API on 2026-12-21.
+
+**Consequences.**
+- Two apps are maintained until the gate passes. A feature that ships on `master` after its inventory row was written adds or changes a row; the inventory is rebuilt against `master` at each merge.
+- Every control is hand-built in egui. Invariants 11 and 12 and the box audit (ADR-0633) apply to the Rust UI and are checked with `egui_kittest` snapshots in place of puppeteer.
+- The engine and Bun still ship inside the product. A Rust-only product would need omp itself in Rust, which invariant 1 rules out.
+- The 3D worlds (about 37 modules) and the editor have no ready-made egui widget. They carry the most risk and are scheduled behind spikes.
+- Linux needs WebKitGTK for web content surfaces; where it is missing those surfaces say so and the rest of the app runs.
+- Rollback before the switch: delete `native/Cargo.toml`, `native/crates/`, `native/xtask/` and their workflow. The Electron app is untouched.
+
+Relates to ADR-0001, ADR-0533, ADR-0260, ADR-0633 and ADR-0617.
