@@ -14,13 +14,14 @@
 //   - Local Providers: models.yml is rewritten (materializeLocalProviders) and LUCID_LP_<ID>_KEY set;
 //   - Creator endpoints and remote targets: LUCID_CREATOR_TARGET_<REF>, the names dev.ts reads.
 // Main keeps injecting whatever is still in safeStorage (first boot, or an entry not yet migrated); a
-// name main injected is never removed here, and an engine-vault value for the same name replaces it
+// name main injected is never removed here (except a LUCID_LP_* value whose provider changed its vault entry
+// or origin since spawn, ADR-0832), and an engine-vault value for the same name replaces it
 // (after migration both hold the same value; after a later rotation the vault holds the newer one).
 // Values never reach a log line: only env NAMES are logged.
 
 import { creatorTargetEnvName, credEnvPlan, MEETING_HUB_ENV } from "./cred_env.ts";
 import { readVault } from "./engine_vault.ts";
-import { providerEnvVar } from "./local_providers.ts";
+import { baseUrlOrigin, providerEnvVar, type LocalProviderDef } from "./local_providers.ts";
 import { materializeLocalProviders } from "./local_providers_runtime.ts";
 import { meetingHubToken, setMeetingHubToken } from "./meetings_hub.ts";
 import { embeddingsConfig, keyVaultDir, listCreatorEndpoints, listCreatorTargets, listLocalProviders } from "./settings_store.ts";
@@ -38,6 +39,13 @@ export interface VaultEnvReport {
 
 /** name -> value this module set, so a later run removes only what it set (never main's injection). */
 const applied = new Map<string, string>();
+/** ADR-0832: each Local Provider env name -> the binding (vault entry and origin) its provider had when
+ *  this engine first applied the vault. Main injects LUCID_LP_<ID>_KEY for the binding the provider had at
+ *  spawn, and the name follows the provider, not the entry, so main's value is trusted only while the
+ *  provider keeps that binding; after a rebind it is removed, never sent to the new host. */
+const spawnBinding = new Map<string, string>();
+let spawnBindingTaken = false;
+const bindingOf = (d: LocalProviderDef): string => `${d.vaultRef ?? ""} ${baseUrlOrigin(d.baseUrl) ?? ""}`;
 /** The Meeting Hub bearer last taken from the vault. */
 let hubFromVault = "";
 /** applyVaultEnv has read the vault at least once (see HUB-STALE-INJECTION). */
@@ -48,6 +56,10 @@ let lastNote = "";
  *  startup (before any omp child spawns) and after every vault write. Never throws for a vault problem:
  *  an unreadable vault changes nothing (main's injected env stays). */
 export function applyVaultEnv(): VaultEnvReport {
+  if (!spawnBindingTaken) {
+    spawnBindingTaken = true;
+    for (const d of listLocalProviders()) spawnBinding.set(providerEnvVar(d), bindingOf(d));
+  }
   const vault = readVault(keyVaultDir());
   if (vault.problem) {
     const note = `problem:${vault.problem}`;
@@ -79,13 +91,14 @@ export function applyVaultEnv(): VaultEnvReport {
   const defs = listLocalProviders();
   if (defs.length) {
     // A provider whose credential is still in safeStorage arrives as main's injected LUCID_LP_* value:
-    // keep routing it (a value this module set itself is not a second source).
+    // keep routing it while the provider keeps its spawn-time binding (a value this module set itself is
+    // not a second source).
     const injected = (ref: string): string | null => {
       for (const d of defs) {
         if (d.vaultRef !== ref) continue;
         const name = providerEnvVar(d);
         const v = process.env[name];
-        if (v && applied.get(name) !== v) return v;
+        if (v && applied.get(name) !== v && spawnBinding.get(name) === bindingOf(d)) return v;
       }
       return null;
     };
@@ -95,6 +108,11 @@ export function applyVaultEnv(): VaultEnvReport {
       localProviders = r.included;
     } catch (e) {
       console.error(`[vault] local providers not materialized: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+    }
+    // A rebound provider's env name may still hold main's value for its OLD binding: remove it.
+    for (const d of defs) {
+      const name = providerEnvVar(d);
+      if (!(name in env) && spawnBinding.get(name) !== bindingOf(d)) delete process.env[name];
     }
   }
 
@@ -131,6 +149,8 @@ export function vaultRedactEnv(overlay: Readonly<Record<string, string>>): { LUC
 /** Test-only: forget what this module applied (does not touch process.env). */
 export function _resetVaultEnvForTest(): void {
   applied.clear();
+  spawnBinding.clear();
+  spawnBindingTaken = false;
   hubFromVault = "";
   hubApplied = false;
   lastNote = "";
