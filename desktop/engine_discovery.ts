@@ -25,7 +25,7 @@
 // a directory (LUCID_DISCOVERY_NONCE_DIR) and a group (LUCID_DISCOVERY_NONCE_GROUP, a name or a gid);
 // the record is then chowned to that group and made 0640. The token file never changes: 0600, owner.
 
-import { chmodSync, chownSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { healthVerdict } from "./port_guard.ts";
@@ -168,25 +168,42 @@ export function readNonceRecord(path: string): EngineNonceRecord | null {
   try { return parseNonceRecord(readFileSync(path, "utf8")); } catch { return null; }
 }
 
-/** Parseable entries of `dir` whose names match `re`, newest launch first. Junk and torn files drop out. */
-function listNewestFirst<T extends EngineNonceRecord>(dir: string, re: RegExp, read: (p: string) => T | null): { path: string; record: T }[] {
+/** POSIX: a record (or its dir) owned by another user, or writable by others, may be forged to point a client
+ *  at a foreign port, which would then receive the token or a job's wake nonce. Never trusted. A file must not
+ *  be group-writable either; a dir may be (umask 002 makes ~/.omp 0775): a group member can add files there,
+ *  but never one this uid owns, and every file is checked. */
+function trustedOnPosix(path: string, mask: number = 0o022): boolean {
+  if (process.platform === "win32") return true;
+  try {
+    const s = statSync(path);
+    return s.uid === process.getuid?.() && (s.mode & mask) === 0;
+  } catch { return false; }
+}
+
+/** Parseable entries of `dir` whose names match `re`, newest launch first. Junk and torn files drop out.
+ *  `ownerOnly`: the dir and every file must pass trustedOnPosix (the token-bearing files). */
+function listNewestFirst<T extends EngineNonceRecord>(dir: string, re: RegExp, read: (p: string) => T | null, ownerOnly: boolean): { path: string; record: T }[] {
   let names: string[];
   try { names = readdirSync(dir); } catch { return []; }
+  if (ownerOnly && !trustedOnPosix(dir, 0o002)) return [];
   return names
-    .filter((n) => re.test(n))
+    .filter((n) => re.test(n) && (!ownerOnly || trustedOnPosix(join(dir, n))))
     .map((n) => ({ path: join(dir, n), record: read(join(dir, n)) }))
     .filter((e): e is { path: string; record: T } => e.record !== null)
     .sort((a, b) => b.record.startedAt.localeCompare(a.record.startedAt));
 }
 
-/** Every parseable discovery file in `dir`, newest launch first. Human/UI clients only: it carries the token. */
+/** Every parseable discovery file in `dir`, newest launch first. Human/UI clients only: it carries the token, and
+ *  a client hands that token (or a job's wake nonce) to the port it names, so only owner-held files count. */
 export function listDiscoveries(dir: string): { path: string; discovery: EngineDiscovery }[] {
-  return listNewestFirst(dir, FILE_RE, readDiscovery).map((e) => ({ path: e.path, discovery: e.record }));
+  return listNewestFirst(dir, FILE_RE, readDiscovery, true).map((e) => ({ path: e.path, discovery: e.record }));
 }
 
-/** Every parseable nonce record in `dir`, newest launch first. What a controller client reads. */
+/** Every parseable nonce record in `dir`, newest launch first. What a controller client reads. No owner check:
+ *  ADR-0503's controller client may run as another OS user and read a group-shared 0640 record; a record carries
+ *  no secret, and the client still proves the engine with the nonce handshake (verifyDiscovery). */
 export function listNonceRecords(dir: string): { path: string; record: EngineNonceRecord }[] {
-  return listNewestFirst(dir, NONCE_FILE_RE, readNonceRecord);
+  return listNewestFirst(dir, NONCE_FILE_RE, readNonceRecord, false);
 }
 
 /** Prove the engine behind a discovery file or nonce record is alive AND ours: fetch /api/health and demand

@@ -272,8 +272,9 @@ const SAMPLER_IDLE_MS = 20_000;
  *  is the strongest reason of all to have a durable line naming what it did and why. */
 export interface LaneSessionRecord {
   at: number; laneId: string; name: string; cwd: string; sessionId: string;
-  /** `reattach` (P-HOLDER.1): a later engine took the lane back from the holder that kept its agent running. */
-  event: "spawn" | "respawn" | "promote" | "demote" | "probe" | "recover" | "reattach";
+  /** `reattach` (P-HOLDER.1): a later engine took the lane back from the holder that kept its agent running.
+   *  `relocate` (P-AGENT.FOLDER1, ADR-0806): the lane's folder moved; `cwd` is the new folder (timeline.relocateLaneLedger). */
+  event: "spawn" | "respawn" | "promote" | "demote" | "probe" | "recover" | "reattach" | "relocate";
   /** The model in force at the moment of the event. A promoted lane keeps ITS model, not the master's,
    *  so an audit of "which model wrote this" needs the model recorded per event, not per lane. */
   model?: string;
@@ -306,6 +307,8 @@ export interface FleetLaneDeps {
   statDir?: (path: string) => Promise<boolean>;
   /** P-FLEET.L16: the directory-check bound (test seam; production default STAT_DIR_MS). */
   statDirMs?: number;
+  /** ADR-0483 item 6: managed `fleet.maxLanes`, the cap on lanes that are not stopped; null = no cap. */
+  maxLanes?: () => number | null;
   now?: () => number;
   /** P-FLEET.L5: durable lane-session ledger sink (dev.ts appends JSONL). Optional and fail-quiet -
    *  a broken ledger must never block a lane. */
@@ -523,12 +526,14 @@ export class FleetLaneManager {
   /** P-FLEET.L6: the auto-approve default NEW lanes inherit (persisted as GuiSettings.fleetAutoApprove;
    *  dev.ts seeds it at boot and setAutoAll moves it with the fleet-wide toggle). */
   #autoDefault = false;
+  #maxLanes: () => number | null = () => null;
 
   constructor(deps: FleetLaneDeps) {
     this.#holders = deps.holders ?? null;
     this.channels = this.#holders?.channels ?? new LaneChannels();
     this.#claims = deps.claims ?? new WriteClaims({ now: deps.now ?? Date.now });
     this.#durations = deps.history ?? new DurationHistory();
+    if (deps.maxLanes) this.#maxLanes = deps.maxLanes;
     this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
   }
 
@@ -587,6 +592,9 @@ export class FleetLaneManager {
     // instead of rejecting spawn() as an unhandled error.
     let plan: { cmd: string; args: string[] };
     try { plan = await this.#deps.argv(cwd); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
+    // ADR-0483: the managed lane cap, checked after the last await above so concurrent spawns cannot both pass.
+    const cap = this.#maxLanes();
+    if (cap !== null && [...this.#lanes.values()].filter((l) => l.status !== "stopped").length >= cap) return { ok: false, reason: `your organization allows at most ${cap} agents at once (fleet.maxLanes)` };
     const lane: Lane = {
       id,
       name: (opts.name ?? "").trim() || basename(cwd),

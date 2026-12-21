@@ -3584,6 +3584,11 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-opts label>span{min-width:0}
 .job-opts .prov-key{flex:none}
 .job-num{width:70px}
+/* P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch above the job list */
+.jobs-wake:empty{display:none}
+.job-wake-switch{display:flex;align-items:center;gap:6px;min-height:30px;font-size:12px;color:var(--txt-2)}
+.job-wake-switch>input{flex:none;margin:0}
+.job-wake-switch>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-form-acts{display:flex;gap:10px;align-items:center}
 .job-form-err{font-size:12px;color:var(--red-txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 
@@ -4312,6 +4317,16 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .agr-sched-note{margin:0 2px;font-size:11px;line-height:1.45;color:var(--txt-3)}
 .agr-sched-note.warn{color:var(--amber-txt)}
 .agr-sched .agr-add-row{margin-top:0;padding:0}
+/* P-AGENT.FOLDER1: Change folder. The same stacked form as Schedule: one full-width field, a three-way choice, one
+   ellipsised line per label (invariant 11). */
+.popover.agr-pop:has(.agr-fold){width:304px}
+.agr-fold{display:flex;flex-direction:column;gap:8px}
+.agr-fold .cfg-lbl{margin-bottom:0}
+.agr-fold .agr-seg{grid-template-columns:repeat(3,minmax(0,1fr))}
+.agr-fold .agr-add-row{margin-top:0;padding:0}
+.agr-fold .agr-fold-pick{justify-content:flex-start}
+.agr-fold .btn-mini svg{flex:none}
+.agr-fold .btn-mini[hidden]{display:none} /* P-AGENT.FOLDER1: Stop shows only while the copy can still be stopped */
 .agr-nub{position:fixed;z-index:96;width:12px;height:12px;background:var(--bg-1);border:1px solid var(--line-strong);transform:rotate(45deg);pointer-events:none;opacity:0;transition:opacity var(--t-fast)}
 .agr-nub.show{opacity:1}
 .agr-nub.l{border-left-color:transparent;border-bottom-color:transparent}

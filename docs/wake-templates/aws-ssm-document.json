@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "2.2",
+  "description": "LUCID: wake scheduled job REPLACE_JOB_ID. Associate with a State Manager cron two minutes before the job's time.",
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "lucidJobWake",
+      "inputs": {
+        "runCommand": [
+          "sudo -H -u \"$LUCID_USER\" lucid job wake REPLACE_JOB_ID --trigger aws"
+        ]
+      }
+    }
+  ]
+}

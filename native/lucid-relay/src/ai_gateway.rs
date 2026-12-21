@@ -6,7 +6,10 @@
 //   lucid-relay ai bench <card_id> [--files a,b] --config f   the registration benchmark (3.2)
 //   lucid-relay ai approve <card_id> --by <email> --for-classes a,b [--retention-override <reason>] --config f
 //   lucid-relay ai usage [--since <unix s>] --config f    requests, refusals by code, spend, card health, rids
-//   lucid-relay ai audit-verify --config f                the audit log's hash chain (6.8)
+//   lucid-relay ai audit-verify --config f | --dir <audit folder>   read-only retained chain check (6.8)
+//   lucid-relay ai audit-recover --config f --approval <file> --to <new folder>   stage an offline repair
+//     Approval JSON: cert (pinned admin PEM), sig (base64 DER signature of canonical JSON
+//     {"action":"ai.audit.recover","org":<org>,"pending_sha256":<digest from audit-verify>}).
 //   lucid-relay ai seal-key --config f                    make the seal key once (R6.2) and print its `seal` value
 //
 // The config file (JSON; relative paths are read from its folder):
@@ -558,7 +561,7 @@ impl Gateway {
         let pins = {
             let trust = Trust { roots: &roots, crls: &crls, previous_serial: &cfg.previous_signer_serial };
             let verify = |w: &Value| verify_pair(w, &trust, &cfg.org, (me.0.as_str(), me.1.as_str()), crate::meet_json::now());
-            Pins::open(Some(cfg.state_dir.join("pins.json")), &verify)
+            Pins::open(Some(cfg.state_dir.join("pins.json")), &verify)?
         };
         let mut creds = HashMap::new();
         for (id, v) in &cfg.backends {
@@ -609,24 +612,41 @@ impl Gateway {
     /// New CRLs from the relay (kept in the state folder) plus the configured file, re-read.
     pub fn set_crls(&self, relay_der: Option<Vec<u8>>) {
         let path = self.cfg.state_dir.join("relay-crl.der");
-        if let Some(d) = relay_der.as_ref().filter(|d| !crls_of(d).is_empty()) {
-            let _ = crate::meet_tls::write_atomic(&path, d);
-        }
-        let mut all = crls_of(&std::fs::read(&path).unwrap_or_default());
+        let mut all = match relay_der {
+            Some(d) => {
+                let lists = crls_of(&d);
+                if lists.is_empty() {
+                    log_warn("ai_crl_refresh_failed invalid revocation list");
+                } else if let Err(e) = crate::meet_tls::write_atomic(&path, &d) {
+                    log_warn(&format!("ai_crl_save_failed error={e}"));
+                }
+                lists
+            }
+            None => crls_of(&std::fs::read(&path).unwrap_or_default()),
+        };
         if !self.cfg.crl.is_empty() {
             all.extend(crls_of(&std::fs::read(&self.cfg.crl).unwrap_or_default()));
         }
-        *self.crls.write() = all;
+        let mut crls = self.crls.write();
+        *crls = all;
+        let trust = Trust { roots: &self.roots, crls: &crls, previous_serial: &self.cfg.previous_signer_serial };
+        let now = crate::meet_json::now();
+        if let Err(e) = self.pins.reverify(&|w| verify_pair(w, &trust, &self.cfg.org, (&self.me.0, &self.me.1), now)) {
+            log_warn(&format!("ai_policy_recheck_failed error={e}"));
+        }
+        self.who.clear();
+        self.mcp.clear_groups();
     }
 
     /// 6.2: verify and pin the relay's policy and map; a new pin asks `who` again.
     pub fn refresh_policy(&self, wires: &Value) -> Result<bool, String> {
-        let crls = self.crls.read().clone();
+        let crls = self.crls.read();
         let trust = Trust { roots: &self.roots, crls: &crls, previous_serial: &self.cfg.previous_signer_serial };
         let pair = verify_pair(wires, &trust, &self.cfg.org, (self.me.0.as_str(), self.me.1.as_str()), crate::meet_json::now())?;
         let (hash, seq) = (pair.policy_hash.clone(), pair.policy_seq);
         let map = mcp::map_of(&pair);
         let changed = self.pins.pin(pair, now_ms())?;
+        drop(crls);
         if changed {
             self.who.clear();
             self.mcp.clear_groups();
@@ -770,6 +790,9 @@ impl Gateway {
     /// The checks every request makes before the cards: the pinned pairs for its hash, org AI on, covered, tiers
     /// against the order of the asking kind of device (R6.3), and `who`.
     async fn gate(&self, who: &Identity, policy: &str, tiers: &[String], device: &str, now: i64) -> Result<Vec<Pair>, Refusal> {
+        if !self.audit.available() {
+            return Err(Refusal::failed());
+        }
         let pairs = self.pins.pairs_for(policy, now).map_err(|m| Refusal::new(409, "unverified", m))?;
         ask::check_pairs(&pairs, &who.principal, tiers, device)?;
         match self.allowed(&who.principal, now).await {
@@ -1183,10 +1206,10 @@ impl Gateway {
         json!({"cards": list})
     }
 
-    pub fn usage(&self, since: i64) -> Value {
+    pub fn usage(&self, since: i64) -> Result<Value, String> {
         let now = now_ms();
         // request lines only: `ai.mcp.call` and `ai.admin.mcp` event lines carry an `action`
-        let lines: Vec<Value> = self.audit.since(since).into_iter().filter(|l| l.get("action").is_none()).collect();
+        let lines: Vec<Value> = self.audit.since(since)?.into_iter().filter(|l| l.get("action").is_none()).collect();
         let mut refusals = Map::new();
         let mut rids = Vec::new();
         for l in &lines {
@@ -1204,11 +1227,11 @@ impl Gateway {
         let live = self.live.lock().clone();
         let (all, _) = self.cards.all();
         let card_list: Vec<Value> = all.iter().map(|c| json!({"card_id": c.card_id, "status": cards::status(c, &self.cards.state(&c.card_id), now / 1000), "healthy": live.get(&c.card_id).map_or(true, |l| l.down_until_ms <= now)})).collect();
-        json!({
+        Ok(json!({
             "since": since, "requests": lines.len(), "refusals": refusals,
             "spend": {"month_usd_micro": spent, "held_usd_micro": held, "month_limit_usd_micro": limits.month_micro, "day_limit_usd_micro": limits.day_micro, "gateways": pair.map(|p| p.map.gateways.len()).unwrap_or(0)},
             "cards": card_list, "rids": rids,
-        })
+        }))
     }
 
     fn bench_state(&self, id: &str) -> Value {
@@ -1286,6 +1309,9 @@ fn query_get(query: &str, key: &str) -> Option<String> {
 }
 
 async fn admin(gw: &Arc<Gateway>, method: &str, path: &str, query: &str, body: &[u8]) -> (u16, Value) {
+    if method != "GET" && !gw.audit.available() {
+        return (500, Refusal::failed().body());
+    }
     let input: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(body).unwrap_or(Value::Null) };
     let not_found = (404, json!({"error": "not found"}));
     if path.starts_with("/v1/ai/admin/mcp/") {
@@ -1295,7 +1321,10 @@ async fn admin(gw: &Arc<Gateway>, method: &str, path: &str, query: &str, body: &
     }
     match (method, path) {
         ("GET", "/v1/ai/admin/cards") => (200, gw.cards_json()),
-        ("GET", "/v1/ai/admin/usage") => (200, gw.usage(query_get(query, "since").and_then(|s| s.parse().ok()).unwrap_or(0))),
+        ("GET", "/v1/ai/admin/usage") => match gw.usage(query_get(query, "since").and_then(|s| s.parse().ok()).unwrap_or(0)) {
+            Ok(v) => (200, v),
+            Err(_) => (500, Refusal::failed().body()),
+        },
         ("GET", "/v1/ai/admin/bench") => (200, gw.bench_state(&query_get(query, "card_id").unwrap_or_default())),
         ("POST", "/v1/ai/admin/bench") => {
             let id = input["card_id"].as_str().unwrap_or_default().to_string();
@@ -1471,7 +1500,9 @@ async fn maintenance(gw: Arc<Gateway>) {
     let mut medians: HashMap<String, i64> = HashMap::new();
     loop {
         let now = s_now();
-        gw.audit.prune(now_ms());
+        if let Err(e) = gw.audit.prune(now_ms()) {
+            log_warn(&format!("ai_audit_prune_failed error={e}"));
+        }
         let (all, _) = gw.cards.all();
         for card in all.iter().filter(|c| c.approval_status == "approved") {
             let st = gw.cards.state(&card.card_id);
@@ -1508,7 +1539,7 @@ async fn maintenance(gw: Arc<Gateway>) {
 
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const USAGE: &str = "usage: lucid-relay ai [serve | card-add <file> | cards | bench <card_id> [--files a,b] | approve <card_id> --by <email> --for-classes a,b [--retention-override <reason>] | usage [--since <unix s>] | audit-verify | seal-key] --config <ai-gateway.json>";
+const USAGE: &str = "usage: lucid-relay ai [serve | card-add <file> | cards | bench <card_id> [--files a,b] | approve <card_id> --by <email> --for-classes a,b [--retention-override <reason>] | usage [--since <unix s>] | audit-verify | audit-recover --approval <file> --to <new folder> | seal-key] --config <ai-gateway.json>\n       lucid-relay ai audit-verify --dir <audit folder>";
 
 fn die(msg: &str) -> ! {
     eprintln!("{msg}");
@@ -1551,8 +1582,21 @@ fn print(v: &Value) {
 pub fn main(args: &[String]) -> ! {
     let (pos, flags) = split_args(args);
     let cmd = pos.first().map(String::as_str).unwrap_or("serve");
-    let config = flags.get("config").cloned().or_else(|| std::env::var("LUCID_AI_CONFIG").ok()).filter(|c| !c.is_empty()).unwrap_or_else(|| die(USAGE));
-    let cfg = Config::load(Path::new(&config)).unwrap_or_else(|e| die(&e));
+    let load = || {
+        let config = flags.get("config").cloned().or_else(|| std::env::var("LUCID_AI_CONFIG").ok()).filter(|c| !c.is_empty()).unwrap_or_else(|| die(USAGE));
+        Config::load(Path::new(&config)).unwrap_or_else(|e| die(&e))
+    };
+    if cmd == "audit-verify" {
+        let dir = match flags.get("dir") {
+            Some(s) if !s.is_empty() && !flags.contains_key("config") => PathBuf::from(s),
+            Some(_) => die(USAGE),
+            None => load().state_dir.join("audit"),
+        };
+        crate::ai_gateway_audit::verify_dir(&dir).unwrap_or_else(|e| die(&e));
+        println!("the retained audit chain verifies");
+        std::process::exit(0);
+    }
+    let cfg = load();
     match cmd {
         "serve" => serve_cli(cfg),
         "seal-key" => {
@@ -1566,20 +1610,20 @@ pub fn main(args: &[String]) -> ! {
             let card = CardStore::new(&cfg.state_dir).put(&v).unwrap_or_else(|e| die(&format!("the card is refused: {e}")));
             println!("card {} kept ({}); run `lucid-relay ai bench {}` before approving it", card.card_id, card.tier, card.card_id);
         }
-        "cards" | "usage" | "bench" | "approve" | "audit-verify" => {
+        "audit-recover" => {
+            let file = flags.get("approval").unwrap_or_else(|| die(USAGE));
+            let to = flags.get("to").unwrap_or_else(|| die(USAGE));
+            let approval = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| die("cannot read the audit recovery approval"));
+            crate::ai_gateway_audit::recover(&cfg.state_dir.join("audit"), Path::new(to), &cfg.org, &cfg.admin_spki, &approval, s_now()).unwrap_or_else(|e| die(&e));
+            println!("repair staged only; retain the original evidence and verify the new folder before offline promotion");
+        }
+        "cards" | "usage" | "bench" | "approve" => {
             let rt = runtime();
             rt.block_on(async {
                 let gw = Arc::new(Gateway::new(cfg, Arc::new(Offline)).unwrap_or_else(|e| die(&e)));
                 match cmd {
                     "cards" => print(&gw.cards_json()),
-                    "usage" => print(&gw.usage(flags.get("since").and_then(|s| s.parse().ok()).unwrap_or(0))),
-                    "audit-verify" => {
-                        let problems = gw.audit.verify();
-                        if !problems.is_empty() {
-                            die(&problems.join("\n"));
-                        }
-                        println!("the audit log's chain is whole");
-                    }
+                    "usage" => print(&gw.usage(flags.get("since").and_then(|s| s.parse().ok()).unwrap_or(0)).unwrap_or_else(|e| die(&e))),
                     "bench" => {
                         let id = pos.get(1).cloned().unwrap_or_else(|| die(USAGE));
                         let files: Vec<PathBuf> = flags.get("files").map(|f| f.split(',').filter(|x| !x.is_empty()).map(PathBuf::from).collect()).unwrap_or_default();
@@ -1834,12 +1878,15 @@ mod tests {
         // the audit log holds one line per ask and no content
         let mut text = String::new();
         for e in std::fs::read_dir(state.join("audit")).unwrap() {
-            text.push_str(&std::fs::read_to_string(e.unwrap().path()).unwrap());
+            let path = e.unwrap().path();
+            if path.extension().is_some_and(|s| s == "jsonl") {
+                text.push_str(&std::fs::read_to_string(path).unwrap());
+            }
         }
         assert_eq!(text.lines().count(), 5);
         assert!(!text.contains("CANARY") && !text.contains("north lot") && !text.contains("Ann Lee"));
-        assert!(gw.audit.verify().is_empty());
-        let usage = gw.usage(0);
+        gw.audit.verify().unwrap();
+        let usage = gw.usage(0).unwrap();
         assert_eq!((usage["requests"].as_u64(), usage["refusals"]["conflict"].as_u64(), usage["rids"].as_array().map(Vec::len)), (Some(5), Some(1), Some(2)));
     }
 
@@ -2114,11 +2161,14 @@ mod tests {
         // the audit lines name the activity and hold no content
         let mut text = String::new();
         for e in std::fs::read_dir(state.join("audit")).unwrap() {
-            text.push_str(&std::fs::read_to_string(e.unwrap().path()).unwrap());
+            let path = e.unwrap().path();
+            if path.extension().is_some_and(|s| s == "jsonl") {
+                text.push_str(&std::fs::read_to_string(path).unwrap());
+            }
         }
         assert!(text.lines().any(|l| l.contains("\"activity\":\"notes\"") && l.contains(&rid(1))));
         assert!(!text.contains("north lot") && !text.contains("Ann Lee") && !text.contains("mail me"));
-        assert!(gw.audit.verify().is_empty());
+        gw.audit.verify().unwrap();
     }
 
     /// R6.2: with a seal key, each new pin checks that the map lists this gateway's seal value (missing, other, same).

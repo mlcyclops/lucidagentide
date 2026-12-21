@@ -1109,7 +1109,7 @@ fn audit_verify(dir: &Path, t: i64, out: &mut dyn Write) -> Result<(), String> {
 fn audit_export(dir: &Path, file: &Path, t: i64, out: &mut dyn Write) -> Result<(), String> {
     let _run = FileLock::run(dir)?;
     let _console = crate::console_auth::lock_state(dir)?;
-    let (a, _) = Audit::open(dir, t);
+    let (mut a, _) = Audit::open(dir, t);
     let mut text = String::new();
     for e in a.entries() {
         text.push_str(&stringify(&Value::Object(e)));
@@ -1137,6 +1137,8 @@ fn audit_export(dir: &Path, file: &Path, t: i64, out: &mut dyn Write) -> Result<
         torn = Value::from(sha256_hex(&bytes));
     }
     write_durable(&dir.join(EXPORT_MARK), stringify(&json!({ "at": t, "through": through, "tornSha256": torn })).as_bytes())?;
+    // The same record an online export keeps, so the relay stops raising audit-not-exported.
+    a.mark_exported(through, t);
     say(out, &format!("Exported entries through {through} to {}.", file.display()));
     Ok(())
 }
@@ -1689,9 +1691,21 @@ mod tests {
         assert_eq!(code, 1);
         assert!(out.contains("Export the audit log first"), "{out}");
         let export = dir.join("export.jsonl");
+        let (a, _) = Audit::open(&dir, T + 31 * 86_400_000);
+        assert!(a.attention(T + 31 * 86_400_000).iter().any(|(k, _)| *k == "audit-not-exported"));
+        drop(a);
         let (code, out) = cli_run(&dir, &["audit", "export", "--out", export.to_str().unwrap()], "");
         assert_eq!(code, 0, "{out}");
         assert!(export.exists());
+        // The offline export counts as an export (the CLI runs on the real clock): 20 days later the relay does
+        // not ask for one; 31 days later it asks again.
+        let now = crate::codec::now_ms();
+        let (a, _) = Audit::open(&dir, now);
+        assert!(a.exported_through() > 0);
+        let asks = |t: i64| a.attention(t).iter().any(|(k, _)| *k == "audit-not-exported");
+        assert!(!asks(now + 20 * 86_400_000));
+        assert!(asks(now + 31 * 86_400_000));
+        drop(a);
         // A wrong typed prefix refuses; the right one restarts.
         let (code, _) = cli_run(&dir, &["audit", "restart"], "0000000000000000\n");
         assert_eq!(code, 1);

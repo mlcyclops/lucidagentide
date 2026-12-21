@@ -233,15 +233,16 @@ impl Port {
 
     /// Accept on `listener` forever, each admitted connection on its own thread.
     pub fn run(self: Arc<Self>, listener: TcpListener) {
-        for conn in listener.incoming() {
-            let Ok(tcp) = conn else { continue };
+        let mut workers = crate::meet::workers::Listener::default();
+        while let Some(tcp) = workers.accept(&listener) {
             let Ok(peer) = tcp.peer_addr() else { continue };
             let address = address_of(&peer);
             let Some(slot) = self.admit(&address) else {
                 drop(tcp);
                 continue;
             };
-            let _ = std::thread::Builder::new().name("relay-console".into()).spawn(move || {
+            let Some(worker) = workers.slot(true) else { continue };
+            workers.spawn("relay-console", worker, move || {
                 serve(&slot.port, tcp, &address);
                 drop(slot);
             });
@@ -299,6 +300,7 @@ fn plain(status: u16, words: &str) -> ConsoleReply {
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
     let (path, query) = head.path_query();
     let mut close = head.close;
     let length = head.header("content-length").and_then(|l| l.trim().parse::<usize>().ok()).unwrap_or(0);

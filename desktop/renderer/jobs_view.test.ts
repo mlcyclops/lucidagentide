@@ -5,7 +5,7 @@
 // day/hour placement and row shape, the cadence builder, and the sheet's rows.
 
 import { describe, expect, test } from "bun:test";
-import { cadenceToCron, cronToCadence, fmtNext, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobSpecFrom, NEW_JOB_VALUES, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsTile, type JobView, type JobsData } from "./jobs_view.ts";
+import { cadenceToCron, cronToCadence, externalWakeHtml, fmtNext, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobSpecFrom, NEW_JOB_VALUES, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, osTaskToast, stayOpenNote, type JobView, type JobsData } from "./jobs_view.ts";
 
 const now = new Date(2026, 9, 8, 14, 0).getTime(); // Thu 14:00
 const H = 3600_000;
@@ -90,6 +90,50 @@ describe("the sheet", () => {
     expect(h).toContain('name="armed"');
     expect(h).not.toContain('name="armed" checked');
     expect(h).toContain("data-job-form");
+  });
+});
+
+describe("the OS task state (P-WAKE.1, ADR-0483)", () => {
+  const reg = { platform: "win32", registered: true };
+  const mac = { platform: "darwin", registered: true };
+  const linux = { platform: "linux", registered: true };
+  test("a registered task on Windows says it wakes this machine, and no copy says LUCID must stay open", () => {
+    const d = data({ jobs: [job({ osTask: reg })] });
+    expect(jobRowHtml(d.jobs[0]!, now, false)).toContain("wakes this machine");
+    for (const t of [jobsTile(d, now)!.tip, jobsHoverHtml(d, now), jobsSheetHtml(d, [], now)]) expect(t).not.toContain("must stay open");
+  });
+  test("on macOS and Linux no copy claims the task wakes the machine; it says the machine must be awake", () => {
+    for (const [osTask, word] of [[mac, "the Mac"], [linux, "this machine"]] as const) {
+      const d = data({ jobs: [job({ osTask })], externalWake: { userOn: true, on: true, managed: null, platform: osTask.platform } });
+      const texts = [jobRowHtml(d.jobs[0]!, now, false), jobsTile(d, now)!.tip, jobsHoverHtml(d, now), jobsSheetHtml(d, [], now), jobsSubText(d.jobs), osTaskToast(osTask), externalWakeHtml(d.externalWake)];
+      for (const t of texts) {
+        expect(t).not.toMatch(/wakes? (this machine|the Mac)(?! from sleep)/);
+        expect(t).not.toContain("must stay open");
+      }
+      expect(jobRowHtml(d.jobs[0]!, now, false)).toContain(`while ${word} is awake`);
+      expect(osTaskToast(osTask)).toContain(`does not wake ${word} from sleep`);
+      expect(externalWakeHtml(d.externalWake)).toContain(`does not wake ${word} from sleep`);
+    }
+    expect(stayOpenNote([job({ osTask: mac }), job({ id: "j2", osTask: { platform: "darwin", registered: false, reason: "x" } })])).toBe("1 of 2 armed jobs needs LUCID open; the other starts LUCID while the Mac is awake.");
+  });
+  test("an organization switch that is on but cannot work says why, not that it is on", () => {
+    const h = externalWakeHtml({ userOn: false, on: false, managed: "on", offReason: "no OS key store is available to protect the jobs", platform: "linux" });
+    expect(h).toContain("but it is off: no OS key store is available");
+  });
+  test("an unregistered task shows its reason; a mix counts the jobs that need LUCID open", () => {
+    const off = job({ id: "j2", osTask: { platform: "win32", registered: false, reason: "the schedule fires more than 48 times a day; LUCID must stay open for this job" } });
+    expect(jobRowHtml(off, now, false)).toContain("No OS task: the schedule fires more than 48 times a day");
+    expect(stayOpenNote([job({ osTask: reg }), off])).toBe("1 of 2 armed jobs needs LUCID open; the other wakes this machine.");
+    expect(stayOpenNote([job({ osTask: reg }), job({ id: "j3", osTask: reg }), off, job({ id: "j4" })])).toBe("2 of 4 armed jobs need LUCID open; the other 2 wake this machine.");
+    expect(jobRowHtml(job({ armed: false, osTask: reg }), now, false)).not.toContain("data-job-os");
+    expect(osTaskToast(off.osTask)).toBe("LUCID must stay open (the schedule fires more than 48 times a day).");
+  });
+  test("the sheet subtitle is the same text the redraw writes, and it follows arming", () => {
+    const disarmed = [job({ armed: false, osTask: undefined })];
+    const armed = [job({ osTask: reg })];
+    expect(jobsSheetHtml(data({ jobs: armed }), [], now)).toContain(`<span class="jobs-sub">${jobsSubText(armed)}</span>`);
+    expect(jobsSubText(disarmed)).toContain("LUCID must stay open for a job to run.");
+    expect(jobsSubText(armed)).toContain("Each armed job wakes this machine and starts LUCID, so LUCID can be closed.");
   });
 });
 

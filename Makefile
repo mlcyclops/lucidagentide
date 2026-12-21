@@ -1500,6 +1500,11 @@ demo-P-SCHED.1: ## P-SCHED.1 + .2 (ADR-0443, issue #497): scheduled jobs that wa
 	$(BUN) run harness/scripts/demo_p_sched_1.ts
 	$(BUN) test $(TEST_IGNORES) desktop/cron.test.ts desktop/scheduled_jobs.test.ts desktop/renderer/jobs_view.test.ts desktop/origin_guard.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-WAKE.1
+demo-P-WAKE.1: ## P-WAKE.1 (ADR-0483, issue #765): an OS or cloud scheduler wakes LUCID through `lucid job wake <id> --trigger <name>` (the nonce comes from the 0600 job store, never argv), which never starts omp. The engine fires only an armed, unedited job presenting its arm-time nonce inside the wake window, through the scheduler's own fire path (the gate in-process); unknown, disarmed, edited, stale, forged, already-running and managed-off wakes are refused with an audit row and run nothing. Arming registers a launchd / systemd / Task Scheduler task two minutes early; disarm disables it, delete removes it. Cloud templates call the same command. Live proofs are opt-in: LUCID_WAKE_LIVE_LAUNCHD=1 (macOS, throwaway HOME) and LUCID_WAKE_LIVE_ENGINE=1 (isolated engine on 7888).
+	$(BUN) run harness/scripts/demo_p_wake_1.ts
+	$(BUN) test $(TEST_IGNORES) desktop/job_wake.test.ts desktop/job_wake_claims.test.ts desktop/job_wake_guards.test.ts desktop/job_wake_accept.test.ts desktop/job_wake_review.test.ts desktop/job_os_task.test.ts desktop/os_schedule.test.ts desktop/os_schedule.win32.test.ts desktop/scheduled_jobs.test.ts desktop/engine_discovery.test.ts desktop/renderer/jobs_view.test.ts harness/launcher/job_cli.test.ts harness/launcher/job_cli_accept.test.ts harness/maintainer/os_schedule.test.ts harness/security/gate.failclosed.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-LEGIBLE.1
 demo-P-LEGIBLE.1: ## P-LEGIBLE.1 (ADR-0384, issue #302): legible to Defender / Agent 365 without a content path. Each launch writes a metadata-only local-agent manifest (Defender's vendor / relatedProcess / autoApprove / mcpServers / localMcps vocabulary) to userData; MCP entries keep only name, type, URL origin or command basename, so no header, arg, env, path or query can leak. No hook seam, no listener, gate untouched.
 	$(BUN) test $(TEST_IGNORES) desktop/local_agent_manifest.test.ts harness/adr_numbering.test.ts
@@ -2299,6 +2304,12 @@ demo-P-SCHED.AGENT1: ## P-SCHED.AGENT1: an Agent's module on the right rail gets
 	$(BUN) test $(TEST_IGNORES) desktop/scheduled_jobs.test.ts desktop/renderer/agent_schedule.test.ts desktop/renderer/jobs_view.test.ts desktop/renderer/agents_rail.test.ts tools/ux_pr_gate.test.ts
 	node --check desktop/scripts/demo_p_sched_agent_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_sched_agent_1.mjs; else echo "demo-P-SCHED.AGENT1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-AGENT.FOLDER1
+demo-P-AGENT.FOLDER1: ## P-AGENT.FOLDER1 (ADR-0806): an Agent's module on the right rail gets "Change folder": Point at another folder as it is, Copy everything to a new folder (the copy is a new Agent), or Move (copy, check, remove the old folder, after a confirm). The folder's path is repointed in the Agent's own AGENTS.md, CLAUDE.md, skills and .mcp.json (every spelling, never a sibling like app2), and Main's folder and the Agent's schedules follow a move. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_agent_folder_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/agent_folder.test.ts desktop/renderer/agents_store.test.ts desktop/renderer/agents_rail.test.ts desktop/sessions_archive.test.ts desktop/timeline.test.ts desktop/scheduled_jobs.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_agent_folder_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_agent_folder_1.mjs; else echo "demo-P-AGENT.FOLDER1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-MARKET.AUTH2
 demo-P-MARKET.AUTH2: ## P-MARKET.AUTH2 (ADR-0684): a store sign-in and its world receipts live in the engine vault (not the renderer origin's localStorage), the ID token renews silently before and after it lapses (only Google refusing the refresh token signs out; offline never does), and a fresh receipt keeps an owned world unlocked offline. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811, fresh browser profile): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_market_auth_2.mjs

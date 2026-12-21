@@ -177,6 +177,11 @@ impl Mailbox {
         Some(self.polled.load(Ordering::Relaxed)).filter(|b| *b != NEVER_POLLED).map(f64::from_bits)
     }
 
+    pub(super) fn interrupt(&self) {
+        let _held = self.q.lock();
+        self.bell.notify_all();
+    }
+
     /// Polls waiting now.
     pub(super) fn waiters(&self) -> i64 {
         self.q.lock().waiters
@@ -219,7 +224,7 @@ impl Mailbox {
     /// SC-1a round 2 (`Hub::inbox_poll`): the session's events after `after`, waiting until `deadline` (pj::mono) for
     /// one; presence alone answers once it is due. `every`: the wait between answers that carry presence alone. None
     /// when the session ended before this poll began.
-    pub(super) fn poll(&self, log: &SharedLog, after: i64, wait: f64, every: f64, clock: f64) -> Option<Vec<Queued>> {
+    pub(super) fn poll(&self, log: &SharedLog, after: i64, wait: f64, every: f64, clock: f64, stop: &AtomicBool) -> Option<Vec<Queued>> {
         let deadline = pj::mono() + wait.max(0.0);
         let mut q = self.q.lock();
         if q.ended.is_some() {
@@ -247,7 +252,7 @@ impl Mailbox {
                 break found;
             }
             let left = deadline - now;
-            if left <= 0.0 {
+            if left <= 0.0 || stop.load(Ordering::Acquire) {
                 break Vec::new();
             }
             // presence waiting for its turn is looked at again when it is due
@@ -1186,7 +1191,8 @@ mod tests {
         h.hello(&cy, "", &Obj::new()).unwrap();
         let held = h.hello(&ann, "", &Obj::new()).unwrap();
         let version = held["people_version"].as_str().unwrap().to_string();
-        h.close();
+        h.quiesce();
+        h.close().unwrap();
         // a version handed out after the last save
         let (boot, rest) = version.split_once('.').unwrap();
         let (n, tag) = rest.split_once('.').unwrap();
