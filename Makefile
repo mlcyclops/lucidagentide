@@ -1127,6 +1127,8 @@ demo-P-SANDBOX.21: ## P-SANDBOX.21 (ADR-0826): fleet lanes run in the main sessi
 .PHONY: demo-P-SANDBOX.22
 demo-P-SANDBOX.22: ## P-SANDBOX.22 (ADR-0827): approved folders on Windows MXC launches - the grant list lives in the engine data root (never the agent-writable ~/.omp); rows in the old file are imported as unconfirmed (listed and revocable, never launched until the folder is added again, even when it carries the sandbox ACE) and the file is deleted; at most 16 checks per launch; a parent of home and the data root are refused; a failed probe for a start with folders is not cached
 	$(BUN) test $(TEST_IGNORES) desktop/sandbox_grants.test.ts desktop/sandbox_control.test.ts desktop/sandbox_status.test.ts desktop/incident_report.test.ts desktop/renderer/sandbox_panel.test.ts tools/appcontainer/lucid_appcontainer.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_sandbox_22.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_sandbox_22.mjs; else echo "demo-P-SANDBOX.22: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof (seed first: see desktop/scripts/demo_p_sandbox_22.mjs)"; fi
 .PHONY: demo-P-GAME.1
 demo-P-GAME.1: ## P-GAME.1: original offline games pass the Preview gate and exercise win/loss/replay from their inline scripts
 	$(BUN) test desktop/arcade_games.test.ts
