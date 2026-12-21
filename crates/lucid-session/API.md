@@ -162,7 +162,7 @@ pub struct TurnSnapshot { pub turn_id:String, pub session_id:Option<String>, pub
 #[derive(Default, Clone, Debug, PartialEq)] pub struct TurnEnd { pub model:Option<String>, pub usage_limit:Option<bool> }
 #[derive(Clone, Debug, PartialEq)] pub enum TurnEvent<E> { Live(E), Snapshot(TurnSnapshot), Done{ text:String, end:TurnEnd } }
 pub type Observer<E> = Box<dyn FnMut(&TurnEvent<E>)->Result<(),()>>;   // Err = the consumer threw: observer is removed
-pub struct Attachment { pub attached:bool, pub running:bool, pub id:u64 }
+#[derive(Clone, Debug)] pub struct Attachment { pub attached:bool, pub running:bool, pub id:u64 }
 pub struct LiveTurn<E>;  // pub fields: turn_id:String, started_at:u64, prompt:String, request_id:Option<String>, text:String, session_id:Option<String>
 impl<E:TurnEventData> LiveTurn<E> {
   pub fn new(prompt:&str, session_id:Option<&str>, pending:Box<dyn Fn()->Vec<PendingView>>, request_id:Option<&str>)->Self;
