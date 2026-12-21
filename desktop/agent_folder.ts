@@ -17,27 +17,32 @@
 // chat sessions recorded in it and the Fleet lane ledger.
 //
 // Never on the engine's event loop: every walk, copy, check, delete and git call is async, the copy reports progress
-// and can be stopped until it is checked. One change at a time per folder.
+// and can be stopped until it is checked. One change at a time, engine-wide (one journal describes it).
 //
 // Transactional: a copy is made beside the new folder and renamed into place only once it matches the original. The
 // state is written only after the disk change has happened; if that write fails the disk change is undone. After the
 // state is written nothing can throw: repointing the files is best effort per file, and a move by copy deletes the old
-// folder last. A journal (~/.omp/lucid-folder-change.json) names the step in progress, so an engine killed mid-change
-// finishes or undoes it at the next start (recoverFolderChange): it never leaves the folder in one place and LUCID's
-// state in the other.
+// folder last. A journal (`<engine data root>/folder-change.json`) names the step in progress, so an engine killed
+// mid-change finishes or undoes it at the next start (recoverFolderChange): it never leaves the folder in one place and
+// LUCID's state in the other. The journal lives in the engine data root, never in ~/.omp: a contained agent can write
+// ~/.omp, and recovery acts on the journal (it repoints Main, jobs and chats). It names the engine that wrote it, so a
+// second engine on the same data root (a wake-started one) leaves a live change alone. No data root (a standalone dev
+// engine): no journal, and no recovery.
 //
 // Fail-closed: a folder LUCID must not write or delete (a drive root, a folder that holds the home folder, the home
 // folder itself, LUCID's own data, the system's folders) is refused; copy and move never write into a folder that has
 // files; a linked git worktree is never copied (the copy would share the original repository's HEAD and index). Main's
 // agent is stopped, and its exit confirmed, before Main's own folder is moved (Windows will not rename a folder a live
-// process works in). Git: a moved repository or worktree is repaired with `git worktree repair`; a copied repository
-// drops the original's worktree records (they belong to the original).
+// process works in). Git: a moved repository or worktree is repaired with `git worktree repair`, run through hostGit
+// (ADR-0804: the folder is the agent's, so its git config is checked and fsmonitor and hooks are forced off); a copied
+// repository drops the original's worktree records (they belong to the original).
 
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises";
-import { execFile } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { hostGit } from "./host_git.ts";
+import { engineDataRoot } from "./incident_store.ts";
 import { CLONE_ROOT } from "./workspace.ts";
 
 export type FolderMode = "point" | "copy" | "move";
@@ -449,11 +454,10 @@ async function renameInto(from: string, to: string, top: string | null, doRename
   }
 }
 
-/** `git worktree repair` in `cwd`, async. False when git failed (the folder moved; git can still be repaired by hand). */
-function gitRepair(git: string, cwd: string): Promise<boolean> {
-  const { promise, resolve } = Promise.withResolvers<boolean>();
-  execFile(git, ["worktree", "repair"], { cwd, timeout: 20_000, windowsHide: true }, (err) => resolve(!err));
-  return promise;
+/** `git worktree repair` in `cwd`, through hostGit (ADR-0804). False when git failed or hostGit refused the
+ *  repository's config (the folder moved; git can still be repaired by hand). */
+async function gitRepair(cwd: string): Promise<boolean> {
+  return (await hostGit(cwd, ["worktree", "repair"], { timeoutMs: 20_000 })).ok;
 }
 
 // ── LUCID's own state ────────────────────────────────────────────────────────────────────────────────────
@@ -505,10 +509,14 @@ export interface FolderJournal {
   how?: "rename" | "copy";
   stage?: string;
   at: number;
+  /** The engine process that wrote it: recovery leaves the journal of a live engine alone. */
+  pid?: number;
 }
-export const FOLDER_JOURNAL_PATH = (): string => join(homedir(), ".omp", "lucid-folder-change.json");
+/** `<engine data root>/folder-change.json`, or null with no data root outside ~/.omp (then nothing is journaled). */
+export const FOLDER_JOURNAL_PATH = (dataRoot: string | null = engineDataRoot()): string | null => (dataRoot ? join(dataRoot, "folder-change.json") : null);
 
-export function readFolderJournal(file = FOLDER_JOURNAL_PATH()): FolderJournal | null {
+export function readFolderJournal(file: string | null = FOLDER_JOURNAL_PATH()): FolderJournal | null {
+  if (!file) return null;
   let o: unknown;
   try { o = JSON.parse(readFileSync(file, "utf8")); } catch { return null; }
   if (!o || typeof o !== "object") return null;
@@ -521,10 +529,13 @@ export function readFolderJournal(file = FOLDER_JOURNAL_PATH()): FolderJournal |
     ...(j.how === "rename" || j.how === "copy" ? { how: j.how } : {}),
     ...(typeof j.stage === "string" ? { stage: j.stage } : {}),
     at: typeof j.at === "number" ? j.at : 0,
+    ...(Number.isSafeInteger(j.pid) && (j.pid as number) > 0 ? { pid: j.pid as number } : {}),
   };
 }
-/** Write the journal (temp file + rename, owner-only), or remove it (null). Throws when it cannot be written. */
-export function writeFolderJournal(j: FolderJournal | null, file = FOLDER_JOURNAL_PATH()): void {
+/** Write the journal (temp file + rename, owner-only), or remove it (null). Throws when it cannot be written. No
+ *  file (no data root): nothing is written. */
+export function writeFolderJournal(j: FolderJournal | null, file: string | null = FOLDER_JOURNAL_PATH()): void {
+  if (!file) return;
   if (!j) { rmSync(file, { force: true }); return; }
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
@@ -539,8 +550,6 @@ export interface FolderLane { name: string; cwd: string; status: string }
 /** Everything outside the folder a change touches, injected so the route, the start-up recovery and the tests share
  *  one path. */
 export interface FolderRunDeps<S extends FolderState = FolderState, J extends JobLike = JobLike> {
-  /** The git executable (sandbox_exec.gitExe in production). */
-  git(): string;
   /** The live Fleet lanes. */
   lanes(): Promise<readonly FolderLane[]>;
   main: {
@@ -565,6 +574,13 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
   audit(e: { mode: FolderMode; ok: boolean; reason: string }): void;
   /** Test seam: the rename a move tries first (EXDEV makes it copy). */
   rename?(from: string, to: string): Promise<void>;
+  /** Test seam: whether the process that wrote a journal still runs (default: signal 0). */
+  alive?(pid: number): boolean;
+}
+
+/** Whether `pid` names a running process (signal 0 tests without sending; EPERM means it runs as someone else). */
+function processAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e) { return errCode(e) === "EPERM"; }
 }
 
 type StateMoved = { mainMoved: boolean; jobsMoved: number; sessionsMoved: number };
@@ -592,7 +608,7 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
   return { mainMoved: next.mainMoved, jobsMoved: next.jobsMoved, sessionsMoved };
 }
 
-const BUSY_MSG = "Another folder change is running on this folder. Wait for it to finish.";
+const BUSY_MSG = "Another folder change is running. Wait for it to finish.";
 
 /** Why the change must wait for an agent, or null. A move needs every Fleet lane in the folder (or its
  *  `.lucid-worktrees`) stopped; a copy needs none mid-turn there; any change needs Main idle when Main works in the
@@ -619,7 +635,7 @@ interface Live { from: string; to: string; ctl: AbortController; progress: Folde
 async function applyChange<S extends FolderState, J extends JobLike>(req: FolderChangeRequest, from: string, to: string, deps: FolderRunDeps<S, J>, live: Live): Promise<FolderChangeView> {
   const { mode } = req;
   const prog = live.progress, signal = live.ctl.signal;
-  const base = { v: 1 as const, from, to, mode, rewrite: req.rewrite };
+  const base = { v: 1 as const, from, to, mode, rewrite: req.rewrite, pid: process.pid };
   /** After the disk has changed a journal write is best effort: failing it must not leave the state behind. */
   const note = (j: FolderJournal | null): void => { try { deps.journal.write(j); } catch { /* the change goes on */ } };
   if (signal.aborted) throw new FolderError(STOPPED_EARLY_MSG);
@@ -659,7 +675,7 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
   prog.phase = "repointing";
   let worktrees: FolderChangeResult["worktrees"] = null;
   if (mode === "copy" && hasWorktrees(to)) worktrees = await rm(join(to, ".git", "worktrees"), { recursive: true, force: true }).then(() => "dropped" as const, () => null);
-  if (mode === "move" && (hasWorktrees(to) || gitKind(to) === "worktree") && await gitRepair(deps.git(), to)) worktrees = "repaired";
+  if (mode === "move" && (hasWorktrees(to) || gitKind(to) === "worktree") && await gitRepair(to)) worktrees = "repaired";
   const files = req.rewrite ? await rewriteAgentFiles(to, from, to) : { changed: [], failed: [] };
   let leftover: string | undefined;
   if (mode === "move" && how === "copy") {
@@ -672,7 +688,8 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
   return { path: to, mode, files: files.changed, unchanged: files.failed, worktrees, removedOld: mode === "move" && !existsSync(from), ...(leftover ? { leftover } : {}), ...moved };
 }
 
-/** The engine's folder changes: one at a time per folder, each with its progress and its stop. */
+/** The engine's folder changes: one at a time (the journal describes one change, so a second would overwrite the
+ *  record the first needs to be finished after a crash), with its progress and its stop. */
 export class FolderChanges {
   readonly #live = new Set<Live>();
 
@@ -693,8 +710,7 @@ export class FolderChanges {
     const bad = checkFolderChange(req);
     if (bad) return { ok: false, error: bad };
     const from = resolve(req.from.trim()), to = resolve(req.to.trim());
-    const touches = (a: string, b: string): boolean => within(a, b) || within(b, a);
-    for (const l of this.#live) if ([l.from, l.to].some((a) => touches(a, from) || touches(a, to))) return { ok: false, error: BUSY_MSG };
+    if (this.#live.size) return { ok: false, error: BUSY_MSG };
     const live: Live = { from, to, ctl: new AbortController(), progress: { from, to, mode: req.mode, phase: "waiting", files: 0, bytes: 0, totalFiles: 0, totalBytes: 0, cancellable: true } };
     this.#live.add(live);
     try {
@@ -720,10 +736,12 @@ export class FolderChanges {
 /** At engine start: finish or undo a change the last engine was killed in. A copy in progress is removed (only the
  *  stage folder this feature names, never anything else); a move whose rename happened, or whose state was being
  *  written, gets its state written now; the files' paths are repointed again (a no-op when done). The old folder of a
- *  move by copy is never deleted here: the user is not watching, so it is left for them. Null: there was nothing to do. */
+ *  move by copy is never deleted here: the user is not watching, so it is left for them. A journal another live engine
+ *  wrote (one sharing this data root) is its change in progress: left alone. Null: there was nothing to do. */
 export async function recoverFolderChange<S extends FolderState, J extends JobLike>(deps: FolderRunDeps<S, J>): Promise<{ done: string; mainMoved: boolean } | null> {
   const j = deps.journal.read();
   if (!j) return null;
+  if (j.pid && j.pid !== process.pid && (deps.alive ?? processAlive)(j.pid)) return null;
   const clear = (): void => { try { deps.journal.write(null); } catch { /* the next start tries again */ } };
   if (j.phase === "copying") {
     if (j.stage && samePathKey(j.stage) === samePathKey(stageFor(j.to)) && existsSync(j.stage)) await rm(j.stage, { recursive: true, force: true }).catch(() => {});

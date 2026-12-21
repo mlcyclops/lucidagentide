@@ -16,7 +16,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
-  agentFiles, checkFolderChange, FolderChanges, isAgentFile, LINKED_WORKTREE_COPY, pathSpellings, readFolderJournal, rebase, recoverFolderChange,
+  agentFiles, checkFolderChange, FOLDER_JOURNAL_PATH, FolderChanges, isAgentFile, LINKED_WORKTREE_COPY, pathSpellings, readFolderJournal, rebase, recoverFolderChange,
   repointState, repointText, rewriteAgentFiles, stageFor, STOPPED_MSG, treeDiff, unsafeFolder, within, writeFolderJournal,
   type FolderChangeRequest, type FolderJournal, type FolderLane, type FolderProgress, type FolderRunDeps, type FolderState, type TreeEntry,
 } from "./agent_folder.ts";
@@ -55,7 +55,6 @@ interface FakeOpts {
 function fakeDeps(o: FakeOpts = {}): { deps: FolderRunDeps<FolderState, Job>; s: Fake } {
   const s: Fake = { settings: {}, jobs: [], journal: null, phases: [], audits: [], maps: [], holds: 0, restarts: 0 };
   const deps: FolderRunDeps<FolderState, Job> = {
-    git: () => "git",
     lanes: o.lanes ?? (async () => []),
     main: {
       folder: () => s.settings.workspace ?? join(tmpdir(), "lucid-agent-folder-nowhere"),
@@ -368,16 +367,19 @@ describe("agents in the folder", () => {
     const res = await new FolderChanges().run({ from, to: join(r, "moved"), mode: "move", rewrite: true }, deps);
     expect(res).toEqual({ ok: false, error: "Stop the Fleet lane in this folder first (L1), then move it." });
   });
-  test("one change at a time per folder", async () => {
+  test("one change at a time, engine-wide: a change on an unrelated folder waits too (one journal)", async () => {
     const r = tmp();
     const from = seedAgent(r);
+    const other = seedAgent(join(r, "elsewhere"));
     const changes = new FolderChanges();
     const gate = Promise.withResolvers<readonly FolderLane[]>();
     const first = changes.run({ from, to: join(r, "a"), mode: "copy", rewrite: true }, fakeDeps({ lanes: () => gate.promise }).deps);
-    const second = await changes.run({ from, to: join(r, "b"), mode: "copy", rewrite: true }, fakeDeps().deps);
-    expect(second).toEqual({ ok: false, error: "Another folder change is running on this folder. Wait for it to finish." });
+    const busy = { ok: false, error: "Another folder change is running. Wait for it to finish." };
+    expect(await changes.run({ from, to: join(r, "b"), mode: "copy", rewrite: true }, fakeDeps().deps)).toEqual(busy);
+    expect(await changes.run({ from: other, to: join(r, "c"), mode: "copy", rewrite: true }, fakeDeps().deps)).toEqual(busy);
     gate.resolve([]);
     expect((await first).ok).toBe(true);
+    expect((await changes.run({ from: other, to: join(r, "c"), mode: "copy", rewrite: true }, fakeDeps().deps)).ok).toBe(true);
   });
 });
 
@@ -428,6 +430,23 @@ describe("git", () => {
     expect(git(moved, "rev-parse", "--abbrev-ref", "HEAD")).toBe("side");
     const listed = git(repo, "worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => fwd(realpathSync.native(l.slice(9))).toLowerCase());
     expect(listed).toContain(fwd(realpathSync.native(moved)).toLowerCase());
+  });
+  test("the repair goes through hostGit: a repository whose config could run a program is moved but never run by git", async () => {
+    const r = tmp();
+    const repo = join(r, "repo");
+    mkdirSync(repo);
+    git(repo, "init", "-q", "-b", "main");
+    put(repo, "AGENTS.md", "x");
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "add", "-A");
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
+    git(repo, "worktree", "add", "-q", "-b", "lane1", join(r, "repo.lucid-worktrees", "lane1"));
+    // An agent in the folder adds a command git would run (ADR-0804 refuses any config that names one).
+    git(repo, "config", "core.sshCommand", "planted-command");
+    const moved = join(r, "moved", "repo");
+    const m = await new FolderChanges().run({ from: repo, to: moved, mode: "move", rewrite: true }, fakeDeps().deps);
+    if (!m.ok) throw new Error(m.error);
+    expect(existsSync(join(moved, "AGENTS.md"))).toBe(true);
+    expect(m.data.worktrees).toBeNull(); // not "repaired": host git refused the repository
   });
 });
 
@@ -579,6 +598,36 @@ describe("an interrupted change is finished or undone at the next start", () => 
     expect(read(to, "AGENTS.md")).toContain(`Work in ${fwd(to)} only.`);
     expect(s.restarts).toBe(1);
     expect(s.journal).toBeNull();
+  });
+  test("a journal another live engine wrote is its change in progress: left alone; a dead writer's is recovered", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const to = join(r, "copy");
+    const stage = stageFor(to);
+    put(stage, "AGENTS.md", "half");
+    const journal: FolderJournal = { v: 1, from, to, mode: "copy", rewrite: true, phase: "copying", stage, at: 0, pid: process.pid + 1 };
+    const live = fakeDeps();
+    live.deps.alive = () => true;
+    live.s.journal = journal;
+    expect(await recoverFolderChange(live.deps)).toBeNull();
+    expect(existsSync(stage)).toBe(true); // the other engine's copy is not deleted under it
+    expect(live.s.journal).toEqual(journal);
+    const dead = fakeDeps();
+    dead.deps.alive = () => false;
+    dead.s.journal = journal;
+    expect((await recoverFolderChange(dead.deps))?.done).toMatch(/copy was removed/);
+    expect(existsSync(stage)).toBe(false);
+    expect(dead.s.journal).toBeNull();
+  });
+  test("the journal lives in the engine data root, never in ~/.omp; with no data root nothing is journaled", () => {
+    const root = tmp();
+    expect(FOLDER_JOURNAL_PATH(root)).toBe(join(root, "folder-change.json"));
+    expect(FOLDER_JOURNAL_PATH(null)).toBeNull();
+    const j: FolderJournal = { v: 1, from: join(tmpdir(), "a"), to: join(tmpdir(), "b"), mode: "move", rewrite: true, phase: "renaming", at: 1, pid: 42 };
+    writeFolderJournal(j, null);
+    expect(readFolderJournal(null)).toBeNull();
+    writeFolderJournal(j, FOLDER_JOURNAL_PATH(root));
+    expect(readFolderJournal(FOLDER_JOURNAL_PATH(root))).toEqual(j);
   });
   test("a move killed before its rename changes nothing", async () => {
     const r = tmp();
