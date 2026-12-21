@@ -28,11 +28,11 @@ ok(route.includes("emitSecurityEvent("), "every add is an audited security event
 ok(route.includes("helperFallback:"), "P-SANDBOX.13b: when PowerShell cannot open the dialog (Smart App Control's Constrained Language Mode), the helper opens it");
 
 console.log("\n[2] picks that are too broad or pointless are refused with a reason");
-ok(refuseGrantPath("C:\\Users\\User\\Pictures\\Screenshots", home) === null, "a normal folder (the Screenshots example) is allowed");
-ok(!!refuseGrantPath("C:\\", home), "a whole drive is refused");
-ok(!!refuseGrantPath("C:\\Users\\User", home), "the whole user folder is refused");
-ok(!!refuseGrantPath("C:\\Program Files\\Git", home), "Program Files / Windows are refused (already readable, not ours to re-ACL)");
-ok(!!refuseGrantPath("\\\\server\\share", home), "a network path is refused");
+ok(refuseGrantPath("C:\\Users\\User\\Pictures\\Screenshots", home, null) === null, "a normal folder (the Screenshots example) is allowed");
+ok(!!refuseGrantPath("C:\\", home, null), "a whole drive is refused");
+ok(!!refuseGrantPath("C:\\Users\\User", home, null), "the whole user folder is refused");
+ok(!!refuseGrantPath("C:\\Program Files\\Git", home, null), "Program Files / Windows are refused (already readable, not ours to re-ACL)");
+ok(!!refuseGrantPath("\\\\server\\share", home, null), "a network path is refused");
 
 console.log("\n[3] the panel lists everything the sandbox can reach");
 const v = runtimeFolderView({ workspace: "C:\\ws", grantRx: ["C:\\app\\repo"], grantRw: ["C:\\Users\\User\\.omp"], tmpDir: "C:\\Users\\User\\.omp\\lucid-sandbox-tmp" });

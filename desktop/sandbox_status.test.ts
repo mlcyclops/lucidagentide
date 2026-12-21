@@ -5,6 +5,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import {
+  cachedProbeVerdict,
   recordEgressBlockView,
   resetSandboxStatus,
   sandboxStatus,
@@ -42,6 +43,22 @@ test("sandboxStatus returns a COPY of the ring — callers can't mutate the stor
   const snap = sandboxStatus();
   snap.egressBlocks.push({ host: "injected", channel: "dns", type: "x", reason: "y", at: "t" });
   expect(sandboxStatus().egressBlocks).toHaveLength(1); // the store is unaffected
+});
+
+test("ADR-0827: a failed runtime probe for a start with user folders is probed again, not cached until restart", async () => {
+  const cache = new Map<string, Promise<{ ok: boolean }>>();
+  let runs = 0;
+  const flaky = async () => ({ ok: ++runs > 1 }); // fails once, then passes
+  expect((await cachedProbeVerdict(cache, "with-folders", flaky, false)).ok).toBe(false);
+  expect((await cachedProbeVerdict(cache, "with-folders", flaky, false)).ok).toBe(true); // the retry probes again
+  expect((await cachedProbeVerdict(cache, "with-folders", flaky, false)).ok).toBe(true);
+  expect(runs).toBe(2); // a passing verdict stays cached
+  // Without user folders a failure stays cached: a runtime that could not boot is not re-probed on every respawn.
+  let failures = 0;
+  const failing = async () => { failures++; return { ok: false }; };
+  await cachedProbeVerdict(cache, "no-folders", failing, true);
+  expect((await cachedProbeVerdict(cache, "no-folders", failing, true)).ok).toBe(false);
+  expect(failures).toBe(1);
 });
 
 test("resetSandboxStatus clears both state and blocks", () => {

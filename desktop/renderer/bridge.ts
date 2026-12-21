@@ -217,7 +217,8 @@ export interface SandboxStateView {
 }
 export interface SandboxBlockView { host: string; channel: string; type: string; reason: string; at: string }
 // P-SANDBOX.8: one user-approved standing directory grant (AppContainer ACE), listed with Revoke.
-export interface SandboxGrantView { path: string; mode: "rx" | "rw"; grantedAt: string; reason: string }
+// ADR-0827: `unconfirmed` rows came from the old list in ~/.omp; listed and revocable, never launched.
+export interface SandboxGrantView { path: string; mode: "rx" | "rw"; grantedAt: string; reason: string; unconfirmed?: boolean }
 // P-SANDBOX.12 (ADR-0390): what the panel's sandbox switch may offer (see desktop/sandbox_control.ts).
 export interface SandboxControlView {
   available: boolean; userOff: boolean; policyLocked: boolean; registered: boolean; foldersLocked?: boolean;

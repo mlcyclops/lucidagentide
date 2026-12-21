@@ -116,7 +116,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, claimFolder, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
@@ -133,7 +133,7 @@ import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): sta
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
 import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
-import { incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
+import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
 import { HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
@@ -2296,6 +2296,9 @@ function publishLocalAgentManifest(port: number): void {
 // that finds nothing wrong does no IO at all. Both calls are fail-quiet - a watchdog that can throw into
 // the event loop is a worse bug than the stall it watches for.
 backend.startHealthWatch();
+// ADR-0827: import the old folder grant list from the agent-writable ~/.omp as unconfirmed rows (listed and
+// revocable, never launched until the user adds the folder again), then delete it. Never throws.
+migrateLegacyGrants();
 setInterval(() => { void fleet.healthTick().catch(() => {}); }, 30_000).unref?.();
 // P-LIVENESS.1 (ADR-0418): evidence for OPEN tool calls. The watchdog above never touches a turn with an open
 // call (ADR-0263), so a hung command and a long build looked identical. While any worker has an open call
@@ -3225,8 +3228,10 @@ return Bun.serve({
         if (process.platform !== "win32") return deny("directory grants are Windows-only (AppContainer ACEs)");
         const helper = repoAsset("bin", "lucid-appcontainer.exe");
         if (!existsSync(helper)) return deny("the bundled lucid-appcontainer helper is missing");
+        // ADR-0827: no ACE without a row in the engine store the panel lists and revokes.
+        if (!grantsFile()) return deny(NO_GRANT_STORE);
         // ADR-0824: the same breadth rules as the Security panel's own picker (drive roots, home, OS folders, UNC).
-        const refused = refuseGrantPath(dirPath, homedir());
+        const refused = refuseGrantPath(dirPath, homedir(), engineDataRoot());
         if (refused) return deny(refused);
         // P-SANDBOX.14 (ADR-0394): managed policy owns the folder list (checked before the one-shot claim).
         if (managedSandboxFoldersLocked(managedConfig().config)) return deny("your organization manages which folders the sandbox can reach");
@@ -3241,7 +3246,7 @@ return Bun.serve({
         if (!applied.ok) return deny(`the ACL grant did not apply: ${applied.detail}`);
         saveGrants(addGrant(loadGrants(), { path: dirPath, mode, grantedAt: new Date().toISOString(), reason }));
         console.log(`[sandbox-grant] granted ${mode} on ${dirPath}${reason ? ` (${reason})` : ""}`);
-        return json({ ok: true, data: { granted: true, detail: `granted ${mode === "rw" ? "read-write" : "read-only"} access to ${dirPath} - standing until the user revokes it in the Security panel (${applied.detail})` } });
+        return json({ ok: true, data: { granted: true, detail: `granted ${mode === "rw" ? "read-write" : "read-only"} access to ${dirPath} until revoked in Security (${applied.detail}). Restart affected MXC agents to use it.` } });
       }
       // P-SANDBOX.17 (ADR-0399): the contained agent's git. Git for Windows cannot start inside the
       // AppContainer, so its shim asks the engine to run the real git as the user. git_broker.ts owns
@@ -3329,14 +3334,14 @@ return Bun.serve({
         const b = await readBody<{ mode?: unknown }>(req);
         const mode: GrantMode = b.mode === "rw" ? "rw" : "rx";
         // P-SANDBOX.14 (ADR-0394): refused before any dialog opens when policy owns the folder list.
-        const refusedAdd = refuseUserFolderAdd(sandboxControlNow());
+        const refusedAdd = refuseUserFolderAdd(sandboxControlNow()) ?? (grantsFile() ? null : NO_GRANT_STORE); // ADR-0827
         if (refusedAdd) return json({ ok: true, data: { added: false, detail: refusedAdd } });
         // P-SANDBOX.13b (ADR-0393): helperFallback opens the shell's folder dialog through the bundled helper
         // when PowerShell's Constrained Language Mode (Smart App Control / WDAC) refuses the scripted picker.
         const picked = await pickFolderNative({ title: `Give the LUCID sandbox ${mode === "rw" ? "read-write" : "read-only"} access to a folder`, buttonLabel: mode === "rw" ? "Allow read-write" : "Allow read-only", helperFallback: repoAsset("bin", "lucid-appcontainer.exe") });
         if (!picked.supported) return json({ ok: true, data: { added: false, detail: `no folder dialog could open: ${picked.reason ?? "unknown cause"}` } });
         if (!picked.path) return json({ ok: true, data: { added: false, cancelled: true, detail: "cancelled" } });
-        const refused = refuseGrantPath(picked.path, homedir());
+        const refused = refuseGrantPath(picked.path, homedir(), engineDataRoot());
         if (refused) return json({ ok: true, data: { added: false, detail: refused } });
         const helper = repoAsset("bin", "lucid-appcontainer.exe");
         const applied = applyGrantAce(helper, mode, picked.path);
@@ -3344,25 +3349,22 @@ return Bun.serve({
         if (!applied.ok) return json({ ok: true, data: { added: false, detail: `the permission did not apply: ${applied.detail}` } });
         saveGrants(addGrant(loadGrants(), { path: picked.path, mode, grantedAt: new Date().toISOString(), reason: "added by you in the Security panel" }));
         console.log(`[sandbox-grant] user added ${mode} on ${picked.path}`);
-        return json({ ok: true, data: { added: true, path: picked.path, detail: `the sandbox can now ${mode === "rw" ? "read and write" : "read"} ${picked.path}` } });
+        return json({ ok: true, data: { added: true, path: picked.path, detail: `${mode === "rw" ? "Read-write" : "Read-only"} access saved for ${picked.path}. Restart affected MXC agents to use it.` } });
       }
       // P-SANDBOX.8: revoke one standing directory grant from the Security panel. The record leaves the
-      // list ONLY when the helper's `--revoke-acl` succeeded — a failed revoke keeps the row visible
-      // (an ACE that persists while the panel forgets it would be invisible standing access).
+      // list ONLY when the helper's `--revoke-acl` succeeded: a failed revoke keeps the row visible
+      // (an ACE that persists while the panel forgets it would be invisible standing access). ADR-0827: an
+      // unconfirmed row is revoked the same way (revokeSavedGrant), since its folder may still carry an ACE.
       if (p === "/api/security/sandbox-grant/revoke" && req.method === "POST") {
         const b = await readBody<{ path?: unknown }>(req);
         const dirPath = String(b.path ?? "").trim();
         if (!dirPath) return json({ ok: true, data: { revoked: false, detail: "no path" } });
         const helper = process.platform === "win32" ? repoAsset("bin", "lucid-appcontainer.exe") : "";
         if (!helper || !existsSync(helper)) return json({ ok: true, data: { revoked: false, detail: "the bundled lucid-appcontainer helper is missing - cannot remove the ACE" } });
-        const r = revokeGrantAce(helper, dirPath);
+        const r = revokeSavedGrant(dirPath, (path) => revokeGrantAce(helper, path));
         emitSecurityEvent({ category: "approval", type: "sandbox_grant_revoke", decision: r.ok ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${r.ok ? "acl revoked" : `revoke failed: ${r.detail}`} · ${dirPath}`.slice(0, 200) });
-        if (r.ok) {
-          saveGrants(removeGrant(loadGrants(), dirPath));
-          console.log(`[sandbox-grant] revoked ${dirPath}`);
-        } else {
-          console.error(`[sandbox-grant] revoke failed for ${dirPath}: ${r.detail}`);
-        }
+        if (r.ok) console.log(`[sandbox-grant] revoked ${dirPath}`);
+        else console.error(`[sandbox-grant] revoke failed for ${dirPath}: ${r.detail}`);
         return json({ ok: true, data: { revoked: r.ok, detail: r.detail } });
       }
       // Audited fail-closed override: release one quarantined call (ADR-0019 C).

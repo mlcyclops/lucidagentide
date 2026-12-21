@@ -6,6 +6,7 @@
 import { expect, test } from "bun:test";
 import { addFolderRow, controlSection, renderSandboxSection } from "./sandbox_panel.ts";
 import type { SandboxStateView, SandboxStatusView } from "./bridge.ts";
+import { folderGrantRefusal } from "../sandbox_status.ts";
 
 const st = (over: Partial<SandboxStateView> = {}): SandboxStatusView => ({
   state: { backend: "seatbelt", isolated: true, disclosed: false, platform: "darwin", execBlocked: null, proxied: true, at: "t", ...over },
@@ -45,6 +46,15 @@ test("fail-closed exec-blocked renders the red posture with the reason and auto-
   expect(h).toContain('class="acc open"');
 });
 
+test("ADR-0827: a start refused for a granted folder shows the folder and the way out, not a managed-policy claim", () => {
+  const refused = folderGrantRefusal(["D:\\Data", "E:\\Out"], "the contained agent runtime exited 1", "win32", "t");
+  const h = renderSandboxSection({ state: refused, egressBlocks: [] });
+  expect(h).toContain("sbx-row bad");
+  expect(h).toContain("Revoke D:\\Data, E:\\Out in Security to start.");
+  expect(h).toContain("the contained agent runtime exited 1");
+  expect(h).not.toContain("managed policy");
+});
+
 test("refused subprocess reach-outs are listed with a count; hostile host/reason are ESCAPED (no HTML injection)", () => {
   const status: SandboxStatusView = {
     state: st().state,
@@ -82,6 +92,20 @@ test("directory grants render path, mode label, date, and a Revoke button; hosti
   expect(h).toContain("2026-02-03");
   expect(h).not.toContain("<img src=x"); // escaped
   expect(h).toContain('data-grant-revoke="D:\\repo"');
+});
+
+test("ADR-0827: an unconfirmed row is marked, says to add the folder again, keeps Revoke and hides the agent's reason", () => {
+  const h = renderSandboxSection({ ...st(), grants: [
+    { path: "D:\\Planted", mode: "rw", grantedAt: "2026-12-21T00:00:00.000Z", reason: "you approved this", unconfirmed: true },
+    { path: "D:\\repo", mode: "rx", grantedAt: "2026-02-01T09:00:00.000Z", reason: "added by you in the Security panel" },
+  ] });
+  const [planted, repo] = h.split('<div class="sbx-grant">').slice(1);
+  expect(planted).toContain("not confirmed");
+  expect(planted).toContain("add it again with Add folder");
+  expect(planted).toContain('data-grant-revoke="D:\\Planted"');
+  expect(planted).not.toContain("you approved this");
+  expect(repo).not.toContain("not confirmed");
+  expect(repo).toContain("added by you in the Security panel");
 });
 
 test("grants stay visible/revocable even before a spawn resolves a state (grants-only accordion)", () => {

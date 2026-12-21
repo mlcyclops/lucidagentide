@@ -2883,6 +2883,12 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   background:linear-gradient(150deg,var(--red-dim),transparent 72%);padding:7px 10px;margin-bottom:6px}
 .sbx-blk-head{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0}
 .sbx-host{color:var(--txt);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* P-SANDBOX.22 (ADR-0827): a grant row's pills (not confirmed, mode) and its path, one line, evenly spaced. */
+.sbx-grant-head{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0}
+.sbx-grant-head .pill{flex:none}
+.sbx-grant-head .sbx-host{min-width:0}
+/* The unconfirmed row's sentence says what to do, so it wraps as a block paragraph instead of ellipsizing. */
+.sbx-blk-reason.sbx-blk-note{white-space:normal;overflow:visible}
 .sbx-blk-reason{margin-top:3px;font-size:11px;color:var(--txt-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* P-KGMARKET.5 (ADR-0333): tighter. This is THE button primitive (about 220 call sites), so the 2px taken
    off each side compounds across every toolbar in the app, which is what makes room for a seventh control
