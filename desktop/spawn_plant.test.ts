@@ -48,7 +48,7 @@ describe.skipIf(!WIN)("a program planted in the spawn's working folder never run
     // moment the git that ran is the plant.
     expect(Bun.spawnSync([git, "init", "-q"], { cwd: plant }).exitCode).toBe(0);
     writeFileSync(join(plant, "lane-marker.txt"), "x");
-    expect(await gitDirtyPaths(gitExe(), plant)).toContain("lane-marker.txt");
+    expect(await gitDirtyPaths(plant)).toContain("lane-marker.txt");
   });
 
   test("LUCID's gh (repo_collect, in the user's repo): the planted gh.exe never answers", async () => {

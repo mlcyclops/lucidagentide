@@ -439,6 +439,10 @@ describe("P-MODEL.2 - preferredDefaultModel (the curated fresh-install default)"
     const got = preferredDefaultModel(mk("openai-codex/gpt-6-astra", "openai-codex/gpt-5.5", "google-antigravity/gemini-3.1-pro"));
     expect(got?.value).toBe("openai-codex/gpt-6-astra");
   });
+  it("GPT-6.3 Astra (P-MODEL.12) is the GPT default over every older Astra when Codex lists it", () => {
+    const got = preferredDefaultModel(mk("openai-codex/gpt-6-astra", "openai-codex/gpt-6.3-astra", "openai-codex/gpt-6.2-astra", "openai-codex/gpt-6.1-sol"));
+    expect(got?.value).toBe("openai-codex/gpt-6.3-astra");
+  });
   it("GPT-6 tiers rank Astra, then Sol, then Luna: a provider without Astra defaults to Sol, never the fast tier", () => {
     expect(preferredDefaultModel(mk("openai/gpt-6-luna", "openai/gpt-6-sol", "openai/gpt-6-astra"))?.value).toBe("openai/gpt-6-astra");
     expect(preferredDefaultModel(mk("openai/gpt-6-luna", "openai/gpt-6-sol"))?.value).toBe("openai/gpt-6-sol");

@@ -256,6 +256,7 @@ export function wholeEtaPhrase(turn: TurnEstimate | null, helpers: readonly (num
 
 export interface LivenessInput {
   busy: boolean;
+  compacting?: boolean;
   dead: boolean;
   /** Ms since the last streamed event. */
   lastSignalMs: number;
@@ -272,6 +273,7 @@ export interface LivenessInput {
 export function livenessVerdict(i: LivenessInput): Liveness {
   if (i.dead) return { state: "dead", label: "agent process exited", detail: "The worker's agent process is gone. Restart it here; the conversation is kept and no app restart is needed." };
   if (!i.busy) return { state: "idle", label: "idle", detail: "No turn in flight." };
+  if (i.compacting) return { state: "working", label: "compacting conversation", detail: "The agent is summarizing earlier messages to make room for more work. This can take several minutes." };
   const h = i.lastHealth;
   if (h && usable(i.now - h.at) && i.now - h.at < HEALTH_RECENT_MS) {
     return h.action === "recover"
@@ -320,6 +322,7 @@ export function livenessVerdict(i: LivenessInput): Liveness {
 
 export interface ProgressInput {
   busy: boolean;
+  compacting?: boolean;
   dead: boolean;
   startedAt: number | null;
   lastActivityAt: number;
@@ -351,7 +354,7 @@ export function progressView(i: ProgressInput): ProgressView {
     lastSignalMs,
     stepsDone: usableCount(i.stepsDone),
     stepsOpen,
-    liveness: livenessVerdict({ busy: i.busy, dead: i.dead, lastSignalMs, stepsOpen, lastHealth: i.lastHealth, pulse: i.pulse, now: i.now }),
+    liveness: livenessVerdict({ busy: i.busy, dead: i.dead, compacting: i.compacting, lastSignalMs, stepsOpen, lastHealth: i.lastHealth, pulse: i.pulse, now: i.now }),
     estimate: i.busy ? estimateTurn({ elapsedMs, model: i.model, scope: i.scope, history: i.history }) : NO_ESTIMATE,
   };
 }

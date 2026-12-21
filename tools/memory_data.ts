@@ -34,6 +34,7 @@ import {
   CTX_WINDOW,
   shortModelId,
   ctxWindow,
+  sessionCtxWindow,
   findSession,
   sessionPathById,
   parseSession,
@@ -42,7 +43,7 @@ import {
   type Session,
   type Budget,
 } from "./session_metrics.ts";
-export { CTX_WINDOW, ctxWindow, findSession, sessionPathById, parseSession, rateLimits };
+export { CTX_WINDOW, ctxWindow, sessionCtxWindow, findSession, sessionPathById, parseSession, rateLimits };
 export type { Turn, Session, Budget };
 
 
@@ -658,7 +659,7 @@ export async function memorySnapshot(sessionArg?: string): Promise<MemorySnapsho
   let session: MemorySnapshot["session"] = null;
   if (sp) {
     const s = parseSession(sp);
-    const win = ctxWindow(s.model);
+    const win = sessionCtxWindow(s);
     const prompts = s.turns.map((t) => t.prompt);
     const read = s.turns.reduce((a, t) => a + t.cacheRead, 0);
     const write = s.turns.reduce((a, t) => a + t.cacheWrite, 0);

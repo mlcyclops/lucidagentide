@@ -6979,6 +6979,17 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+## P-MODEL.12 (ADR-0828): omp 19.6.0 and GPT-6.3 Astra
+- **shipped (2026-12-13):** omp 19.6.0 (GPT-6.3 Astra on openai, openai-codex, opencode-zen, openrouter, vercel-ai-gateway); the MCP and artifact gates take omp's audio and video blocks and pass neither; R-07 at 104 ids; $8/$40 price row for GPT-6.2/6.3 Astra, a picker card, 6.3 Astra the GPT default when listed; `make demo-P-MODEL.12`.
+- **shipped (2026-12-16):** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes; a fleet restart preserves partial output and offers Retry once the agent is ready (ADR-0828 item 7).
+- **shipped (2026-12-19):** the 922K Codex window for GPT-6.3 Astra only (ADR-0828 item 5).
+- **shipped (2026-12-21, review of #869):**
+  - omp 19.5's idle compaction and Claude cache keepalive pinned off (item 6).
+  - A 30-minute ceiling on how long a compaction holds the watchdog off.
+  - Route-qualified GPT-6.3 Astra windows in the ring and in Memory (item 8), and the picker card shows 922K.
+  - The seeded-transcript rewrite was dropped for #866's (ADR-0830).
+- **stubbed:** no live GPT-6.3 Astra request from LUCID yet (needs a paid Codex or OpenAI API account); `desktop/tsconfig.server.json` still reports the `kgw_url_fetch.ts` TextDecoder error.
+- **next:** run one turn on `openai-codex/gpt-6.3-astra` on a signed-in engine, including one long compaction; cut it into the next beta.
 ## P-ACCT.2 (ADR-0831): second subscription account without signing out; one-click switch after a usage limit
 - **shipped (2026-12-12):** "Add another account" on a signed-in provider card; a login lands its identity as the one active account and parks the others (no more waking every parked row); a usage limit (before output or mid-run) offers "Continue on <other account>", which switches and re-sends; never automatic (Anthropic Usage Policy).
 - **shipped (2026-12-20, review of #867):** the add resolves only when the second account lands (baseline of the provider's accounts before the sign-in; a failed add is reported; no client respawn under a running turn); one active OAuth account per provider enforced at engine start and before every omp spawn; an abandoned add with a token refresh no longer switches accounts; usage limit classified in the engine on the full error and flagged on `no-response`/`done`, `done` carries the model; the offer is guarded against an in-flight turn and re-sends the prompt that hit the limit.
@@ -7021,6 +7032,14 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
   - CI plants a `bunfig.toml` preload next to the compiled launcher (Linux) and helper (Windows), with a plain-bun control, and fails if either binary runs it.
 - **stubbed:** none.
 - **next:** start omp as `bun --config=<LUCID-owned empty bunfig> --no-env-file <cli.js>`. Today a workspace `bunfig.toml` preload still runs inside omp, next to the gate extension (ADR-0834, Not covered).
+## Host git: submodules and the two calls outside the guard (ADR-0804 amendment)
+- **shipped (2026-12-20):**
+  - The checkout registry's `git status` and the goal loop's `git diff --numstat` now go through `hostGit`, so an agent's `core.fsmonitor` or clean filter no longer runs on the host.
+  - Every host status and working-tree diff passes `--ignore-submodules=dirty`, so a submodule's own config never runs.
+  - A lane close refuses to snapshot a worktree holding a nested repository, and keeps the worktree.
+  - `submodule.active` is allowed, so `--recurse-submodules` clones get lane worktrees again.
+- **stubbed:** none. Proven by real-git tests on Windows, not run in a packaged build.
+- **next:** the other plain host git calls on repositories a user picks (`repo_collect.ts`, `dev.ts` `gitOut`, `vault_env_import.ts`, `tools/memory_data.ts`) run commit-to-commit diffs, logs and fetches; review them for config-run programs (`diff.*.textconv`, `core.sshCommand`).
 ## Release cut: v2.8.2-beta.2 (prerelease): two subscription accounts, Fleet promote, title bar search
 - **shipped (2026-12-21):** v2.8.2-beta.2 = 2.8.2-beta.1 plus master through #867 (second subscription account, one-click switch after a usage limit, ADR-0831), #866 (Fleet promote onto the composer with tool chips, ADR-0830), #868 (Orca parity local-only split, ADR-0829), #881 (a contained agent cannot approve its own folder grant, ADR-0824), #763 (title bar search), #769 (update checks every 4 hours), #768 (local crash dumps), #843 (floating Ask Lucid placement), #879 (Knowledge Envelope 1.1), #875, #884, #886, #887 (relay and holder locks), #882 (CI Bun pin); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** a real second Anthropic login through omp's broker has not run end to end (the demos use a QA broker).

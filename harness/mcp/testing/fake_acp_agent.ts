@@ -19,6 +19,7 @@
 //                 replies with the recorded outcome so a test can assert we denied.
 //   hang        → NEVER answers session/prompt (P-FLEET.1 deadline checks) - unless a session/cancel
 //                 arrives, which is answered faithfully with stopReason "cancelled" like a real agent.
+//   compact     → starts ACP compaction on the first prompt, then waits for cancellation on every prompt.
 //   midturn     → streams one tool_call + one chunk, then keeps the prompt open like `hang` (P-FLEET.L8:
 //                 a promote mid-turn must carry the in-flight output).
 //   crash       → streams one chunk then EXITS mid-turn without answering session/prompt (P-FLEET.L4
@@ -47,6 +48,7 @@ import { engineFetch } from "../../omp/engine_channel.ts";
 import { BUILTIN_DEFAULT_SCRIPT, DEFAULT_MODEL, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript } from "./fake_acp_script.ts";
 
 const MODE = process.env.FAKE_ACP_MODE ?? "clean";
+let compactionSent = false;
 const LOAD_SESSION = process.env.FAKE_ACP_LOAD_SESSION === "1";
 const INIT_MS = Math.max(0, Math.min(120_000, Number(process.env.FAKE_ACP_INIT_MS) || 0));
 // P-ACCT.2: FAKE_ACP_MODEL makes session/new report an active model the way omp does (its `model` config option),
@@ -263,6 +265,15 @@ async function handle(line: string): Promise<void> {
     }
     if (MODE === "script") { write({ jsonrpc: "2.0", id, result: { stopReason: await scriptedTurn(sessionId, promptText) } }); return; }
     if (MODE === "hang") { hangingPromptId = id; return; } // never answer - the client's deadline must fire
+    if (MODE === "compact") {
+      if (!compactionSent) {
+        compactionSent = true;
+        write({ jsonrpc: "2.0", method: "_omp/compaction/start", params: { sessionId, reason: "threshold", action: "context-full" } });
+        write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 262073, size: 272000 } } });
+      }
+      hangingPromptId = id;
+      return;
+    }
     if (MODE === "midturn") {
       // P-FLEET.L8: a turn caught IN FLIGHT - one tool call and some answer text already out, then the
       // agent keeps working (never answers) until a session/cancel, so a test can attach mid-turn.
