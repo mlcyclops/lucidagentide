@@ -95,7 +95,7 @@ pub static ROUTES: [RouteSpec; 82] = [
     // configuration, and the tenant is an org policy change signed from the admin's device, as `protect` is
     RouteSpec { method: "GET", path: "meet/intune", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "GET", path: "meet/intune/tenant", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
-    RouteSpec { method: "POST", path: "meet/intune/policy", role: Role::Admin, action: "meet.intune.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "tenant", "reason"], body_max: 4096 },
+    RouteSpec { method: "POST", path: "meet/intune/policy", role: Role::Admin, action: "meet.intune.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "tenant", "client_id", "cloud", "reason"], body_max: 4096 },
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -3903,22 +3903,26 @@ mod tests {
             SectionAnswer::Read(v) => v,
             _ => panic!("a read"),
         };
-        assert_eq!((v["orgs"].clone(), v["client_id"].as_str(), v["bundle_id"].as_str()), (json!([]), Some(console_intune::CLIENT_ID), Some("com.lucid.LucidMeet")));
+        assert_eq!((v["orgs"].clone(), v["bundle_id"].as_str(), v["script"].as_str()), (json!([]), Some("com.lucid.LucidMeet"), Some(console_intune::REGISTER_SCRIPT)));
+        assert_eq!(v["redirect_uris"], json!(["msauth.com.lucid.LucidMeet://auth"]));
         assert_eq!(v["needs"].as_str(), Some(crate::meet_org_policy::INTUNE_NEEDS));
         for (m, p) in [("GET", "meet/intune"), ("GET", "meet/intune/tenant"), ("POST", "meet/intune/policy")] {
             assert_eq!(spec(m, p).role, Role::Admin, "{p}");
         }
         assert!(spec("POST", "meet/intune/policy").stepup && matches!(spec("POST", "meet/intune/policy").need, Need::Product));
         assert_eq!(spec("POST", "meet/intune/policy").action, "meet.intune.policy");
-        let lookup = call(&section, "GET", "meet/intune/tenant", "domain=not%20a%20domain", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
-        assert_eq!((lookup.code, lookup.message), ("invalid", console_intune::INTUNE_DOMAIN.to_string()));
+        let lookup = call(&section, "GET", "meet/intune/tenant", "name=not%20a%20domain", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((lookup.code, lookup.message), ("invalid", console_intune::INTUNE_NAME.to_string()));
         assert_eq!(call(&section, "GET", "meet/intune/tenant", "url=x", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap().code, "invalid");
         let missing = call(&section, "POST", "meet/intune/policy", "", json!({"org": "acme", "reason": "phones"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
         assert_eq!((missing.code, missing.message), ("invalid", console_intune::INTUNE_FIELD.to_string()));
-        let change = json!({"org": "acme", "tenant": "b8207759-64ce-40b1-9467-fa5eefa823b2", "reason": "phones"});
+        let intune = json!({"tenant": "b8207759-64ce-40b1-9467-fa5eefa823b2", "client_id": "2d5e090e-3e33-4cc6-9da5-1f964b4898ae", "cloud": "public"});
+        let mut change = intune.clone();
+        change["org"] = json!("acme");
+        change["reason"] = json!("phones");
         let refused = call(&section, "POST", "meet/intune/policy", "", change, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
         assert_eq!((refused.code, refused.message), ("stale", stale(console_ownnet::NO_POLICY).message));
-        let params = json!({"org": "acme", "intune": {"tenant": "b8207759-64ce-40b1-9467-fa5eefa823b2"}, "reason": "phones", "base": 4});
+        let params = json!({"org": "acme", "intune": intune, "reason": "phones", "base": 4});
         let run = Approved { action: "meet.intune.policy", target: "acme", params: &params, requested_by: "ann@x.org", approved_by: Some("bob@x.org"), t: T0 };
         assert_eq!(section.execute(&run).err().unwrap().message, stale(console_ownnet::MOVED).message);
         assert!(ai_state(&relay).lock().saves.is_empty());

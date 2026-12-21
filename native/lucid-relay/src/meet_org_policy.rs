@@ -54,9 +54,12 @@ const TOP_KEYS: &[&str] = &[
     "lan_scope", "watch", "guests", "web_devices", "own_network_chat", "identity_cutover", "gifs", "protect", "backup",
     "backup_passkey", "intune",
 ];
-/// IN-1 3 (MeetingHubaddon docs/protect/contract-in1.md): the Entra tenant whose Microsoft Intune app protection the
-/// iPhone enrolls in, `{"tenant": "<lowercase GUID>"}`. Devices act on it.
-pub const INTUNE_SHAPE: &str = "intune must be {\"tenant\": \"<Entra tenant ID>\"}";
+/// IN-1 3 (MeetingHubaddon docs/protect/contract-in1.md): the organization's own Entra tenant, its own app
+/// registration and its Microsoft cloud, for Microsoft Intune app protection on the phones:
+/// `{"tenant": "<lowercase GUID>", "client_id": "<lowercase GUID>", "cloud": "public" | "usgov"}`. Devices act on it.
+pub const INTUNE_SHAPE: &str =
+    "intune must be {\"tenant\": \"<Entra tenant ID>\", \"client_id\": \"<application ID>\", \"cloud\": \"public\" or \"usgov\"}";
+pub const INTUNE_CLOUDS: &[&str] = &["public", "usgov"];
 pub const INTUNE_NEEDS: &str =
     "Microsoft Intune can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
 
@@ -2071,7 +2074,10 @@ pub fn check_policy_fields(policy: &Value, terms: &SignerTerms, sharing_fields: 
         }
     }
     if let Some(i) = p.get("intune") {
-        let ok = i.as_object().is_some_and(|o| o.len() == 1 && o.get("tenant").and_then(Value::as_str).is_some_and(tenant_id));
+        let guid = |o: &Obj, k: &str| o.get(k).and_then(Value::as_str).is_some_and(tenant_id);
+        let ok = i.as_object().is_some_and(|o| {
+            o.len() == 3 && guid(o, "tenant") && guid(o, "client_id") && o.get("cloud").and_then(Value::as_str).is_some_and(|c| INTUNE_CLOUDS.contains(&c))
+        });
         if !ok {
             return Err(bad(INTUNE_SHAPE));
         }
@@ -5190,23 +5196,32 @@ mod tests {
         }
         // IN-1 3: intune, any profile, gated at 0.99.8 on every app
         let tenant = "b8207759-64ce-40b1-9467-fa5eefa823b2";
-        assert_eq!(check(json!({ "intune": {"tenant": tenant} })), "");
+        let app = "2d5e090e-3e33-4cc6-9da5-1f964b4898ae";
+        let with = |t: &str, a: &str, c: &str| json!({"tenant": t, "client_id": a, "cloud": c});
+        for cloud in ["public", "usgov"] {
+            assert_eq!(check(json!({ "intune": with(tenant, app, cloud) })), "");
+        }
         let mut p = base.clone();
-        p.insert("intune".into(), json!({"tenant": tenant}));
+        p.insert("intune".into(), with(tenant, app, "usgov"));
         assert_eq!(check_policy(&Value::Object(p.clone()), &high), Ok(()));
         let gated = Value::Object(p);
         assert_eq!(client_gate(Some(&gated), &mins(json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.8"}))), Ok(()));
         assert_eq!(client_gate(Some(&gated), &mins(json!({"hub": "0.99.8", "ios": "0.99.8"}))).unwrap_err(), INTUNE_NEEDS);
         for wrong in [
-            json!({"tenant": tenant.to_uppercase()}),
-            json!({"tenant": format!("{{{tenant}}}")}),
-            json!({"tenant": &tenant[..35]}),
-            json!({"tenant": tenant.replace('-', "")}),
-            json!({"tenant": format!("{tenant}\n")}),
-            json!({"tenant": "g8207759-64ce-40b1-9467-fa5eefa823b2"}),
+            with(&tenant.to_uppercase(), app, "public"),
+            with(&format!("{{{tenant}}}"), app, "public"),
+            with(&tenant[..35], app, "public"),
+            with(&tenant.replace('-', ""), app, "public"),
+            with(&format!("{tenant}\n"), app, "public"),
+            with("g8207759-64ce-40b1-9467-fa5eefa823b2", app, "public"),
+            with(tenant, "lucid", "public"),
+            with(tenant, &app.to_uppercase(), "public"),
+            with(tenant, app, "gcc"),
+            with(tenant, app, "USGov"),
+            json!({"tenant": tenant, "client_id": app}),
+            json!({"tenant": tenant, "client_id": app, "cloud": "public", "extra": 1}),
             json!({}),
-            json!({"tenant": 1}),
-            json!({"tenant": tenant, "cloud": "public"}),
+            json!({"tenant": 1, "client_id": app, "cloud": "public"}),
             json!(tenant),
             json!([tenant]),
         ] {

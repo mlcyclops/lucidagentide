@@ -798,9 +798,10 @@ fn own_network_page_shows_the_consequences_the_last_outage_and_posts_the_change(
 }
 
 #[test]
-fn intune_card_looks_up_the_tenant_gives_the_consent_link_and_posts_the_change() {
-    // IN-1 9 in the DOM double: the card off and on, a Microsoft domain looked up before the change, a pasted tenant ID
-    // taken as it is, the consent link in a new tab, the Intune step with the bundle ID, and Turn off's null tenant.
+fn intune_card_shows_the_registration_looks_up_the_tenant_and_posts_the_change() {
+    // IN-1 9 in the DOM double: the card off and on, the registration command in the setup dialog, the domain looked
+    // up before the change with the cloud Microsoft named, the Intune step with the bundle ID, and Turn off's null
+    // tenant.
     run_harness("intune", "");
 }
 
@@ -1769,10 +1770,11 @@ async function intuneMain() {
     user: { email: "ann@acme.example", role: "admin", rights: "admin", rightsWhy: null, state: "active", breakGlass: false,
       methods: { webauthn: [], password: false, totp: false }, mustSetPassword: false, sessions: 1, mail: [] },
   };
-  const tenant = "b8207759-64ce-40b1-9467-fa5eefa823b2";
-  const consent = "https://login.microsoftonline.com/" + tenant + "/adminconsent?client_id=2d5e090e-3e33-4cc6-9da5-1f964b4898ae&redirect_uri=x";
-  const org = (t) => ({ id: "acme", label: "Acme", policy: true, seq: 4, tenant: t, consent: t ? consent : null, saving: [], results: [] });
-  const intune = (t) => ({ ok: true, orgs: [org(t)], needs: null, client_id: "2d5e090e-3e33-4cc6-9da5-1f964b4898ae", bundle_id: "com.lucid.LucidMeet" });
+  const tenant = "fae6d70f-954b-4811-92b6-0530d6f84c43";
+  const app = "2d5e090e-3e33-4cc6-9da5-1f964b4898ae";
+  const script = "APP=$(az ad app create --display-name \"Lucid Meet (Intune)\") && echo \"$APP\"";
+  const org = (i) => ({ id: "acme", label: "Acme", policy: true, seq: 4, intune: i, saving: [], results: [] });
+  const intune = (i) => ({ ok: true, orgs: [org(i)], needs: null, bundle_id: "com.lucid.LucidMeet", redirect_uris: ["msauth.com.lucid.LucidMeet://auth"], script });
   const base = {
     "GET me": me, "GET settings": { ok: true, twoPerson: "on", profile: "standard", links: [] }, "GET banner": { ok: true, banner: null },
     "GET overview": { ok: true, product: "meet", relay: host, cards: [], attention: [], approvals: { waiting: 0, mine: 0 }, requests: { waiting: 0 }, links: [], banners: [] },
@@ -1780,7 +1782,7 @@ async function intuneMain() {
     "GET meet/organizations/inventory": { ok: true, rows: [], counts: {} },
     "GET meet/protect": { ok: true, orgs: [], needs: null },
     "GET meet/intune": intune(null),
-    "GET meet/intune/tenant": { ok: true, tenant, consent },
+    "GET meet/intune/tenant": { ok: true, tenant, cloud: "usgov", region: "DOD" },
     "POST stepup/begin": { ok: true, ceremony: "c1", totp: true, publicKey: {} },
   };
   const submit = async () => {
@@ -1801,41 +1803,37 @@ async function intuneMain() {
     delete body.stepup;
     return JSON.stringify(body);
   };
-  // off: the card says so and offers the setup; a Microsoft domain is looked up, then the tenant is the change
+  const field = (label) => {
+    const l = doc.getElementById("confirm-fields").querySelectorAll("label").find((x) => x.textContent === label);
+    if (!l) fail("the setup dialog has no field " + JSON.stringify(label));
+    return doc.getElementById(l.getAttribute("for"));
+  };
+  // off: the card says so and offers the setup; the dialog shows the registration command; the domain is looked
+  // up and the tenant, the pasted app ID and the cloud Microsoft named are the change
   boot(base, { hash: "#/meet/organizations" });
   for (let i = 0; i < 4; i++) await settle();
   const t1 = view();
-  for (const w of ["Microsoft Intune", "apply their Intune app protection policies to the Lucid Meet iPhone app", "Microsoft tenant", "Set up Microsoft Intune"]) {
+  for (const w of ["Microsoft Intune", "including GCC, GCC High and DoD tenants", "Microsoft tenant", "Set up Microsoft Intune"]) {
     if (!t1.includes(w)) fail("the Organizations page does not show " + JSON.stringify(w) + ":\n" + t1);
   }
   if (t1.includes("Turn off Microsoft Intune")) fail("Turn off is offered while Intune is off");
   find("button", "Set up Microsoft Intune").click();
   await settle();
-  const l = doc.getElementById("confirm-fields").querySelectorAll("label").find((x) => x.textContent === "Microsoft domain or tenant ID");
-  if (!l) fail("the setup dialog has no domain field");
-  doc.getElementById(l.getAttribute("for")).value = " Contoso.com ";
+  const dlgText = doc.getElementById("confirm-body").textContent;
+  if (!dlgText.includes("Azure Cloud Shell (Bash)") || !dlgText.includes(script)) fail("the setup dialog does not show the registration command:\n" + dlgText);
+  field("Microsoft domain or tenant ID").value = " army.mil ";
+  field("Application (client) ID").value = " " + app.toUpperCase() + " ";
   await submit();
   const lookup = calls.find((x) => x.route === "GET meet/intune/tenant");
-  if (!lookup || !lookup.url.endsWith("domain=contoso.com")) fail("the domain was not looked up as typed and trimmed: " + JSON.stringify(lookup));
-  if (posted() !== JSON.stringify({ org: "acme", tenant, reason: "phones" })) fail("the setup posted " + posted());
-  // a pasted tenant ID is taken as it is, with no lookup
-  boot(base, { hash: "#/meet/organizations" });
-  for (let i = 0; i < 4; i++) await settle();
-  find("button", "Set up Microsoft Intune").click();
-  await settle();
-  doc.getElementById(doc.getElementById("confirm-fields").querySelectorAll("label").find((x) => x.textContent === "Microsoft domain or tenant ID").getAttribute("for")).value = tenant.toUpperCase();
-  await submit();
-  if (calls.some((x) => x.route === "GET meet/intune/tenant")) fail("a pasted tenant ID was looked up");
-  if (posted() !== JSON.stringify({ org: "acme", tenant, reason: "phones" })) fail("the pasted tenant posted " + posted());
-  // on: the tenant, the consent link and the Intune step with the bundle ID; Turn off posts a null tenant
-  boot(Object.assign({}, base, { "GET meet/intune": intune(tenant) }), { hash: "#/meet/organizations" });
+  if (!lookup || !lookup.url.endsWith("name=army.mil")) fail("the domain was not looked up trimmed: " + JSON.stringify(lookup));
+  if (posted() !== JSON.stringify({ org: "acme", tenant, client_id: app, cloud: "usgov", reason: "phones" })) fail("the setup posted " + posted());
+  // on: the tenant, the cloud, the app registration and the Intune step with the bundle ID; Turn off posts a null tenant
+  boot(Object.assign({}, base, { "GET meet/intune": intune({ tenant, client_id: app, cloud: "usgov" }) }), { hash: "#/meet/organizations" });
   for (let i = 0; i < 4; i++) await settle();
   const t2 = view();
-  for (const w of [tenant, "Open the Microsoft approval page", "bundle ID com.lucid.LucidMeet", "it asks them to sign in with Microsoft", "Change the tenant", "Turn off Microsoft Intune"]) {
+  for (const w of [tenant, "GCC High or DoD", app, "bundle ID com.lucid.LucidMeet", "it asks them to sign in with Microsoft", "Change the setup", "Turn off Microsoft Intune"]) {
     if (!t2.includes(w)) fail("the Intune card with a tenant does not show " + JSON.stringify(w) + ":\n" + t2);
   }
-  const a = find("a", "Open the Microsoft approval page");
-  if (a.getAttribute("href") !== consent || a.getAttribute("target") !== "_blank" || !String(a.getAttribute("rel")).includes("noopener")) fail("the consent link is not the tenant's, in a new tab without an opener");
   find("button", "Turn off Microsoft Intune").click();
   await settle();
   await submit();

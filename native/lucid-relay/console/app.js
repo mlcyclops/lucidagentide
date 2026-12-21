@@ -5341,48 +5341,50 @@
     return [panel(PROTW.title, el("p", null, PROTW.note), el("p", null, PROTW.limits), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
       ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
   }
-  // ---- Microsoft Intune for the iPhone app (IN-1 9): the organization's own admin sets it up here, nothing is asked of
-  // Lucid. The tenant comes from the organization's Microsoft domain (or is pasted), the consent link approves Lucid's
-  // app registration in that tenant once, and the tenant is the organization's next policy, approved by a second
-  // admin and signed on the requester's Meeting Hub. Turning it off removes `intune`. ----
+  // ---- Microsoft Intune for the phones (IN-1 9): an organization that runs its phones under Intune (commercial, GCC,
+  // GCC High or DoD) sets it up here; Lucid holds no Microsoft tenant. The organization registers Lucid Meet in its
+  // own tenant with the script shown, the relay looks up the tenant and its cloud from the domain or tenant ID, and
+  // the tenant, app ID and cloud are the organization's next policy, approved by a second admin and signed on the
+  // requester's Meeting Hub. Turning it off removes `intune`. ----
   const INTW = {
     title: "Microsoft Intune",
-    note: "Organizations that run Microsoft Intune can apply their Intune app protection policies to the Lucid Meet iPhone app. People then sign in with their work Microsoft account once in the app, and Intune's rules and selective wipe apply. Without it the app ignores Intune.",
+    note: "Organizations that run their phones under Microsoft Intune, including GCC, GCC High and DoD tenants, can apply their Intune app protection policies to the Lucid Meet iPhone app. People sign in with their work Microsoft account once in the app; then Intune's rules and selective wipe apply. Without this the app ignores Intune.",
     tenant: "Microsoft tenant",
+    cloud: "Microsoft cloud",
+    app: "App registration",
+    clouds: { public: "Commercial or GCC", usgov: "GCC High or DoD" },
     off: "Off",
     waiting: "Waiting for an admin to approve on their Meeting Hub",
     published: "Published as policy version <seq>.",
     noPolicy: "This organization has no signed policy on this relay yet.",
     steps: [
-      "Approve Lucid Meet in Microsoft Entra once, signed in as an administrator who can grant consent for the whole organization:",
       "In the Microsoft Intune admin center, add the iOS store app with bundle ID <bundle> to an app protection policy and assign the policy to your people.",
       "The next time Lucid Meet opens on their iPhones, it asks them to sign in with Microsoft.",
     ],
-    approve: "Open the Microsoft approval page",
+    register: "Register Lucid Meet in your own tenant first. In Azure Cloud Shell (Bash), signed in to your organization's tenant (in the Azure Government portal for GCC High and DoD) as an administrator who can grant consent for the whole organization, run the command below. It registers Lucid Meet for your tenant only, grants the consent and prints the application (client) ID.",
     setUp: "Set up Microsoft Intune",
-    change: "Change the tenant",
+    change: "Change the setup",
     turnOff: "Turn off Microsoft Intune",
     field: "Microsoft domain or tenant ID",
-    hint: "Like contoso.com or contoso.onmicrosoft.com. Lucid looks up the tenant ID from Microsoft. You can also paste the tenant ID from the Microsoft Entra admin center.",
-    dlg: { title: "Use Microsoft Intune for <org>?", body: ["The organization's policy names the tenant once your Meeting Hub signs it."], button: ["Ask for approval"] },
-    offDlg: { title: "Turn off Microsoft Intune for <org>?", body: ["iPhones stop asking for the Microsoft sign-in and let their Intune account go. Intune's rules stop applying to Lucid Meet."], button: ["Ask for approval"] },
+    hint: "Like contoso.com. Lucid looks up the tenant and its cloud from Microsoft.",
+    appField: "Application (client) ID",
+    appHint: "The ID the command printed.",
+    dlg: { title: "Use Microsoft Intune for <org>?", body: ["The organization's policy names your tenant and app registration once your Meeting Hub signs it."], button: ["Ask for approval"] },
+    offDlg: { title: "Turn off Microsoft Intune for <org>?", body: ["Phones stop asking for the Microsoft sign-in and let their Intune account go. Intune's rules stop applying to Lucid Meet."], button: ["Ask for approval"] },
   };
-  const TENANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-  // The tenant ID a typed value names: itself when it is one, else the Microsoft domain's tenant (the relay looks it up).
-  async function intuneTenantOf(typed) {
-    const t = String(typed || "").trim().toLowerCase();
-    if (TENANT_ID.test(t)) return t;
-    const r = await api("GET", "meet/intune/tenant?domain=" + encodeURIComponent(t));
-    return r.tenant;
-  }
-  function intuneChange(o, off) {
+  function intuneChange(d, o, off) {
     const org = o.label || o.id;
+    const now = o.intune || {};
     confirmDialog({
       spec: off ? INTW.offDlg : INTW.dlg, vals: { org }, name: org, id: o.id, two: true, danger: !!off,
-      fields: (off ? [] : [{ key: "tenant", label: INTW.field, value: o.tenant || "", note: INTW.hint }]).concat([{ kind: "reason" }]),
+      fields: (off ? [] : [{ key: "name", label: INTW.field, value: now.tenant || "", note: INTW.hint },
+        { key: "client_id", label: INTW.appField, value: now.client_id || "", note: INTW.appHint }]).concat([{ kind: "reason" }]),
+      extra: off ? null : () => [el("p", null, INTW.register), el("pre", null, el("code", null, d.script))],
       run: async (v) => {
-        const tenant = off ? null : await intuneTenantOf(v.tenant);
-        return post("meet/intune/policy", { org: o.id, tenant, reason: v.reason }, { action: "meet.intune.policy", target: o.id });
+        if (off) return post("meet/intune/policy", { org: o.id, tenant: null, reason: v.reason }, { action: "meet.intune.policy", target: o.id });
+        const t = await api("GET", "meet/intune/tenant?name=" + encodeURIComponent(String(v.name || "").trim()));
+        const body = { org: o.id, tenant: t.tenant, client_id: String(v.client_id || "").trim().toLowerCase(), cloud: t.cloud, reason: v.reason };
+        return post("meet/intune/policy", body, { action: "meet.intune.policy", target: o.id });
       },
     });
   }
@@ -5391,18 +5393,16 @@
     const cards = (d.orgs || []).map((o) => {
       const saving = o.saving || [];
       const last = (o.results || []).slice(-1)[0];
-      const steps = o.tenant ? el("ol", null,
-        el("li", null, INTW.steps[0], " ", el("a", { href: o.consent, target: "_blank", rel: "noopener noreferrer" }, INTW.approve)),
-        el("li", null, fillText(INTW.steps[1], { bundle: d.bundle_id })),
-        el("li", null, INTW.steps[2])) : null;
+      const i = o.intune;
+      const steps = i ? el("ol", null, el("li", null, fillText(INTW.steps[0], { bundle: d.bundle_id })), el("li", null, INTW.steps[1])) : null;
       const admin = isAdmin() && o.policy;
       return sub(o.label || o.id,
         o.policy ? null : banner("warn", MSG.sev.warn, INTW.noPolicy),
         saving.length ? banner("info", MSG.sev.info, INTW.waiting) : last ? el("p", null, fillText(INTW.published, { seq: last.seq })) : null,
-        pairs([[INTW.tenant, o.tenant ? code(o.tenant) : INTW.off]]),
+        pairs(i ? [[INTW.tenant, code(i.tenant)], [INTW.cloud, INTW.clouds[i.cloud] || i.cloud], [INTW.app, code(i.client_id)]] : [[INTW.tenant, INTW.off]]),
         steps,
-        admin ? btn(o.tenant ? INTW.change : INTW.setUp, () => intuneChange(o, false), "primary") : null,
-        admin && o.tenant ? btn(INTW.turnOff, () => intuneChange(o, true)) : null);
+        admin ? btn(i ? INTW.change : INTW.setUp, () => intuneChange(d, o, false), "primary") : null,
+        admin && i ? btn(INTW.turnOff, () => intuneChange(d, o, true)) : null);
     });
     return [panel(INTW.title, el("p", null, INTW.note), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
       ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
