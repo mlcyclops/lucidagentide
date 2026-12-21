@@ -1405,6 +1405,25 @@ mod tests {
         w.console.audit.lock().entries().iter().map(|e| (str_of(e.get("action")).unwrap_or("").to_owned(), str_of(e.get("actor")).unwrap_or("").to_owned(), str_of(e.get("result")).unwrap_or("").to_owned())).collect()
     }
 
+    /// An audit export through the Admin Console (`call` POST `audit/export` with a fleet step-up) on a Meeting Hub
+    /// relay: the relay answers the file and records the export, so `audit-not-exported` clears.
+    #[test]
+    fn a_meet_relay_exports_its_audit_through_the_console() {
+        let mut w = world("audit-export", Product::Meet, &[ALICE]);
+        for i in 0..3 {
+            w.console.audit.lock().append(T0 + i, &crate::console_audit::Record::new("relay", "fleet.call", "ok")).unwrap();
+        }
+        let head = w.console.audit.lock().head().0;
+        let later = T0 + 31 * 86_400_000;
+        assert!(w.console.audit.lock().attention(later).iter().any(|(k, _)| *k == "audit-not-exported"));
+        let target = crate::console::target_of(w.console.fleet_route_spec("POST", "audit/export").expect("a fleet route"), &json!({ "from": 1, "to": head }));
+        let r = write(&mut w, ALICE, "audit/export", "audit.export", &target, json!({ "from": 1, "to": head }), later);
+        let r = r.unwrap_or_else(|e| panic!("refused: {e:?}"));
+        assert_eq!(r["status"], 200, "{r}");
+        assert!(r["body"]["file"].as_str().is_some_and(|f| f.lines().count() as u64 >= head), "{r}");
+        assert!(!w.console.audit.lock().attention(later + 1).iter().any(|(k, _)| *k == "audit-not-exported"));
+    }
+
     /// AC-2a 3.4.1 (R7-L1): the `state` body's license object for every case of
     /// tests/admin_console_fleet_state_frame_v1.json, from the license view the product gives.
     #[test]

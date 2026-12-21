@@ -2823,7 +2823,7 @@ impl Hub {
         let ready = loop {
             let ready = st.bridge_ready(&who.principal, after, pj::now());
             let left = deadline - pj::mono();
-            if !ready.is_empty() || left <= 0.0 {
+            if !ready.is_empty() || left <= 0.0 || self.stopping() {
                 break ready;
             }
             st.wait_for(&self.cond, Duration::from_secs_f64(left));

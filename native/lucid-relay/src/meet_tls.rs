@@ -171,9 +171,13 @@ pub fn dismiss_sfu_ca_refused(state_dir: &Path) -> bool {
     std::fs::remove_file(state_dir.join(SFU_CA_REFUSED_FILE)).is_ok()
 }
 
-/// Section 1: whether relay.json `government` differs from the signer policy held (none held: no mismatch yet).
+/// DOD-1 1: only a well-formed policy can establish a match. A standard issuer-PC deployment can run
+/// without a signer policy; a government relay must wait for a verified government policy.
 pub fn government_mismatch(setting: bool, signer_policy: Option<&Obj>) -> bool {
-    signer_policy.is_some_and(|p| crate::meet_org_policy::signer_policy_government(&serde_json::Value::Object(p.clone())) != setting)
+    match signer_policy {
+        None => setting,
+        Some(p) => !crate::meet_org_policy::signer_terms(p).is_ok_and(|terms| terms.government == setting),
+    }
 }
 
 /// Section 7: a government relay refuses a device certificate (a device SAN URI) without `GOV_DEVICE`.
@@ -1954,7 +1958,12 @@ mod tests {
         assert!(!government_mismatch(true, Some(&v4_gov)));
         assert!(!government_mismatch(false, Some(&v3)));
         assert!(!government_mismatch(false, Some(&v4_std)));
-        assert!(!government_mismatch(true, None), "no signer policy held yet");
+        assert!(!government_mismatch(false, None), "standard issuer PC without a policy");
+        assert!(government_mismatch(true, None), "government needs a matching policy");
+        for invalid in [serde_json::json!({"v": 4, "government": "true"}), serde_json::json!({"v": 3, "government": true}), serde_json::json!({"v": 5})] {
+            assert!(government_mismatch(false, invalid.as_object()));
+            assert!(government_mismatch(true, invalid.as_object()));
+        }
     }
 
     fn verify(v: &MeetVerifier, leaf: &[u8], inters: &[&[u8]]) -> Result<(), rustls::Error> {

@@ -31,7 +31,14 @@ fn empty_header() -> String {
 }
 
 fn which(name: &str) -> Option<String> {
-    let out = Command::new("sh").arg("-c").arg(format!("command -v {name}")).output().ok()?;
+    // Git Bash reports POSIX paths such as /usr/bin/bash. CreateProcess
+    // needs the native path, not the WSL launcher with the same name.
+    let command = if cfg!(windows) {
+        format!(r#"p=$(command -v {name}) && cygpath -am "$p""#)
+    } else {
+        format!("command -v {name}")
+    };
+    let out = Command::new("sh").arg("-c").arg(command).output().ok()?;
     let p = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     (out.status.success() && !p.is_empty()).then_some(p)
 }
@@ -51,7 +58,8 @@ fn last_line_is_the_runner_and_main_holds_every_step() {
         assert_eq!(lines[lines.len() - 2], "}", "{name}: main closes right before the last line");
         assert_eq!(lines.iter().filter(|l| l.starts_with("main()")).count(), 1, "{name}: one function main");
         assert!(body.contains("\tset -euo pipefail\n\tumask 077\n"), "{name}");
-        assert!(body.contains("mktemp -d") && body.contains("trap '"), "{name}: temporary folder removed on exit");
+        let cleanup = lines.iter().any(|line| line.trim_start().starts_with("trap ") && line.ends_with(" EXIT"));
+        assert!(body.contains("mktemp -d") && cleanup && body.contains(r#"rm -rf "$LUCID_TMP""#), "{name}: temporary folder removed on exit");
         assert!(body.contains("flock -n 9") && body.contains("/run/lucid-relay-deploy.lock"), "{name}: one run at a time");
     }
 }
@@ -375,7 +383,7 @@ impl Host {
         s("ip", "echo '2: eth0    inet 203.0.113.5/24 brd 203.0.113.255 scope global eth0'; echo '2: eth0    inet6 2001:db8::5/64 scope global'");
         s(
             "systemctl",
-            "case \"$1\" in\nis-active) [[ \"$*\" == *ssh.socket* && -f \"$STUB_DIR/ssh-socket\" ]] && exit 0; exit 3 ;;\nshow) [ -f \"$STUB_DIR/ssh-socket\" ] && echo '[::]:2222 (Stream)'; exit 0 ;;\nis-failed) exit 1 ;;\nesac\nexit 0",
+            "case \"$1\" in\nrestart) [[ \"$*\" == *lucid-meet-relay* && -f \"$STUB_DIR/start-fail\" ]] && exit 1; exit 0 ;;\nis-active) [[ \"$*\" == *lucid-meet-relay* || ( \"$*\" == *ssh.socket* && -f \"$STUB_DIR/ssh-socket\" ) ]] && exit 0; exit 3 ;;\nshow) [ -f \"$STUB_DIR/ssh-socket\" ] && echo '[::]:2222 (Stream)'; exit 0 ;;\nis-failed) exit 1 ;;\nesac\nexit 0",
         );
         // Without the stub (R3-L4) the host looks as before `nftables` is installed: see the PATH below.
         if nft {
@@ -385,8 +393,55 @@ impl Host {
         s("curl", "while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then out=$2; fi; shift; done\ncp \"$STUB_DIR/fake-relay\" \"$out\"");
         s(
             "docker",
-            "case \"$1\" in\nversion|build|image) exit 0 ;;\nvolume) [ \"$2\" = inspect ] && exit 1; exit 0 ;;\ncompose) [[ \"$*\" == *fleet\\ status* ]] && { echo 'Relay fingerprint: 0a1b'; exit 0; }; [[ \"$*\" == *exec* ]] && exit 1; exit 0 ;;\nrun)\n  if [[ \"$*\" == *\" test -e \"* ]]; then exit 1; fi\n  if [[ \"$*\" == *\"cat > \"* ]]; then cat >\"$STUB_DIR/vol/$(basename \"${@: -1}\")\"; exit 0; fi\n  if [[ \"$*\" == *deploy.env ]]; then printf 'HOST=relay.example.org\\nTURN_HOST=turn.example.org\\nCLIENTS=\\nPKI=console\\n'; exit 0; fi\n  if [[ \"$*\" == *turn.secret ]]; then echo 00ff; exit 0; fi\n  exit 0 ;;\nesac\nexit 0",
+            "case \"$1\" in\nbuild) if [ -f \"${@: -1}/lucid-relay-run\" ]; then cp -R \"${@: -1}\" \"$STUB_DIR/built\"; fi; exit 0 ;;\nversion) exit 0 ;;\nimage) [ \"$2\" = inspect ] && echo sha256:1111; exit 0 ;;\nvolume) [ \"$2\" = inspect ] && exit 1; exit 0 ;;\ncompose) [[ \"$*\" == *fleet\\ status* ]] && { echo 'Relay fingerprint: 0a1b'; exit 0; }; [[ \"$*\" == *exec* ]] && exit 1; exit 0 ;;\nrun)\n  if [[ \"$*\" == *\" test -e \"* ]]; then exit 1; fi\n  if [[ \"$*\" == *\"cat > \"* ]]; then cat >\"$STUB_DIR/vol/$(basename \"${@: -1}\")\"; exit 0; fi\n  if [[ \"$*\" == *deploy.env ]]; then printf 'HOST=relay.example.org\\nTURN_HOST=turn.example.org\\nCLIENTS=\\nPKI=console\\n'; exit 0; fi\n  if [[ \"$*\" == *turn.secret ]]; then echo 00ff; exit 0; fi\n  exit 0 ;;\nesac\nexit 0",
         );
+        // The stub host does not have a native executable. Exercise installer sequencing
+        // here; deploy/test_meet_release.py checks real binaries and signatures separately.
+        for d in ["etc/lucid-release", "usr/local/libexec", "var/cache/lucid-release/meet"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join("etc/lucid-release/meet.sha256"), "a".repeat(64)).unwrap();
+        std::fs::write(root.join("etc/lucid-release/trusted.pem"), "fixture").unwrap();
+        std::fs::write(root.join("usr/local/libexec/lucid-relay-release.py"), r#"
+import os, shutil, sys
+from pathlib import Path
+def option(key): return sys.argv[sys.argv.index(key) + 1]
+if sys.argv[1] == 'preflight':
+    if (Path(os.environ['STUB_DIR']) / 'invalid-preflight').exists():
+        sys.exit('invalid release')
+    sys.exit(0)
+if sys.argv[1] == 'verify-image':
+    sys.exit(0 if (Path(os.environ['STUB_DIR']) / 'built' / option('--pin') / 'lucid-relay').is_file() else 1)
+store = Path(option('--out'))
+link = store.parent / 'lucid-relay'
+if sys.argv[1] == 'adopt':
+    import hashlib
+    sha = hashlib.sha256(link.read_bytes()).hexdigest()
+    keep = store.parent / 'legacy' / sha / 'lucid-relay'
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(link, keep)
+    print(sha)
+    sys.exit(0)
+if sys.argv[1] == 'restore':
+    link.unlink()
+    shutil.copyfile(store.parent / 'legacy' / option('--legacy') / 'lucid-relay', link)
+    link.chmod(0o755)
+    sys.exit(0)
+if sys.argv[1] == 'current':
+    print(link.resolve(strict=True).parent.name)
+else:
+    binary = store / option('--pin') / 'lucid-relay'
+    if sys.argv[1] == 'activate':
+        temp = store / 'new'
+        temp.symlink_to(binary)
+        temp.replace(link)
+    elif (Path(os.environ['STUB_DIR']) / 'invalid-media').exists():
+        sys.exit('invalid release')
+    elif not binary.exists():
+        binary.parent.mkdir(parents=True)
+        shutil.copyfile(option('--binary'), binary)
+        binary.chmod(0o755)
+"#).unwrap();
         let fake = dir.join("fake-relay");
         std::fs::write(&fake, FAKE_RELAY).unwrap();
         chmod_x(&fake);
@@ -484,7 +539,8 @@ fn meet_linux_install_rerun_and_uninstall() {
     assert!(out.contains("Relay fingerprint: 0a1b 2c3d 4e5f"));
     assert!(out.contains("Firewall: SSH (22,2222) from any address; relay ports TCP 443, UDP and TCP 3478, TCP 5349, UDP 49160 to 49260; everything else closed."), "{out}");
     assert!(log.contains("apt-get -o Dpkg::Options::=--force-confold install -y --no-install-recommends ca-certificates curl nftables coturn openssl"));
-    assert!(log.contains(&format!("curl -fsS --proto =https -k --pinnedpubkey sha256//AAAA= -o {}", h.root.join("opt/lucid-meet/lucid-relay.new").display())));
+    assert!(log.contains("curl -fsS --proto =https -k --pinnedpubkey sha256//AAAA= -o "));
+    assert!(h.root.join("opt/lucid-meet/lucid-relay").is_symlink());
     assert!(log.contains(&format!("{CONSOLE}/fleet/v1/install/lucid-relay?e=en_0123456789abcdef")));
     assert!(log.contains("prog console seal-setup --role relay --service lucid-meet-relay --state /var/lib/lucid-meet"));
     let enroll = log.lines().find(|l| l.contains("prog meet enroll")).unwrap();
@@ -538,6 +594,168 @@ fn meet_linux_install_rerun_and_uninstall() {
     assert!(!h.has("/opt/lucid-meet/lucid-relay") && !h.has("/etc/lucid-relay-firewall.nft") && !h.has("/etc/turnserver.conf"));
     assert!(h.has("/etc/lucid-meet/turn.secret"));
     assert!(h.file("/etc/default/coturn").contains("TURNSERVER_ENABLED=0"));
+}
+
+#[test]
+fn meet_linux_failed_switch_restores_the_entire_previous_release_without_restarting_it() {
+    let Some(h) = Host::new(true) else { return };
+    let header = h.served(CONSOLE, "0.2.0");
+    let (rc, out, _) = h.run(&header, MEET_LINUX, &["--code-file", &h.code_file()]);
+    assert_eq!(rc, 0, "{out}");
+    let link = h.root.join("opt/lucid-meet/lucid-relay");
+    let old = link.canonicalize().unwrap();
+    std::fs::write(h.root.join("etc/lucid-release/meet.sha256"), "b".repeat(64)).unwrap();
+    std::fs::write(h.dir.join("start-fail"), "").unwrap();
+    let (rc, out, log) = h.run(&header, MEET_LINUX, &["--code-file", &h.code_file()]);
+    assert_ne!(rc, 0, "{out}");
+    assert_eq!(link.canonicalize().unwrap(), old);
+    assert!(log.contains("systemctl stop lucid-meet-relay"), "{log}");
+    assert_eq!(log.matches("systemctl restart coturn lucid-meet-turn-cert.path lucid-meet-relay").count(), 1);
+}
+
+/// A program installed before signed releases (a regular file) is adopted: its verified copy is the restore point,
+/// it serves as the program when it is the expected one (no download), and the signed release link replaces it.
+#[test]
+fn meet_linux_adopts_a_program_installed_before_signed_releases() {
+    let Some(h) = Host::new(true) else { return };
+    let prog = h.root.join("opt/lucid-meet/lucid-relay");
+    std::fs::create_dir_all(prog.parent().unwrap()).unwrap();
+    std::fs::copy(h.dir.join("fake-relay"), &prog).unwrap();
+    let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), MEET_LINUX, &["--code-file", &h.code_file()]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains(&format!("Adopting the relay program installed before signed releases (SHA-256 {})", h.prog_sha)), "{out}");
+    assert!(prog.is_symlink() && !log.contains("curl -"), "{log}");
+    assert!(h.root.join(format!("opt/lucid-meet/legacy/{}/lucid-relay", h.prog_sha)).is_file());
+    assert!(h.file("/etc/systemd/system/lucid-meet-relay.service").contains("lucid-relay-release.py current --start "));
+}
+
+/// A failed first signed start puts the adopted program back in place of the release link.
+#[test]
+fn meet_linux_failed_first_signed_start_restores_the_adopted_program() {
+    let Some(h) = Host::new(true) else { return };
+    let prog = h.root.join("opt/lucid-meet/lucid-relay");
+    std::fs::create_dir_all(prog.parent().unwrap()).unwrap();
+    std::fs::copy(h.dir.join("fake-relay"), &prog).unwrap();
+    std::fs::write(h.dir.join("start-fail"), "").unwrap();
+    let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), MEET_LINUX, &["--code-file", &h.code_file()]);
+    assert_ne!(rc, 0, "{out}");
+    assert!(log.contains("systemctl stop lucid-meet-relay"), "{log}");
+    assert!(!prog.is_symlink() && std::fs::read(&prog).unwrap() == std::fs::read(h.dir.join("fake-relay")).unwrap(), "{log}");
+}
+
+/// A Docker install from before signed releases (`lucid-relay-local:<version>`) is adopted, not refused; any other
+/// recorded image still is.
+#[test]
+fn docker_adopts_an_image_installed_before_signed_releases() {
+    let Some(h) = Host::new(true) else { return };
+    let body = MEET_DOCKER.replace("@DEBIAN_DIGEST@", &format!("sha256:{}", "0".repeat(64)));
+    let d = h.root.join("opt/lucid-relay-docker/meet");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("image"), "lucid-relay-local:0.99.7.9\n").unwrap();
+    std::fs::write(d.join("deployed-by"), "installed\n").unwrap();
+    let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &h.code_file()]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Adopting the relay image installed before signed releases (lucid-relay-local:0.99.7.9)."), "{out}");
+    assert_eq!(h.file("/opt/lucid-relay-docker/meet/image"), format!("lucid-relay-local:{}\n", "a".repeat(64)));
+    std::fs::write(d.join("image"), "someone/else:latest\n").unwrap();
+    let (rc, out, _) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &h.code_file()]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Unmanaged image: validate a restore point first."), "{out}");
+}
+
+// Run just the input gate, including on Git Bash where there is no util-linux stub host.
+#[test]
+fn meet_release_inputs_refuse_missing_or_malformed_trust() {
+    let Some(bash) = which("bash") else {
+        eprintln!("bash not found: skipping the installer input gate");
+        return;
+    };
+    for (name, body) in [("meet-linux", MEET_LINUX), ("meet-docker", MEET_DOCKER)] {
+        let dir = std::env::temp_dir().join(format!("lucid-inputs-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir(&dir).unwrap();
+        let gate = body.split_once("release_inputs() {").unwrap().1.split_once("\n\t}").unwrap().0;
+        let script = r#"set -euo pipefail
+pin_file=meet.sha256 verifier=release.py key=trusted.pem media=media profile=standard binary='kit/program file'
+die() { echo "$1" >&2; exit 1; }
+openssl() { exit 99; }
+python3() {
+    [[ $1 == -I && $2 == release.py && $3 == preflight && $4 == --key && $5 == trusted.pem &&
+       $6 == --profile && $7 == standard && $8 == --pin && $9 == "$expected" &&
+       ${10} == --media && ${11} == media && ${12} == --binary && ${13} == "$binary" && -f approved ]]
+}
+release_inputs() {GATE
+}
+refuse() {
+    local message
+    if message=$(release_inputs 2>&1); then echo "accepted $1" >&2; exit 1; fi
+    [[ $message == *"$1"* ]] || { echo "expected $1, got $message" >&2; exit 1; }
+}
+expected=$(printf '%064d' 1)
+refuse 'approved inventory SHA-256 at meet.sha256'
+for value in '' abc "$expected"$'\n\n' "${expected}f"; do
+    printf %s "$value" >meet.sha256
+    refuse '64 lowercase hex digits'
+done
+printf '%s\0' "$expected" >meet.sha256
+refuse '64 lowercase hex digits'
+printf '%s\n' "$expected" >meet.sha256
+: >release.py
+refuse 'trusted release verifier'
+echo fixture >release.py
+refuse 'trusted public key'
+echo fixture >trusted.pem
+refuse 'signed release media'
+mkdir media
+refuse 'matching trusted verifier'
+: >approved
+release_inputs
+[[ $pin == "$expected" ]]
+printf %s "$expected" >meet.sha256
+release_inputs
+[[ $pin == "$expected" ]]
+"#.replace("GATE", gate);
+        let out = Command::new(&bash).args(["--noprofile", "--norc", "-c", &script]).env_remove("BASH_ENV").current_dir(&dir).output().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[test]
+fn meet_release_preflight_failure_keeps_the_host_untouched() {
+    let Some(h) = Host::new(true) else { return };
+    std::fs::write(h.dir.join("invalid-preflight"), "").unwrap();
+    let code = h.code_file();
+    let pin_file = h.root.join("etc/lucid-release/meet.sha256");
+    for body in [MEET_LINUX.to_owned(), MEET_DOCKER.replace("@DEBIAN_DIGEST@", &format!("sha256:{}", "0".repeat(64)))] {
+        std::fs::remove_file(&pin_file).unwrap();
+        let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &code]);
+        assert_eq!(rc, 1, "{out}");
+        assert!(out.contains("approved inventory SHA-256") && out.contains("meet.sha256"), "{out}");
+        assert!(!log.contains("curl -") && !log.contains("apt-get") && !log.contains("docker build"), "{log}");
+        std::fs::write(&pin_file, "a".repeat(64)).unwrap();
+        let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &code]);
+        assert_eq!(rc, 1, "{out}");
+        assert!(out.contains("invalid release") && out.contains("matching trusted verifier"), "{out}");
+        assert_eq!(std::fs::read_to_string(&code).unwrap(), "LCE1-NOT-A-REAL-CODE\n");
+        assert!(!h.has("/etc/lucid-meet") && !h.has("/opt/lucid-meet") && !h.has("/opt/lucid-relay-docker/meet"));
+        for action in ["apt-get", "useradd", "curl -", "prog ", "docker build", "docker run", "meet enroll"] {
+            assert!(!log.contains(action), "{log}");
+        }
+    }
+}
+
+#[test]
+fn meet_install_refused_media_never_runs_the_candidate_or_consumes_the_code() {
+    let Some(h) = Host::new(true) else { return };
+    std::fs::write(h.dir.join("invalid-media"), "").unwrap();
+    let code = h.code_file();
+    for body in [MEET_LINUX.to_owned(), MEET_DOCKER.replace("@DEBIAN_DIGEST@", &format!("sha256:{}", "0".repeat(64)))] {
+        let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &code]);
+        assert_ne!(rc, 0, "{out}");
+        assert!(out.contains("invalid release"), "{out}");
+        assert!(Path::new(&code).is_file() && !h.has("/opt/lucid-meet/lucid-relay"));
+        assert!(!log.contains("prog ") && !log.contains("docker build") && !log.contains("meet enroll"), "{log}");
+    }
 }
 
 #[test]
@@ -1318,16 +1536,19 @@ fn docker_install_marker_only_in_the_enroll_image() {
     let body = MEET_DOCKER.replace("@DEBIAN_DIGEST@", &format!("sha256:{}", "0".repeat(64)));
     let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &h.code_file()]);
     assert_eq!(rc, 0, "{out}\n{log}");
-    assert!(log.contains("docker build -t lucid-relay-local:0.2.0 "), "{log}");
-    assert!(log.contains("docker build -t lucid-relay-local:0.2.0-enroll "), "{log}");
-    assert!(log.contains("docker image rm -f lucid-relay-local:0.2.0-enroll"), "{log}");
+    let image = format!("lucid-relay-local:{}", "a".repeat(64));
+    assert!(log.contains(&format!("docker build -t {image} ")), "{log}");
+    assert!(log.contains(&format!("docker build -t {image}-enroll ")), "{log}");
+    assert!(log.contains(&format!("docker image rm -f {image}-enroll")), "{log}");
     let enroll = log.lines().find(|l| l.starts_with("docker run") && l.contains("meet enroll")).unwrap();
-    assert!(enroll.contains("lucid-relay-local:0.2.0-enroll lucid-relay meet enroll") && enroll.contains("--deploy docker --profile standard --pki console") && enroll.contains("--code-file /run/code/code"), "{enroll}");
+    assert!(enroll.contains(&format!("{image}-enroll lucid-relay meet enroll")) && enroll.contains("--deploy docker --profile standard --pki console") && enroll.contains("--code-file /run/code/code"), "{enroll}");
     let d = "/opt/lucid-relay-docker/meet";
     let compose = h.file(&format!("{d}/compose.yaml"));
     assert!(compose.contains("    init: true\n") && compose.contains("\"443:443\"") && compose.contains("network_mode: host"), "{compose}");
-    assert!(!h.file(&format!("{d}/Dockerfile")).contains("lucid-deploy"));
-    assert!(h.file(&format!("{d}/lucid-relay-run")).contains("kill -TERM"));
+    assert!(compose.contains(&format!("image: {image}\n")) && !compose.contains("-enroll"));
+    let runtime = h.dir.join("built");
+    assert!(!std::fs::read_to_string(runtime.join("Dockerfile")).unwrap().contains("lucid-deploy"));
+    assert!(std::fs::read_to_string(runtime.join("lucid-relay-run")).unwrap().contains("kill -TERM"));
     let turn = std::fs::read_to_string(h.dir.join("vol/turnserver.conf")).unwrap();
     assert!(turn.contains("denied-peer-ip=203.0.113.5\n") && !turn.contains("allowed-peer-ip=203.0.113.5"), "{turn}");
     assert!(out.contains("This installer did not write a firewall here"), "{out}");

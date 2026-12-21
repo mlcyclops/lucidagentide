@@ -1,14 +1,6 @@
-# Meeting Hub relay conformance against the Rust relay (workspace ADR-0326).
-#
-# The Rust relay (native/lucid-relay) is the only production Meet relay. Its gate is the
-# Meeting Hub repo's conformance suite (tests/test_meet_relay_conformance*.py), run here
-# against a debug dev-license build: the suite signs its own development license for the CA it
-# makes, so no real license or key is involved.
-#
-# The suite lives in TechLead187/MeetingHubaddon (private). The checkout needs a read-only
-# token in the MEET_CONFORMANCE_TOKEN secret; without it the job says so and stops green.
-
-name: Meet relay conformance
+# ADR-0820: public jobs test only this repository on hosted runners.
+# A relay test pass is not paired acceptance. Run that gate separately on trusted inputs.
+name: Meet relay checks
 
 on:
   push:
@@ -18,11 +10,6 @@ on:
     branches: [master]
     paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
   workflow_dispatch:
-    inputs:
-      meet_ref:
-        description: "MeetingHubaddon ref holding the conformance suite"
-        required: false
-        default: "main"
 
 permissions:
   contents: read
@@ -32,51 +19,76 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  conformance:
-    name: Meet conformance (Rust relay)
+  release-check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        profile: [standard, high]
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/lucid-relay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and inspect production relay
+        env:
+          LUCID_RELEASE_ARTIFACTS: target/release
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          flags=()
+          if [[ "$PROFILE" == high ]]; then flags+=(--features fips); fi
+          cargo build --locked --release --bin lucid-relay "${flags[@]}"
+          cargo test --locked --test release_artifact_scan "${flags[@]}"
+          if [[ "$RUNNER_OS" == Windows && "$PROFILE" == high ]]; then
+            cargo test --no-run --locked --bin lucid-relay "${flags[@]}"
+            shopt -s nullglob
+            providers=(target/debug/build/aws-lc-fips-sys{-*,/*}/out/build/artifacts/*crypto.dll)
+            if [[ ${#providers[@]} != 1 ]]; then echo '::error::Expected one test provider DLL'; exit 1; fi
+            export PATH="$PWD/${providers[0]%/*}:$PATH"
+          fi
+          cargo test --locked --bin lucid-relay "${flags[@]}" -- meet_license::tests:: license::tests::license_products_get_the_same_verdicts
+      - name: Verify disposable signed media and rollback (no release credentials)
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          binary=target/release/lucid-relay
+          deps=()
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            binary+=.exe
+            if [[ "$PROFILE" == high ]]; then
+              shopt -s nullglob
+              providers=(target/release/build/aws-lc-fips-sys{-*,/*}/out/build/artifacts/*crypto.dll)
+              if [[ ${#providers[@]} != 1 ]]; then echo '::error::Expected one release provider DLL'; exit 1; fi
+              deps+=(--dll "${providers[0]}")
+            fi
+          fi
+          python -B deploy/test_meet_release.py --binary "$binary" --profile "$PROFILE" --revision "$GITHUB_SHA" "${deps[@]}"
+      - name: Exercise disposable Meet installer hosts
+        if: matrix.os == 'ubuntu-latest' && matrix.profile == 'standard'
+        run: cargo test --locked --test deploy_scripts -- meet_linux_ meet_install_ meet_release_ high_from_release_media docker_install_marker docker_adopts_ bash_parses_every_served_script
+      - name: Check that each production guard fails for the expected reason
+        if: matrix.profile == 'standard'
+        run: cargo test --locked --test release_artifact_scan -- --ignored
+
+  relay-tests:
+    name: Meet relay unit tests and development build
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      HAVE_TOKEN: ${{ secrets.MEET_CONFORMANCE_TOKEN != '' }}
-    steps:
-      - name: Token check
-        if: env.HAVE_TOKEN != 'true'
-        run: echo "::notice::MEET_CONFORMANCE_TOKEN is not set; the Meet conformance suite was not run."
-
-      - uses: actions/checkout@v7
-        if: env.HAVE_TOKEN == 'true'
-        with:
-          persist-credentials: false
-
-      # The token reads a private repository: never leave it in meet/.git/config, where the PR's own code
-      # (the cargo build below) could read it.
-      - uses: actions/checkout@v7
-        if: env.HAVE_TOKEN == 'true'
-        with:
-          repository: TechLead187/MeetingHubaddon
-          ref: ${{ inputs.meet_ref || 'main' }}
-          token: ${{ secrets.MEET_CONFORMANCE_TOKEN }}
-          path: meet
-          persist-credentials: false
-
-      - uses: actions/setup-python@v7
-        if: env.HAVE_TOKEN == 'true'
-        with:
-          python-version: "3.12"
-
-      - name: Install the suite's Python dependencies
-        if: env.HAVE_TOKEN == 'true'
-        working-directory: meet
-        run: python -m pip install --require-hashes -r src/requirements.lock -r src/requirements-dev.lock
-
-      - name: Build the relay (debug, dev-license)
-        if: env.HAVE_TOKEN == 'true'
+    defaults:
+      run:
         working-directory: native/lucid-relay
-        run: cargo build --locked --features dev-license
-
-      - name: Conformance suite against the Rust relay
-        if: env.HAVE_TOKEN == 'true'
-        working-directory: meet
-        env:
-          LUCID_TEST_MEET_RELAY_BIN: ${{ github.workspace }}/native/lucid-relay/target/debug/lucid-relay
-        run: python -m pytest -q tests/test_meet_relay_conformance*.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Every test target: the binary's unit tests, tests/ (console assets, deploy scripts, release scans).
+      - run: cargo test --locked
+      # The release tool's offline checks (the native drill needs a release build and runs in release-check).
+      - run: python3 -B -m unittest discover -s deploy -p 'test_meet_release.py'
+      - run: cargo build --locked --bin lucid-relay --features dev-license

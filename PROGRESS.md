@@ -6979,6 +6979,98 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
 - **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
 - **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+
+## 2026-12-16: Meet review pair (ADR-0809, workspace ADR-0422)
+
+- **shipped:** local only, pending push on `review/q4-relay-1216`: `f6c7e9a949a8`. Protect profile boundaries, enrollment, reset grants, support ownership, caption receipts, retained-history recovery and release checks. Standard 147 selected tests, FIPS feature 71. Separate HTTPS selections 24 and 15 against the disposable lab build. Both release profiles passed three artifact checks, plus the separate negative build test. Cargo audit passed with unmaintained chrono, chrono-tz and rustls-pemfile warnings.
+- **stubbed:** none. Unsigned local executables. SHA-256 standard `96842fa8b200a8d24ecdf41d5795faaa972d0f29f62b70bd667037c50151d09d`; FIPS feature `5b68bee14642f734365188bfcdaf67f7f636a03857af4f51fe19898a94626c1f` with matching runtime DLL `1d184141919177d8123c60fe1626e1b7abff9958484d82aee8935eb08061cbef`; lab `a082bc5dc62228a93e862263beab180b35f70f0f3ea7afadd50466727bf366d5`. The Windows FIPS test process needed the built DLL directory on its search path.
+- **next:** review with the client branch `review/q4-reliability-20261216`, signed inventory, physical operator checks, ticket continuity, maintenance replacements and profile isolation retest. Never roll back a pool containing bound enrollments to readers that ignore binding. Do not publish the new policy field to old strict readers. No deployment or compliance determination.
+
+## 2026-12-16: Meet integration checks
+
+- Local only: `release/meet-pair-0.99.7.10`, merge `cfc01b9de9` and correction `657d40b032`. Protected enrollment waits for the local journal. First-use matching is independent of PEM line endings. Release scans include versioned names.
+- Selected tests: 148 standard, 71 FIPS-feature; separate scans passed for both rebuilt Windows profiles. Negative compilation guard passed separately. Disposable HTTPS: 24 selected plus four browser-port checks. Not signed, published or deployed.
+- Next: exercise paired recovery, operational stop and restore, the target platform inventory and compatibility gates before release. No compliance determination.
+
+## 2026-12-16: Paired relay branch verification
+
+- Implemented in ae0069e2ee and 4c5bd4ae90. Bound pair enrollment now requires a fresh verified checkpoint. Added drain and stop failure handling, shared worker limits, guest recovery, policy and operator readiness, approval serialization, bounded delivery work and signed release inventory checks. See ADR-0810.
+- Windows, locked inputs: 918 targeted Rust checks passed, one ignored. Separate FIPS-feature selection: 78 passed. The two optimized Windows profiles passed four artifact checks and four disposable signed-media tests each. The negative feature guard passed separately. No production credentials. Three dependency maintenance warnings remain.
+- Disposable checks: pinned pair acknowledgment after a missing peer and restart, credential change, guest gap, idle connection during shutdown and explicit final-write failure. HTTPS page bytes checked separately. These are not production failover, platform parity or compliance evidence.
+- Next: rehearse signed deployment and rollback on each intended host, including service manager and container behavior. Check witness transitions, real storage deadlines, case continuity and provider behavior under approved conditions. Keep optional gateway rollout on hold. No deployment or publication.
+
+## 2026-12-16: Local command and Console verification
+
+- Shipped locally in ef0796ce5d: keep handover replies in the drain, validate setup progress and display the reported service state. See ADR-0811. Pending push on the release branch only.
+- Verified: 39 cluster tests and one focused Console asset test passed. Two planned handovers with disposable nodes returned correlated CLI results and clean exits. Console browser checks used synthetic responses, not a live administrator session.
+- Next: rebuild both release profiles from the new revision, verify approved media and exercise supervisor restart, result storage failure and witness recovery in an authorized host lab. No publication or deployment.
+
+## 2026-12-16: Sign-in and release profile verification
+
+- Fixed signed-out access in c2b42316f7. The setup helper no longer replaces the login form. Verified both forms, the notice, idle lock and direct passwordless entry. All 34 Console tests passed. Browser checks used synthetic responses, not a live administrator account.
+- Windows: 2,308 binary tests passed with 10 ignored. Integration targets passed, including 26 deployment script cases. Ran the separate negative release-feature guard. Clean Standard and High builds passed artifact scans and disposable media drills. High initially encountered access denied during a directory rename. Staging also refused inconsistent loader inventories in a stripped Windows environment. Inventory checks remain strict.
+- Release branch only. Before any distribution, reproduce on clean target hosts, resolve any loader variation, independently approve the inventory and verify signed service recovery. No publication or deployment.
+
+## 2026-12-16: Meet release checks and caption repair
+
+- Local release branch commits awaiting push: 2ca23464ad requires verified policy for the Meet API and authenticates installer inputs before setup. 91ab0c47e1 clarifies external prerequisites and the no-license consequence. f8635ff258 uses room sequence and time together for caption repair. This record is local too.
+- Windows: locked Rust tests passed 2,380 with 11 ignored. Ran the separate negative feature guard. Standard and High each passed four release media drills and four artifact checks. Verified an exact retained copy in a separate empty store with disposable trust. Planned handover returned replies in both directions. No live deployment or authorization.
+- Next: test service-account access, loader changes after host patching, signed cold starts, policy recovery and upgrades on supported isolated hosts. Check consent, seat changes and recovery independently of the ordinary member log. Do not infer readiness from liveness or use a development build in production.
+
+## 2026-12-17: Auxiliary listener review
+
+- The earlier release branch through 955ea12a77 was pushed for review. ae7efcf66c applies the service gate to phone, SMS and node requests. bfd37eb30a checks protected state and the response after blocking work. This record accompanies those changes for draft review only.
+- Focused Windows checks passed 55 cases, including policy changes during registration and renewal. Locked Rust tests passed 2,384 with 11 ignored. Ran the separate negative feature guard and 23 High checks. Both release profiles passed four media and four artifact checks each. Verify application service identity, signer reconciliation, installed loader and restart on authorized hosts. No deployment or certification.
+
+## 2026-12-17: Meet draft #874
+
+- Review only. At b51c623855 the PR gate found a duplicate decision number and flagged the HTTPS fixture. ADR-0809 now identifies delivery. The test-only TLS floor at 5ffe1f9d79 passed all four media checks against each previously verified profile. No release binary changes.
+- Next: the repository administrator must configure authorized read access for the conformance workflow. Its token precheck failed before tests. Check the paired reference before rerunning. Do not merge or publish from these checks.
+
+## 2026-12-17: Local Meet directory and room retention review
+
+- Local only on fix/meet-room-retention-1217. Return a consumed answer only for the requesting account and the stored seed in the consumption ledger (ADR-0814). Locate the unread room tail across membership changes, with the full retained scan for a missing first sequence. Access and time filters still apply.
+- The focused offline run passed 116 tests, including order, limit, pruning and membership changes. Three paired loopback enrollment cases passed with the development profile. These are not release binary, hosted conformance or deployment results.
+- Next: review compatibility, qualify the selected pair and release profiles, and resolve the existing hosted conformance prerequisite. No push or release.
+
+## 2026-12-17: Support queue capacity
+
+- Local only, pending review before push. Preserve open and answered cases at the storage limit. Return a conflict for a new case when all slots are active. No migration or new route.
+- Fifteen focused offline tests passed, including capacity, replies, retention, storage errors, handover and Console status. Rebuild binaries before using this revision. No release or deployment.
+
+## 2026-12-17: Windows relay compatibility
+
+- Local only. Embed the compatibility declaration for MSVC builds of lucid-relay. The release verifier and dependency checks are unchanged. Rebuild Standard and High before using the new executable.
+- Validate fresh copies and signed inventory staging on the target. No service installation or activation. Await explicit push approval.
+
+## 2026-12-17: Room history boundaries
+
+- Split retained history and ordinary rejoin at the departure record, including events with equal timestamps. Recheck both release profiles, paired conformance and recovery before use. Await explicit push approval.
+
+## 2026-12-17: Admission and room history
+
+- Record only admitted visits. Preserve the recovery boundary after cancellation and ordinary catch-up for the creator of a new stay. Rebuild and pair before release. No distribution.
+
+## 2026-12-17: Recovery across stays
+
+- Keep delayed admission distinct from first contact. Preserve the recovery cutoff through saved restarts, transfer a departing host's role to an admitted participant and restrict option changes to members. Pair and verify before distribution.
+
+## 2026-12-18: Separate relay checks from paired acceptance
+
+- ADR-0820: public pull requests run relay unit tests and build the development binary without a private checkout. Retain the manual production checks. Require separate paired evidence before release.
+
+## 2026-12-18: Reproducible CI checks
+
+- ADR-0821: pin Bun for CI. Check the observed heartbeat generation and age against the clock interval of the status read, not a same-second assumption. No change to the relay runtime. Require fresh CI results.
+- ADR-0822: preserve the actual relay profile and provider selection on both Cargo layouts. Rebuild the paired revision before qualifying media.
+
+## 2026-12-21: Meet #874 review fixes (ADR-0810 revision)
+
+- A certificate server refusal no longer strands a protected enrollment in `signing`. A lost answer is listed for admins (`reconcile` in `/v1/admin/pending`, the Console's enrollments page) and resolved with `POST /v1/admin/enrollment/resolve`.
+- Stop wakes event-feed long polls and saves state after a drain timeout too. The start gate (`current --start`) and `activate` no longer read host loader bytes; `stage` still does. Installs from before signed releases are adopted (Linux program file, Docker `lucid-relay-local:<version>`). Runbook: `native/lucid-relay/docs/meet-release-runbook.md`.
+- Legacy receipt-less enrollment is replaced by a newer request again; a concurrent legacy enroll answers 503. The relay unit test job runs every test target and the release tool's offline tests.
+- Next: rebuild both profiles and re-sign any inventory after rebasing on #884's lockfile; a patched-host upgrade drill and an existing-install migration on an isolated host. No deployment.
+
 ## P-MODEL.12 (ADR-0828): omp 19.6.0 and GPT-6.3 Astra
 - **shipped (2026-12-13):** omp 19.6.0 (GPT-6.3 Astra on openai, openai-codex, opencode-zen, openrouter, vercel-ai-gateway); the MCP and artifact gates take omp's audio and video blocks and pass neither; R-07 at 104 ids; $8/$40 price row for GPT-6.2/6.3 Astra, a picker card, 6.3 Astra the GPT default when listed; `make demo-P-MODEL.12`.
 - **shipped (2026-12-16):** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes; a fleet restart preserves partial output and offers Retry once the agent is ready (ADR-0828 item 7).
