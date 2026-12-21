@@ -1301,6 +1301,20 @@ let bannerLaneId: string | null = null;
 let bannerGen = 0;
 
 let bannerDockWatch: MutationObserver | null = null;
+/** The banner repo chip's details card: anchored to the chip, so it closes whenever the banner moves. */
+let repoPop: { close: () => void } | null = null;
+/** Measures the CUI notice over the chat column: its text wraps at narrow widths, so the floating banner's
+ *  offset comes from its real height (`--cui-h` on main.center), never a one-line constant. */
+let cuiWatch: ResizeObserver | null = null;
+function watchCuiBanner(): void {
+  const cui = document.querySelector<HTMLElement>("#cuiBanner");
+  const col = cui?.parentElement;
+  if (!cui || !col || typeof ResizeObserver === "undefined") return;
+  const sync = (): void => { col.style.setProperty("--cui-h", `${cui.offsetHeight}px`); };
+  cuiWatch = new ResizeObserver(sync);
+  cuiWatch.observe(cui);
+  sync();
+}
 /** The full-screen views whose own header owns the top strip. Each header is an `.orbit-head` with an
  *  `.orbit-headgap` spacer. */
 const DOCK_VIEWS = "#orbitView, .viz-view";
@@ -1324,6 +1338,7 @@ function placeBanner(): void {
   if (banner.parentElement !== host || (before !== null && banner.nextElementSibling !== before)) {
     host.insertBefore(banner, before);
     menuPop?.close(); menuPop = null; // opened for the view that just went away; it would hang where the banner was
+    repoPop?.close(); repoPop = null; // same for the repo details card: its anchor just moved
   }
   banner.classList.toggle("docked", head !== null);
   vitalsPop?.reposition();
@@ -1334,8 +1349,10 @@ export function renderSpokeBanner(target: ComposerTarget): void {
   if (!isLaneTarget(target)) {
     menuPop?.close(); menuPop = null;
     vitalsPop?.close(); vitalsPop = null;
+    repoPop?.close(); repoPop = null;
     if (bannerTimer != null) { window.clearInterval(bannerTimer); bannerTimer = null; }
     bannerDockWatch?.disconnect(); bannerDockWatch = null;
+    cuiWatch?.disconnect(); cuiWatch = null;
     bannerGen++; bannerLaneId = null; bannerLane = null;
     paintAskDock(null, "", undefined); // the ask stays on the spoke's orbit/grid card; the composer left it
     if (banner) { banner.classList.remove("show"); const b = banner; banner = null; window.setTimeout(() => b.remove(), 260); }
@@ -1358,7 +1375,10 @@ export function renderSpokeBanner(target: ComposerTarget): void {
     ($(".spoke-close-btn", banner) as HTMLElement).addEventListener("click", () => void closeFromBanner());
     for (const chip of banner.querySelectorAll(".spoke-chip")) chip.addEventListener("click", () => void openVitals());
     const repoBtn = $(".spoke-repo", banner) as HTMLElement;
-    repoBtn.addEventListener("click", () => { if (bannerLane?.repo) openRepoDetails(repoBtn, bannerLane.repo, `agent ${bannerLane.name}`, (u) => deps?.openUrl(u)); });
+    repoBtn.addEventListener("click", () => {
+      if (repoPop) { repoPop.close(); repoPop = null; return; }
+      if (bannerLane?.repo) repoPop = openRepoDetails(repoBtn, bannerLane.repo, `agent ${bannerLane.name}`, (u) => deps?.openUrl(u), () => { repoPop = null; });
+    });
     banner.classList.toggle("static", resolveMode() === "static"); // Lite reaches the banner's ornaments too
     placeBanner();
     // The Orbit, Visualize and the Knowledge World each open and close in their own module; watching their
@@ -1367,6 +1387,7 @@ export function renderSpokeBanner(target: ComposerTarget): void {
       if (recs.some((r) => (r.target as Element).matches(DOCK_VIEWS))) placeBanner();
     });
     bannerDockWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+    watchCuiBanner();
     requestAnimationFrame(() => banner?.classList.add("show"));
   }
   const switched = target.laneId !== bannerLaneId;
@@ -1378,6 +1399,7 @@ export function renderSpokeBanner(target: ComposerTarget): void {
     bannerLaneId = target.laneId;
     bannerLane = null;
     menuPop?.close(); menuPop = null;
+    repoPop?.close(); repoPop = null; // the old spoke's repo card
     if (askDock && askDock.dataset.laneId !== target.laneId) paintAskDock(null, "", undefined);
     ($(".spoke-repo", banner) as HTMLElement).hidden = true; // the old spoke's repo never shows under the new name
     paintVitalChips();
