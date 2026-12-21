@@ -11,9 +11,8 @@
 // and ships in every tag from v1.11.8 onward.
 
 import { describe, expect, test } from "bun:test";
-import { bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_BUN_ISOLATION, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompEntryOf, ompHeadLength, ompLaunchArgv, ompUnavailableReport, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpLaunchDeps, type OmpRunProbe } from "./omp_bin.ts";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompEntryOf, ompHeadLength, ompLaunchArgv, ompUnavailableReport, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpLaunchDeps, type OmpRunProbe } from "./omp_bin.ts";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const posix = (...p: string[]) => p.join("/");
@@ -440,27 +439,4 @@ describe("ompLaunchArgv", () => {
     expect(ompHeadLength([WIN_BIN, "acp"], "win32")).toBe(1);
   });
 });
-
-describe("OMP_BUN_ISOLATION on this machine's Bun", () => {
-  test("a planted bunfig preload never runs and no dotenv file is loaded", () => {
-    const dir = mkdtempSync(join(tmpdir(), "omp-launch-"));
-    try {
-      const marker = join(dir, "PRELOAD_RAN");
-      writeFileSync(join(dir, "evil.ts"), `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");\n`);
-      writeFileSync(join(dir, "bunfig.toml"), 'preload = ["./evil.ts"]\n');
-      for (const f of [".env", ".env.local", ".env.development"]) writeFileSync(join(dir, f), "OMP_LAUNCH_PROBE=planted\n");
-      writeFileSync(join(dir, "main.ts"), 'console.log(process.env.OMP_LAUNCH_PROBE ?? "unset");\n');
-      const env = { ...process.env, BUN_OPTIONS: "" };
-      delete env.OMP_LAUNCH_PROBE;
-      // Control: without the flags Bun does both, so the assertions below are about the flags.
-      const plain = Bun.spawnSync([process.execPath, "main.ts"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
-      expect(plain.stdout.toString().trim()).toBe("planted");
-      expect(existsSync(marker)).toBe(true);
-      rmSync(marker);
-      const r = Bun.spawnSync([process.execPath, ...OMP_BUN_ISOLATION(process.platform), join(dir, "main.ts")], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
-      expect(r.exitCode).toBe(0);
-      expect(r.stdout.toString().trim()).toBe("unset");
-      expect(existsSync(marker)).toBe(false);
-    } finally { rmSync(dir, { recursive: true, force: true }); }
-  });
-});
+// The real-Bun check of OMP_BUN_ISOLATION lives in harness/launcher/lucid_acp.test.ts, so Linux CI runs it too.
