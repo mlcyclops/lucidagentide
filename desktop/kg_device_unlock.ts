@@ -39,6 +39,7 @@ import {
   type ProtectorDoc, type ProtectorEntry, type ProtectorType,
 } from "../harness/personal/protectors.ts";
 import { runToText } from "./native_dialog.ts";
+import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 export type DeviceProtectorType = Exclude<ProtectorType, "password">;
 
@@ -294,7 +295,7 @@ export type HelloRunner = (env: Record<string, string>) => Promise<{ stdout: str
 /** The real runner: powershell.exe with the script as -EncodedCommand (no stdin line-parsing quirks). */
 export const powershellHelloRunner: HelloRunner = async (env) => {
   const encoded = Buffer.from(helloScript(), "utf16le").toString("base64");
-  const r = await runToText(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env });
+  const r = await runToText([powershellExe(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env });
   return { stdout: r.stdout, stderr: r.stderr };
 };
 

@@ -21,6 +21,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { defaultAuditPath } from "./audit_export.ts";
+import { powershellExe, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { clampPosture } from "./egress_policy.ts";
 import { cryptoInfo, type CryptoProviderInfo } from "../harness/crypto/fips_crypto.ts";
 import { engineVaultDir, readVault, vaultStatus } from "./engine_vault.ts";
@@ -283,11 +284,11 @@ export function parseFdesetup(out: string): DiskStatus {
 export async function diskEncryption(): Promise<HostFacts["diskEncryption"]> {
   if (process.platform === "win32") {
     const drive = process.env.SystemDrive || "C:";
-    const bde = await run("manage-bde", ["-status", drive]);
+    const bde = await run(system32Exe("manage-bde.exe"), ["-status", drive]);
     const s = parseManageBde(bde.out);
     if (s !== "unknown") return { status: s, detail: `manage-bde -status ${drive}` };
     // Non-admin fallback: the Shell's BitLocker property (1 = protection on, 2 = off; other values reported raw).
-    const ps = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    const ps = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command",
       `(New-Object -ComObject Shell.Application).NameSpace('${drive}\\').Self.ExtendedProperty('System.Volume.BitLockerProtection')`]);
     const v = ps.out.trim();
     if (v === "1") return { status: "on", detail: `Shell System.Volume.BitLockerProtection=1 on ${drive} (manage-bde -status needs elevation)` };
@@ -338,7 +339,7 @@ export async function signingFacts(installer?: string): Promise<SigningFacts> {
   }
   if (process.platform === "win32") {
     // The path travels in an environment variable, never spliced into the command text.
-    const r = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    const r = await run(powershellExe(), ["-NoProfile", "-NonInteractive", "-Command",
       "$s = Get-AuthenticodeSignature -LiteralPath $env:LUCID_SIG_TARGET; " +
       "[pscustomobject]@{ status = $s.Status.ToString(); signer = $(if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { $null }); message = $s.StatusMessage } | ConvertTo-Json -Compress"],
       { LUCID_SIG_TARGET: target });

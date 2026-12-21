@@ -14,6 +14,7 @@ import { closeSync, constants, fstatSync, ftruncateSync, mkdtempSync, openSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 // P-BROWSER.4 (ADR-0415): the `windowsHide` a spawn uses when its caller does not pass one. This module is
 // also bundled into the Node-hosted VS Code extension, so it must not import console_host.ts (bun:ffi):
@@ -465,7 +466,7 @@ function taskkillTree(pid: number): Promise<boolean> {
   return new Promise((resolve) => {
     let tk: ChildProcess;
     try {
-      tk = spawn(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      tk = spawn(system32Exe("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
     } catch {
       resolve(false);
       return;

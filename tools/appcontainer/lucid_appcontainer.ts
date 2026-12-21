@@ -25,6 +25,7 @@
 import { dlopen, FFIType, ptr, read as ffiRead, toArrayBuffer, CString, type Pointer } from "bun:ffi";
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { system32Exe } from "../../desktop/exe_path.ts";
 
 // ── the flag contract (mirrors harness/runs/sandbox_exec.ts appContainerArgs) ─────────────────────────
 export interface HelperPlan {
@@ -495,6 +496,17 @@ export function checkNetIsolationArgs(op: "add" | "delete"): string[] {
   return ["LoopbackExempt", op === "add" ? "-a" : "-d", `-n=${APPCONTAINER_NAME}`];
 }
 
+/** The full CheckNetIsolation argv, the program by its System32 path (P-SEC.SPAWNPATH1, ADR-0833): this helper
+ *  runs elevated from sandbox_grants, and a bare name is looked up in the working folder first. */
+export function checkNetIsolationArgv(op: "add" | "delete", env: Record<string, string | undefined> = process.env): string[] {
+  return [system32Exe("CheckNetIsolation.exe", env), ...checkNetIsolationArgs(op)];
+}
+
+/** The `icacls <path>` argv for --check-acl, icacls by its System32 path (P-SEC.SPAWNPATH1, ADR-0833). */
+export function icaclsArgv(path: string, env: Record<string, string | undefined> = process.env): string[] {
+  return [system32Exe("icacls.exe", env), path];
+}
+
 function loopbackExemption(op: "add" | "delete"): number {
   if (process.platform !== "win32") {
     process.stderr.write("[lucid-appcontainer] loopback exemption is Windows-only\n");
@@ -512,8 +524,7 @@ function loopbackExemption(op: "add" | "delete"): number {
       return 3;
     }
   }
-  const args = checkNetIsolationArgs(op);
-  const r = Bun.spawnSync(["CheckNetIsolation.exe", ...args], { stdout: "inherit", stderr: "inherit" });
+  const r = Bun.spawnSync(checkNetIsolationArgv(op), { stdout: "inherit", stderr: "inherit" });
   if (r.exitCode !== 0) {
     process.stderr.write(`[lucid-appcontainer] loopback exemption ${op} failed (exit ${r.exitCode}) - run elevated (admin).\n`);
   }
@@ -603,7 +614,7 @@ function checkAcl(path: string): number {
   }
   try {
     const sidStr = containerSidString();
-    const r = Bun.spawnSync(["icacls.exe", path], { stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync(icaclsArgv(path), { stdout: "pipe", stderr: "pipe" });
     if (r.exitCode !== 0) {
       process.stderr.write(`[lucid-appcontainer] acl check failed: icacls exit ${r.exitCode}: ${new TextDecoder().decode(r.stderr).trim()}\n`);
       return 3;

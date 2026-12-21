@@ -22,12 +22,12 @@ describe("lucid herd without the add-on", () => {
 });
 
 describe("the launch", () => {
-  test("the IDE's bundled bun beside the packaged repo, else bun on PATH", () => {
+  test("the IDE's bundled bun beside the packaged repo, else bun on PATH by its absolute path, never the bare name", () => {
     const repo = join("/opt/LucidAgentIDE/resources", "repo");
     const bundled = join(repo, "..", "runtimes", "bun");
-    expect(herdBun(repo, "linux", (p) => p === bundled)).toBe(bundled);
-    expect(herdBun(repo, "linux", () => false)).toBe("bun");
-    expect(herdBun(repo, "win32", () => false)).toBe("bun.exe");
+    expect(herdBun(repo, "linux", (p) => p === bundled, () => "/usr/bin/bun")).toBe(bundled);
+    expect(herdBun(repo, "linux", () => false, () => "/usr/bin/bun")).toBe("/usr/bin/bun");
+    expect(herdBun(repo, "win32", () => false, () => null)).toBeNull();
   });
 
   test("client.js with the argv as given, the data root, the data dir, the package root, the repo and its node_modules", () => {
