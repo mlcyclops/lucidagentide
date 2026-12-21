@@ -47,8 +47,6 @@ The TS DST tests guard on `tzHonored`; Rust uses chrono-tz so the guarded assert
 | pass AND fail mentioned | `ts_goal_verdict_pass_and_fail_mentioned_not_done` |
 | non-zero exit | `ts_goal_verdict_non_zero_exit_not_done` |
 
-Not tested (cannot be expressed in a Rust `&str` or serde_json fixture): a 240-unit cut that splits a surrogate pair
-(lone surrogate). Impl decides and records it in PORTING.md.
 
 ### desktop/loop_budget.test.ts -> tests/loop_budget.rs
 
@@ -122,6 +120,8 @@ Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin
 - `.slice(0,240)` counts UTF-16 units; when the cut splits a surrogate pair JS keeps a lone surrogate, Rust drops the whole character.
 - `to_fixed`/`number_to_string` use exponent form from 1e21 like JS; Rust `{:e}` shortest digits are assumed to match V8's shortest round-trip digits.
 - JS `toLowerCase` vs Rust `to_lowercase` are assumed equal for the keyword scan (both apply final-sigma rules).
+- `Number("0x...")` above 2^53 in `normalize_budget_str` rounds once per digit step, which may differ from JS rounding.
+- JS `new Date(y,...)` maps years 0..99 to 1900+y; not ported.
 - Non-finite `format_usd` input prints `$NaN`/`$Infinity` as JS does.
 
 ## Dependencies

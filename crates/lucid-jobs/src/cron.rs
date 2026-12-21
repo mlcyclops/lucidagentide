@@ -146,7 +146,8 @@ fn resolve<Tz: TimeZone>(tz: &Tz, n: NaiveDateTime) -> Option<DateTime<Tz>> {
         LocalResult::Single(d) => Some(d),
         LocalResult::Ambiguous(first, _) => Some(first),
         LocalResult::None => {
-            let off = tz.offset_from_utc_datetime(&(n - Duration::days(1))).fix();
+            let probe = n.checked_sub_signed(Duration::days(1))?;
+            let off = tz.offset_from_utc_datetime(&probe).fix();
             let utc = n.checked_sub_signed(Duration::seconds(off.local_minus_utc() as i64))?;
             Some(tz.from_utc_datetime(&utc))
         }

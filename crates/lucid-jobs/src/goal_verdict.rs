@@ -38,9 +38,8 @@ fn find_json(s: &str) -> Option<&str> {
         if !s[i + 1..run_end].contains("\"done\"") {
             continue;
         }
-        if let Some(p) = s[run_end..].find('}') {
-            return Some(&s[i..=run_end + p]);
-        }
+        let p = s[run_end..].find('}')?;
+        return Some(&s[i..=run_end + p]);
     }
     None
 }

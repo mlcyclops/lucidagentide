@@ -32,7 +32,7 @@ pub fn add_turn_spend(
     LoopSpend {
         usd: spend.usd + pos(turn_peak_usd),
         peak_context_tokens: js::max(spend.peak_context_tokens, pos(turn_peak_context_tokens)),
-        turns: spend.turns + 1,
+        turns: spend.turns.saturating_add(1),
     }
 }
 
