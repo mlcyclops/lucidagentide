@@ -141,7 +141,7 @@ import type { AgentSpec, NodeKind } from "../../harness/agent/spec.ts"; // P-AGE
 import { expandCommandBody, expandInlineCommands, slashTokenBeforeCaret, type UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1/.2: user "/" commands, body-wide
 import { openSessionWithConsent } from "./session_consent.ts";
 import { type Action, type ToastAction, attachRichTip, createPalette, initTooltips, popover, setTip, showToast } from "./ui.ts";
-import { cadenceToCron, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsTile, nextThree, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798)
+import { cadenceToCron, externalWakeHtml, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobRowHtml, jobSpecFrom, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, nextThree, osTaskToast, type JobsData } from "./jobs_view.ts"; // P-SCHED.2 (ADR-0443), P-JOBEDIT.1 (ADR-0798), P-WAKE.1 (ADR-0483)
 import { describeCron } from "../cron.ts"; // P-SCHED.1: the same cron math the engine runs
 import { exportActionPlan } from "./kg_export.ts";
 import { webrtcLoopbackSelfTest, webrtcRelaySelfTest, webrtcP2PModuleSelfTest } from "../collab/webrtc_session.ts"; // P-COLLAB.15/.16/.17: WebRTC diagnostics
@@ -4829,8 +4829,19 @@ async function openJobsSheet(): Promise<void> {
     state.jobs = fresh;
     const list = ov.querySelector(".jobs-list");
     if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id))).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
+    // P-WAKE.1: the subtitle counts the armed jobs that need LUCID open, so it follows every arm and disarm too.
+    const sub = ov.querySelector(".jobs-sub");
+    if (sub) sub.textContent = jobsSubText(fresh.jobs);
+    const wake = ov.querySelector("[data-jobs-wake]");
+    if (wake) wake.innerHTML = externalWakeHtml(fresh.externalWake);
     lastRailSig = ""; renderMetricsRail();
   };
+  // P-WAKE.1 (ADR-0483): the external wake switch (off by default). The engine registers or disables every armed
+  // job's OS task, so the rows and the subtitle are redrawn from its answer.
+  ov.addEventListener("change", (ev) => {
+    const box = (ev.target as HTMLElement).closest("[data-job-wake]") as HTMLInputElement | null;
+    if (box) void bridge.jobsExternalWake(box.checked).then(redraw);
+  });
   // P-JOBEDIT.1 (ADR-0798): one form (jobFormHtml) serves New job and Edit; Edit swaps it in prefilled,
   // Cancel or a save swaps the blank New job form back. Listeners are delegated so the swap needs no rebinding.
   const curForm = () => ov.querySelector("[data-job-form]") as HTMLFormElement | null;
@@ -4886,7 +4897,7 @@ async function openJobsSheet(): Promise<void> {
       if (err) err.textContent = "";
       form.reset(); paintNext();
       await redraw();
-      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(spec.cron)}. LUCID must stay open.` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
+      showToast({ title: spec.armed ? "Job armed" : "Job saved (disarmed)", desc: spec.armed ? `${spec.name} fires ${describeCron(spec.cron)}. ${osTaskToast(r.osTask)}` : `Arm ${spec.name} when you are ready; it never fires until then.`, actions: [{ label: "OK" }], timeout: 5000 });
     })();
   });
   ov.addEventListener("click", (ev) => {

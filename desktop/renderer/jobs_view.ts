@@ -21,9 +21,15 @@ export interface JobView {
   /** P-SCHED.AGENT1: a one-time run (disarmed by the engine after its date). */
   once?: boolean;
   target: { laneId?: string; name: string; cwd: string; model?: string; repo?: string };
+  /** P-WAKE.1 (ADR-0483): the job's OS task. Registered: the OS starts LUCID for each fire (on win32 it also wakes
+   *  the machine; launchd and systemd user timers do not). */
+  osTask?: { platform: string; registered: boolean; reason?: string };
 }
 export interface UpcomingFire { at: number; jobId: string; name: string; lane: string; repo: string }
-export interface JobsData { jobs: JobView[]; running: string[]; upcoming: UpcomingFire[] }
+/** P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch. Off by default; `managed` pins it.
+ *  `platform`: the engine's OS, so the note says what an OS task does there. */
+export interface ExternalWakeView { userOn: boolean; on: boolean; offReason?: string; managed: "on" | "off" | null; platform?: string }
+export interface JobsData { jobs: JobView[]; running: string[]; upcoming: UpcomingFire[]; externalWake?: ExternalWakeView }
 export interface JobTargetView { laneId: string; name: string; cwd: string; model?: string; live: boolean; repo?: string }
 
 const DAY = 86_400_000;
@@ -48,6 +54,51 @@ export function repoLabel(t: { repo?: string; cwd: string }): string {
   return t.cwd.split(/[\\/]/).filter(Boolean).pop() ?? t.cwd;
 }
 
+/** P-WAKE.1 (ADR-0483): what a registered OS task does on this platform, honestly. Only Task Scheduler wakes the
+ *  machine (WakeToRun); a launchd LaunchAgent or a systemd user timer starts LUCID only while the machine is awake
+ *  (os_schedule.ts platform notes), so a Mac closed overnight still misses its 03:00 run. */
+function machineWord(platform: string | undefined): string {
+  return platform === "darwin" ? "the Mac" : "this machine";
+}
+export function wakesMachine(platform: string | undefined): boolean {
+  return platform === "win32";
+}
+
+/** P-WAKE.1: whether LUCID must stay open for the armed jobs, as one sentence. Every armed job with a registered OS
+ *  task: the OS starts LUCID (on Windows it also wakes the machine), so LUCID may be closed. */
+export function stayOpenNote(jobs: readonly JobView[]): string {
+  const armed = jobs.filter((j) => j.armed && !j.suspended);
+  const tasks = armed.filter((j) => j.osTask?.registered);
+  const woken = tasks.length;
+  const platform = tasks[0]?.osTask?.platform;
+  const wakes = wakesMachine(platform);
+  if (armed.length && woken === armed.length) {
+    return wakes ? "Each armed job wakes this machine and starts LUCID, so LUCID can be closed."
+      : `Each armed job starts LUCID through an OS task, so LUCID can be closed while ${machineWord(platform)} is awake; it does not wake ${machineWord(platform)} from sleep.`;
+  }
+  if (woken) {
+    const need = armed.length - woken;
+    const rest = wakes ? (woken === 1 ? "the other wakes this machine" : `the other ${woken} wake this machine`)
+      : (woken === 1 ? `the other starts LUCID while ${machineWord(platform)} is awake` : `the other ${woken} start LUCID while ${machineWord(platform)} is awake`);
+    return `${need} of ${armed.length} armed jobs ${need === 1 ? "needs" : "need"} LUCID open; ${rest}.`;
+  }
+  return "LUCID must stay open for a job to run.";
+}
+
+/** The "Job armed" toast's second sentence, from the engine's answer about the job's OS task. */
+export function osTaskToast(osTask: JobView["osTask"]): string {
+  if (osTask?.registered) {
+    return wakesMachine(osTask.platform) ? "It wakes this machine, so LUCID can be closed."
+      : `An OS task starts LUCID for it, so LUCID can be closed while ${machineWord(osTask.platform)} is awake (it does not wake ${machineWord(osTask.platform)} from sleep).`;
+  }
+  return `LUCID must stay open${osTask?.reason ? ` (${osTask.reason.replace(/; LUCID must stay open for this job$/, "")})` : ""}.`;
+}
+
+/** The Jobs sheet's subtitle. One source for the first paint and every redraw after an arm, disarm, run or delete. */
+export function jobsSubText(jobs: readonly JobView[]): string {
+  return `Wake a Fleet agent while you are away. ${stayOpenNote(jobs)} A job runs with the agent's model and folder.`;
+}
+
 /** The tile. `null` means "no tile" (no jobs exist yet: the LUCID points rule, no dead zero tile). */
 export function jobsTile(data: JobsData | null, now: number): { n: string; label: string; attn: boolean; tip: string } | null {
   if (!data || !data.jobs.length) return null;
@@ -60,7 +111,7 @@ export function jobsTile(data: JobsData | null, now: number): { n: string; label
   const tip = running
     ? `${running} scheduled job${running === 1 ? "" : "s"} running now. Hover for the week, click to manage.`
     : armed.length
-      ? `${armed.length} armed job${armed.length === 1 ? "" : "s"}; the next fires ${fmtNext(next, now)}. LUCID must stay open for a job to run. Hover for the week, click to manage.`
+      ? `${armed.length} armed job${armed.length === 1 ? "" : "s"}; the next fires ${fmtNext(next, now)}. ${stayOpenNote(data.jobs)} Hover for the week, click to manage.`
       : `${data.jobs.length} job${data.jobs.length === 1 ? "" : "s"}, none armed. Click to manage.`;
   return { n, label: "jobs", attn: waiting || failed || running > 0, tip };
 }
@@ -88,7 +139,7 @@ export function jobsHoverHtml(data: JobsData, now: number): string {
   return `<div class="rt-h">${icon("calendar", 14)} Scheduled jobs</div>
     <div class="jg"><div class="jg-hr"></div>${head}${rows.join("")}</div>
     ${next ? `<div class="jn">${next}</div>` : `<div class="rt-d">${armed ? "No fires in the next seven days." : "No armed jobs. Click the tile to add or arm one."}</div>`}
-    <div class="rt-d">${esc(`${data.jobs.length} job${data.jobs.length === 1 ? "" : "s"}, ${armed} armed. LUCID must stay open for a job to run; click the tile to manage.`)}</div>`;
+    <div class="rt-d">${esc(`${data.jobs.length} job${data.jobs.length === 1 ? "" : "s"}, ${armed} armed. ${stayOpenNote(data.jobs)} Click the tile to manage.`)}</div>`;
 }
 
 export type CadenceKind = "daily" | "weekly" | "cron";
@@ -123,6 +174,15 @@ function runLine(r: JobRunView): string {
   return `${when}: ${r.outcome}${dur}${r.note ? ` - ${r.note}` : ""}`;
 }
 
+/** P-WAKE.1: the armed job's OS task line, or "" (disarmed, suspended, or an engine older than P-WAKE.1). */
+function osTaskLine(j: JobView): string {
+  if (!j.armed || j.suspended || !j.osTask) return "";
+  const text = !j.osTask.registered ? `No OS task: ${j.osTask.reason ?? "LUCID must stay open for this job"}`
+    : wakesMachine(j.osTask.platform) ? "OS task registered: wakes this machine for each run, so LUCID can be closed"
+    : `OS task registered: starts LUCID for each run while ${machineWord(j.osTask.platform)} is awake, so LUCID can be closed (it does not wake ${machineWord(j.osTask.platform)} from sleep)`;
+  return `<div class="job-target job-os${j.osTask.registered ? "" : " off"}" data-job-os="${j.osTask.registered ? "on" : "off"}">${icon(j.osTask.registered ? "clock" : "info", 11)}<span data-tip="${esc(tipEsc(text))}">${esc(text)}</span></div>`;
+}
+
 /** One job row in the sheet. */
 export function jobRowHtml(j: JobView, now: number, running: boolean): string {
   const next = j.armed && !j.suspended ? `next ${fmtNext(j.nextFireAt, now)}` : j.suspended ? j.suspended : "not scheduled";
@@ -133,6 +193,7 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
       <span class="job-meta">${esc(describeCron(j.cron))} · ${esc(next)}</span>
     </div>
     <div class="job-target">${icon("folder", 11)}<span>${esc(j.target.name)} · ${esc(repoLabel(j.target))}${j.target.model ? ` · ${esc(j.target.model)}` : ""}${j.autoApprove ? " · auto-mode" : " · asks park"} · ${j.maxMinutes} min cap · missed: ${j.missed}</span></div>
+    ${osTaskLine(j)}
     <div class="job-prompt">${esc(j.prompt.length > 180 ? `${j.prompt.slice(0, 180)}\u2026` : j.prompt)}</div>
     <div class="job-acts">
       <button class="btn-mini ${j.armed && !j.suspended ? "" : "ok"}" data-job-arm="${esc(j.id)}" data-arm-to="${j.armed && !j.suspended ? "0" : "1"}">${j.armed && !j.suspended ? `${icon("close", 11)} Disarm` : `${icon("check", 11)} Arm`}</button>
@@ -145,11 +206,27 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
   </div>`;
 }
 
+/** P-WAKE.1 (ADR-0483): the sheet's external wake switch, or "" for an engine older than it. Off by default; a
+ *  managed value disables the checkbox and says so; the line under it is why wake is off right now, if it is. */
+export function externalWakeHtml(w: ExternalWakeView | undefined): string {
+  if (!w) return "";
+  const checked = w.managed === "on" || (w.managed !== "off" && w.userOn);
+  const what = wakesMachine(w.platform) ? "Each armed job registers an OS task that wakes this machine and starts LUCID."
+    : `Each armed job registers an OS task that starts LUCID while ${machineWord(w.platform)} is awake; it does not wake ${machineWord(w.platform)} from sleep.`;
+  // Wake can be off even when the organization turned it on (no OS key store, for one): then say why, not "on".
+  const note = w.managed === "off" ? "Your organization keeps scheduled jobs in-app."
+    : w.managed === "on" ? (w.on ? `Your organization turned this on. ${what}` : `Your organization turned this on, but it is off: ${w.offReason ?? "unavailable"}.`)
+    : w.on ? what
+    : w.userOn && w.offReason ? `Off: ${w.offReason}.` : "Off by default: armed jobs run only while LUCID is open.";
+  return `<label class="job-wake-switch" data-job-wake-row><input type="checkbox" data-job-wake${checked ? " checked" : ""}${w.managed ? " disabled" : ""} /><span>Run armed jobs while LUCID is closed</span></label><div class="job-target job-os${w.on ? "" : " off"}" data-job-wake-note>${icon(w.on ? "clock" : "info", 11)}<span data-tip="${esc(tipEsc(note))}">${esc(note)}</span></div>`;
+}
+
 /** The whole sheet body: the list, then the add form. */
 export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: number): string {
   const rows = data.jobs.map((j) => jobRowHtml(j, now, data.running.includes(j.id))).join("");
-  return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">Wake a Fleet agent while you are away. LUCID must stay open; a job runs with the agent's model and folder.</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
+  return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">${esc(jobsSubText(data.jobs))}</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
   <div class="jobs-body">
+    <div class="jobs-wake" data-jobs-wake>${externalWakeHtml(data.externalWake)}</div>
     <div class="jobs-list">${rows || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`}</div>
     ${jobFormHtml(targets)}
   </div>`;

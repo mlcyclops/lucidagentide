@@ -38,7 +38,7 @@
 import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { aesGcmDecrypt, aesGcmEncrypt, FipsRequiredError, randomBytes, sha256 } from "../harness/crypto/fips_crypto.ts"; // P-FIPS.1 (ADR-0473)
+import { aesGcmDecrypt, aesGcmEncrypt, FipsRequiredError, hmacSha256, randomBytes, sha256 } from "../harness/crypto/fips_crypto.ts"; // P-FIPS.1 (ADR-0473)
 import { errCode, RETRYABLE, withRetry, writeAtomic } from "./atomic_file.ts";
 import { deriveLast4 } from "./cred_vault.ts";
 
@@ -721,4 +721,19 @@ export function vaultStatus(vaultDir: string): VaultStatus {
     return sealed.length ? { custody: store.kind, state: "unreadable", detail: `${MASTER_MISSING} (${sealed.join(", ")})` } : { custody: store.kind, state: "ok" };
   }
   return { custody: "plaintext-file", state: "unavailable", detail: m.detail ?? `master key ${m.missing}` };
+}
+
+/** P-WAKE.1 (ADR-0483): a 32-byte key for one engine-internal `purpose`, derived from this vault's master key
+ *  (HMAC-SHA-256 as the PRF, through the FIPS module). Never stored and never listed, so it adds no vault entry
+ *  the user sees. The master key is minted on first use only under the same rule as mutateVault (no sealed data
+ *  on disk). Null when the backend or the master key is unavailable. */
+export function vaultDerivedKey(vaultDir: string, purpose: string): Buffer | null {
+  if (typeof Bun === "undefined") return null;
+  const dir = resolve(vaultDir);
+  const store = storeFor(dir);
+  if (!store) return null;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const master = withFileLock(join(dir, SECRETS_LOCK), () => ensureMasterKey(store, dir, { mayCreate: sealedFilesIn(dir).length === 0 }));
+  if (!Buffer.isBuffer(master)) return null;
+  return hmacSha256(master, Buffer.from(`lucid-engine-vault-derived-key-v1:${purpose}`, "utf8"));
 }
