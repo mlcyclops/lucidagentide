@@ -11,7 +11,7 @@
 
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -375,6 +375,41 @@ describe("engine-side env resolution", () => {
     await quiet(() => credDeleteEverywhere(client, { ss: SS, io: memIo(), dir: "/nowhere" }, "git_pat_github_com"));
     expect(process.env.LUCID_GIT_PAT_GITHUB_COM).toBeUndefined();
     expect(process.env.LUCID_GIT_PAT).toBe("ghp_FROM_MAIN_STILL_LEGACY_01");
+  });
+
+  // ADR-0832 (review of #892 at 76807b9a, item 1): LUCID_LP_<ID>_KEY is named after the provider, not the vault
+  // entry. A provider rebound to a new host and entry must not carry main's injected value for the OLD entry.
+  test("main's LUCID_LP_* value follows only the binding it was injected for; a rebound provider's env name is cleared", async () => {
+    const base = { id: "dgx1", name: "DGX Vienna", ompProvider: "dgx-vienna", api: "openai-completions", authKind: "bearer", zone: "internal", models: [{ id: "llama-3.1-70b" }], enabled: true, createdAt: T0, updatedAt: T0 } as const;
+    const rebind = (): void => {
+      upsertLocalProvider({ ...base, models: [...base.models], baseUrl: "http://127.0.0.1:9000/v1", vaultRef: "FRESH_NAME_KEY" }, { confirmOrigin: "http://127.0.0.1:9000", confirmVaultRef: "FRESH_NAME_KEY" });
+    };
+    // Adopted at startup, then rebound: the next application drops it.
+    scratch();
+    useFakeStore();
+    upsertLocalProvider({ ...base, models: [...base.models], baseUrl: "https://10.20.30.40:8000/v1", vaultRef: "cred_dgx" });
+    process.env.LUCID_LP_DGX_VIENNA_KEY = "sk-OLD-MAIN-INJECTED-0001"; // main injected cred_dgx from safeStorage at spawn
+    _resetVaultEnvForTest();
+    expect((await quiet(async () => applyVaultEnv())).localProviders).toEqual(["dgx-vienna"]); // still routed for its own binding
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBe("sk-OLD-MAIN-INJECTED-0001");
+    rebind();
+    expect((await quiet(async () => applyVaultEnv())).localProviders).toEqual([]); // the vault holds no FRESH_NAME_KEY
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBeUndefined();
+
+    // The vault was unreadable at startup, so main's value was never adopted; the provider is rebound before the
+    // vault reads again. Main's value is for the OLD binding and must not be routed to the new host.
+    const { root } = scratch();
+    upsertLocalProvider({ ...base, models: [...base.models], baseUrl: "https://10.20.30.40:8000/v1", vaultRef: "cred_dgx" });
+    process.env.LUCID_LP_DGX_VIENNA_KEY = "sk-OLD-MAIN-INJECTED-0002";
+    _resetVaultEnvForTest();
+    const vaultDir = engineVaultDir(join(root, "lucid-gui.json"));
+    mkdirSync(vaultDir, { recursive: true });
+    writeFileSync(join(vaultDir, SECRETS_FILE), "{}"); // no master key for it: unreadable
+    expect((await quiet(async () => applyVaultEnv())).problem).toBeTruthy();
+    rmSync(join(vaultDir, SECRETS_FILE));
+    rebind();
+    expect((await quiet(async () => applyVaultEnv())).localProviders).toEqual([]);
+    expect(process.env.LUCID_LP_DGX_VIENNA_KEY).toBeUndefined();
   });
 });
 

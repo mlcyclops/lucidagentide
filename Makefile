@@ -974,6 +974,11 @@ demo-P-LOCAL.5: ## P-LOCAL.5: GLM-5.3-Flash on a self-hosted vLLM box - a preset
 demo-P-LOCAL.6: ## P-LOCAL.6: endpoint model discovery - ask `GET <baseUrl>/models` (the list omp's own discovery reads) so a model's real id and real context window come from the server instead of the catalog's editorial guess, against a REAL vLLM-shaped fixture incl. its 401; the catalog keeps only what /models cannot report (reasoning/vision/compat), an unauthenticated probe reports authRequired rather than ever putting a key on the engine's HTTP surface, and an empty answer never wipes a saved provider
 	$(BUN) run desktop/scripts/demo_p_local_6.ts
 
+.PHONY: demo-P-LOCAL.8
+demo-P-LOCAL.8: ## P-LOCAL.8: the Private AI Platform's model endpoint files (~/.omp/model_endpoints, lucid-model-endpoint v1, untrusted and fail-closed: no secrets, vault NAME only, bounded scan) land in Settings > Local Providers with Add (the engine builds the provider and asks for a confirm naming the host and vault entry before any keyed endpoint, a public host, a rebind, or an already-held vault name), and the add form gains a Context window field Discover fills from max_model_len. Real-UI proof (self-contained, boots its own QA engine on 7831 and a browser on CDP 9341, build the renderer first): node desktop/scripts/demo_p_local_8.mjs. Env: LUCID_DEMO_EXTRA=1 (also P-SPACING.1 and P-ASKLUCID.EDGE1), LUCID_DEMO_PORT, LUCID_DEMO_CDP_PORT, LUCID_DEMO_BROWSER, LUCID_DEMO_REPO, LUCID_DEMO_OUT; attach mode LUCID_DEMO_URL + LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) + LUCID_DEMO_HOME
+	$(BUN) test desktop/model_endpoints.test.ts desktop/renderer/local_providers_ui.test.ts desktop/local_providers_runtime.test.ts desktop/local_providers.test.ts desktop/result_window.test.ts desktop/cred_migration.test.ts
+	node --check desktop/scripts/demo_p_local_8.mjs
+
 .PHONY: demo-P-STT.2
 demo-P-STT.2: ## P-STT.2: guided on-device Whisper - hardware-capability gate (run only where it fits), model catalog + install/serve plan, whisper.cpp binary resolution, and the download-with-integrity flow (all pure/injected; no network, no binary)
 	$(BUN) run desktop/scripts/demo_p_stt_2.ts
@@ -1117,6 +1122,10 @@ demo-P-NETSTAT.1: ## P-NETSTAT.1 (ADR-0423): a status-bar network indicator with
 .PHONY: demo-P-SANDBOX.18
 demo-P-SANDBOX.18: ## P-SANDBOX.18 (ADR-0424): the AppContainer helper skips a grant already on disk instead of re-walking every file under it (23 s per spawn on this repo), so the contained agent answers initialize in time and respawns work; a contained handshake failure names the sandbox and never offers a model switch
 	$(BUN) run harness/scripts/demo_p_sandbox_18.ts
+.PHONY: demo-P-SANDBOX.20
+demo-P-SANDBOX.20: ## P-SANDBOX.20 (ADR-0825): the agent starts inside the MXC container: the engine's PATH (git broker first) rides in the request so omp's bin shim finds bun, and Win32k stays on (clipboard and input injection off) so omp's native addon loads; Herd's package is 0.2.2 and imports only the classic pi-tui alias
+	$(BUN) test $(TEST_IGNORES) harness/runs/sandbox_mxc.test.ts plugins/herd/test/stage.test.ts harness/adr_numbering.test.ts
+	$(BUN) run harness/scripts/demo_p_mxc_1.ts
 .PHONY: demo-P-GAME.1
 demo-P-GAME.1: ## P-GAME.1: original offline games pass the Preview gate and exercise win/loss/replay from their inline scripts
 	$(BUN) test desktop/arcade_games.test.ts
