@@ -2183,7 +2183,8 @@ const ATTACH_ROOT = join(homedir(), ".omp", "attachments");
 function attachDeps(): AttachDeps {
   return {
     root: ATTACH_ROOT,
-    scan: async (text) => { const d = await scanAndDecideLarge(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+    // P-ATTACH.2 (ADR-0836): the finding types ride along, so a refusal names what was found.
+    scan: async (text) => { const d = await scanAndDecideLarge(agentScanner(), text); return { block: d.block, reason: d.reason, types: [...new Set(d.findings.map((f) => f.type))] }; },
     policy: managedAttachmentPolicy(),
     audit: ({ name, reason }) => emitSecurityEvent({ category: "scanner", type: "scanner_block", decision: "block", severity: "high", tool: "attachment", reason: `${name}: ${reason}`.slice(0, 200), sessionId: backend.currentSessionId() ?? undefined }),
   };

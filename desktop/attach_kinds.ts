@@ -144,6 +144,9 @@ export interface StagedAttachment {
   /** True when more text exists than goes into a prompt. */
   truncated: boolean;
   pages?: number;
+  /** P-ATTACH.2 (ADR-0836): invisible characters (zero-width, bidi controls) removed from the text before its
+   *  scan. Absent = none. */
+  hiddenRemoved?: number;
 }
 
 export type StageResult = { ok: true; attachment: StagedAttachment } | { ok: false; error: string; blocked?: boolean };

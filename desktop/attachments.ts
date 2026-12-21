@@ -15,18 +15,54 @@
 //
 // UNTRUSTED (invariant 5). File text enters a prompt only inside fenceUntrusted, under a harness-written
 // header line per file.
+//
+// SANITATION (P-ATTACH.2, ADR-0836). Ordinary documents carry invisible formatting characters: a byte-order
+// mark, zero-width spaces and joiners (emoji sequences, web and PDF exports), and bidi embedding marks (right-to-
+// left text). The scanner rates each of them high, so a whole PDF or Word file used to be refused for one of
+// them. The extracted text is now sanitized FIRST (harness/memory/sanitize.ts: zero-width and bidi controls
+// removed), then scanned, and only the sanitized text is kept. Unicode tag characters are NOT removed: they
+// exist to hide text and have no use in a document, so they still block. Anything the scanner still rates
+// high after sanitation still blocks (fail-closed is unchanged).
 
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { extractPdfText } from "../harness/knowledge/pdf.ts";
+import { sanitize } from "../harness/memory/sanitize.ts";
 import { fenceUntrusted } from "../harness/prompt/untrusted.ts";
 import { ATTACH_LIMITS, attachExt, attachKindOf, attachRefusal, formatBytes, type AttachKind, type AttachPolicyView, type StagedAttachment, type StageResult } from "./attach_kinds.ts";
 import { extractOoxmlText, OOXML_LIMITS } from "./ooxml_text.ts";
 import { pathWithin } from "./path_guard.ts";
 
-/** A scan verdict, as scanAndDecideLarge reports it. */
-export interface AttachScanVerdict { block: boolean; reason: string }
+/** A scan verdict, as scanAndDecideLarge reports it. `types`: the finding types behind a block, when known,
+ *  so the refusal can say what was found instead of a severity count. */
+export interface AttachScanVerdict { block: boolean; reason: string; types?: readonly string[] }
+
+/** P-ATTACH.2 (ADR-0836): the sanitation applied to a file's text before its scan. Zero-width characters and
+ *  bidi controls are removed (they reorder or hide nothing once gone); no NFKC, so the words stay as written;
+ *  Unicode tag characters are kept so the scan still sees and blocks them. */
+export const ATTACH_SANITIZE = { normalize: "none", stripZeroWidth: true, stripUnicodeTags: false, stripBidiControls: true } as const;
+
+/** PURE: a file's text after sanitation, and how many characters were removed. */
+export function sanitizeAttachmentText(text: string): { text: string; removed: number } {
+  const r = sanitize(text, ATTACH_SANITIZE);
+  return { text: r.sanitized, removed: r.changed ? [...text].length - [...r.sanitized].length : 0 };
+}
+
+const FINDING_WORDS: Record<string, string> = {
+  "unicode-tag-block": "hidden Unicode tag characters, which can carry instructions a reader cannot see",
+  "zero-width": "zero-width characters",
+  "bidi-control": "bidi controls that reorder text",
+  "private-use-area": "private-use characters",
+  "mixed-script-homoglyph": "look-alike letters from another alphabet mixed into words",
+  "unicode-category-cf": "invisible formatting characters",
+};
+
+/** PURE: why a scan blocked, in words. Falls back to the scanner's own reason. */
+export function scanBlockWords(v: AttachScanVerdict): string {
+  const words = [...new Set(v.types ?? [])].map((t) => FINDING_WORDS[t]).filter(Boolean);
+  return words.length ? `it contains ${words.join(" and ")}` : (v.reason || "blocked");
+}
 
 export interface AttachDeps {
   /** The attachments root (dev.ts: ~/.omp/attachments). */
@@ -56,6 +92,8 @@ export interface AttachMeta {
   createdAt: string;
   chars: number;
   pages?: number;
+  /** P-ATTACH.2 (ADR-0836): invisible characters removed from the text before its scan (absent = none). */
+  hiddenRemoved?: number;
 }
 
 export const ATTACH_DISABLED = "File attachments are turned off by your organization's policy.";
@@ -210,6 +248,9 @@ export async function stageAttachment(
       return refuse(`${name} was not added: its text could not be read (${e instanceof Error ? e.message : String(e)}).`.slice(0, 400));
     }
     if (text.length > ATTACH_LIMITS.extractChars) return refuse(`${name} was not added: it holds more than ${ATTACH_LIMITS.extractChars.toLocaleString("en-US")} characters of text.`);
+    // P-ATTACH.2 (ADR-0836): sanitize, then scan what will actually be kept and sent (invariant 5).
+    const clean = sanitizeAttachmentText(text);
+    text = clean.text;
 
     // Scan the name with the text: the name is shown to the model in the header line.
     let verdict: AttachScanVerdict;
@@ -217,7 +258,7 @@ export async function stageAttachment(
     if (verdict.block) {
       const reason = verdict.reason || "blocked";
       try { deps.audit?.({ name, reason }); } catch { /* audit is best-effort; the block stands */ }
-      return refuse(`${name} was blocked by the security scan: ${reason}`.slice(0, 400), true);
+      return refuse(`${name} was blocked by the security scan: ${scanBlockWords(verdict)}.`.slice(0, 400), true);
     }
 
     const meta: AttachMeta = {
@@ -226,6 +267,7 @@ export async function stageAttachment(
       ...(sourcePath ? { sourcePath } : {}),
       createdAt: new Date(now).toISOString(), chars: text.length,
       ...(pages !== undefined ? { pages } : {}),
+      ...(clean.removed ? { hiddenRemoved: clean.removed } : {}),
     };
     writeFileSync(join(dir, "text.txt"), text, "utf8");
     writeFileSync(join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
@@ -234,6 +276,7 @@ export async function stageAttachment(
       ...(sourcePath ? { sourcePath } : {}),
       stagedPath, chars: text.length, truncated: text.length > ATTACH_LIMITS.promptCharsPerFile,
       ...(pages !== undefined ? { pages } : {}),
+      ...(clean.removed ? { hiddenRemoved: clean.removed } : {}),
     };
     return { ok: true, attachment };
   } catch (e) {
@@ -269,6 +312,7 @@ function readMeta(dir: string, id: string): AttachMeta | null {
     ...(typeof m.sourcePath === "string" && m.sourcePath.trim() ? { sourcePath: m.sourcePath.trim().slice(0, 1024) } : {}),
     createdAt: typeof m.createdAt === "string" ? m.createdAt : "", chars: m.chars,
     ...(typeof m.pages === "number" && Number.isInteger(m.pages) && m.pages >= 0 ? { pages: m.pages } : {}),
+    ...(typeof m.hiddenRemoved === "number" && Number.isInteger(m.hiddenRemoved) && m.hiddenRemoved > 0 ? { hiddenRemoved: m.hiddenRemoved } : {}),
   };
 }
 
@@ -289,6 +333,7 @@ export function describeStaged(root: string, rawIds: unknown): { attachments: St
       ...(meta.sourcePath ? { sourcePath: meta.sourcePath } : {}),
       stagedPath, chars: meta.chars, truncated: meta.chars > ATTACH_LIMITS.promptCharsPerFile,
       ...(meta.pages !== undefined ? { pages: meta.pages } : {}),
+      ...(meta.hiddenRemoved ? { hiddenRemoved: meta.hiddenRemoved } : {}),
     });
   }
   return { attachments, missing };
@@ -364,7 +409,7 @@ export async function attachmentsPromptBlock(rawIds: unknown, deps: Pick<AttachD
   ].join("\n\n");
   let verdict: AttachScanVerdict;
   try { verdict = await deps.scan(block); } catch { verdict = { block: true, reason: "fail-closed: the scan could not run" }; }
-  if (verdict.block) return { ok: false, error: `The attached files were blocked by the security scan: ${verdict.reason || "blocked"}`.slice(0, 400) };
+  if (verdict.block) return { ok: false, error: `The attached files were blocked by the security scan: ${scanBlockWords(verdict)}.`.slice(0, 400) };
   return { ok: true, text: block, files: sections.length, images, textPaths };
 }
 

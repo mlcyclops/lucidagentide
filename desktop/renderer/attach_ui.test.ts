@@ -99,6 +99,12 @@ describe("chip tooltip", () => {
     const t = parseTip(chipTip(viewOfStaged({ ...staged("big.md", "a1"), truncated: true, chars: 1 })));
     expect(t.desc).toContain("Text: 1 character (the prompt carries the first part");
   });
+
+  test("a file the engine cleaned says so; a clean one does not (P-ATTACH.2)", () => {
+    const t = parseTip(chipTip(viewOfStaged({ ...staged("plan.docx", "a1"), hiddenRemoved: 3 })));
+    expect(t.desc).toContain("Cleaned: 3 invisible characters (zero-width or text-direction marks) removed before the scan");
+    expect(parseTip(chipTip(viewOfStaged(staged("plan.docx", "a1")))).desc).not.toContain("Cleaned:");
+  });
 });
 
 describe("tray", () => {

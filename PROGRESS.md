@@ -7178,3 +7178,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the journal moved from agent-writable `~/.omp` to `<engine data root>/folder-change.json` (none without a data root), names the engine that wrote it so a second engine on the same data root leaves a live change alone, and only one folder change runs at a time engine-wide; `git worktree repair` after a move runs through `hostGit` (ADR-0804).
 - **stubbed:** not run on a packaged build; no engine kill mid-change was run outside the unit tests.
 - **next:** a real Windows move of Main's own folder, and one killed mid-copy, on a packaged build.
+## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
+- **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
+- **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
+- **next:** none for themes.
+## P-ATTACH.2: drop documents anywhere on the chat; invisible formatting characters are removed before the scan (ADR-0836)
+- **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
+- **stubbed:** none.
+- **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
