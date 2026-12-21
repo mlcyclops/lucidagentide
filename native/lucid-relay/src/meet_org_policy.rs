@@ -52,8 +52,20 @@ const TOP_KEYS: &[&str] = &[
     "v", "org", "label", "domains", "seq", "issued", "expires", "admins", "archive", "archive_reviewers", "apps",
     "workflows", "external_archives", "external_apps", "retention", "identity", "notify", "video", "ai", "storage", "sharing",
     "lan_scope", "watch", "guests", "web_devices", "own_network_chat", "identity_cutover", "gifs", "protect", "backup",
-    "backup_passkey",
+    "backup_passkey", "intune",
 ];
+/// IN-1 3 (MeetingHubaddon docs/protect/contract-in1.md): the Entra tenant whose Microsoft Intune app protection the
+/// iPhone enrolls in, `{"tenant": "<lowercase GUID>"}`. Devices act on it.
+pub const INTUNE_SHAPE: &str = "intune must be {\"tenant\": \"<Entra tenant ID>\"}";
+pub const INTUNE_NEEDS: &str =
+    "Microsoft Intune can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
+
+/// IN-1 3: a lowercase GUID, 8-4-4-4-12 hex digits.
+fn tenant_id(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
+        && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
 /// MV-2d section 4: `backup` is `person` (each person may turn on a sealed key backup) or `off`.
 const BACKUP_VALUES: &[&str] = &["person", "off"];
 pub const BACKUP_SHAPE: &str = "backup must be person or off";
@@ -2058,6 +2070,12 @@ pub fn check_policy_fields(policy: &Value, terms: &SignerTerms, sharing_fields: 
             return Err(bad(BACKUP_PASSKEY_SHAPE));
         }
     }
+    if let Some(i) = p.get("intune") {
+        let ok = i.as_object().is_some_and(|o| o.len() == 1 && o.get("tenant").and_then(Value::as_str).is_some_and(tenant_id));
+        if !ok {
+            return Err(bad(INTUNE_SHAPE));
+        }
+    }
     if let Some(a) = p.get("ai") {
         check_ai(a, terms)?;
     }
@@ -3612,9 +3630,9 @@ pub const BACKUP_CLIENTS: &[(&str, &str)] = &[("hub", "0.99.8"), ("ios", "0.99.8
 pub const BACKUP_NEEDS: &str =
     "Message backup can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
 /// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1, GF-1 section 3,
-/// FE-1p 3.4, AP-1 section 2.2, MV-2d section 4 and MV-2 contract 10: each gated key, the app releases that first
-/// read it (older devices refuse unknown keys), and the refusal. Each row names its own apps.
-const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 11] = [
+/// FE-1p 3.4, AP-1 section 2.2, MV-2d section 4, MV-2 contract 10 and IN-1 3: each gated key, the app releases that
+/// first read it (older devices refuse unknown keys), and the refusal. Each row names its own apps.
+const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 12] = [
     ("notify", &[("hub", "0.97.0"), ("ios", "0.97.0")], NOTIFY_TOO_SOON),
     ("video", &[("hub", "0.98.0"), ("ios", "0.98.0")], VIDEO_TOO_SOON),
     ("lan_scope", &[("hub", "0.98.0"), ("ios", "0.98.0")], LAN_SCOPE_TOO_SOON),
@@ -3626,6 +3644,7 @@ const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 11] = [
     ("protect", PROTECT_CLIENTS, PROTECT_NEEDS),
     ("backup", BACKUP_CLIENTS, BACKUP_NEEDS),
     ("backup_passkey", BACKUP_CLIENTS, BACKUP_NEEDS),
+    ("intune", BACKUP_CLIENTS, INTUNE_NEEDS),
 ];
 
 /// client_gate: a policy with a key in CLIENT_GATES is signed only once the relay's minimums (`min_client` and the
@@ -5168,6 +5187,30 @@ mod tests {
         }
         for wrong in [json!("lucid"), json!("Any"), json!(""), json!(true), json!(1), json!(["off"]), json!({"any": true})] {
             assert_eq!(check(json!({ "backup_passkey": wrong })), BACKUP_PASSKEY_SHAPE);
+        }
+        // IN-1 3: intune, any profile, gated at 0.99.8 on every app
+        let tenant = "b8207759-64ce-40b1-9467-fa5eefa823b2";
+        assert_eq!(check(json!({ "intune": {"tenant": tenant} })), "");
+        let mut p = base.clone();
+        p.insert("intune".into(), json!({"tenant": tenant}));
+        assert_eq!(check_policy(&Value::Object(p.clone()), &high), Ok(()));
+        let gated = Value::Object(p);
+        assert_eq!(client_gate(Some(&gated), &mins(json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.8"}))), Ok(()));
+        assert_eq!(client_gate(Some(&gated), &mins(json!({"hub": "0.99.8", "ios": "0.99.8"}))).unwrap_err(), INTUNE_NEEDS);
+        for wrong in [
+            json!({"tenant": tenant.to_uppercase()}),
+            json!({"tenant": format!("{{{tenant}}}")}),
+            json!({"tenant": &tenant[..35]}),
+            json!({"tenant": tenant.replace('-', "")}),
+            json!({"tenant": format!("{tenant}\n")}),
+            json!({"tenant": "g8207759-64ce-40b1-9467-fa5eefa823b2"}),
+            json!({}),
+            json!({"tenant": 1}),
+            json!({"tenant": tenant, "cloud": "public"}),
+            json!(tenant),
+            json!([tenant]),
+        ] {
+            assert_eq!(check(json!({ "intune": wrong })), INTUNE_SHAPE);
         }
         // GF-1 sections 2, 3 and 6: gifs
         for ok in [
