@@ -29741,6 +29741,21 @@ A dock over the titlebar also hid the handle that moves the window.
 
 **Consequences.** A personal Ultra subscriber gets Gemini 4 in LUCID on the pilot allowance with no key, after reading what that costs them in privacy. Government and work users are steered to AskSage or a paid key, and lockdown cannot be walked around through this card. If Google says omp-SDK hosts are not covered, the card is removed in one commit; the omp bump stands on its own. Relates to ADR-0217, ADR-0723 and issue #722.
 
+## ADR-0830: P-FLEET.PROMOTE1, "Talk to this agent from the main chat" lands on the composer with the agent's full tool detail (2026-12-12)
+
+**Context.** The Fleet card's promote button attached the main composer to the lane (P-FLEET.L8) but left the Fleet dock open over it, so the user had to find and minimize the dock before typing. The composer then showed the lane's past work as one `[ran N tool calls: ...]` line per turn (`composer_target.seedTurns`), and the live watch drew each call as a bare title note (`laneToolChip`), plus a second note when the call settled. The engine already sent the rich records (thinking, every call's code, command, intent and outcome) for the settled turns; the renderer threw them away, and `promote()` sent the in-flight turn's calls as titles only.
+
+**Decision.**
+1. A successful promote, from any surface (card, Orbit, session switch, toast), minimizes a shown Fleet dock to its pill (`fleet_grid.minimizeFleetGrid`; agents keep running) and focuses `#input`, unless the switch sheet owns focus.
+2. The seeded thread is painted from the lane's records (`renderLaneThread`): reasoning as a collapsed block, one `createChipRow` chip per tool call (the same expandable chip a master turn draws, with the doing line, the command or the code/diff, and the run length), the answer, and the fleet card's error line. `[ran: ...]` lines leave the prose through `fleet_dock_model.seedText`, the card's own rule. An older persisted record without tool records folds its leading `[ran: ...]` (or `[ran N tool calls: ...]`) lines into ONE chip that counts the calls and lists their titles in its drilldown (`lane_thread.laneRecordView`), so no raw `[ran` line reaches the thread.
+3. The watch draws each tool event as the same chip, keyed by call id; a call's terminal update settles that chip (failed look, run length, and the tool line of a drilldown already open) instead of adding a second one. A terminal event with no open chip (a call that arrived already finished, or one opened between the `promote()` snapshot and the watch attaching) draws the chip already settled with every field the event carries, so the watched view and a re-promote agree. The settle-or-draw decision is pure (`lane_thread.laneToolStep`, unit tested). The fleet card's `lane_view.foldLaneStream` had the same arrive-terminal hole (it predates this ADR); it now follows the same rule with a one-line change: a terminal event settles a row only when `settleToolRow` finds it, and otherwise appends the row already settled.
+4. `FleetLaneManager.promote()` returns the in-flight turn as rich records (`LaneLiveTurn.tools: CollabToolRecord[]`, plus `thinking`), copied key by key.
+5. `seedTurns` and its `[ran N tool calls]` text collapse are deleted (the legacy fold in 2 replaces it); nothing else used them. The watch seed treats restored step groups (`#thread .restored-steps`) as a non-empty thread, as #869 does.
+
+**Proof.** `make demo-P-FLEET.PROMOTE1`: unit tests, the P-FLEET.L8 demo, and the real-UI proof `desktop/scripts/demo_p_fleet_promote_1.mjs` against the scripted QA engine at 1440x840 and 1000x720 with real mouse input (button on top at its center, dock minimized, focus and hit test on the composer, one chip per recorded call, drilldown detail, one chip per call on a watched turn, auditBoxes). The same script fails against the previous build at step 1 ("the Fleet dock stayed open over the composer after promote").
+
+**Consequences.** Attaching to an agent reads at least at the fleet card's detail, seeded or live, and the user can type at once. No engine route, contract file or event name changes; `/api/fleet/promote` returns more fields in `live`, which only the desktop renderer reads.
+
 ## ADR-0829: P-CAPS.1, a build-time capability list in core, default empty (2026-12-12)
 
 **Status.** Accepted.

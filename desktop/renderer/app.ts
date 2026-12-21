@@ -167,10 +167,11 @@ import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOpti
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
-import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
+import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, minimizeFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { forgetLaneReviewNotes, initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
-import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
+import { fleetButtonAction, type SeedRecord, type SeedTool } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
+import { chipToolLine, laneRecordView, laneToolStep } from "./lane_thread.ts"; // P-FLEET.PROMOTE1 (ADR-0830): a promoted lane's thread (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
 import { hideRemoteView, initRemoteView, isRemoteViewOpen, REMOTE_SPOKES_PLUGIN, remoteViewHtml, showRemoteView, type RemoteViewTarget } from "./remote_spokes_view.ts"; // P-RS-VIEW.1 (ADR-0539)
 import { launchRemoteAdmin } from "./remote_admin_launch.ts"; // P-RS-WINDOW.1 (ADR-0543)
@@ -180,7 +181,7 @@ import type { BuddyIdea } from "../agent_buddy_service.ts";
 import { mountSpinupWalkers, type SpinupWalkers } from "./agent_spinup.ts"; // P-SPINUP.1 (ADR-0668): a walking mini Lucid while an agent starts
 import { AGENTS_KEY, baseName, displayNames, laneFolderIds, loadDoc as loadAgentsDoc, purposeOf } from "./agents_store.ts"; // P-RAIL.AGENTS1c: an added Agent's purpose answers the workspace setup question
 import { toggleArt as agentsToggleArt } from "./agents_rail_art.ts"; // P-RAIL.AGENTS1: the rail header toggle's mini Lucid
-import { MASTER_TARGET, demoteAgentNote, demoteNotice, isLaneTarget, promoteAgentNote, promoteNotice, promoteRefusal, sameTarget, seedTurns, targetBadge, targetCaps, type ComposerTarget } from "./composer_target.ts"; // P-FLEET.L8: the composer attaches to a running lane
+import { MASTER_TARGET, demoteAgentNote, demoteNotice, isLaneTarget, promoteAgentNote, promoteNotice, promoteRefusal, sameTarget, targetBadge, targetCaps, type ComposerTarget } from "./composer_target.ts"; // P-FLEET.L8: the composer attaches to a running lane
 import { initTimelineDock, toggleTimelineDock } from "./timeline_dock.ts"; // P-FLEET.L5: the reviewable timeline
 import { gitCredRef } from "../git_url.ts"; // P-FLEET.L2: per-host git credential ref for the OS vault
 import { initTitlebarRepo, refreshTitlebarRepo } from "./repo_chip.ts"; // P-REPO.1 (ADR-0406): which repo, where commits go
@@ -1856,8 +1857,8 @@ interface ReasoningWin {
   el: HTMLElement;
   /** Append streamed reasoning text. */
   push(text: string): void;
-  /** Collapse to the "Thought for Ns" summary. */
-  finish(ms: number): void;
+  /** Collapse to the "Thought for Ns" summary; null when the length is unknown (a replayed transcript). */
+  finish(ms: number | null): void;
 }
 function createReasoning(): ReasoningWin {
   const win = el(`<div class="reasoning open" data-streaming="1">
@@ -1882,12 +1883,13 @@ function createReasoning(): ReasoningWin {
       body.textContent = raw; // plain text - reasoning is not markdown-rendered
       if (win.classList.contains("open")) body.scrollTop = body.scrollHeight; // keep newest in view
     },
-    finish(ms: number) {
+    finish(ms: number | null) {
       if (done) return;
       done = true;
       win.removeAttribute("data-streaming");
       win.classList.add("done");
       toggle(false); // auto-collapse once the answer takes over
+      if (ms === null) { curEl.textContent = "Thinking"; return; } // never a made-up length
       const secs = ms / 1000;
       curEl.textContent = `Thought for ${secs < 10 ? secs.toFixed(1) : Math.round(secs)}s`;
     },
@@ -2117,7 +2119,7 @@ function createChipRow(chip: ToolChip, data: ChipData): HTMLElement {
       // code-less call) or the code/diff. Never interpolated: every string lands through textContent.
       const head = el(`<div class="tinline-head"><div class="tinline-doing"></div><div class="tinline-tool"></div></div>`);
       ($(".tinline-doing", head) as HTMLElement).textContent = describeTool({ name: chip.k, kind: data.kind, title: data.detail, intent: data.intent, input: data.input, path: data.code?.path }).doing;
-      ($(".tinline-tool", head) as HTMLElement).textContent = `Tool: ${chip.k}${data.elapsedMs !== undefined ? ` · ${chip.failed ? "failed after" : "took"} ${humanMs(data.elapsedMs)}` : ""}`;
+      ($(".tinline-tool", head) as HTMLElement).textContent = chipToolLine(chip.k, chip.failed, data.elapsedMs);
       // P-CTX.2b (ADR-0579): how much of the result the model was shown, and where the rest is stored.
       if (data.window) { const win = el(`<div class="tinline-window"></div>`); win.textContent = resultWindowLine(data.window); head.appendChild(win); }
       panel.appendChild(head);
@@ -3748,7 +3750,7 @@ let masterThreadStale = false;
  *  SEGMENTS in arrival order (reasoning, text, a tool chip, more text), so text that follows a tool call
  *  renders below that call's chip instead of growing a bubble that sits above it. `seg` is the open text
  *  segment, `buf` the whole answer (copy / save as .md). */
-interface LaneWatchBubble { node: HTMLElement; body: HTMLElement; stream: HTMLElement; seg: string; buf: string; reasoning: ReasoningWin | null; t0: number; working: LaneWorking | null }
+interface LaneWatchBubble { node: HTMLElement; body: HTMLElement; stream: HTMLElement; seg: string; buf: string; reasoning: ReasoningWin | null; t0: number; working: LaneWorking | null; chips: Map<string, LaneChip> }
 /** The watched turn's status line: the master turn's HUD look (pulsing bolt + phase), kept last in the
  *  bubble for the whole turn. A spoke that is thinking or inside a long tool call streams nothing, and
  *  without this line an attached composer showed the bare prompt of a running turn: it read as finished. */
@@ -4104,9 +4106,10 @@ async function promoteLane(laneId: string): Promise<void> {
   // it), so an idle spoke shows its real fill at once; unknown only when it has never reported.
   state.liveUsage = lane.usage ? { ...lane.usage } : null;
   // Seed from the lane's own history, so the user lands in the conversation rather than an empty pane.
-  const turns = seedTurns(r.transcript ?? []);
-  renderThread(turns);
-  addNoteChip(promoteNotice(target, turns.length));
+  // The records are RICH (thinking, every tool call with its code or command, errors): the composer shows
+  // them at the fleet card's detail, never as a "[ran N tool calls]" line.
+  const turns = renderLaneThread(r.transcript ?? []);
+  addNoteChip(promoteNotice(target, turns));
   // MID-TURN: show what the running turn has done so far, in the same bubble the watch will keep filling.
   // The transcript holds settled turns only, so without this the composer landed on the bare prompt of a
   // lane that had been working for minutes and read as "the spoke stopped".
@@ -4115,7 +4118,11 @@ async function promoteLane(laneId: string): Promise<void> {
   setLaneTurnLive(lane.status === "working" || lane.status === "needs-approval" || !!r.live);
   if (laneTurnLive) {
     const live = showLaneWorking(lane.status);
-    for (const title of r.live?.tools ?? []) live.stream.before(laneToolChip(title));
+    if (r.live?.thinking) {
+      const rw = createReasoning(); rw.push(r.live.thinking); rw.finish(null);
+      live.stream.before(rw.el);
+    }
+    for (const t of r.live?.tools ?? []) live.stream.before(laneWatchChip(live, t));
     if (r.live?.text) {
       live.seg = r.live.text; live.buf = r.live.text;
       live.stream.innerHTML = renderMarkdown(live.seg) + `<span class="cursor"></span>`;
@@ -4130,6 +4137,10 @@ async function promoteLane(laneId: string): Promise<void> {
   void bridge.interject(laneId, promoteAgentNote(target)).catch(() => { /* the attach still stands */ });
   renderComposerTarget();
   renderStatus(); renderMetricsRail(); // P-FLEET.L19: the ring switches to the spoke now, not at the next poll
+  // The user asked to talk to this agent from the main chat: the fleet dock steps aside (minimized to its
+  // pill, the agents keep running) and the composer takes focus, so the next keystroke goes to the agent.
+  minimizeFleetGrid();
+  if (!switchSheet) ($("#input") as HTMLElement | null)?.focus();
   // P-SCROLL.1: the newest message unless the user prefers where they left off. After the composer chrome
   // (target bar, status) has painted, so the chat is measured at the size the reader will see.
   restoreReadingSpot(target);
@@ -4192,9 +4203,9 @@ function demoteLane(): void {
 function onLaneWatchEvent(e: LaneEvent): void {
   if (e.type === "watch-seed") {
     // A promote that landed mid-turn already rendered the transcript the promote call returned; re-seeding
-    // would duplicate it. Only a still-EMPTY thread is seeded from the watch.
-    if ($("#thread .msg")) return;
-    renderThread(seedTurns(e.turns));
+    // would duplicate it. Only a still-EMPTY thread is seeded from the watch (restored step groups count).
+    if ($("#thread .msg, #thread .restored-steps")) return;
+    renderLaneThread(e.turns);
     return;
   }
   // P-FLEET.L19: an ask surfaces in the spoke ask dock whoever started the turn (this composer, the
@@ -4258,10 +4269,16 @@ function onLaneWatchEvent(e: LaneEvent): void {
     // P-SCROLL.1: the chip goes INTO the bubble at this point of the turn, and later text opens a new
     // segment below it, so the transcript reads in the order things happened. It used to be appended
     // to the thread under a bubble that kept growing, so the text after a tool call read above it.
+    // P-PROGRESS.1: a lane settles a call by re-emitting it with `status` done/failed. That closes the chip
+    // its call opened (failed look, run length in the drilldown); it is never a second chip. A call this
+    // view never saw open (it arrived terminal, or opened before the watch attached) is drawn already
+    // settled (lane_thread.laneToolStep), so the watched view shows every call a re-promote would.
+    const step = laneToolStep(e, (id) => !!laneWatchNode?.chips.has(id));
+    if (step.kind === "settle") { settleLaneChip(laneWatchNode!.chips.get(step.id)!, step.ok, step.elapsedMs); return; }
     const live = laneWatchNode ?? openLaneWatchNode();
     if (live.reasoning) { live.reasoning.finish(Date.now() - live.t0); live.reasoning = null; }
     cutLaneWatchSegment(live);
-    live.stream.before(laneToolChip(e.detail ? `${e.name}: ${e.detail}` : e.name));
+    live.stream.before(laneWatchChip(live, step.tool));
     scrollChat();
     return;
   }
@@ -4287,12 +4304,64 @@ function onLaneWatchEvent(e: LaneEvent): void {
   }
 }
 
-/** One tool step inside a watched lane bubble: the call's compact title, never a transcript note. */
-function laneToolChip(label: string): HTMLElement {
-  const chip = el(`<div class="evt note-chip">${icon("send", 14)}<span class="note-chip-txt"></span></div>`);
-  const txt = $(".note-chip-txt", chip) as HTMLElement;
-  txt.textContent = label; setTip(txt, label);
-  return chip;
+/** A lane tool call as the composer's own expandable chip (createChipRow): tool word, detail, diffstat, and the
+ *  drilldown with the doing line, the command or the code/diff, and the run length. The same row a master turn
+ *  draws, so an attached agent reads at the fleet card's detail instead of as a bare title. */
+interface LaneChip { row: HTMLElement; chip: ToolChip; data: ChipData }
+function laneChip(t: SeedTool): LaneChip {
+  const chip = toolChip(t.name, t.detail, t.code, t.ok === false);
+  const data: ChipData = { code: t.code, detail: t.detail, id: t.id, kind: t.name, input: t.input, intent: t.intent, elapsedMs: t.elapsedMs };
+  return { row: createChipRow(chip, data), chip, data };
+}
+/** A chip in the watched bubble, remembered by call id so the call's terminal update settles it. */
+function laneWatchChip(live: LaneWatchBubble, t: SeedTool): HTMLElement {
+  const c = laneChip(t);
+  if (t.id) live.chips.set(t.id, c);
+  return c.row;
+}
+/** Settle a drawn chip: failed look, run length. A drilldown already opened wrote its tool line on first open,
+ *  so that line is rewritten here; an unopened one writes it from `data` when it opens. */
+function settleLaneChip(c: LaneChip, ok: boolean, elapsedMs?: number): void {
+  if (!ok) { c.chip.failed = true; ($(".tchip", c.row) as HTMLElement | null)?.classList.add("fail"); }
+  if (elapsedMs !== undefined) c.data.elapsedMs = elapsedMs;
+  const line = $(".tinline .tinline-tool", c.row) as HTMLElement | null;
+  if (line) line.textContent = chipToolLine(c.chip.k, c.chip.failed, c.data.elapsedMs);
+}
+
+/** Paint a lane's bounded transcript into the thread at the fleet card's detail: each assistant record keeps
+ *  its reasoning (collapsed), one expandable chip per tool call, its answer, and its error. Returns how many
+ *  turns were painted (the provenance notice reports that count). */
+function renderLaneThread(records: readonly SeedRecord[]): number {
+  $("#thread")!.innerHTML = "";
+  let n = 0;
+  for (const r of records) {
+    // An older record without tool records folds its `[ran ...]` lines into one chip (lane_thread.laneRecordView).
+    const { text, tools } = laneRecordView(r);
+    if (r.role === "user") {
+      if (!text.trim()) continue;
+      addMessage("user", text);
+      n++;
+      continue;
+    }
+    if (!text && !r.thinking && !tools.length && !r.error) continue;
+    const node = addMessage("assistant", "");
+    const body = $(".text", node) as HTMLElement;
+    body.textContent = "";
+    if (r.thinking) { const rw = createReasoning(); rw.push(r.thinking); rw.finish(null); body.appendChild(rw.el); }
+    for (const t of tools) body.appendChild(laneChip(t).row);
+    if (text) { const stream = el(`<div class="stream"></div>`); body.appendChild(stream); renderAnswerBody(stream, text); }
+    if (r.error) { // the fleet card's own error line (lane_view.ts), full text on hover
+      const err = el(`<div class="fleet-errline">${icon("info", 11)}<span></span></div>`);
+      const s = $("span", err) as HTMLElement;
+      s.textContent = r.error; setTip(s, r.error);
+      body.appendChild(err);
+    }
+    (node as MsgNode)._md = text;
+    n++;
+  }
+  if (!n) seedThread();
+  jumpToEnd();
+  return n;
 }
 
 /** Freeze the watched bubble: drop the cursor and section the open segment, exactly as a settled master
@@ -4326,7 +4395,7 @@ function openLaneWatchNode(): LaneWatchBubble {
   body.innerHTML = "";
   const stream = el(`<div class="stream"></div>`);
   body.appendChild(stream);
-  laneWatchNode = { node, body, stream, seg: "", buf: "", reasoning: null, t0: Date.now(), working: null };
+  laneWatchNode = { node, body, stream, seg: "", buf: "", reasoning: null, t0: Date.now(), working: null, chips: new Map() };
   return laneWatchNode;
 }
 
