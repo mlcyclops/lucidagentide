@@ -11,27 +11,49 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 fn fixture() -> Map<String, Value> {
-    let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/differential.json")).expect("fixture (run bun crates/lucid-session/diff/gen.ts)");
-    serde_json::from_str::<Value>(&raw).unwrap().as_object().unwrap().clone()
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/differential.json"
+    ))
+    .expect("fixture (run bun crates/lucid-session/diff/gen.ts)");
+    serde_json::from_str::<Value>(&raw)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .clone()
 }
 
 /// Structural equality where 1 and 1.0 are the same number and object key order is irrelevant.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
-        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
-        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w))),
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
         _ => a == b,
     }
 }
 
 fn check(name: &str, mut run: impl FnMut(&Value) -> Value) {
     let fx = fixture();
-    let cases = fx.get(name).unwrap_or_else(|| panic!("no fixture {name}")).as_array().unwrap();
+    let cases = fx
+        .get(name)
+        .unwrap_or_else(|| panic!("no fixture {name}"))
+        .as_array()
+        .unwrap();
     assert!(cases.len() >= 10, "{name}: only {} cases", cases.len());
     for (i, c) in cases.iter().enumerate() {
         let got = run(&c["in"]);
-        assert!(same(&got, &c["out"]), "{name} case {i}\n in:  {}\n ts:  {}\n rust: {}", c["in"], c["out"], got);
+        assert!(
+            same(&got, &c["out"]),
+            "{name} case {i}\n in:  {}\n ts:  {}\n rust: {}",
+            c["in"],
+            c["out"],
+            got
+        );
     }
 }
 
@@ -76,8 +98,17 @@ fn sample_json(x: &ailoc_read::AiLocSample) -> Value {
 }
 fn sample_from(v: &Value) -> ailoc_read::AiLocSample {
     ailoc_read::AiLocSample {
-        id: s(&v["id"]).into(), ts: f(&v["ts"]), model: s(&v["model"]).into(), identity: s(&v["identity"]).into(), identity_source: s(&v["identitySource"]).into(),
-        repo: s(&v["repo"]).into(), file_path: os(&v["filePath"]), tool: s(&v["tool"]).into(), added: f(&v["added"]), removed: f(&v["removed"]), session_id: os(&v["sessionId"]),
+        id: s(&v["id"]).into(),
+        ts: f(&v["ts"]),
+        model: s(&v["model"]).into(),
+        identity: s(&v["identity"]).into(),
+        identity_source: s(&v["identitySource"]).into(),
+        repo: s(&v["repo"]).into(),
+        file_path: os(&v["filePath"]),
+        tool: s(&v["tool"]).into(),
+        added: f(&v["added"]),
+        removed: f(&v["removed"]),
+        session_id: os(&v["sessionId"]),
     }
 }
 
@@ -89,14 +120,24 @@ fn diff_read_ailoc_samples() {
         if let Some(t) = i["text"].as_str() {
             std::fs::write(&p, t).unwrap();
         }
-        Value::Array(ailoc_read::read_ailoc_samples(Some(&p)).iter().map(sample_json).collect())
+        Value::Array(
+            ailoc_read::read_ailoc_samples(Some(&p))
+                .iter()
+                .map(sample_json)
+                .collect(),
+        )
     });
 }
 
 #[test]
 fn diff_aggregate_ailoc() {
     check("aggregate_ailoc", |i| {
-        let samples: Vec<_> = i["samples"].as_array().unwrap().iter().map(sample_from).collect();
+        let samples: Vec<_> = i["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(sample_from)
+            .collect();
         match ailoc_read::aggregate_ailoc(&samples, s(&i["now"])) {
             None => Value::Null,
             Some(g) => json!({
@@ -112,7 +153,9 @@ fn diff_aggregate_ailoc() {
 
 #[test]
 fn diff_is_internal_uri() {
-    check("is_internal_uri", |i| json!(ailoc_log::is_internal_uri(s(&i["uri"]))));
+    check("is_internal_uri", |i| {
+        json!(ailoc_log::is_internal_uri(s(&i["uri"])))
+    });
 }
 
 #[test]
@@ -120,13 +163,27 @@ fn diff_record_ailoc() {
     check("record_ailoc", |i| {
         let c = &i["capture"];
         let cap = ailoc_log::AiLocCapture {
-            model: s(&c["model"]).into(), identity: s(&c["identity"]).into(), identity_source: s(&c["identitySource"]).into(), repo: s(&c["repo"]).into(),
-            file_path: os(&c["filePath"]), tool: s(&c["tool"]).into(), added: f(&c["added"]), removed: f(&c["removed"]), session_id: os(&c["sessionId"]),
+            model: s(&c["model"]).into(),
+            identity: s(&c["identity"]).into(),
+            identity_source: s(&c["identitySource"]).into(),
+            repo: s(&c["repo"]).into(),
+            file_path: os(&c["filePath"]),
+            tool: s(&c["tool"]).into(),
+            added: f(&c["added"]),
+            removed: f(&c["removed"]),
+            session_id: os(&c["sessionId"]),
         };
         let d = TempDir::new("d");
         let p = d.path().join("sub").join("l.jsonl");
         let r = ailoc_log::record_ailoc(&cap, Some(&p));
-        let file: Vec<Value> = std::fs::read_to_string(&p).map(|t| t.lines().filter(|l| !l.is_empty()).map(|l| strip(serde_json::from_str(l).unwrap())).collect()).unwrap_or_default();
+        let file: Vec<Value> = std::fs::read_to_string(&p)
+            .map(|t| {
+                t.lines()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| strip(serde_json::from_str(l).unwrap()))
+                    .collect()
+            })
+            .unwrap_or_default();
         json!({"sample": r.map(|x| strip(sample_json(&x))), "file": file})
     });
 }
@@ -156,26 +213,46 @@ fn diff_save_chat_bg() {
         if let Some(t) = i["file"].as_str() {
             std::fs::write(&file, t).unwrap();
         }
-        let results: Vec<Value> = i["patches"].as_array().unwrap().iter().map(|p| {
-            let image = match &p["image"] {
-                Value::String(x) => Some(x.clone()),
-                Value::Object(o) => {
-                    let r = o["repeat"].as_array().unwrap();
-                    Some(r[0].as_str().unwrap().repeat(r[1].as_u64().unwrap() as usize))
+        let results: Vec<Value> = i["patches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let image = match &p["image"] {
+                    Value::String(x) => Some(x.clone()),
+                    Value::Object(o) => {
+                        let r = o["repeat"].as_array().unwrap();
+                        Some(
+                            r[0].as_str()
+                                .unwrap()
+                                .repeat(r[1].as_u64().unwrap() as usize),
+                        )
+                    }
+                    _ => None,
+                };
+                let patch = chat_bg::ChatBgPatch {
+                    image,
+                    mode: os(&p["mode"]),
+                    opacity: p["opacity"].as_f64(),
+                };
+                let r = chat_bg::save_chat_bg_in(d.path(), &patch);
+                let mut o = Map::new();
+                o.insert("ok".into(), json!(r.ok));
+                put(&mut o, "error", r.error);
+                if let Some(b) = r.data {
+                    o.insert("data".into(), bg_json(&b));
                 }
-                _ => None,
-            };
-            let patch = chat_bg::ChatBgPatch { image, mode: os(&p["mode"]), opacity: p["opacity"].as_f64() };
-            let r = chat_bg::save_chat_bg_in(d.path(), &patch);
-            let mut o = Map::new();
-            o.insert("ok".into(), json!(r.ok));
-            put(&mut o, "error", r.error);
-            if let Some(b) = r.data {
-                o.insert("data".into(), bg_json(&b));
-            }
-            Value::Object(o)
-        }).collect();
-        let after = if i["patches"].as_array().unwrap().is_empty() { Value::Null } else { std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null) };
+                Value::Object(o)
+            })
+            .collect();
+        let after = if i["patches"].as_array().unwrap().is_empty() {
+            Value::Null
+        } else {
+            std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(Value::Null)
+        };
         json!({"results": results, "fileAfter": after})
     });
 }
@@ -204,8 +281,13 @@ fn diff_ndjson_stream() {
 fn diff_build_user_turn_preamble() {
     check("build_user_turn_preamble", |i| {
         let st = preamble::PreambleState {
-            persona: os(&i["persona"]), skill: os(&i["skill"]), profile: s(&i["profile"]).into(), design_invariants: os(&i["designInvariants"]),
-            spoken_reply: os(&i["spokenReply"]), creator_mode: os(&i["creatorMode"]), memory_recall: os(&i["memoryRecall"]),
+            persona: os(&i["persona"]),
+            skill: os(&i["skill"]),
+            profile: s(&i["profile"]).into(),
+            design_invariants: os(&i["designInvariants"]),
+            spoken_reply: os(&i["spokenReply"]),
+            creator_mode: os(&i["creatorMode"]),
+            memory_recall: os(&i["memoryRecall"]),
             memory_recall_delivered: i["memoryRecallDelivered"].as_bool().unwrap(),
         };
         let r = preamble::build_user_turn_preamble(&st);
@@ -214,39 +296,77 @@ fn diff_build_user_turn_preamble() {
 }
 
 fn lanes_from(v: &Value) -> Vec<session_owner::OwnerLane> {
-    v.as_array().unwrap().iter().map(|l| session_owner::OwnerLane { id: s(&l["id"]).into(), name: s(&l["name"]).into(), session_id: os(&l["sessionId"]), status: s(&l["status"]).into() }).collect()
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|l| session_owner::OwnerLane {
+            id: s(&l["id"]).into(),
+            name: s(&l["name"]).into(),
+            session_id: os(&l["sessionId"]),
+            status: s(&l["status"]).into(),
+        })
+        .collect()
 }
 fn main_from(v: &Value) -> session_owner::MainState {
-    session_owner::MainState { session_id: os(&v["sessionId"]), busy: v["busy"].as_bool().unwrap() }
+    session_owner::MainState {
+        session_id: os(&v["sessionId"]),
+        busy: v["busy"].as_bool().unwrap(),
+    }
 }
 fn live_json(l: Option<session_owner::SessionLive>) -> Value {
     match l {
         None => Value::Null,
         Some(session_owner::SessionLive::Main { busy }) => json!({"where": "main", "busy": busy}),
-        Some(session_owner::SessionLive::Spoke { lane_id, name, status }) => json!({"where": "spoke", "laneId": lane_id, "name": name, "status": status}),
+        Some(session_owner::SessionLive::Spoke {
+            lane_id,
+            name,
+            status,
+        }) => json!({"where": "spoke", "laneId": lane_id, "name": name, "status": status}),
     }
 }
 
 #[test]
 fn diff_lane_holds_session() {
-    check("lane_holds_session", |i| json!(session_owner::lane_holds_session(s(&i["status"]))));
+    check("lane_holds_session", |i| {
+        json!(session_owner::lane_holds_session(s(&i["status"])))
+    });
 }
 #[test]
 fn diff_session_live() {
-    check("session_live", |i| live_json(session_owner::session_live(s(&i["id"]), &main_from(&i["main"]), &lanes_from(&i["lanes"]))));
+    check("session_live", |i| {
+        live_json(session_owner::session_live(
+            s(&i["id"]),
+            &main_from(&i["main"]),
+            &lanes_from(&i["lanes"]),
+        ))
+    });
 }
 #[test]
 fn diff_with_live_state() {
     check("with_live_state", |i| {
-        let rows: Vec<(String, String)> = i["rows"].as_array().unwrap().iter().map(|r| (s(&r["id"]).into(), s(&r["title"]).into())).collect();
-        let out = session_owner::with_live_state(rows, |r| r.0.as_str(), &main_from(&i["main"]), &lanes_from(&i["lanes"]));
-        Value::Array(out.into_iter().map(|((id, title), live)| {
-            let mut o = json!({"id": id, "title": title});
-            if live.is_some() {
-                o["live"] = live_json(live);
-            }
-            o
-        }).collect())
+        let rows: Vec<(String, String)> = i["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (s(&r["id"]).into(), s(&r["title"]).into()))
+            .collect();
+        let out = session_owner::with_live_state(
+            rows,
+            |r| r.0.as_str(),
+            &main_from(&i["main"]),
+            &lanes_from(&i["lanes"]),
+        );
+        Value::Array(
+            out.into_iter()
+                .map(|((id, title), live)| {
+                    let mut o = json!({"id": id, "title": title});
+                    if live.is_some() {
+                        o["live"] = live_json(live);
+                    }
+                    o
+                })
+                .collect(),
+        )
     });
 }
 
@@ -272,7 +392,12 @@ fn turns_json(t: &[session_steps::RestoredTurn]) -> Value {
 #[test]
 fn diff_fold_steps() {
     check("fold_steps", |i| {
-        let lines: Vec<&str> = i["lines"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
+        let lines: Vec<&str> = i["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l.as_str().unwrap())
+            .collect();
         turns_json(&session_steps::fold_steps(&lines))
     });
 }
@@ -296,10 +421,19 @@ fn diff_step_recorder() {
                 "read" => reads.push(turns_json(&read_turn_steps(sid))),
                 "event" => {
                     let e = &o["e"];
-                    note_step_event(sid, &StepEventLike {
-                        event_type: s(&e["type"]).into(), text: os(&e["text"]), name: os(&e["name"]), detail: os(&e["detail"]), tool: os(&e["tool"]),
-                        reason: os(&e["reason"]), command: os(&e["command"]), quarantined: e["quarantined"].as_bool(),
-                    });
+                    note_step_event(
+                        sid,
+                        &StepEventLike {
+                            event_type: s(&e["type"]).into(),
+                            text: os(&e["text"]),
+                            name: os(&e["name"]),
+                            detail: os(&e["detail"]),
+                            tool: os(&e["tool"]),
+                            reason: os(&e["reason"]),
+                            command: os(&e["command"]),
+                            quarantined: e["quarantined"].as_bool(),
+                        },
+                    );
                 }
                 x => panic!("{x}"),
             }
@@ -323,8 +457,18 @@ struct Mem {
 }
 fn mem(v: &Value) -> Mem {
     Mem {
-        files: v["files"].as_object().unwrap().iter().map(|(k, x)| (k.clone(), s(x).to_string())).collect(),
-        list: v["list"].as_array().unwrap().iter().map(|x| s(x).to_string()).collect(),
+        files: v["files"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, x)| (k.clone(), s(x).to_string()))
+            .collect(),
+        list: v["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| s(x).to_string())
+            .collect(),
         dir: s(&v["dir"]).into(),
         mtime_md: v["mtimeMd"].as_f64().unwrap_or(1234.0),
         mtime_jsonl: v["mtimeJsonl"].as_f64().unwrap_or(1234.0),
@@ -339,26 +483,39 @@ impl SubagentIo for Mem {
         if self.fail_read.as_deref().is_some_and(|n| p.contains(n)) {
             return Err(std::io::Error::other("locked"));
         }
-        self.files.get(p).cloned().ok_or_else(|| std::io::Error::other("ENOENT"))
+        self.files
+            .get(p)
+            .cloned()
+            .ok_or_else(|| std::io::Error::other("ENOENT"))
     }
     fn list(&self, _: &str) -> std::io::Result<Vec<String>> {
         Ok(self.list.clone())
     }
     fn mtime(&self, p: &str) -> f64 {
-        if p.ends_with(".md") { self.mtime_md } else { self.mtime_jsonl }
+        if p.ends_with(".md") {
+            self.mtime_md
+        } else {
+            self.mtime_jsonl
+        }
     }
     fn size(&self, p: &str) -> u64 {
-        self.files.get(p).map_or(0, |x| x.encode_utf16().count() as u64)
+        self.files
+            .get(p)
+            .map_or(0, |x| x.encode_utf16().count() as u64)
     }
 }
 fn steps_json(st: &[SubagentStep]) -> Value {
-    Value::Array(st.iter().map(|x| {
-        let mut o = Map::new();
-        o.insert("kind".into(), json!(x.kind.as_str()));
-        put(&mut o, "tool", x.tool.clone());
-        o.insert("label".into(), json!(x.label));
-        Value::Object(o)
-    }).collect())
+    Value::Array(
+        st.iter()
+            .map(|x| {
+                let mut o = Map::new();
+                o.insert("kind".into(), json!(x.kind.as_str()));
+                put(&mut o, "tool", x.tool.clone());
+                o.insert("label".into(), json!(x.label));
+                Value::Object(o)
+            })
+            .collect(),
+    )
 }
 
 #[test]
@@ -370,11 +527,15 @@ fn diff_parse_subagent_transcript() {
 }
 #[test]
 fn diff_transcript_started_at() {
-    check("transcript_started_at", |i| json!(transcript_started_at(s(&i["jsonl"]))));
+    check("transcript_started_at", |i| {
+        json!(transcript_started_at(s(&i["jsonl"])))
+    });
 }
 #[test]
 fn diff_subagent_artifacts_dir() {
-    check("subagent_artifacts_dir", |i| json!(subagent_artifacts_dir(i["file"].as_str())));
+    check("subagent_artifacts_dir", |i| {
+        json!(subagent_artifacts_dir(i["file"].as_str()))
+    });
 }
 #[test]
 fn diff_list_subagent_runs() {
@@ -395,7 +556,14 @@ fn diff_subagent_pulse() {
 }
 #[test]
 fn diff_read_subagent_result() {
-    check("read_subagent_result", |i| json!(read_subagent_result(i["sessionFile"].as_str(), s(&i["name"]), i["max"].as_u64().unwrap() as usize, &mem(&i["spec"]))));
+    check("read_subagent_result", |i| {
+        json!(read_subagent_result(
+            i["sessionFile"].as_str(),
+            s(&i["name"]),
+            i["max"].as_u64().unwrap() as usize,
+            &mem(&i["spec"])
+        ))
+    });
 }
 
 // ---------- tool_* ----------
@@ -403,7 +571,11 @@ fn diff_read_subagent_result() {
 #[test]
 fn diff_tool_code() {
     check("tool_code", |i| {
-        let r = tool_code::tool_code(&i["u"], &|p| format!("/w/{p}"), i["cap"].as_u64().unwrap() as usize);
+        let r = tool_code::tool_code(
+            &i["u"],
+            &|p| format!("/w/{p}"),
+            i["cap"].as_u64().unwrap() as usize,
+        );
         match r {
             None => Value::Null,
             Some(t) => {
@@ -420,15 +592,21 @@ fn diff_tool_code() {
 }
 #[test]
 fn diff_tool_failure_message() {
-    check("tool_failure_message", |i| json!(tool_failure::tool_failure_message(i)));
+    check("tool_failure_message", |i| {
+        json!(tool_failure::tool_failure_message(i))
+    });
 }
 #[test]
 fn diff_tool_failure_detail() {
-    check("tool_failure_detail", |i| json!(tool_failure::tool_failure_detail(i)));
+    check("tool_failure_detail", |i| {
+        json!(tool_failure::tool_failure_detail(i))
+    });
 }
 #[test]
 fn diff_tool_failure_command() {
-    check("tool_failure_command", |i| json!(tool_failure::tool_failure_command(i)));
+    check("tool_failure_command", |i| {
+        json!(tool_failure::tool_failure_command(i))
+    });
 }
 #[test]
 fn diff_tool_failure_reason() {
@@ -439,7 +617,12 @@ fn diff_tool_failure_reason() {
 }
 #[test]
 fn diff_tool_input() {
-    check("tool_input", |i| json!(tool_input::tool_input(&i["u"], i["cap"].as_u64().unwrap() as usize)));
+    check("tool_input", |i| {
+        json!(tool_input::tool_input(
+            &i["u"],
+            i["cap"].as_u64().unwrap() as usize
+        ))
+    });
 }
 #[test]
 fn diff_tool_intent() {
@@ -451,7 +634,11 @@ fn diff_tool_intent() {
 fn tasks_json(t: Option<Vec<turn_pending::TaskCallItem>>) -> Value {
     match t {
         None => Value::Null,
-        Some(v) => Value::Array(v.iter().map(|x| json!({"agent": x.agent, "name": x.name, "task": x.task})).collect()),
+        Some(v) => Value::Array(
+            v.iter()
+                .map(|x| json!({"agent": x.agent, "name": x.name, "task": x.task}))
+                .collect(),
+        ),
     }
 }
 #[test]
@@ -460,7 +647,9 @@ fn diff_pending_label() {
 }
 #[test]
 fn diff_parse_task_call() {
-    check("parse_task_call", |i| tasks_json(turn_pending::parse_task_call(i)));
+    check("parse_task_call", |i| {
+        tasks_json(turn_pending::parse_task_call(i))
+    });
 }
 #[test]
 fn diff_pending_tracker() {
@@ -524,8 +713,21 @@ fn diff_live_turn() {
     use turn_pending::PendingView;
     check("live_turn", |i| {
         let sc = &i["scenario"];
-        let pending: Vec<PendingView> = sc["pending"].as_array().unwrap().iter().map(|p| PendingView { label: s(&p["label"]).into(), elapsed_ms: f(&p["elapsedMs"]) }).collect();
-        let mut t: turn_recovery::LiveTurn<Ev> = turn_recovery::LiveTurn::new(s(&sc["prompt"]), sc["sid"].as_str(), Box::new(move || pending.clone()), sc["req"].as_str());
+        let pending: Vec<PendingView> = sc["pending"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| PendingView {
+                label: s(&p["label"]).into(),
+                elapsed_ms: f(&p["elapsedMs"]),
+            })
+            .collect();
+        let mut t: turn_recovery::LiveTurn<Ev> = turn_recovery::LiveTurn::new(
+            s(&sc["prompt"]),
+            sc["sid"].as_str(),
+            Box::new(move || pending.clone()),
+            sc["req"].as_str(),
+        );
         let mut logs: Map<String, Value> = Map::new();
         let mut cells: HashMap<String, Rc<RefCell<Vec<Value>>>> = HashMap::new();
         let mut atts: HashMap<String, turn_recovery::Attachment> = HashMap::new();
@@ -542,14 +744,16 @@ fn diff_live_turn() {
                         let ty = j["type"].as_str().unwrap_or("").to_string();
                         cell.borrow_mut().push(j);
                         match &throw_on {
-                            Some(w) if *w == ty || (w == "snapshot" && ty == "turn-snapshot") => Err(()),
+                            Some(w) if *w == ty || (w == "snapshot" && ty == "turn-snapshot") => {
+                                Err(())
+                            }
                             _ => Ok(()),
                         }
                     }));
                     atts.insert(name, a);
                 }
                 "detach" => {
-                    let a = atts.get(s(&o["name"])).unwrap().clone();
+                    let a = *atts.get(s(&o["name"])).unwrap();
                     t.detach(&a);
                 }
                 "emit" => t.emit(Ev(o["ev"].clone())),
@@ -557,10 +761,14 @@ fn diff_live_turn() {
                 "setsid" => t.session_id = os(&o["sid"]),
                 "resolve" => t.resolve_permission(s(&o["id"])),
                 "finish" => {
-                    let end = o.get("end").map(|e| turn_recovery::TurnEnd { model: os(&e["model"]), usage_limit: e["usageLimit"].as_bool() });
+                    let end = o.get("end").map(|e| turn_recovery::TurnEnd {
+                        model: os(&e["model"]),
+                        usage_limit: e["usageLimit"].as_bool(),
+                    });
                     t.finish(end);
                 }
-                "count" => probes.push(json!({"subscribers": t.subscriber_count(), "running": t.running()})),
+                "count" => probes
+                    .push(json!({"subscribers": t.subscriber_count(), "running": t.running()})),
                 "snap" => {
                     let st = t.status();
                     probes.push(json!({"snapshot": snap_json(&t.snapshot()), "status": {"turnId": "T", "sessionId": st.session_id, "startedAt": 0, "running": st.running}}));
@@ -572,7 +780,9 @@ fn diff_live_turn() {
                         Value::String(x) => Some(x.clone()),
                         _ => None,
                     };
-                    probes.push(json!({"matches": t.matches(tid.as_deref(), o["requestId"].as_str())}));
+                    probes.push(
+                        json!({"matches": t.matches(tid.as_deref(), o["requestId"].as_str())}),
+                    );
                 }
                 x => panic!("{x}"),
             }

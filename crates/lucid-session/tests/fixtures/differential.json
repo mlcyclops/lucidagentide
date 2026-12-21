@@ -3288,9 +3288,9 @@
     "file": null
    },
    "out": {
-    "image": "q",
-    "mode": "flashlight",
-    "opacity": 0.5
+    "image": "",
+    "mode": "off",
+    "opacity": 0.25
    }
   },
   {
@@ -3298,9 +3298,9 @@
     "file": "{torn"
    },
    "out": {
-    "image": "q",
-    "mode": "flashlight",
-    "opacity": 0.5
+    "image": "",
+    "mode": "off",
+    "opacity": 0.25
    }
   },
   {
@@ -3308,8 +3308,8 @@
     "file": "{\"image\":\"i\",\"mode\":\"ambient\",\"opacity\":0.5}"
    },
    "out": {
-    "image": "q",
-    "mode": "flashlight",
+    "image": "i",
+    "mode": "ambient",
     "opacity": 0.5
    }
   },
@@ -3318,9 +3318,9 @@
     "file": "{\"image\":5,\"mode\":\"flashlight\",\"opacity\":\"x\"}"
    },
    "out": {
-    "image": "q",
+    "image": "",
     "mode": "flashlight",
-    "opacity": 0.5
+    "opacity": 0.25
    }
   },
   {
@@ -3328,9 +3328,9 @@
     "file": "{\"image\":\"i\",\"mode\":\"bogus\",\"opacity\":2}"
    },
    "out": {
-    "image": "q",
-    "mode": "flashlight",
-    "opacity": 0.5
+    "image": "i",
+    "mode": "off",
+    "opacity": 0.25
    }
   },
   {
@@ -3338,9 +3338,9 @@
     "file": "{\"image\":\"i\",\"mode\":\"flashlight\",\"opacity\":1}"
    },
    "out": {
-    "image": "q",
+    "image": "i",
     "mode": "flashlight",
-    "opacity": 0.5
+    "opacity": 1
    }
   },
   {
@@ -3348,9 +3348,9 @@
     "file": "{\"image\":\"i\",\"opacity\":0}"
    },
    "out": {
-    "image": "q",
-    "mode": "flashlight",
-    "opacity": 0.5
+    "image": "i",
+    "mode": "off",
+    "opacity": 0.25
    }
   },
   {
@@ -3358,9 +3358,9 @@
     "file": "[]"
    },
    "out": {
-    "image": "q",
-    "mode": "flashlight",
-    "opacity": 0.5
+    "image": "",
+    "mode": "off",
+    "opacity": 0.25
    }
   },
   {
@@ -3368,9 +3368,9 @@
     "file": ""
    },
    "out": {
-    "image": "é日",
+    "image": "",
     "mode": "off",
-    "opacity": 0.3
+    "opacity": 0.25
    }
   },
   {
@@ -3378,9 +3378,9 @@
     "file": "{\"image\":\"i\",\"mode\":\"ambient\"}"
    },
    "out": {
-    "image": "é日",
-    "mode": "off",
-    "opacity": 0.3
+    "image": "i",
+    "mode": "ambient",
+    "opacity": 0.25
    }
   },
   {
@@ -3389,8 +3389,8 @@
    },
    "out": {
     "image": "é日",
-    "mode": "off",
-    "opacity": 0.3
+    "mode": "flashlight",
+    "opacity": 0.1
    }
   }
  ],
@@ -3417,7 +3417,11 @@
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "data:x",
+     "mode": "ambient",
+     "opacity": 0.5
+    }
    }
   },
   {
@@ -3434,13 +3438,17 @@
      {
       "ok": true,
       "data": {
-       "image": "data:x",
-       "mode": "flashlight",
-       "opacity": 0.5
+       "image": "",
+       "mode": "off",
+       "opacity": 0.25
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "",
+     "mode": "off",
+     "opacity": 0.25
+    }
    }
   },
   {
@@ -3467,8 +3475,8 @@
       "ok": true,
       "data": {
        "image": "a",
-       "mode": "flashlight",
-       "opacity": 0.5
+       "mode": "off",
+       "opacity": 0.25
       }
      },
      {
@@ -3476,7 +3484,7 @@
       "data": {
        "image": "a",
        "mode": "flashlight",
-       "opacity": 0.5
+       "opacity": 0.25
       }
      },
      {
@@ -3496,7 +3504,11 @@
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "",
+     "mode": "off",
+     "opacity": 0.9
+    }
    }
   },
   {
@@ -3521,7 +3533,11 @@
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "a",
+     "mode": "off",
+     "opacity": 0.25
+    }
    }
   },
   {
@@ -3567,7 +3583,11 @@
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "a",
+     "mode": "off",
+     "opacity": 1
+    }
    }
   },
   {
@@ -3590,7 +3610,7 @@
       "data": {
        "image": "é日",
        "mode": "ambient",
-       "opacity": 1
+       "opacity": 0.25
       }
      },
      {
@@ -3598,11 +3618,15 @@
       "data": {
        "image": "é日",
        "mode": "off",
-       "opacity": 1
+       "opacity": 0.25
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "é日",
+     "mode": "off",
+     "opacity": 0.25
+    }
    }
   },
   {
@@ -3619,8 +3643,8 @@
      {
       "ok": true,
       "data": {
-       "image": "é日",
-       "mode": "off",
+       "image": "keep",
+       "mode": "ambient",
        "opacity": 0.3
       }
      }
@@ -3628,7 +3652,7 @@
     "fileAfter": {
      "image": "keep",
      "mode": "ambient",
-     "opacity": 0.7
+     "opacity": 0.3
     }
    }
   },
@@ -3676,7 +3700,7 @@
       "data": {
        "image": "a",
        "mode": "ambient",
-       "opacity": 0.3
+       "opacity": 0.25
       }
      },
      {
@@ -3684,11 +3708,15 @@
       "data": {
        "image": "b",
        "mode": "ambient",
-       "opacity": 0.3
+       "opacity": 0.25
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "b",
+     "mode": "ambient",
+     "opacity": 0.25
+    }
    }
   },
   {
@@ -3707,13 +3735,13 @@
       "data": {
        "image": "",
        "mode": "off",
-       "opacity": 0.3
+       "opacity": 0.4
       }
      }
     ],
     "fileAfter": {
-     "image": "z",
-     "mode": "ambient",
+     "image": "",
+     "mode": "off",
      "opacity": 0.4
     }
    }
@@ -3750,7 +3778,11 @@
       }
      }
     ],
-    "fileAfter": null
+    "fileAfter": {
+     "image": "q",
+     "mode": "flashlight",
+     "opacity": 0.5
+    }
    }
   }
  ],

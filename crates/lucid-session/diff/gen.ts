@@ -9,10 +9,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..");
 const d = (m: string) => join(root, "desktop", m);
 
-// chat_bg reads homedir() at import time: point it at a scratch dir BEFORE importing.
-const scratch = mkdtempSync(join(tmpdir(), "lucid-session-gen-"));
-process.env.HOME = scratch;
-process.env.USERPROFILE = scratch;
+// chat_bg reads homedir() at import time and Bun caches it at startup, so re-exec with HOME pointed at a scratch dir.
+const scratch = process.env.LUCID_GEN_SCRATCH ?? mkdtempSync(join(tmpdir(), "lucid-session-gen-"));
+if (!process.env.LUCID_GEN_SCRATCH) {
+  const r = Bun.spawnSync([process.execPath, fileURLToPath(import.meta.url)], { env: { ...process.env, HOME: scratch, USERPROFILE: scratch, LUCID_GEN_SCRATCH: scratch }, stdout: "inherit", stderr: "inherit" });
+  rmSync(scratch, { recursive: true, force: true });
+  process.exit(r.exitCode ?? 1);
+}
+if (!(await import("node:os")).homedir().startsWith(scratch)) throw new Error("homedir() is not the scratch dir; refusing to touch the real home");
 
 const ailocRead = await import(d("ailoc_read.ts"));
 const ailocLog = await import(d("ailoc_log.ts"));

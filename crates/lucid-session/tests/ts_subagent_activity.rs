@@ -410,14 +410,14 @@ fn real_io_over_a_temp_dir() {
 
 #[test]
 fn step_labels_clip_with_an_ellipsis_and_collapse_whitespace() {
-    let long = format!("a  b\n\tc {}", "z".repeat(400));
+    let long = format!("a  b\n\tc {}", "xy".repeat(200));
     let p = parse_subagent_transcript(
         &msg("assistant", json!([{"type":"text","text":long}])),
         STEP_CAP,
     );
     let l = &p.steps[0].label;
     assert_eq!(l.chars().count(), 180);
-    assert!(l.starts_with("a b c zzz") && l.ends_with('\u{2026}'));
+    assert!(l.starts_with("a b c xyxy") && l.ends_with('\u{2026}'));
     let p = parse_subagent_transcript(
         &msg(
             "assistant",
