@@ -294,6 +294,17 @@ export function resolveSeason(prefs: SeasonPrefs, now: Date): SeasonDef | null {
   return prefs.auto ? activeSeason(now) : null;
 }
 
+/** PURE: the special-theme prefs after the user explicitly picks a base theme in Settings. A pick is the user
+ *  saying "this theme now", so a special theme that would paint over it is turned off: a pinned season is
+ *  unpinned, and the calendar switch goes off when it has a season live today (it would repaint the holiday
+ *  at once). With no special theme on screen nothing changes, so the calendar keeps working for later
+ *  holidays. `turnedOff` names the season the user stops seeing, for the notice. */
+export function seasonPrefsAfterThemePick(prefs: SeasonPrefs, now: Date): { prefs: SeasonPrefs; turnedOff: SeasonDef | null } {
+  const shown = resolveSeason(prefs, now);
+  if (!shown) return { prefs, turnedOff: null };
+  return { prefs: { auto: prefs.auto && !activeSeason(now), pick: "" }, turnedOff: shown };
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "Nov 8 - 11" or "Dec 31 - Jan 2", for the picker's date column. */

@@ -9,6 +9,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import { CHANNEL_ENV } from "../harness/omp/engine_channel.ts";
 import { FleetLaneManager, type LaneEvent } from "./fleet_lanes.ts";
 import type { SystemSnapshot } from "./system_profile.ts";
 import { DurationHistory } from "./turn_progress.ts";
@@ -72,6 +73,69 @@ test("a gate-less argv refuses the lane by NAME and creates nothing", async () =
   expect(r.reason).toBe(refusal);
   expect(r.lane).toBeUndefined();
   expect((await live.status()).lanes).toEqual([]); // no orphan lane in the map
+}, TIMEOUT);
+
+// P-SANDBOX.21 (ADR-0826): lanes run in the main session's sandbox. The lane runs what `contain` returns, and a
+// lane managed policy refuses (it requires isolation the machine cannot give) is a named refusal with no lane.
+test("a lane runs the spawn the sandbox returns for it, with its own id and folder", async () => {
+  const seen: { laneId: string; cmd: string; args: string[]; cwd: string; copy: string | null }[] = [];
+  let released = 0;
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [join(import.meta.dir, "no-such-agent.ts")] }), // would die if run as is
+    // ADR-0826 amendment 2: `release` (the MXC request file) runs once the agent has spoken, exactly once.
+    contain: async (laneId, spawn, cwd, copy) => { seen.push({ laneId, cmd: spawn.cmd, args: spawn.args, cwd, copy }); return { ...spawn, args: [FAKE], release: () => { released++; } }; },
+    masterModel: () => "master-model-a",
+    sample: async () => healthy,
+  });
+  const r = await live.spawn({ cwd: import.meta.dir });
+  expect(r.ok).toBe(true);
+  expect(r.lane!.status).toBe("awaiting-input");
+  expect(seen).toEqual([{ laneId: r.lane!.id, cmd: "bun", args: [join(import.meta.dir, "no-such-agent.ts")], cwd: import.meta.dir, copy: null }]);
+  expect(released).toBe(1);
+}, TIMEOUT);
+
+// ADR-0826 amendment 3: a contained lane that is this engine's own child (no holder) gets a channel key the engine
+// knows it by, and no agent token: its git then runs in its own folder, never in the main workspace.
+test("a contained lane with no holder calls back on its own channel, without the engine's agent token", async () => {
+  const token = "e".repeat(64);
+  const before = process.env.LUCID_GIT_URL;
+  process.env.LUCID_GIT_URL = `http://127.0.0.1:9/api/git/exec?t=${token}`;
+  try {
+    const envs: Record<string, string | undefined>[] = [];
+    live = new FleetLaneManager({
+      argv: () => ({ cmd: "bun", args: [FAKE] }),
+      contain: async (_laneId, spawn) => { envs.push(spawn.env); return spawn; },
+      masterModel: () => "master-model-a",
+      sample: async () => healthy,
+    });
+    const r = await live.spawn({ cwd: import.meta.dir });
+    expect(r.ok).toBe(true);
+    const env = envs[0]!;
+    expect(env.LUCID_GIT_URL).toBe("http://127.0.0.1:9/api/git/exec?t=");
+    expect(Object.values(env).some((v) => v?.includes(token))).toBe(false);
+    const key = env[CHANNEL_ENV]!;
+    expect(live.channels.knows(r.lane!.id, key)).toBe(true);
+    expect(live.laneGitScope(r.lane!.id)).toEqual({ folder: import.meta.dir, worktree: null });
+    await live.remove(r.lane!.id, true).ended;
+    expect(live.channels.knows(r.lane!.id, key)).toBe(false); // its channel ends with it
+  } finally {
+    if (before === undefined) delete process.env.LUCID_GIT_URL; else process.env.LUCID_GIT_URL = before;
+  }
+}, TIMEOUT);
+
+test("a lane the sandbox refuses is a named refusal and leaves no orphan lane", async () => {
+  const refusal = "managed policy requires runtime isolation, but no isolating runtime is available";
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }),
+    contain: async () => { throw new Error(refusal); },
+    masterModel: () => "master-model-a",
+    sample: async () => healthy,
+  });
+  const r = await live.spawn({ cwd: import.meta.dir });
+  expect(r.ok).toBe(false);
+  expect(r.reason).toContain(refusal);
+  expect(r.lane).toBeUndefined();
+  expect((await live.status()).lanes).toEqual([]);
 }, TIMEOUT);
 
 // P-FLEET.L17 (found live): Recover handed omp a model id it did not know, the handshake failed, and the
@@ -173,13 +237,23 @@ test("promote MID-TURN carries the in-flight output (tools + text); an idle lane
   live = manager({ mode: "midturn" });
   const r = await live.spawn({ cwd: import.meta.dir });
   const firstToken = Promise.withResolvers<void>();
-  const turn = live.prompt(r.lane!.id, "long task", (e) => { if (e.type === "token") firstToken.resolve(); });
+  const events: LaneEvent[] = [];
+  const turn = live.prompt(r.lane!.id, "long task", (e) => { events.push(e); if (e.type === "token") firstToken.resolve(); });
   await firstToken.promise; // the chunk crossing the real subprocess boundary IS the mid-turn signal
   const mid = live.promote(r.lane!.id);
   expect(mid.ok).toBe(true);
   expect(mid.lane!.status).toBe("working");
   expect(mid.transcript?.map((t) => t.role)).toEqual(["user"]); // the running turn is not settled yet
-  expect(mid.live).toEqual({ text: "so far: ", tools: ["read notes.md"] });
+  expect(mid.live?.text).toBe("so far: ");
+  // Full records, not bare titles: the composer renders them at the fleet card's detail. The fake's call arrives
+  // already completed, so the record is settled (ok) with its call id, the key the watch settles chips by.
+  expect(mid.live?.tools).toEqual([{ id: "call-mid-1", name: "read", detail: "read notes.md", ok: true }]);
+  // The stream carried that call as its first and only event, already done (ADR-0830): the watched view draws it
+  // settled from this event (lane_thread.laneToolStep), so live and seeded views show the same call.
+  expect(events.filter((e) => e.type === "tool")).toEqual([{ type: "tool", id: "call-mid-1", status: "done", name: "read", detail: "read notes.md" }]);
+  // A copy: editing what promote returned never reaches the lane's own records.
+  mid.live!.tools[0]!.detail = "edited";
+  expect(live.promote(r.lane!.id).live?.tools[0]?.detail).toBe("read notes.md");
   live.cancel(r.lane!.id);
   await turn;
   const idle = live.promote(r.lane!.id);
@@ -216,6 +290,54 @@ test("stop kills the lane and dies as a deny for any open ask; stopped lanes ref
 }, TIMEOUT);
 
 // ── P-FLEET.L4 (ADR-0274): fault tolerance + recovery spawns ─────────────────────────────────────────
+
+test("a promoted lane survives both reported silence intervals during compaction, then a real stall recovers once", async () => {
+  let now = 1_700_000_000_000;
+  live = manager({ mode: "compact", now: () => now });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  live.promote(id);
+  const started = Promise.withResolvers<void>();
+  const turn = live.prompt(id, "long session", (e) => { if (e.type === "usage") started.resolve(); });
+  await started.promise;
+  for (const elapsed of [180_000, 429_000, 439_000, 490_000]) {
+    now = 1_700_000_000_000 + elapsed;
+    expect(await live.healthTick()).toEqual([]);
+    expect(live.healthReport()[0]!.reason).toMatch(/compacting/);
+    expect((await live.status()).lanes[0]!.progress?.liveness.state).toBe("working");
+  }
+  live.cancel(id);
+  await turn;
+  const events: LaneEvent[] = [];
+  const stalled = live.prompt(id, "finish it", (e) => events.push(e));
+  delete process.env.FAKE_ACP_MODE;
+  now += 439_000;
+  const tick = live.healthTick();
+  expect(await live.healthTick()).toEqual([]);
+  expect((await tick)[0]?.action).toBe("recover");
+  await stalled;
+  expect(events.filter((e) => e.type === "health" && e.needsUser)).toHaveLength(1);
+  expect(events.some((e) => e.type === "error")).toBe(false);
+  expect(live.laneTranscript(id).some((t) => t.error)).toBe(false);
+  const retry: LaneEvent[] = [];
+  await live.retry(id, (e) => retry.push(e));
+  expect(retry.flatMap((e) => e.type === "token" ? [e.text] : []).join("")).toContain("finish it");
+  expect((await live.status()).lanes[0]).toMatchObject({ status: "done", respawns: 1 });
+}, TIMEOUT);
+
+test("a failed watchdog replacement reports the launch failure, not a successful restart", async () => {
+  let now = 1_700_000_000_000;
+  live = manager({ mode: "hang", now: () => now });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  const events: LaneEvent[] = [];
+  const turn = live.prompt(id, "keep this", (e) => events.push(e));
+  process.env.FAKE_ACP_MODE = "badmodel";
+  now += 429_000;
+  await live.healthTick();
+  await turn;
+  expect(events.some((e) => e.type === "error" && /unknown acp model/i.test(e.message))).toBe(true);
+  expect(events.some((e) => e.type === "health" && e.needsUser)).toBe(false);
+  expect((await live.status()).lanes[0]!.status).toBe("error");
+}, TIMEOUT);
 
 test("a mid-turn CRASH lands error event-driven (no clock), and the next prompt recovers WITH MEMORY", async () => {
   // The child streams half a thought then dies without answering session/prompt. acp.ts die() must

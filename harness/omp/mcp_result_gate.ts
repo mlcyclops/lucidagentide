@@ -31,6 +31,7 @@
 // NEVER THROWS. omp skips a handler that throws and passes the result on unchanged, so every failure in
 // the handler becomes a withheld result instead.
 
+import type { UserContentBlock } from "@oh-my-pi/pi-ai";
 import type { createAgentSession } from "@oh-my-pi/pi-coding-agent";
 import type { TrustLabel } from "../contracts.ts";
 import { DEFAULT_POLICY, scanAndDecide, type GateDecision } from "../security/gate.ts";
@@ -64,13 +65,15 @@ export interface ToolResultMeta {
   details?: unknown;
 }
 
-/** Content blocks in a tool result (text is scanned; images pass through untouched). */
+/** Content blocks the gates hand back (text is scanned; images pass through untouched). */
 export interface McpTextContent { type: "text"; text: string }
 export interface McpImageContent { type: "image"; data: string; mimeType: string }
 export type McpContent = McpTextContent | McpImageContent;
 
-/** The tool_result slice the gate consumes (structurally compatible with omp's ToolResultEvent). */
-export interface ToolResultInput extends ToolResultMeta { content: McpContent[]; input?: unknown }
+/** The tool_result slice the gate consumes (structurally compatible with omp's ToolResultEvent). Its blocks
+ *  are omp's own union: since omp 19.6.0 that includes audio and video references, which no scanner reads,
+ *  so both gates rebuild a result from its text and images only and those blocks never pass through. */
+export interface ToolResultInput extends ToolResultMeta { content: UserContentBlock[]; input?: unknown }
 
 /** The replacement result the gate returns (structurally compatible with omp's ToolResultEventResult). */
 /** `trust` (P-CAP.1b) is the label the content was let through with. It is for this file's own handler,

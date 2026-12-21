@@ -772,6 +772,49 @@ type ReadKey = (String, String);
 /// (minute, count, routes) of the reads of one `ReadKey`.
 type ReadCount = (i64, u64, BTreeMap<String, u64>);
 
+// At most 16 relays per worker per minute, sharing one timeout across a relay's health reads.
+const COUNT_WORKERS: usize = 4;
+const COUNT_RELAYS: usize = COUNT_WORKERS * 16;
+const COUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+struct CountTarget {
+    id: String,
+    product: Product,
+    enrollment: String,
+}
+
+impl CountTarget {
+    fn eligible(r: &RelayRecord) -> bool {
+        matches!(r.state, RelayState::Active | RelayState::Unconfirmed) && r.scopes.iter().any(|s| s == "read-health")
+    }
+
+    fn current(&self, r: &RelayRecord) -> bool {
+        Self::eligible(r) && r.product == self.product && r.enrollment == self.enrollment
+    }
+}
+
+#[derive(Default)]
+struct CountRefresh {
+    next: usize,
+    // The last worker releases the batch, including on unwind or a failed spawn.
+    running: Weak<Vec<CountTarget>>,
+}
+
+impl CountRefresh {
+    fn start(&mut self, mut targets: Vec<CountTarget>) -> Option<Arc<Vec<CountTarget>>> {
+        if targets.is_empty() || self.running.strong_count() != 0 {
+            return None;
+        }
+        let n = targets.len();
+        targets.rotate_left(self.next % n);
+        targets.truncate(COUNT_RELAYS);
+        self.next = (self.next + targets.len()) % n;
+        let batch = Arc::new(targets);
+        self.running = Arc::downgrade(&batch);
+        Some(batch)
+    }
+}
+
 /// One fleet console's section.
 pub struct Fleet {
     console: Weak<Console>,
@@ -779,6 +822,7 @@ pub struct Fleet {
     pub console_id: String,
     pub cfg: FleetOpen,
     registry: Mutex<Registry>,
+    count_refresh: Mutex<CountRefresh>,
     /// `fleet-relays.json` did not read back: the management port stays closed (0, invariant 20).
     registry_unreadable: bool,
     book: Mutex<FleetBook>,
@@ -1247,6 +1291,7 @@ impl Fleet {
                 console_id,
                 cfg,
                 registry: Mutex::new(registry),
+                count_refresh: Mutex::default(),
                 registry_unreadable,
                 book: Mutex::new(book),
                 link: OnceLock::new(),
@@ -1300,7 +1345,7 @@ impl Fleet {
             if let Some(e) = w.upgrade() {
                 match credential {
                     Some((org, id)) => e.credential_changed(org, id),
-                    None => e.refresh(crate::codec::now_ms().div_euclid(1000)),
+                    None => e.policy_changed(crate::codec::now_ms().div_euclid(1000)),
                 }
             }
         }));
@@ -2344,24 +2389,22 @@ impl Fleet {
         self.book.lock().approvals.contains_key(id)
     }
 
-    /// Mark an AC-1 approval row decided.
-    fn decide(&self, c: &Console, id: &str, who: &Who, ran: &Result<Value, ApiError>, t: i64) {
-        let mut inner = c.inner.lock();
-        if let Some(a) = inner.book.approvals.iter_mut().find(|a| str_of(a.get("id")) == Some(id)) {
-            a.insert("decided_by".into(), Value::from(who.email.as_str()));
-            a.insert("decided_at".into(), Value::from(t));
-            match ran {
-                Ok(_) => {
-                    a.insert("state".into(), Value::from("done"));
-                    a.insert("result".into(), json!({ "ok": true }));
-                }
-                Err(e) => {
-                    a.insert("state".into(), Value::from("failed"));
-                    a.insert("result".into(), json!({ "code": e.code, "error": e.message }));
-                }
-            }
+    /// Lock order is the same as save_book: fleet binding, then console row. Do not hold either over a call.
+    fn claim_decision(&self, c: &Console, who: &Who, request: &crate::console_approvals::Approval, binding: &Value, method: &str, expires: i64) -> Result<i64, ApiError> {
+        let id = str_of(request.row.get("id")).unwrap_or("");
+        let book = self.book.lock();
+        if book.approvals.get(id) != Some(binding) || binding.get("done") == Some(&Value::Bool(true))
+            || binding.get("params") != Some(request.params()) || binding.get("requestedAt") != request.row.get("requested_at")
+        {
+            return Err(ApiError::of("gone"));
         }
-        let _ = c.save_book(&mut inner);
+        let signer = crate::console_webauthn::credential_id(&binding["credential"]).map_err(|_| ApiError::of("stepup-failed"))?;
+        let listed = |email: &str, key: &str| book.roster.iter().any(|entry| entry["role"] == "admin" && entry["email"] == email && entry["credentialId"] == key);
+        let signer = b64u(&signer);
+        if !listed(&who.email, method) || !listed(request.requester(), &signer) {
+            return Err(ApiError::of("not-eligible"));
+        }
+        c.claim_approval(who, request, method, expires, Some(&signer))
     }
 
     /// POST approvals/approve {id, stepup} of a fleet approval (4.7): the approver is checked as AC-1 does, then
@@ -2370,29 +2413,41 @@ impl Fleet {
         let who = r.who()?;
         let t = r.t;
         let id = str_of(r.params.get("id")).unwrap_or("").to_owned();
-        let (action, target, _shown, requester) = c.approval_for_approver(who, &id, t)?;
+        let request = c.approval_for_approver(who, &id, t)?;
+        let (action, target, params, requester) = (request.action(), request.target(), request.params(), request.requester());
         let binding = self.book.lock().approvals.get(&id).cloned().ok_or_else(|| ApiError::of("gone"))?;
-        let kind = str_of(binding.get("kind")).unwrap_or("").to_owned();
-        let params = binding.get("params").cloned().unwrap_or(Value::Null);
+        let kind = str_of(binding.get("kind")).unwrap_or("");
         let (cer_id, credential) = Self::stepup_of(r)?;
-        let cer = c.fleet_ceremony_take(who, &cer_id, t)?;
-        let request_cred = binding.get("credential").cloned().unwrap_or(Value::Null);
-        let requested_at = binding.get("requestedAt").and_then(Value::as_i64).unwrap_or(0);
-        let ran: Result<Value, ApiError> = match kind.as_str() {
+        let cer = c.fleet_ceremony_take(who, &cer_id, request.now())?;
+        if cer.action != "approvals.approve" || cer.target != id {
+            return Err(ApiError::of("stepup-failed"));
+        }
+        let request_cred = &binding["credential"];
+        let requested_at = binding.get("requestedAt").and_then(Value::as_i64).ok_or_else(|| ApiError::of("gone"))?;
+        let claim = || {
+            let method = c.verify_fleet_assertion(who, &credential, &cer.challenge, r.origin, request.now())?;
+            c.refresh_decider(who, r.origin, &request)?;
+            self.claim_decision(c, who, &request, &binding, &method, cer.expires)
+        };
+        let t;
+        let ran: Result<Value, ApiError> = match kind {
             "call" => {
                 let relay = str_of(binding.get("relay")).unwrap_or("").to_owned();
-                let ch = crate::fleet_trust::approval_challenge(&self.console_id, &id, &action, &target, &params, &requester, requested_at, &cer.targets);
-                if !(cer.kind == FleetKind::Stepup && cer.action == "approvals.approve" && ch.is_some_and(|ch| crate::console_webauthn::same_bytes(&ch, &cer.challenge)) && cer.targets.iter().any(|(x, _)| *x == relay)) {
+                let ch = crate::fleet_trust::approval_challenge(&self.console_id, &id, action, target, params, requester, requested_at, &cer.targets);
+                let path = str_of(binding.get("path")).unwrap_or("");
+                let spec = phase1_spec("POST", path).ok_or_else(|| ApiError::of("fleet-route"))?;
+                if !(cer.kind == FleetKind::Stepup && ch.is_some_and(|ch| crate::console_webauthn::same_bytes(&ch, &cer.challenge))
+                    && cer.targets.len() == 1 && cer.targets[0].0 == relay && request.row.get("relays") == Some(&json!([relay]))
+                    && action == spec.action && target == crate::console::target_of(spec, params)) {
                     return Err(ApiError::of("stepup-failed"));
                 }
-                c.verify_fleet_assertion(who, &credential, &cer.challenge, r.origin, t)?;
-                let nonce = cer.targets.iter().find(|(x, _)| *x == relay).map(|(_, n)| n.clone()).unwrap_or_default();
+                t = claim()?;
+                let nonce = &cer.targets[0].1;
                 let auth = json!({
                     "mode": "two",
                     "request": { "credential": request_cred, "approvalId": id, "requestedAt": requested_at, "requestedBy": requester },
                     "approve": { "credential": credential, "nonce": nonce, "targets": crate::fleet_trust::targets_value(&cer.targets) },
                 });
-                let path = str_of(binding.get("path")).unwrap_or("").to_owned();
                 let frame = json!({ "method": "POST", "path": path, "query": "", "body": params, "caller": { "email": requester, "role": "admin" }, "auth": auth });
                 let ran = self.send(&relay, "call", frame, CALL_MS).and_then(|a| {
                     let status = a.get("status").and_then(Value::as_u64).unwrap_or(502) as u16;
@@ -2408,33 +2463,38 @@ impl Fleet {
                     Err(e) if e.code == "fleet-confirm" => ("waiting", Some(e.code)),
                     Err(e) => ("refused", Some(e.code)),
                 };
-                self.audit_call(c, &requester, &relay, &action, &target, result, code, Some(&id), "two", r.ip, t);
+                self.audit_call(c, requester, &relay, action, target, result, code, Some(&id), "two", r.ip, t);
                 ran
             }
             "roster" | "policy" => {
-                let (seq, hash) = (binding.get("seq").and_then(Value::as_u64).unwrap_or(0), hash_of(binding.get("hash")).unwrap_or([0u8; 32]));
+                let seq = binding.get("seq").and_then(Value::as_u64).ok_or_else(|| ApiError::of("gone"))?;
+                let hash = hash_of(binding.get("hash")).ok_or_else(|| ApiError::of("gone"))?;
                 let want = if kind == "roster" { crate::fleet_trust::roster_endorse_challenge(&self.console_id, seq, &hash) } else { crate::fleet_trust::policy_endorse_challenge(&self.console_id, seq, &hash) };
                 let k = if kind == "roster" { FleetKind::Roster } else { FleetKind::Policy };
                 if !(cer.kind == k && cer.seq == seq && crate::console_webauthn::same_bytes(&want, &cer.challenge)) {
                     return Err(ApiError::of("stepup-failed"));
                 }
-                c.verify_fleet_assertion(who, &credential, &cer.challenge, r.origin, t)?;
+                t = claim()?;
                 if kind == "roster" {
-                    let adds: Vec<Value> = binding.get("adds").and_then(Value::as_array).cloned().unwrap_or_default();
-                    self.apply_endorsed(c, seq, &hash, &adds, vec![request_cred, credential], t).map(|s| json!({ "ok": true, "seq": s }))
+                    match self.pending_add(c) {
+                        Some((s, h, adds)) if s == seq && h == hash && action == "fleet.roster.endorse" && target == seq.to_string()
+                            && params.get("seq").and_then(Value::as_u64) == Some(seq) && binding.get("adds").and_then(Value::as_array) == Some(&adds) => {
+                            self.apply_endorsed(c, seq, &hash, &adds, vec![request_cred.clone(), credential], t).map(|s| json!({ "ok": true, "seq": s }))
+                        }
+                        _ => Err(ApiError::with("stale", "Nothing was changed: the keys changed since this was asked.")),
+                    }
                 } else {
-                    let policy = binding.get("policy").cloned().unwrap_or(Value::Null);
-                    let stale = self.policy_binding(&policy).is_none_or(|(s, h)| s != seq || h != hash);
-                    if stale {
+                    let policy = &binding["policy"];
+                    if self.policy_after(c, action, params).as_ref() != Some(policy) || self.policy_binding(policy) != Some((seq, hash)) {
                         Err(ApiError::with("stale", "Nothing was changed: the policy changed since this was asked."))
                     } else {
-                        c.execute(&action, &target, &params, &requester, Some(&who.email), t).and_then(|_| self.chain_policy(c, policy, vec![request_cred, credential], t).map(|s| json!({ "ok": true, "seq": s })))
+                        c.execute(action, target, params, requester, Some(&who.email), t).and_then(|_| self.chain_policy(c, policy.clone(), vec![request_cred.clone(), credential], t).map(|s| json!({ "ok": true, "seq": s })))
                     }
                 }
             }
-            _ => Err(ApiError::of("gone")),
+            _ => return Err(ApiError::of("gone")),
         };
-        self.decide(c, &id, who, &ran, t);
+        c.finish_approval(&request, who, &ran, false)?;
         {
             let mut book = self.book.lock();
             if let Some(b) = book.approvals.get_mut(&id) {
@@ -2442,10 +2502,10 @@ impl Fleet {
                 b["at"] = Value::from(t);
                 b["credential"] = Value::Null;
             }
-            let _ = self.save_book(c, &book);
+            self.save_book(c, &book)?;
         }
-        let mut rec = Record::new(&requester, &action, if ran.is_ok() { "ok" } else { "failed" });
-        rec.target = Some(target.clone());
+        let mut rec = Record::new(requester, action, if ran.is_ok() { "ok" } else { "failed" });
+        rec.target = Some(target.to_owned());
         rec.approval = Some(id.clone());
         rec.detail = json!({ "approved_by": who.email, "fleet": kind });
         c.record(rec, t);
@@ -2610,7 +2670,13 @@ impl Fleet {
             if rec.state != RelayState::Active {
                 return Err(relay_words("relay-unconfirmed", &rec.name));
             }
-            crate::fleet_trust::write_scopes_ok(row, &rec.scopes).map_err(scope_err)?;
+            if row.health == crate::fleet_trust::Health::Write {
+                crate::fleet_trust::write_scopes_ok(row, &rec.scopes).map_err(scope_err)?;
+            } else if crate::fleet_trust::read_projection(row, &rec.scopes).map_err(scope_err)? != crate::fleet_trust::Projection::Full {
+                // A POST read (`logs/export`, `audit/export`): the relay serves it as a read with the full scopes and a
+                // fleet step-up (fleet_exec `export_read`), so the console asks the same instead of the write scopes.
+                return Err(scope_err(crate::fleet_trust::Refused::scope("people")));
+            }
             if c.profile_high() && (rec.profile != "high" || !rec.fips) {
                 return Err(ApiError::of("fleet-profile"));
             }
@@ -3629,7 +3695,6 @@ impl Fleet {
         self.flush_reads(c, t);
         self.sync_roster(c, t);
         self.people.tick(t);
-        self.refresh_counts();
         self.license_reminders(c, t);
         self.meet_tick(c, t);
         let (roster_seq, policy_seq) = {
@@ -3642,6 +3707,10 @@ impl Fleet {
             r.behind_since = if behind { r.behind_since.or(Some(t)) } else { None };
         }
         let _ = self.save_registry(&reg);
+        drop(reg);
+        if let Some(fleet) = c.fleet() {
+            fleet.refresh_counts(c);
+        }
     }
 
     /// AC-2a 8.1 "License reminders" (revision 3.4, R42-6): for each live relay, from its last pushed license (`exp`,
@@ -3714,35 +3783,59 @@ impl Fleet {
         }
     }
 
-    /// 8.2: `nodes` and `services` from the latest `read-health` reads, refreshed each minute while connected.
-    fn refresh_counts(&self) {
-        let ids: Vec<(String, Product)> = self.registry.lock().relays.values().filter(|r| r.state.live() && r.state != RelayState::Pending).map(|r| (r.id.clone(), r.product)).collect();
-        for (id, product) in ids {
-            if !self.connected(&id) {
-                continue;
+    /// 8.2: rotate a bounded set of connected relays each minute. Never wait for a reply on the minute thread.
+    fn refresh_counts(self: &Arc<Self>, c: &Console) {
+        let Some(link) = self.link.get() else { return };
+        let mut targets: Vec<_> = self.registry.lock().relays.values().filter(|r| CountTarget::eligible(r))
+            .map(|r| CountTarget { id: r.id.clone(), product: r.product, enrollment: r.enrollment.clone() }).collect();
+        targets.retain(|r| link.connected(&r.id));
+        let Some(batch) = self.count_refresh.lock().start(targets) else { return };
+        for slot in 0..COUNT_WORKERS.min(batch.len()) {
+            let (fleet, batch, link) = (Arc::downgrade(self), batch.clone(), link.clone());
+            let spawned = std::thread::Builder::new().name("fleet-counts".into()).spawn(move || {
+                for target in batch.iter().skip(slot).step_by(COUNT_WORKERS) {
+                    let Some(fleet) = fleet.upgrade() else { break };
+                    fleet.read_counts(&*link, target);
+                }
+            });
+            if let Err(e) = spawned {
+                c.logger.ops("fleet.counts-thread-failed", &Fields::new().with("why", e.to_string()), Level::Error);
             }
-            let read = |path: &str| -> Option<Value> {
-                let frame = json!({ "method": "GET", "path": path, "query": "", "body": {}, "caller": { "email": "console", "role": "viewer" }, "auth": null });
-                let a = self.send(&id, "call", frame, CALL_MS).ok()?;
-                (a.get("status").and_then(Value::as_u64) == Some(200)).then(|| a.get("body").cloned()).flatten()
-            };
-            let (counts, servers, push) = match product {
-                Product::Spokes => (read("spokes/counts"), None, None),
-                Product::Meet => (read("meet/counts"), read("meet/servers"), read("meet/push")),
-            };
-            let mut reg = self.registry.lock();
-            if let Some(r) = reg.relays.get_mut(&id) {
-                if let Some(v) = counts {
-                    r.counts = v;
-                }
-                if let Some(v) = servers {
-                    r.servers = v;
-                }
-                if let Some(v) = push {
-                    r.push = v;
-                }
-                let _ = self.save_registry(&reg);
+        }
+    }
+
+    fn read_counts(&self, link: &dyn FleetLink, target: &CountTarget) {
+        let started = std::time::Instant::now();
+        let read = |path: &str| -> Option<Value> {
+            if !self.registry.lock().relays.get(&target.id).is_some_and(|r| target.current(r)) {
+                return None;
             }
+            let timeout = COUNT_TIMEOUT.checked_sub(started.elapsed())?.as_millis() as u64;
+            if timeout == 0 {
+                return None;
+            }
+            let frame = json!({ "method": "GET", "path": path, "query": "", "body": {}, "caller": { "email": "console", "role": "viewer" }, "auth": null });
+            let mut a = link.request(&target.id, "call", frame, timeout).ok()?;
+            if started.elapsed() >= COUNT_TIMEOUT || a.get("status").and_then(Value::as_u64) != Some(200) {
+                return None;
+            }
+            a.get_mut("body").map(Value::take)
+        };
+        let (counts, servers, push) = match target.product {
+            Product::Spokes => (read("spokes/counts"), None, None),
+            Product::Meet => (read("meet/counts"), read("meet/servers"), read("meet/push")),
+        };
+        let mut reg = self.registry.lock();
+        let Some(r) = reg.relays.get_mut(&target.id).filter(|r| target.current(r)) else { return };
+        let mut changed = false;
+        for (field, value) in [(&mut r.counts, counts), (&mut r.servers, servers), (&mut r.push, push)] {
+            if let Some(v) = value.filter(|v| v != &*field) {
+                *field = v;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.save_registry(&reg);
         }
     }
 
@@ -8365,6 +8458,8 @@ mod tests {
         up: Mutex<HashSet<String>>,
         sent: Mutex<Vec<(String, String, Value)>>,
         call_answer: Mutex<Option<Value>>,
+        blocked_counts: Option<String>,
+        counts_gate: Mutex<()>,
         /// API-1 slice 1a6: what `api-sign-status` answers (`gone` when None).
         sign_status: Mutex<Option<Value>>,
     }
@@ -8375,6 +8470,9 @@ mod tests {
                 return Err(LinkError::Offline);
             }
             self.sent.lock().push((relay.to_owned(), op.to_owned(), body.clone()));
+            if self.blocked_counts.as_deref() == Some(relay) && op == "call" && body["path"] == "meet/counts" {
+                drop(self.counts_gate.lock());
+            }
             Ok(match op {
                 "nonce" => json!({ "nonces": [b64u(&[7u8; 32])], "ttl": 120 }),
                 "call" => self.call_answer.lock().clone().unwrap_or(json!({ "status": 200, "body": { "ok": true } })),
@@ -8683,6 +8781,52 @@ mod tests {
     }
 
     #[test]
+    fn count_refresh_rotates_large_fleets_without_overlapping_batches() {
+        let targets = || (0..COUNT_RELAYS + 3).map(|i| CountTarget { id: i.to_string(), product: Product::Meet, enrollment: String::new() }).collect();
+        let mut refresh = CountRefresh::default();
+        let first = refresh.start(targets()).unwrap();
+        assert_eq!(first.len(), COUNT_RELAYS);
+        assert!(refresh.start(targets()).is_none());
+        drop(first);
+        let next = refresh.start(targets()).unwrap();
+        assert_eq!(next[0].id, COUNT_RELAYS.to_string());
+        assert_eq!(next[3].id, "0");
+    }
+
+    #[test]
+    fn blocked_counts_do_not_hold_the_minute_or_update_a_departed_relay() {
+        let d = dir("blocked-counts");
+        let (c, f) = open(&d);
+        let slow = "r_0000000000000001";
+        let fast = "r_0000000000000002";
+        let link = Arc::new(FakeLink { blocked_counts: Some(slow.into()), ..Default::default() });
+        f.attach_link(link.clone());
+        for id in [slow, fast] {
+            let rec = RelayRecord::from_value(&json!({ "id": id, "name": "Relay", "product": "meet", "state": "active", "serials": [], "enrolledAt": 1, "scopes": ["read-health"] })).unwrap();
+            f.registry().relays.insert(id.to_owned(), rec);
+            link.up.lock().insert(id.to_owned());
+        }
+        let gate = link.counts_gate.lock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (console, fleet) = (c.clone(), f.clone());
+        let tick = std::thread::spawn(move || {
+            fleet.tick(&console, crate::codec::now_ms());
+            tx.send(()).unwrap();
+        });
+        assert!(wait_for(|| link.sent.lock().iter().any(|(id, op, b)| id == slow && op == "call" && b["path"] == "meet/counts")));
+        rx.recv_timeout(std::time::Duration::from_secs(1)).expect("the minute must finish before the health reply");
+        tick.join().unwrap();
+        assert!(wait_for(|| f.registry().relays[fast].push["ok"] == true));
+        f.registry().relays.get_mut(slow).unwrap().state = RelayState::Left;
+        drop(gate);
+        assert!(wait_for(|| f.count_refresh.lock().running.strong_count() == 0));
+        assert!(f.registry().relays[slow].counts.is_null());
+        assert!(!link.sent.lock().iter().any(|(id, op, b)| id == slow && op == "call" && b["path"] == "meet/servers"));
+        drop((c, f));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn the_registry_round_trips_and_an_unreadable_one_fails_closed() {
         let d = dir("registry");
         assert!(Registry::load(&d).unwrap().relays.is_empty(), "no file is an empty registry");
@@ -8933,6 +9077,26 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_audit_export_goes_through_the_proxy() {
+        let mut h = boot("audit-export");
+        h.f.sync_roster(&h.c, crate::codec::now_ms());
+        let relay = h.seed(Product::Meet);
+        h.hello(&relay, "done", &["read-health", "read-logs", "people"]);
+        {
+            let mut reg = h.f.registry();
+            reg.relays.get_mut(&relay).unwrap().scopes = vec!["read-health".into(), "read-logs".into(), "people".into()];
+        }
+        h.confirm(&relay);
+        let params = json!({ "from": 1, "to": 5 });
+        let su = h.fleet_stepup("audit.export", "-", &params, &[&relay], "stepup").unwrap();
+        let mut body = params.clone();
+        body["stepup"] = su;
+        let (s, v) = h.post(&format!("/console/api/fleet/relays/{relay}/p/audit/export"), body);
+        assert_ne!(v["code"].as_str(), Some("fleet-route"), "{s} {v}");
+        assert!(h.sent("call").iter().any(|c| c["path"] == "audit/export"), "{s} {v}");
+    }
+
+    #[test]
     fn api_journal_entries_reach_a_reconnecting_relay_before_any_other_request() {
         let h = boot("api-journal");
         h.f.sync_roster(&h.c, crate::codec::now_ms());
@@ -8951,6 +9115,76 @@ mod tests {
         assert_eq!(&ops[..4], ["api-heads", "api-features", "api-tighten", "api-tighten"], "{ops:?}");
         assert!(wait_for(|| h.f.api.acked(&relay, "acme") == 2));
         let _ = t;
+    }
+
+    #[test]
+    fn fleet_approval_rechecks_the_binding_and_excludes_cancel_during_the_call() {
+        use std::sync::mpsc::sync_channel;
+        use std::time::Duration;
+        let mut h = boot("decision");
+        let other = Authenticator::new(22);
+        let email = "bob@example.org";
+        let key = b64u(&other.id);
+        let cookie = {
+            let mut inner = h.c.inner.lock();
+            let mut p = inner.book.people[ADMIN].clone();
+            p.handle = b64u(&[22; 32]);
+            p.passkeys[0].id = key.clone();
+            p.passkeys[0].cose = b64u(&other.cose());
+            p.passkeys[0].count = 0;
+            let anchor = p.passkeys[0].anchor.clone();
+            inner.book.people.insert(email.into(), p);
+            inner.new_session(h.c.cookie_name(), email, (&key, &anchor, true), vec![], ORIGIN, ("10.0.0.8", "test"), None, crate::codec::now_ms()).unwrap()
+        };
+        h.f.sync_roster(&h.c, crate::codec::now_ms());
+        let relay = h.seed(Product::Spokes);
+        h.hello(&relay, "done", &["read-health", "people"]);
+        h.f.registry().relays.get_mut(&relay).unwrap().scopes = vec!["read-health".into(), "people".into()];
+        h.confirm(&relay);
+        let mut params = json!({ "node": "n_1", "hours": 1, "reason": "Change access" });
+        let su = h.fleet_stepup("spokes.block", "n_1", &params, &[&relay], "request").unwrap();
+        params["stepup"] = su;
+        let (status, answer) = h.post(&format!("/console/api/fleet/relays/{relay}/p/spokes/block"), params);
+        assert_eq!(status, 200, "{answer}");
+        let a = &answer["approval"];
+        let id = a["id"].as_str().unwrap();
+        let bound = json!({ "action": a["action"], "target": a["target"], "params": a["params"], "requestedBy": a["requested_by"], "requestedAt": a["requested_at"] });
+        let requester = std::mem::replace(&mut h.cookie, cookie.split(';').next().unwrap().to_owned());
+        h.a = other;
+        let approval = |h: &mut H| {
+            let step = h.fleet_stepup("approvals.approve", id, &bound, &[&relay], "stepup").unwrap();
+            json!({ "id": id, "stepup": step })
+        };
+        // Same id, different stored relay binding. No request may leave the console.
+        let changed = approval(&mut h);
+        h.f.book.lock().approvals.get_mut(id).unwrap()["params"]["hours"] = json!(2);
+        assert_eq!(h.post("/console/api/approvals/approve", changed).1["code"], "gone");
+        assert!(h.sent("call").iter().all(|v| v["path"] != "spokes/block"));
+        h.f.book.lock().approvals.get_mut(id).unwrap()["params"]["hours"] = json!(1);
+        let body = approval(&mut h);
+        let gate = h.link.call_answer.lock();
+        let (sent, result) = sync_channel(1);
+        let c = h.c.clone();
+        let approver = h.cookie.clone();
+        let worker = std::thread::spawn(move || {
+            let (status, v, _) = send(&c, "POST", "/console/api/approvals/approve", body, &approver, "10.0.0.8");
+            sent.send((status, v)).unwrap();
+        });
+        assert!(wait_for(|| h.sent("call").iter().any(|v| v["path"] == "spokes/block" && v["auth"]["mode"] == "two")));
+        let (cancelled, cancel_result) = sync_channel(1);
+        let c = h.c.clone();
+        let cancel = json!({ "id": id });
+        let canceller = std::thread::spawn(move || {
+            cancelled.send(send(&c, "POST", "/console/api/approvals/cancel", cancel, &requester, "10.0.0.7").1).unwrap();
+        });
+        assert_eq!(cancel_result.recv_timeout(Duration::from_secs(5)).unwrap()["code"], "gone");
+        drop(gate);
+        let (status, v) = result.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(status, 200, "{v}");
+        worker.join().unwrap();
+        canceller.join().unwrap();
+        assert_eq!(h.c.inner.lock().book.approvals.iter().find(|row| row["id"] == id).unwrap()["state"], "done");
+        assert_eq!(h.sent("call").iter().filter(|v| v["path"] == "spokes/block").count(), 1);
     }
 
     #[test]

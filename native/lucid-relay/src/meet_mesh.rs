@@ -78,7 +78,7 @@ fn not_found() -> Answer {
 fn restart(why: &str) {
     log_warn(&format!("mesh.restart why={}", kv(why)));
     #[cfg(not(test))]
-    std::process::exit(0);
+    crate::meet::request_restart();
 }
 
 /// The directory node a client certificate is, by its key pin (none without a held v2 directory).
@@ -330,6 +330,10 @@ pub struct Mesh {
 }
 
 impl Mesh {
+    pub(crate) fn stop_polls(&self) {
+        self.log.stop_polls();
+    }
+
     pub(crate) fn new(c: &Arc<Cluster>, log: Arc<Log>, roots: Vec<Vec<u8>>, connect: Connect, applied: BTreeMap<String, u64>, fresh: bool) -> Arc<Mesh> {
         Arc::new(Mesh {
             cluster: Arc::downgrade(c),
@@ -563,6 +567,7 @@ impl Mesh {
     fn pull_from_raw(&self, node: &str, origin: &str, have: u64, wait: u64, upto: Option<u64>) -> Result<usize, PullErr> {
         let peer = self.peer(node).ok_or_else(|| PullErr::Other(format!("the relay {node} is not in the mesh directory")))?;
         let (status, v) = peer.get("/v1/mesh/changes", &[("from", origin.to_string()), ("have", have.to_string()), ("wait", wait.to_string())], wait as f64 + 20.0).map_err(PullErr::Other)?;
+        let _active = crate::meet::begin_request().ok_or_else(|| PullErr::Other("relay stopping".into()))?;
         self.heard(node);
         match status {
             200 => {}
@@ -717,6 +722,7 @@ impl Mesh {
         if !has_state {
             return Err(format!("the snapshot of {node} has no state"));
         }
+        let _active = crate::meet::begin_request().ok_or("relay stopping")?;
         let _held = self.sync.lock();
         let applied = mlog::install(&self.dir, &staged)?;
         self.log.rebase(&applied)?;
@@ -1152,6 +1158,7 @@ pub fn start(m: &Arc<Mesh>) -> Result<(), String> {
             let mut all_at: Option<Instant> = None;
             let (mut missing_at, mut prune_at) = (Instant::now(), Instant::now());
             loop {
+                let Some(active) = crate::meet::begin_request() else { return };
                 let all = all_at.is_none_or(|t| t.elapsed() >= PROBE_ALL);
                 if all {
                     all_at = Some(Instant::now());
@@ -1167,6 +1174,7 @@ pub fn start(m: &Arc<Mesh>) -> Result<(), String> {
                         p.log.prune(&p.applied(), now_s());
                     }
                 }
+                drop(active);
                 std::thread::sleep(Duration::from_secs_f64(p.tick_s()));
             }
         })

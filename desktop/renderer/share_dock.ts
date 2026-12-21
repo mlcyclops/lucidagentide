@@ -21,6 +21,10 @@ export const DOCK_DEF_H = 496;
 /** How close (px) a dragged edge must get to a frame to snap to it. */
 export const SNAP_PX = 40;
 const MARGIN = 12;
+/** P-FLEET.MIN1 (ADR-0751): the app titlebar's height (styles.css `.titlebar`, height:40px). It is how the user moves
+ *  the window (-webkit-app-region:drag), so no dock ever covers it: every dock's top stays a margin below it. */
+export const TITLEBAR_H = 40;
+const TOP = TITLEBAR_H + MARGIN;
 
 function num(v: unknown, fallback: number): number { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
 
@@ -28,15 +32,16 @@ function num(v: unknown, fallback: number): number { const n = Number(v); return
 export function defaultShape(vw: number, vh: number): DockShape {
   const w = Math.min(DOCK_DEF_W, Math.max(DOCK_MIN_W, vw - 2 * MARGIN));
   const h = Math.min(DOCK_DEF_H, Math.max(DOCK_MIN_H, vh - 96));
-  return { x: Math.max(MARGIN, vw - w - MARGIN), y: Math.max(MARGIN, vh - h - 56), w, h };
+  return { x: Math.max(MARGIN, vw - w - MARGIN), y: Math.max(TOP, vh - h - 56), w, h };
 }
 
-/** Keep the dock fully on-screen at its minimum size (used after every move/resize + on viewport resize). */
+/** Keep the dock fully on-screen at its minimum size and below the titlebar (used after every move/resize + on
+ *  viewport resize). */
 export function clampToViewport(s: DockShape, vw: number, vh: number): DockShape {
   const w = Math.max(DOCK_MIN_W, Math.min(Math.round(s.w), Math.max(DOCK_MIN_W, vw - 2 * MARGIN)));
-  const h = Math.max(DOCK_MIN_H, Math.min(Math.round(s.h), Math.max(DOCK_MIN_H, vh - 2 * MARGIN)));
+  const h = Math.max(DOCK_MIN_H, Math.min(Math.round(s.h), Math.max(DOCK_MIN_H, vh - TOP - MARGIN)));
   const x = Math.max(MARGIN, Math.min(Math.round(s.x), Math.max(MARGIN, vw - w - MARGIN)));
-  const y = Math.max(MARGIN, Math.min(Math.round(s.y), Math.max(MARGIN, vh - h - MARGIN)));
+  const y = Math.max(TOP, Math.min(Math.round(s.y), Math.max(TOP, vh - h - MARGIN)));
   return { x, y, w, h };
 }
 
@@ -204,3 +209,27 @@ export function classifyInviteLink(browserLink: string | null | undefined, deskt
   const phoneReach: PhoneReach = phoneLink ? (isPrivateHost(hostOf(phoneLink)) ? "lan" : "public") : "none";
   return { phoneLink, desktopLink: desk, phoneReach, showQr: phoneLink !== "" };
 }
+
+// ---------------------------------------------------------------- #806: shared dock stacking + Escape
+
+/** The slice of a dock element the stacking rules read (an HTMLElement fits). */
+export interface DockLike { hidden: boolean | string; style: { zIndex: string }; contains(n: unknown): boolean }
+/** .share-dock's base z-index. Docks stack in a fixed band DOCK_Z..DOCK_Z+n-1, below popovers (95). */
+export const DOCK_Z = 55;
+const zOf = (d: DockLike): number => Number(d.style.zIndex) || DOCK_Z;
+/** Renumber the docks DOCK_Z.. in last-used order with `d` on top. Ties keep DOM order (how CSS stacks them). */
+export function restackDocks<T extends DockLike>(docks: Iterable<T>, d: T): void {
+  const order = [...docks].filter((x) => x !== d).sort((a, b) => zOf(a) - zOf(b));
+  order.push(d);
+  order.forEach((x, i) => { const z = String(DOCK_Z + i); if (x.style.zIndex !== z) x.style.zIndex = z; });
+}
+/** Escape acts on a dock only when nothing consumed it, no overlay (Settings, modal, tour card, palette, scrim dialog)
+ *  is open, and focus is inside the dock. Docks take focus when opened or restored, so one Escape reaches one dock. */
+export function dockEscapes(d: DockLike, e: { key: string; defaultPrevented: boolean }, active: unknown, overlayOpen = false): boolean {
+  if (e.key !== "Escape" || e.defaultPrevented || d.hidden || overlayOpen) return false;
+  return d.contains(active);
+}
+/** Overlays that own a body-focus Escape. Matches only the open state: body.set-open = Settings; the palette stays in the
+ *  DOM (.show = open); every scrim dialog (.scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim) and .figma-modal is
+ *  appended on open and removed on close, so its presence means open. */
+export const DOCK_ESC_OVERLAYS = "body.set-open, .modal-ov, .coach-card, .palette.show, .scrim, .cst-scrim, .mkt-scrim, .goal-scrim, .fb-scrim, .figma-modal";

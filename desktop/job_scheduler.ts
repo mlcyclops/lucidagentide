@@ -18,7 +18,8 @@
 // overnight work sits in the same audit as daytime work.
 
 import { existsSync } from "node:fs";
-import { dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
+import { claimFire, dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
+import { snapshotState, type SnapshotState } from "./job_wake.ts";
 
 export interface SchedulerLaneView { id: string; name: string; cwd: string; model: string; status: string; autoApprove: boolean }
 export interface LedgerHit { laneId: string; name: string; cwd: string; model?: string; sessionId?: string }
@@ -34,11 +35,24 @@ export interface JobSchedulerDeps {
   ledgerLookup: (target: { laneId?: string; name: string; cwd: string }) => LedgerHit | null;
   setAuto: (laneId: string, on: boolean) => void;
   cancel: (laneId: string) => void;
+  /** P-WAKE.1 (ADR-0483 item 6): managed `jobs.enabled: false` stops the scheduler firing anything. */
+  enabled?: () => boolean;
+  /** P-WAKE.1: managed `jobs.allowExternalWake` (and `enabled`), re-read when a claimed wake reaches its fire time. */
+  wakeAllowed?: () => boolean;
+  /** P-WAKE.1: managed `jobs.maxAutoTier` with `security.loop.maxAutoTier`: false = a job may not turn its lane's
+   *  auto-approve on (lane auto-approve grants every tier, so any ceiling below T4 forbids it). Absent = allowed. */
+  autoAllowed?: () => boolean;
+  /** P-WAKE.1: told whenever the scheduler disarms a job (a one-time job after its run, the folder-gone and the
+   *  changed-outside-LUCID suspends), so the job's OS task is disabled too. dev.ts: syncJobOsTask(job, "disable"). */
+  osDisarm?: (job: ScheduledJob) => void;
   audit: (e: { jobId: string; name: string; outcome: RunOutcome | "started"; laneId?: string; note?: string }) => void;
   now?: () => number;
   exists?: (path: string) => boolean;
   load?: () => ScheduledJob[];
   save?: (jobs: ScheduledJob[]) => void;
+  /** P-WAKE.1: take the cross-process fire claim for a job; the release function, or null when another engine holds
+   *  it. Default: scheduled_jobs.ts claimFire when the real store is used. */
+  claim?: (jobId: string) => (() => void) | null;
 }
 
 export const JOB_TICK_MS = 30_000;
@@ -49,7 +63,17 @@ export class JobScheduler {
   #timer: Timer | null = null;
   #inFlight = new Map<string, InFlight>();
   #ticking = false;
-  constructor(private readonly deps: JobSchedulerDeps) {}
+  /** P-WAKE.1: jobs an external wake has claimed, waiting for their fire time (count as running). */
+  #woken = new Set<string>();
+  /** Jobs whose fire() has started and not finished, claimed synchronously before fire's first await, so a
+   *  tick and a wake (or two ticks' worth of callers) can never fire the same job twice. */
+  #firing = new Set<string>();
+  /** The store-level fire claim: `deps.claim`, else claimFire on the real store. An injected in-memory store (`load`
+   *  without `claim`) has no second process, so it takes none. */
+  readonly #claim: ((jobId: string) => (() => void) | null) | null;
+  constructor(private readonly deps: JobSchedulerDeps) {
+    this.#claim = deps.claim ?? (deps.load ? null : (id) => claimFire(id));
+  }
 
   start(): void {
     if (this.#timer) return;
@@ -59,16 +83,65 @@ export class JobScheduler {
   stop(): void { if (this.#timer) { clearInterval(this.#timer); this.#timer = null; } }
 
   /** Jobs with a run in progress right now (for the tile's `attn` and the sheet). */
-  running(): string[] { return [...this.#inFlight.keys()]; }
+  running(): string[] { return [...new Set([...this.#inFlight.keys(), ...this.#woken, ...this.#firing])]; }
 
+  /** P-WAKE.1 (ADR-0483): an accepted external wake. Claims the job at once (a second wake or the tick sees it
+   *  running), waits until the fire time (the OS task fires WAKE_LEAD_MS early), then re-checks everything that
+   *  could have changed meanwhile (managed policy, armed, suspended, the arm-time nonce and snapshot) and fires
+   *  it through the same path as the tick only if all still hold. Resolves once claimed. */
+  async wake(job: ScheduledJob, fireAt: number, now = this.#now()): Promise<void> {
+    if (this.#woken.has(job.id) || this.#inFlight.has(job.id) || this.#firing.has(job.id)) return;
+    this.#woken.add(job.id);
+    const t = setTimeout(() => {
+      // try/finally: a throw from load or audit must still release the claim, or the job counts as running forever.
+      let go: Promise<void> = Promise.resolve();
+      try {
+        const current = this.#load().find((j) => j.id === job.id);
+        // The policy re-read matters only to a host whose managed config can change while the engine runs (today the
+        // engine caches managedConfig() per process, so in production it repeats the accept-time check; kept so a
+        // future live reload cannot fire a wake the new policy forbids).
+        const why = this.deps.enabled?.() === false || this.deps.wakeAllowed?.() === false ? "managed policy turned external wake off"
+          : !current ? "the job was deleted"
+          : !current.armed || current.suspended ? "the job was disarmed or suspended"
+          : current.wakeNonce !== job.wakeNonce || snapshotState(current) !== "ok" ? "the job changed after the wake was accepted"
+          : null;
+        if (why) this.deps.audit({ jobId: job.id, name: job.name, outcome: "cancelled", note: `wake dropped at fire time: ${why}` });
+        else if (current) go = this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ });
+      } catch (err) {
+        // load or audit threw: nothing runs (fail-closed), but the operator can see the wake was dropped.
+        console.error(`[jobs] wake for ${job.id} dropped: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        void go.finally(() => { this.#woken.delete(job.id); });
+      }
+    }, Math.max(0, fireAt - now));
+    if (typeof t.unref === "function") t.unref();
+  }
   /** One tick: fire every job that is due. Overlapping ticks are refused, never queued. */
   async tick(now = this.#now()): Promise<void> {
-    if (this.#ticking) return;
+    if (this.#ticking || this.deps.enabled?.() === false) return;
     this.#ticking = true;
     try {
       const jobs = this.#load();
       for (const job of jobs) {
-        if (this.#inFlight.has(job.id)) continue;
+        if (this.#inFlight.has(job.id) || this.#woken.has(job.id) || this.#firing.has(job.id)) continue;
+        // A store edit that bypassed the routes (which re-arm and re-snapshot) leaves the arm-time snapshot stale, and
+        // a missing snapshot counts as edited, as the wake does: the job is suspended, not run, until re-armed. A job
+        // signed under another key (another LUCID flavor sharing the store, or a key switch) is skipped, not suspended.
+        // A key that cannot be read right now skips every job this tick (fail-closed) instead of throwing out of it.
+        let signed: SnapshotState = "ok";
+        if (job.armed && !job.suspended) {
+          try { signed = snapshotState(job); } catch (err) {
+            console.error(`[jobs] ${job.id} not checked: ${err instanceof Error ? err.message : String(err)}`);
+            continue;
+          }
+        }
+        if (signed === "other-key") continue;
+        if (signed === "edited") {
+          const note = "the job changed outside LUCID after it was armed; re-arm it to run it";
+          this.#patch(job.id, (j) => ({ ...j, armed: false, suspended: note }));
+          this.deps.audit({ jobId: job.id, name: job.name, outcome: "suspended", note });
+          continue;
+        }
         const v = dueVerdict(job, now);
         if (!v.due) {
           if ("skippedFireAt" in v) this.#patch(job.id, (j) => withRun(j, { startedAt: now, endedAt: now, outcome: "cancelled", note: `missed fire at ${new Date(v.skippedFireAt).toLocaleString()} skipped (policy: skip)` }, v.skippedFireAt));
@@ -79,8 +152,23 @@ export class JobScheduler {
     } finally { this.#ticking = false; }
   }
 
-  /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). */
+  /** Fire one job now (the tick, or the sheet's Run now, which passes `manual`). A job already firing is a no-op. */
   async fire(job: ScheduledJob, fireAt: number, now = this.#now(), manual = false): Promise<void> {
+    if (this.#firing.has(job.id) || this.#inFlight.has(job.id) || this.deps.enabled?.() === false) return;
+    // P-WAKE.1: the store-level claim, taken (synchronously, beside the in-process one) before the lane is resolved, so
+    // a second engine on the same store (the app opened during a wake) cannot fire the job in the gap before the cursor
+    // moves. Held for the whole run.
+    const release = this.#claim ? this.#claim(job.id) : () => {};
+    if (!release) return;
+    this.#firing.add(job.id); // synchronous claim, before the first await
+    try {
+      // Compare after claiming: a fire the other engine already acted on (the cursor moved past it) is not owed.
+      const current = this.#claim && !manual ? this.#load().find((j) => j.id === job.id) : job;
+      if (current && (manual || (current.lastFireAt ?? -Infinity) < fireAt)) await this.#fire(job, fireAt, now, manual);
+    } finally { this.#firing.delete(job.id); release(); }
+  }
+
+  async #fire(job: ScheduledJob, fireAt: number, now: number, manual: boolean): Promise<void> {
     const target = job.target;
     const exists = this.deps.exists ?? existsSync;
     if (!exists(target.cwd)) {
@@ -110,8 +198,9 @@ export class JobScheduler {
       lane = r.lane;
     }
     const laneId = lane.id;
-    const restoreAuto = lane.autoApprove === job.autoApprove ? null : lane.autoApprove;
-    if (restoreAuto !== null) this.deps.setAuto(laneId, job.autoApprove);
+    const auto = job.autoApprove && this.deps.autoAllowed?.() !== false;
+    const restoreAuto = lane.autoApprove === auto ? null : lane.autoApprove;
+    if (restoreAuto !== null) this.deps.setAuto(laneId, auto);
     const startedAt = now;
     this.#patch(job.id, (j) => withRun(j, { startedAt, outcome: "ok", laneId, note: "running" }, fireAt));
     this.deps.audit({ jobId: job.id, name: job.name, outcome: "started", laneId });
@@ -142,8 +231,13 @@ export class JobScheduler {
     const jobs = this.#load();
     const i = jobs.findIndex((j) => j.id === id);
     if (i < 0) return;
-    jobs[i] = f(jobs[i]!);
+    const before = jobs[i]!;
+    jobs[i] = f(before);
     (this.deps.save ?? saveJobs)(jobs);
+    // Every scheduler disarm goes through here; the OS task follows it.
+    if (before.armed && !jobs[i]!.armed) {
+      try { this.deps.osDisarm?.(jobs[i]!); } catch (err) { console.error(`[jobs] disabling the OS task of ${id} failed: ${err instanceof Error ? err.message : String(err)}`); }
+    }
   }
 }
 

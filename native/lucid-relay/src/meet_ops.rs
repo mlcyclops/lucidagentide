@@ -471,7 +471,10 @@ impl Relay {
     /// start_upkeep: the signer's CRL now and every CRL_FETCH_EVERY; expiry checks now and every CHECK_EVERY.
     pub fn start_upkeep(self: &Arc<Self>) {
         let relay = self.clone();
+        // The first policy pull already ran synchronously before any protected request could be served.
+        let mut first = true;
         let _ = std::thread::Builder::new().name("relay-crl-upkeep".into()).spawn(move || loop {
+            let Some(active) = crate::meet::begin_request() else { return };
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let now = pj::mono();
                 if now - *relay.last_fetch.lock() >= CRL_FETCH_EVERY {
@@ -484,7 +487,13 @@ impl Relay {
                 // tick after a restart); 8.4 (R5-M1): superseded key folders past their 7 days
                 relay.adopt_pending();
                 relay.prune_pki();
-                relay.pc_upkeep();
+                if !first {
+                    relay.pc_pull_policies();
+                }
+                first = false;
+                if now - *relay.pc_last_crl_check.lock() >= pc::CRL_CHECK_EVERY {
+                    relay.pc_check_signer_crl();
+                }
                 // TB-1 3.3: the hourly readiness report to the signer (the active node only)
                 relay.hub.trust_upkeep(pj::now());
                 // API-1 revision 8 4.6: a presence writer whose registration ran out (no map or journal entry tells
@@ -501,6 +510,7 @@ impl Relay {
             if r.is_err() {
                 log_error("relay upkeep failed");
             }
+            drop(active);
             std::thread::sleep(Duration::from_secs_f64(UPKEEP_TICK));
         });
     }
@@ -571,6 +581,7 @@ impl Relay {
         let weak = Arc::downgrade(self);
         let _ = std::thread::Builder::new().name("relay-crl-pending".into()).spawn(move || {
             std::thread::sleep(Duration::from_secs_f64(wait));
+            let Some(_active) = crate::meet::begin_request() else { return };
             if let Some(r) = weak.upgrade() {
                 r.adopt_pending();
             }
@@ -1191,31 +1202,37 @@ fn pc_own_cert(who: &Identity, body: &Obj) -> R<()> {
 }
 
 impl Relay {
-    /// pc_upkeep: every upkeep tick, the signer's org policies; hourly, its CRL's age.
-    pub fn pc_upkeep(&self) {
-        // MR-1 2.4: the org policies land in state.json, so only a node that serves people takes them (a standby's come
-        // from the active); the CRL check below is per node
-        if self.hub.cluster_writes().is_ok() {
-            self.pc_pull_policies();
+    /// DOD-1 1: at start and on every upkeep, even in quarantine. MR-1 2.4: only a serving node
+    /// writes policies to state.json; a standby receives them from the active.
+    pub(crate) fn pc_pull_policies(&self) {
+        let Some(signer) = &self.hub.signer else { return };
+        if self.hub.cluster_writes().is_err() {
+            return;
         }
-        if pj::mono() - *self.pc_last_crl_check.lock() >= pc::CRL_CHECK_EVERY {
-            self.pc_check_signer_crl();
-        }
+        self.pc_finish_pull(signer.call("org_policies", &Obj::new()));
     }
 
-    /// pc_pull_policies: the signer's `org_policies` (its signer policy and every org's current policy) into the hub's
-    /// store; how many were new. A signer without the op is quiet.
-    fn pc_pull_policies(&self) -> usize {
-        let Some(signer) = &self.hub.signer else { return 0 };
-        match signer.call("org_policies", &Obj::new()) {
-            Ok(answer) => self.hub.pc_take_policies(answer.get("policies"), answer.get("signer_policy"), answer.get("cancels"), answer.get("lowerings")),
+    fn pc_finish_pull(&self, result: Result<Obj, SignerErr>) {
+        // The node may have stopped serving during the call. Join the handover drain only for the commit.
+        let _writer = match self.hub.cluster() {
+            Some(c) => match c.admit("POST", "/v1/org/policy") {
+                Ok(guard) => guard,
+                Err(_) => return,
+            },
+            None => None,
+        };
+        match result {
+            Ok(answer) => {
+                self.hub.pc_take_policies(answer.get("policies"), answer.get("signer_policy"), answer.get("cancels"), answer.get("lowerings"));
+            }
             Err(e) => {
+                // A legacy signer needs an upgrade. The distinction is diagnostic only, never permission to serve.
+                self.hub.pc_policy_unavailable(matches!(&e, SignerErr::Refused(E::NotFound(_))));
                 let msg = match e {
                     SignerErr::Down(m) => m,
                     SignerErr::Refused(e) => e.message(),
                 };
                 m::log_debug(&format!("org policies not pulled: {msg}"));
-                0
             }
         }
     }
@@ -1837,6 +1854,39 @@ mod tests {
     use crate::meet_tls::{ROOT_CRL, ROOT_CRL_PENDING};
 
     const DAY_MS: i64 = 86_400_000;
+
+    #[test]
+    fn dod1_legacy_and_outage_do_not_open_the_gate_or_apply_a_late_standby_reply() {
+        use crate::meet::profile_tests::signed;
+        use crate::meet_hub::pc::ProfileStatus;
+        let root = Ca::new("Lucid Meet CA");
+        let state = dir("policy-pull");
+        std::fs::write(state.join("root.pem"), root.pem()).unwrap();
+        let relay = m::test_relay(m::Settings {
+            state_dir: state.display().to_string(), client_ca: state.join("root.pem").display().to_string(),
+            signer_url: "https://signer.example".into(), ..Default::default()
+        });
+        relay.hub.pc_configure(&relay.settings);
+        for legacy in [false, true, false] {
+            let err = if legacy { SignerErr::Refused(E::NotFound("unknown operation".into())) } else { SignerErr::Down("offline".into()) };
+            relay.pc_finish_pull(Err(err));
+            assert!(relay.profile.blocked());
+            assert_eq!(relay.hub.pc_profile_status(), if legacy { ProfileStatus::Unsupported } else { ProfileStatus::Unavailable });
+        }
+        let cfg = crate::meet_cluster::parse(&json!({"id":"cluster", "node":"first", "role":"active",
+            "peer":{"node":"second", "url":"https://peer.example", "spki_sha256":crate::codec::b64u(&[4u8; 32])},
+            "client_cert":"/c.crt", "client_key":"/c.key"})).unwrap();
+        let cluster = crate::meet_cluster::Cluster::open(&cfg, &state).unwrap();
+        relay.hub.set_cluster(cluster.clone());
+        let matching = signed(&root, json!({"v":3}));
+        relay.pc_finish_pull(Ok(obj([("signer_policy", matching.clone())])));
+        assert!(!relay.profile.blocked());
+        cluster.op_demote().unwrap();
+        relay.pc_finish_pull(Ok(obj([("signer_policy", signed(&root, json!({"v":4,"government":true})))])));
+        assert_eq!(relay.hub.pc_signer_policy_value(), matching);
+        assert!(!relay.hub.serving());
+        std::fs::remove_dir_all(state).ok();
+    }
 
     fn fleet_pki_relay(ca: &Ca, fleet_pki: bool) -> (Arc<Relay>, std::path::PathBuf) {
         let state = dir("ops");

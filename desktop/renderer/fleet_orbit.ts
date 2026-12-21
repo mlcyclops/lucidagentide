@@ -31,7 +31,6 @@ import { mountOrbitCanvas, type OrbitCanvasHandle, type OrbitRing, type OrbitSpo
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new spokes open on the last spoke's model; colliding names show the route
 import { statusEta } from "./status_prefs.ts"; // P-PROGRESS.3: the experimental estimate is opt-in
 import { LANE_STATUS_ORDER, LANE_STATUS_WORDS, displayStatus } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519)
-import { openHubFrom } from "./hub_button.ts"; // P-TUI.2
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { closeDeployPanel, closeRemotePanel, initOrbitRemote, layoutRemote, onDeployPanelClick, onRemoteHubClick, onRemotePanelClick, paintDeployPanel, paintRemotePanel, reconcileRemote, refreshDeployPanel, refreshRemote, refreshRemotePanel, orbitRemoteList, remoteCounts, remoteDeployVisible, remoteHubSectionHtml, remoteHubVisible, remotePanelNode, type OrbitRemoteDeps } from "./orbit_remote.ts"; // P-IDE-SPOKES.1 (ADR-0506), ADR-0508, P-RS-VIEW.1 (ADR-0539)
@@ -39,8 +38,6 @@ import { beatLine, goalButtonHtml, goalButtonTip, goalPanelHtml, goalSnapshot, o
 import { openViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the header's Visualize swaps to the 3D view
 
 export interface FleetOrbitDeps extends OrbitGoalDeps, OrbitRemoteDeps {
-  /** P-TUI.2: open `lucid hub` in a new terminal window (app.ts toasts a refusal). */
-  hubOpen: () => Promise<unknown>;
   fleetStatus: LucidBridge["fleetStatus"];
   fleetAnswer: LucidBridge["fleetAnswer"];
   fleetRespawn: LucidBridge["fleetRespawn"];
@@ -834,7 +831,6 @@ function buildView(): HTMLElement {
       <button class="btn-mini orbit-btn orbit-goal-btn" data-orbit-goal></button>
       <button class="btn-mini orbit-btn" data-orbit-spawn data-tip="New agent|Create it right here: name, folder (real OS browser) and model, or paste a repo URL to clone it first.">${icon("plus", 13)} Agent</button>
       <button class="btn-mini orbit-btn" data-orbit-mode data-tip="Motion vs Lite|Lite is the SAME hub and agents as a still page: no motion, no blur - for machines without GPU compositing. Auto-picked (reduced-motion, software renderer, low memory, or a measured frame rate under 30); your click here overrules the probe both ways."></button>
-      <button class="btn-mini orbit-btn" data-orbit-hubterm data-tip="Open in terminal (classic hub)|Opens the classic hub in a new terminal window: your agents as panes (Fleet, Security, Sessions, Audit, Usage and a live agent), linked to this app. You can also type lucid hub in any terminal.">${icon("terminal", 13)} Classic hub</button>
       <button class="btn-mini orbit-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything on this map. He can read what is on your screen, every agent and the orbit goal, and he opens on top of this view.">${icon("spark", 13)} Ask Lucid</button>
       <button class="btn-mini orbit-btn" data-orbit-viz data-tip="Visualize|This same hub and its agents in 2D or 3D, with their subagents and estimated tokens flowing between them. Close it to come back to this map.">${icon("visualize", 13)} Visualize</button>
       <button class="btn-mini orbit-btn" data-orbit-grid data-tip="Grid view|The classic fleet dashboard: streaming mini agent windows with their own composers, queues and transcripts.">${icon("layout", 13)} Grid</button>
@@ -895,8 +891,6 @@ function onViewClick(ev: Event): void {
   if (t.closest("[data-orbit-grid]")) { closeFleetOrbit(); deps?.openGrid(); return; }
   // P-VIZ.1 (ADR-0622): swap to the 3D view of the same fleet; closing it brings this map back.
   if (t.closest("[data-orbit-viz]")) { closeFleetOrbit(); openViz({ onClose: openFleetOrbit }); return; }
-  const hubBtn = t.closest("[data-orbit-hubterm]") as HTMLButtonElement | null; // P-TUI.2
-  if (hubBtn) { void openHubFrom(hubBtn, () => deps?.hubOpen()); return; }
   if (t.closest("[data-orbit-goal]")) { togglePanel("goal"); return; }
   if (t.closest("[data-orbit-spawn]")) { togglePanel("spawn"); return; }
   if (t.closest("[data-orbit-panel]")) { onPanelClick(t); return; }
@@ -1306,12 +1300,59 @@ let bannerLane: LaneView | null = null;
 let bannerLaneId: string | null = null;
 let bannerGen = 0;
 
+let bannerDockWatch: MutationObserver | null = null;
+/** The banner repo chip's details card: anchored to the chip, so it closes whenever the banner moves. */
+let repoPop: { close: () => void } | null = null;
+/** Measures the CUI notice over the chat column: its text wraps at narrow widths, so the floating banner's
+ *  offset comes from its real height (`--cui-h` on main.center), never a one-line constant. */
+let cuiWatch: ResizeObserver | null = null;
+function watchCuiBanner(): void {
+  const cui = document.querySelector<HTMLElement>("#cuiBanner");
+  const col = cui?.parentElement;
+  if (!cui || !col || typeof ResizeObserver === "undefined") return;
+  const sync = (): void => { col.style.setProperty("--cui-h", `${cui.offsetHeight}px`); };
+  cuiWatch = new ResizeObserver(sync);
+  cuiWatch.observe(cui);
+  sync();
+}
+/** The full-screen views whose own header owns the top strip. Each header is an `.orbit-head` with an
+ *  `.orbit-headgap` spacer. */
+const DOCK_VIEWS = "#orbitView, .viz-view";
+
+/** Where the banner lives. A full-screen view open on top: inside that view's header, before its spacer, so
+ *  the header wraps around it instead of the banner floating over its buttons. Otherwise: floating at the top
+ *  of the chat column (`main.center`), so a side panel or the right rail beside the chat is never under it.
+ *  Moving the node keeps its listeners; an open vitals card follows it. */
+function placeBanner(): void {
+  if (!banner) return;
+  let top: HTMLElement | null = null;
+  let topZ = -Infinity;
+  for (const v of document.querySelectorAll<HTMLElement>(DOCK_VIEWS)) {
+    if (v.hidden) continue;
+    const z = Number(getComputedStyle(v).zIndex) || 0;
+    if (z >= topZ) { top = v; topZ = z; } // equal z: the later one in the document paints on top
+  }
+  const head = top?.querySelector<HTMLElement>(":scope > .orbit-head") ?? null;
+  const host = head ?? document.querySelector<HTMLElement>("main.center") ?? document.body;
+  const before = head?.querySelector(":scope > .orbit-headgap") ?? null;
+  if (banner.parentElement !== host || (before !== null && banner.nextElementSibling !== before)) {
+    host.insertBefore(banner, before);
+    menuPop?.close(); menuPop = null; // opened for the view that just went away; it would hang where the banner was
+    repoPop?.close(); repoPop = null; // same for the repo details card: its anchor just moved
+  }
+  banner.classList.toggle("docked", head !== null);
+  vitalsPop?.reposition();
+}
+
 /** Called by app.ts renderComposerTarget on every attach/detach. Master target = no banner. */
 export function renderSpokeBanner(target: ComposerTarget): void {
   if (!isLaneTarget(target)) {
     menuPop?.close(); menuPop = null;
     vitalsPop?.close(); vitalsPop = null;
+    repoPop?.close(); repoPop = null;
     if (bannerTimer != null) { window.clearInterval(bannerTimer); bannerTimer = null; }
+    bannerDockWatch?.disconnect(); bannerDockWatch = null;
+    cuiWatch?.disconnect(); cuiWatch = null;
     bannerGen++; bannerLaneId = null; bannerLane = null;
     paintAskDock(null, "", undefined); // the ask stays on the spoke's orbit/grid card; the composer left it
     if (banner) { banner.classList.remove("show"); const b = banner; banner = null; window.setTimeout(() => b.remove(), 260); }
@@ -1334,9 +1375,19 @@ export function renderSpokeBanner(target: ComposerTarget): void {
     ($(".spoke-close-btn", banner) as HTMLElement).addEventListener("click", () => void closeFromBanner());
     for (const chip of banner.querySelectorAll(".spoke-chip")) chip.addEventListener("click", () => void openVitals());
     const repoBtn = $(".spoke-repo", banner) as HTMLElement;
-    repoBtn.addEventListener("click", () => { if (bannerLane?.repo) openRepoDetails(repoBtn, bannerLane.repo, `agent ${bannerLane.name}`, (u) => deps?.openUrl(u)); });
+    repoBtn.addEventListener("click", () => {
+      if (repoPop) { repoPop.close(); repoPop = null; return; }
+      if (bannerLane?.repo) repoPop = openRepoDetails(repoBtn, bannerLane.repo, `agent ${bannerLane.name}`, (u) => deps?.openUrl(u), () => { repoPop = null; });
+    });
     banner.classList.toggle("static", resolveMode() === "static"); // Lite reaches the banner's ornaments too
-    document.body.appendChild(banner);
+    placeBanner();
+    // The Orbit, Visualize and the Knowledge World each open and close in their own module; watching their
+    // `hidden` flips here keeps the banner in the right place without every view calling back into this one.
+    bannerDockWatch = new MutationObserver((recs) => {
+      if (recs.some((r) => (r.target as Element).matches(DOCK_VIEWS))) placeBanner();
+    });
+    bannerDockWatch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["hidden"] });
+    watchCuiBanner();
     requestAnimationFrame(() => banner?.classList.add("show"));
   }
   const switched = target.laneId !== bannerLaneId;
@@ -1348,6 +1399,7 @@ export function renderSpokeBanner(target: ComposerTarget): void {
     bannerLaneId = target.laneId;
     bannerLane = null;
     menuPop?.close(); menuPop = null;
+    repoPop?.close(); repoPop = null; // the old spoke's repo card
     if (askDock && askDock.dataset.laneId !== target.laneId) paintAskDock(null, "", undefined);
     ($(".spoke-repo", banner) as HTMLElement).hidden = true; // the old spoke's repo never shows under the new name
     paintVitalChips();

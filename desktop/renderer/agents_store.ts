@@ -181,6 +181,31 @@ export function purposeOf(doc: AgentsDoc, path: string | null | undefined): Agen
   return doc.agents.find((a) => a.id === id)?.purpose ?? null;
 }
 
+/** P-AGENT.FOLDER1 (ADR-0806): the Agent `id` now lives in `path` (the engine pointed, copied or moved it there).
+ *  Point and move carry the same Agent over in place (its name, color, purpose and place in the list) and hide the old
+ *  folder so the recents cannot bring it back as a second Agent. Copy keeps the original and adds the copy right after
+ *  it, in the same color and purpose ("<name> copy" when it had a name). Any other Agent already on `path` gives way. */
+export function relocateAgent(doc: AgentsDoc, id: string, path: string, mode: "point" | "copy" | "move"): AgentsDoc {
+  const to = normFolder(path);
+  const i = doc.agents.findIndex((a) => a.id === id);
+  if (i < 0 || !to || to === id) return doc;
+  const a = doc.agents[i]!;
+  const others = doc.agents.filter((x) => x.id !== to);
+  const at = others.findIndex((x) => x.id === id);
+  const hidden = doc.hidden.filter((h) => h !== to);
+  if (mode === "copy") {
+    const copy: AgentRecord = { ...a, id: to, path, name: a.name ? `${a.name} copy`.slice(0, NAME_MAX) : null, saved: true };
+    return { ...doc, hidden, agents: [...others.slice(0, at + 1), copy, ...others.slice(at + 1)] };
+  }
+  const moved: AgentRecord = { ...a, id: to, path, saved: true };
+  return {
+    ...doc,
+    hidden: hidden.includes(id) ? hidden : [...hidden, id],
+    agents: others.map((x) => (x.id === id ? moved : x)),
+    main: doc.main === id ? to : doc.main,
+  };
+}
+
 export interface RemovedAgent { record: AgentRecord; index: number; wasHidden: boolean }
 
 export function removeAgent(doc: AgentsDoc, id: string): { doc: AgentsDoc; removed: RemovedAgent | null } {

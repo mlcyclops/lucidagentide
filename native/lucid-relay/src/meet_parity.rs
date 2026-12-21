@@ -1,7 +1,7 @@
 // Parity wave A (contract PA-1): the relay parts of the low-cost Slack and Teams features (meet_relay.Hub's prefs,
 // status `until`, forwarded messages, co-organizers, attendance and custom emoji). A child module of meet_hub: it
 // shares the hub's one lock. Persisted in state.json as the Python keeps them: `prefs` {principal: {rev, notify,
-// sections, channel_default}}, `attendance` {room: [session]} and `emoji` {name: {name, hash, type, org, by, ts}}
+// sections, channel_default, order, hidden}}, `attendance` {room: [session]} and `emoji` {name: {name, hash, type, org, by, ts}}
 // (the images themselves in state_dir/emoji/<sha256>, in memory without a state folder).
 
 use super::*;
@@ -20,6 +20,13 @@ const NOTIFY_MAX: usize = 5000;
 const SECTIONS_MAX: usize = 20;
 const SECTION_NAME_MAX: usize = 40;
 const SECTION_CONVS_MAX: usize = 500;
+/// CL-1 R5: the synced chat list section order and hidden conversations.
+const ORDER_BUILTIN: [&str; 6] = ["pinned", "chats", "groups", "texts", "meetings", "channels"];
+const ORDER_MAX: usize = 40;
+const HIDDEN_KINDS: [&str; 4] = ["dm", "channel", "sms", "meeting"];
+const HIDDEN_MAX: usize = 500;
+const BAD_ORDER: &str = "order must be a list of section ids";
+const BAD_HIDDEN: &str = "hidden must map conversations to times";
 /// A status's `until`: from a minute to 7 days ahead (ms).
 const UNTIL_MIN_MS: i64 = 60 * 1000;
 const UNTIL_MAX_MS: i64 = 7 * 86_400_000;
@@ -175,7 +182,64 @@ pub(super) fn status_live(status: &Value, now: i64) -> bool {
 
 /// _prefs_default.
 fn prefs_default() -> Obj {
-    obj([("rev", Value::from(0)), ("notify", Value::Object(Obj::new())), ("sections", Value::Array(Vec::new())), ("channel_default", Value::from("all"))])
+    obj([
+        ("rev", Value::from(0)),
+        ("notify", Value::Object(Obj::new())),
+        ("sections", Value::Array(Vec::new())),
+        ("channel_default", Value::from("all")),
+        ("order", Value::Array(Vec::new())),
+        ("hidden", Value::Object(Obj::new())),
+    ])
+}
+
+/// _prefs_order (CL-1 R5): the person's chat list section order (replacing the kept one): built-in and custom
+/// section ids, no repeats.
+fn order(v: Option<&Value>) -> R<Option<Vec<Value>>> {
+    let list = match v {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(a)) => a,
+        Some(_) => return bad(BAD_ORDER),
+    };
+    if list.len() > ORDER_MAX {
+        return bad(format!("at most {ORDER_MAX} sections in order"));
+    }
+    for (i, id) in list.iter().enumerate() {
+        let ok = matches!(id, Value::String(s) if ORDER_BUILTIN.contains(&s.as_str()) || section_id_ok(s));
+        if !ok || list[..i].contains(id) {
+            return bad(BAD_ORDER);
+        }
+    }
+    Ok(Some(list.clone()))
+}
+
+/// _prefs_hidden_key (CL-1 R5): `dm:`, `channel:`, `sms:` or `meeting:` and a name, at most 200 characters, no
+/// whitespace or control characters.
+fn hidden_key_ok(key: &str) -> bool {
+    let Some((kind, name)) = key.split_once(':') else { return false };
+    HIDDEN_KINDS.contains(&kind) && !name.is_empty() && pj::char_len(key) <= CONV_KEY_MAX && !name.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// _prefs_hidden (CL-1 R5): a hidden map `{key: ts}` (seconds, 0 or more); a patch may also carry `null` (removes
+/// the key).
+fn hidden(v: Option<&Value>, patch: bool) -> R<Option<Vec<(String, Value)>>> {
+    let o = match v {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(o)) => o,
+        Some(_) => return bad(BAD_HIDDEN),
+    };
+    let mut out = Vec::with_capacity(o.len());
+    for (key, ts) in o {
+        let ts_ok = match ts {
+            Value::Null => patch,
+            Value::Number(n) => n.as_f64().map(|t| t >= 0.0).unwrap_or(false),
+            _ => false,
+        };
+        if !ts_ok || !hidden_key_ok(key) {
+            return bad(BAD_HIDDEN);
+        }
+        out.push((key.clone(), ts.clone()));
+    }
+    Ok(Some(out))
 }
 
 /// _prefs_notify: a patch of notification levels (`null` removes a conversation's own level).
@@ -260,7 +324,17 @@ fn stored_prefs(v: &Value) -> Option<Obj> {
         _ => return None,
     };
     let sections = sections(Some(o.get("sections")?)).ok()??;
-    Some(obj([("rev", Value::from(rev)), ("notify", Value::Object(notify.clone())), ("sections", Value::Array(sections)), ("channel_default", Value::from(default))]))
+    // state written before CL-1 R5 has neither `order` nor `hidden`: the defaults
+    let order = order(Some(o.get("order").unwrap_or(&Value::Array(Vec::new())))).ok()??;
+    let hidden: Obj = hidden(Some(o.get("hidden").unwrap_or(&Value::Object(Obj::new()))), false).ok()??.into_iter().collect();
+    Some(obj([
+        ("rev", Value::from(rev)),
+        ("notify", Value::Object(notify.clone())),
+        ("sections", Value::Array(sections)),
+        ("channel_default", Value::from(default)),
+        ("order", Value::Array(order)),
+        ("hidden", Value::Object(hidden)),
+    ]))
 }
 
 /// _pa_load's check of one custom emoji from state.json: the row as the relay keeps it.
@@ -751,21 +825,24 @@ impl Hub {
 
     // ── notification levels and sections (/v1/prefs) ──
 
-    /// prefs_get (`GET /v1/prefs`): `{rev, notify, sections, channel_default}` of the caller.
+    /// prefs_get (`GET /v1/prefs`): `{rev, notify, sections, channel_default, order, hidden}` of the caller.
     pub fn prefs_get(&self, session: &str, who: &Identity) -> R<Obj> {
         let st = self.st.lock();
         st.session(session, who)?;
         Ok(as_obj(st.prefs.get(&who.principal)).cloned().unwrap_or_else(prefs_default))
     }
 
-    /// prefs_set (`POST /v1/prefs`): `{rev, notify?, sections?, channel_default?}`: `notify` patches the levels
-    /// (`null` removes one), `sections` replaces the sections. A stale `rev` gets 409 `{error: "rev", rev}`. A change
+    /// prefs_set (`POST /v1/prefs`): `{rev, notify?, sections?, channel_default?, order?, hidden?}`: `notify` patches
+    /// the levels and `hidden` (CL-1 R5) the hidden conversations (`null` removes one), `sections` replaces the
+    /// sections and `order` the section order. A stale `rev` gets 409 `{error: "rev", rev}`. A change
     /// moves `rev` on and the person's sessions hear `prefs` `{rev}`.
     pub fn prefs_set(&self, session: &str, who: &Identity, body: &Obj) -> R<Obj> {
         let Some(rev) = pj::as_int(body.get("rev")) else { return bad("rev must be a whole number") };
         let notify = notify_patch(body.get("notify"))?;
         let sections = sections(body.get("sections"))?;
         let default = channel_default(body.get("channel_default"))?;
+        let order = order(body.get("order"))?;
+        let hidden = hidden(body.get("hidden"), true)?;
         let mut st = self.st.lock();
         let r = (|| -> R<(Obj, bool)> {
             st.session(session, who)?;
@@ -794,6 +871,23 @@ impl Hub {
             if let Some(d) = default {
                 next.insert("channel_default".into(), Value::from(d));
             }
+            if let Some(list) = order {
+                next.insert("order".into(), Value::Array(list));
+            }
+            if let Some(patch) = hidden {
+                let times = obj_mut(&mut next, "hidden");
+                for (key, ts) in patch {
+                    if ts.is_null() {
+                        times.shift_remove(&key);
+                    } else if times.get(&key).and_then(Value::as_f64) != ts.as_f64() {
+                        // the same time written as 5 or 5.0 is no change (as the Python compares them)
+                        times.insert(key, ts);
+                    }
+                }
+                if times.len() > HIDDEN_MAX {
+                    return bad(format!("at most {HIDDEN_MAX} hidden conversations"));
+                }
+            }
             let changed = next != current;
             if changed {
                 next.insert("rev".into(), Value::from(have + 1));
@@ -807,7 +901,16 @@ impl Hub {
         self.wake();
         let (out, changed) = r?;
         if changed {
-            log_info(&format!("prefs principal={} rev={}", who.principal, pj::as_int(out.get("rev")).unwrap_or(0)));
+            let count = |k: &str| out.get(k).map(|v| v.as_array().map(Vec::len).or_else(|| v.as_object().map(Obj::len)).unwrap_or(0)).unwrap_or(0);
+            log_info(&format!(
+                "prefs principal={} rev={} notify={} sections={} order={} hidden={}",
+                who.principal,
+                pj::as_int(out.get("rev")).unwrap_or(0),
+                count("notify"),
+                count("sections"),
+                count("order"),
+                count("hidden")
+            ));
         }
         Ok(out)
     }
@@ -1033,8 +1136,38 @@ mod tests {
         assert_eq!(sections(Some(&big)).unwrap_err().message(), "at most 500 conversations in sections");
         assert_eq!(channel_default(Some(&json!("mentions"))).unwrap(), Some("mentions".into()));
         assert_eq!(channel_default(Some(&json!("off"))).unwrap_err().message(), "channel_default must be all or mentions");
+        // CL-1 R5: order and hidden
+        assert_eq!(order(None).unwrap(), None);
+        assert_eq!(order(Some(&json!(["chats", "s-0a1b2c3d", "groups"]))).unwrap(), Some(vec![json!("chats"), json!("s-0a1b2c3d"), json!("groups")]));
+        let forty: Vec<Value> = (0..40).map(|i| json!(format!("s-{i:08x}"))).collect();
+        assert_eq!(order(Some(&Value::Array(forty))).unwrap().unwrap().len(), 40);
+        for wrong in [json!({}), json!(["chats", "chats"]), json!(["Chats"]), json!(["s-0A1B2C3D"]), json!([null]), json!([5])] {
+            assert_eq!(order(Some(&wrong)).unwrap_err().message(), BAD_ORDER, "{wrong}");
+        }
+        assert_eq!(order(Some(&json!(vec!["pinned"; 41]))).unwrap_err().message(), "at most 40 sections in order");
+        let patch = hidden(Some(&json!({"dm:a": 1700000000, "sms:+1555": 1.5, "meeting:m": 0, "channel:c": null})), true).unwrap().unwrap();
+        assert_eq!(patch.len(), 4);
+        assert_eq!(hidden(Some(&json!({"channel:c": null})), false).unwrap_err().message(), BAD_HIDDEN);
+        let long = format!("dm:{}", "a".repeat(197));
+        assert!(hidden(Some(&json!({(long): 1})), false).is_ok());
+        for wrong in [
+            json!([]),
+            json!({"room:ops": 1}),
+            json!({"dm:": 1}),
+            json!({"dm:a\tb": 1}),
+            json!({"dm:a\u{7f}b": 1}),
+            json!({"dm:a b": 1}),
+            json!({(format!("dm:{}", "a".repeat(198))): 1}),
+            json!({"dm:a": -0.5}),
+            json!({"dm:a": false}),
+            json!({"dm:a": "1"}),
+        ] {
+            assert_eq!(hidden(Some(&wrong), true).unwrap_err().message(), BAD_HIDDEN, "{wrong}");
+        }
         let kept = stored_prefs(&json!({"rev": 3, "notify": {"dm:a": "off"}, "sections": [{"id": "s-0123abcd", "name": " Team ", "convs": []}], "channel_default": "mentions", "x": 1})).unwrap();
-        assert_eq!(Value::Object(kept), json!({"rev": 3, "notify": {"dm:a": "off"}, "sections": [{"id": "s-0123abcd", "name": "Team", "convs": []}], "channel_default": "mentions"}));
+        assert_eq!(Value::Object(kept), json!({"rev": 3, "notify": {"dm:a": "off"}, "sections": [{"id": "s-0123abcd", "name": "Team", "convs": []}], "channel_default": "mentions", "order": [], "hidden": {}}), "state written before CL-1 R5 loads the defaults");
+        let both = json!({"rev": 3, "notify": {}, "sections": [], "channel_default": "all", "order": ["texts", "pinned"], "hidden": {"sms:+1555": 9, "dm:a": 1.5}});
+        assert_eq!(Value::Object(stored_prefs(&both).unwrap()), both);
         for wrong in [
             json!({"rev": -1, "notify": {}, "sections": [], "channel_default": "all"}),
             json!({"rev": 1, "notify": {"bad": "off"}, "sections": [], "channel_default": "all"}),
@@ -1042,6 +1175,8 @@ mod tests {
             json!({"rev": 1, "notify": {}, "sections": "x", "channel_default": "all"}),
             json!({"rev": 1, "notify": {}, "channel_default": "all"}),
             json!({"rev": 1, "notify": {}, "sections": [], "channel_default": "off"}),
+            json!({"rev": 1, "notify": {}, "sections": [], "channel_default": "all", "order": ["x"]}),
+            json!({"rev": 1, "notify": {}, "sections": [], "channel_default": "all", "hidden": {"dm:a": null}}),
         ] {
             assert!(stored_prefs(&wrong).is_none(), "{wrong}");
         }
@@ -1156,9 +1291,9 @@ mod tests {
         let (s1, s2) = (session(&h, &ben), session(&h, &who("ben@x", "cccccccccccccccc")));
         let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
         let sa = session(&h, &ann);
-        assert_eq!(Value::Object(h.prefs_get(&s1, &ben).unwrap()), json!({"rev": 0, "notify": {}, "sections": [], "channel_default": "all"}));
+        assert_eq!(Value::Object(h.prefs_get(&s1, &ben).unwrap()), json!({"rev": 0, "notify": {}, "sections": [], "channel_default": "all", "order": [], "hidden": {}}));
         let set = h.prefs_set(&s1, &ben, &body(json!({"rev": 0, "notify": {"dm:ann@x": "off", "channel:c-1": "mentions"}, "channel_default": "mentions"}))).unwrap();
-        assert_eq!(Value::Object(set), json!({"rev": 1, "notify": {"dm:ann@x": "off", "channel:c-1": "mentions"}, "sections": [], "channel_default": "mentions"}));
+        assert_eq!(Value::Object(set), json!({"rev": 1, "notify": {"dm:ann@x": "off", "channel:c-1": "mentions"}, "sections": [], "channel_default": "mentions", "order": [], "hidden": {}}));
         for s in [&s1, &s2] {
             let last = inbox(&h, s).pop().unwrap();
             assert_eq!((&last["type"], &last["rev"]), (&json!("prefs"), &json!(1)));
@@ -1178,6 +1313,28 @@ mod tests {
         assert_eq!(error(h.prefs_set(&s1, &ben, &body(json!({"rev": "2"})))), "rev must be a whole number");
         assert_eq!(error(h.prefs_set(&s1, &ben, &body(json!({"rev": 2, "notify": {"dm:ann@x": "loud"}})))), "level must be all, mentions or off");
         assert_eq!(error(h.prefs_get("gone", &ben)), "not connected (the relay ended this session); say hello again");
+        // CL-1 R5: order replaces, hidden patches (null removes); both kept by a POST without them
+        let set = h.prefs_set(&s1, &ben, &body(json!({"rev": 2, "order": ["chats", "s-0a1b2c3d", "pinned"], "hidden": {"dm:ann@x": 1700000000, "meeting:m-abc": 1.5}}))).unwrap();
+        assert_eq!((&set["rev"], &set["order"], &set["hidden"]), (&json!(3), &json!(["chats", "s-0a1b2c3d", "pinned"]), &json!({"dm:ann@x": 1700000000, "meeting:m-abc": 1.5})));
+        assert_eq!(inbox(&h, &s2).pop().unwrap()["rev"], json!(3));
+        assert_eq!(h.prefs_get(&s2, &ben).unwrap(), set);
+        let set = h.prefs_set(&s2, &ben, &body(json!({"rev": 3, "order": ["groups"], "hidden": {"meeting:m-abc": null, "sms:+15550100": 0}}))).unwrap();
+        assert_eq!((&set["rev"], &set["order"], &set["hidden"]), (&json!(4), &json!(["groups"]), &json!({"dm:ann@x": 1700000000, "sms:+15550100": 0})));
+        assert_eq!(h.prefs_set(&s1, &ben, &body(json!({"rev": 4, "channel_default": "all"}))).unwrap()["order"], json!(["groups"]));
+        // the same again (5.0 is 5) changes nothing
+        let before = inbox(&h, &s1).len();
+        let same = h.prefs_set(&s1, &ben, &body(json!({"rev": 5, "order": ["groups"], "hidden": {"sms:+15550100": 0.0, "dm:ann@x": 1700000000.0, "dm:nobody": null}}))).unwrap();
+        assert_eq!((&same["rev"], &same["hidden"]), (&json!(5), &json!({"dm:ann@x": 1700000000, "sms:+15550100": 0})));
+        assert_eq!(inbox(&h, &s1).len(), before);
+        assert_eq!(error(h.prefs_set(&s1, &ben, &body(json!({"rev": 5, "order": "chats"})))), BAD_ORDER);
+        assert_eq!(error(h.prefs_set(&s1, &ben, &body(json!({"rev": 5, "order": vec!["pinned"; 41]})))), "at most 40 sections in order");
+        assert_eq!(error(h.prefs_set(&s1, &ben, &body(json!({"rev": 5, "hidden": {"dm:a": true}})))), BAD_HIDDEN);
+        // at most 500 after the patch: a removal in the same patch makes room
+        let many: Obj = (0..HIDDEN_MAX - 2).map(|i| (format!("channel:c-{i}"), json!(1))).collect();
+        assert_eq!(h.prefs_set(&s1, &ben, &body(json!({"rev": 5, "hidden": many}))).unwrap()["hidden"].as_object().unwrap().len(), 500);
+        assert_eq!(error(h.prefs_set(&s1, &ben, &body(json!({"rev": 6, "hidden": {"dm:one-more": 1}})))), "at most 500 hidden conversations");
+        let set = h.prefs_set(&s1, &ben, &body(json!({"rev": 6, "hidden": {"dm:one-more": 1, "sms:+15550100": null}}))).unwrap();
+        assert_eq!((&set["rev"], set["hidden"].as_object().unwrap().len()), (&json!(7), 500));
     }
 
     #[test]

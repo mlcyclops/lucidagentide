@@ -15,6 +15,16 @@ export function laneStages(s: { streaming: boolean; status: string }): boolean {
   return s.streaming || s.status === "working" || s.status === "needs-approval";
 }
 
+/** P-VIZ.IDLE1: whether an Agent Worlds lane node is running a turn, for its panel's Send (stage or send), Stop turn
+ *  and empty-transcript line. The node's status alone cannot say: viz_model folds both "needs-approval" (a turn
+ *  paused on an ask) and "awaiting-input" (idle, ready for the next prompt) into "waiting", so an idle lane read as
+ *  busy and its prompts were staged. The lane's own status word decides, as on the Fleet card (laneStages); a node
+ *  with no word (the demo) reads "waiting" as an ask. `sending`: a prompt from the panel is in flight. */
+export function vizLaneBusy(n: { sending: boolean; status: string; laneStatus: string | null }): boolean {
+  const word = n.laneStatus ?? (n.status === "waiting" ? "needs-approval" : "");
+  return laneStages({ streaming: n.sending || n.status === "active", status: word });
+}
+
 export type LaneImageVerdict = { ok: true; image: LaneImage } | { ok: false; reason: string };
 
 /** Whether one more image (a data URL, as a FileReader gives it) may join the `existing` ones on a lane prompt.

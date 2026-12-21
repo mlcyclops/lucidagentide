@@ -78,7 +78,7 @@ const SECURITY_HEADERS: [(&str, &str); 9] = [
 ];
 
 /// The 8.1 `attention.<kind>` words the relay itself mails (3.11 `mail.attention`); the page holds the same words.
-pub const ATTENTION_WORDS: [(&str, &str); 51] = [
+pub const ATTENTION_WORDS: [(&str, &str); 58] = [
     ("license-none", "No license is installed for <product>."),
     ("license-grace", "The license ended. Service stops on <date and time> unless a new license is installed."),
     ("license-expired", "The license and its grace days are over."),
@@ -109,6 +109,13 @@ pub const ATTENTION_WORDS: [(&str, &str); 51] = [
     ("quota-hits", "<n> requests were refused for limits in the last hour."),
     ("blocks-active", "<n> blocks are active on this relay."),
     ("support-waiting", "<n> support tickets from Meeting Hub wait for an answer."),
+    ("support-unavailable", crate::meet_support::STORE_RECOVERY),
+    ("policy-missing", "Service blocked: no signer policy. Configure a supported signer and publish a root-signed policy for this relay profile."),
+    ("policy-unsupported", "Service blocked: the signer does not support org_policies. Upgrade the signer and publish a matching root-signed policy."),
+    ("policy-unavailable", "Service blocked: no verified policy and the signer did not answer successfully. Check signer connectivity and certificate trust."),
+    ("policy-invalid", "Service blocked: the signer policy could not be verified. Check the trusted root and publish a valid signed policy."),
+    ("policy-mismatch", "Service blocked: the signed government profile differs from this relay. Confirm the approved profile and correct the signer policy or relay configuration."),
+    ("policy-enclave", "Service blocked: the signed enclave setting differs from this relay. Confirm the approved setting and correct the signer policy or relay configuration."),
     ("admins-unproven", "<n> admins have not signed in since the upgrade. Ask them to try now."),
     ("license-stopped", "This relay has stopped serving people: the <product> license is not active. Install a license."),
     ("license-upgrade-period", "Install a Meeting Hub license by <date and time>, or this relay stops serving people."),
@@ -1249,6 +1256,12 @@ impl Console {
     /// Once a minute: expired invites, joiners, approvals and requests swept; due refusal summaries appended; and the
     /// attention mail each admin chose (3.11: at most one mail per kind a day).
     pub fn tick(&self, t: i64) {
+        let _active = if self.is_meet() {
+            let Some(active) = crate::meet::begin_request() else { return };
+            Some(active)
+        } else {
+            None
+        };
         {
             let mut inner = self.inner.lock();
             if inner.unreadable {
@@ -2075,7 +2088,8 @@ impl Console {
         let fleet = self.fleet();
         let fleet_policy = post && fleet.is_some() && matches!(path, "settings/profile" | "settings/two-person");
         let mut step: Option<StepOk> = None;
-        if spec.stepup && !fleet_policy {
+        // Refusal, like approval, snapshots the exact request before consuming its step-up.
+        if spec.stepup && !fleet_policy && path != "approvals/refuse" {
             let Some(w) = &who else { return refuse(ApiError::of("signin-first"), None) };
             let target = target_of(spec, &params);
             match self.verify_stepup(w, stepup.as_ref(), Bind { action: spec.action, target: &target, params: &params }, &origin, t) {
@@ -2408,7 +2422,7 @@ impl Console {
             ("POST", "account/mail") => self.account_mail(c.who()?, c.params).map(|d| with_target(d, None)),
             ("GET", "approvals") => self.approvals_list(c.who()?, c.q("state").unwrap_or("waiting"), t).map(Done::plain),
             ("POST", "approvals/approve") => self.approve(c.who()?, c.body, c.origin, t),
-            ("POST", "approvals/refuse") => self.refuse(c.who()?, c.params, t),
+            ("POST", "approvals/refuse") => self.refuse(c.who()?, c.body, c.params, c.origin, t),
             ("POST", "approvals/cancel") => self.cancel_approval(c.who()?, c.params, t),
             ("GET", "requests") => Ok(Done::plain(self.requests_list(c.q("state").unwrap_or("waiting"), c.q("kind").unwrap_or(""), t))),
             ("POST", "requests/new") => self.requests_new(c.who()?, c.params, t),
@@ -2686,7 +2700,17 @@ impl Console {
         };
         cards.push(json!({ "id": "license", "state": lic_card, "n": lic.license.get("daysLeft").cloned().unwrap_or(Value::Null) }));
         if let Some(s) = &section {
-            cards.extend(s.overview_cards(who.manager, t));
+            // Meet supplies its own health card. Never let the generic liveness card hide a
+            // blocked gate, or send the admin diagnosis to a manager or viewer.
+            for card in s.overview_cards(who.manager, t) {
+                if self.is_meet() && card["id"] == "health" {
+                    if who.admin {
+                        cards[0] = card;
+                    }
+                } else {
+                    cards.push(card);
+                }
+            }
         }
         let license = json!({
             "state": lic.state.as_str(), "product": self.cfg.product.as_str(),

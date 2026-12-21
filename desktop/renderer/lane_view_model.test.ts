@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from "./composer_attachments.ts";
-import { acceptLaneImage, laneStages, moveQueued, stagedChip } from "./lane_view_model.ts";
+import { acceptLaneImage, laneStages, moveQueued, stagedChip, vizLaneBusy } from "./lane_view_model.ts";
 import type { LaneImage } from "./bridge.ts";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";
@@ -21,6 +21,23 @@ describe("laneStages", () => {
 
   test("an idle lane sends (the engine still stages a prompt that finds it busy)", () => {
     for (const status of ["awaiting-input", "done", "starting", "error", "stopped", ""]) expect(laneStages({ streaming: false, status })).toBe(false);
+  });
+});
+
+describe("vizLaneBusy (P-VIZ.IDLE1)", () => {
+  test("an idle lane the Worlds model shows as waiting takes the prompt, like the Fleet card", () => {
+    expect(vizLaneBusy({ sending: false, status: "waiting", laneStatus: "awaiting-input" })).toBe(false);
+    expect(vizLaneBusy({ sending: false, status: "idle", laneStatus: "done" })).toBe(false);
+  });
+  test("a turn running, paused on an ask, or sent from the panel stages", () => {
+    expect(vizLaneBusy({ sending: false, status: "waiting", laneStatus: "needs-approval" })).toBe(true);
+    expect(vizLaneBusy({ sending: false, status: "active", laneStatus: "working" })).toBe(true);
+    expect(vizLaneBusy({ sending: false, status: "active", laneStatus: "awaiting-input" })).toBe(true); // streaming before the poll catches up
+    expect(vizLaneBusy({ sending: true, status: "waiting", laneStatus: "awaiting-input" })).toBe(true);
+  });
+  test("a node with no lane word yet (the demo) reads waiting as an ask", () => {
+    expect(vizLaneBusy({ sending: false, status: "waiting", laneStatus: null })).toBe(true);
+    expect(vizLaneBusy({ sending: false, status: "idle", laneStatus: null })).toBe(false);
   });
 });
 

@@ -28,11 +28,15 @@
 // Commands that write .git/config but can execute nothing (`config`, `branch`, `remote add|rename|...`)
 // run without the config hold; their result is validated on the next held call. `push -u` and tracking
 // `checkout`/`switch` run held with tracking off, then set the upstream with an unheld `branch` call.
+//
+// P-SANDBOX.21 (ADR-0826 amendment 3): a gitfile is refused, except in the worktree LUCID created for the calling lane
+// (P-FLEET.WT1). There the gitfile must name the git directory the engine recorded, git runs on the recorded
+// directories, and the repository's config (the worktree's only one) is the one validated and held.
 
 import { dlopen, FFIType, ptr, type Library } from "bun:ffi";
 import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { win32 as w } from "node:path";
+import { join, win32 as w } from "node:path";
 
 // ── pure policy ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -236,11 +240,11 @@ export function forcedConfig(o: { hooksDir: string; proxyUrl: string | null }): 
 
 /** PURE: the host git's environment: the engine's own minus every GIT_* and proxy variable, then the
  *  broker's. Editors are the no-op `:` (git never launches it), pagers are `cat`, prompts are off. */
-export function brokerEnv(base: Record<string, string | undefined>, o: { gitDir: string | null; workTree: string | null; proxyUrl: string | null }): Record<string, string> {
+export function brokerEnv(base: Record<string, string | undefined>, o: { gitDir: string | null; commonDir?: string | null; workTree: string | null; proxyUrl: string | null }): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) if (v !== undefined && !/^GIT_/i.test(k) && !/^(https?|all|no)_proxy$/i.test(k)) env[k] = v;
   Object.assign(env, { GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", PAGER: "cat", GIT_EDITOR: ":", GIT_SEQUENCE_EDITOR: ":" });
-  if (o.gitDir && o.workTree) Object.assign(env, { GIT_DIR: o.gitDir, GIT_COMMON_DIR: o.gitDir, GIT_WORK_TREE: o.workTree });
+  if (o.gitDir && o.workTree) Object.assign(env, { GIT_DIR: o.gitDir, GIT_COMMON_DIR: o.commonDir ?? o.gitDir, GIT_WORK_TREE: o.workTree });
   if (o.proxyUrl) Object.assign(env, { HTTPS_PROXY: o.proxyUrl, HTTP_PROXY: o.proxyUrl, NO_PROXY: "" });
   return env;
 }
@@ -259,30 +263,115 @@ export function pushUpstreamCalls(up: { remote: string; refs: string[] }, curren
   return out;
 }
 
-/** PURE: the repo a cwd belongs to, walking up no further than the workspace root. */
-export function findRepo(cwd: string, workspace: string, io: { kind(p: string): "dir" | "file" | "reparse" | null }): { top: string; gitDir: string } | { refuse: string } | null {
+/** P-SANDBOX.21 (ADR-0826 amendment 3): the engine's own record of a lane worktree it created (P-FLEET.WT1,
+ *  `<repo>.lucid-worktrees/<slug>`), in real paths: the worktree's top folder, its git directory
+ *  `<repo>\.git\worktrees\<slug>` and the repository's `.git`. Kept where the agent cannot write (the fleet's lane, the
+ *  held lane's 0600 record), never read from the worktree. */
+export interface EngineWorktree { top: string; gitDir: string; commonDir: string }
+
+/** PURE: the record of the worktree `git worktree add <top>` makes in the repository at `root` (both real paths). */
+export function worktreeRecord(root: string, top: string): EngineWorktree {
+  const commonDir = w.join(root, ".git");
+  return { top: w.normalize(top), gitDir: w.join(commonDir, "worktrees", w.basename(top)), commonDir };
+}
+
+/** PURE: whether `v` is a record worktreeRecord makes (a held lane's record is read back from disk). */
+export function isEngineWorktree(v: unknown): v is EngineWorktree {
+  if (!v || typeof v !== "object") return false;
+  const { top, gitDir, commonDir } = v as Record<string, unknown>;
+  if (typeof top !== "string" || typeof gitDir !== "string" || typeof commonDir !== "string" || !w.isAbsolute(top) || w.basename(commonDir).toLowerCase() !== ".git") return false;
+  const made = worktreeRecord(w.dirname(commonDir), top);
+  return w.relative(made.gitDir, gitDir) === "" && w.relative(made.commonDir, commonDir) === "";
+}
+
+const sameDir = (a: string, b: string): boolean => w.isAbsolute(a) && w.isAbsolute(b) && w.relative(a, b) === "";
+
+/** The repo findRepo found: its work tree, its git directory and its common directory (the git directory itself for a
+ *  plain repository, `<repo>\.git` for the engine's own lane worktree). */
+export interface FoundRepo { top: string; gitDir: string; commonDir: string }
+
+/** What findRepo may ask of the disk: a path's kind, and (for a gitfile) its text. */
+interface RepoIo { kind(p: string): "dir" | "file" | "reparse" | null; read?(p: string): string | null }
+
+/** PURE: the repo a cwd belongs to, walking up no further than the workspace root. A gitfile is refused, except the one
+ *  at the top of `worktree` (the lane's worktree as the engine recorded it), and that one only when it names exactly
+ *  the recorded git directory: the lane can write that file, so its content is compared and never followed, and git
+ *  runs on the recorded directories (pinned by brokerEnv). The repository's `.git`, its `worktrees` folder and the
+ *  worktree's git directory must be real directories, not links. The workspace can be a subfolder of the worktree (the
+ *  user picked a folder inside the repo): the worktree's top is then checked after the walk. */
+export function findRepo(cwd: string, workspace: string, io: RepoIo, worktree: EngineWorktree | null = null): FoundRepo | { refuse: string } | null {
   let d = cwd;
   for (;;) {
     const gitDir = w.join(d, ".git");
     const k = io.kind(gitDir);
     if (k === "reparse") return { refuse: `${gitDir} is a link; LUCID runs git only on a real .git directory` };
-    if (k === "file") return { refuse: `${gitDir} is a gitfile (linked worktree or submodule); LUCID's git broker supports plain repositories` };
+    if (k === "file") return worktreeRepo(d, worktree, io);
     if (k === "dir") {
       if (io.kind(w.join(gitDir, "commondir"))) return { refuse: `${gitDir}\\commondir redirects git elsewhere; LUCID refuses it` };
-      return { top: d, gitDir };
+      return { top: d, gitDir, commonDir: gitDir };
     }
-    if (w.relative(workspace, d) === "") return null;
+    if (w.relative(workspace, d) === "") break;
     const up = w.dirname(d);
-    if (up === d || !within(up, workspace)) return null;
+    if (up === d || !within(up, workspace)) break;
     d = up;
   }
+  if (!worktree || sameDir(workspace, worktree.top) || !within(workspace, worktree.top)) return null;
+  const k = io.kind(w.join(worktree.top, ".git"));
+  if (k === "file") return worktreeRepo(worktree.top, worktree, io);
+  return k ? { refuse: `${w.join(worktree.top, ".git")} is not the gitfile of the worktree LUCID created for this agent` } : null;
+}
+
+/** The gitfile at `d\.git` as the engine's own lane worktree, or why it is refused. */
+function worktreeRepo(d: string, wt: EngineWorktree | null, io: RepoIo): FoundRepo | { refuse: string } {
+  const gitfile = w.join(d, ".git");
+  if (!wt) return { refuse: `${gitfile} is a gitfile (a linked worktree or a submodule); LUCID's git broker runs only plain repositories and a worktree LUCID created for this agent` };
+  if (!sameDir(d, wt.top)) return { refuse: `${gitfile} is a gitfile, and ${d} is not the worktree LUCID created for this agent (${wt.top}); LUCID runs git only in that worktree and in plain repositories` };
+  const named = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(io.read?.(gitfile) ?? "")?.[1];
+  if (!named) return { refuse: `${gitfile} does not name a git directory` };
+  if (!sameDir(w.resolve(d, named), wt.gitDir)) return { refuse: `${gitfile} points to ${named}, not to ${wt.gitDir}, the git directory of the worktree LUCID created for this agent; LUCID never follows a gitfile anywhere else` };
+  for (const p of [wt.commonDir, w.join(wt.commonDir, "worktrees"), wt.gitDir]) {
+    const k = io.kind(p);
+    if (k === "reparse") return { refuse: `${p} is a link; LUCID runs git on this worktree only through real directories` };
+    if (k !== "dir") return { refuse: `${p} is missing, so the worktree LUCID created for this agent is no longer registered in its repository` };
+  }
+  return { top: wt.top, gitDir: wt.gitDir, commonDir: wt.commonDir };
+}
+
+/** Where a lane's brokered git may run: its folder and, for a lane in a worktree the engine created for it, that
+ *  worktree's record. */
+export interface LaneGitScope { folder: string; worktree: EngineWorktree | null }
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendments 2 and 3): the folder a brokered call is confined to. A call that
+ *  authenticated as a lane on its channel (`laneId`) works in that lane's own folder, the only one its sandbox grants
+ *  it, wherever the main workspace is; a lane this engine does not run (`laneScope` null) has none and is refused. A
+ *  call with the engine's agent token works in the main workspace, which is the main session's; one whose `target`
+ *  (who the shim says it is) is a lane this engine runs is refused, since a lane's git comes over its channel and
+ *  that call would otherwise reach the main workspace. The cwd is checked here lexically, so the refusal names the
+ *  lane's folder; runBrokeredGit checks it again with real paths. */
+export function brokerScope(call: { laneId: string | null; target: string; cwd: string }, laneScope: (laneId: string) => LaneGitScope | null, mainWorkspace: string): { ok: true; workspace: string; worktree: EngineWorktree | null } | { ok: false; reason: string } {
+  if (call.laneId === null) {
+    if (call.target && laneScope(call.target)) return { ok: false, reason: `agent "${call.target}" runs git over its own channel to LUCID; this call came without it, and LUCID does not run it in the main workspace` };
+    return { ok: true, workspace: mainWorkspace, worktree: null };
+  }
+  const scope = laneScope(call.laneId);
+  if (!scope) return { ok: false, reason: `agent "${call.laneId}" is not running in this engine, so it has no folder to run git in` };
+  if (!within(w.resolve(scope.folder, call.cwd), w.resolve(scope.folder))) return { ok: false, reason: `the working directory ${call.cwd} is outside this agent's folder ${scope.folder}` };
+  return { ok: true, workspace: scope.folder, worktree: scope.worktree };
 }
 
 // ── the Windows runner ───────────────────────────────────────────────────────────────────────────────
 
 export interface BrokerResult { code: number; stdout: Uint8Array; stderr: string; refused: string | null; sub: string }
+
+/** A refused call as the shim reads it: exit 128 and the reason on stderr. */
+export function refusedGitCall(args: readonly string[], why: string): BrokerResult {
+  return { code: 128, stdout: new Uint8Array(), stderr: `lucid-git: refused: ${why}\n`, refused: why, sub: String(args[0] ?? "") };
+}
+
 export interface BrokerDeps {
   workspace: string; gitExe: string | null; proxyUrl: string | null; env?: Record<string, string | undefined>;
+  /** P-SANDBOX.21 (ADR-0826 amendment 3): the lane's worktree as the engine recorded it (brokerScope), else null. */
+  worktree?: EngineWorktree | null;
   /** P-OWN.1: the checkout commit gate for the contained agent's git, which never passes through bash.
    *  Given the argv (as one command line) and the real cwd, answers a refusal reason or null. */
   sweepGate?: (command: string, cwd: string) => Promise<string | null>;
@@ -363,9 +452,10 @@ async function run(gitExe: string, argv: string[], o: { cwd: string; env: Record
 }
 
 let hooksDir: string | null = null;
-/** An empty hooks dir in the ENGINE's temp dir, which the AppContainer cannot reach, so no hook exists. */
-function emptyHooksDir(): string {
-  if (!hooksDir) { hooksDir = w.join(tmpdir(), "lucid-git-nohooks"); mkdirSync(hooksDir, { recursive: true }); }
+/** An empty hooks dir in the ENGINE's temp dir, which the AppContainer cannot reach, so no hook exists. Exported
+ *  for host_git.ts, LUCID's own host git on agent-writable repositories. */
+export function emptyHooksDir(): string {
+  if (!hooksDir) { hooksDir = join(tmpdir(), "lucid-git-nohooks"); mkdirSync(hooksDir, { recursive: true }); }
   return hooksDir;
 }
 
@@ -382,7 +472,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
 /** Run one agent git call on the host, or refuse it. Never throws: every failure is a refusal (exit 128). */
 export async function runBrokeredGit(req: { args: readonly string[]; cwd: string }, d: BrokerDeps): Promise<BrokerResult> {
   const sub = String(req.args[0] ?? "");
-  const refuse = (why: string): BrokerResult => ({ code: 128, stdout: new Uint8Array(), stderr: `lucid-git: refused: ${why}\n`, refused: why, sub });
+  const refuse = (why: string): BrokerResult => refusedGitCall(req.args, why);
   try {
     if (process.platform !== "win32") return refuse("the git broker exists for the Windows AppContainer only");
     const workspace = realish(d.workspace);
@@ -398,31 +488,46 @@ export async function runBrokeredGit(req: { args: readonly string[]; cwd: string
     if (plan.network && !d.proxyUrl) return refuse("network git runs through the sandbox's egress proxy, which is not running");
 
     const kinds = new Map<string, "dir" | "file" | "reparse" | null>();
+    const probe = (p: string) => kinds.set(p, pathKind(p));
     for (let p = cwd; ; p = w.dirname(p)) {
-      kinds.set(w.join(p, ".git"), pathKind(w.join(p, ".git")));
-      kinds.set(w.join(p, ".git", "commondir"), pathKind(w.join(p, ".git", "commondir")));
+      probe(w.join(p, ".git"));
+      probe(w.join(p, ".git", "commondir"));
       if (!within(w.dirname(p), workspace) || w.dirname(p) === p) break;
     }
-    const found = plan.repo === "none" ? null : findRepo(cwd, workspace, { kind: (p) => kinds.get(p) ?? null });
+    // ADR-0826 amendment 3: the lane's own worktree. Its recorded folders must be real paths (no junction anywhere on
+    // the way, not just at the end, which pathKind sees); its gitfile is read only to compare it with the record.
+    const wt = d.worktree ?? null;
+    if (wt && plan.repo !== "none") {
+      for (const p of [wt.top, wt.commonDir, wt.gitDir]) if (realish(p).toLowerCase() !== p.toLowerCase()) return refuse(`${p} leads through a link to ${realish(p)}; LUCID runs git on this agent's worktree only at the real paths it created`);
+      for (const p of [w.join(wt.top, ".git"), wt.commonDir, w.join(wt.commonDir, "worktrees"), wt.gitDir]) probe(p);
+    }
+    const readGitfile = (p: string): string | null => {
+      try { return readFileSync(p, "utf8"); } catch { return null; }
+    };
+    const found = plan.repo === "none" ? null : findRepo(cwd, workspace, { kind: (p) => kinds.get(p) ?? null, read: readGitfile }, wt);
     if (found && "refuse" in found) return refuse(found.refuse);
     if (!found && plan.repo === "required") return refuse("not a git repository inside the workspace");
     const repo = found && "gitDir" in found ? found : null;
+    const linked = repo !== null && repo.commonDir !== repo.gitDir;
 
     const forced = forcedConfig({ hooksDir: emptyHooksDir(), proxyUrl: plan.network ? d.proxyUrl : null });
-    const env = brokerEnv(d.env ?? process.env, { gitDir: repo?.gitDir ?? null, workTree: repo?.top ?? null, proxyUrl: plan.network ? d.proxyUrl : null });
+    const env = brokerEnv(d.env ?? process.env, { gitDir: repo?.gitDir ?? null, commonDir: repo?.commonDir ?? null, workTree: repo?.top ?? null, proxyUrl: plan.network ? d.proxyUrl : null });
     const git = (argv: string[], timeoutMs = 180_000) => run(d.gitExe!, [...forced, ...argv], { cwd, env, timeoutMs });
     const timeoutMs = plan.network ? 600_000 : 180_000;
 
     if (!repo) return { ...(await git([plan.sub, ...plan.args], timeoutMs)), refused: null, sub };
-    return await serialize(repo.gitDir.toLowerCase(), async () => {
+    // One call per repository at a time: a worktree shares its repository's config, objects and refs.
+    return await serialize(repo.commonDir.toLowerCase(), async () => {
       const held: Held[] = [];
       let createdAlternates: string | null = null;
       try {
-        const gitDirHold = hold(repo.gitDir, { dir: true });
-        if (!gitDirHold) return refuse(`could not hold ${repo.gitDir} (it is in use)`);
-        held.push(gitDirHold);
+        for (const dir of linked ? [repo.commonDir, repo.gitDir] : [repo.gitDir]) {
+          const dirHold = hold(dir, { dir: true });
+          if (!dirHold) return refuse(`could not hold ${dir} (it is in use)`);
+          held.push(dirHold);
+        }
         if (plan.held) {
-          const configPath = w.join(repo.gitDir, "config");
+          const configPath = w.join(repo.commonDir, "config");
           const cfg = hold(configPath);
           if (!cfg) return refuse(`could not hold ${configPath} open for validation`);
           held.push(cfg);
@@ -431,13 +536,16 @@ export async function runBrokeredGit(req: { args: readonly string[]; cwd: string
           const bad = refusedConfigKey(Buffer.from(listed.stdout).toString("utf8").split("\0").filter(Boolean));
           if (bad) return refuse(`.git/config sets \`${bad}\`, which could make git run a program or reach beyond this repository when it runs as you. Remove it (\`git config --unset ${bad}\`) or run git yourself`);
           // A planted objects/info/alternates would let host git read another repository's objects.
-          const alt = w.join(repo.gitDir, "objects", "info", "alternates");
+          // A worktree's objects are its repository's, outside the lane's folder: there they may also point into that repository.
+          const alt = w.join(repo.commonDir, "objects", "info", "alternates");
+          const altRoots = linked ? [workspace, w.dirname(repo.commonDir)] : [workspace];
           if (existsSync(alt)) {
             const altHold = hold(alt);
             if (!altHold) return refuse(`could not hold ${alt}`);
             held.push(altHold);
             for (const line of readFileSync(alt, "utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))) {
-              if (!within(realish(w.resolve(w.join(repo.gitDir, "objects"), line)), workspace)) return refuse(`${alt} points outside the workspace`);
+              const target = realish(w.resolve(w.join(repo.commonDir, "objects"), line));
+              if (!altRoots.some((root) => within(target, root))) return refuse(`${alt} points outside the workspace`);
             }
           } else {
             mkdirSync(w.dirname(alt), { recursive: true });

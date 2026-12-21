@@ -22,6 +22,7 @@
 // emitted only when omp's own welcome is NOT suppressed, so the banner shows the configured/available set.
 
 import { discoverStartupLspServers } from "@oh-my-pi/pi-coding-agent/lsp";
+import { DEFAULT_LSP_SOURCE_POLICY } from "@oh-my-pi/pi-coding-agent/lsp/config";
 import { getRecentSessions } from "@oh-my-pi/pi-coding-agent/session/session-listing";
 import type { createAgentSession } from "@oh-my-pi/pi-coding-agent";
 import { applyWelcome, lucidVersion, WIDGET_KEY, welcomeEnabled } from "./lucid_welcome.ts";
@@ -47,7 +48,9 @@ const lucidWelcome: ExtensionFactory = (pi) => {
       // Fail-open: any failure just drops the LSP section.
       let lsp: WelcomeLsp[] = [];
       try {
-        lsp = discoverStartupLspServers(ctx.cwd, "available").map((s) => ({ name: s.name, fileTypes: s.fileTypes }));
+        // omp 19.4.10 takes an LSP source policy (project config, project-local binaries). The welcome only
+        // LISTS servers (nothing starts), so it reads omp's default policy, which is what 19.4.1 always used.
+        lsp = discoverStartupLspServers(ctx.cwd, DEFAULT_LSP_SOURCE_POLICY, "available").map((s) => ({ name: s.name, fileTypes: s.fileTypes }));
       } catch (error) {
         pi.logger?.debug?.(`[lucid welcome] lsp discovery failed: ${error instanceof Error ? error.message : String(error)}`);
       }

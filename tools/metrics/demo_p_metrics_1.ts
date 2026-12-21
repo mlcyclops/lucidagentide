@@ -60,7 +60,7 @@ let failures = 0;
 const check = (ok: boolean, what: string) => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}`); if (!ok) failures++; };
 
 async function run(dir: string, today: string, env: Record<string, string>) {
-  const p = Bun.spawn(["bun", "run", SCRIPT, "collect", "--repo", "demo/lucid", "--dir", dir, "--api-base", apiBase, "--today", today], {
+  const p = Bun.spawn([process.execPath, "run", SCRIPT, "collect", "--repo", "demo/lucid", "--dir", dir, "--api-base", apiBase, "--today", today], {
     env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...env }, stdout: "pipe", stderr: "pipe",
   });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);

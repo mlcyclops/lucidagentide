@@ -82,6 +82,29 @@ Tick a box only when it is true. Each item names what a reviewer should be able 
     open, every disclosure open); another surface calls `auditBoxes(rootSelector, 6)` from its own
     `demo_<id>.mjs`. A segmented control or split button whose parts touch on purpose carries `data-joined`.
 
+## Prompt bars
+
+AGENTS.md invariant #13, ADR-0753. LUCID's prompt bars (the main composer, each Fleet lane card, the
+Agent Worlds panel's Direct and Talk boxes, Ask Lucid) are listed in `tools/prompt_bars.json`, each
+with its goal and what it carries. A bug found on one bar is checked on the others, and a feature added
+to one is offered on every bar whose goal includes it.
+
+The gate applies whether or not the UI checklist does: a PR that changes a file every bar shares
+(`shared` in the registry, for example `attach_ui.ts`, `desktop/attachments.ts` or the PDF reader), or
+adds a line in a bar's module that uses the shared attach or send helpers (`markers`) or that bar's own
+controls (`ui`), carries one line that names every bar id:
+
+```
+Prompt bars: composer, fleet-lane, worlds-panel, ask-lucid fixed; worlds-talk N/A (text only by goal)
+```
+
+or `Prompt bars: all` when the change covers each one. A change to attaching or dictation also runs
+`make demo-P-PROMPTBARS.1`, which drives the "+" of every bar that carries files with a PDF and an
+image, and the Dictate button of every bar that carries dictation (a stub speech-to-text engine and the
+browser's fake microphone). A new prompt bar goes into the registry in the PR that adds it;
+`tools/ux_pr_gate.test.ts` fails when a renderer module builds a file tray, a "+" menu or a Dictate
+button and is not listed.
+
 ## Reviewer notes
 
 - A checked box is a claim. Reviewers spot-check items 1, 2, 10, 11 and 12 on every UI PR.

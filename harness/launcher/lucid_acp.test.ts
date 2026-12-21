@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import {
   APPENDED_POLICY,
   assets,
@@ -30,7 +30,7 @@ import {
   type SpawnFn,
 } from "./lucid_acp.ts";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
-import { BwrapBackend, NoopBackend, type BackendResolution } from "../runs/sandbox_exec.ts";
+import { BwrapBackend, NoopBackend, resolveBackend, type BackendResolution } from "../runs/sandbox_exec.ts";
 import { _resetKbStoreForTest, kbStore, stopKb } from "../../desktop/kb_store.ts";
 
 const okProbe = async () => ({ ok: true });
@@ -113,10 +113,12 @@ test("resolveOmp prefers an existing LUCID_OMP_BIN and never uses a bogus one", 
     // an existing explicit binary wins over every fallback
     expect(resolveOmp({ LUCID_OMP_BIN: fakeOmp }, dir)).toBe(fakeOmp);
     // a NON-existent LUCID_OMP_BIN is never returned blindly — it falls through to repo/bun/PATH
-    // (resolves to a real omp or the bare name, machine-dependent, but never the bogus path)
+    // (resolves to a real omp by absolute path or to null, machine-dependent, but never the bogus path and
+    // never the bare name a working folder could supply: P-SEC.SPAWNPATH1, ADR-0833)
     const r = resolveOmp({ LUCID_OMP_BIN: join(dir, "nope") }, join(dir, "empty"));
     expect(r).not.toBe(join(dir, "nope"));
-    expect(r.length).toBeGreaterThan(0);
+    expect(r).not.toBe("omp");
+    if (r !== null) expect(isAbsolute(r)).toBe(true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -280,6 +282,17 @@ test("main routes the native host and the panel's RPC session; nothing else chan
   expect(tuiArgs).toEqual([["--mode", "json", "-p", "hi"], ["browser-relay", "install"]]);
 });
 
+test("ADR-0803: `lucid hub` says the terminal hub was removed and exits 2; it never reaches omp", async () => {
+  const boom = async () => { throw new Error("hub must not start a session"); };
+  const writes: string[] = [];
+  const write = process.stderr.write;
+  process.stderr.write = ((s: string) => { writes.push(String(s)); return true; }) as typeof process.stderr.write;
+  try {
+    expect(await main(["hub", "status"], {}, { tui: boom, acp: boom, rpc: boom, relayHost: boom })).toBe(2);
+  } finally { process.stderr.write = write; }
+  expect(writes.join("")).toContain("the terminal hub was removed (ADR-0803)");
+});
+
 test("runAcp spawns the gated omp when preflight passes, and threads the workspace as cwd", async () => {
   const spy = spawnSpy({ exit: 0 });
   const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
@@ -331,6 +344,19 @@ test("an isolating backend WRAPS the spawn: cmd becomes bwrap, the omp argv pres
   expect(sep).toBeGreaterThan(0);
   expect(call.args[sep + 2]).toBe("acp"); // [omp, "acp", ...] preserved verbatim
   expect(call.args).not.toContain("--unshare-net"); // trusted-local session keeps network (proxy = P-SANDBOX.2)
+});
+
+test("P-SEC.SPAWNPATH1: the AppContainer helper named by its bare name is spawned by its PATH location, in the project", async () => {
+  const helper = "C:\\tools\\lucid-appcontainer.exe";
+  const sandbox = resolveBackend({ platform: "win32", which: (b) => b === helper, probe: () => true, locate: (b) => (b === "lucid-appcontainer" ? helper : null) });
+  const spy = spawnSpy({ exit: 0 });
+  const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: {}, sandbox, proxyStart: async () => null, stderr: () => {} });
+  expect(code).toBe(0);
+  expect(spy.calls[0]!.cmd).toBe(helper); // never "lucid-appcontainer", which Windows looks up in /work/dir first
+  expect(spy.calls[0]!.cwd).toBe("/work/dir");
+  // Not on PATH: no AppContainer backend at all (the disclosed passthrough), never the bare name.
+  const none = resolveBackend({ platform: "win32", which: () => true, probe: () => true, locate: () => null });
+  expect(none.ok && none.backend.name).toBe("noop");
 });
 
 // ── CLI surface ───────────────────────────────────────────────────────────────

@@ -37,6 +37,7 @@ export const UI_PREF_KEYS = [
   // First-run and suggestion memory (ADR-0698): the "Make LucidAgent yours" nudge was shown; Lucid's suggestions
   // (on or off, the holidays already asked about, the What's new notes seen, the holiday theme he pinned).
   "lucid.personalNudged",
+  "lucid.provPromptLater", // #778 (ADR-0752): "I'll do it later" on Connect an AI provider
   "lucid.suggest.enabled",
   "lucid.suggest.holiday",
   "lucid.suggest.news",
@@ -47,6 +48,11 @@ export const UI_PREF_KEYS = [
   "lucid.season.pick",
   "lucid.season.scene",
   "lucid.season.where",
+  // P-ATTN.1 (ADR-0781): the "Needs you" notifications (on, sound, per kind). The engine reads it too: the desktop
+  // notifier gets it with /api/attention.
+  "lucid.attention.v1",
+  // P-PERSIST.1 (ADR-0796): Review changes notes not sent yet, per agent (review_notes_store.ts bounds them to UI_PREF_MAX).
+  "lucid.reviewNotes.v1",
 ] as const;
 export type UiPrefKey = (typeof UI_PREF_KEYS)[number];
 

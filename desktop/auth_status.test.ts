@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AZURE_AUTH_MODE_ENV, AZURE_AUTH_MODES, AZURE_CLIENT_ID_ENV } from "../harness/omp/azure_entra.ts";
-import { ANTIGRAVITY_LOGIN_ID, isRiskGatedLogin, loginUrlPattern, loginWarningFor, MAJORS, providerAuth, resolveOauthPromptAnswer, RISK_GATED_LOGINS, type Provider } from "./auth_status.ts";
+import { ANTIGRAVITY_LOGIN_ID, GOOGLE_AI_ULTRA_LOGIN_ID, GOOGLE_AI_ULTRA_NOTICE, GOOGLE_AI_ULTRA_PILOT_END, isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, MAJORS, providerAuth, resolveOauthPromptAnswer, RISK_GATED_LOGINS, ultraPilotEnded, type Provider } from "./auth_status.ts";
 
 const find = (id: string): Provider | undefined => MAJORS.find((m) => m.id === id);
 const fieldEnvs = (p: Provider | undefined): string[] => (p?.fields ?? []).map((f) => f.env);
@@ -94,7 +94,10 @@ describe("risk-gated sign-in (issue #722)", () => {
   test("/api/auth marks exactly the gated card so the renderer needs no id list", () => {
     const a = providerAuth();
     const gated = [...a.gateway, ...a.majors, ...a.others].filter((p) => p.riskGated).map((p) => p.id);
-    expect(gated).toEqual(["antigravity-cli"]);
+    expect(gated).toEqual(["antigravity-cli", "google-ai-ultra"]);
+    // P-ULTRA.1: every gated card carries its own words, and only gated cards carry any.
+    for (const p of [...a.gateway, ...a.majors, ...a.others]) expect(!!p.signInCopy).toBe(!!p.riskGated);
+    expect(a.majors.find((p) => p.id === "antigravity-cli")!.signInCopy!.button).toBe("Sign in with Antigravity CLI");
   });
 
   test("the card gets omp's own warning text, trimmed, and is told acceptance is required", async () => {
@@ -194,5 +197,89 @@ describe("providerAuth() field reporting", () => {
     expect(az.fields?.find((f) => f.env === "AZURE_OPENAI_AUTH_MODE")?.value).toBe("managed-identity");
     expect(az.fields?.find((f) => f.env === "AZURE_OPENAI_CLIENT_ID")?.value).toBe("0b6f1a52-3c1d-4e8f-9a7b-2d4c6e8f0a1b");
     expect(az.fields?.some((f) => f.set)).toBe(true); // provStatusBadges: "configured", not "not set"
+  });
+});
+
+describe("P-ULTRA.1 (ADR-0808): the Google AI Ultra plan card", () => {
+  const OMP_TERMS = "Google AI Ultra requests follow the Gemini API Unpaid Services Terms: Google may use your prompts.";
+  const reads = (text: string | undefined) => async () => text;
+  const throws = async (): Promise<string | undefined> => { throw new Error("module not found"); };
+
+  test("its own OAuth-only card under omp's provider id, distinct from the Antigravity, Gemini and Enterprise cards", () => {
+    const u = MAJORS.find((p) => p.id === GOOGLE_AI_ULTRA_LOGIN_ID);
+    expect(u).toBeDefined();
+    expect(u!.oauthId).toBe("google-ai-ultra"); // omp 19.4.10's auth rule and provider id: the vault row and the models line up
+    expect(u!.canOauth).toBe(true);
+    expect(u!.env).toBe(""); // OAuth-only: never a key box
+    expect(u!.fields ?? []).toHaveLength(0);
+    expect(u!.name).toContain("AI Ultra");
+    for (const other of ["google", "google-vertex", ANTIGRAVITY_LOGIN_ID]) expect(u!.name).not.toBe(MAJORS.find((p) => p.id === other)!.name);
+  });
+
+  test("the card reads as the Ultra plan, not as the Antigravity CLI", () => {
+    const copy = providerAuth().majors.find((p) => p.id === GOOGLE_AI_ULTRA_LOGIN_ID)!.signInCopy!;
+    expect(copy.button).toBe("Sign in with Google (AI Ultra)");
+    for (const v of Object.values(copy)) { expect(v).not.toContain("Antigravity"); expect(v).not.toContain("\u2014"); }
+  });
+
+  test("gated by LUCID's own acceptance even though omp asks for none", async () => {
+    expect(isRiskGatedLogin(GOOGLE_AI_ULTRA_LOGIN_ID)).toBe(true);
+    const w = await loginWarningFor(GOOGLE_AI_ULTRA_LOGIN_ID, reads(undefined), reads(OMP_TERMS));
+    expect(w.required).toBe(true);
+    expect(w.source).toBe("lucid");
+    expect(w.warning.startsWith(GOOGLE_AI_ULTRA_NOTICE)).toBe(true);
+    expect(w.warning).toContain(OMP_TERMS); // omp's own terms line, read live
+    for (const must of ["Personal accounts only", "@gmail.com", "Not for confidential code", "Unpaid Services Terms", "CUI lockdown", GOOGLE_AI_ULTRA_PILOT_END]) expect(w.warning).toContain(must);
+    expect(w.warning).not.toContain("\u2014");
+  });
+
+  test("when omp's terms line cannot be read the fixed copy says the same, and acceptance is still required", async () => {
+    const w = await loginWarningFor(GOOGLE_AI_ULTRA_LOGIN_ID, throws, throws);
+    expect(w.required).toBe(true);
+    expect(w.source).toBe("lucid");
+    expect(w.warning).toContain(RISK_GATED_LOGINS[GOOGLE_AI_ULTRA_LOGIN_ID]!.fallbackWarning);
+  });
+
+  test("consent gate: no acceptance, no login", async () => {
+    for (const body of [{}, { acceptRisk: false }, { acceptRisk: "true" }, { promptAnswer: "yes" }]) {
+      const r = await resolveOauthPromptAnswer(GOOGLE_AI_ULTRA_LOGIN_ID, body, reads(undefined), reads(OMP_TERMS));
+      expect(r.ok).toBe(false);
+    }
+  });
+
+  test("accepted: nothing is written to omp's stdin, which reads a line there as a pasted authorization code", async () => {
+    expect(await resolveOauthPromptAnswer(GOOGLE_AI_ULTRA_LOGIN_ID, { acceptRisk: true }, reads(undefined), reads(OMP_TERMS))).toEqual({ ok: true, answer: undefined });
+    expect(await resolveOauthPromptAnswer(GOOGLE_AI_ULTRA_LOGIN_ID, { acceptRisk: true }, throws, throws)).toEqual({ ok: true, answer: undefined });
+    // A client-sent promptAnswer never reaches the broker either.
+    expect(await resolveOauthPromptAnswer(GOOGLE_AI_ULTRA_LOGIN_ID, { acceptRisk: true, promptAnswer: "4/0AbCd" }, reads(undefined), reads(OMP_TERMS))).toEqual({ ok: true, answer: undefined });
+  });
+
+  test("if omp ever adds its own typed-yes warning, it is shown too and answered", async () => {
+    const w = await loginWarningFor(GOOGLE_AI_ULTRA_LOGIN_ID, reads("Use at your own risk."), reads(OMP_TERMS));
+    expect(w.warning).toContain("Use at your own risk.");
+    expect(await resolveOauthPromptAnswer(GOOGLE_AI_ULTRA_LOGIN_ID, { acceptRisk: true }, reads("Use at your own risk."), reads(OMP_TERMS))).toEqual({ ok: true, answer: "yes" });
+  });
+
+  test("Antigravity is unchanged: omp's warning alone, answered with yes", async () => {
+    expect(await loginWarningFor(ANTIGRAVITY_LOGIN_ID, reads("omp text"), throws)).toEqual({ required: true, warning: "omp text", source: "omp" });
+    expect(await resolveOauthPromptAnswer(ANTIGRAVITY_LOGIN_ID, { acceptRisk: true }, reads("omp text"), throws)).toEqual({ ok: true, answer: "yes" });
+  });
+
+  test("the sign-in URL is taken from accounts.google.com only (omp also prints a 127.0.0.1 shortcut)", () => {
+    const out = "Open this URL in your browser:\nhttps://accounts.google.com/o/oauth2/v2/auth?client_id=x&scope=openid\nLocal shortcut (this machine only): http://127.0.0.1:41681/launch\n";
+    expect(loginUrlPattern(GOOGLE_AI_ULTRA_LOGIN_ID).exec(out)?.[1]).toBe("https://accounts.google.com/o/oauth2/v2/auth?client_id=x&scope=openid");
+  });
+
+  test("CUI lockdown refuses the sign-in; nothing else changes", () => {
+    expect(lockdownLoginRefusal(GOOGLE_AI_ULTRA_LOGIN_ID, true)).toContain("CUI lockdown");
+    expect(lockdownLoginRefusal(GOOGLE_AI_ULTRA_LOGIN_ID, false)).toBeUndefined();
+    for (const id of [ANTIGRAVITY_LOGIN_ID, "openai-codex", "anthropic", "github-copilot", "__proto__"]) expect(lockdownLoginRefusal(id, true)).toBeUndefined();
+  });
+
+  test("the pilot end is Google's announced date, compared by UTC day", () => {
+    expect(GOOGLE_AI_ULTRA_PILOT_END).toBe("2027-01-09");
+    expect(ultraPilotEnded(new Date("2026-12-10T12:00:00Z"))).toBe(false);
+    expect(ultraPilotEnded(new Date("2027-01-09T23:59:59Z"))).toBe(false);
+    expect(ultraPilotEnded(new Date("2027-01-10T00:00:00Z"))).toBe(true);
   });
 });

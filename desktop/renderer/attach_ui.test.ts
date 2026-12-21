@@ -99,6 +99,12 @@ describe("chip tooltip", () => {
     const t = parseTip(chipTip(viewOfStaged({ ...staged("big.md", "a1"), truncated: true, chars: 1 })));
     expect(t.desc).toContain("Text: 1 character (the prompt carries the first part");
   });
+
+  test("a file the engine cleaned says so; a clean one does not (P-ATTACH.2)", () => {
+    const t = parseTip(chipTip(viewOfStaged({ ...staged("plan.docx", "a1"), hiddenRemoved: 3 })));
+    expect(t.desc).toContain("Cleaned: 3 invisible characters (zero-width or text-direction marks) removed before the scan");
+    expect(parseTip(chipTip(viewOfStaged(staged("plan.docx", "a1")))).desc).not.toContain("Cleaned:");
+  });
 });
 
 describe("tray", () => {
@@ -109,6 +115,23 @@ describe("tray", () => {
     expect(f.stagedNames).toEqual(["a.md", "b.ts"]);
     expect(tray.ids()).toEqual(["a1", "a2"]);
     expect(tray.items().every((i) => i.state === "ready")).toBe(true);
+  });
+
+  // P-PICK.1 (ADR-0786): a picked element's chip shows its selector; the staged file keeps LUCID's own name, which is
+  // what the prompt's trusted header line carries.
+  test("a display label names the chip while the file keeps its own name", async () => {
+    const f = fake();
+    const tray = createTrayModel({ bridge: f.bridge, onImages: () => {}, readBase64 });
+    const doc = file("picked-element-1.md");
+    await tray.add([doc, file("plain.md")], { display: new Map([[doc, "button.buy|now"]]) });
+    expect(f.stagedNames).toEqual(["picked-element-1.md", "plain.md"]);
+    const [picked, plain] = tray.items();
+    expect(picked).toMatchObject({ name: "picked-element-1.md", display: "button.buy|now", state: "ready" });
+    expect(plain!.display).toBeUndefined();
+    const t = parseTip(chipTip(picked!));
+    expect(t.title).toBe("button.buy|now");
+    expect(t.desc.split("\n")[0]).toBe("File: picked-element-1.md");
+    expect(parseTip(chipTip(plain!)).desc).not.toContain("File:");
   });
 
   test("enforces the file count, images on the bar included", async () => {

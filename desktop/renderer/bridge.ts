@@ -15,6 +15,7 @@ import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-A
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
 import type { AgentRunTrace, TraceSummary } from "../../harness/agent/trace.ts"; // P-AGENT.13: run traces
 import { newStageId, STAGE_ATTEMPT_MS } from "./queue_model.ts"; // P-FLEET.STAGE1 (ADR-0609): idempotent, timed staging
+import type { LaneReviewResult, ReviewNote } from "../lane_review_model.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes
 import { isSystemStatus, type SystemStatusView } from "./system_guard.ts"; // P-SYSRES.1: resource guard view (types owned there - layering rule)
 import { isCreatorResources, type CreatorResourcesView } from "./creator_monitor.ts"; // CREATOR-0 (ADR-0283): odometer view types live there
 import { isCreatorStudio, type CreatorStudioView } from "./creator_studio.ts"; // CREATOR-0 (ADR-0282): Studio view types live there
@@ -71,6 +72,8 @@ export interface BuildInfoView {
   port: number;
   authProtocol: string;
   dataRoot: string;
+  /** P-CRASHDUMP.1: the real crash dump folder. Absent from an older engine. */
+  crashDumpDir?: string;
   settingsFile: string;
   personalDir: string;
   vaultScope: string;
@@ -81,6 +84,9 @@ export interface BuildInfoView {
    *  the instance runs on its own port. */
   portRolledFrom?: number | null;
   portRollHolder?: string;
+  /** P-CAPS.1 (ADR-0829): the build capabilities (desktop/build_capabilities.ts names) this build carries.
+   *  Absent (an older engine) or empty means none: an entry whose capability is not listed is hidden. */
+  capabilities?: string[];
 }
 
 /** CREATOR-IMG (ADR-0291): one model a live probe found on the configured image server. */
@@ -138,6 +144,7 @@ export interface AgentTemplateInfo {
   tools: string[];
 }
 import type { LocalModelDef, LocalProviderDef } from "../local_providers.ts"; // P-LOCAL.3/.6: self-hosted/custom LLM providers
+import type { ModelEndpointListing, ModelEndpointReview } from "../model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import type { ResultWindow, ResultWindowSetting } from "../result_window.ts"; // P-CTX.2b (ADR-0579): pure, types only
 import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts"; // P-MODEL.11 (ADR-0602): types only
 /** P-CTX.2b (ADR-0579): the stored tool-result window choice and what it resolves to for the chat model. */
@@ -147,6 +154,9 @@ import { pathFileName, type ImageModelsView } from "./ask_image_card.ts"; // P-A
 import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
 import type { TalkReply, TalkRequest } from "../agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 import type { KgDraft, KgwCommitView, KgwReply, KgwTargets } from "../kgw_draft.ts"; // KG4 (ADR-0710): types only
+import type { FolderChangeRequest, FolderChangeView, FolderProgress } from "../agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806): types only
+/** The engine's answer to a folder change: the result plus what of LUCID's state followed (Main, jobs, chats). */
+export type AgentFolderView = FolderChangeView;
 import type { KgwAsset, KgwAssetKind } from "../kgw_assets.ts"; // KG5/KG7: types only
 // KG11 (ADR-0716): the groom wire shapes, defined once in the engine module and re-exported here (imported, never
 // mirrored, so they cannot drift).
@@ -207,7 +217,8 @@ export interface SandboxStateView {
 }
 export interface SandboxBlockView { host: string; channel: string; type: string; reason: string; at: string }
 // P-SANDBOX.8: one user-approved standing directory grant (AppContainer ACE), listed with Revoke.
-export interface SandboxGrantView { path: string; mode: "rx" | "rw"; grantedAt: string; reason: string }
+// ADR-0827: `unconfirmed` rows came from the old list in ~/.omp; listed and revocable, never launched.
+export interface SandboxGrantView { path: string; mode: "rx" | "rw"; grantedAt: string; reason: string; unconfirmed?: boolean }
 // P-SANDBOX.12 (ADR-0390): what the panel's sandbox switch may offer (see desktop/sandbox_control.ts).
 export interface SandboxControlView {
   available: boolean; userOff: boolean; policyLocked: boolean; registered: boolean; foldersLocked?: boolean;
@@ -304,9 +315,10 @@ export interface ConfigOption {
 // P-FLEET.L1: the fleet grid's view shapes (renderer mirrors of desktop/fleet_lanes.ts - kept in parity
 // at this one boundary, like ChatEvent).
 import type { ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1 (DOM-free, types only)
-import type { SeedRecord } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
+import type { SeedRecord, SeedTool } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: a lane transcript record (types only, owned there)
 import type { NetView } from "./net_status.ts"; // P-NETSTAT.1 (ADR-0423): the network indicator's view (owned there)
-import type { JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
+import type { UsageMeterView } from "../usage_meter.ts"; // P-USAGE.1 (ADR-0790): the usage meter's view (owned there)
+import type { ExternalWakeView, JobsData, JobTargetView, JobView } from "./jobs_view.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs (owned there)
 export type { NetView };
 import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
 import type { AosControl, AosSnapshot } from "../aos.ts"; // P-AOS.1 (ADR-0452): the fleet goal (types only, owned there)
@@ -427,11 +439,14 @@ export interface FleetStatusView {
   masterModel: string;
   /** P-SWITCH.3 (ADR-0410): the master session that is the hub right now; null before the first session. */
   hub: string | null;
+  /** P-PERSIST.1 (ADR-0796): present (true) while the engine is still bringing back its previous run's lanes, so a lane
+   *  missing from `lanes` may still come back. */
+  restoring?: boolean;
 }
 // P-ACCT.1 (ADR-0375): the account list per provider. AccountView is single-sourced from the pure
 // policy module (never a secret in it - keys are last4-masked server-side).
-import type { AccountView } from "../account_policy.ts";
-export type { AccountView } from "../account_policy.ts";
+import type { AccountView, SwitchOffer } from "../account_policy.ts";
+export type { AccountView, SwitchOffer } from "../account_policy.ts";
 export type AccountsSnapshot = Record<string, AccountView[]>;
 /** P-JEV.1 (ADR-0374): mirrors judgment_policy.ResolvedJudgmentProvider. `stored` is the user's choice;
  *  `effective` is what omp is told (lockdown pins "llm"); `clamped` says they differ because of the lock. */
@@ -709,6 +724,9 @@ export interface ProviderAuth {
   /** Issue #722: the sign-in needs the user's explicit account-risk acceptance first (Antigravity CLI). The
    *  card shows the engine's warning and starts the login only through `oauthLoginAccepted`. */
   riskGated?: true;
+  /** P-ULTRA.1 (ADR-0808): the gated card's own words (button, acceptance box, paste step), from the engine
+   *  (desktop/auth_status.ts SignInCopy). Present exactly when riskGated is. */
+  signInCopy?: SignInCopy;
   oauthActive: boolean; oauthIdentity?: string; keySet: boolean; keyLast4?: string;
   fields?: ProviderFieldAuth[];
   /** Why the LAST OAuth attempt died after the browser said "success" (server-side broker exited
@@ -722,7 +740,9 @@ export interface ProviderAuth {
 }
 /** Issue #722 (mirrors desktop/auth_status.ts LoginWarning): the account-risk warning a risk-gated sign-in asks
  *  the user to accept. `source: "fallback"` = omp's own text could not be read, so LUCID's fixed copy is shown. */
-export interface OauthLoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" }
+export interface OauthLoginWarning { required: boolean; warning: string; source: "omp" | "fallback" | "none" | "lucid" }
+/** P-ULTRA.1: mirror of desktop/auth_status.ts SignInCopy (plain text; the renderer escapes it). */
+export interface SignInCopy { button: string; title: string; accept: string; proceed: string; starting: string; paste: string; waiting: string }
 /** P-VAULT-KEYS.1 (ADR-0472): where saved keys live (mirrors desktop/engine_vault.ts VaultStatus). */
 export interface KeyVaultStatus { custody: "dpapi" | "keychain" | "libsecret" | "plaintext-file"; state: "ok" | "unavailable" | "unreadable"; detail?: string }
 /** `upgradedFrom` (P-AUTH.RELOGIN1): the version the previous engine start ran, when it differs. */
@@ -955,6 +975,14 @@ export interface LucidBridge {
   jobsUpdate(id: string, patch: Record<string, unknown>): Promise<JobView | null>;
   jobsDelete(id: string): Promise<{ deleted: boolean } | null>;
   jobsRun(id: string): Promise<{ started: boolean } | null>;
+  /** P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch (off by default). */
+  jobsExternalWake(enabled: boolean): Promise<ExternalWakeView | null>;
+  /** P-AGENT.FOLDER1 (ADR-0806): a right-rail Agent points at, copies to or moves to another folder (UI token only). */
+  agentFolderChange(req: FolderChangeRequest): Promise<KgwReply<AgentFolderView>>;
+  /** P-AGENT.FOLDER1: every folder change running in the engine, for the module's progress line. Null = no answer. */
+  agentFolderProgress(): Promise<FolderProgress[] | null>;
+  /** P-AGENT.FOLDER1: stop the change of `from` while its copy is still being made or checked. */
+  agentFolderCancel(from: string): Promise<{ cancelled: boolean } | null>;
   /** Release one quarantined call - the audited fail-closed override (ADR-0019 C). */
   securityApprove(id: string): Promise<BlockRecord | null>;
   /** P-SANDBOX.8: revoke one standing directory grant (helper --revoke-acl + store removal). */
@@ -1065,6 +1093,17 @@ export interface LucidBridge {
     reachable: boolean; status?: number; authRequired?: boolean;
     models?: LocalModelDef[]; dropped?: number; error?: string;
   } | null>;
+  /** The lucid-model-endpoint files the Private AI Platform left in ~/.omp/model_endpoints, validated
+   *  fail-closed, the files that were skipped and why, and the engine's review of what Add would do. */
+  modelEndpoints(): Promise<ModelEndpointListing | null>;
+  /** Add (or update) the provider an endpoint file describes. The ENGINE builds it from the file; this
+   *  sends only the id and, once the user confirmed, the origin AND vault entry ("" for none) they saw.
+   *  `status: "confirm"` means nothing was saved: the review lists why, and names the origin and vault
+   *  entry the engine now sees (a file rewritten since the row was drawn asks again). */
+  modelEndpointAdd(id: string, confirm?: { origin: string; vaultRef: string }): Promise<{
+    status?: "saved" | "updated" | "added" | "confirm"; review?: ModelEndpointReview;
+    provider?: { id: string; name: string; vaultRef: string | null }; errors?: string[];
+  } | null>;
   /** Restart the desktop app so a spawned omp picks up new local providers (Electron only; no-op in browser). */
   relaunch(): Promise<void>;
   /** P-FIGMA.1 (ADR-0154): import a Figma file's frames as a design board → returns the local HTML path to
@@ -1101,6 +1140,9 @@ export interface LucidBridge {
   accountRemove(providerId: string, accountId: string): Promise<AccountsSnapshot | null>;
   /** Make this account the one omp uses; the server parks/unparks OAuth rows, swaps the env key, and restarts omp. */
   accountSwitch(providerId: string, accountId: string): Promise<AccountsSnapshot | null>;
+  /** P-ACCT.2 (ADR-0831): after a turn the engine flagged as a usage limit, the provider's other account to offer
+   *  the user; null when it has none. Read-only: nothing switches until the user clicks. */
+  accountAfterLimit(providerId: string): Promise<SwitchOffer | null>;
   /** Voices for `provider`, or for the engine currently selected in settings when omitted. */
   voices(provider?: string): Promise<VoiceListView | null>;
   transcribe(audioB64: string, mime: string, language?: string): Promise<{ text: string; note: string } | null>;
@@ -1133,6 +1175,8 @@ export interface LucidBridge {
   // `setRateLimitProbe` flips the opt-in.
   rateLimits(force?: boolean): Promise<{ enabled: boolean; limits: ProbedLimit[] } | null>;
   setRateLimitProbe(enabled: boolean): Promise<unknown>;
+  /** P-USAGE.1 (ADR-0790): per-provider usage from captured rate-limit headers (no extra provider call). */
+  usageLimits(): Promise<UsageMeterView | null>;
   // ADR-0009 Phase D: developer Logs view + its opt-in toggle.
   dev(): Promise<DevView | null>;
   setDeveloperMode(enabled: boolean): Promise<unknown>;
@@ -1269,8 +1313,6 @@ export interface LucidBridge {
    *  freshly-typed token used ONLY to spawn that git process - it is redacted from errors and never
    *  persisted by the server (the encrypted copy is written separately through the OS vault). */
   /** P-FLEET.WT1: `worktree` runs the lane in its own git worktree on a new branch (the user accepted the merge risk). */
-  /** P-TUI.2: open `lucid hub` in a new terminal window attached to this engine. */
-  hubOpen(): Promise<{ ok: boolean; reason?: string } | null>;
   /** P-PUSH.PAR1 (ADR-pending): `code: "no-repo"` marks a worktree refusal because the folder is not a git
    *  repo with a commit, so the composer's Push now can fall back to steering the running turn. */
   fleetSpawn(opts: { cwd: string; model?: string; name?: string; repoUrl?: string; pat?: string; sessionId?: string; worktree?: boolean }): Promise<{ ok: boolean; lane?: LaneView; reason?: string; code?: "no-repo"; worktree?: { path: string; branch: string } } | null>;
@@ -1283,6 +1325,11 @@ export interface LucidBridge {
    *  retried on a timeout with that same id, so a slow engine never hangs the composer and never stages twice.
    *  Null after the last attempt: the engine did not answer. */
   fleetQueueAdd(laneId: string, text: string, images?: LaneImage[], attachments?: string[], stageId?: string): Promise<{ ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null>;
+  /** P-DIFFNOTE.1 (ADR-0782): what a lane changed against its base, as files of hunks. Null = no answer. */
+  fleetReview(laneId: string): Promise<LaneReviewResult | null>;
+  /** P-DIFFNOTE.1: the review's line notes, composed and scanned by the engine into ONE prompt and staged on the lane
+   *  (the fleetQueueAdd path, same stage id retries). Null after the last attempt: the engine did not answer. */
+  fleetReviewSend(laneId: string, notes: ReviewNote[], stageId: string): Promise<{ ok: boolean; queued?: number; reason?: string; duplicate?: boolean; notes?: number } | null>;
   /** P-PUSH.PAR1 (ADR-pending): `expect` (the item's full text) makes a late remove fail closed instead of
    *  deleting whichever prompt slid into `index` meanwhile. */
   fleetQueueRemove(laneId: string, index: number, expect?: string): Promise<{ ok: boolean } | null>;
@@ -1340,7 +1387,7 @@ export interface LucidBridge {
   // -- P-FLEET.L8: promote a lane into the MAIN composer, and pull it back --------------------------
   /** Attach the main composer to this lane. The lane's omp child, session, cwd, and model are untouched,
    *  so this works MID-TURN. Returns the lane plus its bounded transcript to seed the thread with. */
-  fleetPromote(laneId: string): Promise<{ ok: boolean; lane?: LaneView; transcript?: { role: "user" | "assistant"; text: string }[]; live?: { text: string; tools: string[] }; reason?: string } | null>;
+  fleetPromote(laneId: string): Promise<{ ok: boolean; lane?: LaneView; transcript?: SeedRecord[]; live?: { text: string; thinking?: string; tools: SeedTool[] }; reason?: string } | null>;
   /** Release the composer back to the master session. Idempotent; laneId omitted demotes whichever lane
    *  currently holds it. */
   fleetDemote(laneId?: string): Promise<{ ok: boolean; lane?: LaneView } | null>;
@@ -1919,6 +1966,8 @@ interface NativeShell {
   kgDeviceAuto?(on: boolean): Promise<boolean>;
   kgDeviceForget?(): Promise<boolean>;
   onKgDeviceUnlocked?(cb: (r: KgDeviceReply & { label?: string | null }) => void): void;
+  // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked (main already focused the window).
+  onAttentionOpen?(cb: (laneId: string) => void): void;
 }
 declare global { interface Window { lucid?: NativeShell } }
 const shell: NativeShell | undefined = typeof window !== "undefined" ? window.lucid : undefined;
@@ -2190,6 +2239,10 @@ export const bridge: LucidBridge = {
   jobsUpdate: (id, patch) => post("/api/jobs/update", { id, patch }),
   jobsDelete: (id) => post("/api/jobs/delete", { id }),
   jobsRun: (id) => post("/api/jobs/run", { id }),
+  jobsExternalWake: (enabled) => post("/api/jobs/external-wake", { enabled }),
+  agentFolderChange: (req) => postReply("/api/agents/folder", req),
+  agentFolderProgress: () => getData("/api/agents/folder/progress"),
+  agentFolderCancel: (from) => post("/api/agents/folder/cancel", { from }),
   sandboxGrantAdd: (mode) => post("/api/security/sandbox-grant/add", { mode }),
   securityDismiss: (id) => post("/api/security/dismiss", { id }),
   securityDismissAll: () => post("/api/security/dismiss-all", {}),
@@ -2277,6 +2330,8 @@ export const bridge: LucidBridge = {
   localProviderEnable: (id, enabled) => post("/api/local-providers/enable", { id, enabled }), // P-LOCAL.3
   localProviderTest: (baseUrl) => post("/api/local-providers/test", { baseUrl }), // P-LOCAL.3 polish
   localProviderDiscover: (input) => post("/api/local-providers/discover", input), // P-LOCAL.6 (no key in the body)
+  modelEndpoints: () => getData("/api/model-endpoints"), // the Private AI Platform's handoff mailbox
+  modelEndpointAdd: (id, confirm) => post("/api/model-endpoints/add", { id, ...(confirm ? { confirmOrigin: confirm.origin, confirmVaultRef: confirm.vaultRef } : {}) }), // engine builds the provider
   relaunch: () => (shell?.relaunch ? shell.relaunch() : Promise.resolve()), // P-LOCAL.3 polish (Electron only)
   figmaImport: (fileUrl, pat) => post("/api/figma/import", { fileUrl, ...(pat ? { pat } : {}) }), // P-FIGMA.1
   designDoc: () => getData("/api/design"), // P-FIGMA.2
@@ -2297,6 +2352,7 @@ export const bridge: LucidBridge = {
   accountRename: (providerId, accountId, name) => post("/api/accounts/rename", { providerId, accountId, name }),
   accountRemove: (providerId, accountId) => post("/api/accounts/remove", { providerId, accountId }),
   accountSwitch: (providerId, accountId) => post("/api/accounts/switch", { providerId, accountId }),
+  accountAfterLimit: (providerId) => post("/api/accounts/after-limit", { providerId }),
   voices: (provider) => getData(provider ? `/api/voices?provider=${encodeURIComponent(provider)}` : "/api/voices"),
   transcribe: (audioB64, mime, language) => post("/api/transcribe", { audioB64, mime, language }),
   voiceDigest: (text) => post("/api/voice/digest", { text }), // P-VOICE.6: slow-engine spoken digest
@@ -2319,6 +2375,7 @@ export const bridge: LucidBridge = {
   budget: () => getData("/api/budget"),
   rateLimits: (force) => getData(`/api/ratelimits${force ? "?force=1" : ""}`),
   setRateLimitProbe: (enabled) => post("/api/ratelimits", { enabled }),
+  usageLimits: () => getData("/api/usage/limits"),
   dev: () => getData("/api/dev"),
   setDeveloperMode: (enabled) => post("/api/dev", { enabled }),
   mcpList: () => getData("/api/mcp"),
@@ -2396,7 +2453,6 @@ export const bridge: LucidBridge = {
   repoChoices: () => getData("/api/repo/choices"),
   repoGithub: (refresh) => getData(`/api/repo/github${refresh ? "?refresh=1" : ""}`),
   fleetSpawn: (opts) => post("/api/fleet/spawn", opts),
-  hubOpen: () => post("/api/hub/open", {}),
   timelineList: (limit = 100, offset = 0, includeSelfTest = false, kind) => getData(`/api/timeline?limit=${limit}&offset=${offset}${includeSelfTest ? "&selfTest=1" : ""}${kind ? `&kind=${kind}` : ""}`), // P-FLEET.L5
   timelineSession: (id, limit = 40) => post("/api/timeline/session", { id, limit }), // P-FLEET.L5
   fleetPrompt: (laneId, text, onEvent, images, attachments, stageId) => {
@@ -2410,6 +2466,14 @@ export const bridge: LucidBridge = {
     const body = { laneId, text, ...(images?.length ? { images } : {}), ...(attachments?.length ? { attachments } : {}), stageId: stageId ?? newStageId() };
     for (const ms of STAGE_ATTEMPT_MS) {
       const r = await postTimed("/api/fleet/queue", body, ms) as { ok: boolean; queued?: number; reason?: string; duplicate?: boolean } | null;
+      if (r) return r;
+    }
+    return null;
+  },
+  fleetReview: (laneId) => getData(`/api/fleet/review?laneId=${encodeURIComponent(laneId)}`), // P-DIFFNOTE.1 (ADR-0782)
+  fleetReviewSend: async (laneId, notes, stageId) => {
+    for (const ms of STAGE_ATTEMPT_MS) {
+      const r = await postTimed("/api/fleet/review/send", { laneId, notes, stageId }, ms) as { ok: boolean; queued?: number; reason?: string; duplicate?: boolean; notes?: number } | null;
       if (r) return r;
     }
     return null;

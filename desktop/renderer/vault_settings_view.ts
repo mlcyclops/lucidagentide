@@ -137,8 +137,8 @@ function backupForms(): string {
   return `<div class="prov vault-tools" style="border-style:dashed">
       <div class="prov-h"><span class="prov-name vault-name">${icon("download", 13)} Back up now</span></div>
       <div class="prov-body">
-        <div class="prov-row"><input id="vaultBkPass" class="prov-key" type="password" autocomplete="new-password" placeholder="Backup passphrase (10+ characters)" /></div>
-        <div class="prov-row"><input id="vaultBkPass2" class="prov-key" type="password" autocomplete="new-password" placeholder="Type the passphrase again" /></div>
+        <div class="prov-row"><input id="vaultBkPass" class="prov-key" type="password" aria-label="Backup passphrase" autocomplete="new-password" placeholder="Backup passphrase (10+ characters)" /></div>
+        <div class="prov-row"><input id="vaultBkPass2" class="prov-key" type="password" aria-label="Confirm backup passphrase" autocomplete="new-password" placeholder="Type the passphrase again" /></div>
         <div class="vault-line vault-strength" id="vaultBkStrength" data-score="0"></div>
         <div class="prov-row"><button class="btn-mini ok" data-vault-backup>${icon("download", 12)} Back up now</button></div>
         <div class="set-note">${icon("info", 12)} Makes an encrypted <b>.lucidvault</b> file (AES-256-GCM, key from your passphrase by PBKDF2-HMAC-SHA256, 600,000 rounds). Keep the passphrase somewhere safe: without it the file cannot be opened, and LUCID cannot recover it.</div>
@@ -149,7 +149,7 @@ function backupForms(): string {
         <input id="vaultRsFile" type="file" accept=".lucidvault,application/json" hidden />
         <div class="prov-row"><button class="btn-mini" data-vault-pick>${icon("folder", 12)} Choose file</button></div>
         <div class="vault-line" id="vaultRsName">No file chosen</div>
-        <div class="prov-row"><input id="vaultRsPass" class="prov-key" type="password" autocomplete="off" placeholder="The backup's passphrase" /></div>
+        <div class="prov-row"><input id="vaultRsPass" class="prov-key" type="password" aria-label="Restore passphrase" autocomplete="off" placeholder="The backup's passphrase" /></div>
         <div class="prov-row"><button class="btn-mini ok" data-vault-restore>${icon("check", 12)} Restore</button></div>
         <div class="vault-line" id="vaultRsResult"></div>
         <div class="set-note">${icon("info", 12)} Newer wins: an entry missing here is added, one the backup holds a newer copy of is updated, anything else is kept as is. A wrong passphrase or an altered file restores nothing.</div>

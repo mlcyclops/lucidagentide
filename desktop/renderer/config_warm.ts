@@ -28,7 +28,8 @@ export const CONFIG_WARM_POLL_MS = 1500;
 export type WarmAction =
   | "adopt" // live models present -> adopt the live config, budget reset to 0
   | "repoll" // still warming, budget remains -> schedule another poll
-  | "giveup"; // budget spent -> stop the spinner, keep whatever list we have
+  | "giveup" // budget spent -> stop the spinner, keep whatever list we have
+  | "empty"; // no provider connected -> nothing can arrive: settle on the empty state now (issue #789)
 
 export interface WarmResult {
   action: WarmAction;
@@ -43,15 +44,18 @@ export interface WarmResult {
  * @param hasLiveModels omp returned a config whose `model` option actually has choices.
  * @param newCycle      this is a deliberate load (RE-ARM the budget), not a re-poll continuation.
  * @param maxTries      per-cycle retry budget (injected for tests).
+ * @param hasProvider   a model provider is connected (or that is unknown); false = nothing can ever arrive.
  */
 export function warmStep(
   tries: number,
   hasLiveModels: boolean,
   newCycle: boolean,
   maxTries = CONFIG_WARM_MAX_TRIES,
+  hasProvider = true,
 ): WarmResult {
   const spent = newCycle ? 0 : tries; // a new cycle re-arms the budget
   if (hasLiveModels) return { action: "adopt", tries: 0 };
+  if (!hasProvider) return { action: "empty", tries: 0 };
   if (spent < maxTries) return { action: "repoll", tries: spent + 1 };
   return { action: "giveup", tries: spent };
 }

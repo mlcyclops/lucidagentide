@@ -6,8 +6,8 @@
 // `make demo-P-MXC.1` (harness/scripts/demo_p_mxc_1.ts); nothing here spawns it.
 
 import { describe, expect, test } from "bun:test";
-import { APPCONTAINER_MONIKER, rankSandboxFallbacks, resolveBackend, wrapForProfile, type SandboxCtx } from "./sandbox_exec.ts";
-import { MXC_CONTAINER_ID, MXC_PROBE_MARKER, MxcBackend, mxcArgs, mxcNetwork, mxcProbeArgv, mxcProbePassed, mxcRequest, parseMxcTier, type MxcHost, type MxcRequest } from "./sandbox_mxc.ts";
+import { APPCONTAINER_MONIKER, carriedAgentEnv, rankSandboxFallbacks, resolveBackend, wrapForProfile, type SandboxCtx } from "./sandbox_exec.ts";
+import { MXC_CONTAINER_ID, MXC_PROBE_MARKER, MxcBackend, mxcArgs, mxcConfigFileArgs, mxcNetwork, mxcProbeArgv, mxcProbePassed, mxcRequest, mxcRequestFileOf, parseMxcTier, type MxcHost, type MxcRequest } from "./sandbox_mxc.ts";
 import type { ProfileCaps } from "./profiles.ts";
 import { MXC_SCHEMA_VERSION, mxcPlatformKey, verifyMxcAsset, MXC_ASSETS } from "./mxc_assets.ts";
 
@@ -20,6 +20,15 @@ function decode(args: string[]): MxcRequest {
   const i = args.indexOf("--config-base64");
   return JSON.parse(Buffer.from(args[i + 1]!, "base64").toString("utf8")) as MxcRequest; // our own encoding, decoded for assertions
 }
+
+/** P-SANDBOX.21: requests the backend staged, by path (the engine writes real files; see mxc_runtime). */
+const staged = new Map<string, string>();
+const stageRequest = (json: string): string => {
+  const path = `C:\\data\\mxc-requests\\${staged.size}.json`;
+  staged.set(path, json);
+  return path;
+};
+const stagedRequest = (args: readonly string[]): MxcRequest => JSON.parse(staged.get(mxcRequestFileOf(args)!)!) as MxcRequest;
 
 describe("the moniker and the pin", () => {
   test("MXC runs under the helper's AppContainer moniker, so one loopback exemption serves both backends", () => {
@@ -71,7 +80,14 @@ describe("mxcRequest + mxcArgs", () => {
     expect(r.process.cwd).toBe("C:\\work\\repo");
     expect(r.containerId).toBe(MXC_CONTAINER_ID);
     expect(r.version).toBe(MXC_SCHEMA_VERSION);
-    expect(r.ui).toEqual({ disable: true });
+    // P-SANDBOX.20 (ADR-0825): Win32k stays on (omp's native addon imports user32); clipboard and input injection stay off.
+    expect(r.ui).toEqual({ disable: false, clipboard: "none", injection: false });
+    expect(decode(mxcProbeArgv("C:\\mxc\\wxc-exec.exe", "C:\\tmp\\probe").slice(1)).ui).toEqual(r.ui);
+  });
+  test("the engine's PATH and omp's daemon dir ride inside the request, because the container starts from the user's default environment", () => {
+    const env = { Path: "C:\\r\\tools\\git-broker;C:\\LUCID\\resources\\runtimes;C:\\WINDOWS\\system32", OMP_DAEMON_DIR: "C:\\Users\\me\\.omp\\run\\daemon-contained" };
+    expect(mxcRequest(NET_ON, { ...ctx, env }, "base-container").process.env).toEqual(expect.arrayContaining([`Path=${env.Path}`, `OMP_DAEMON_DIR=${env.OMP_DAEMON_DIR}`, "PI_PROXY=http://127.0.0.1:7788"]));
+    expect(mxcRequest(NET_OFF, { ...ctx, env }, "base-container").process.env).toEqual([`Path=${env.Path}`, `OMP_DAEMON_DIR=${env.OMP_DAEMON_DIR}`]);
   });
   test("the proxy env rides INSIDE the request (the container inherits nothing from the executor), layered over MXC's defaults; absent when network-off", () => {
     const on = mxcRequest(NET_ON, ctx, "appcontainer-dacl");
@@ -111,7 +127,7 @@ describe("the probe contract", () => {
 });
 
 describe("MxcBackend in resolveBackend", () => {
-  const host = (ok: boolean, tier: MxcHost["tier"] = "appcontainer-dacl"): MxcHost => ({ exe: "C:\\mxc\\wxc-exec.exe", tier, probe: () => ok });
+  const host = (ok: boolean, tier: MxcHost["tier"] = "appcontainer-dacl"): MxcHost => ({ exe: "C:\\mxc\\wxc-exec.exe", tier, probe: () => ok, stageRequest });
   const noHelper = { which: () => false, probe: () => false };
 
   test("on win32 a verified executor whose round trip passes is the backend, ahead of the helper", () => {
@@ -143,11 +159,45 @@ describe("MxcBackend in resolveBackend", () => {
     if (spawn.action === "spawn") {
       expect(spawn.plan.cmd).toBe("C:\\mxc\\wxc-exec.exe");
       expect(spawn.plan.env).toEqual({});
-      expect(decode(spawn.plan.args).network.ingress.hostLoopback).toBe("allow");
+      expect(stagedRequest(spawn.plan.args).network.ingress.hostLoopback).toBe("allow");
+      expect(spawn.plan.args.slice(-3)).toEqual(["--", "C:\\bun\\bun.exe", "x.ts"]);
       expect(spawn.isolated).toBe(true);
     }
     const noExec = wrapForProfile({ argv: ["x"], caps: { ...NET_OFF, canExec: false }, ctx, resolution: { ok: true, backend: b, disclosed: false } });
     expect(noExec.action).toBe("refuse");
+  });
+  test("P-SANDBOX.21 (ADR-0826 amendment 2): a lane's tokens, token'd URLs, secret-request token, channel key and vault credentials reach the container through the staged request and never the command line", () => {
+    const secrets = {
+      LUCID_GIT_URL: "http://127.0.0.1:5319/api/git/exec?t=agent-token-0123456789abcdef",
+      LUCID_INTERJECT_URL: "http://127.0.0.1:5319/api/interject/pending?t=agent-token-0123456789abcdef",
+      LUCID_SECRET_REQUEST_TOKEN: "secret-request-token-fedcba9876543210",
+      LUCID_LANE_CHANNEL: "lane-channel-key-00112233445566778899",
+      LUCID_VAULT_REDACT_NAMES: "ANTHROPIC_API_KEY,WS_DEPLOY_TOKEN",
+      ANTHROPIC_API_KEY: "sk-ant-vault-credential-aabbccdd",
+      WS_DEPLOY_TOKEN: "ws-deploy-token-99887766",
+    };
+    const laneCtx: SandboxCtx = { ...ctx, workspace: "D:\\lanes\\lane-1", env: { ...carriedAgentEnv({ ...secrets, Path: "C:\\WINDOWS" }), Path: "C:\\r\\tools\\git-broker;C:\\WINDOWS" } };
+    const b = new MxcBackend(host(true));
+    const omp = ["C:\\LUCID\\resources\\repo\\node_modules\\.bin\\omp.exe", "acp", "-e", "C:\\LUCID\\resources\\repo\\harness\\omp\\security_extension.ts"];
+    const lane = wrapForProfile({ argv: omp, caps: NET_ON, ctx: laneCtx, resolution: { ok: true, backend: b, disclosed: false } });
+    const probe = b.wrap([omp[0]!, "--version"], NET_ON, laneCtx);
+    expect(lane.action).toBe("spawn");
+    if (lane.action !== "spawn") return;
+    const values = [...Object.values(secrets), "agent-token-0123456789abcdef"];
+    // What a process lister or a process-creation log records: the executor's argv for the lane and for its
+    // `--version` runtime probe, and the holder's command line (`lucid-holder run ... -- <cmd> <args>`) around it.
+    for (const argv of [[lane.plan.cmd, ...lane.plan.args], [probe.cmd, ...probe.args], ["lucid-holder.exe", "run", "--dir", "C:\\data\\lane-holders", "--id", "lane-1-ab12", "--cwd", "D:\\lanes\\lane-1", "--", lane.plan.cmd, ...lane.plan.args]]) {
+      const line = argv.join(" ");
+      for (const v of values) expect(line).not.toContain(v);
+      expect(line).not.toContain("?t=");
+      expect(argv).not.toContain("--config-base64");
+    }
+    expect(lane.plan.env).toEqual({});
+    // The container still gets every one of them, in the file only the engine's account reads.
+    const env = stagedRequest(lane.plan.args).process.env;
+    for (const [k, v] of Object.entries(secrets)) expect(env).toContain(`${k}=${v}`);
+    expect(mxcConfigFileArgs("C:\\data\\mxc-requests\\x.json", ["omp"])).toEqual(["--config", "C:\\data\\mxc-requests\\x.json", "--", "omp"]);
+    expect(mxcRequestFileOf(["--", "omp", "--config", "C:\\workspace\\x.json"])).toBeNull(); // the agent's own flags never name a request file
   });
 });
 
@@ -162,7 +212,7 @@ describe("P-SANDBOX.WIN1: the disclosed passthrough says exactly why", () => {
     expect(r.ok && r.fallback).toEqual([pending, { kind: "helper-missing", detail: "lucid-appcontainer helper not built (`make build-appcontainer`)" }]);
   });
   test("a failed round trip carries what it measured; a present helper that fails its probe is named", () => {
-    const host: MxcHost = { exe: "C:\\mxc\\wxc-exec.exe", tier: "appcontainer-dacl", probe: () => false, probeDetail: () => "exit 5: Access is denied." };
+    const host: MxcHost = { exe: "C:\\mxc\\wxc-exec.exe", tier: "appcontainer-dacl", probe: () => false, probeDetail: () => "exit 5: Access is denied.", stageRequest };
     const r = resolveBackend({ platform: "win32", which: (b) => b === "C:\\bin\\lucid-appcontainer.exe", probe: () => false, mxc: host, appContainerHelper: "C:\\bin\\lucid-appcontainer.exe" });
     expect(r.ok && r.fallback?.map((f) => f.kind)).toEqual(["mxc-round-trip", "helper-probe"]);
     expect(r.ok && r.fallback?.[0]?.detail).toBe("MXC round trip failed: exit 5: Access is denied.");

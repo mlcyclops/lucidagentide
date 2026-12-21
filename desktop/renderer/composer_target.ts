@@ -7,10 +7,8 @@
 // The composer ATTACHES to a still-running lane; it never moves or migrates the ACP session. The lane's omp
 // child keeps streaming into its own card the whole time, which is why promotion is legal MID-TURN and why
 // demotion is instant (nothing has to be handed back). This module owns the target type, the badge wording,
-// the capability mask, the transcript seed, and the provenance strings. DOM-free / IO-free so the wording and
+// the capability mask, and the provenance strings. DOM-free / IO-free so the wording and
 // the fail-closed refusals are unit-tested headless; app.ts owns the DOM and the wiring.
-
-import { foldRanBlock, type SeedTool } from "./fleet_dock_model.ts";
 
 /** What the MAIN composer is currently driving. */
 export type ComposerTarget =
@@ -75,29 +73,6 @@ export function targetCaps(t: ComposerTarget): TargetCaps {
       + "steer a fleet agent; slash commands are expanded by the master composer and would never reach the agent. "
       + "Demote back to the main chat to use any of these.",
   };
-}
-
-/** Seed the composer thread from a lane's bounded transcript. Drops empty entries, collapses the engine's
- *  `[ran: x]` tool prefix lines into a single leading note per assistant turn (they are memory, not prose),
- *  and NEVER reorders. Returns a NEW array. */
-export interface SeedTurn { role: "user" | "assistant"; text: string; tools?: SeedTool[] }
-
-/** fleet_lanes.ts #foldLiveTurn prefixes a folded assistant turn with one `[ran: <name>]` line per tool call. */
-const RAN_LINE = /^\[ran:\s*([\s\S]*)\]$/;
-/** Enough names to be informative; the lane card itself owns the full tool list. */
-const NOTE_NAME_CAP = 8;
-
-export function seedTurns(transcript: readonly SeedTurn[]): SeedTurn[] {
-  const out: SeedTurn[] = [];
-  for (const turn of transcript) {
-    if (!turn || typeof turn.text !== "string") continue;
-    // A user turn is kept verbatim: the user may have literally typed "[ran: ...]" and we do not rewrite them.
-    // foldRanBlock first: a multi-line title from an older engine would otherwise leave half the block as prose.
-    const text = turn.role === "assistant" ? collapseRanLines(foldRanBlock(turn.text, turn.tools)) : turn.text;
-    if (!text.trim()) continue;
-    out.push({ role: turn.role, text });
-  }
-  return out;
 }
 
 /** Provenance wording. These strings land in BOTH the transcript notice and the lane-session ledger, so
@@ -205,38 +180,3 @@ function turnCount(turns: number): string {
   return `${n} turn${n === 1 ? "" : "s"} of its transcript`;
 }
 
-/** Hoist every `[ran: x]` line into ONE leading note and leave the prose byte-identical. Only blank lines are
- *  trimmed off the ends, so the first prose line keeps its indentation. */
-function collapseRanLines(text: string): string {
-  const lines = text.split("\n");
-  const names: string[] = [];
-  const seen = new Set<string>();
-  let calls = 0;
-  const prose: string[] = [];
-  for (const line of lines) {
-    const m = RAN_LINE.exec(line.trim());
-    if (!m) { prose.push(line); continue; }
-    calls++;
-    const name = oneLine(m[1]);
-    if (name && !seen.has(name)) { seen.add(name); names.push(name); }
-  }
-  const body = trimBlankEdges(prose).join("\n");
-  if (!calls) return body;
-  return body ? `${ranNote(calls, names)}\n${body}` : ranNote(calls, names);
-}
-
-function ranNote(calls: number, names: string[]): string {
-  const head = `[ran ${calls} tool call${calls === 1 ? "" : "s"}`;
-  if (!names.length) return `${head}]`; // no name survived: say nothing rather than invent one
-  const shown = names.slice(0, NOTE_NAME_CAP).join(", ");
-  const rest = names.length - NOTE_NAME_CAP;
-  return `${head}: ${shown}${rest > 0 ? `, +${rest} more` : ""}]`;
-}
-
-function trimBlankEdges(lines: string[]): string[] {
-  let a = 0;
-  let b = lines.length;
-  while (a < b && !lines[a]!.trim()) a++;
-  while (b > a && !lines[b - 1]!.trim()) b--;
-  return lines.slice(a, b);
-}

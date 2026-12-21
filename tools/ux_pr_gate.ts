@@ -11,8 +11,14 @@
 // EVERY checklist box ticked, or one explicit line `UX: N/A (reason)`. Independently, every ADDED line of a
 // UI file is scanned for U+2014 (em dash, forbidden by AGENTS.md "Writing style"); hits fail with file:line.
 // The decision is the pure `evaluateUxGate`; only the CLI below touches git. Checklist: docs/UX-PR-CHECKLIST.md.
+//
+// P-PROMPTBARS.1 (ADR-0753, invariant #13): a PR that changes prompt-bar code (a file every bar shares, or an added
+// line in a bar's own module that uses the shared attach and send helpers or the bar's own controls, per
+// tools/prompt_bars.json) must carry one `Prompt bars:` line that names every bar in that registry, or says `all`,
+// so a fix made on one bar is checked against the others. This applies whether or not the UI checklist does.
 
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 /** The checklist items, in template order. A box matches an item when its text starts with `key`. */
 export const UX_CHECKLIST: readonly { key: string; text: string }[] = [
@@ -120,10 +126,52 @@ export function parseAddedLines(diff: string): AddedLine[] {
   return out;
 }
 
+/** One prompt bar of tools/prompt_bars.json: `ui` holds its controls' selectors (input, plus, files, images). */
+export interface PromptBar { id: string; name: string; module: string; goal: string; carries: string[]; ui: Record<string, string> }
+
+/** tools/prompt_bars.json: the bars, the files every bar shares, and the helper names that mark prompt-bar code. */
+export interface PromptBarRegistry { bars: PromptBar[]; shared: string[]; markers: string[] }
+
+export function loadPromptBars(): PromptBarRegistry {
+  return JSON.parse(readFileSync(join(import.meta.dir, "prompt_bars.json"), "utf8")) as PromptBarRegistry;
+}
+
+/** A selector as it appears in source: `[data-x]` and `.cls` by their names, `#id` as written (a bare id is too common a word). */
+function selectorToken(sel: string): string {
+  const attr = /^\[([^\]=]+)\]$/.exec(sel);
+  if (attr) return attr[1]!;
+  return sel.startsWith(".") ? sel.slice(1) : sel;
+}
+
+/** Why this PR is prompt-bar work: each shared file it changes, and the first added line per bar module that uses a
+ *  marker helper or one of that bar's own controls. Empty when it is not. */
+export function promptBarTouches(reg: PromptBarRegistry, changedFiles: readonly string[], addedLines: readonly AddedLine[]): string[] {
+  const changed = new Set(changedFiles.map(norm));
+  const out = reg.shared.filter((f) => changed.has(f)).map((f) => `${f} (shared by every prompt bar)`);
+  for (const bar of reg.bars) {
+    const tokens = [...reg.markers, ...Object.values(bar.ui).map(selectorToken)];
+    const hit = addedLines.find((a) => a.file === bar.module && tokens.some((t) => a.text.includes(t)));
+    if (hit) out.push(`${hit.file}:${hit.line} (${bar.name})`);
+  }
+  return out;
+}
+
+/** The text after `Prompt bars:` on its line (comments dropped), or null when there is no such line with real text. */
+export function promptBarsLine(body: string): string | null {
+  for (const line of stripHtmlComments(body).split(/\r?\n/)) {
+    const m = /^\s*(?:[-*]\s+)?\**Prompt bars:\**\s*(.*)$/i.exec(line);
+    const text = m?.[1]?.trim() ?? "";
+    if (text.length >= 3) return text;
+  }
+  return null;
+}
+
 export interface UxGateInput {
   changedFiles: readonly string[];
   prBody: string;
   addedLines: readonly AddedLine[];
+  /** tools/prompt_bars.json; without it the prompt-bar check does not run. */
+  promptBars?: PromptBarRegistry;
 }
 
 export interface UxGateResult {
@@ -133,6 +181,8 @@ export interface UxGateResult {
   mode: "skip" | "na" | "checklist";
   errors: string[];
   emDashes: AddedLine[];
+  /** Why the prompt-bar check applied (promptBarTouches); empty when it did not. */
+  promptBars: string[];
 }
 
 /** The whole decision. Pure: no git, no network, no filesystem. */
@@ -165,10 +215,26 @@ export function evaluateUxGate(input: UxGateInput): UxGateResult {
     }
   }
 
+  const promptBars = input.promptBars ? promptBarTouches(input.promptBars, input.changedFiles, input.addedLines) : [];
+  if (input.promptBars && promptBars.length > 0) {
+    const ids = input.promptBars.bars.map((b) => b.id);
+    const line = promptBarsLine(input.prBody);
+    if (line === null) {
+      errors.push(
+        `This PR changes prompt-bar code (${promptBars.join("; ")}) but the PR body has no "Prompt bars:" line. ` +
+          `Name every bar in tools/prompt_bars.json (${ids.join(", ")}) with what this PR did for it or why it is outside that bar's goal, or write "Prompt bars: all" when the change covers each one (AGENTS.md invariant #13).`,
+      );
+    } else if (!/^all\b/i.test(line)) {
+      const named = new Set(line.toLowerCase().match(/[a-z0-9-]+/g) ?? []);
+      const missing = ids.filter((id) => !named.has(id));
+      if (missing.length) errors.push(`Prompt bars: the line does not name ${missing.join(", ")}. Say for each bar what this PR did for it or why it is outside that bar's goal (tools/prompt_bars.json).`);
+    }
+  }
+
   for (const hit of emDashes) {
     errors.push(`${hit.file}:${hit.line}: added line contains an em dash (U+2014); use a comma, colon, period or hyphen.`);
   }
-  return { ok: errors.length === 0, uiFiles, mode, errors, emDashes };
+  return { ok: errors.length === 0, uiFiles, mode, errors, emDashes, promptBars };
 }
 
 // ---------------------------------------------------------------- CLI (the only part that runs git)
@@ -198,12 +264,13 @@ if (import.meta.main) {
     ? parseAddedLines(git(["diff", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", range, "--", ...uiChanged]))
     : [];
 
-  const result = evaluateUxGate({ changedFiles, prBody, addedLines });
+  const result = evaluateUxGate({ changedFiles, prBody, addedLines, promptBars: loadPromptBars() });
   const gha = process.env.GITHUB_ACTIONS === "true";
   if (gha) for (const hit of result.emDashes) console.log(`::error file=${hit.file},line=${hit.line}::em dash (U+2014) in an added UI line`);
 
   if (result.mode === "skip") console.log("ux-pr-gate: no UI surface changed; checklist not required.");
   else console.log(`ux-pr-gate: ${result.uiFiles.length} UI file(s) changed; ${result.mode === "na" ? "UX: N/A declared" : "UX review checklist evaluated"}.`);
+  if (result.promptBars.length) console.log(`ux-pr-gate: prompt-bar code changed (${result.promptBars.join("; ")}); the "Prompt bars:" line was evaluated.`);
   if (result.ok) {
     console.log("ux-pr-gate: pass.");
   } else {

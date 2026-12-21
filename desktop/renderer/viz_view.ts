@@ -109,7 +109,10 @@ import { icon } from "./icons.ts";
 import { popover, showToast } from "./ui.ts";
 import { tipValue } from "./tip_text.ts";
 import { bridge, type LaneEvent, type LaneImage, type LaneView, type LucidBridge } from "./bridge.ts";
-import { bindFileDrop, clipboardFiles, pickFiles } from "./attach_ui.ts";
+import { adoptStagedIds, attachPolicy, bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, missingFilesNote, mountPlusMenu, pickFiles, plusMenuItems, sentFileMeta, type AttachBridge, type AttachTray } from "./attach_ui.ts";
+import { modCombo } from "./platform.ts";
+import { mergeTranscript } from "./dictation.ts";
+import { dictatingBar, isDictateShortcut, micButtonTip, stopDictation, toggleDictation, waveChipHtml, type MicBar } from "./dictation_mic.ts"; // P-STT.LANE1 (ADR-0754)
 import { MAX_ATTACHMENTS } from "./composer_attachments.ts";
 import { laneDrainReady, stageKeyFor, stageSignature } from "./queue_model.ts";
 import { turnReplyText } from "./lane_transcript.ts";
@@ -118,7 +121,7 @@ import {
   applySeed, autosizeLaneInput, bindQueueMenu, clearLaneOutput, copyOut, foldLaneStream, foldPending, laneOutHtml, newLaneLog, nextId, onLaneJumpClick,
   onLaneScroll, onQueueClick, paintAttachStrip, paintLaneOutput, paintQueueStrip, readLaneImages, steerStaged, toggleLaneChip, type LaneLog, type LaneQueueHost,
 } from "./lane_view.ts";
-import { laneStages, stagedChip } from "./lane_view_model.ts";
+import { stagedChip, vizLaneBusy } from "./lane_view_model.ts";
 import { clampPanelSize, dragPanelSize, loadPanelSize, savePanelSize, stepPanelSize, type PanelEdge, type PanelSize } from "./viz_panel_size.ts";
 import { mayStepDown, pollDelay, supportedTier, type GovernorStats, type PerfTierWatcher, type TierLens } from "./perf_tier.ts";
 import { vizBus, type VizBusEvent } from "./viz_bus.ts";
@@ -173,6 +176,8 @@ export interface VizDeps {
   fleetTranscript: LucidBridge["fleetTranscript"];
   fleetPrompt: LucidBridge["fleetPrompt"];
   fleetQueueAdd: LucidBridge["fleetQueueAdd"];
+  /** P-ATTACH.1 (ADR-0598): files on the panel's prompt box, staged, copied and scanned like every other prompt bar's. */
+  attach: AttachBridge;
   /** P-VIZ.LANE1 (ADR-0683): the staged strip's controls (the grid card's own calls) and the drain. */
   fleetQueuePeek: LucidBridge["fleetQueuePeek"];
   fleetQueueRemove: LucidBridge["fleetQueueRemove"];
@@ -298,6 +303,8 @@ let talk: TalkView | null = null;
 interface PanelLane extends LaneLog {
   seeded: boolean;
   attached: LaneImage[];
+  /** P-ATTACH.1 (ADR-0598): the files for its next prompt (made on first use; panelFiles). */
+  files: AttachTray | null;
   queued: LaneView["queued"];
   /** When this panel last changed `queued` itself (or drained it); a poll asked before that does not undo it. */
   queuedAt: number;
@@ -306,6 +313,12 @@ interface PanelLane extends LaneLog {
   stageKey: { id: string; sig: string } | null;
 }
 const laneLogs = new Map<string, PanelLane>();
+/** P-ATTACH.1 (ADR-0598): the tray painted in the open panel, and whether the attachment policy allows files. */
+let mountedFiles: AttachTray | null = null;
+let filesOn = true;
+/** P-STT.LANE1 (ADR-0754): the panel's Dictate button for each node it was used on (dictation_mic). The words land
+ *  in the box while that node's panel is open; switching to another node or closing the panel ends the session. */
+const panelMics = new Map<string, MicBar>();
 /** Lanes with a prompt from the panel in flight (a second send stages instead). */
 const sending = new Set<string>();
 /** P-VIZ.LANE1: the panel's user size (null: its natural size), as saved; applied clamped to the stage. */
@@ -1128,9 +1141,12 @@ function buildView(): HTMLElement {
           <div class="viz-panel-acts" data-viz-panel-acts></div>
           <div class="fleet-queue" data-fleet-queue data-viz-panel-queue hidden></div>
           <div class="fleet-attach" data-viz-panel-attach hidden></div>
+          <div class="att-tray fleet-files" data-viz-panel-files hidden></div>
+          ${waveChipHtml("data-viz-panel-wave")}
           <form class="fleet-compose viz-panel-ask" data-viz-panel-form>
-            <button type="button" class="fleet-card-btn fleet-plus" data-viz-panel-img aria-label="Add images" data-tip="${tipAttr("Add images", `PNG, JPEG, WebP or GIF, up to ${MAX_ATTACHMENTS} per prompt. You can also paste them (Ctrl+V) or drop them on this panel.`)}">${icon("plus", 13)}</button>
+            <button type="button" class="fleet-card-btn fleet-plus" data-viz-panel-plus aria-label="Add files or a folder" data-tip="${tipAttr(`Add \u00b7 ${modCombo("U")}`, "Files, photos or a folder for this agent's next prompt. Each file is copied and scanned before it goes. You can also paste or drop them on this panel.")}">${icon("plus", 13)}</button>
             <textarea class="fleet-input" data-viz-panel-input rows="1" spellcheck="false" aria-label="Message this agent"></textarea>
+            <button type="button" class="fleet-card-btn fleet-mic" data-viz-panel-mic data-tip="${esc(micButtonTip())}">${icon("mic", 13)}</button>
             <button type="submit" class="fleet-card-btn fleet-send" data-viz-panel-send aria-label="Send">${icon("send", 13)}</button>
           </form>
           <p class="viz-panel-note" data-viz-panel-note role="status"></p>
@@ -1167,6 +1183,10 @@ function buildView(): HTMLElement {
   v.addEventListener("keydown", (ev) => {
     const t = ev.target as HTMLElement;
     if (t.matches("[data-viz-panel-input]") && ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); void sendFromPanel(); }
+    // P-ATTACH.1 (ADR-0598): Ctrl+U opens the file picker, as on every prompt bar
+    if (t.matches("[data-viz-panel-input]") && isAttachShortcut(ev)) { ev.preventDefault(); if (!panelEl("[data-viz-panel-plus]").hidden) pickIntoPanel(false); }
+    // P-STT.LANE1 (ADR-0754): Ctrl+D dictates into this box (the window's Ctrl+D is the main composer's)
+    if (t.matches("[data-viz-panel-input]") && isDictateShortcut(ev)) { ev.preventDefault(); ev.stopPropagation(); togglePanelMic(); }
     if (t.matches(".viz-panel-grip")) onGripKey(ev);
   });
   // P-VIZ.LANE1 (ADR-0683): the lane composer's habits. The box grows with its text; a pasted image (Ctrl+V) or one
@@ -1182,7 +1202,7 @@ function buildView(): HTMLElement {
     const files = clipboardFiles(ev as ClipboardEvent);
     if (!files.length) return; // a text paste falls through untouched
     ev.preventDefault();
-    addPanelImages(files);
+    addPanelFiles(files);
   });
   v.addEventListener("scroll", onLaneScroll, true);
   v.addEventListener("pointerdown", (ev) => {
@@ -1193,9 +1213,12 @@ function buildView(): HTMLElement {
     if ((ev.target as HTMLElement).closest("[data-viz-panel-rz]")) setPanelSize(null);
   });
   bindFileDrop($("[data-viz-panel]", v) as HTMLElement, (files, folders) => {
-    if (folders) setPanelNote("Folders are not added here: drop the images themselves.");
-    if (files.length) addPanelImages(files);
-  }, "Drop images to attach");
+    const note = folderDropNote(folders);
+    if (note) setPanelNote(note);
+    if (files.length) addPanelFiles(files);
+  });
+  // P-ATTACH.1 (ADR-0598): the prompt box's "+", the shared menu (files or a folder for this agent's next prompt)
+  mountPlusMenu($("[data-viz-panel-plus]", v) as HTMLElement, plusMenuItems({ pick: pickIntoPanel, folder: true }));
   // P-VIZ.6 (ADR-0636); P-VIZ.TRAY2 (ADR-0690): the reactions group folds out as it was left (prefs.reactions)
   tray = mountThrowTray($("[data-viz-stage]", v) as HTMLElement, () => scene, effStyle(), curWorld?.def ?? null, {
     open: prefs.reactions,
@@ -1956,6 +1979,7 @@ function openPanel(id: string): void {
   asks?.close(); // P-VIZ.APPROVE1: one card beside a node at a time
   if (panel?.id !== id) {
     if (panel) { cancelAnimationFrame(panel.raf); window.clearTimeout(panel.flipTimer); }
+    stopPanelMic(); // the box is cleared for the next node
     killArm = null;
     panel = { id, raf: 0, logSig: "", headSig: "", note: "", box: null, side: null, flipTimer: 0 };
     const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement;
@@ -1965,6 +1989,7 @@ function openPanel(id: string): void {
   panelEl("[data-viz-panel]").hidden = false;
   paintPanel();
   paintPanelAttach(); // this agent's pasted images (none for anyone else)
+  mountPanelFiles(); // and its files
   if (n.kind === "agent" && !demo) {
     syncWatches(lastLanes); // this lane's stream first
     if (!laneLogs.get(id)?.seeded) void loadTranscript(id);
@@ -1976,9 +2001,12 @@ function openPanel(id: string): void {
 function closePanel(): void {
   closeLook(); // P-WORLDS.CAST2: the look menu belongs to the panel
   talk?.close(); // P-WORLDS.TALK1: its audio, mic and voice menu too
+  stopPanelMic(); // P-STT.LANE1: and the box's dictation
   if (!panel || !view) { panel = null; return; }
   cancelAnimationFrame(panel.raf);
   window.clearTimeout(panel.flipTimer);
+  mountedFiles?.mount(null); // its staged files stay with the lane for the next open
+  mountedFiles = null;
   panel = null;
   killArm = null;
   const box = panelEl("[data-viz-panel]");
@@ -2007,7 +2035,7 @@ async function loadTranscript(id: string): Promise<void> {
 function laneLog(id: string): PanelLane {
   let lg = laneLogs.get(id);
   if (!lg) {
-    lg = { ...newLaneLog(), seeded: false, attached: [], queued: lastLanes.find((l) => l.id === id)?.queued ?? [], queuedAt: 0, staging: false, stageKey: null };
+    lg = { ...newLaneLog(), seeded: false, attached: [], files: null, queued: lastLanes.find((l) => l.id === id)?.queued ?? [], queuedAt: 0, staging: false, stageKey: null };
     laneLogs.set(id, lg);
   }
   return lg;
@@ -2026,7 +2054,7 @@ function panelLog(n: VizNode): { log: LaneLog; sig: string; empty: string } {
   if (demo) return fixed(`demo:${n.id}`, [], "DEMO: these agents are simulated and have no output.");
   if (n.kind === "hub") return fixed("hub", deps?.mainRecent() ?? [], "No chat in this session yet.");
   const lg = laneLog(n.id);
-  const busy = n.status === "active" || n.status === "waiting";
+  const busy = panelStages(n); // P-VIZ.IDLE1: an idle lane ("awaiting-input") is not working on a turn
   return {
     log: lg, sig: `lane:${n.id}`,
     empty: !lg.seeded ? "Loading this agent's recent output\u2026" : busy ? "Working on a turn. Its output shows here as it arrives\u2026" : "No output yet. Send a prompt below.",
@@ -2086,7 +2114,7 @@ function paintPanel(): void {
       acts = btn("cancel", "Stop the main turn", mainBusy, mainBusy ? "Stops Main's running turn, the same as the Stop button. The chat keeps everything so far." : "Main is not running a turn right now.");
     } else {
       const alive = n.status !== "ended" && n.status !== "killed" && n.goneAt === null;
-      const running = n.status === "active" || n.status === "waiting";
+      const running = panelStages(n); // P-VIZ.IDLE1: the lane's own word, so an idle lane has no turn to stop
       acts = btn("cancel", "Stop turn", running, running ? "Stops this agent's current turn. The agent stays and can take the next prompt." : "This agent is not running a turn.")
         + btn("end", "End agent", alive, alive ? "Stops the agent. Its card stays readable and Respawn brings it back." : "This agent has already ended.")
         + btn("kill", armed ? `Click again to kill ${n.name}` : "Kill", n.goneAt === null, "Removes the agent now, even mid-turn. Asks once more before it acts.", true);
@@ -2106,9 +2134,13 @@ function paintPanel(): void {
       : "";
     const place = off || (n.kind === "hub" ? (mainBusy ? "Message Main (it waits for the running turn, like the composer)" : "Message Main (sent from the main composer)")
       : busy ? `Stage the next prompt for ${n.name}\u2026` : `Prompt ${n.name}\u2026`);
-    const img = panelEl("[data-viz-panel-img]") as HTMLButtonElement;
+    const plus = panelEl("[data-viz-panel-plus]") as HTMLButtonElement;
     input.disabled = !!off; send.disabled = !!off || staging;
-    img.hidden = n.kind !== "agent"; img.disabled = !!off; // images ride a lane prompt; Main takes text from here
+    // files and images ride a lane prompt (when the attachment policy allows files); Main takes text from here
+    plus.hidden = n.kind !== "agent" || !filesOn; plus.disabled = !!off;
+    // P-STT.LANE1 (ADR-0754): dictation fills the box for an agent and for Main alike; a running session can still be stopped
+    const mic = panelEl("[data-viz-panel-mic]") as HTMLButtonElement;
+    mic.disabled = !!off && dictatingBar() !== panelMics.get(id);
     input.placeholder = place;
     input.setAttribute("aria-label", place);
     send.setAttribute("aria-busy", staging ? "true" : "false");
@@ -2133,27 +2165,105 @@ function paintPanelAttach(): void {
   paintAttachStrip(panelEl("[data-viz-panel-attach]"), laneLogs.get(panel.id)?.attached ?? []);
 }
 
-/** The open lane's Send stages instead (lane_view_model.laneStages, the Fleet card's rule): a prompt from this panel
- *  in flight, the node streaming or waiting on an approval, or the lane working by the engine's last word. */
+/** The open lane is running a turn, so its Send stages instead (lane_view_model.vizLaneBusy, the Fleet card's rule): a
+ *  prompt from this panel in flight, the node streaming, or the lane working or waiting on an approval by the engine's
+ *  last word. An idle lane ("awaiting-input") takes the prompt at once. */
 function panelStages(n: VizNode): boolean {
-  return laneStages({ streaming: sending.has(n.id) || n.status === "active" || n.status === "waiting", status: n.laneStatus ?? "" });
+  return vizLaneBusy({ sending: sending.has(n.id), status: n.status, laneStatus: n.laneStatus });
 }
 
-/** Images for the open lane's next prompt (pasted, dropped or picked), within the composer's limits. */
-function addPanelImages(files: readonly File[]): void {
+/** P-ATTACH.1 (ADR-0598): lane `id`'s file tray, made on first use. Its images go to the lane's image strip; every
+ *  other file is copied, extracted and scanned by the engine (POST /api/attachments), the same pipeline as the main
+ *  composer, the Fleet cards and Ask Lucid. */
+function panelFiles(id: string): AttachTray | null {
+  const d = deps;
+  if (!d) return null;
+  const lg = laneLog(id);
+  lg.files ??= createAttachTray(null, {
+    bridge: d.attach,
+    onImages: (files) => addPanelImages(id, files),
+    imageCount: () => lg.attached.length,
+    notify: (text) => { if (panel?.id === id) setPanelNote(text); },
+  });
+  return lg.files;
+}
+
+/** The open panel's files painted into its tray (an agent's own; none for Main, a subagent or the demo). The
+ *  attachment policy is asked again on each open: Settings can turn files off, and the "+" then hides. */
+function mountPanelFiles(): void {
+  if (!view || !panel || !model) return;
+  const host = panelEl("[data-viz-panel-files]");
+  const n = model.nodes.get(panel.id);
+  const next = n?.kind === "agent" && !demo ? panelFiles(panel.id) : null;
+  if (mountedFiles && mountedFiles !== next) mountedFiles.mount(null);
+  mountedFiles = next;
+  if (next) next.mount(host);
+  else { host.replaceChildren(); host.hidden = true; }
+  if (deps) void attachPolicy(deps.attach).then((p) => {
+    if (filesOn === p.enabled) return;
+    filesOn = p.enabled;
+    if (panel) { panel.headSig = ""; paintPanel(); }
+  });
+}
+
+/** Files for the open lane's next prompt (pasted, dropped or picked): images join its strip, the rest are staged. */
+function addPanelFiles(files: readonly File[], opts: { folder?: boolean } = {}): void {
   if (!model || !panel) return;
+  const n = model.nodes.get(panel.id);
+  if (!n || n.kind !== "agent" || demo) { setPanelNote("Files ride a prompt to an agent. Open an agent's panel to add them."); return; }
+  void panelFiles(panel.id)?.add(files, opts);
+}
+
+/** The open node's Dictate: start or stop dictation into the panel's box, as on the main composer. */
+function togglePanelMic(): void {
+  if (!panel || !view) return;
   const id = panel.id;
-  const n = model.nodes.get(id);
-  if (!n || n.kind !== "agent" || demo) { setPanelNote("Images ride a prompt to an agent. Open an agent's panel to add them."); return; }
-  const images = files.filter((f) => f.type.startsWith("image/"));
-  if (images.length < files.length) setPanelNote("Only images can be added here. Add other files from the agent's Fleet card.");
+  const btn = panelEl("[data-viz-panel-mic]") as HTMLButtonElement;
+  let bar = panelMics.get(id);
+  if (!bar) {
+    bar = {
+      button: () => (view && panel?.id === id ? panelEl("[data-viz-panel-mic]") : null),
+      wave: () => (view && panel?.id === id ? panelEl("[data-viz-panel-wave]") : null),
+      onText: (text) => {
+        if (!view || panel?.id !== id) return;
+        const t = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement;
+        t.value = mergeTranscript(t.value, text);
+        autosizeLaneInput(t, PANEL_INPUT_CAP);
+      },
+    };
+    panelMics.set(id, bar);
+  }
+  if (btn.disabled && dictatingBar() !== bar) return;
+  void toggleDictation(bar);
+}
+
+/** End the panel's dictation (another node opened, or the panel closed): its box is about to be cleared or hidden. */
+function stopPanelMic(): void {
+  const live = dictatingBar();
+  if (live && [...panelMics.values()].includes(live)) void stopDictation();
+}
+
+/** "+" (or Ctrl+U): the OS picker, its files onto the lane whose panel was open when it was asked for. */
+function pickIntoPanel(folder: boolean): void {
+  const id = panel?.id;
+  if (!id) return;
+  void pickFiles({ folder }).then((files) => {
+    if (panel?.id !== id) return;
+    (panelEl("[data-viz-panel-input]") as HTMLTextAreaElement).focus({ preventScroll: true });
+    if (files.length) addPanelFiles(files, { folder });
+  });
+}
+
+/** Images for lane `id`'s next prompt (the tray hands them over), within the composer's limits. */
+function addPanelImages(id: string, images: readonly File[]): void {
   const lg = laneLog(id);
   readLaneImages(images, () => lg.attached, () => { if (panel?.id === id) paintPanelAttach(); }, (why) => { if (panel?.id === id) setPanelNote(`Image not added: ${why}.`); });
 }
 
 /** P-VIZ.LANE1 (ADR-0683): this panel as the host of lane_view's staged-prompt controls for lane `id`. The queue is
  *  the engine's (the Fleet card of the same lane shows the same prompts); a change shows at once and the next poll
- *  is the truth. The panel has no file bar, so a staged prompt's files stay with it on the engine. */
+ *  is the truth. A staged prompt's files come back onto the panel's tray as ready chips (adoptStagedIds), never
+ *  uploaded again, as on the Fleet card. */
 function panelQueueHost(id: string): LaneQueueHost | null {
   const d = deps;
   if (!d) return null;
@@ -2168,33 +2278,43 @@ function panelQueueHost(id: string): LaneQueueHost | null {
     note,
     refresh: () => { lg.queuedAt = 0; void pollFleet(); },
     // Another agent's panel (or none) open now counts as a draft: Update then puts the prompt back on the queue.
-    hasDraft: () => { const t = input(); return !t || !!t.value.trim() || lg.attached.length > 0; },
+    hasDraft: () => { const t = input(); return !t || !!t.value.trim() || lg.attached.length > 0 || !!lg.files?.count(); },
     loadDraft: async (text, images, fileIds) => {
       const t = input();
       if (t) { t.value = text; autosizeLaneInput(t, PANEL_INPUT_CAP); t.focus(); }
       lg.attached = images.slice(0, MAX_ATTACHMENTS);
       paintPanelAttach();
-      return fileIds.length ? `Its ${fileIds.length} file${fileIds.length === 1 ? " was" : "s were"} not brought back here; add ${fileIds.length === 1 ? "it" : "them"} from the agent's Fleet card.` : null;
+      return (await restorePanelFiles(id, fileIds)).note;
     },
     appendDraft: async (text, images, fileIds) => {
       const t = input();
       if (t) t.value = [t.value.trim(), text].filter(Boolean).join("\n\n");
       lg.attached = [...lg.attached, ...images].slice(0, MAX_ATTACHMENTS);
       paintPanelAttach();
-      return fileIds.length ? `Its ${fileIds.length} file${fileIds.length === 1 ? " was" : "s were"} not brought back here.` : null;
+      return (await restorePanelFiles(id, fileIds)).note;
     },
-    restoreFiles: async (ids) => ({ ready: 0, note: ids.length ? `Its ${ids.length} file${ids.length === 1 ? " was" : "s were"} removed with it; add ${ids.length === 1 ? "it" : "them"} again from the agent's Fleet card.` : null }),
+    restoreFiles: (ids) => restorePanelFiles(id, ids),
   };
 }
 
+/** P-ATTACH.1 (ADR-0598): a queued prompt's staged files back on lane `id`'s tray (attach_ui.adoptStagedIds). */
+async function restorePanelFiles(id: string, ids: readonly string[]): Promise<{ ready: number; note: string | null }> {
+  if (!ids.length) return { ready: 0, note: null };
+  const tray = panelFiles(id);
+  if (!tray || !deps) return { ready: 0, note: missingFilesNote(ids.length) };
+  const r = await adoptStagedIds(tray, deps.attach, ids);
+  return { ready: r.ready, note: r.note };
+}
+
 /** A click inside the panel on the lane renderer's controls: a tool chip's chevron, a turn's copy button, the
- *  catch-up pair, the staged strip (Steer is its go button), an image's x, and Add images. True when it was one. */
+ *  catch-up pair, the staged strip (Steer is its go button) and an image's x. True when it was one. */
 function onPanelLaneClick(ev: Event, t: HTMLElement): boolean {
   if (!panel || !model) return false;
   const id = panel.id;
   const n = model.nodes.get(id);
   const lg = n?.kind === "agent" && !demo ? laneLog(id) : null;
   if (t.closest("[data-lane-jump]")) { onLaneJumpClick(ev); return true; }
+  if (t.closest("[data-viz-panel-mic]")) { togglePanelMic(); return true; } // P-STT.LANE1 (ADR-0754)
   const chip = t.closest<HTMLElement>("[data-fleet-chip]");
   if (chip) { if (lg) toggleLaneChip(chip, lg); return true; }
   const copy = t.closest<HTMLElement>("[data-fleet-turn-copy]");
@@ -2212,13 +2332,6 @@ function onPanelLaneClick(ev: Event, t: HTMLElement): boolean {
     })) return true;
     const ax = t.closest<HTMLElement>("[data-attach-x]");
     if (ax) { lg.attached.splice(Number(ax.dataset.attachX), 1); paintPanelAttach(); return true; }
-  }
-  if (t.closest("[data-viz-panel-img]")) {
-    void pickFiles().then((files) => {
-      (panelEl("[data-viz-panel-input]") as HTMLTextAreaElement).focus({ preventScroll: true });
-      if (files.length && panel?.id === id) addPanelImages(files);
-    });
-    return true;
   }
   return false;
 }
@@ -2398,7 +2511,8 @@ async function sendFromPanel(images = true): Promise<void> {
   if (n.kind !== "agent") return;
   const lg = laneLog(id);
   const pics = images ? lg.attached.slice() : [];
-  if (!text && !pics.length) return;
+  const files = images ? lg.files : null; // a mini game's brief goes alone
+  if (!text && !pics.length && !files?.ids().length) return;
   // What went leaves the composer; text typed or images pasted meanwhile stay (and another agent's box is not touched).
   const clearSent = (): void => {
     lg.attached = lg.attached.filter((im) => !pics.includes(im));
@@ -2406,28 +2520,37 @@ async function sendFromPanel(images = true): Promise<void> {
     if (input.value.trim() === text) { input.value = ""; input.style.height = ""; }
     paintPanelAttach();
   };
-  const note = await promptLane(n, text, pics, { onSent: clearSent, fromBox: true });
+  const note = await promptLane(n, text, pics, { onSent: clearSent, fromBox: true, ...(files ? { files } : {}) });
   if (panel?.id === id) setPanelNote(note);
 }
 
 /** Send `text` (and `pics`) to lane node `n` the Fleet card's way (P-VIZ.LANE1, ADR-0683): staged while it is busy,
  *  else prompted. Resolves to the status line once staged or sent. `onSent` runs when the prompt has left (the box
  *  clears what went); `fromBox` says the draft is still in the panel's box when it did not go. P-WORLDS.TALK1 (ADR-0708):
- *  Talk's redirect cards send through here too. */
-async function promptLane(n: VizNode, text: string, pics: LaneImage[], o: { onSent?: () => void; fromBox?: boolean } = {}): Promise<string> {
+ *  Talk's redirect cards send through here too. P-ATTACH.1 (ADR-0598): `files` is the box's tray; its ready files ride
+ *  either path by id and stay on the tray, as sending, until the engine takes the prompt (a refusal puts them back). */
+async function promptLane(n: VizNode, text: string, pics: LaneImage[], o: { onSent?: () => void; fromBox?: boolean; files?: AttachTray } = {}): Promise<string> {
   const d = deps;
   if (!d) return "Not sent: Visualize is closed.";
   const id = n.id;
   const lg = laneLog(id);
   if (lg.staging) return o.fromBox ? "Still staging your last prompt. It stays in the box until the engine confirms it." : `Not sent: still staging the last prompt for ${n.name}. Try again in a moment.`;
-  const key = stageKeyFor(lg.stageKey, stageSignature(text, pics, []));
+  const tray = o.files;
+  if (tray?.pending()) return "Files are still being copied and scanned. Send again in a moment.";
+  const held = tray?.hold() ?? [];
+  const fileIds = held.map((a) => a.id);
+  const withFiles = fileIds.length ? fileIds : undefined;
+  let filesSettled = false;
+  const settleFiles = (accepted: boolean): void => { if (!filesSettled) { filesSettled = true; tray?.settle(fileIds, accepted); } };
+  const key = stageKeyFor(lg.stageKey, stageSignature(text, pics, fileIds));
   lg.stageKey = key;
   if (panelStages(n)) {
     lg.staging = true;
     if (panel?.id === id) setPanelNote(`Staging for ${n.name}\u2026`);
     paintPanel();
-    const r = await d.fleetQueueAdd(id, text, pics, undefined, key.id).catch(() => null);
+    const r = await d.fleetQueueAdd(id, text, pics, withFiles, key.id).catch(() => null);
     lg.staging = false;
+    settleFiles(!!r?.ok);
     if (panel?.id === id) panel.headSig = "";
     if (!r?.ok) {
       // Not a lane error: only this request failed. The draft stays and the next press reuses this stage id.
@@ -2436,14 +2559,18 @@ async function promptLane(n: VizNode, text: string, pics: LaneImage[], o: { onSe
       return o.fromBox ? (r?.reason ? `${why} Your prompt is still in the box.` : `${why} Your prompt is still in the box; press Stage again and it is staged once.`) : why;
     }
     lg.stageKey = null;
-    if (!r.duplicate) { lg.queued = [...lg.queued, stagedChip(text, pics.length, 0)]; lg.queuedAt = Date.now(); }
+    if (!r.duplicate) { lg.queued = [...lg.queued, stagedChip(text, pics.length, fileIds.length)]; lg.queuedAt = Date.now(); }
     o.onSent?.();
     paintPanel();
     return `Staged: it runs when ${n.name} finishes this turn${r.queued ? ` (${r.queued} waiting)` : ""}.`;
   }
   o.onSent?.();
   const turnId = nextId(lg, "t");
-  lg.turns.push({ id: turnId, role: "user", text, tools: [], ...(pics.length ? { images: pics.map((im) => `data:${im.mimeType};base64,${im.data}`) } : {}) });
+  lg.turns.push({
+    id: turnId, role: "user", text, tools: [],
+    ...(pics.length ? { images: pics.map((im) => `data:${im.mimeType};base64,${im.data}`) } : {}),
+    ...(held.length ? { files: sentFileMeta(held) } : {}), // the file chips under the turn, as on the Fleet card
+  });
   lg.streaming = true;
   sending.add(id);
   if (panel?.id === id) panel.headSig = ""; // the box turns into Stage
@@ -2454,20 +2581,22 @@ async function promptLane(n: VizNode, text: string, pics: LaneImage[], o: { onSe
   const fail = (msg: string): void => { if (panel?.id === id) setPanelNote(`${n.name} did not take the prompt: ${msg}`); };
   const sink = (e: LaneEvent): void => {
     if (e.type === "staged") {
+      settleFiles(true);
       lg.stageKey = null;
       lg.turns = lg.turns.filter((t) => t.id !== turnId);
       if (view) view.querySelector(`[data-viz-panel] [data-lane-turn="${CSS.escape(turnId)}"]`)?.remove(); // the pane's node count is its cursor
-      lg.queued = [...lg.queued, stagedChip(text, pics.length, 0)]; lg.queuedAt = Date.now();
+      lg.queued = [...lg.queued, stagedChip(text, pics.length, fileIds.length)]; lg.queuedAt = Date.now();
       if (panel?.id === id) setPanelNote(`${n.name} was still busy, so your prompt was staged. It runs when the current turn ends.`);
       paintPanel();
       return;
     }
     if (e.type === "error") { fail(e.message); return; }
+    settleFiles(true);
     lg.stageKey = null;
   };
-  void d.fleetPrompt(id, text, sink, pics, undefined, key.id)
+  void d.fleetPrompt(id, text, sink, pics, withFiles, key.id)
     .catch((err: unknown) => fail(err instanceof Error ? err.message : "the engine did not answer"))
-    .finally(() => { lg.streaming = false; sending.delete(id); if (panel?.id === id) { panel.headSig = ""; paintPanel(); } });
+    .finally(() => { settleFiles(false); lg.streaming = false; sending.delete(id); if (panel?.id === id) { panel.headSig = ""; paintPanel(); } });
   void pollFleet();
   return `Sent to ${n.name}.`;
 }
@@ -2516,7 +2645,7 @@ function applyPanelMode(focus: boolean): void {
     b.setAttribute("aria-selected", String(on));
     b.tabIndex = on ? 0 : -1;
   }
-  if (mode === "talk") talk?.open(panel.id); else talk?.close();
+  if (mode === "talk") { stopPanelMic(); talk?.open(panel.id); } else talk?.close(); // Talk has its own mic
   if (!focus) return;
   if (mode === "talk") (box.querySelector("[data-viz-talk-input]") as HTMLElement | null)?.focus({ preventScroll: true });
   else { const input = panelEl("[data-viz-panel-input]") as HTMLTextAreaElement; (input.disabled ? panelEl("[data-viz-panel-close]") : input).focus({ preventScroll: true }); }

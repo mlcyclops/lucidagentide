@@ -127,6 +127,9 @@ export type ChipState = "staging" | "ready" | "blocked" | "sending" | "sent";
  *  what its name and size say. */
 export interface ChipView {
   name: string;
+  /** P-PICK.1 (ADR-0786): what the chip says instead of the file name (a picked element's selector). Display only:
+   *  the staged file keeps LUCID's own name, which is what the prompt's trusted header line carries. */
+  display?: string;
   ext: string;
   kind: AttachKind;
   label: string;
@@ -136,6 +139,8 @@ export interface ChipView {
   chars?: number;
   truncated?: boolean;
   pages?: number;
+  /** P-ATTACH.2 (ADR-0836): invisible characters the engine removed before the scan. */
+  hiddenRemoved?: number;
   state: ChipState;
   reason?: string;
 }
@@ -146,6 +151,7 @@ const plural = (n: number, one: string, many: string): string => `${n.toLocaleSt
  *  for where it came from, its type, its size, the managed copy, and its text or why it was blocked. */
 export function chipTip(v: ChipView, retentionDays: number = ATTACH_LIMITS.retentionDays): string {
   const lines: string[] = [];
+  if (v.display) lines.push(`File: ${v.name}`);
   // A sent chip without a source (a lane turn keeps no paths) has nothing to say about where it came from.
   if (v.sourcePath || v.state !== "sent") lines.push(`Source: ${v.sourcePath || "Not available in the browser"}`);
   lines.push(`Type: ${v.ext ? `.${v.ext} (${v.label})` : v.label}`, `Size: ${formatBytes(v.bytes)}`);
@@ -155,8 +161,9 @@ export function chipTip(v: ChipView, retentionDays: number = ATTACH_LIMITS.reten
   else if (v.chars !== undefined) {
     if (v.pages) lines.push(`Pages: ${v.pages.toLocaleString("en-US")}`);
     lines.push(`Text: ${plural(v.chars, "character", "characters")}${v.truncated ? " (the prompt carries the first part; the agent can read the rest from the copy)" : ""}`);
+    if (v.hiddenRemoved) lines.push(`Cleaned: ${plural(v.hiddenRemoved, "invisible character", "invisible characters")} (zero-width or text-direction marks) removed before the scan`);
   }
-  return tipValue(v.name, lines.join("\n"));
+  return tipValue(v.display || v.name, lines.join("\n"));
 }
 
 /** PURE: what a file is from its name alone, before the engine has seen it. */
@@ -170,6 +177,7 @@ export function viewOfStaged(a: StagedAttachment, state: ChipState = "ready"): C
   return {
     name: a.name, ext: a.ext, kind: a.kind, label: a.label, bytes: a.bytes, stagedPath: a.stagedPath, chars: a.chars, truncated: a.truncated, state,
     ...(a.sourcePath ? { sourcePath: a.sourcePath } : {}), ...(a.pages ? { pages: a.pages } : {}),
+    ...(a.hiddenRemoved ? { hiddenRemoved: a.hiddenRemoved } : {}),
   };
 }
 
@@ -212,8 +220,9 @@ export interface TrayDeps {
 
 export interface TrayModel {
   items(): readonly TrayItem[];
-  /** Add files: images go to the bar's image path, the rest are staged one by one. Resolves when done. */
-  add(files: readonly File[], opts?: { folder?: boolean }): Promise<void>;
+  /** Add files: images go to the bar's image path, the rest are staged one by one. Resolves when done.
+   *  `display` gives a file's chip a label other than its name (P-PICK.1). */
+  add(files: readonly File[], opts?: { folder?: boolean; display?: ReadonlyMap<File, string> }): Promise<void>;
   /** The user's x: forget the item, and drop the engine's copy when it was staged. */
   remove(key: string): void;
   /** Ids of the staged files that go with the next send. */
@@ -311,7 +320,8 @@ export function createTrayModel(deps: TrayDeps): TrayModel {
         if (!pol.enabled) { list.push(blocked(f, OFF_REASON)); continue; }
         if (f.size > pol.bytes) { list.push(blocked(f, `It is larger than the ${formatBytes(pol.bytes)} limit per file.`)); continue; }
         if (used() + images.length >= pol.files) { list.push(blocked(f, `Up to ${pol.files} files per message, images included.`)); continue; }
-        const item: TrayItem = { ...viewOfName(name, f.size, sourceOf(f)), key: `f${++seq}`, state: "staging" };
+        const display = opts.display?.get(f);
+        const item: TrayItem = { ...viewOfName(name, f.size, sourceOf(f)), ...(display ? { display } : {}), key: `f${++seq}`, state: "staging" };
         list.push(item);
         work.push([item, f]);
       }
@@ -415,13 +425,13 @@ export function attachChipEl(v: ChipView, opts: { onRemove?: () => void; retenti
   chip.setAttribute("data-tip", chipTip(v, opts.retentionDays));
   chip.setAttribute("data-tip-side", "top");
   chip.setAttribute("role", "group");
-  chip.setAttribute("aria-label", `${v.name}, ${STATE_WORD[v.state] ?? formatBytes(v.bytes)}`);
+  chip.setAttribute("aria-label", `${v.display || v.name}, ${STATE_WORD[v.state] ?? formatBytes(v.bytes)}`);
   const ico = document.createElement("span");
   ico.className = "att-ico";
   ico.innerHTML = fileIconSvg(v.kind, v.ext, 16);
   const name = document.createElement("span");
   name.className = "att-name";
-  name.textContent = v.name;
+  name.textContent = v.display || v.name;
   const meta = document.createElement("span");
   meta.className = "att-meta";
   meta.textContent = STATE_WORD[v.state] ?? formatBytes(v.bytes);
@@ -599,14 +609,23 @@ export function mountPlusMenu(button: HTMLElement, items: PlusItem[] | (() => Pl
     button.classList.add("on");
     const opts = [...p.node.querySelectorAll<HTMLElement>("[data-att-menu]")];
     const focusAt = (i: number): void => { opts[(i + opts.length) % opts.length]?.focus(); };
+    // A closed menu stays in the DOM for its fade-out (popover removes it 160 ms later). Chrome sends a mousemove to
+    // whatever is under a still pointer when the layout changes, so without this guard the fading row would take
+    // focus back from the dialog the pick just opened (Fleet > More > Issues lost its Esc that way).
+    let picked = false;
     const pick = (row: HTMLElement | null): void => {
-      const it = row ? rows[Number(row.dataset.attMenu)] : undefined;
+      const it = row && !picked ? rows[Number(row.dataset.attMenu)] : undefined;
       if (!it) return;
+      picked = true;
       p.close();
       it.run(button);
     };
     p.node.addEventListener("click", (e) => pick((e.target as HTMLElement).closest<HTMLElement>("[data-att-menu]")));
-    p.node.addEventListener("mousemove", (e) => { const row = (e.target as HTMLElement).closest<HTMLElement>("[data-att-menu]"); if (row && document.activeElement !== row) row.focus(); });
+    p.node.addEventListener("mousemove", (e) => {
+      if (picked || cur !== p) return;
+      const row = (e.target as HTMLElement).closest<HTMLElement>("[data-att-menu]");
+      if (row && document.activeElement !== row) row.focus();
+    });
     p.node.addEventListener("keydown", (e) => {
       const at = opts.indexOf(document.activeElement as HTMLElement);
       if (e.key === "ArrowDown") { e.preventDefault(); focusAt(at + 1); }
@@ -616,7 +635,7 @@ export function mountPlusMenu(button: HTMLElement, items: PlusItem[] | (() => Pl
       else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(opts[at] ?? null); }
       else if (e.key === "Tab") { e.preventDefault(); p.close(); }
     });
-    requestAnimationFrame(() => focusAt(0));
+    requestAnimationFrame(() => { if (cur === p) focusAt(0); });
   };
   button.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (cur) close(); else open(); });
   button.addEventListener("keydown", (e) => {
@@ -663,8 +682,12 @@ export function clipboardFiles(e: ClipboardEvent): File[] {
 export function bindFileDrop(zone: HTMLElement, onFiles: (files: File[], folders: number) => void, label = "Drop files to attach"): void {
   const hasFiles = (e: DragEvent): boolean => !!e.dataTransfer?.types?.includes("Files");
   zone.dataset.dropLabel = label;
+  // P-ATTACH.2 (ADR-0836): zones nest (the chat column holds panels with their own drop). The innermost zone
+  // claims a drag by preventing its default first, and an outer zone then stands down, so one drop never
+  // lands twice and only one highlight shows.
   const on = (e: DragEvent): void => {
     if (!hasFiles(e)) return;
+    if (e.defaultPrevented) { zone.classList.remove("att-drop"); return; }
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
     zone.classList.add("att-drop");
@@ -674,7 +697,7 @@ export function bindFileDrop(zone: HTMLElement, onFiles: (files: File[], folders
   zone.addEventListener("dragleave", (e) => { if (!zone.contains(e.relatedTarget as Node | null)) zone.classList.remove("att-drop"); });
   zone.addEventListener("drop", (e) => {
     zone.classList.remove("att-drop");
-    if (!hasFiles(e) || !e.dataTransfer) return;
+    if (!hasFiles(e) || !e.dataTransfer || e.defaultPrevented) return;
     e.preventDefault();
     const items = [...e.dataTransfer.items];
     const files: File[] = [];

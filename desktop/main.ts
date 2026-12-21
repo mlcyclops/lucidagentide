@@ -10,16 +10,17 @@
 // browser build and the desktop app share one real backend. The preload only
 // adds native window controls + crisp zoom.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, shell } from "electron";
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, shell } from "electron";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { initAutoUpdate } from "./updater.ts";
 import { parseUpdateCheck } from "./update_lanes.ts";
 import { askLucidImagesDir, saveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9 (ADR-0600): Save image as
+import { ATTENTION_POLL_MS, createAttentionNotifier } from "./attention_notifier.ts"; // P-ATTN.1 (ADR-0781): "Needs you" OS notifications
 import { ensureRuntimes, findBun, needsBootstrap, ompResolution } from "./runtime.ts";
 import { ompUnavailableReport } from "./omp_bin.ts"; // P-OMP-BOOT.1 (ADR-0357): the one-shot loud boot report
 import { createSplash, setSplashStatus } from "./splash.ts";
@@ -28,6 +29,7 @@ import { credDeleteEverywhere, credListMerged, credRotateEngine, credStoreEngine
 import { credEnvPlan } from "./cred_env.ts"; // P-VAULT-V2.1 (ADR-0474): the one credential -> env plan
 import { bestEngineLine, classifyEngineFailure, isProtectedInstallRoot, probeDirWritable, type WriteProbe } from "./engine_boot.ts";
 import { resolveEngineSpawn } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260): prefer the compiled engine binary
+import { crashDumpDirFor, MAIN_PIDS_FILE, nextMainPids, pruneCrashDumps } from "./crash_dumps.ts"; // P-CRASHDUMP.1 (ADR-0748)
 import { materializeLocalProviders, registerLocalProviderEgress } from "./local_providers_runtime.ts";
 import { GPU_SANDBOX_FLAG_FILE, GPU_SANDBOX_SWITCH, decideGpuAction, gpuDeathLogLine, relaunchArgs } from "./gpu_watchdog.ts";
 import { decideReloadRetry, decideRendererAction, engineAppUrl, freshRendererWatch, reloadFailedLogLine, rendererGoneLogLine, rendererResponsivenessLogLine } from "./renderer_watchdog.ts";
@@ -45,11 +47,12 @@ import { parseKeyCombo } from "./browser_keys.ts"; // P-BROWSER.2: agent key com
 import { BROWSER_POLICY_WORLD, SNAPSHOT_JS, freshnessJs, isBrowserAction, isBrowserPageShape, settleJs, targetJs, type BrowserAction, type BrowserFreshness } from "./browser_snapshot.ts"; // P-JEV.4 (ADR-0379): the Jev policy's page scripts
 import { captureCropFromCssRect } from "./preview_capture.ts"; // P-PREVIEW.1: CSS-px rect -> DIP crop (zoom-aware)
 import { flavorInfo, resolveBuildFlavor } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279): the product-line identity
+import { engineBuildCapabilitiesEnv, fixBuildCapabilities, resolveBuildCapabilities } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0829)
 import { installAppNavigation, openExternalHttp } from "./navigation_policy.ts";
 import { ADMIN_BOUNDS_FILE, ADMIN_MIN_SIZE, ADMIN_PARTITION, ADMIN_WINDOW_TITLE, adminBounds, adminNavigation, adminOpenAction } from "./admin_window.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { pluginOrigin } from "./plugins/ports.ts";
 import { isEngineDocument } from "./origin_guard.ts"; // P-SANDBOX.15 (ADR-0396): the UI token goes only to our own window
-import { installCliForwarder } from "./cli_forwarder.ts"; // P-TUI.2: `lucid hub` from any terminal on an installed machine
+import { installCliForwarder } from "./cli_forwarder.ts"; // P-TUI.2: `lucid` from any terminal on an installed machine
 
 // P-PORTGUARD.4 (ADR-0458): every LUCID engine exports its own LUCID_* env (identity, data root, vault dir,
 // token'd loopback URLs, its main's pid) to the agent's shells and terminals. An app launched from one of
@@ -70,9 +73,13 @@ if (process.env.LUCID_MAIN_PID) {
 // build. Renaming the app is what actually separates the two products on disk (userData, the
 // single-instance lock, and the Windows os_crypt key all key on the app name), so it happens FIRST and only
 // for the Creator flavor - the standard build's paths must not move by a single byte.
+// The app's own package.json, read once: the flavor marker and (P-CAPS.1) the capability list both live there.
+const packagedMetaText = ((): string | null => {
+  try { return readFileSync(join(app.getAppPath(), "package.json"), "utf8"); } catch { return null; }
+})();
 const packagedBuildFlavor = ((): string => {
   try {
-    const meta = JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8")) as { lucidBuildFlavor?: unknown };
+    const meta = JSON.parse(packagedMetaText ?? "") as { lucidBuildFlavor?: unknown };
     return typeof meta.lucidBuildFlavor === "string" ? meta.lucidBuildFlavor : "";
   } catch { return ""; }
 })();
@@ -84,6 +91,11 @@ if (BUILD.creatorBuild) {
   app.setName(BUILD.productName);
   if (process.platform === "win32") { try { app.setAppUserModelId(BUILD.appId); } catch { /* taskbar grouping only */ } }
 }
+// P-CAPS.1 (ADR-0829): the build capabilities, default none. Packaged: ONLY the stamped
+// `lucidBuildCapabilities` (an inherited LUCID_BUILD_CAPABILITIES is ignored); a dev run: only the env var.
+// Fixed once for this process; the engine gets the same list through engineBuildCapabilitiesEnv (startDevServer).
+const BUILD_CAPS = fixBuildCapabilities(resolveBuildCapabilities({ packaged: app.isPackaged, packageJson: packagedMetaText, env: process.env }));
+console.log(`[main] build capabilities: ${BUILD_CAPS.length ? BUILD_CAPS.join(", ") : "none"}`);
 
 const DEFAULT_PORT = BUILD.defaultPort;
 // P-PORTGUARD.4 (ADR-0458): two ports. IDENTITY_PORT is the port this instance is KEYED on (userData suffix,
@@ -109,6 +121,33 @@ let PORT = IDENTITY_PORT;
 app.commandLine.appendSwitch("ignore-connections-limit", "127.0.0.1,localhost");
 const CANONICAL_USER_DATA = app.getPath("userData"); // the unsuffixed install identity - owns the one true safeStorage key
 if (IDENTITY_PORT !== DEFAULT_PORT) app.setPath("userData", `${app.getPath("userData")}-${IDENTITY_PORT}`);
+// P-CRASHDUMP.1 (ADR-0748, issue #764): keep a local minidump when a process dies, under <userData>/crash-dumps
+// (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps, never the Roaming profile), owner-only (0700),
+// capped at CRASH_DUMP_KEEP and CRASH_DUMP_MAX_AGE_MS, newest main-process dump always kept. Local only: uploadToServer false, no submitURL. Must follow the userData suffix
+// above and precede app-ready so every child process is monitored. LUCID_CRASH_DUMP_DIR reaches the engine
+// (inherited env) only when the reporter really started, so Settings never names a folder nothing writes to.
+// Dev builds can prove it with LUCID_DEV_FORCE_CRASH=1.
+{
+  delete process.env.LUCID_CRASH_DUMP_DIR;
+  const dumps = crashDumpDirFor(app.getPath("userData"), process.platform, process.env.LOCALAPPDATA);
+  if (!dumps) console.error("[main] crash reporter off: LOCALAPPDATA or userData unset or relative");
+  else {
+    try {
+      mkdirSync(dumps, { recursive: true, mode: 0o700 });
+      if (process.platform !== "win32") chmodSync(dumps, 0o700); // mkdir leaves an existing folder's mode alone
+      pruneCrashDumps(dumps);
+      // Record this main pid so the next prune can tell a WER dump of main (<exe>.<pid>.dmp) from a child's.
+      const pidsPath = join(dumps, MAIN_PIDS_FILE);
+      let pids = "";
+      try { pids = readFileSync(pidsPath, "utf8"); } catch { /* first launch */ }
+      try { writeFileSync(pidsPath, nextMainPids(pids, process.pid), { mode: 0o600 }); } catch { /* best effort: dumps still kept by count */ }
+      app.setPath("crashDumps", dumps);
+      crashReporter.start({ uploadToServer: false });
+      process.env.LUCID_CRASH_DUMP_DIR = dumps;
+    } catch (err) { console.error("[main] crash reporter not started:", err); }
+  }
+  if (!app.isPackaged && process.env.LUCID_DEV_FORCE_CRASH === "1") process.crash();
+}
 // safeStorage on Windows is Chromium os_crypt: its AES key lives in `<userData>/Local State`, so the
 // per-port userData above silently gave EVERY instance its own encryption key while the credential vault
 // (~/.omp/lucid-cred-vault) is global. A key stored on port A was undecryptable on port B: readCredential
@@ -480,6 +519,8 @@ function startDevServer(): void {
   // auxiliary ports (relay + managed whisper both bind, so two flavors cannot share them).
   const flavorEnv: Record<string, string> = {
     LUCID_BUILD_FLAVOR: BUILD.flavor,
+    // P-CAPS.1 (ADR-0829): main's resolved list, written over anything inherited ("" = none).
+    ...engineBuildCapabilitiesEnv(BUILD_CAPS),
     LUCID_APP_ID: BUILD.appId,
     LUCID_PRODUCT_NAME: BUILD.productName,
     LUCID_DISPLAY_NAME: BUILD.displayName,
@@ -1414,6 +1455,22 @@ function startAgentBrowserLoop(): void {
   setInterval(() => { void agentBrowserTick(); }, 500);
 }
 
+// P-ATTN.1 (ADR-0781): the "Needs you" OS notifications. Main polls the engine's inbox with the token it minted; the
+// notifier decides what to show and opens the lane on a click. Fail-quiet: a restarting engine skips a beat.
+const attentionNotifier = createAttentionNotifier(() => (win && !win.isDestroyed() ? win : null));
+let attentionPollBusy = false;
+function startAttentionLoop(): void {
+  setInterval(() => {
+    if (attentionPollBusy) return;
+    attentionPollBusy = true;
+    void (async () => {
+      try { attentionNotifier.tick(await engineData(await fetch(`http://127.0.0.1:${PORT}/api/attention`, { headers: { "x-lucid-token": MAIN_TOKEN }, signal: AbortSignal.timeout(5000) }))); }
+      catch { /* the engine may be restarting */ }
+      finally { attentionPollBusy = false; }
+    })();
+  }, ATTENTION_POLL_MS);
+}
+
 // Open an EXTERNAL http(s) URL in the user's default browser via the OS — a reliable path for the OAuth
 // sign-in page that doesn't depend on the renderer's window.open reaching setWindowOpenHandler (which can
 // silently no-op in some contexts, leaving "Connect via OAuth" with a toast but no browser). Strictly
@@ -1571,7 +1628,7 @@ app.whenReady().then(async () => {
   // Dev: repo is the parent of desktop/. Packaged: the repo is bundled into
   // Resources/repo (electron-builder extraResources) so bun/omp can run it.
   REPO = app.isPackaged ? join(process.resourcesPath, "repo") : join(app.getAppPath(), "..");
-  // P-TUI.2: `lucid hub` from any terminal. A packaged Windows app points the per-user WindowsApps
+  // P-TUI.2: the `lucid` command from any terminal. A packaged Windows app points the per-user WindowsApps
   // forwarder (on PATH by default) at the bin\lucid.exe it ships; a foreign lucid.cmd is left alone.
   if (app.isPackaged && process.platform === "win32" && process.env.LOCALAPPDATA) {
     console.log(`[main] lucid command: ${installCliForwarder({ localAppData: process.env.LOCALAPPDATA, resourcesPath: process.resourcesPath })}`);
@@ -1668,6 +1725,7 @@ app.whenReady().then(async () => {
   // P-BROWSER.1 (wave 2): start the agent-browser command poll once the server answered /api/health.
   // Started even on a timeout - the loop is fail-quiet and a late-starting server self-heals into it.
   startAgentBrowserLoop();
+  startAttentionLoop(); // P-ATTN.1 (ADR-0781)
   if (serverUp.status === "ready") void migrateLegacyCreds(); // P-VAULT-V2.1 (ADR-0474): safeStorage -> engine vault
   splash?.close();
   // Don't leave the user staring at a black window with no explanation: if the local engine never

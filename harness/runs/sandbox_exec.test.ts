@@ -9,14 +9,24 @@
 // rule for network-off profiles on a passthrough backend. Hermetic: `which` is injected everywhere.
 
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   appContainerArgs,
   AppContainerBackend,
+  appContainerHelperPath,
   appContainerProbeArgv,
   appContainerProbePassed,
   appContainerRuntimeGrants,
   APPCONTAINER_PROBE_MARKER,
+  carriedAgentEnv,
   discoverGitRoot,
+  hostGitPath,
+  laneContainmentRefusal,
+  lanePosture,
+  WINDOWS_COMMAND_LINE_MAX,
+  windowsCommandLineLength,
+  windowsCommandLineVerdict,
   parseOmpShellPath,
   prependPathOverlay,
   proxyChildEnv,
@@ -58,6 +68,11 @@ const seatbeltBlocked = () => false;
 // helper and these stop being hermetic.
 const acWorks = () => true;
 const acBroken = () => false;
+// P-SEC.SPAWNPATH1 (ADR-0833): a bare helper name is located on PATH's absolute entries (injected here, so the
+// host's PATH never decides), and that absolute path is what the probe runs and the plan spawns.
+const AC_EXE = "C:\\tools\\lucid-appcontainer.exe";
+const acOnPath = (b: string) => (b === "lucid-appcontainer" ? AC_EXE : null);
+const acNowhere = () => null;
 const ARGV = ["/opt/omp", "acp", "-e", "/repo/gate.ts"];
 const CTX = { workspace: "/work/ws", home: "/home/u" };
 const PROXY = { host: "127.0.0.1", httpPort: 8888, httpProxyUrl: "http://127.0.0.1:8888" };
@@ -125,17 +140,18 @@ test("darwin with sandbox-exec resolves the Seatbelt ISOLATING backend (P-SANDBO
 });
 
 test("win32 WITH the lucid-appcontainer helper resolves the ISOLATING AppContainer backend (P-SANDBOX.6)", () => {
-  const r = resolveBackend({ platform: "win32", which: has("lucid-appcontainer"), probe: acWorks });
+  const r = resolveBackend({ platform: "win32", which: has(AC_EXE), probe: acWorks, locate: acOnPath });
   expect(r.ok).toBe(true);
   if (r.ok) {
     expect(r.backend.name).toBe("appcontainer");
     expect(r.backend.isolates).toBe(true);
     expect(r.disclosed).toBe(false);
+    expect(r.backend.wrap(ARGV, caps("container-local"), CTX).cmd).toBe(AC_EXE); // never the bare name
   }
 });
 
 test("win32 WITHOUT the helper still discloses (helper ships in P-SANDBOX.7); darwin without sandbox-exec too", () => {
-  const win = resolveBackend({ platform: "win32", which: has("bwrap") }); // bwrap "present" but not the win helper
+  const win = resolveBackend({ platform: "win32", which: has("bwrap"), locate: acOnPath }); // bwrap "present" but not the win helper
   expect(win.ok && win.backend.name === "noop" && win.disclosed).toBe(true);
   const macNoSb = resolveBackend({ platform: "darwin", which: none });
   expect(macNoSb.ok && macNoSb.backend.name === "noop" && macNoSb.disclosed).toBe(true);
@@ -148,7 +164,7 @@ test("managed require-isolation with NO isolating backend REFUSES (fail-closed, 
   const mac = resolveBackend({ platform: "darwin", requireIsolation: true, which: none });
   expect(mac.ok).toBe(false);
   if (!mac.ok) expect(mac.reason).toMatch(/Seatbelt/);
-  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: none }); // helper absent
+  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: none, locate: acOnPath }); // helper absent
   expect(win.ok).toBe(false);
   if (!win.ok) expect(win.reason).toMatch(/lucid-appcontainer/);
 });
@@ -157,7 +173,7 @@ test("managed require-isolation is SATISFIED by an available sandbox-exec on mac
   const mac = resolveBackend({ platform: "darwin", requireIsolation: true, which: has("sandbox-exec"), probe: seatbeltWorks });
   expect(mac.ok).toBe(true);
   if (mac.ok) expect(mac.backend.name).toBe("seatbelt");
-  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: has("lucid-appcontainer"), probe: acWorks });
+  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: has(AC_EXE), probe: acWorks, locate: acOnPath });
   expect(win.ok).toBe(true);
   if (win.ok) expect(win.backend.name).toBe("appcontainer");
 });
@@ -278,7 +294,7 @@ test("seatbelt through wrapForProfile: a network-off downgrade profile yields a 
 
 // ── Windows AppContainer (P-SANDBOX.6) ────────────────────────────────────────
 
-const AC = new AppContainerBackend(has("lucid-appcontainer"), "lucid-appcontainer", acWorks);
+const AC = new AppContainerBackend(has(AC_EXE), "lucid-appcontainer", acWorks, acOnPath);
 
 test("appContainerArgs canNetwork:false → --deny-network (total deny), binds the workspace", () => {
   const a = appContainerArgs(caps("container-local"), CTX);
@@ -295,11 +311,83 @@ test("appContainerArgs canNetwork:true WITHOUT a proxy fails closed to --deny-ne
 
 test("appContainer canNetwork:true WITH a proxy → --loopback-only + HTTP(S)_PROXY (raw-IP sockets WFP-denied)", () => {
   const plan = AC.wrap(ARGV, caps("trusted-local"), { ...CTX, proxy: PROXY });
-  expect(plan.cmd).toBe("lucid-appcontainer");
+  expect(plan.cmd).toBe(AC_EXE);
   expect(plan.args).toContain("--loopback-only");
   expect(plan.args).not.toContain("--deny-network");
   expect(plan.env.HTTPS_PROXY).toBe("http://127.0.0.1:8888");
   expect(plan.env.NO_PROXY).toContain("127.0.0.1");
+});
+
+test("appContainer sets the ctx env (P-SANDBOX.20: PATH with the git broker first, omp's own daemon dir) on top of the inherited env", () => {
+  const env = { Path: "C:\\r\\tools\\git-broker;C:\\WINDOWS\\system32", OMP_DAEMON_DIR: "C:\\Users\\me\\.omp\\run\\daemon-contained" };
+  const plan = AC.wrap(ARGV, caps("trusted-local"), { ...CTX, proxy: PROXY, env });
+  expect(plan.env).toMatchObject({ ...env, HTTPS_PROXY: "http://127.0.0.1:8888" });
+});
+
+test("carriedAgentEnv (P-SANDBOX.21): the engine's namespaces and its vault credentials ride into MXC; the user's own environment does not", () => {
+  const env = {
+    LUCID_DEV_URL: "http://127.0.0.1:5319", LUCID_LANE_CHANNEL: "k", PI_SESSION_FILE: "s", OMP_DAEMON_DIR: "d",
+    LUCID_VAULT_REDACT_NAMES: "ANTHROPIC_API_KEY,WS_TOKEN", ANTHROPIC_API_KEY: "sk", WS_TOKEN: "w",
+    SCANNER_PYTHON: "C:\\r\\runtimes\\python-win32-x64\\python.exe",
+    GEMINI_API_KEY: "user-set", LUCIDMAC_SUDO_PASSWORD: "x", Path: "C:\\x", EMPTY: undefined,
+  };
+  // SCANNER_PYTHON: without it the contained security gate finds no interpreter and blocks every tool call.
+  expect(carriedAgentEnv(env)).toEqual({
+    LUCID_DEV_URL: "http://127.0.0.1:5319", LUCID_LANE_CHANNEL: "k", PI_SESSION_FILE: "s", OMP_DAEMON_DIR: "d",
+    LUCID_VAULT_REDACT_NAMES: "ANTHROPIC_API_KEY,WS_TOKEN", ANTHROPIC_API_KEY: "sk", WS_TOKEN: "w",
+    SCANNER_PYTHON: "C:\\r\\runtimes\\python-win32-x64\\python.exe",
+  });
+});
+
+// ADR-0826 amendment 3: the variables the engine sets for omp outside its own LUCID_/PI_/OMP_ namespaces, read from
+// where it sets them, so a new one that would never reach an MXC container fails here instead of silently. AskSage's
+// come from Settings (settings_store applyEnv / setAsksage): without ASKSAGE_BASE_URL a contained session on another
+// tenant called the default endpoint. PATH is the sandbox's own (agentSandboxCtx, broker shim first); provider keys
+// ride by name through LUCID_VAULT_REDACT_NAMES (above).
+test("carriedAgentEnv (P-SANDBOX.21, ADR-0826 amendment 3): every variable the engine sets for omp reaches the MXC container, AskSage's included", () => {
+  const ENGINE_SET_UNPREFIXED = ["ASKSAGE_BASE_URL", "ASKSAGE_DATASETS", "ASKSAGE_PERSONA", "ASKSAGE_QUERY_MODEL", "SCANNER_PYTHON"];
+  const desktop = join(import.meta.dir, "..", "..", "desktop");
+  const set = new Set<string>();
+  for (const f of ["settings_store.ts", "acp_backend.ts", "dev.ts"]) for (const m of readFileSync(join(desktop, f), "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
+  for (const m of readFileSync(join(desktop, "runtime.ts"), "utf8").matchAll(/\benv\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
+  set.delete("PATH");
+  expect([...set].filter((k) => !/^(LUCID|PI|OMP)_/.test(k)).sort()).toEqual(ENGINE_SET_UNPREFIXED);
+  const env = Object.fromEntries([...set].map((k) => [k, `set-${k}`]));
+  expect(carriedAgentEnv({ ...env, Path: "C:\\x", USERPROFILE: "C:\\Users\\me" })).toEqual(env);
+});
+
+test("lanePosture (P-SANDBOX.21, ADR-0826 amendment 3): a lane follows the main session's actual posture", () => {
+  const contained = { isolated: true, disclosed: false, execBlocked: null };
+  const fellBack = { isolated: false, disclosed: true, execBlocked: null }; // the main session's own runtime check failed
+  const blocked = { isolated: false, disclosed: false, execBlocked: "managed policy requires runtime isolation, but omp exited 1" };
+  expect(lanePosture(fellBack, false)).toBe("passthrough"); // the lane runs the same disclosed passthrough
+  expect(lanePosture(contained, false)).toBe("contain"); // its own failed check then refuses it by name
+  expect(lanePosture(blocked, true)).toBe("contain");
+  expect(lanePosture(null, false)).toBe("contain"); // no main session yet: nothing to follow outside the sandbox
+  expect(lanePosture(fellBack, true)).toBe("contain"); // managed policy never lets a lane run the passthrough
+});
+
+test("windowsCommandLineLength (P-SANDBOX.21) bounds the command line from above, so a too-long contained spawn is caught before it runs", () => {
+  const argv = ["C:\\mxc\\wxc-exec.exe", "--config-base64", "QUJD", "--", "omp", "say \"hi\""];
+  const quoted = argv.map((a) => `"${a.replace(/(["\\])/g, "\\$1")}"`).join(" ");
+  expect(windowsCommandLineLength(argv)).toBeGreaterThanOrEqual(quoted.length);
+  expect(windowsCommandLineLength(["x".repeat(WINDOWS_COMMAND_LINE_MAX)])).toBeGreaterThan(WINDOWS_COMMAND_LINE_MAX);
+});
+
+test("P-SANDBOX.21 (ADR-0826 amendment 2): a lane whose agent cannot start in the container, the 32,767-character limit included, is refused with what to do, never run uncontained", () => {
+  const long = ["C:\\mxc\\wxc-exec.exe", "--config", "C:\\data\\mxc-requests\\r.json", "--", "omp", "--append-system-prompt", "p".repeat(WINDOWS_COMMAND_LINE_MAX)];
+  const verdict = windowsCommandLineVerdict(long);
+  expect(verdict.ok).toBe(false);
+  if (verdict.ok) return;
+  expect(verdict.reason).toContain(`over the Windows limit of ${WINDOWS_COMMAND_LINE_MAX}`);
+  expect(windowsCommandLineVerdict(long.slice(0, -1)).ok).toBe(true);
+  // Without managed policy the lane is still refused (before, it ran as the disclosed passthrough with only a log
+  // line), and the refusal names the runtime, the measured cause and the two ways forward.
+  const byDefault = laneContainmentRefusal("lane-1", "mxc", verdict.reason, false);
+  expect(byDefault).toStartWith('agent "lane-1" was not started: it could not start inside the MXC container (the contained command line would be ');
+  expect(byDefault).toContain("runs an agent outside the sandbox only when the main session itself runs outside it");
+  expect(byDefault).toContain("turn the Windows sandbox off in the Security panel");
+  expect(laneContainmentRefusal("lane-1", "appcontainer", "omp exited 1", true)).toBe('agent "lane-1" was not started: managed policy requires runtime isolation, but it could not start inside the AppContainer: omp exited 1');
 });
 
 test("appContainer preserves the wrapped argv verbatim after the -- separator", () => {
@@ -310,20 +398,56 @@ test("appContainer preserves the wrapped argv verbatim after the -- separator", 
 });
 
 test("appContainer available() needs presence AND a passing containment probe (P-SANDBOX.7)", () => {
-  expect(new AppContainerBackend(has("lucid-appcontainer"), "lucid-appcontainer", acWorks).available()).toBe(true);
-  expect(new AppContainerBackend(none, "lucid-appcontainer", acWorks).available()).toBe(false);
-  expect(new AppContainerBackend(has("bwrap"), "lucid-appcontainer", acWorks).available()).toBe(false); // a different tool doesn't count
+  expect(new AppContainerBackend(has(AC_EXE), "lucid-appcontainer", acWorks, acOnPath).available()).toBe(true);
+  expect(new AppContainerBackend(none, "lucid-appcontainer", acWorks, acOnPath).available()).toBe(false);
+  expect(new AppContainerBackend(has("bwrap"), "lucid-appcontainer", acWorks, acOnPath).available()).toBe(false); // a different tool doesn't count
   // present but INCAPABLE (profile creation / ACL grant refused) ⇒ unavailable, same bwrap doctrine
-  expect(new AppContainerBackend(has("lucid-appcontainer"), "lucid-appcontainer", acBroken).available()).toBe(false);
+  expect(new AppContainerBackend(has(AC_EXE), "lucid-appcontainer", acBroken, acOnPath).available()).toBe(false);
+});
+
+test("P-SEC.SPAWNPATH1: a bare helper is probed and spawned by its PATH location; unresolved = unavailable, never the bare name", () => {
+  const probed: string[] = [];
+  const ac = new AppContainerBackend(() => true, "lucid-appcontainer", (b) => { probed.push(b); return true; }, acOnPath);
+  expect(ac.available()).toBe(true);
+  expect(probed).toEqual([AC_EXE]); // the probe ran the located path, not a working-folder lookup
+  expect(ac.wrap(ARGV, caps("container-local"), CTX).cmd).toBe(AC_EXE);
+  // Not on PATH: every check passes except location, and that alone makes it unavailable; wrap refuses.
+  const missing = new AppContainerBackend(() => true, "lucid-appcontainer", () => true, acNowhere);
+  expect(missing.exe).toBeNull();
+  expect(missing.available()).toBe(false);
+  expect(() => missing.wrap(ARGV, caps("container-local"), CTX)).toThrow(/not installed/);
+  const r = resolveBackend({ platform: "win32", which: () => true, probe: () => true, locate: acNowhere });
+  expect(r.ok && r.backend.name === "noop" && r.disclosed).toBe(true);
+  if (r.ok) expect(r.fallback?.[0]?.kind).toBe("helper-missing");
+  expect(resolveBackend({ platform: "win32", requireIsolation: true, which: () => true, probe: () => true, locate: acNowhere }).ok).toBe(false);
+});
+
+test("P-SEC.SPAWNPATH1: gitExe's lookup takes a PATH git with no Git for Windows layout (msys2, cygwin) by absolute path", () => {
+  const msys = "C:\\msys64\\usr\\bin\\git.exe";
+  const cyg = "C:\\cygwin64\\bin\\git.exe";
+  expect(hostGitPath({ PATH: "C:\\msys64\\usr\\bin", PATHEXT: ".EXE" }, "win32", (p) => p === msys)).toBe(msys);
+  expect(hostGitPath({ Path: ".;bin;\\cygwin64\\bin;C:\\cygwin64\\bin", PATHEXT: ".EXE" }, "win32", (p) => p === cyg)).toBe(cyg);
+  // Relative and drive-less entries are the working folder: never searched, so nothing is found (gitExe throws).
+  expect(hostGitPath({ PATH: ".;bin;\\tools", PATHEXT: ".EXE" }, "win32", () => true)).toBeNull();
+  expect(hostGitPath({ PATH: "/usr/bin" }, "linux", (p) => p === "/usr/bin/git")).toBe("/usr/bin/git");
+});
+
+test("appContainerHelperPath: fully qualified kept; bare located; relative, drive-less or a relative locate answer refused", () => {
+  expect(appContainerHelperPath("D:\\app\\bin\\lucid-appcontainer.exe", acNowhere)).toBe("D:\\app\\bin\\lucid-appcontainer.exe");
+  expect(appContainerHelperPath("lucid-appcontainer", acOnPath)).toBe(AC_EXE);
+  expect(appContainerHelperPath("lucid-appcontainer", acNowhere)).toBeNull();
+  expect(appContainerHelperPath("bin\\lucid-appcontainer.exe", () => AC_EXE)).toBeNull();
+  expect(appContainerHelperPath("\\bin\\lucid-appcontainer.exe", () => AC_EXE)).toBeNull();
+  expect(appContainerHelperPath("lucid-appcontainer", () => "lucid-appcontainer.exe")).toBeNull();
 });
 
 test("win32 with a present-but-incapable helper DISCLOSES rather than committing to a dead backend", () => {
-  const r = resolveBackend({ platform: "win32", which: has("lucid-appcontainer"), probe: acBroken });
+  const r = resolveBackend({ platform: "win32", which: has(AC_EXE), probe: acBroken, locate: acOnPath });
   expect(r.ok && r.backend.name === "noop" && r.disclosed).toBe(true);
 });
 
 test("win32 require-isolation with a present-but-incapable helper REFUSES and names the probe failure", () => {
-  const r = resolveBackend({ platform: "win32", requireIsolation: true, which: has("lucid-appcontainer"), probe: acBroken });
+  const r = resolveBackend({ platform: "win32", requireIsolation: true, which: has(AC_EXE), probe: acBroken, locate: acOnPath });
   expect(r.ok).toBe(false);
   if (!r.ok) expect(r.reason).toMatch(/containment probe/);
 });
@@ -352,7 +476,7 @@ test("appContainer through wrapForProfile: a network-off downgrade yields a --de
   expect(d.action).toBe("spawn");
   if (d.action === "spawn") {
     expect(d.isolated).toBe(true);
-    expect(d.plan.cmd).toBe("lucid-appcontainer");
+    expect(d.plan.cmd).toBe(AC_EXE);
     expect(d.plan.args).toContain("--deny-network");
   }
 });

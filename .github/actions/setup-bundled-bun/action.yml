@@ -1,0 +1,18 @@
+name: Set up the bundled Bun version
+description: Test and compile the IDE with the same Bun version that runs the packaged agent.
+runs:
+  using: composite
+  steps:
+    # Bun 1.5.0 fails to resolve streamSimple in the OMP 19.4.10 legacy shim.
+    # Read the release pin as data, without executing the runtime downloader.
+    - name: Read the desktop runtime pin
+      id: pin
+      shell: pwsh
+      run: |
+        $source = Get-Content -LiteralPath desktop/build/fetch-runtimes.ts -Raw
+        $pins = [regex]::Matches($source, '(?m)^const BUN_VERSION = "(\d+\.\d+\.\d+)";')
+        if ($pins.Count -ne 1) { throw 'Expected exactly one desktop BUN_VERSION pin' }
+        "version=$($pins[0].Groups[1].Value)" >> $env:GITHUB_OUTPUT
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ steps.pin.outputs.version }}

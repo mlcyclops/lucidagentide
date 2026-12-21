@@ -37,13 +37,9 @@ cask "lucidagentide" do
   app "LucidAgentIDE.app"
   # The compiled fail-closed launcher ships INSIDE the app bundle: desktop/build/stage-mac-arch.ts
   # writes ../bin-darwin-<arch>/lucid for each arch and the mac extraResources pack that arch's set
-  # into Contents/Resources/repo/bin (#614). Put it on PATH for Homebrew installs, plus a lucid-hub command
-  # wrapper that execs `lucid hub "$@"`, so the terminal hub runs from any terminal
-  # (including inside herdr) without typing the bundle path.
+  # into Contents/Resources/repo/bin (#614). Put it on PATH for Homebrew installs, so `lucid`
+  # runs from any terminal without typing the bundle path.
   binary "#{appdir}/LucidAgentIDE.app/Contents/Resources/repo/bin/lucid"
-  command_wrapper "lucid-hub",
-                  executable: "#{appdir}/LucidAgentIDE.app/Contents/Resources/repo/bin/lucid",
-                  args:       ["hub"]
 
   # Homebrew quarantines the downloaded zip and the copied app inherits the flag,
   # which would make Gatekeeper refuse the unsigned build on first launch. Strip it
@@ -62,7 +58,14 @@ cask "lucidagentide" do
 
   # userData is named after desktop/package.json "name", not the product name; a
   # non-default LUCID_PORT instance adds a -<port> suffix.
-  zap trash: [
+  # P-WAKE.1 (ADR-0483): each armed scheduled job may own a per-user LaunchAgent. They go on zap only: `brew
+  # upgrade` runs `uninstall` too, and an upgrade must keep the user's armed jobs. Unload first, then trash.
+  zap script: {
+        executable: "/bin/sh",
+        args:       ["-c", 'for f in "$HOME"/Library/LaunchAgents/com.techlead187.lucid.job.*.plist; do [ -e "$f" ] || continue; launchctl bootout "gui/$(id -u)" "$f" 2>/dev/null; done; true'],
+      },
+      trash:  [
+    "~/Library/LaunchAgents/com.techlead187.lucid.job.*.plist",
     "~/Library/Application Support/lucidagentide-desktop",
     "~/Library/Application Support/lucidagentide-desktop-*",
     "~/Library/Caches/com.lucidagentide.desktop",

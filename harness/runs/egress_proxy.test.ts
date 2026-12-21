@@ -359,3 +359,44 @@ test("the shared singleton starts once and exposes a loopback endpoint; stop cle
   expect(ep3).not.toBeNull();
   await stopEgressProxy();
 });
+
+test("P-SANDBOX.21 (ADR-0826 amendment 2): lanes starting together share one proxy, and a failed start releases what it bound", async () => {
+  const [a, b, c] = await Promise.all([ensureEgressProxy(), ensureEgressProxy(), ensureEgressProxy()]);
+  expect(a).not.toBeNull();
+  expect(b).toEqual(a);
+  expect(c).toEqual(a);
+  await stopEgressProxy();
+
+  // A free UDP port for the DNS listener, and a TCP port someone else holds for the HTTP one.
+  const udpBound = async (port: number): Promise<number> => {
+    const sock = createSocket("udp4");
+    const bound = Promise.withResolvers<void>();
+    sock.once("error", bound.reject);
+    sock.bind(port, "127.0.0.1", () => bound.resolve());
+    await bound.promise;
+    const got = sock.address().port;
+    const closed = Promise.withResolvers<void>();
+    sock.close(() => closed.resolve());
+    await closed.promise;
+    return got;
+  };
+  const dnsPort = await udpBound(0);
+  const holder = createTcpServer();
+  const listening = Promise.withResolvers<void>();
+  holder.listen(0, "127.0.0.1", () => listening.resolve());
+  await listening.promise;
+  const addr = holder.address();
+  const httpPort = addr && typeof addr === "object" ? addr.port : 0;
+  try {
+    expect(await ensureEgressProxy({ dnsPort, httpPort })).toBeNull();
+    // The DNS listener the failed start bound is closed: its port can be bound again.
+    expect(await udpBound(dnsPort)).toBe(dnsPort);
+    // And the next start is not wedged behind the failed one.
+    expect(await ensureEgressProxy()).not.toBeNull();
+  } finally {
+    await stopEgressProxy();
+    const closed = Promise.withResolvers<void>();
+    holder.close(() => closed.resolve());
+    await closed.promise;
+  }
+});

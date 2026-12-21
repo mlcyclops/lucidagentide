@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { readInstalled, type InstalledPlugin } from "../../desktop/plugins/installed.ts";
+import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -20,12 +21,12 @@ export const HERD_ID = "herd";
 export const HERD_NOT_INSTALLED = "Herd is an optional add-on and is not installed. Install it in the IDE: Plugins, Free, Herd.";
 
 /** The bun that runs the client: the IDE's bundled runtime beside the packaged repo
- *  (`<resources>/runtimes/bun[.exe]`), else `bun` on PATH. The same lookup `lucid kb` and the hub
- *  window (desktop/hub_launch.ts) use. */
-export function herdBun(repo: string, platform: string = process.platform, exists: (p: string) => boolean = existsSync): string {
-  const exe = platform === "win32" ? "bun.exe" : "bun";
-  const bundled = join(repo, "..", "runtimes", exe);
-  return exists(bundled) ? bundled : exe;
+ *  (`<resources>/runtimes/bun[.exe]`), else `bun` on PATH by its absolute path, else null. Never the bare
+ *  name: the client starts in the terminal's working folder, and Windows looks there first (P-SEC.SPAWNPATH1,
+ *  ADR-0833). */
+export function herdBun(repo: string, platform: string = process.platform, exists: (p: string) => boolean = existsSync, onPath: () => string | null = () => programPath("bun", process.env, platform)): string | null {
+  const bundled = join(repo, "..", "runtimes", platform === "win32" ? "bun.exe" : "bun");
+  return exists(bundled) ? bundled : onPath();
 }
 
 export interface HerdLaunch { cmd: string; args: string[]; env: Record<string, string | undefined> }
@@ -50,7 +51,7 @@ export function herdDataRoot(env: Env, platform: string = process.platform, home
 /** The client command for the installed package at `dir`, pure. The client gets the IDE's data root
  *  (`root`, so it finds the running engine's discovery), the add-on's data dir (where every Herd file
  *  lives, never the classic hub's), its own package root, this checkout (to spawn an engine when none
- *  runs, as `lucid hub` does), and this checkout's node_modules on NODE_PATH: client.js keeps its npm
+ *  runs), and this checkout's node_modules on NODE_PATH: client.js keeps its npm
  *  packages (pi-tui and its native addon) external and loads the IDE's own copies, the ones the classic
  *  hub runs on. */
 export function herdLaunch(dir: string, argv: readonly string[], env: Env, repo: string, bun: string, root: string): HerdLaunch {
@@ -77,7 +78,12 @@ export async function runHerd(argv: readonly string[], env: Env, repo: string, i
     process.stderr.write(`${HERD_NOT_INSTALLED}\n`);
     return 2;
   }
-  const plan = herdLaunch(found.dir, argv, env, repo, herdBun(repo), root);
+  const bun = herdBun(repo);
+  if (!bun) {
+    process.stderr.write("[lucid herd] bun is not installed (LUCID looked beside the IDE and in the folders on PATH).\n");
+    return 1;
+  }
+  const plan = herdLaunch(found.dir, argv, env, repo, bun, root);
   // The client owns the terminal; a console ctrl+c that also reaches this parent must not end it
   // before the client has detached and restored the screen.
   const hold = (): void => { /* the client decides */ };

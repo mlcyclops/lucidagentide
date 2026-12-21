@@ -39,6 +39,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
+import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
 // from here, so this value import is the single direction the cycle runs at module init.
 import { MxcBackend, type MxcHost } from "./sandbox_mxc.ts";
@@ -166,7 +167,7 @@ export function loopbackExempted(): boolean {
   if (loopbackExemptCache !== undefined) return loopbackExemptCache;
   let ok = false;
   try {
-    const r = Bun.spawnSync({ cmd: ["CheckNetIsolation.exe", "LoopbackExempt", "-s"], stdin: "ignore", stderr: "ignore" });
+    const r = Bun.spawnSync({ cmd: [system32Exe("CheckNetIsolation.exe"), "LoopbackExempt", "-s"], stdin: "ignore", stderr: "ignore" });
     ok = r.exitCode === 0 && listingExemptsMoniker(r.stdout.toString());
   } catch {
     ok = false;
@@ -196,6 +197,12 @@ export interface SandboxCtx {
   /** P-SANDBOX.9: TEMP/TMP for the contained child. The user's %TEMP% is not granted to the container,
    *  so bun and omp need a temp dir inside a granted rw tree. AppContainer only. */
   tmpDir?: string;
+  /** P-SANDBOX.20 (ADR-0825): variables the contained child needs set, over what its backend gives it: the
+   *  engine's PATH with the git broker shim first, and omp's daemon directory (`OMP_DAEMON_DIR`). The helper's
+   *  child inherits the engine's environment and gets these on top; an MXC container starts from the user's
+   *  default environment instead, whose PATH names no bun the container can read (omp's `omp.exe` shim then
+   *  exits 255, "bun is not installed in %PATH%"), so MXC carries them in its request. AppContainer only. */
+  env?: Record<string, string>;
 }
 
 /** The subset of the egress proxy's endpoint the sandbox needs to steer a child at it. Mirrors
@@ -269,7 +276,7 @@ export function gitRootCandidates(env: Record<string, string | undefined>): stri
   const w = win32Path;
   const out: string[] = [];
   for (const dir of (env.PATH ?? env.Path ?? "").split(";")) {
-    if (!dir || !w.isAbsolute(dir)) continue;
+    if (!dir || !isFullyQualified(dir, "win32")) continue;
     // `<root>\cmd`, `<root>\bin`, `<root>\mingw64\bin` are the three dirs git's installers put on PATH.
     let d = w.normalize(dir).replace(/\\+$/, "");
     const leaf = w.basename(d).toLowerCase();
@@ -331,12 +338,24 @@ let gitExeCache: string | undefined;
  *  spawn of git goes through this rather than a bare "git": the installed app's PATH commonly has no git,
  *  and a bare spawn then throws ENOENT. The engine's own PATH is deliberately left alone, because the
  *  contained agent inherits it behind its git broker shim (P-SANDBOX.17) and a real git.exe there would let
- *  a PATHEXT-less lookup (libuv searches .com/.exe only) step past the broker's git.cmd. */
+ *  a PATHEXT-less lookup (libuv searches .com/.exe only) step past the broker's git.cmd.
+ *  P-SEC.SPAWNPATH1 (ADR-0833): always an ABSOLUTE path, never a bare "git" (Windows would run a git.exe the
+ *  agent planted in the spawn's working folder). On Windows a git with no Git for Windows layout around it (msys2's
+ *  `usr\bin\git.exe`, cygwin's `bin\git.exe`: no sibling `cmd\git.exe`) is then taken from PATH's absolute entries.
+ *  No git found throws; a later install is picked up because only a found path is cached. */
 export function gitExe(): string {
   if (gitExeCache !== undefined) return gitExeCache;
-  const dir = process.platform === "win32" ? gitCmdDir() : null;
-  gitExeCache = dir ? win32Path.join(dir, "git.exe") : "git";
-  return gitExeCache;
+  const found = hostGitPath(process.env, process.platform);
+  if (!found) throw new Error(`no git is installed on this machine (LUCID looked in the folders on PATH${process.platform === "win32" ? " and in the usual Git for Windows, MinGit, scoop, Chocolatey, winget and GitHub Desktop locations" : ""}; it never runs a git from the working folder)`);
+  gitExeCache = found;
+  return found;
+}
+
+/** gitExe's lookup, uncached: the discovered Git for Windows launcher, else git from PATH's absolute entries, else
+ *  null. `isExec` is injectable so the PATH fallback is testable on any host. */
+export function hostGitPath(env: Record<string, string | undefined>, platform: string, isExec?: IsExec): string | null {
+  const dir = platform === "win32" ? gitCmdDir(env) : null;
+  return dir ? win32Path.join(dir, "git.exe") : programPath("git", env, platform, isExec);
 }
 
 /** PURE: the PATH overlay that puts `dir` first (a discovered git's `cmd` dir, or the contained agent's git
@@ -359,11 +378,73 @@ function osReadable(p: string): boolean {
   return /^[a-z]:\\windows(\\|$)/.test(n) || /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(n);
 }
 
-export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; bunBin?: string | null; ompBin?: string | null; shellPath?: string | null; gitRoot?: string | null }): {
+/** PURE (P-SANDBOX.21, ADR-0826): the part of an agent's environment the engine put there: its own namespaces
+ *  (`LUCID_*`: the engine's URLs, tokens and lane channel; `PI_*` and `OMP_*`: omp's settings; `ASKSAGE_*`: the AskSage
+ *  tenant, datasets, query model and persona Settings sets, amendment 3) and the vault credentials it applied or
+ *  overlaid (named by LUCID_VAULT_REDACT_NAMES). An MXC container starts from the user's default environment, which has
+ *  none of these, so they ride in its request; the rest is the user's own environment, which the container already has.
+ *  Without ASKSAGE_BASE_URL a contained session on a non-default tenant called the default endpoint.
+ *  SCANNER_PYTHON (the bundled interpreter ensureRuntimes resolves) rides too: without it the contained
+ *  security gate spawned a bare `python`, found none on the user's PATH, and blocked every tool call
+ *  fail-closed ("security scanner unavailable"). */
+export function carriedAgentEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const vault = new Set((env.LUCID_VAULT_REDACT_NAMES ?? "").split(",").filter(Boolean));
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && (/^(LUCID|PI|OMP|ASKSAGE)_/.test(k) || k === "SCANNER_PYTHON" || vault.has(k))) out[k] = v;
+  return out;
+}
+
+/** Windows refuses to start a process whose command line is longer than this many characters. */
+export const WINDOWS_COMMAND_LINE_MAX = 32_767;
+
+/** PURE (P-SANDBOX.21, ADR-0826): an upper bound on the Windows command line `argv` becomes (each argument
+ *  quoted and space-separated, each quote and backslash escaped). The agent's own argv (its extensions, overlays and
+ *  appended policy) can push a spawn whose probe passed (`--version`) past the limit; the MXC request no longer rides
+ *  argv (amendment 2). */
+export function windowsCommandLineLength(argv: readonly string[]): number {
+  let n = 0;
+  for (const a of argv) n += a.length + (a.match(/["\\]/g)?.length ?? 0) + 3;
+  return n;
+}
+
+/** PURE (P-SANDBOX.21, ADR-0826): the command-line half of the contained runtime check. The `--version` probe is
+ *  short, so it cannot show that the real spawn would not fit; a spawn over the limit fails the check by name. */
+export function windowsCommandLineVerdict(argv: readonly string[]): { ok: true } | { ok: false; reason: string } {
+  const length = windowsCommandLineLength(argv);
+  return length > WINDOWS_COMMAND_LINE_MAX ? { ok: false, reason: `the contained command line would be ${length} characters, over the Windows limit of ${WINDOWS_COMMAND_LINE_MAX}` } : { ok: true };
+}
+
+/** The main session's sandbox posture as sandbox_status records it (null: the main session has not resolved one yet). */
+export interface MainSandboxPosture { isolated: boolean; disclosed: boolean; execBlocked: string | null }
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendment 3): what a fleet lane does when the sandbox resolved an isolating runtime: it
+ *  follows the main session's actual posture. When the main session runs as the disclosed passthrough (its own runtime
+ *  check failed), the lane runs as that passthrough too; with no runtime or the Off switch both already do, before this
+ *  is asked. Otherwise (the main session is contained, its exec is blocked, or it has not started yet) the lane is
+ *  contained, and refused by name when its own check fails. Managed policy that requires isolation never lets a lane
+ *  run the passthrough. */
+export function lanePosture(main: MainSandboxPosture | null, requireIsolation: boolean): "contain" | "passthrough" {
+  return !requireIsolation && main !== null && !main.isolated && main.disclosed && main.execBlocked === null ? "passthrough" : "contain";
+}
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendments 2 and 3): why a fleet lane is refused when it must be contained (lanePosture)
+ *  but its agent cannot start inside the container (`reason`: the failed runtime check, the command-line limit
+ *  included). A lane runs outside the sandbox only when the main session itself does, so the Security panel's posture
+ *  stays true of every agent running; the refusal says what to do instead. */
+export function laneContainmentRefusal(laneId: string, runtime: "mxc" | "appcontainer", reason: string, requireIsolation: boolean): string {
+  const where = runtime === "mxc" ? "the MXC container" : "the AppContainer";
+  if (requireIsolation) return `agent "${laneId}" was not started: managed policy requires runtime isolation, but it could not start inside ${where}: ${reason}`;
+  return `agent "${laneId}" was not started: it could not start inside ${where} (${reason}), and LUCID runs an agent outside the sandbox only when the main session itself runs outside it. Fix that cause and start the agent again, or turn the Windows sandbox off in the Security panel to run every agent uncontained, disclosed.`;
+}
+
+/** What the contained agent runtime is granted (P-SANDBOX.9, ADR-0386): see `SandboxCtx`. */
+export interface AppContainerRuntimeGrants {
   grantRx: string[];
   grantRw: string[];
   tmpDir: string;
-} {
+}
+
+export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; bunBin?: string | null; ompBin?: string | null; shellPath?: string | null; gitRoot?: string | null }): AppContainerRuntimeGrants {
   const w = win32Path;
   const under = (child: string, parent: string) => {
     const rel = w.relative(parent, child);
@@ -604,33 +685,58 @@ export function appContainerArgs(caps: ProfileCaps, ctx: SandboxCtx): string[] {
   return args;
 }
 
+/** Where a program named by bare name lives: an absolute path from PATH's absolute entries, or null. Injectable. */
+export type LocateFn = (bin: string) => string | null;
+const defaultLocate: LocateFn = (bin) => programPath(bin);
+
 /** Windows AppContainer backend (P-SANDBOX.6, ADR-0172) via the first-party `lucid-appcontainer` helper.
  *  Real OS-level containment (AppContainer SID + workspace/tool-dir ACL grants + capability-less network).
- *  `isolates` is true; `helper` is either the bare name (PATH lookup, the dev loop after
- *  `make build-appcontainer`) or the ABSOLUTE packaged path (`<repo>/bin/lucid-appcontainer.exe`, shipped
- *  by P-SANDBOX.7 inside the `repo` extraResources — the caller resolves it via repo_root, ADR-0356).
+ *  `isolates` is true; `helper` is either the bare name (the dev loop after `make build-appcontainer`) or the
+ *  ABSOLUTE packaged path (`<repo>/bin/lucid-appcontainer.exe`, shipped by P-SANDBOX.7 inside the `repo`
+ *  extraResources; the caller resolves it via repo_root, ADR-0356). P-SEC.SPAWNPATH1 (ADR-0833): a bare name is
+ *  resolved ONCE, here, to an absolute path from PATH's absolute entries (appContainerHelperPath), and that path
+ *  is what the probe runs and the plan spawns; the project is the spawn's working folder, so a bare name there
+ *  would run a planted `lucid-appcontainer.exe` uncontained in place of the sandbox. Unresolved = unavailable.
  *  `available()` = presence AND a functional probe (the smallest real container), same
- *  presence-is-not-capability doctrine as bwrap/Seatbelt. Pure: `which`/`probe` injectable. */
+ *  presence-is-not-capability doctrine as bwrap/Seatbelt. Pure: `which`/`probe`/`locate` injectable. */
 export class AppContainerBackend implements SandboxBackend {
   readonly name = "appcontainer" as const;
   readonly isolates = true;
+  /** The helper by absolute path, or null when it is not installed. */
+  readonly exe: string | null;
   constructor(
     private readonly which: WhichFn = defaultWhich,
-    private readonly helper = "lucid-appcontainer",
+    helper = "lucid-appcontainer",
     private readonly probe: ProbeFn = appContainerDefaultProbe,
-  ) {}
+    locate: LocateFn = defaultLocate,
+  ) {
+    this.exe = appContainerHelperPath(helper, locate);
+  }
   available(): boolean {
-    return this.which(this.helper) && this.probe(this.helper);
+    return this.exe !== null && this.which(this.exe) && this.probe(this.exe);
   }
   wrap(argv: string[], caps: ProfileCaps, ctx: SandboxCtx): SandboxPlan {
+    // Fail closed: never a plan that names the helper by a bare or relative name.
+    if (this.exe === null) throw new Error("the lucid-appcontainer helper is not installed (it is never run from the working folder)");
     const env: Record<string, string> = {};
     if (caps.canNetwork && ctx.proxy) {
       Object.assign(env, proxyChildEnv(ctx.proxy.httpProxyUrl));
     }
     if (ctx.tmpDir) env.TEMP = env.TMP = ctx.tmpDir;
+    if (ctx.env) Object.assign(env, ctx.env); // P-SANDBOX.20 (ADR-0825)
     // `lucid-appcontainer <flags> -- <cmd> <args...>` — the wrapped argv is preserved verbatim after `--`.
-    return { cmd: this.helper, args: [...appContainerArgs(caps, ctx), "--", ...argv], env };
+    return { cmd: this.exe, args: [...appContainerArgs(caps, ctx), "--", ...argv], env };
   }
+}
+
+/** P-SEC.SPAWNPATH1 (ADR-0833): the helper as a path that does not depend on the working folder. A fully qualified
+ *  path is kept; a bare name is located on PATH's absolute entries; anything else (a relative path with a folder,
+ *  a drive-less `\bin\x.exe`) and a locate answer that is not fully qualified are null (unavailable). */
+export function appContainerHelperPath(helper: string, locate: LocateFn = defaultLocate): string | null {
+  if (isFullyQualified(helper, "win32")) return helper;
+  if (/[\\/:]/.test(helper)) return null;
+  const found = locate(helper);
+  return found && isFullyQualified(found, "win32") ? found : null;
 }
 
 /** The disclosed passthrough: identical spawn, zero containment. Callers MUST surface
@@ -702,8 +808,11 @@ export interface ResolveBackendOpts {
   probe?: ProbeFn;
   /** P-SANDBOX.7: absolute path to the packaged `lucid-appcontainer.exe` when the caller has one
    *  (desktop resolves `<repo>/bin/lucid-appcontainer.exe` via repo_root and passes it ONLY when it
-   *  exists on disk). Absent ⇒ bare-name PATH lookup, which is the dev loop. */
+   *  exists on disk). Absent ⇒ `lucid-appcontainer` located on PATH's absolute entries (the dev loop),
+   *  resolved once to the absolute path the probe and the plan both use; not found ⇒ unavailable. */
   appContainerHelper?: string;
+  /** P-SEC.SPAWNPATH1 (ADR-0833): how a bare helper name is located (tests); default programPath. */
+  locate?: LocateFn;
   /** P-MXC.1 (ADR-0441): the verified MXC executor on this host, when the caller has one (desktop resolves
    *  the staged `wxc-exec.exe`, checks its hash against the pin and reads its tier with `--probe`; it
    *  passes this ONLY when all three held and the network precondition for the profile is met). Tried
@@ -718,7 +827,7 @@ export interface ResolveBackendOpts {
 }
 
 /** PURE: why each Windows runtime was passed over, headline first. Called only once both were tried. */
-function windowsFallbacks(opts: ResolveBackendOpts, which: WhichFn): SandboxFallback[] {
+function windowsFallbacks(opts: ResolveBackendOpts, helperPresent: string | null): SandboxFallback[] {
   const out: SandboxFallback[] = [];
   if (opts.mxc) {
     const detail = opts.mxc.probeDetail?.(opts.mxc.exe);
@@ -726,9 +835,8 @@ function windowsFallbacks(opts: ResolveBackendOpts, which: WhichFn): SandboxFall
   } else if (opts.mxcFallback) out.push(opts.mxcFallback);
   if (opts.helperFallback) out.push(opts.helperFallback);
   else {
-    const helper = opts.appContainerHelper ?? "lucid-appcontainer";
-    out.push(which(helper)
-      ? { kind: "helper-probe", detail: `lucid-appcontainer helper failed its containment probe (${helper})` }
+    out.push(helperPresent
+      ? { kind: "helper-probe", detail: `lucid-appcontainer helper failed its containment probe (${helperPresent})` }
       : { kind: "helper-missing", detail: "lucid-appcontainer helper not built (`make build-appcontainer`)" });
   }
   return rankSandboxFallbacks(out);
@@ -755,14 +863,17 @@ export function resolveBackend(opts: ResolveBackendOpts = {}): BackendResolution
     const seatbelt = new SeatbeltBackend(which, opts.probe ?? seatbeltDefaultProbe);
     if (seatbelt.available()) return { ok: true, backend: seatbelt, disclosed: false };
   }
+  // P-SEC.SPAWNPATH1 (ADR-0833): the helper by absolute path, resolved once; present = resolved AND on disk.
+  let helperPresent: string | null = null;
   if (platform === "win32") {
     // P-SANDBOX.6/.7 (ADR-0172/0173): Windows gets containment via the first-party `lucid-appcontainer`
-    // helper — the packaged absolute path when the caller resolved one, else PATH (dev loop). The
-    // functional probe keeps a present-but-incapable helper from being committed to (bwrap doctrine).
-    const ac = new AppContainerBackend(which, opts.appContainerHelper ?? "lucid-appcontainer", opts.probe ?? appContainerDefaultProbe);
+    // helper: the packaged absolute path when the caller resolved one, else PATH's absolute entries (dev
+    // loop). The functional probe keeps a present-but-incapable helper from being committed to (bwrap doctrine).
+    const ac = new AppContainerBackend(which, opts.appContainerHelper ?? "lucid-appcontainer", opts.probe ?? appContainerDefaultProbe, opts.locate ?? defaultLocate);
     if (ac.available()) return { ok: true, backend: ac, disclosed: false };
+    helperPresent = ac.exe !== null && which(ac.exe) ? ac.exe : null;
   }
-  const fallback = platform === "win32" ? windowsFallbacks(opts, which) : undefined;
+  const fallback = platform === "win32" ? windowsFallbacks(opts, helperPresent) : undefined;
   // P-SANDBOX.WIN1: a staged MXC that is held back (prep pending, loopback, round trip, refused) is the
   // actionable cause under managed policy too; otherwise the helper sentences below stand unchanged.
   const headline = fallback?.[0];
@@ -783,7 +894,7 @@ export function resolveBackend(opts: ResolveBackendOpts = {}): BackendResolution
               ? "managed policy requires runtime isolation, but sandbox-exec cannot apply a Seatbelt profile in this environment - this process is itself running under a sandbox (nested profiles are not permitted); launch LUCID from Finder or an unsandboxed shell"
               : "managed policy requires runtime isolation, but sandbox-exec is not available (macOS Seatbelt)"
             : platform === "win32"
-              ? which(opts.appContainerHelper ?? "lucid-appcontainer")
+              ? helperPresent
                 ? "managed policy requires runtime isolation, but the lucid-appcontainer helper failed its containment probe on this host - the smallest real AppContainer could not be established (profile creation or the workspace ACL grant refused); exec would be fail-closed blocked by the helper anyway"
                 : "managed policy requires runtime isolation, but the lucid-appcontainer helper is not installed (Windows AppContainer; `<repo>/bin/lucid-appcontainer.exe`, built by `make build-appcontainer`)"
               : `managed policy requires runtime isolation, but no sandbox backend exists for ${platform} yet`,

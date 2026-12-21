@@ -14,6 +14,8 @@ import {
   modelsYamlPath,
 } from "./local_providers_runtime.ts";
 import { toOmpRuntimeOverlay, type LocalProviderDef, type OmpConfigOverlay } from "./local_providers.ts";
+import { draftFromForm } from "./renderer/local_providers_ui.ts";
+import { parseModelEndpointConfig, planModelEndpointAdd } from "./model_endpoints.ts";
 
 function def(over: Partial<LocalProviderDef> = {}): LocalProviderDef {
   const now = 1_700_000_000_000;
@@ -89,6 +91,34 @@ describe("materializeLocalProviders (vault → child env + write)", () => {
     expect(r.included).toEqual(["dgx-vienna"]);
     expect(r.childEnv).toEqual({});
     expect(JSON.parse(readFileSync(modelsYamlPath(), "utf8")).providers["dgx-vienna"].auth).toBe("none");
+  });
+  test("the add form's Context window reaches every model in models.yml; a blank field keeps omp's 8192", () => {
+    dir = mkdtempSync(join(tmpdir(), "lpr-"));
+    process.env.LUCID_OMP_MODELS_YAML = join(dir, "models.yml");
+    const now = 1_700_000_000_000;
+    const typed = draftFromForm({ name: "Spark Phi", baseUrl: "http://10.0.0.5:8000/v1", auth: "none", models: "milgis-phi4, bespoke-merge-v9", contextWindow: "32,768" }, now).def!;
+    const blank = draftFromForm({ name: "Spark Other", baseUrl: "http://10.0.0.6:8000/v1", auth: "none", models: "bespoke-merge-v9", contextWindow: "" }, now).def!;
+    materializeLocalProviders({ defs: [typed, blank], readSecret: () => null });
+    const providers = JSON.parse(readFileSync(modelsYamlPath(), "utf8")).providers;
+    expect(providers.spark_phi.models.map((m: { contextWindow: number }) => m.contextWindow)).toEqual([32768, 32768]);
+    expect(providers.spark_other.models[0].contextWindow).toBe(8192);
+  });
+  test("an endpoint file's own reasoning and compat reach models.yml over the catalog's, and Add never attests an enclave", () => {
+    dir = mkdtempSync(join(tmpdir(), "lpr-"));
+    process.env.LUCID_OMP_MODELS_YAML = join(dir, "models.yml");
+    const parsed = parseModelEndpointConfig({
+      kind: "lucid-model-endpoint", version: 1, id: "spark-glm", label: "Spark GLM", baseUrl: "http://127.0.0.1:8000/v1", zone: "internal",
+      auth: { kind: "bearer", credentialName: "SPARK_GLM_KEY" }, source: "dgx-loader 1.4.0",
+      models: [{ id: "zai-org/GLM-5.3-Flash-FP8", contextWindow: 65536, reasoning: false, compat: { thinkingFormat: "qwen" } }],
+    });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const { def: added } = planModelEndpointAdd(parsed.config, [], () => false, 1_700_000_000_000);
+    expect(added).not.toHaveProperty("enclave");
+    materializeLocalProviders({ defs: [added], readSecret: (ref) => (ref === "SPARK_GLM_KEY" ? "k" : null) });
+    const [m] = JSON.parse(readFileSync(modelsYamlPath(), "utf8")).providers.spark_glm.models;
+    expect(m.contextWindow).toBe(65536);
+    expect(m.reasoning).toBe(false); // the GLM catalog entry says true
+    expect(m.compat).toEqual({ thinkingFormat: "qwen" }); // the catalog says qwen-chat-template with a reasoning field
   });
 });
 

@@ -37,6 +37,7 @@ import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 
 import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
+import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 type Env = Record<string, string | undefined>;
 const EXE = process.platform === "win32" ? ".exe" : "";
@@ -140,17 +141,21 @@ export function assets(repo: string = repoRoot()): LaunchAssets {
 }
 
 /** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
- *  bin → bare `omp` on PATH. Mirrors acp_backend.ts ompBin(), and ALSO checks the bundled
- *  node_modules/.bin/omp that the desktop findOmp() misses (so a packaged launch needs no install). */
-export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): string {
+ *  bin → the omp on PATH, by its absolute path. Mirrors acp_backend.ts ompBin(), and ALSO checks the bundled
+ *  node_modules/.bin/omp that the desktop findOmp() misses (so a packaged launch needs no install). Null when
+ *  there is none: never the bare `omp`, which Windows looks up in the working folder first (P-SEC.SPAWNPATH1,
+ *  ADR-0833), and the launcher's working folder is usually the project the agent writes to. */
+export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): string | null {
   const candidates = [
     env.LUCID_OMP_BIN,
     join(repo, "node_modules", ".bin", `omp${EXE}`),
     join(homedir(), ".bun", "bin", `omp${EXE}`),
   ].filter((c): c is string => !!c);
   for (const c of candidates) if (existsSync(c)) return c;
-  return "omp";
+  return programPath("omp", env);
 }
+
+const NO_OMP = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
 
 /** The appended policy, byte-identical to acp_backend.ts:124 (DELEGATION then BUILD). Reproducing
  *  these bytes exactly keeps the cache prefix stable across the desktop shell and the IDE (inv. #6). */
@@ -274,7 +279,9 @@ export interface RunAcpOpts {
 }
 
 /** ADR-0157 (P-SANDBOX.1): the real backend resolution for this machine — platform + PATH + the
- *  managed require-isolation knob (admin-only file/registry, never env-forgeable). */
+ *  managed require-isolation knob (admin-only file/registry, never env-forgeable). P-SEC.SPAWNPATH1 (ADR-0833):
+ *  the child runs with the project as its working folder, so on Windows the `lucid-appcontainer` helper is
+ *  located once on PATH's absolute entries and spawned by that path (resolveBackend); not found = unavailable. */
 function liveSandboxResolution(): BackendResolution {
   return resolveBackend({ requireIsolation: managedRequireIsolation(managedConfig().config) });
 }
@@ -352,6 +359,7 @@ export async function runAcp(o: RunAcpOpts = {}): Promise<number> {
   }
 
   const omp = resolveOmp(env, a.repo);
+  if (!omp) { err(`[lucid acp] ${NO_OMP}`); return 1; }
   const asksage = existsSync(a.asksage) ? a.asksage : undefined;
   const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
   // A missing --config file is a hard error in omp, so the overlay is present-only (as on the desktop).
@@ -405,6 +413,7 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   }
 
   const omp = resolveOmp(env, a.repo);
+  if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
   const asksage = existsSync(a.asksage) ? a.asksage : undefined;
   const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
   const mcpResultGate = existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined;
@@ -444,6 +453,7 @@ export async function runRpc(o: RunRpcOpts): Promise<number> {
     return 1;
   }
   const omp = resolveOmp(env, a.repo);
+  if (!omp) { err(`[lucid rpc] ${NO_OMP}`); return 1; }
   const args = buildRpcArgs({
     gate: a.gate,
     asksage: existsSync(a.asksage) ? a.asksage : undefined,
@@ -549,10 +559,15 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
     }
   }
   if (sub === "hub") {
-    // P-TUI.1/P-TUI.3: bare `lucid hub` is the pane-multiplexer TUI; with args it is the hub's control
-    // CLI (ADR-0436). Lazy import: pi-tui and the discovery client stay out of every other subcommand.
-    const { runHub } = await import("./hub_cli.ts");
-    return runHub(rest, env, repoRoot());
+    // ADR-0803: the terminal hub was removed; say so instead of passing `hub` to omp as a prompt.
+    process.stderr.write("lucid: the terminal hub was removed (ADR-0803); use the desktop app or lucid herd.\n");
+    return 2;
+  }
+  if (sub === "job") {
+    // P-WAKE.1 (ADR-0483): the one command an OS or cloud scheduler runs. It never starts omp: it wakes an
+    // armed job on LUCID's own engine (starting the headless engine when none answers).
+    const { runJobCli, attachEngine } = await import("./job_cli.ts");
+    return runJobCli(rest, env, { attach: attachEngine });
   }
   if (sub === "herd") {
     // ADR-0541: Herd is an optional add-on; core only launches its INSTALLED client, or says how to
@@ -568,12 +583,11 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
 
   if (sub === "-h" || sub === "--help" || sub === "help") {
     process.stderr.write(
-      "usage: lucid [omp args…] | lucid acp [--isolate] | lucid tui [omp args…] | lucid hub [--headless | --skill | --help | <command>] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
+      "usage: lucid [omp args…] | lucid acp [--isolate] | lucid tui [omp args…] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
-        "  hub             The terminal hub: pane multiplexer over the running engine (split/focus/zoom panes; Security, Fleet, Sessions, Audit, Usage decks).\n" +
-        "                  With a command it drives the RUNNING hub (JSON out): status | space … | pane … | agent … | tmux verbs (split-window, send-keys, …). --skill prints the agent guide.\n" +
+        "  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> [--trigger <name>]`.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +
         "  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).\n" +

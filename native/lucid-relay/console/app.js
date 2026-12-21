@@ -146,6 +146,13 @@
     "attention.quota-hits": "<n> requests were refused for limits in the last hour.",
     "attention.blocks-active": "<n> blocks are active on this relay.",
     "attention.support-waiting": "<n> support tickets from Meeting Hub wait for an answer.",
+    "attention.support-unavailable": "Support tickets are unavailable. Check storage, preserve the original in encrypted storage and restore a verified backup on this node if needed before handing over.",
+    "attention.policy-missing": "Service blocked: no signer policy. Configure a supported signer and publish a root-signed policy for this relay profile.",
+    "attention.policy-unsupported": "Service blocked: the signer does not support org_policies. Upgrade the signer and publish a matching root-signed policy.",
+    "attention.policy-unavailable": "Service blocked: no verified policy and the signer did not answer successfully. Check signer connectivity and certificate trust.",
+    "attention.policy-invalid": "Service blocked: the signer policy could not be verified. Check the trusted root and publish a valid signed policy.",
+    "attention.policy-mismatch": "Service blocked: the signed government profile differs from this relay. Confirm the approved profile and correct the signer policy or relay configuration.",
+    "attention.policy-enclave": "Service blocked: the signed enclave setting differs from this relay. Confirm the approved setting and correct the signer policy or relay configuration.",
     // SC-1d: the capacity controller's recommendations and a region whose automatic capacity Azure refused
     "attention.capacity-recommend": "<region> <pool> pool at <percent> percent for <minutes> min: <action>.",
     "attention.capacity-denied": "Automatic capacity in <region> stopped: <reason>. Fix the identity's access, then resume it on the Capacity page.",
@@ -256,10 +263,12 @@
     "empty.people": "No one has a device on this relay yet.",
     "empty.seats-meet": "No one holds a Meeting Hub seat yet.",
     "empty.enrollments": "No devices are waiting for approval.",
+    "meet.reconcile": "Needs reconciliation",
+    "help.meet-reconcile": "The certificate server's answer to these requests was lost, so the relay cannot tell whether it signed them, and the device cannot finish. Check the certificate server's own record first. Then a relay admin resolves each request on the relay (POST /v1/admin/enrollment/resolve) as signed, refused or waiting. Resolving opens once Ready says Yes.",
     "empty.organizations": "No organizations yet. People are put into one from People and devices.",
     "empty.holds": "No legal holds.",
     "empty.support": "No support tickets.",
-    "help.support": "Every Meeting Hub has a built-in support engineer. When it cannot solve a problem, the person can send the case here as a ticket: their words and the redacted checks, never meeting content. Answer it, and the person sees the answer in their Meeting Hub.",
+    "help.support": "People can send a reviewed support case to this relay. Only the filing account with its original device certificate can retrieve the reply.",
     "empty.bridges": "No bridges are on.",
     "empty.approvals": "Nothing is waiting for approval.",
     "empty.requests": "No requests.",
@@ -1624,7 +1633,9 @@
     "attention.signer-crl-stale": "The certificate server at <url> still holds revocation list <number>, older than this console's. Relays it refuses are not refused there yet.",
     "deploy.docker-turn-note": "On Docker this installer writes no host firewall, so calls between two people who both need TURN do not work until you open UDP 49160 to 49260 toward this host's own address in your firewall.",
     // Deploy page guidance that is the console's own (not in the fleet words vector).
-    "deploy.need-guide": "The full steps, in order, are in the relay install guide (docs/relay-install.md in the Meeting Hub release). Read it first if this is your first relay.",
+    "deploy.need-guide": "Read docs/relay-install.md in the Meeting Hub release before requesting a code.",
+    "deploy.need-release": "On the target host, install Python 3.10 or later and OpenSSL. Stage signed media. Get the trusted preflight verifier, public key and approved inventory digest separately from your release administrator.",
+    "deploy.meet-linux": "Install the relay and TURN on a prepared Debian or Ubuntu host with systemd.",
     "deploy.need-files-meet": "Plus room for the files people share: 20 GB by default (files_quota_gb in the relay's settings)",
     "deploy.need-license-meet": "A Meeting Hub license from TECHLEAD 187 LLC. The license names your organization CA id, so set up the CA first (under License), then ask for the license.",
     "deploy.need-license-link": "Ask for a license through the contact page of techlead187.com.",
@@ -1878,6 +1889,7 @@
     toOverview: "Go to Overview",
     caOpen: "Open the CA page",
     setupDone: "Setup is complete.",
+    setupNeedsRelay: "Add and confirm a relay before finishing, or choose Skip for now.",
     review: "Review",
     replaces: "Replaces an existing relay",
     // Help on a fleet console: what each part of the console does (WCAG 3.2.6, one place from the account menu).
@@ -2161,7 +2173,10 @@
     ["Approvals, requests and blocks", [
       ["approvals-mine", "Changes are waiting for your approval"], ["requests-old", "Requests have waited more than 3 days"],
       ["blocks-active", "Blocks are active"], ["quota-hits", "Requests were refused for limits"],
-      ["support-waiting", "Support tickets from Meeting Hub wait for an answer"]]],
+      ["support-waiting", "Support tickets from Meeting Hub wait for an answer"], ["support-unavailable", "Support ticket storage is unavailable"]]],
+    ["Meeting Hub policy", [
+      ["policy-missing", "Missing signer policy"], ["policy-unsupported", "Signer needs an upgrade"], ["policy-unavailable", "Signer unavailable without a verified policy"],
+      ["policy-invalid", "Invalid signer policy"], ["policy-mismatch", "Government profile mismatch"], ["policy-enclave", "Enclave setting mismatch"]]],
     ["Capacity", [
       ["capacity-recommend", "Capacity recommendations"], ["capacity-denied", "Automatic capacity stopped"]]],
     ["Audit", [
@@ -2592,7 +2607,7 @@
   }
   // A field the page refuses (7.6): the sentence next to the field, tied to it with aria-describedby, and focus on it.
   // The words go away when the field changes.
-  function invalid(input, text) {
+  function invalid(input, text, related) {
     const box = (input.closest && input.closest(".field, fieldset")) || input.parentElement;
     let note = box ? box.querySelector(".field-error") : null;
     if (box && !note) {
@@ -2610,6 +2625,7 @@
       };
       input.addEventListener("input", clear, { once: true });
       input.addEventListener("change", clear, { once: true });
+      if (related) related.addEventListener("change", clear, { once: true });
     } else fail(text);
     input.focus();
   }
@@ -2779,6 +2795,7 @@
       } else if (sec === "spokes" || sec === "meet") {
         if (locked()) {
           ul.append(el("li", null, link("#/license", W["nav." + sec]), el("span", { class: "locked-note" }, W["nav.locked"])));
+          if (sec === "meet" && isAdmin()) ul.append(el("li", null, link("#/meet/support", PAGE_LABEL.meet.support)));
         } else if (pagesFor(sec).length) ul.append(group(sec, W["nav." + sec], route));
       } else if (sec === "admins") ul.append(group("admins", W["nav.admins"], route));
     }
@@ -3947,7 +3964,7 @@
       if (locked() && id !== "license") fn = canOpen("#/license") ? pages.license : pages.overview;
       else fn = pagesFor("spokes").includes(id) ? pages["spokes_" + id] || pages.overview : pages.overview;
     } else if (a === "meet" && product() === "meet") {
-      if (locked() && b !== "license") fn = canOpen("#/license") ? pages.license : pages.overview;
+      if (locked() && b !== "license" && b !== "support") fn = canOpen("#/license") ? pages.license : pages.overview;
       else fn = pagesFor("meet").includes(b) ? pages["meet_" + b] || pages.overview : pages.overview;
     } else if (a === "admins") {
       const allowed = pagesFor("admins");
@@ -4018,6 +4035,10 @@
     const lines = [];
     if (c.id === "health") {
       const r = o.relay || {};
+      if (product() === "meet") {
+        lines.push("Console reachable");
+        if (c.readiness) lines.push(c.readiness.eligible ? "Eligible to serve" : "Not eligible to serve", "Signer policy: " + policyWord(c.readiness));
+      }
       lines.push("Version " + clean(r.version || ""), "Up for " + span(r.uptimeSeconds || 0), "FIPS mode " + (r.fips ? "on" : "off"));
     } else if (c.id === "license") {
       const l = o.license;
@@ -4029,10 +4050,11 @@
     } else if (def.line) lines.push(...def.line(c).filter((x) => x != null));
     else if (c.n != null) lines.push(String(c.n));
     const tone = c.state === "bad" ? "bad" : c.state === "warn" ? "warn" : c.state === "ok" ? "ok" : "none";
-    const kids = [el("span", { class: "card-title" }, def.title), c.state ? stChip(MSG.cardState[c.state] || c.state, tone) : null,
+    const title = c.id === "health" && product() === "meet" && !c.readiness ? "Console" : def.title;
+    const kids = [el("span", { class: "card-title" }, title), c.state ? stChip(MSG.cardState[c.state] || c.state, tone) : null,
       lines.map((l) => el("span", { class: "card-line" }, clean(l)))];
     let href = def.go || null;
-    if (c.id === "health" && isAdmin()) href = "#/" + product() + "/logs";
+    if (c.id === "health" && isAdmin()) href = c.readiness ? "#/meet/servers" : "#/" + product() + "/logs";
     if (href && locked() && href !== "#/license") href = null;
     if (href && !canOpen(href)) href = null;
     return href ? el("a", { class: "card", href }, kids) : el("div", { class: "card" }, kids);
@@ -5095,7 +5117,15 @@
         { kind: w.kind, id: w.id, csr_sha256: w.csr_sha256, decision },
         { params: [["Kind", w.kind], ["Check code", code(w.check)], ["CSR SHA-256", code(w.csr_sha256)]] });
     };
-    return [head(PAGE_LABEL.meet.enrollments), banner("warn", MSG.sev.info, W["help.meet-signing"]), panel(null, dataTable({
+    const stuck = d.reconcile || [];
+    const reconcile = stuck.length ? panel(W["meet.reconcile"], banner("warn", MSG.sev.warn, W["help.meet-reconcile"]), dataTable({
+      caption: W["meet.reconcile"], rows: stuck, empty: MSG.noneYet, text: (w) => [w.name, w.principal, w.device, w.check].join(" "),
+      name: (w) => (w.name || w.principal) + " " + (w.device || ""),
+      cols: [{ key: "name", label: "Person", cell: (w) => u(w.name || w.principal) }, { key: "device", label: "Device" },
+        { key: "id", label: "Invite serial", cell: (w) => code(w.id) }, { key: "check", label: "Check code", cell: (w) => code(w.check) },
+        { key: "at", label: "Sent", cell: (w) => when(w.at) }, { key: "settled", label: "Ready", cell: (w) => (w.settled ? "Yes" : "Not yet") }],
+    })) : null;
+    return [head(PAGE_LABEL.meet.enrollments), banner("warn", MSG.sev.info, W["help.meet-signing"]), reconcile, panel(null, dataTable({
       caption: PAGE_LABEL.meet.enrollments, rows, empty: W["empty.enrollments"], text: (w) => [w.name, w.principal, w.device, w.check].join(" "),
       name: (w) => (w.name || w.principal) + " " + (w.device || ""),
       cols: [{ key: "name", label: "Person", cell: (w) => u(w.name || w.principal) }, { key: "device", label: "Device" }, { key: "kind", label: "Kind", cell: (w) => stateWord(w.kind) },
@@ -5341,11 +5371,149 @@
     return [panel(PROTW.title, el("p", null, PROTW.note), el("p", null, PROTW.limits), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
       ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
   }
+  // ---- Microsoft Intune for the phones (IN-1 9): an organization that runs its phones under Intune (commercial, GCC,
+  // GCC High or DoD) sets it up here; Lucid holds no Microsoft tenant. The organization registers Lucid Meet in its
+  // own tenant with the script shown, the relay looks up the tenant and its cloud from the domain or tenant ID, and
+  // the tenant, app ID and cloud are the organization's next policy, approved by a second admin and signed on the
+  // requester's Meeting Hub. Turning it off removes `intune`. ----
+  const INTW = {
+    title: "Microsoft Intune",
+    note: "Organizations that run their phones under Microsoft Intune, including GCC, GCC High and DoD tenants, can apply their Intune app protection policies to the Lucid Meet iPhone and Android apps. People sign in with their work Microsoft account once in the app; then Intune's rules and selective wipe apply. Without this the app ignores Intune.",
+    tenant: "Microsoft tenant",
+    cloud: "Microsoft cloud",
+    app: "App registration",
+    clouds: { public: "Commercial or GCC", usgov: "GCC High or DoD" },
+    off: "Off",
+    waiting: "Waiting for an admin to approve on their Meeting Hub",
+    published: "Published as policy version <seq>.",
+    noPolicy: "This organization has no signed policy on this relay yet.",
+    steps: [
+      "In the Microsoft Intune admin center, add Lucid Meet as a custom app (iOS bundle ID <bundle>, Android package <bundle>) to an app protection policy for each platform and assign the policies to your people.",
+      "The next time Lucid Meet opens on their iPhones and Android phones, it asks them to sign in with Microsoft. Android phones also need the Intune Company Portal app from Google Play.",
+    ],
+    register: "Register Lucid Meet in your own tenant first. In Azure Cloud Shell (Bash), signed in to your organization's tenant (in the Azure Government portal for GCC High and DoD) as an administrator who can grant consent for the whole organization, run the command below. It registers Lucid Meet for your tenant only, grants the consent and prints the application (client) ID.",
+    setUp: "Set up Microsoft Intune",
+    change: "Change the setup",
+    turnOff: "Turn off Microsoft Intune",
+    field: "Microsoft domain or tenant ID",
+    hint: "Like contoso.com. Lucid looks up the tenant and its cloud from Microsoft.",
+    appField: "Application (client) ID",
+    appHint: "The ID the command printed.",
+    dlg: { title: "Use Microsoft Intune for <org>?", body: ["The organization's policy names your tenant and app registration once your Meeting Hub signs it."], button: ["Ask for approval"] },
+    offDlg: { title: "Turn off Microsoft Intune for <org>?", body: ["Phones stop asking for the Microsoft sign-in and let their Intune account go. Intune's rules stop applying to Lucid Meet."], button: ["Ask for approval"] },
+  };
+  function intuneChange(d, o, off) {
+    const org = o.label || o.id;
+    const now = o.intune || {};
+    confirmDialog({
+      spec: off ? INTW.offDlg : INTW.dlg, vals: { org }, name: org, id: o.id, two: true, danger: !!off,
+      fields: (off ? [] : [{ key: "name", label: INTW.field, value: now.tenant || "", note: INTW.hint },
+        { key: "client_id", label: INTW.appField, value: now.client_id || "", note: INTW.appHint }]).concat([{ kind: "reason" }]),
+      extra: off ? null : () => [el("p", null, INTW.register), el("pre", null, el("code", null, d.script))],
+      run: async (v) => {
+        if (off) return post("meet/intune/policy", { org: o.id, tenant: null, reason: v.reason }, { action: "meet.intune.policy", target: o.id });
+        const t = await api("GET", "meet/intune/tenant?name=" + encodeURIComponent(String(v.name || "").trim()));
+        const body = { org: o.id, tenant: t.tenant, client_id: String(v.client_id || "").trim().toLowerCase(), cloud: t.cloud, reason: v.reason };
+        return post("meet/intune/policy", body, { action: "meet.intune.policy", target: o.id });
+      },
+    });
+  }
+  function intuneCards(d) {
+    if (!d) return [];
+    const cards = (d.orgs || []).map((o) => {
+      const saving = o.saving || [];
+      const last = (o.results || []).slice(-1)[0];
+      const i = o.intune;
+      const steps = i ? el("ol", null, el("li", null, fillText(INTW.steps[0], { bundle: d.bundle_id })), el("li", null, INTW.steps[1])) : null;
+      const admin = isAdmin() && o.policy;
+      return sub(o.label || o.id,
+        o.policy ? null : banner("warn", MSG.sev.warn, INTW.noPolicy),
+        saving.length ? banner("info", MSG.sev.info, INTW.waiting) : last ? el("p", null, fillText(INTW.published, { seq: last.seq })) : null,
+        pairs(i ? [[INTW.tenant, code(i.tenant)], [INTW.cloud, INTW.clouds[i.cloud] || i.cloud], [INTW.app, code(i.client_id)]] : [[INTW.tenant, INTW.off]]),
+        steps,
+        admin ? btn(i ? INTW.change : INTW.setUp, () => intuneChange(d, o, false), "primary") : null,
+        admin && i ? btn(INTW.turnOff, () => intuneChange(d, o, true)) : null);
+    });
+    return [panel(INTW.title, el("p", null, INTW.note), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
+      ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
+  }
+  // ---- Work emails (PE-1 5): each organization's admins show people's work emails on their profiles in place of
+  // their sign-in addresses (personal accounts many people keep for TestFlight). The rows and the switch are the
+  // organization's next policy (`people`), approved by a second admin and signed on the requester's Meeting Hub.
+  // Removing the last row removes `people`. ----
+  const PEOW = {
+    title: "Work emails",
+    note: "Show a work email on the profiles of people who sign in with another address, such as a personal account. Every device checks the organization's signed policy before it shows a work email. The work email must be at one of the organization's domains.",
+    principal: "Sign-in address",
+    email: "Work email",
+    hide: "Hide personal sign-in addresses",
+    hideNote: "Profiles, lists and search show only the work email. People still see their own sign-in address, and the Admin Console always shows it.",
+    on: "On",
+    off: "Off",
+    none: "No work emails yet.",
+    waiting: "Waiting for an admin to approve on their Meeting Hub",
+    published: "Published as policy version <seq>.",
+    noPolicy: "This organization has no signed policy on this relay yet.",
+    add: "Add a work email",
+    remove: "Remove",
+    change: "Change hiding",
+    principalHint: "The address the person signs in with, like name@gmail.com.",
+    emailHint: "Their address at one of the organization's domains.",
+    addDlg: { title: "Add a work email for <org>?", body: ["The organization's policy shows the work email once your Meeting Hub signs it."], button: ["Ask for approval"] },
+    removeDlg: { title: "Remove the work email of <person>?", body: ["Their profile shows their sign-in address again once your Meeting Hub signs the policy."], button: ["Ask for approval"] },
+    changeDlg: { title: "Change the work emails of <org>?", body: ["The organization's policy has the new setting once your Meeting Hub signs it."], button: ["Ask for approval"] },
+  };
+  // The `people` value of `emails` (principal to work email) and the switch: null once no row is left.
+  function peopleOf(emails, hide) {
+    if (!Object.keys(emails).length) return null;
+    return hide ? { emails, hide_principal: true } : { emails };
+  }
+  // One change of the rows or the switch: `kind` is add, remove (of `principal`) or change.
+  function peopleChange(o, kind, principal) {
+    const org = o.label || o.id;
+    const now = o.people || {};
+    const spec = kind === "add" ? PEOW.addDlg : kind === "remove" ? PEOW.removeDlg : PEOW.changeDlg;
+    confirmDialog({
+      spec, vals: { org, person: principal || "" }, name: org, id: o.id, two: true, danger: kind === "remove",
+      fields: (kind === "add" ? [{ key: "principal", label: PEOW.principal, note: PEOW.principalHint }, { key: "email", label: PEOW.email, note: PEOW.emailHint }] : [])
+        .concat([{ kind: "switch", key: "hide", label: PEOW.hide, value: !!now.hide_principal, notes: () => [PEOW.hideNote] }, { kind: "reason" }]),
+      run: (v) => {
+        const rows = Object.assign({}, now.emails || {});
+        if (kind === "add") rows[String(v.principal || "").trim().toLowerCase()] = String(v.email || "").trim().toLowerCase();
+        if (kind === "remove") delete rows[principal];
+        return post("meet/people/policy", { org: o.id, people: peopleOf(rows, v.hide), reason: v.reason }, { action: "meet.people.policy", target: o.id });
+      },
+    });
+  }
+  function peopleCards(d) {
+    if (!d) return [];
+    const cards = (d.orgs || []).map((o) => {
+      const saving = o.saving || [];
+      const last = (o.results || []).slice(-1)[0];
+      const now = o.people || {};
+      const rows = Object.keys(now.emails || {}).sort().map((p) => ({ principal: p, email: now.emails[p] }));
+      const admin = isAdmin() && o.policy;
+      return sub(o.label || o.id,
+        o.policy ? null : banner("warn", MSG.sev.warn, PEOW.noPolicy),
+        saving.length ? banner("info", MSG.sev.info, PEOW.waiting) : last ? el("p", null, fillText(PEOW.published, { seq: last.seq })) : null,
+        dataTable({
+          caption: PEOW.title, rows, empty: PEOW.none, text: (r) => [r.principal, r.email].join(" "), name: (r) => r.principal,
+          cols: [{ key: "principal", label: PEOW.principal, cell: (r) => code(r.principal) }, { key: "email", label: PEOW.email, cell: (r) => code(r.email) }],
+          actions: (r) => (admin ? [{ label: PEOW.remove, run: () => peopleChange(o, "remove", r.principal) }] : []),
+        }),
+        pairs([[PEOW.hide, now.hide_principal ? PEOW.on : PEOW.off]]),
+        admin ? btn(PEOW.add, () => peopleChange(o, "add"), "primary") : null,
+        admin && rows.length ? btn(PEOW.change, () => peopleChange(o, "change")) : null);
+    });
+    return [panel(PEOW.title, el("p", null, PEOW.note), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
+      ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
+  }
   pages.meet_organizations = async () => {
-    const [d, inv, protect] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
-      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null]);
+    const [d, inv, protect, intune, people] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
+      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null, isAdmin() ? api("GET", "meet/intune").catch(() => null) : null,
+      isAdmin() ? api("GET", "meet/people/emails").catch(() => null) : null]);
     const migration = inv.error !== undefined ? (inv.error ? [pageError(inv.error)] : []) : orgMigration(inv);
-    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), panel(null, dataTable({
+    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), ...intuneCards(intune), ...peopleCards(people), panel(null, dataTable({
       caption: PAGE_LABEL.meet.organizations, rows: d.organizations || [], empty: W["empty.organizations"], text: (o) => [o.id, o.label].join(" "), name: (o) => o.label || o.id,
       cols: [{ key: "label", label: "Organization", cell: (o) => u(o.label || o.id) }, { key: "id", label: W["dialog.id"], cell: (o) => code(o.id) }, { key: "members", label: "Members" },
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },
@@ -5594,13 +5762,31 @@
     });
   }
   pages.meet_support = async (c) => {
-    const d = await api("GET", "meet/support?state=all");
+    const state = c.q.get("state") || "open";
+    const offset = c.q.get("offset");
+    let d;
+    try {
+      d = await api("GET", "meet/support?state=" + encodeURIComponent(state) + (offset ? "&offset=" + encodeURIComponent(offset) : ""));
+    } catch (e) {
+      if (e.code !== "state-unreadable" && e.code !== "write-failed") throw e;
+      return [head(PAGE_LABEL.meet.support), banner("bad", "Unavailable", W["attention.support-unavailable"]), pageError(e)];
+    }
     const rows = d.tickets || [];
     const last = (t) => (t.messages || [])[(t.messages || []).length - 1];
-    return [head(PAGE_LABEL.meet.support), help("help.support"), panel(null, dataTable({
-      caption: PAGE_LABEL.meet.support, rows, total: rows.length, empty: W["empty.support"],
+    const page = (key, start) => go(location.hash.split("?")[0] + "?state=" + encodeURIComponent(key) + (start ? "&offset=" + start : ""));
+    const states = Object.entries(SUPPORT_STATE).map(([key, label]) => [key, label[0]]).concat([["all", MSG.all]]);
+    const controls = el("div", { class: "chips", role: "group", "aria-label": "Ticket state" }, states.map(([key, label]) =>
+      btn(label, () => page(key, 0), null, { "aria-pressed": state === key ? "true" : "false" })));
+    return [head(PAGE_LABEL.meet.support), help("help.support"), panel("Before handing over this node",
+      d.answered != null ? pairs([["Waiting for you", d.open], ["Answered", d.answered]]) : null,
+      el("p", null, "Tickets stay on this node. Confirm delivery and close open and answered tickets before a planned move. A renewed certificate cannot read earlier replies. Ask the person to review and submit a new case if needed.")),
+    panel(null, controls,
+      d.total > rows.length ? el("p", { class: "note" }, `Showing ${d.offset + 1} to ${d.offset + rows.length} of ${d.total}. Search applies to this page. `,
+        d.offset > 0 ? btn("Previous page", () => page(state, d.offset - d.limit)) : null,
+        d.offset + rows.length < d.total ? btn("Next page", () => page(state, d.offset + d.limit)) : null) : null,
+      dataTable({
+      caption: PAGE_LABEL.meet.support, rows, total: rows.length, empty: state === "all" ? W["empty.support"] : "No tickets in this state.",
       text: (t) => [t.id, t.title, t.principal, t.name, ...(t.messages || []).map((m) => m.text)].join(" "),
-      chips: { label: "State", options: Object.entries(SUPPORT_STATE).map(([k, v]) => [k, v[0]]), of: (t) => t.state }, chip: (c && c.q && c.q.get("state")) || "open",
       name: (t) => t.title,
       cols: [
         { key: "title", label: "Ticket" },
@@ -6766,12 +6952,19 @@
         { key: "updated", label: "Updated", cell: (r) => whenAny(r.updated) }],
     }))];
   };
+  function policyWord(r) {
+    return r.policy === "issuer-pc" ? "Issuer PC" : stateWord(r.policy);
+  }
   pages.meet_servers = async () => {
     const d = await api("GET", "meet/servers");
-    const s = d.signer || {};
+    const s = d.signer;
     const files = d.files;
+    const r = d.readiness;
     return [head(PAGE_LABEL.meet.servers),
-      panel("Signer", pairs([["Healthy", yesNo(s.healthy)], ["Days left", s.days_left]])),
+      r ? panel("Service eligibility", pairs([["Console", "Reachable"], ["Eligible to serve", yesNo(r.eligible)], ["Node role permits service", yesNo(r.roleReady)],
+        ["License service", stateWord(r.license)], ["Signer policy", policyWord(r)]]),
+        r.issue ? el("p", { class: "dlg-error", role: "alert" }, W["attention." + r.issue] || "Check the signer policy.") : null) : null,
+      panel("Signer", s ? pairs([["Healthy", yesNo(s.healthy)], ["Days left", s.days_left]]) : emptyLine("No signer configured.")),
       panel("Download server", files ? pairs([["State", stateWord(files.state)], ["Since", files.since ? whenAny(files.since) : ""]]) : emptyLine(MSG.unknown),
         files && canWrite() && files.state !== "running" ? btn(D["files-start"].button[0], () => confirmDialog({
           dlg: "files-start", run: () => post("meet/files/start", {}, { action: "meet.files.start", target: "-" }),
@@ -7343,11 +7536,12 @@
   };
 
   // ---- Settings (7.4, admins): Security, Sign-in and sessions, Email, License (Meeting Hub), Other consoles ----
-  const settingsDone = async () => {
+  const settingsDone = async (result, advance) => {
     S.settings = null;
     S.overview = null;
     await loadMe();
     setHeader();
+    if (advance && !result.approval && !result.request) return advance();
     render({ keepMessages: true });
   };
   pages.admins_settings = async () => {
@@ -7482,6 +7676,11 @@
     });
   }
   function settingsSignIn(d, title) {
+    const { box, save } = signInSettingsForm(d, title);
+    box.append(btn(MSG.save, () => save(), "primary"));
+    return box;
+  }
+  function signInSettingsForm(d, title) {
     const high = d.profile !== "standard";
     const si = d.signIn || {};
     const rpId = uid("rp");
@@ -7501,23 +7700,27 @@
       add(MSG.maxHours, String(si.maxHours), String(n.maxHours));
       return ul;
     };
-    return section("sec-sign-in", title,
+    const box = section("sec-sign-in", title,
       high ? el("label", { class: "inline", for: rpId }, rp, W["settings.require-password"]) : null,
-      high ? el("p", null, W["settings.sessions-fixed"]) : el("p", { class: "sentence" }, fill(W["settings.sessions"], { n: idle, h: max })),
-      btn(MSG.save, () => {
-        const n = next();
-        if (!high && !(n.idleMinutes >= 5 && n.idleMinutes <= 60 && n.maxHours >= 1 && n.maxHours <= 24)) {
-          invalid(n.idleMinutes >= 5 && n.idleMinutes <= 60 ? max : idle, MSG.need.sessions);
-          return;
-        }
-        const loosen = (si.requirePassword && !n.requirePassword) || n.idleMinutes > si.idleMinutes || n.maxHours > si.maxHours;
-        confirmDialog({
-          dlg: "sign-in-settings", two: loosen, fields: [{ kind: "reason" }],
-          body: () => [fill(D["sign-in-settings"].body[0], { diff: diff(n) })],
-          run: (v) => post("settings/sign-in", Object.assign({}, n, { reason: v.reason }), { action: "settings.sign-in", target: "-" }),
-          done: settingsDone,
-        });
-      }, "primary"));
+      high ? el("p", null, W["settings.sessions-fixed"]) : el("p", { class: "sentence" }, fill(W["settings.sessions"], { n: idle, h: max })));
+    const save = (advance) => {
+      const n = next();
+      const idleOk = Number.isInteger(n.idleMinutes) && n.idleMinutes >= 5 && n.idleMinutes <= 60;
+      if (!idleOk || !Number.isInteger(n.maxHours) || n.maxHours < 1 || n.maxHours > 24) {
+        invalid(idleOk ? max : idle, MSG.need.sessions);
+        return;
+      }
+      // The wizard can accept the current settings. The settings API refuses an unchanged submission.
+      if (advance && n.requirePassword === si.requirePassword && n.idleMinutes === si.idleMinutes && n.maxHours === si.maxHours) return advance("done");
+      const loosen = (si.requirePassword && !n.requirePassword) || n.idleMinutes > si.idleMinutes || n.maxHours > si.maxHours;
+      confirmDialog({
+        dlg: "sign-in-settings", two: loosen, fields: [{ kind: "reason" }],
+        body: () => [fill(D["sign-in-settings"].body[0], { diff: diff(n) })],
+        run: (v) => post("settings/sign-in", Object.assign({}, n, { reason: v.reason }), { action: "settings.sign-in", target: "-" }),
+        done: (r) => settingsDone(r, advance),
+      });
+    };
+    return { box, save };
   }
   function settingsEmail(d, title) {
     const m = d.email || {};
@@ -8136,17 +8339,22 @@
 
   // ---- Relays and locations (8.2) ----
   // A relay's license `service` (revision 3.4, AC-1 4.7): on the 8.2 rows inside `license`, on fleet/licenses beside it.
-  const serviceOf = (r) => (r && (r.service || (r.license && r.license.service))) || null;
-  function serviceText(r) {
-    const s = serviceOf(r);
+  function serviceOf(r) {
+    const source = r && (r.service ? r : r.license);
+    const service = source && source.service;
+    // Registry and enrollment rows carry a scalar; full reports carry the service object.
+    return typeof service === "string" ? { state: service, stopsAt: source.stopsAt, why: source.why } : service || null;
+  }
+  function serviceText(s) {
     if (!s) return null;
     if (s.state === "stopped") return FW["relay.license-stopped"];
-    if (s.state === "grace") return fillText(FW["relay.license-grace"], { "date and time": whenAny(s.stopsAt) });
-    if (s.state === "upgrade-period") return fillText(FW["relay.license-upgrade-period"], { "date and time": whenAny(s.stopsAt) });
+    if (s.state === "grace" || s.state === "upgrade-period") {
+      return s.stopsAt ? fillText(FW["relay.license-" + s.state], { "date and time": whenAny(s.stopsAt) }) : MSG.service[s.state];
+    }
     return null;
   }
   function licenseCell(r) {
-    const said = serviceText(r);
+    const said = serviceText(serviceOf(r));
     if (said) return said;
     const l = r.license || {};
     if (!l.state) return MSG.unknown;
@@ -8255,6 +8463,7 @@
     const force = k === "promote" ? [{ kind: "select", key: "force", label: FMSG.cluster.force, options: yesNoOptions(), value: "no" }] : [];
     confirmDialog({
       spec: FMSG.cluster.dlg[k], vals: { name: r.name, cluster: r.cluster.cluster || "" }, name: r.name, id: r.id, danger: true, reaches: [r.name],
+      extra: () => k === "promote" ? [] : [el("p", null, "Support tickets stay on this node. Confirm replies and close all open and answered tickets in Support before moving service.")],
       fields: force.concat([{ kind: "reason" }]),
       run: (v) => post("meet/cluster/" + k, k === "promote" ? { force: v.force === "yes", reason: v.reason } : { reason: v.reason },
         { action: "meet.cluster." + k, target: "-" }, { relay: r.id }),
@@ -8392,12 +8601,29 @@
   }
   // Scopes (4.1): narrowing applies at once; widening is a request the relay's operator accepts. People out takes
   // Logs and audit with it; Logs and audit needs People.
+  function scopeFields(chosen, changed) {
+    const inputs = {};
+    const selected = () => SCOPES.filter((s) => s === "read-health" || inputs[s].checked);
+    const labels = SCOPES.map((s) => {
+      const id = uid("sc");
+      const required = s === "read-health";
+      const cb = el("input", { id, type: "checkbox", value: s, checked: required || chosen.includes(s), disabled: required, "aria-describedby": required ? id + "-n" : null });
+      inputs[s] = cb;
+      if (changed) cb.addEventListener("change", () => changed(selected()));
+      return el("label", { class: "inline", for: id }, cb, scopeWord(s), required ? el("span", { class: "note", id: id + "-n" }, " ", FR["fleet-scope-required"]) : null);
+    });
+    const read = () => {
+      if (inputs["read-logs"].checked && !inputs.people.checked) {
+        invalid(inputs["read-logs"], FR["fleet-scope-needs-people"], inputs.people);
+        return null;
+      }
+      return selected();
+    };
+    return { box: el("fieldset", { class: "choice" }, el("legend", null, FW["enroll.scopes"]), labels), read };
+  }
   function scopesDialog(d, next) {
+    if (!next) return;
     const cur = d.scopes || [];
-    if (next.includes("read-logs") && !next.includes("people")) {
-      fail(FR["fleet-scope-needs-people"]);
-      return;
-    }
     const removed = cur.filter((s) => !next.includes(s));
     const added = next.filter((s) => !cur.includes(s));
     if (!removed.length && !added.length) return;
@@ -8502,22 +8728,14 @@
     const req = d.scopeRequest || null;
     const pending = req ? req.requestedScopes || [] : d.pendingScopes || [];
     const waiting = d.waiting || [];
-    const boxes = SCOPES.map((s) => {
-      const id = uid("sc");
-      const required = s === "read-health";
-      const cb = el("input", { id, type: "checkbox", value: s, checked: cur.includes(s) || required ? true : null, disabled: required ? true : null,
-        "aria-describedby": required ? id + "-n" : null });
-      return [cb, el("label", { class: "inline", for: id }, cb, scopeWord(s), required ? el("span", { class: "note", id: id + "-n" }, " ", FR["fleet-scope-required"]) : null)];
-    });
+    const scopes = isAdmin() && d.state !== "removed" && d.state !== "left" ? scopeFields(cur) : null;
     return el("div", null,
       panel(FMSG.tabs.scopes, pairs([[FMSG.scopesNow, scopesText(cur)], [FMSG.readOnlyRelay, yesNo(d.readOnly)], [FMSG.confirmHere, (d.confirm || []).length ? scopesText(d.confirm) : MSG.no]]),
         pending.length ? sub(FMSG.pending, el("p", null, scopesText(pending)), el("p", { class: "note" }, FD["widen-scopes"].body),
           req && req.requestId ? el("p", null, FMSG.acceptCmd, " ", el("code", { class: "cmd" }, "lucid-relay fleet accept-scopes " + clean(req.requestId))) : null) : null,
         waiting.length ? sub(FMSG.waitingChanges, el("ul", { class: "plain" }, waiting.map((w) => el("li", null,
           fill(w.result === "unknown" ? FW["fleet.confirm-unknown"] : FW["fleet.waiting-operator"], { id: w.id }), w.summary ? [" ", u(w.summary)] : null)))) : null,
-        isAdmin() && d.state !== "removed" && d.state !== "left" ? el("div", null,
-          el("fieldset", { class: "choice" }, el("legend", null, FW["enroll.scopes"]), boxes.map((x) => x[1])),
-          btn(FMSG.scopes, () => scopesDialog(d, boxes.filter((x) => x[0].checked || x[0].value === "read-health").map((x) => x[0].value)), "primary")) : null));
+        scopes ? el("div", null, scopes.box, btn(FMSG.scopes, () => scopesDialog(d, scopes.read()), "primary")) : null));
   }
   function relayPages(d) {
     const g = FNAV.find((x) => x.route === d.product);
@@ -8655,7 +8873,7 @@
     if (env === "installed") return [FW["deploy.env-installed-help"], p === "meet" ? FW["deploy.installed-meet"] : null].filter(Boolean);
     const arch = (opts.binary && opts.binary.arch) || (opts.console && opts.console.arch) || "";
     const out = [];
-    if (p === "meet") out.push(FW["deploy.need-guide"]);
+    if (p === "meet") out.push(FW["deploy.need-guide"], FW["deploy.need-release"]);
     if (env === "proxmox") out.push(FW["deploy.need-proxmox"]);
     if (env === "docker") out.push(FW["deploy.need-docker"]);
     if (env !== "docker") out.push(fillText(FW["deploy.need-os"], { arch }));
@@ -8704,7 +8922,8 @@
       if (why && st.env === env) st.env = null;
       const needs = el("div", { class: "card-needs" }, el("span", { class: "card-line" }, FW["deploy.needs"]),
         el("ul", { class: "plain" }, deployNeeds(st, opts, env).map((w) => el("li", null, w))));
-      cards.push(choiceCard(group, env, st.env === env, FW["deploy.env-" + env], [env === "installed" ? null : FW["deploy.env-" + env + "-help"], needs].filter(Boolean), why, (v) => {
+      const help = st.product === "meet" && env === "linux" ? FW["deploy.meet-linux"] : FW["deploy.env-" + env + "-help"];
+      cards.push(choiceCard(group, env, st.env === env, FW["deploy.env-" + env], [env === "installed" ? null : help, needs].filter(Boolean), why, (v) => {
         st.env = v;
         setEnabled(cont, true);
       }));
@@ -8735,15 +8954,8 @@
     const site = textField(FW["enroll.site"], { maxlength: "64" });
     site.input.value = f.site || "";
     keep("site", site.input);
-    if (!f.scopes) f.scopes = SCOPES.slice();
-    const boxes = SCOPES.map((s) => {
-      const id = uid("sc");
-      const required = s === "read-health";
-      const cb = el("input", { id, type: "checkbox", value: s, checked: required || f.scopes.includes(s) ? true : null, disabled: required ? true : null, "aria-describedby": required ? id + "-n" : null });
-      cb.addEventListener("change", () => {
-        f.scopes = boxes.filter((x) => x[0].checked || x[0].value === "read-health").map((x) => x[0].value);
-      });
-      return [cb, el("label", { class: "inline", for: id }, cb, scopeWord(s), required ? el("span", { class: "note", id: id + "-n" }, " ", FR["fleet-scope-required"]) : null)];
+    const scopes = scopeFields(f.scopes || SCOPES, (next) => {
+      f.scopes = next;
     });
     const rid = uid("en");
     const replaces = el("select", { id: rid }, el("option", { value: "" }, MSG.none), rows.filter((x) => x.product === p).map((x) => el("option", { value: x.id }, clean(x.name))));
@@ -8751,7 +8963,7 @@
     replaces.addEventListener("change", () => {
       f.replaces = replaces.value;
     });
-    const kids = [name.box, site.box, el("fieldset", { class: "choice" }, el("legend", null, FW["enroll.scopes"]), boxes.map((x) => x[1])),
+    const kids = [name.box, site.box, scopes.box,
       el("div", { class: "field" }, el("label", { for: rid }, FMSG.replaces), replaces)];
     let host = null, turn = null, clients = null, pkiGroup = null, pkiBox = null, lic = null;
     if (!installed) {
@@ -8790,15 +9002,22 @@
       lic = el("select", { id: lid, "aria-describedby": lid + "-n" }, el("option", { value: "" }, FW["deploy.license-none"]),
         library.map((l) => el("option", { value: l.id }, clean([l.id, editionLabel(l.edition), l.users != null ? l.users + " users" : "", dayAny(l.exp)].filter(Boolean).join(", ")))));
       lic.value = f.license || "";
+      // A narrow select can hide the consequence of continuing without a license.
+      const licenseNote = el("span", { class: "note", id: lid + "-n" });
+      const describeLicense = () => {
+        licenseNote.textContent = FW[lic.value ? "deploy.license-help" : "deploy.license-none"];
+      };
+      describeLicense();
       lic.addEventListener("change", () => {
         f.license = lic.value;
+        describeLicense();
       });
-      kids.push(el("div", { class: "field" }, el("label", { for: lid }, FW["deploy.license"]), lic, el("span", { class: "note", id: lid + "-n" }, FW["deploy.license-help"])));
+      kids.push(el("div", { class: "field" }, el("label", { for: lid }, FW["deploy.license"]), lic, licenseNote));
       if (p === "meet") kids.push(el("p", { class: "note" }, FW["deploy.admins-note"]));
     }
     const make = btn(FW["deploy.make"], () => {
       const body = { product: p, name: name.input.value.trim(), site: site.input.value.trim(),
-        scopes: boxes.filter((x) => x[0].checked || x[0].value === "read-health").map((x) => x[0].value), replaces: replaces.value || null, env };
+        replaces: replaces.value || null, env };
       if (!p) {
         fail(FR["deploy-product"]);
         return;
@@ -8812,10 +9031,8 @@
         invalid(site.input, MSG.need.site);
         return;
       }
-      if (body.scopes.includes("read-logs") && !body.scopes.includes("people")) {
-        invalid(boxes.find((x) => x[0].value === "read-logs")[0], FR["fleet-scope-needs-people"]);
-        return;
-      }
+      body.scopes = scopes.read();
+      if (!body.scopes) return;
       if (!installed) {
         const h = host.input.value.trim().toLowerCase();
         if (!(dnsOk(h) || (p === "spokes" && addressOk(h)))) {
@@ -8935,19 +9152,23 @@
       } else go("#/relays");
     };
     const again = () => {
-      st.step = 3;
-      st.id = null;
-      st.minted = null;
+      // Only the minting page still has the choices and fields needed for step 3.
+      if (st.product && st.env) {
+        st.step = 3;
+        st.id = null;
+        st.minted = null;
+      } else S.enroll = null;
       if (wizard || !/^#\/relays\/add\//.test(location.hash)) redrawDeploy();
       else go("#/relays/add");
     };
     const draw = (e) => {
       const rel = (e && e.relay) || null;
-      const key = JSON.stringify([e && e.state, rel && rel.state, rel && rel.fingerprint, rel && rel.bootstrap, rel && rel.license]);
+      const product = (e && e.product) || (rel && rel.product) || st.product;
+      // The enrollment detail includes the console's registry name even after a reload.
+      const name = (rel && rel.name) || (e && e.name) || st.f.name || (rel && relayName(rel.id)) || "";
+      const key = JSON.stringify([e && e.state, product, name, rel && rel.id, rel && rel.state, rel && rel.fingerprint, rel && rel.bootstrap, rel && rel.license]);
       if (key === shown) return;
       shown = key;
-      // The console's name for the relay: its registry row, else the enrollment's name, else the name as minted; the id last.
-      const name = (rel && (S.relays || []).some((x) => x.id === rel.id) ? relayName(rel.id) : (e && e.name) || st.f.name) || (rel && rel.id) || "";
       const kids = [];
       const ended = !e || e.state === "expired" || e.state === "cancelled" || (e.state !== "open" && !rel);
       active = !!(rel && rel.state === "active");
@@ -8973,14 +9194,14 @@
         const bRaw = rel.bootstrap || {};
         const bs = typeof bRaw === "string" ? { state: bRaw } : bRaw;
         const anchored = typeof bs.anchored === "number" ? bs.anchored : (bs.entries || []).filter((x) => x && (x.state === "anchored" || (x.via && x.via !== "none"))).length;
-        const svc = (rel.license && rel.license.service) || null;
-        const stopped = !!(svc && svc.state === "stopped");
+        const svc = serviceOf(rel);
+        const issue = serviceText(svc);
         kids.push(el("p", null, fill(FW["deploy.confirmed"], { name })), el("p", null, fillText(FW["deploy.anchors"], { n: anchored })),
           anchored ? null : el("p", { class: "note" }, FW["deploy.anchor-none"]),
-          stopped ? el("p", null, toneChip(FW["relay.license-stopped"], "bad"), " ", el("a", { href: "#/license?relay=" + encodeURIComponent(rel.id) }, FMSG.deploy.installLicense))
-            : el("p", null, toneChip(FW["deploy.service-on"], "ok")));
+          issue ? el("p", null, toneChip(issue, svc.state === "stopped" ? "bad" : "warn"), " ", el("a", { href: "#/license?relay=" + encodeURIComponent(rel.id) }, FMSG.deploy.installLicense))
+            : el("p", null, svc && svc.state === "on" ? toneChip(FW["deploy.service-on"], "ok") : toneChip(MSG.serviceLabel + ": " + MSG.unknown, "warn")));
         // The pieces the script does not install (the relay install guide's later steps).
-        if ((rel.product || st.product) === "meet") kids.push(el("p", null, el("span", { class: "card-line" }, FW["deploy.next-h"])), el("p", null, FW["deploy.next-intro"]),
+        if (product === "meet") kids.push(el("p", null, el("span", { class: "card-line" }, FW["deploy.next-h"])), el("p", null, FW["deploy.next-intro"]),
           el("ul", { class: "plain" }, ["sfu", "signer", "files", "bot", "captioner"].map((k) => el("li", null, FW["deploy.next-" + k]))));
       } else kids.push(el("p", null, relayStateWord(rel.state)));
       box.replaceChildren(...kids.filter(Boolean));
@@ -9462,7 +9683,7 @@
         { key: "service", label: MSG.serviceLabel, cell: (x) => {
           const s = serviceOf(x);
           if (!s) return "";
-          const said = serviceText(x);
+          const said = serviceText(s);
           return el("span", null, said ? toneChip(said, s.state === "stopped" ? "bad" : "warn") : MSG.service[s.state] || stateWord(s.state),
             s.state === "stopped" && relayWhy(s) ? [" ", relayWhy(s)] : null);
         }, sort: (x) => (serviceOf(x) || {}).state },
@@ -11849,41 +12070,48 @@
     const i = Math.max(0, SETUP_STEPS.findIndex(([id]) => id === step));
     const [id, n, word] = SETUP_STEPS[i];
     const { steps } = stepsOf(S.setup || (await loadSetup()));
-    const body = await setupBody(id, c);
     const move = async (state) => {
       try {
+        // The first relay can finish joining while this page is open. Check the current registry, not the checklist.
+        if (id === "relay" && state === "done" && !(await fleetRelays(true)).some((r) => r.state === "active")) {
+          fail(FMSG.setupNeedsRelay);
+          return;
+        }
         if (id !== "admin" && state) await api("POST", "setup/step", { step: id, state }, { direct: true });
-        const done = Object.assign({}, steps || {}, id !== "admin" && state ? { [id]: state } : {});
         S.setup = null;
-        const later = SETUP_STEPS.slice(i + 1).find(([x]) => done[x] !== "done");
+        const later = SETUP_STEPS.slice(i + 1).find(([x]) => !steps || steps[x] !== "done");
         go(later ? "#/setup/" + later[0] : "#/overview");
       } catch (e) {
         fail(e);
       }
     };
     const last = id === "relay";
+    // Saving changed settings records the step on the server. Only accepting existing settings needs setup/step.
+    const { body, save = () => move("done") } = await setupBody(id, c, move);
     return [head(FW[word]), el("p", { class: "step-line" }, fillText(FW["setup.step"], { n })), ...body,
       el("div", { class: "wizard-actions" },
         i > 0 ? btn(FW["setup.back"], () => go("#/setup/" + SETUP_STEPS[i - 1][0])) : null,
         id !== "admin" ? btn(FW["setup.skip"], () => move("skipped")) : null,
-        btn(last ? FW["setup.finish"] : FW["setup.save"], () => move("done"), "primary"))];
+        btn(last ? FW["setup.finish"] : FW["setup.save"], save, "primary"))];
   }
-  async function setupBody(id, c) {
+  async function setupBody(id, c, advance) {
     if (id === "admin") {
       const out = [panel(null, pairs([[FW["setup.email-field"], myEmail()]]))];
       if (profile() === "high") {
         out.push(panel(null, el("p", null, FW["setup.breakglass"]), el("code", { class: "cmd" }, "lucid-relay console break-glass --email " + clean(myEmail()) + " --state <folder>")));
       }
-      return out;
+      return { body: out };
     }
     if (id === "signin" || id === "email") {
       const d = await api("GET", "settings", null, { direct: true });
       S.settings = d;
-      return id === "signin" ? [settingsSignIn(d, W["settings.sections"][1]), el("p", null, FW["setup.sso-later"])] : [settingsEmail(d, W["settings.sections"][2])];
+      if (id === "email") return { body: [settingsEmail(d, W["settings.sections"][2])] };
+      const form = signInSettingsForm(d, W["settings.sections"][1]);
+      return { body: [form.box, el("p", null, FW["setup.sso-later"])], save: () => form.save(advance) };
     }
     if (id === "license") {
       const d = await api("GET", "fleet/licenses", null, { direct: true }).catch(() => ({ library: [] }));
-      return [libraryPanel(d.library || [])];
+      return { body: [libraryPanel(d.library || [])] };
     }
     // Step 6 (12.2): "This host" or "Another host".
     const rows = await fleetRelays(true);
@@ -11892,7 +12120,7 @@
       ? [el("p", null, FW["setup.this-host-high"]), el("code", { class: "cmd" }, "lucid-relay console seal-setup --role console\nlucid-relay console seal-setup --role relay")]
       : [rows.length ? el("ul", { class: "plain" }, rows.map((x) => el("li", null, u(x.name), ": ", relayStateWord(x.state)))) : el("p", null, FW["setup.this-host-help"]),
         el("p", null, FW["setup.this-host-standard"])];
-    return [section("host-h", FW["setup.this-host"], ...here), section("other-h", FW["setup.other-host"], ...(await deployPanel(c)))];
+    return { body: [section("host-h", FW["setup.this-host"], ...here), section("other-h", FW["setup.other-host"], ...(await deployPanel(c)))] };
   }
   // The first-run screen (12.1, step 1): the setup code and the government question, then the first admin's email
   // (step 2); setup/start answers a join token and the page continues in AC-1's join flow.

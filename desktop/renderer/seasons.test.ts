@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { THEMES } from "./theme.ts";
-import { activeSeason, dateOf, dayNum, easter, electionDay, nextWindow, nthWeekday, rangeLabel, resolveSeason, SEASONS, superBowl } from "./seasons.ts";
+import { activeSeason, dateOf, dayNum, easter, electionDay, nextWindow, nthWeekday, rangeLabel, resolveSeason, SEASONS, seasonPrefsAfterThemePick, superBowl } from "./seasons.ts";
 
 const on = (y: number, m: number, d: number): Date => new Date(y, m - 1, d, 12);
 const ymd = (day: number): string => { const { y, m, d } = dateOf(day); return `${y}-${m}-${d}`; };
@@ -99,6 +99,38 @@ describe("resolveSeason", () => {
     expect(resolveSeason({ auto: false, pick: "" }, on(2026, 12, 25))).toBeNull();
     expect(resolveSeason({ auto: true, pick: "" }, on(2026, 12, 25))?.id).toBe("christmas");
     expect(resolveSeason({ auto: true, pick: "" }, on(2026, 8, 20))).toBeNull();
+  });
+});
+
+// P-SEASON.2 (ADR-0835): picking Lucid Dark or Lucid Light in Settings must change what is on screen. Before, a
+// pinned holiday kept painting over the pick until the user set Special themes back to None.
+describe("seasonPrefsAfterThemePick", () => {
+  test("a pinned holiday is unpinned, so the picked theme paints", () => {
+    const now = on(2026, 8, 20); // no holiday live
+    const r = seasonPrefsAfterThemePick({ auto: false, pick: "christmas" }, now);
+    expect(r.turnedOff?.id).toBe("christmas");
+    expect(r.prefs).toEqual({ auto: false, pick: "" });
+    expect(resolveSeason(r.prefs, now)).toBeNull();
+  });
+
+  test("a pin outside its season keeps the calendar switch for later holidays", () => {
+    const r = seasonPrefsAfterThemePick({ auto: true, pick: "halloween" }, on(2026, 8, 20));
+    expect(r.turnedOff?.id).toBe("halloween");
+    expect(r.prefs).toEqual({ auto: true, pick: "" });
+  });
+
+  test("the calendar's live holiday turns the calendar off, or the pick would be painted over at once", () => {
+    const now = on(2026, 12, 21);
+    const r = seasonPrefsAfterThemePick({ auto: true, pick: "" }, now);
+    expect(r.turnedOff?.id).toBe("christmas");
+    expect(r.prefs).toEqual({ auto: false, pick: "" });
+    expect(resolveSeason(r.prefs, now)).toBeNull();
+  });
+
+  test("with no special theme on screen nothing changes", () => {
+    const prefs = { auto: true, pick: "" };
+    expect(seasonPrefsAfterThemePick(prefs, on(2026, 8, 20))).toEqual({ prefs, turnedOff: null });
+    expect(seasonPrefsAfterThemePick({ auto: false, pick: "retired-holiday" }, on(2026, 12, 25)).turnedOff).toBeNull();
   });
 });
 

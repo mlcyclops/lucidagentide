@@ -27,10 +27,13 @@
 import { $, el } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
+import { openGitAiPanel } from "./git_ai_panel.ts"; // P-GITAI.1 (ADR-0783): the commit panel, when Review changes is absent
 import { popover, setTip, showToast } from "./ui.ts"; // P-FLEET.L18: the per-card group menu; P-PUSH.PAR1: the parallel-push notice; P-TIP.1: setTip
 import { tipEsc, tipValue } from "./tip_text.ts"; // P-TIP.1 (ADR-0599): premium tooltips, never a native title
 import { adoptStagedIds, bindFileDrop, clipboardFiles, createAttachTray, folderDropNote, isAttachShortcut, missingFilesNote, mountPlusMenu, pickFiles, plusButtonTip, plusMenuItems, sentFileMeta, syncPlusButton, type AttachBridge, type AttachTray, type PlusItem } from "./attach_ui.ts"; // P-ATTACH.1 (ADR-0598): files on the lane bars
 import { MAX_ATTACHMENTS } from "./composer_attachments.ts";
+import { mergeTranscript } from "./dictation.ts";
+import { dictatingBar, isDictateShortcut, micButtonTip, stopDictation, toggleDictation, waveChipHtml, type MicBar } from "./dictation_mic.ts"; // P-STT.LANE1 (ADR-0754): the lane bar's mic
 // P-PUSH.PAR1 (ADR-pending): Push now runs a staged prompt in a new worktree lane (the decision rules are pure, in
 // queue_model); the boards' menus are the shared context menu.
 import { openCtxMenu, type CtxMenuEntry } from "./ctxmenu.ts";
@@ -55,7 +58,9 @@ import { remoteLanes, type RemoteSpokeState } from "./remote_spokes_model.ts";
 import { agentsOn, BOARD_AGENTS_MAX, BOARD_LAYOUTS, BOARD_NAME_MAX, boardHasNeeds, boardLayoutOf, boardNameProblem, BOARDS_MAX, EVERYTHING, findBoard, liveForPrune, needsYou, nextBoardName, nextNeedingYou, type LiveAgent, type NextJump } from "./fleet_boards_view.ts";
 // P-FLEET.L18: named lane groups - pure model; this file owns only chips, dividers and storage.
 import { assignLane, createGroup, groupSections, laneCollapsed, loadGroups, pruneLanes, removeGroup, saveGroups, toggleCollapsed, type LaneGroups } from "./lane_groups.ts";
+import { genie, genieAllowed, type MachineLoad } from "./dock_genie.ts"; // P-FLEET.MIN1 (ADR-0751): the minimize animation
 import { clampToViewport, DOCK_MIN_H, DOCK_MIN_W, loadDockState, saveDockState, snapDecision, type DockShape, type DockState, type DockStorage } from "./share_dock.ts";
+import { liveDockEscapes, showDock } from "./share_dock_dom.ts";
 import { isAutoPreviewPath } from "./preview_tabs.ts";
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new lanes open on the last lane's model; colliding names show the route
 import type { ApprovalScope, BoardLayout, BoardsView, FleetStatusView, LaneEvent, LaneImage, LaneView, LucidBridge } from "./bridge.ts";
@@ -76,7 +81,6 @@ import type { WaitView } from "../write_claims.ts"; // P-WAIT.1 (types only)
 import { autofitPlan, CARD_DEF_W, CARD_GAP, CARD_MIN_H, CARD_MIN_W, clampSize, defaultCardW, focusPlan, gridFourPlan, heightFromDrag, loadLayout, maxCardW, reconcile, reorder, resizeShape, saveLayout, shareResize, sharesOf, snapSlot, widthFromDrag, type CardRect, type CardSize, type FitPlan, type FitWeight, type LaneLayout } from "./lane_layout.ts";
 // P-TOKENS.1: the lane's context-fill chip escalates on the SAME thresholds as the composer's token button.
 import { fmtTokens, fmtUsd, meterBadge, newMeter, onUsage, type MeterState } from "./token_meter.ts";
-import { openHubFrom } from "./hub_button.ts"; // P-TUI.2
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { vizBus } from "./viz_bus.ts"; // P-VIZ.1 (ADR-0622): the lane sink's Visualize tap
@@ -89,8 +93,6 @@ type FleetFns = Pick<LucidBridge, "fleetStatus" | "fleetSpawn" | "fleetPrompt" |
 type FleetResources = FleetStatusView["resources"];
 
 export interface FleetGridDeps extends FleetFns {
-  /** P-TUI.2: open `lucid hub` in a new terminal window (app.ts toasts a refusal). */
-  hubOpen: () => Promise<unknown>;
   /** The master agent's current model - a new lane's default until a lane model is remembered (P-SCROLL.1). */
   getMasterModel: () => string;
   /** The model catalog for the per-lane pickers. */
@@ -116,6 +118,12 @@ export interface FleetGridDeps extends FleetFns {
   /** P-PREVIEW.CHIPX1: the chip's red x. app.ts hides this lane's chip (card, spoke and Agent Worlds node) until
    *  the lane makes a different page. */
   dismissLanePreview?: (laneId: string) => void;
+  /** P-DIFFNOTE.1 (ADR-0782): the card's Changes button opens Review changes (lane_review_panel.ts), which holds
+   *  Commit. Absent, the button opens the commit panel directly. */
+  openLaneReview?: (laneId: string, laneName: string) => void;
+  /** P-PERSIST.1 (ADR-0796): each poll's lane ids once the engine brought its lanes back; Review changes drops the
+   *  saved notes of every other lane. */
+  pruneReviewNotes?: (laneIds: string[]) => void;
   /** P-FLEET.L8: attach / release the MAIN composer on this lane, mid-turn. Optional and threaded from
    *  app.ts (like previewLaneFile) so this module never imports the app shell; absent, the promote button
    *  simply does not appear. `demoteLane` takes the id for symmetry - the server demotes whichever lane
@@ -136,7 +144,7 @@ export interface FleetGridDeps extends FleetFns {
 const FLEET_DOCK_KEY = "lucid.fleetDock.v1";
 const FLEET_LAYOUT_KEY = "lucid.fleetLayout.v1";
 const POLL_MS = 2500;
-const UP_ARROW = `<svg class="sd-up" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
+const upArrow = (px: number): string => `<svg class="sd-up" viewBox="0 0 24 24" width="${px}" height="${px}" aria-hidden="true"><path d="M12 8l-6 7h12z" fill="currentColor"/></svg>`;
 
 /** Per-lane render state: the LATEST server view + the locally accumulated stream transcript (lane_view.LaneLog,
  *  the shape the one lane renderer draws). Kept in the module (not the DOM) so a close/reopen of the panel repaints
@@ -152,6 +160,9 @@ interface LaneRun extends LaneLog {
   /** P-ATTACH.1 (ADR-0598): files added to THIS lane's bar. Lives with the run, so a card rebuilt on reopen
    *  shows the same chips. Null until the first card is built (or when deps.attach is absent). */
   files: AttachTray | null;
+  /** P-STT.LANE1 (ADR-0754): this lane's Dictate button (dictation_mic), made with the run so a card rebuilt
+   *  mid-session keeps receiving the words. */
+  mic: MicBar;
   /** P-TOKENS.1: this lane's OWN measured context fill / window / cost, folded by token_meter. */
   meter: MeterState;
   /** P-HEALTH.1: the last self-action STREAMED for this lane (the poll's `lastHealth` says the same thing,
@@ -187,20 +198,34 @@ interface LaneRun extends LaneLog {
 }
 
 function newRun(view: LaneView): LaneRun {
-  return {
+  const run: LaneRun = {
     ...newLaneLog(), view,
     collapsed: false, card: null, attached: [], files: null,
+    mic: {
+      button: () => (run.card ? ($("[data-fleet-mic]", run.card) as HTMLElement | null) : null),
+      wave: () => (run.card ? ($("[data-fleet-wave]", run.card) as HTMLElement | null) : null),
+      // The words land in this lane's box for review, as on the main composer; a card that is not on screen keeps none.
+      onText: (text) => {
+        const t = run.card ? ($("[data-fleet-input]", run.card) as HTMLTextAreaElement | null) : null;
+        if (!t) return;
+        t.value = mergeTranscript(t.value, text);
+        autosizeLaneInput(t, 64);
+      },
+    },
     meter: newMeter(Date.now()), follow: null,
     progress: null, progressAt: 0, waiting: null,
     staging: false, stageKey: null, drainAt: 0,
     seeding: false, seedAgain: false, followed: false, followEnded: false,
   };
+  return run;
 }
 
 let deps: FleetGridDeps | null = null;
 let dock: HTMLElement | null = null;
 let dockState: DockState | null = null;
 let pill: HTMLElement | null = null;
+/** P-FLEET.MIN1 (ADR-0751): the last CPU and memory the poll read; the genie skips itself while either is high. */
+let lastLoad: MachineLoad | null = null;
 let pollTimer: number | null = null;
 const runs = new Map<string, LaneRun>();
 /** P-FLEET.L9: card order + per-card size, persisted apart from the dock shape. A corrupt payload loads as
@@ -270,7 +295,6 @@ function moreMenuItems(): PlusItem[] {
     { id: "byrepo", label: "Group by repo", icon: icon("git", 15), kbd: check(groupByRepo), tip: tipValue("Group by repo", "Section the cards by the codebase each agent works on, in the same colors as the orbit. Your named groups come back when this is off."), run: () => toggleByRepo() },
     { id: "board", label: "New board", icon: icon("plus", 15), tip: tipValue("New board", "A named set of agents with its own layout. Board tabs appear once you have one."), run: () => { void addBoard(); } },
     { id: "home", label: "Open the grid first", icon: icon("star", 15), kbd: check(fleetHome() === "grid"), tip: tipValue("Open the grid first", "Make the grid what the Fleet button opens. The orbit has the same setting."), run: () => setFleetHome("grid") },
-    { id: "hub", label: "Classic hub in a terminal", icon: icon("terminal", 15), tip: tipValue("Classic hub", "Opens the classic hub in a new terminal window: your agents and boards as panes, linked to this app. You can also type lucid hub in any terminal."), run: (a) => { if (a instanceof HTMLButtonElement) void openHubFrom(a, () => deps?.hubOpen()); } },
   ];
 }
 
@@ -313,6 +337,12 @@ export function fleetGridState(): GridState {
   return dockState?.minimized || dock.hidden ? "minimized" : "shown";
 }
 
+/** The composer took a lane over (promote): a SHOWN dock steps aside to its pill so the user lands on the composer.
+ *  Agents keep running; a closed or already minimized dock is left as it is. */
+export function minimizeFleetGrid(): void {
+  if (fleetGridState() === "shown") minimize();
+}
+
 export function openFleetGrid(): void {
   if (!deps) return;
   if (dock) { restore(); return; }
@@ -333,8 +363,8 @@ export function openFleetGrid(): void {
       <button class="btn-mini fleet-add-btn fleet-next" data-fleet-next hidden data-tip="Next that needs you|Jumps to the next agent waiting for your approval or likely stuck: this board first, then your other boards, then Everything. Press again for the one after."></button>
       <button class="btn-mini fleet-add-btn" data-ask-lucid data-tip="Ask Lucid (Ctrl+Shift+L)|Ask about anything in this panel. He can read what is on your screen and every agent, and he opens on top of this panel.">${icon("spark", 12)} Ask</button>
       <button class="btn-mini fleet-add-btn" data-fleet-add data-tip="New agent|Start a new local agent in this grid. The Orbit map's + Agent does the same thing.">${icon("plus", 12)} Agent</button>
-      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, layouts, boards, group by repo, the default view and the classic hub">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
-      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (agents keep running)">${UP_ARROW}</button>
+      <button class="btn-mini fleet-add-btn fleet-more-btn" data-fleet-more type="button" data-tip="More|Orbit view, Visualize, layouts, boards, group by repo and the default view">More<span class="fleet-more-chev">${icon("chevron", 11)}</span></button>
+      <button class="share-dock-btn" data-dock-min aria-label="Minimize to pill" data-tip="Minimize (Esc, agents keep running)">${upArrow(16)}</button>
     </div>
     <div class="fleet-boards" data-fleet-boards role="tablist" aria-label="Boards"></div>
     <button class="fleet-boards-handle" data-fleet-boards-toggle type="button" hidden aria-expanded="false" aria-label="Show boards"><span class="fleet-boards-handle-chev">${icon("chevron", 9)}</span><i class="fleet-board-dot" data-board-handle-dot hidden></i></button>
@@ -349,6 +379,7 @@ export function openFleetGrid(): void {
     <div class="share-dock-rz sw" data-dock-rz="sw" aria-hidden="true"></div>
   </div>`);
   document.body.appendChild(dock);
+  showDock(dock);
   const more = $("[data-fleet-more]", dock) as HTMLElement | null;
   if (more) mountPlusMenu(more, moreMenuItems, "Fleet options", "below");
   applyShape();
@@ -1010,29 +1041,49 @@ const onWinResize = (): void => {
   applySizes();
   persist();
 };
-// Escape MINIMIZES (non-destructive - the lanes keep running), and only when focus is inside this dock,
-// mirroring the join dock's convention. An Escape a menu already consumed (ui.ts popover(), ADR-0632) closes
-// only that menu.
+// Escape MINIMIZES (non-destructive - the lanes keep running) when focus is inside this dock, or focus is on the
+// page and this dock is on top (#806: one Escape, one dock). An Escape a menu already consumed (ui.ts popover(),
+// ADR-0632) closes only that menu.
 const onKey = (e: KeyboardEvent): void => {
-  if (e.key === "Escape" && !e.defaultPrevented && dock && !dock.hidden && dock.contains(document.activeElement)) { e.preventDefault(); minimize(); }
+  if (dock && liveDockEscapes(dock, e)) { e.preventDefault(); minimize(); }
 };
+
+/** P-FLEET.MIN1 (ADR-0751): animate the dock into or out of its pill? Not under OS reduced motion, and not while
+ *  the last poll saw CPU or memory high. */
+function genieOn(): boolean {
+  return genieAllowed(lastLoad, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+}
 
 function minimize(): void {
   if (!dock || !dockState) return;
   dockState.minimized = true; persist();
-  dock.hidden = true;
   if (!pill) {
-    pill = el(`<button id="fleetDockPill" class="share-dock-pill" aria-label="Restore the fleet panel">${icon("bolt", 12)}<span class="fleet-pips" data-fleet-pips></span>${UP_ARROW}</button>`);
+    pill = el(`<button id="fleetDockPill" class="share-dock-pill" aria-label="Restore the fleet panel">${icon("bolt", 12)}<span class="fleet-pips" data-fleet-pips></span>${upArrow(13)}</button>`);
     pill.addEventListener("click", restore);
+    // the landing pop is one-shot: a status-bar repaint re-adopts the pill, which would replay a class left on it
+    pill.addEventListener("animationend", (e) => { if (e.animationName === "genie-land") pill?.classList.remove("genie-land"); });
   }
   mountPill();
   paintPill();
+  // P-FLEET.MIN1: the dock pours into the pill, then hides; the pill pops as it lands. Instant when the gate says no.
+  const target = pill;
+  const animate = genieOn();
+  genie(dock, target.getBoundingClientRect(), "out", animate, () => {
+    if (dock) dock.hidden = true;
+    if (!animate) return;
+    target.classList.remove("genie-land");
+    void target.offsetWidth; // restart the pop when minimize is pressed twice in a row
+    target.classList.add("genie-land");
+  });
 }
 function restore(): void {
   if (!dock || !dockState) return;
   dockState.minimized = false; persist();
+  const from = pill?.isConnected ? pill.getBoundingClientRect() : null; // before the pill leaves the status bar
   removePill();
   dock.hidden = false;
+  genie(dock, from, "in", genieOn()); // grows back out of where the pill was; a minimize still running turns around
+  showDock(dock);
 }
 function removePill(): void { pill?.remove(); pill = null; }
 /** The pill lives in the status bar, beside the share/join pills. `contains` first: re-appending an
@@ -1464,6 +1515,7 @@ async function refresh(): Promise<void> {
   if (dockState?.minimized) mountPill();
   const hr = dock ? $("#fleetHeadroom", dock) : null;
   if (!st) { if (hr) hr.innerHTML = `<span class="fleet-hr-off">fleet offline</span>`; return; }
+  if (!st.restoring) deps.pruneReviewNotes?.(st.lanes.map((l) => l.id)); // P-PERSIST.1: a missing lane is gone for good
   const grid = dock ? ($("#fleetGrid", dock) as HTMLElement | null) : null;
   const seen = new Set<string>();
   for (const lane of st.lanes) {
@@ -1496,7 +1548,11 @@ async function refresh(): Promise<void> {
     maybeDrain(run); // P-FLEET.L3: an idle lane with staged prompts runs the next one, streamed visibly
   }
   for (const [id, run] of [...runs]) {
-    if (!seen.has(id)) { run.follow?.stop(); run.follow = null; run.card?.remove(); runs.delete(id); } // lane fully gone (stopped lanes still list, dimmed)
+    if (!seen.has(id)) { // lane fully gone (stopped lanes still list, dimmed)
+      run.follow?.stop(); run.follow = null;
+      if (dictatingBar() === run.mic) void stopDictation();
+      run.card?.remove(); runs.delete(id);
+    }
   }
   // P-FLEET.L9: a spawned lane APPENDS to the saved order and a vanished one releases its size entry, so
   // the store can neither grow forever nor hold a slot for a lane that is gone.
@@ -1517,6 +1573,7 @@ async function refresh(): Promise<void> {
     if (run.seedAgain && run.card && !run.streaming && !run.seeding) { run.seedAgain = false; void backfill(run); } // P-FLEET.DOCK1: a read deferred past the card's own turn
   }
   paintRemoteSection();
+  lastLoad = st.resources;
   if (hr) paintHeadroom(hr, st.resources, st.lanes.length);
   paintEmpty();
   paintPill();
@@ -1593,6 +1650,7 @@ function buildCard(run: LaneRun): HTMLElement {
       <select class="fleet-model" data-fleet-model aria-label="Agent model"></select>
       <button class="fleet-card-btn fleet-promote" data-fleet-promote aria-label="Talk to this agent from the main chat" data-tip="Talk to this agent from the main chat" hidden>${icon("arrowRight", 12)}</button>
       ${CARD_BOARDS_BTN}
+      <button class="fleet-card-btn" data-fleet-changes aria-haspopup="dialog" aria-label="Review and commit this agent's changes" data-tip="${deps?.openLaneReview ? "Changes|Opens what this agent changed: send it line notes as one prompt, or commit its staged files" : "Changes|Opens the commit panel: commit this agent's staged files, or draft the message with AI"}">${icon("git", 12)}</button>
       <button class="fleet-card-btn fleet-copy" data-fleet-copy aria-label="Copy this agent's transcript" data-tip="Copy the whole transcript as plain text">${icon("copy", 12)}</button>
       <button class="fleet-card-btn fleet-auto-btn" data-fleet-auto aria-label="Toggle full auto-mode" data-tip="Full auto-mode|Approve every ask automatically">${icon("bolt", 12)}</button>
       <button class="fleet-card-btn" data-fleet-checkin aria-label="Check in on this agent" data-tip="Check in|Status, turns, last activity, queue depth">${icon("eye", 12)}</button>
@@ -1631,9 +1689,12 @@ function buildCard(run: LaneRun): HTMLElement {
       <div class="fleet-attach" data-fleet-attach hidden></div>
       <!-- P-ATTACH.1 (ADR-0598): this lane's file chips, and the "+" menu at the start of its bar. -->
       <div class="att-tray fleet-files" data-fleet-files hidden></div>
+      <!-- P-STT.LANE1 (ADR-0754): the mic's live waveform while this lane's bar is dictating. -->
+      ${waveChipHtml("data-fleet-wave")}
       <div class="fleet-compose">
         <button class="fleet-card-btn fleet-plus" data-fleet-plus type="button" hidden aria-label="Add files and more" data-tip="${esc(plusButtonTip(true))}">${icon("plus", 13)}</button>
         <textarea class="fleet-input" rows="1" data-fleet-input placeholder="Prompt this agent\u2026" spellcheck="false"></textarea>
+        <button class="fleet-card-btn fleet-mic${dictatingBar() === run.mic ? " recording" : ""}" data-fleet-mic type="button" data-tip="${esc(micButtonTip())}">${icon("mic", 13)}</button>
         <button class="fleet-card-btn fleet-send" data-fleet-send aria-label="Send to this agent" data-tip="Send">${icon("send", 13)}</button>
         <button class="btn-mini danger fleet-cancel" data-fleet-cancel hidden>${icon("close", 11)} Cancel</button>
       </div>
@@ -1913,6 +1974,8 @@ function paintFrame(run: LaneRun): void {
     send.classList.toggle("staging", staging);
   }
   const input = $("[data-fleet-input]", card) as HTMLTextAreaElement | null;
+  const mic = $("[data-fleet-mic]", card) as HTMLButtonElement | null;
+  if (mic) mic.disabled = v.status === "stopped" && dictatingBar() !== run.mic; // a running session can still be stopped
   if (input) {
     input.disabled = v.status === "stopped";
     input.placeholder = run.streaming || v.status === "working" ? "Stage the next prompt\u2026" : "Prompt this agent\u2026";
@@ -1973,8 +2036,8 @@ function onLaneEvent(id: string, e: LaneEvent): void {
   switch (e.type) {
     case "token": case "thinking": foldLaneStream(run, e); run.waiting = null; paintOutput(run); break;
     case "tool":
-      // P-PROGRESS.1: a settle event closes the row its call opened (lane_view.foldLaneStream); a settle for a
-      // call this card never saw paints nothing. Only an OPEN event appends a row.
+      // P-PROGRESS.1: a settle event closes the row its call opened (lane_view.foldLaneStream); a terminal event
+      // for a call this card never saw open appends it already settled (ADR-0830).
       if (e.id && (e.status === "done" || e.status === "failed")) {
         if (foldLaneStream(run, e)) paintOutput(run);
         break;
@@ -2511,6 +2574,7 @@ async function dismissLane(run: LaneRun): Promise<void> {
   }
   run.follow?.stop();
   run.follow = null;
+  if (dictatingBar() === run.mic) void stopDictation(); // its box is going away
   run.card?.remove();
   run.card = null;
   runs.delete(id);
@@ -2822,8 +2886,8 @@ function openGroupMenu(run: LaneRun, anchor: HTMLElement): void {
 function onClick(ev: Event): void {
   const t = ev.target as HTMLElement;
   if (t.closest("[data-dock-min]")) { minimize(); return; }
-  // P-FLEET-BOARDS.1: Next that needs you, and the board tabs. Orbit, layouts, By repo, the default view and the
-  // classic hub live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
+  // P-FLEET-BOARDS.1: Next that needs you, and the board tabs. Orbit, layouts, By repo and the default view
+  // live in the More menu (P-FLEET.HEAD1), which handles its own clicks.
   if (t.closest("[data-fleet-next]")) { jumpNext(); return; }
   if (t.closest("[data-fleet-boards-toggle]")) { toggleBoardsOpen(); return; }
   const boardTab = t.closest<HTMLElement>("[data-board-tab]");
@@ -2885,6 +2949,15 @@ function onClick(ev: Event): void {
   if (onRemoteLaneClick(t)) return;
   const card = t.closest(".fleet-card[data-lane]") as HTMLElement | null; if (!card || !deps) return;
   const run = runs.get(card.dataset.lane ?? ""); if (!run) return;
+  // P-DIFFNOTE.1, P-GITAI.1 (ADR-0782, ADR-0783): the one Changes button opens Review changes, whose Commit button
+  // opens the commit panel. Without the review dependency it opens the commit panel itself. The button takes focus
+  // first, so the dialog hands focus back to it when it closes.
+  const changes = t.closest("[data-fleet-changes]") as HTMLElement | null;
+  if (changes) {
+    if (deps.openLaneReview) { changes.focus({ preventScroll: true }); deps.openLaneReview(run.view.id, run.view.name); }
+    else openGitAiPanel(changes, { id: run.view.id, name: run.view.name });
+    return;
+  }
   // P-FLEET.L7: the chevron. `.open` goes on BOTH the button and the inline body, exactly as the composer's
   // .tchip does, and the flag is remembered on the tool RECORD so a repaint restores it.
   const chip = t.closest("[data-fleet-chip]") as HTMLElement | null;
@@ -2925,6 +2998,7 @@ function onClick(ev: Event): void {
     return;
   }
   if (t.closest("[data-fleet-send]")) { sendPrompt(run); return; }
+  if (t.closest("[data-fleet-mic]")) { void toggleDictation(run.mic); return; } // P-STT.LANE1 (ADR-0754)
   if (t.closest("[data-fleet-cancel]")) { void deps.fleetCancel(run.view.id).catch(() => { /* stream end resolves the state */ }); return; }
   if (t.closest("[data-fleet-allow-session]")) { answer(run, true, "session"); return; }
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
@@ -3007,6 +3081,14 @@ function onDockKey(ev: KeyboardEvent): void {
     const run = card ? runs.get(card.dataset.lane ?? "") : null;
     const plus = card ? ($("[data-fleet-plus]", card) as HTMLElement | null) : null;
     if (run?.files && plus && !plus.hidden) pickIntoLane(run, false);
+    return;
+  }
+  // P-STT.LANE1 (ADR-0754): Ctrl+D in a lane's box dictates into THAT box (the window's Ctrl+D is the main composer's).
+  if (isDictateShortcut(ev) && t instanceof HTMLTextAreaElement && t.matches("[data-fleet-input]")) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const run = runs.get((t.closest(".fleet-card[data-lane]") as HTMLElement | null)?.dataset.lane ?? "");
+    if (run && !t.disabled) void toggleDictation(run.mic);
     return;
   }
   if (ev.key !== "Enter") return;

@@ -46,7 +46,7 @@
   /* hairlines */
   --line:#252a3a; --line-soft:#1a1e2a; --line-strong:#323a4f;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#edeff6; --txt-2:#aeb4c6; --txt-3:#727a90; --txt-4:#525a70; --txt-code:#dde2ef;
+  --txt:#edeff6; --txt-2:#aeb4c6; --txt-3:#999faf; --txt-4:#868fa7; --txt-code:#dde2ef;
   /* brand */
   --accent:#c64bd6; --accent-2:#e07bf0; --accent-deep:#7d39c4; --cyan:#46c8dc; --cyan-2:#7ee7ff;
   /* state hues */
@@ -84,7 +84,7 @@
   /* hairlines */
   --line:#d7dae6; --line-soft:#e7e9f2; --line-strong:#b8bfd2;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#14161f; --txt-2:#464c60; --txt-3:#697084; --txt-4:#949aab; --txt-code:#1a1d29;
+  --txt:#14161f; --txt-2:#464c60; --txt-3:#515666; --txt-4:#5d6376; --txt-code:#1a1d29;
   /* brand */
   --accent:#a324b4; --accent-2:#c332d6; --accent-deep:#7a1b8a; --cyan:#0f7d92; --cyan-2:#0d6f85;
   /* state hues */
@@ -138,7 +138,7 @@
   /* hairlines */
   --line:#222d5c; --line-soft:#161d3c; --line-strong:#33417a;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#e9ecff; --txt-2:#a8b0d8; --txt-3:#6f78a6; --txt-4:#4e5680; --txt-code:#d8dcf8;
+  --txt:#e9ecff; --txt-2:#acb4da; --txt-3:#9fa5c4; --txt-4:#8e95ba; --txt-code:#d8dcf8;
   /* brand */
   --accent:#a86cf0; --accent-2:#c194ff; --accent-deep:#6d3ec4; --cyan:#5bd6f0; --cyan-2:#8ae8ff;
   /* state hues */
@@ -176,7 +176,7 @@
   /* hairlines */
   --line:#2b2f37; --line-soft:#1e2126; --line-strong:#3c424c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#e8eaee; --txt-2:#a8adb8; --txt-3:#7b8290; --txt-4:#575c66; --txt-code:#d6d9e0;
+  --txt:#e8eaee; --txt-2:#b4b9c2; --txt-3:#a5aab3; --txt-4:#979ca6; --txt-code:#d6d9e0;
   /* brand */
   --accent:#a878b8; --accent-2:#c199cf; --accent-deep:#7d5589; --cyan:#78b8c4; --cyan-2:#a0d8e2;
   /* state hues */
@@ -214,7 +214,7 @@
   /* hairlines */
   --line:#3a2419; --line-soft:#241710; --line-strong:#503425;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f8ece4; --txt-2:#d0b8a6; --txt-3:#9c8272; --txt-4:#75604f; --txt-code:#f0dccc;
+  --txt:#f8ece4; --txt-2:#d0b8a6; --txt-3:#b29e91; --txt-4:#a58d79; --txt-code:#f0dccc;
   /* brand */
   --accent:#f2653a; --accent-2:#ff9166; --accent-deep:#b8401f; --cyan:#5fbfb4; --cyan-2:#8ad8ce;
   /* state hues */
@@ -252,7 +252,7 @@
   /* hairlines */
   --line:#d9cdb0; --line-soft:#e9e0cc; --line-strong:#bdac8a;
   /* text ramp (txt-code = the <pre> foreground) */
-   --txt:#2b2418; --txt-2:#584a35; --txt-3:#7a6a52; --txt-4:#9c8c72; --txt-code:#2b2418;
+   --txt:#2b2418; --txt-2:#4f422f; --txt-3:#594d3c; --txt-4:#645947; --txt-code:#2b2418;
   /* brand */
   --accent:#9c2b6d; --accent-2:#b8367f; --accent-deep:#75204f; --cyan:#0d6f6a; --cyan-2:#0b6058;
   /* state hues */
@@ -335,7 +335,7 @@
   /* hairlines */
   --line:#1c4330; --line-soft:#143022; --line-strong:#255c41;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f1f6f1; --txt-2:#99c0ac; --txt-3:#5d8571; --txt-4:#406452; --txt-code:#dee4df;
+  --txt:#f1f6f1; --txt-2:#a7c9b7; --txt-3:#9ab9aa; --txt-4:#7dac94; --txt-code:#dee4df;
   /* brand */
   --accent:#e23b45; --accent-2:#ff6f78; --accent-deep:#a51d2c; --cyan:#e8c66a; --cyan-2:#f6dc98;
   /* state hues */
@@ -374,7 +374,7 @@
   /* hairlines */
   --line:#182447; --line-soft:#111933; --line-strong:#203061;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f2f4fb; --txt-2:#abb3cb; --txt-3:#6d799a; --txt-4:#4e5978; --txt-code:#dfe1e8;
+  --txt:#f2f4fb; --txt-2:#abb3cb; --txt-3:#919ab3; --txt-4:#7f8bac; --txt-code:#dfe1e8;
   /* brand */
   --accent:#e5404f; --accent-2:#ff7380; --accent-deep:#a91d2e; --cyan:#6ea6ff; --cyan-2:#9cc3ff;
   /* state hues */
@@ -413,7 +413,7 @@
   /* hairlines */
   --line:#262f39; --line-soft:#1b2229; --line-strong:#34404d;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eef0f3; --txt-2:#a7b6c8; --txt-3:#677c95; --txt-4:#4a5c72; --txt-code:#dcdee1;
+  --txt:#eef0f3; --txt-2:#a7b6c8; --txt-3:#95a4b6; --txt-4:#8094ad; --txt-code:#dcdee1;
   /* brand */
   --accent:#d6ab4c; --accent-2:#ecc979; --accent-deep:#8f6c22; --cyan:#86a9cc; --cyan-2:#b0c9e2;
   /* state hues */
@@ -452,7 +452,7 @@
   /* hairlines */
   --line:#3a3425; --line-soft:#29251b; --line-strong:#4f4632;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f8f4ea; --txt-2:#c0b59a; --txt-3:#877a5e; --txt-4:#655b41; --txt-code:#e5e2d8;
+  --txt:#f8f4ea; --txt-2:#c2b89d; --txt-3:#b3a992; --txt-4:#a69975; --txt-code:#e5e2d8;
   /* brand */
   --accent:#e4c271; --accent-2:#f5dc9f; --accent-deep:#9d7b2c; --cyan:#b9c6f2; --cyan-2:#d6defa;
   /* state hues */
@@ -491,7 +491,7 @@
   /* hairlines */
   --line:#1c1f43; --line-soft:#141630; --line-strong:#252a5c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eff0fa; --txt-2:#afb1cd; --txt-3:#73769d; --txt-4:#535680; --txt-code:#dcdde7;
+  --txt:#eff0fa; --txt-2:#afb1cd; --txt-3:#9396b4; --txt-4:#8385ae; --txt-code:#dcdde7;
   /* brand */
   --accent:#f2a44c; --accent-2:#ffc581; --accent-deep:#b56a1e; --cyan:#7fa9f2; --cyan-2:#a9c6ff;
   /* state hues */
@@ -530,7 +530,7 @@
   /* hairlines */
   --line:#431c29; --line-soft:#30141d; --line-strong:#5c2537;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#fcf0f4; --txt-2:#cbacb6; --txt-3:#9a6d7c; --txt-4:#784e5c; --txt-code:#e9dde1;
+  --txt:#fcf0f4; --txt-2:#cbacb6; --txt-3:#b695a0; --txt-4:#ad8290; --txt-code:#e9dde1;
   /* brand */
   --accent:#ff527e; --accent-2:#ff8aa6; --accent-deep:#b5244d; --cyan:#d9a6ff; --cyan-2:#e8c6ff;
   /* state hues */
@@ -569,7 +569,7 @@
   /* hairlines */
   --line:#1a452c; --line-soft:#13311f; --line-strong:#235e3c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eef8f1; --txt-2:#99c0a9; --txt-3:#5d856e; --txt-4:#40644f; --txt-code:#dce6df;
+  --txt:#eef8f1; --txt-2:#a9cbb7; --txt-3:#9cbaa8; --txt-4:#7fad93; --txt-code:#dce6df;
   /* brand */
   --accent:#33cf6e; --accent-2:#6fe79b; --accent-deep:#178f48; --cyan:#f0c94e; --cyan-2:#f7dd85;
   /* state hues */
@@ -608,7 +608,7 @@
   /* hairlines */
   --line:#3f2035; --line-soft:#2d1726; --line-strong:#552c47;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#fcf0f7; --txt-2:#cbabc0; --txt-3:#996c8a; --txt-4:#774d69; --txt-code:#e9dde4;
+  --txt:#fcf0f7; --txt-2:#cbabc0; --txt-3:#b696ab; --txt-4:#ae829f; --txt-code:#e9dde4;
   /* brand */
   --accent:#ff80b8; --accent-2:#ffaad0; --accent-deep:#c34681; --cyan:#b8a4ff; --cyan-2:#d2c6ff;
   /* state hues */
@@ -647,7 +647,7 @@
   /* hairlines */
   --line:#192f46; --line-soft:#122232; --line-strong:#22405f;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#ebf2f8; --txt-2:#a5b6c7; --txt-3:#667d93; --txt-4:#495d70; --txt-code:#d9e0e6;
+  --txt:#ebf2f8; --txt-2:#a5b6c7; --txt-3:#94a5b5; --txt-4:#7f96ab; --txt-code:#d9e0e6;
   /* brand */
   --accent:#f2a53c; --accent-2:#ffc16c; --accent-deep:#b07017; --cyan:#5cc4e6; --cyan-2:#8ad8f0;
   /* state hues */
@@ -686,7 +686,7 @@
   /* hairlines */
   --line:#3b2b24; --line-soft:#2a1f1a; --line-strong:#503a31;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f9f1ea; --txt-2:#c8b0a6; --txt-3:#937466; --txt-4:#705549; --txt-code:#e6dfd8;
+  --txt:#f9f1ea; --txt-2:#c8b0a6; --txt-3:#b59f94; --txt-4:#ab8d7f; --txt-code:#e6dfd8;
   /* brand */
   --accent:#e8493d; --accent-2:#ff7c6e; --accent-deep:#a82b21; --cyan:#f2c24f; --cyan-2:#f8d886;
   /* state hues */
@@ -725,7 +725,7 @@
   /* hairlines */
   --line:#3f2d20; --line-soft:#2d2017; --line-strong:#553d2c;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f7efe7; --txt-2:#c6b1a3; --txt-3:#8f7664; --txt-4:#6d5646; --txt-code:#e5ddd5;
+  --txt:#f7efe7; --txt-2:#c6b1a3; --txt-3:#b5a395; --txt-4:#ac917d; --txt-code:#e5ddd5;
   /* brand */
   --accent:#2fc0b1; --accent-2:#6fe0d4; --accent-deep:#1a8479; --cyan:#e27d4f; --cyan-2:#f0a07a;
   /* state hues */
@@ -764,7 +764,7 @@
   /* hairlines */
   --line:#331d42; --line-soft:#24152f; --line-strong:#452859;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f5effb; --txt-2:#bfadcc; --txt-3:#89709c; --txt-4:#69507b; --txt-code:#e2dde8;
+  --txt:#f5effb; --txt-2:#bfadcc; --txt-3:#a794b5; --txt-4:#9b82ad; --txt-code:#e2dde8;
   /* brand */
   --accent:#ff8a24; --accent-2:#ffae62; --accent-deep:#c45b0a; --cyan:#ac80f2; --cyan-2:#c8a8ff;
   /* state hues */
@@ -803,7 +803,7 @@
   /* hairlines */
   --line:#203f2a; --line-soft:#172d1e; --line-strong:#2c553a;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#f1f6f2; --txt-2:#98bfa5; --txt-3:#5c856a; --txt-4:#40634c; --txt-code:#dee4e0;
+  --txt:#f1f6f2; --txt-2:#a3c6ae; --txt-3:#95b6a0; --txt-4:#79a889; --txt-code:#dee4e0;
   /* brand */
   --accent:#d08a45; --accent-2:#e8aa70; --accent-deep:#8c5622; --cyan:#f4cf55; --cyan-2:#f9e08e;
   /* state hues */
@@ -842,7 +842,7 @@
   /* hairlines */
   --line:#184737; --line-soft:#113328; --line-strong:#20614b;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eefaf5; --txt-2:#99c0b3; --txt-3:#5d8577; --txt-4:#406458; --txt-code:#dbe8e3;
+  --txt:#eefaf5; --txt-2:#aaccc0; --txt-3:#9dbbb1; --txt-4:#81af9f; --txt-code:#dbe8e3;
   /* brand */
   --accent:#31e0a2; --accent-2:#7af0c5; --accent-deep:#12a272; --cyan:#ffd35f; --cyan-2:#ffe394;
   /* state hues */
@@ -881,7 +881,7 @@
   /* hairlines */
   --line:#192246; --line-soft:#121832; --line-strong:#222e5f;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#eff3ff; --txt-2:#acb3cc; --txt-3:#70789b; --txt-4:#50587b; --txt-code:#dce0ec;
+  --txt:#eff3ff; --txt-2:#acb3cc; --txt-3:#9298b3; --txt-4:#8088ac; --txt-code:#dce0ec;
   /* brand */
   --accent:#f3c34f; --accent-2:#ffd97f; --accent-deep:#b0861c; --cyan:#55abff; --cyan-2:#8cc6ff;
   /* state hues */
@@ -920,7 +920,7 @@
   /* hairlines */
   --line:#ded2eb; --line-soft:#ece2f7; --line-strong:#c4afdb;
   /* text ramp (txt-code = the <pre> foreground) */
-  --txt:#1d1727; --txt-2:#56456a; --txt-3:#7c6793; --txt-4:#a393b4; --txt-code:#2f2938;
+  --txt:#1d1727; --txt-2:#534367; --txt-3:#5e4e70; --txt-4:#6d5a82; --txt-code:#2f2938;
   /* brand */
   --accent:#7a45c8; --accent-2:#9a5ee6; --accent-deep:#5a2f9f; --cyan:#12806f; --cyan-2:#0f6f61;
   /* state hues */
@@ -1037,6 +1037,28 @@ button{font-family:inherit}
 @keyframes piGlow{0%,100%{filter:drop-shadow(0 0 4px rgb(var(--cyan-rgb) / .4));opacity:.92}
   50%{filter:drop-shadow(0 0 10px rgb(var(--cyan-rgb) / .95)) drop-shadow(0 0 20px rgb(var(--cyan-rgb) / .45));opacity:1}}
 .tb-spacer{flex:1}
+/* P-SEARCH.1 (ADR-0746): the global search pill, centered in the bar's free room. Out of flow, so the spacer's own
+   width still measures the slack titlebar_fit.ts folds by; the container queries narrow it to an icon, then hide it
+   (/ and Ctrl/Cmd+K still open search). The pill takes at most half the spacer, so a quarter on each side stays
+   a window drag area. */
+.titlebar .tb-spacer{position:relative;align-self:stretch;container-type:inline-size}
+.tb-search{-webkit-app-region:no-drag;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(340px,50%);height:28px;display:flex;align-items:center;gap:8px;padding:0 5px 0 11px;
+  background:linear-gradient(180deg,var(--bg-1),var(--bg-2));border:1px solid var(--line);border-radius:999px;
+  color:var(--txt-4);font:inherit;font-size:12.5px;cursor:text;
+  box-shadow:inset 0 1px 2px rgb(var(--sh-rgb) / .28);
+  transition:border-color var(--t) var(--ease),color var(--t) var(--ease),box-shadow var(--t) var(--ease)}
+.tb-search:hover{border-color:var(--line-strong);color:var(--txt-3);
+  box-shadow:inset 0 1px 2px rgb(var(--sh-rgb) / .28),0 0 0 3px rgb(var(--accent-rgb) / .08)}
+.tb-search .ic{flex:none;transition:color var(--t)}
+.tb-search:hover .ic{color:var(--accent-2)}
+.tb-search-l{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-search kbd,.pal-foot kbd{flex:none;font-family:var(--mono);background:linear-gradient(180deg,var(--bg-3),var(--bg-2));
+  border:1px solid var(--line);border-bottom-width:2px;border-bottom-color:var(--line-strong);
+  border-radius:5px;padding:0 6px;color:var(--txt-3);font-size:10.5px;line-height:16px;
+  box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .05)}
+@container (max-width:200px){.tb-search{width:28px;padding:0;justify-content:center}.tb-search-l,.tb-search kbd{display:none}}
+@container (max-width:40px){.tb-search{display:none}}
 .model-badge{
   -webkit-app-region:no-drag; display:flex;align-items:center;gap:7px; cursor:pointer;
   background:var(--bg-2);border:1px solid var(--line);border-radius:999px;
@@ -1059,14 +1081,20 @@ button{font-family:inherit}
    .tb-fold-name) may the name end in an ellipsis. The titlebar is a grid item of #app: min-width:0 keeps its
    content from widening the page and pushing the window controls off-screen. */
 .titlebar{min-width:0}
-.titlebar .model-badge{flex:none;min-width:0;white-space:nowrap}
+.titlebar .model-badge{flex:none;min-width:0;white-space:nowrap;padding:4px 10px;font-size:12px}
 .titlebar.tb-fold-name .model-badge{flex:0 .01 auto}
 .titlebar .model-badge>.dot,.titlebar .model-badge>.ic{flex:none}
 .titlebar .model-badge #modelName{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .titlebar .tb-chip.tb-folded{display:none}
 .titlebar.tb-fold-zoom .zoom-wrap{display:none}
 .titlebar.tb-fold-zoom{gap:8px}
-.titlebar .repo-chip .rc-branch{flex:0 .5 auto;min-width:3ch}
+/* #786: the name (with its icon) never gives way; the remote shrinks first, then the branch, and titlebar_fit.ts
+   hides a piece whole (rc-no-push, rc-no-branch) once it would show under about 6ch, so the chip hugs what is left. */
+.titlebar .repo-chip .rc-name{flex:0 0 auto;min-width:0;max-width:calc(100% - 18px)}
+.titlebar .repo-chip .rc-branch{flex:0 1 auto;min-width:0}
+.titlebar .repo-chip .rc-push{flex:0 1000 auto;min-width:0}
+.titlebar .repo-chip .rc-slug{min-width:0}
+.titlebar .repo-chip.rc-no-push .rc-push,.titlebar .repo-chip.rc-no-branch .rc-branch{display:none}
 /* Persona + Skills pills in the titlebar (moved out of the composer so they never squish). Match the model-badge family. */
 .titlebar .tb-chip{-webkit-app-region:no-drag;display:inline-flex;align-items:center;gap:5px;flex:none;white-space:nowrap;
   background:linear-gradient(180deg,var(--bg-3),var(--bg-2));border:1px solid var(--line);border-radius:999px;
@@ -2171,7 +2199,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .sysres-modal{width:min(560px,93vw);background:var(--bg-1);border:1px solid var(--line-strong);border-radius:16px;padding:20px;
   box-shadow:0 20px 60px rgb(var(--sh-rgb) / .55);display:flex;flex-direction:column;gap:10px;animation:rise var(--t-slow) var(--ease-out);
   max-height:88vh;overflow-y:auto;scrollbar-gutter:stable}
-.sysres-h{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;color:var(--txt)}
+.sysres-h{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:650;color:var(--txt);line-height:26px}
 .sysres-h .ic{color:var(--accent-2)}
 .sysres-h .btn-mini{margin-left:auto}
 .sysres-chip{font-size:10px;font-weight:650;letter-spacing:.03em;text-transform:uppercase;border-radius:999px;padding:1.5px 8px;white-space:nowrap}
@@ -2180,11 +2208,13 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .sysres-bad{color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent);border:1px solid color-mix(in srgb,var(--red) 35%,var(--line))}
 .sysres-why{margin:0;padding-left:18px;font-size:12px;color:var(--txt-3);line-height:1.5}
 .sysres-head,.sysres-row{display:grid;grid-template-columns:1fr 84px 84px;gap:8px;align-items:center}
+.sysres-head.sysres-nocpu,.sysres-row.sysres-nocpu{grid-template-columns:1fr 84px}
 .sysres-head{font-size:10.5px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--txt-4);padding:2px 10px 0}
-.sysres-list{display:flex;flex-direction:column;gap:4px}
+.sysres-list{display:flex;flex-direction:column;gap:6px}
 .sysres-row{padding:7px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg-2);font-size:12.5px;color:var(--txt-2)}
-.sysres-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt)}
-.sysres-count{margin-left:6px;font-size:10.5px;color:var(--txt-4);font-family:var(--mono)}
+.sysres-name{min-width:0;display:flex;align-items:baseline;color:var(--txt)}
+.sysres-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sysres-count{flex:none;margin-left:6px;font-size:10.5px;color:var(--txt-4);font-family:var(--mono);white-space:nowrap}
 .sysres-mem,.sysres-cpu{font-family:var(--mono);font-size:11.5px;color:var(--txt-3);text-align:right;white-space:nowrap}
 .sysres-empty{padding:16px 0;text-align:center;font-size:12.5px;color:var(--txt-3)}
 .sysres-foot{font-size:11.5px;color:var(--txt-4);line-height:1.45}
@@ -2536,7 +2566,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .rp-past{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;border-left:1px solid var(--line);padding-left:14px}
 /* P-REPORTS.FIT1: the report period picker under the repo list */
 .rp-period{display:flex;align-items:center;gap:10px;margin-top:6px}
-.rp-period .rp-repo-sort{margin-left:0}
+/* #802: one label column for the Reports form; every select starts at the same x. The period row sits inside
+   .rp-repos (1px border + 9px padding), so its label track is 10px narrower to keep the select edge aligned. */
+.rp-gen>.goal-row>.goal-lbl{flex:0 0 136px}
+.rp-period>.goal-lbl{flex:0 0 126px;margin:0}
 .rp-past-h{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--txt-2)}
 .rp-past-h .gs-sum{margin-left:auto;font-size:11px;color:var(--txt-4)}
 .rp-list{display:flex;flex-direction:column;gap:4px;overflow:auto;flex:1;min-height:0}
@@ -2610,7 +2643,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .composer textarea{flex:1;background:transparent;border:0;resize:none;color:var(--txt);
   font-family:inherit;font-size:15px;line-height:1.5;padding:7px 0 7px 4px;max-height:82px;outline:none;user-select:text;
   scrollbar-width:thin;caret-color:var(--accent-2)}
-.composer textarea::placeholder{color:var(--txt-4);transition:color var(--t) var(--ease)}
+.composer textarea::placeholder{color:var(--txt-4);transition:color var(--t) var(--ease);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* #788: an empty textarea keeps its placeholder on one line, ellipsized, instead of wrapping into a sliced second line */
+.composer textarea:placeholder-shown{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .composer:focus-within textarea::placeholder{color:var(--txt-3)}
 .send-btn{flex:none;width:36px;height:36px;border:0;border-radius:10px;cursor:pointer;display:grid;place-items:center;
   background:linear-gradient(180deg,var(--accent-2),var(--accent));color:var(--on-fill);
@@ -2847,6 +2883,12 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   background:linear-gradient(150deg,var(--red-dim),transparent 72%);padding:7px 10px;margin-bottom:6px}
 .sbx-blk-head{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0}
 .sbx-host{color:var(--txt);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* P-SANDBOX.22 (ADR-0827): a grant row's pills (not confirmed, mode) and its path, one line, evenly spaced. */
+.sbx-grant-head{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0}
+.sbx-grant-head .pill{flex:none}
+.sbx-grant-head .sbx-host{min-width:0}
+/* The unconfirmed row's sentence says what to do, so it wraps as a block paragraph instead of ellipsizing. */
+.sbx-blk-reason.sbx-blk-note{white-space:normal;overflow:visible}
 .sbx-blk-reason{margin-top:3px;font-size:11px;color:var(--txt-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* P-KGMARKET.5 (ADR-0333): tighter. This is THE button primitive (about 220 call sites), so the 2px taken
    off each side compounds across every toolbar in the app, which is what makes room for a seventh control
@@ -2951,11 +2993,11 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
   border:0;border-left:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong)}
 
 /* ───────────────────────── command palette ───────────────────────── */
-#scrim{position:fixed;inset:0;z-index:100;background:radial-gradient(120% 90% at 50% 0%,rgb(var(--scrim-2-rgb) / .5),rgb(var(--scrim-rgb) / .62));
+#scrim{position:fixed;inset:0;z-index:255;background:radial-gradient(120% 90% at 50% 0%,rgb(var(--scrim-2-rgb) / .5),rgb(var(--scrim-rgb) / .62));
   backdrop-filter:blur(5px) saturate(115%);-webkit-backdrop-filter:blur(5px) saturate(115%);
   opacity:0;pointer-events:none;transition:opacity var(--t) var(--ease-out)}
 #scrim.show{opacity:1;pointer-events:auto}
-.palette{position:fixed;z-index:101;left:50%;top:16%;transform:translate(-50%,-14px) scale(.97);
+.palette{position:fixed;z-index:256;left:50%;top:16%;transform:translate(-50%,-14px) scale(.97);
   width:min(580px,92vw);background:var(--bg-1);background-image:var(--emboss);
   border:1px solid var(--line-strong);border-radius:16px;
   box-shadow:var(--shadow-lg),0 0 0 1px rgb(var(--tint-rgb) / .02) inset;
@@ -2965,21 +3007,23 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .pal-input{display:flex;align-items:center;gap:10px;padding:14px 17px;border-bottom:1px solid var(--line-soft)}
 .pal-input .ic{color:var(--txt-3);transition:color var(--t)}
 .palette.show .pal-input:focus-within .ic{color:var(--accent-2)}
-.pal-input input{flex:1;background:transparent;border:0;outline:none;color:var(--txt);font-size:15px;font-family:inherit}
+.pal-input input{flex:1;background:transparent;border:0;outline:none;box-shadow:none;color:var(--txt);font-size:15px;font-family:inherit}
 .pal-input input::placeholder{color:var(--txt-4)}
-.pal-list{max-height:340px;overflow:auto;padding:8px;scroll-behavior:smooth}
+.pal-list{max-height:min(380px,56vh);overflow:auto;padding:8px;scroll-behavior:smooth}
+.pal-item>svg{flex:none;width:17px;height:17px;color:var(--txt-3);transition:color var(--t-fast)} /* cloned rail glyphs keep their 20px size attributes */
 .pal-item{position:relative;display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:10px;cursor:pointer;color:var(--txt-2);
   transition:background var(--t-fast) var(--ease),color var(--t-fast) var(--ease)}
-.pal-item .ic{color:var(--txt-3);transition:color var(--t-fast)}
-.pal-item .t{flex:1;font-size:13.5px;color:var(--txt)}
-.pal-item .hint{font-size:11px;color:var(--txt-4);font-family:var(--mono);transition:color var(--t-fast)}
+.pal-item .t{flex:1;min-width:0;font-size:13.5px;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pal-item .hint{flex:none;max-width:40%;font-size:11px;color:var(--txt-4);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:color var(--t-fast)}
 .pal-item.sel{background:linear-gradient(90deg,var(--accent-dim),color-mix(in srgb,var(--accent-dim) 55%,transparent));
   color:var(--txt);box-shadow:0 1px 2px rgb(var(--sh-rgb) / .18)}
 .pal-item.sel::before{content:"";position:absolute;left:4px;top:50%;transform:translateY(-50%);
   width:3px;height:18px;border-radius:3px;background:var(--accent);box-shadow:0 0 8px var(--accent)}
-.pal-item.sel .ic{color:var(--accent-2)}
+.pal-item.sel>svg{color:var(--accent-2)}
 .pal-item.sel .hint{color:var(--accent-2)}
 .pal-empty{padding:18px;text-align:center;color:var(--txt-4);font-size:13px}
+.pal-foot{display:flex;gap:16px;padding:9px 17px;border-top:1px solid var(--line-soft);color:var(--txt-4);font-size:11px}
+.pal-foot span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 
 /* ───────────────────────── config popover (model / mode / thinking) ───────────────────────── */
 /* P-VOICE.2 (ADR-0247): placePopover() sets an inline max-height when the card is taller than the room on
@@ -2994,7 +3038,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .popover.show{opacity:1;transform:none}
 .cfg-sec{padding:14px 16px;border-bottom:1px solid var(--line-soft)}
 .cfg-sec:last-child{border-bottom:0}
-.cfg-lbl{font-size:10.5px;letter-spacing:1.3px;text-transform:uppercase;color:var(--txt-3);margin-bottom:10px;display:flex;align-items:center;justify-content:space-between}
+.cfg-lbl{font-size:10.5px;letter-spacing:1.3px;text-transform:uppercase;color:var(--txt-3);margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 .cfg-lbl .cur{color:var(--cyan);font-weight:600;letter-spacing:0;text-transform:none;font-size:11.5px}
 .cfg-refresh{-webkit-app-region:no-drag;border:0;background:transparent;color:var(--txt-3);cursor:pointer;padding:2px;border-radius:5px;display:inline-flex;align-items:center}
 .cfg-refresh:hover{color:var(--txt);background:var(--bg-3)}
@@ -3088,7 +3132,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
    snapshot a phone guest keeps forever (the field report's card carried an "Opening the preview" pill).
    Hidden via a body class rather than per-element, so a toast that arrives mid-capture is covered too.
    `visibility` not `display`, so nothing reflows and no toast animation is restarted by the round trip. */
-body.lucid-capturing #toasts{visibility:hidden}
+body.lucid-capturing #toasts,body.lucid-capturing .upd-card{visibility:hidden}
 /* --tone: the toast's accent color; defaults to the positive (green) look - most toasts are
    confirmations. Error/failure callers opt into tone:"danger" (red); warnings into tone:"warn". */
 .toast{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2);
@@ -3151,6 +3195,25 @@ body.lucid-capturing #toasts{visibility:hidden}
 .toast.ok{--tone:var(--green);--tone-tint:var(--green-dim);--tone-h:var(--green-txt-2)}
 .toast.info{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt)}
 .toast.warn{--tone:var(--amber);--tone-tint:var(--amber-dim);--tone-h:var(--amber-txt-2)}
+/* P-UPDATE.1 (ADR-0741): the in-app update card. The toast card's slab (.toast-card) in the info tone, bottom right,
+   so it never sits on the toast stack. Choices stack full width so the longest ADR-0574 label stays on one line.
+   z-index under .modal-ov (200): an open modal is the person's current task, so its scrim dims the card, never the reverse. */
+.upd-card{--tone:var(--cyan);--tone-tint:var(--cyan-dim);--tone-h:var(--cyan-txt);position:fixed;right:18px;bottom:18px;z-index:190;
+  width:min(380px,calc(100vw - 36px));display:block;padding:14px 14px 16px;
+  background-color:var(--bg-1)} /* opaque: a dialog that asks to restart must read cleanly over any panel */
+.upd-card[hidden]{display:none}
+#railAbout[data-upd-held]::after{content:"";position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:50%;background:var(--accent)} /* update card held beside Ask Lucid (update_card.ts place) */
+.upd-title{font-size:13px;font-weight:700;color:var(--tone-h);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upd-phases{list-style:none;margin:10px 0 0;padding:0;display:flex;gap:8px}
+.upd-phase{flex:1;min-width:0;text-align:center;font-size:11px;font-weight:600;color:var(--txt-3);padding:3px 6px;border-radius:6px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.upd-phase.on{color:var(--tone-h);background:var(--tone-tint)}
+.upd-bar{margin-top:10px;height:6px;border-radius:3px;background:var(--bg-3);overflow:hidden}
+.upd-bar i{display:block;height:100%;background:var(--tone);border-radius:inherit;transition:width .3s var(--ease-out)}
+.upd-meta{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font-size:11px;color:var(--txt-3);white-space:nowrap}
+.upd-detail{margin:10px 0 0;font-size:12px;line-height:1.5;color:var(--txt-2)}
+.upd-choices{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.upd-choice{display:block;text-align:center;padding:7px 12px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @keyframes toastIn{from{opacity:0;transform:translateY(-8px) scale(.965);filter:blur(7px)}to{opacity:1;transform:none;filter:none}}
 @keyframes toastInFade{from{opacity:0}to{opacity:1}}
 @keyframes toastDraw{to{stroke-dashoffset:0}}
@@ -3324,6 +3387,18 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
   background:linear-gradient(180deg,var(--bg-3),var(--bg-2))}
 .ct-wave canvas{width:132px;height:18px;display:block}
 .ct-wave-time{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--txt-3);white-space:nowrap}
+/* P-STT.LANE1 (ADR-0754): the Dictate button on the lane bars, the Agent Worlds panel and Ask Lucid wears the
+   composer's recording look, and its waveform chip sits above the bar, left-aligned, while a session runs. */
+.fleet-mic{width:26px;height:26px}
+.fleet-mic:hover{color:var(--accent-2)}
+.al-mic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;
+  border:1px solid var(--line);border-radius:10px;background:var(--bg-1);color:var(--txt-3);cursor:pointer;
+  transition:border-color var(--t-fast),color var(--t-fast),background var(--t-fast)}
+.al-mic:hover{border-color:var(--line-strong);color:var(--accent-2)}
+.fleet-mic.recording,.al-mic.recording{border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 16%,var(--bg-2));animation:micpulse 1.2s ease-in-out infinite}
+.fleet-card .ct-wave,.viz-panel .ct-wave,.ald .ct-wave{align-self:flex-start}
+.fleet-card .ct-wave{margin:6px 7px 0}
+.ald .ct-wave{margin:0 12px 8px}
 @keyframes micpulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red) 45%,transparent)}50%{box-shadow:0 0 0 4px transparent}}
 /* P-VOICE.1: Voice settings-card rows (label + control). */
 .voice-row{display:flex;align-items:center;gap:8px;margin-top:8px}
@@ -3473,9 +3548,9 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .jn-lane,.jn-repo{color:var(--txt-3)}
 /* The Jobs sheet (the mkt-scrim modal family). */
 .jobs-card{position:relative;width:min(760px,94vw);max-height:86vh;overflow:auto;background:var(--bg-1);border:1px solid var(--line-strong);border-radius:var(--r-lg);padding:16px 18px 18px;box-shadow:0 20px 60px rgb(var(--sh-rgb) / .5);animation:rise var(--t-slow,.24s) var(--ease-out)}
-.jobs-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;margin-bottom:12px}
+.jobs-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;margin-bottom:12px}
 .jobs-title{display:inline-flex;align-items:center;gap:7px;font-size:15px;font-weight:650;color:var(--txt);white-space:nowrap}
-.jobs-sub{font-size:12px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jobs-sub{font-size:12px;color:var(--txt-3);white-space:normal;line-height:1.4;min-width:0}
 .jobs-body{display:flex;flex-direction:column;gap:14px}
 .jobs-list{display:flex;flex-direction:column;gap:8px}
 .job-row{border:1px solid var(--line);border-radius:10px;background:var(--bg-2);padding:9px 11px;display:flex;flex-direction:column;gap:5px;min-width:0}
@@ -3490,7 +3565,8 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-hist{display:flex;flex-direction:column;gap:2px;border-top:1px dashed var(--line-soft);padding-top:5px}
 .job-run{font-size:11px;color:var(--txt-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-form{border:1px solid var(--line);border-radius:10px;background:var(--bg-2);padding:11px 12px;display:flex;flex-direction:column;gap:8px}
-.job-form-h{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:650;color:var(--txt)}
+.job-form-h{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--txt)}
+.job-form-sub{font-size:11.5px;font-weight:400;color:var(--txt-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* P-JOBEDIT.1 */
 .job-f{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;align-items:start;font-size:12px;color:var(--txt-2)}
 .job-f>span{padding-top:7px;color:var(--txt-3);white-space:nowrap}
 .job-f textarea{resize:vertical;font-family:inherit}
@@ -3500,9 +3576,19 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-days{display:inline-flex;gap:8px;flex-wrap:wrap;font-size:11.5px}
 .job-days label{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}
 .job-next{grid-column:2;font-size:11.5px;color:var(--txt-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
-.job-opts{display:flex;flex-direction:column;gap:4px;min-width:0}
-.job-opts label{display:block;font-size:12px;color:var(--txt-2);line-height:1.6}
+.job-opts{display:flex;flex-direction:column;gap:8px;min-width:0}
+.job-opts label{display:flex;align-items:center;gap:6px;min-height:30px;font-size:12px;color:var(--txt-2);line-height:1.6}
+/* checkbox-row padding-top:5px pairs with .job-f>span padding-top:7px so the rows line up */
+.job-opts label:has(>input[type=checkbox]){align-items:flex-start;min-height:0;padding-top:5px}
+.job-opts label>input[type=checkbox]{flex:none;margin:3px 0 0}
+.job-opts label>span{min-width:0}
+.job-opts .prov-key{flex:none}
 .job-num{width:70px}
+/* P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch above the job list */
+.jobs-wake:empty{display:none}
+.job-wake-switch{display:flex;align-items:center;gap:6px;min-height:30px;font-size:12px;color:var(--txt-2)}
+.job-wake-switch>input{flex:none;margin:0}
+.job-wake-switch>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-form-acts{display:flex;gap:10px;align-items:center}
 .job-form-err{font-size:12px;color:var(--red-txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 
@@ -3837,20 +3923,28 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 
 /* ───────── P-RAIL.AGENTS1: rail header toggle + the Agents view (agents_rail.ts, agents_rail_art.ts) ─────────
    Ported from mockups/agents-rail/a-glass-brick.html (Direction A). The header holds the expand button and, to
-   its right, the mini Lucid toggle. The Agents view keeps the width the metrics view measured (--agr-w, set by
-   agents_rail.ts) and shows at full opacity; the metrics rail keeps its .55 rest opacity. Each Agent box IS the
+   its right, the mini Lucid toggle. The Agents view keeps the metric tiles in flow, invisible and zero height, so
+   the rail's fit-content width is identical in both views and a flip never moves the center column (#790). It
+   shows at full opacity; the metrics rail keeps its .55 rest opacity. Each Agent box IS the
    metric .tile (same shape and size); the art takes the number's slot and the name the label's. */
 .rail-head{display:flex;align-items:center;justify-content:center;gap:6px;flex:none}
-.inspector.rail.agents-view{opacity:1;width:max(96px,var(--agr-w,0px))}
+.inspector.rail.agents-view{opacity:1}
 /* P-RAIL.AGENTS1d: the rail's resting dim moves from the whole panel to its parts, so an Agent with an agent
    working in its folder (.work), or one whose module is open (.hot), stays at full opacity while the rest rest at
    .55; hovering the rail lifts everything, as before. The id selector beats the left nav's
    `#app-inner.sidebar-collapsed .rail` rule, which also matches this panel (both carry .rail). */
 #app-inner .inspector.rail.agents-view{opacity:1}
 .inspector.rail.agents-view .rail-head{transition:opacity var(--t) var(--ease)}
-.inspector.rail.agents-view:not(:hover) :is(.rail-head,.agr-arrow.agr-on,.agr-tile:not(.work):not(.hot):not(:focus-visible)){opacity:.55}
+/* #776: an idle Agent box dims its art, never its caption, so the name keeps >= 4.5:1 at rest; the LED keeps its own opacity:0 */
+.inspector.rail.agents-view:not(:hover) :is(.rail-head,.agr-arrow.agr-on,.agr-tile:not(.work):not(.hot):not(:focus-visible) > :not(.l):not(.agr-led)){opacity:.55}
+/* #776: the idle frame keeps master's .55 dim through its own colours (border, background, shadow at 55% alpha), so the caption is not dimmed */
+.inspector.rail.agents-view:not(:hover) .agr-tile:not(.work):not(.hot):not(:focus-visible){border-color:color-mix(in srgb,var(--line) 55%,transparent)}
+.inspector.rail.agents-view:not(:hover) .agr-tile:not(.work):not(.hot):not(:focus-visible):not(.agr-add){
+  background:linear-gradient(162deg,color-mix(in srgb,var(--bg-3) 55%,transparent),color-mix(in srgb,var(--bg-2) 55%,transparent));
+  box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .025),inset 0 -6px 14px -10px rgb(var(--sh-rgb) / .3),0 2px 6px -4px rgb(var(--sh-rgb) / .275)}
 .inspector.rail.agents-view .metrics-rail{overflow:hidden}
 .inspector.agents-view .rail-tiles{display:none}
+.inspector.rail.agents-view .rail-tiles{display:flex;visibility:hidden;height:0;overflow:hidden;margin-bottom:-6px}
 .agr-view{display:flex;flex-direction:column;gap:6px;flex:1;min-height:0}
 .agr-view[hidden]{display:none}
 /* contain:inline-size: names never widen the rail; they ellipsize inside the box instead (invariant 11). */
@@ -3901,10 +3995,10 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 @keyframes agrTbSpark{0%,100%{opacity:0;transform:scale(.4) rotate(0)}40%{opacity:1;transform:scale(1) rotate(45deg)}75%{opacity:0;transform:scale(.6) rotate(90deg)}}
 
 /* the Agent box: the metric .tile; --tc drives the .tile.changed ring (turn end) in the Agent's color */
-.agr-tile{--tc:var(--G);flex:none;padding:4px 6px;gap:2px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
+.agr-tile{--tc:var(--G);flex:none;padding:4px 3px;gap:2px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
 .agr-tile .agr-art{display:block;flex:none;height:28px;width:auto}
-.agr-tile .l{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.1}
-.agr-tile.work .l{color:var(--txt-2)}
+/* #776: caption 10px at --txt (>= 4.5:1 even on the dimmed idle rail); tight tracking keeps base's character count */
+.agr-tile .l{max-width:100%;overflow:hidden;text-overflow:ellipsis;line-height:1.15;font-size:10px;letter-spacing:-.2px;text-transform:none;color:var(--txt)}
 .agr-tile:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .agr-tile.hot{border-color:color-mix(in srgb,var(--tc) 34%,var(--line));
   box-shadow:inset 0 1px 0 rgb(var(--tint-rgb) / .06),0 10px 22px -12px color-mix(in srgb,var(--tc) 55%,var(--shade)),0 2px 6px -4px rgb(var(--sh-rgb) / .6)}
@@ -3913,7 +4007,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 @keyframes agrLed{0%,100%{opacity:1}50%{opacity:.35}}
 .agr-tile.work .agr-art{filter:drop-shadow(0 0 4px color-mix(in srgb,var(--G) 40%,transparent))}
 .agr-add{--tc:var(--accent-2);border-style:dashed;background:transparent;box-shadow:none}
-.agr-add .l{color:var(--txt-3)}
+.agr-add .l{color:var(--txt-2)}
 .agr-add-art rect{fill:none;stroke:var(--txt-4);stroke-dasharray:3 2.4}
 .agr-add-art path{fill:none;stroke:var(--txt-3);stroke-width:1.8;stroke-linecap:round}
 .agr-add:hover .agr-add-art path{stroke:var(--accent-2)}
@@ -4036,8 +4130,8 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .abd:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .abd-dragging .abd{cursor:grabbing}
 /* P-BUDDY.2: the Agent's name under the brick, no frame (the rail's label type, shadowed to read over any surface) */
-.abd-name{display:block;max-width:96px;margin:2px auto 0;font-size:8px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;line-height:1.15;
-  text-align:center;color:var(--txt-2);text-shadow:0 0 3px var(--bg-0),0 0 6px var(--bg-0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.abd-name{display:block;max-width:128px;margin:2px auto 0;font-size:10px;font-weight:600;letter-spacing:-.2px;text-transform:none;line-height:1.15;
+  text-align:center;color:var(--txt);text-shadow:0 0 3px var(--bg-0),0 0 6px var(--bg-0);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .abd-badge{position:absolute;top:-5px;right:-6px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;font-style:normal;font-size:9.5px;font-weight:700;
   line-height:14px;text-align:center;white-space:nowrap;color:#0a0e12;background:var(--G);box-shadow:0 0 0 1.5px var(--bg-1),0 0 6px var(--G)}
 .abd-badge[hidden]{display:none}
@@ -4223,6 +4317,16 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .agr-sched-note{margin:0 2px;font-size:11px;line-height:1.45;color:var(--txt-3)}
 .agr-sched-note.warn{color:var(--amber-txt)}
 .agr-sched .agr-add-row{margin-top:0;padding:0}
+/* P-AGENT.FOLDER1: Change folder. The same stacked form as Schedule: one full-width field, a three-way choice, one
+   ellipsised line per label (invariant 11). */
+.popover.agr-pop:has(.agr-fold){width:304px}
+.agr-fold{display:flex;flex-direction:column;gap:8px}
+.agr-fold .cfg-lbl{margin-bottom:0}
+.agr-fold .agr-seg{grid-template-columns:repeat(3,minmax(0,1fr))}
+.agr-fold .agr-add-row{margin-top:0;padding:0}
+.agr-fold .agr-fold-pick{justify-content:flex-start}
+.agr-fold .btn-mini svg{flex:none}
+.agr-fold .btn-mini[hidden]{display:none} /* P-AGENT.FOLDER1: Stop shows only while the copy can still be stopped */
 .agr-nub{position:fixed;z-index:96;width:12px;height:12px;background:var(--bg-1);border:1px solid var(--line-strong);transform:rotate(45deg);pointer-events:none;opacity:0;transition:opacity var(--t-fast)}
 .agr-nub.show{opacity:1}
 .agr-nub.l{border-left-color:transparent;border-bottom-color:transparent}
@@ -4329,6 +4433,13 @@ body.set-open .popover{z-index:99}
 .mcpq-foot .prov-key+.btn-mini{margin-left:0}
 /* knowledge graph view (P9.3) */
 .kg{position:relative;width:var(--kg-w,min(900px,70vw));background:var(--bg-1);border-left:1px solid var(--line-soft);display:flex;flex-direction:column;overflow:hidden;animation:slideInR var(--t-slow) var(--ease-out)}
+/* #799: cap Knowledge graph and Agent Builder so the 1fr chat track keeps about 450px (--chat-reserve covers the
+   chat floor plus the rail), net of a right-docked Ask Lucid and an expanded sessions sidebar. Never under the
+   panel's 360px drag minimum: on a window too narrow for both, the panel the user opened stays usable. 100vw is
+   divided by --ui-zoom (set only by the browser fallback's CSS zoom on #app) to stay in the panel's own px. */
+:root{--chat-reserve:580px}
+#knowledge,#agentBuilder{max-width:max(360px,calc(100vw / var(--ui-zoom,1) - var(--chat-reserve) - var(--ask-r-app,0px)))}
+#app-inner:not(.sidebar-collapsed) :is(#knowledge,#agentBuilder){max-width:max(360px,calc(100vw / var(--ui-zoom,1) - var(--chat-reserve) - var(--ask-r-app,0px) - var(--sidebar-w,236px)))}
 /* P-PREVIEW.1 (ADR-0096): in-app browser preview fly-out — reuses the .kg shell but its own width var. */
 /* The preview is HARD-capped at 50vw so the chat + the Electron frame controls always keep at least half the
    window — even if an old saved --preview-w or a drag tried to make it bigger. (P-PREVIEW fly-out cap fix.) */
@@ -4348,6 +4459,14 @@ body.preview-open .thread{font-size:.9em}
    ============================================================================================ */
 #meetings{width:var(--meetings-w,min(520px,40vw))}
 #meetings .set-head{padding-top:6px;padding-bottom:6px}
+/* #804: the title keeps its natural width (the scope label, "Hub not running", stays on one line); the tools take
+   what is left and the search shrinks to 76px first. Past that, the label ellipsizes. width:0 drops the input's
+   intrinsic placeholder width so it never holds the tools wider than the floor. */
+#meetings .set-title{min-width:0;flex:0 1 auto;overflow:hidden;white-space:nowrap;align-items:baseline}
+#meetings .set-title .set-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+#meetings .set-title .ic{flex:none;align-self:center}
+#meetings .kg-tools{flex:1 1 0;flex-wrap:nowrap;gap:6px;margin-left:8px}
+#meetings .kg-tools .kg-search{flex:1 1 0;width:0;min-width:76px;text-overflow:ellipsis}
 .meet-main{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 .meet-body{padding:10px 12px;overflow:auto;flex:0 0 auto;max-height:52%}
 .meet-detail{border-top:1px solid var(--line-soft);padding:10px 12px;overflow:auto;flex:1;min-height:0}
@@ -4653,6 +4772,26 @@ body.preview-open .thread{font-size:.9em}
   padding:3px 7px;font:600 16px/1.2 ui-sans-serif,system-ui,"Segoe UI",sans-serif;outline:none;box-shadow:0 4px 16px -6px rgb(var(--sh-rgb) / .7)}
 .prev-textin::placeholder{color:rgb(var(--tint-rgb) / .4);font-weight:400}
 #prevMarkup.on{border-color:var(--accent-2);color:var(--accent-2);background:color-mix(in srgb,var(--accent-2) 12%,transparent)}
+/* P-PICK.1 (ADR-0786): Pick element. The layer covers the preview body and never takes the pointer, so the page
+   under it gets the hover and the click; only the picked-element card does. Hidden while LUCID captures. */
+#prevPick[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+@container (max-width:640px){.preview-panel #prevPick .bl{display:none}} /* the header stays one row (P-PREVIEW.20); the tooltip names it */
+.pick-layer{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden}
+.pick-layer[hidden],.pick-layer [hidden]{display:none}
+body.lucid-capturing .pick-layer{visibility:hidden}
+.pick-box{position:absolute;box-sizing:border-box;border:2px solid var(--accent);border-radius:3px;background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.pick-tag{position:absolute;max-width:min(360px,calc(100% - 8px));padding:2px 7px;border-radius:5px;background:var(--bg-1);color:var(--accent-2);box-shadow:0 0 0 1px var(--accent),0 4px 12px -6px rgb(var(--sh-rgb) / .6);font:600 11px/16px ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-hint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);max-width:calc(100% - 24px);padding:5px 12px;border-radius:999px;background:color-mix(in srgb,var(--accent) 22%,var(--bg-1));color:var(--txt);font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px -6px rgb(var(--sh-rgb) / .5)}
+.pick-card{position:absolute;width:300px;max-width:calc(100% - 16px);box-sizing:border-box;display:flex;flex-direction:column;gap:8px;padding:12px;pointer-events:auto;background:var(--bg-1);border:1px solid var(--line-strong);border-radius:11px;box-shadow:0 16px 40px -14px rgb(var(--sh-rgb) / .7)}
+.pick-card-title{font-size:12.5px;font-weight:600;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-card-sel{display:block;font:12px/18px ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-card-shot{display:block;max-width:100%;max-height:120px;object-fit:contain;align-self:flex-start;border-radius:6px}
+.pick-card-muted{font-size:11.5px;line-height:1.45;color:var(--txt-2)}
+.pick-card-note{width:100%;box-sizing:border-box;padding:6px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg-2);color:var(--txt);font:inherit;font-size:12.5px;outline:none}
+.pick-card-note:focus{border-color:var(--accent)}
+.pick-card-actions{display:flex;justify-content:flex-end;gap:8px}
+.pick-card-actions .btn-mini{flex:none;white-space:nowrap}
+.pick-card-go{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent)}
 /* the markup tools dropdown */
 @keyframes popfade{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .markup-pop{position:fixed;z-index:1000;min-width:190px;background:var(--bg-1);border:1px solid var(--line-strong);border-radius:11px;
@@ -5112,6 +5251,9 @@ body.preview-open .thread{font-size:.9em}
 .prov-grid>.prov-field>.prov-field-label{grid-column:1 / -1;margin-bottom:-6px}
 .prov-grid>.prov-field>.prov-field-label+*{grid-column:1;justify-content:normal}
 .prov-grid>.prov-field>.prov-field-label+*+:last-child{grid-column:2 / -1}
+.prov-grid>.prov-field>.prov-field-label+:last-child{grid-column:1}
+.prov-grid>.prov-field>.prov-field-label:has(+.prov-field-label){grid-column:1}
+.prov-grid>.prov-field>.prov-field-label+.prov-field-label{grid-column:2 / -1}
 #settings .set-tiles{gap:var(--set-gap-card)}
 .set-coll.open .set-coll-body{display:block;animation:setCollOpen var(--t-slow) var(--ease-out)}
 @keyframes setCollOpen{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
@@ -5178,7 +5320,7 @@ body.preview-open .thread{font-size:.9em}
    family so this card reads as part of Settings, not bolted on. */
 .theme-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:8px}
 .theme-opt{-webkit-app-region:no-drag;display:grid;grid-template-columns:auto minmax(0,1fr);
-  grid-template-areas:"sw nm" "bl bl";gap:4px 9px;align-items:center;
+  grid-template-areas:"sw nm" "bl bl";gap:4px 9px;align-items:center;align-content:start;
   width:100%;min-width:0;text-align:left;padding:9px 11px;
   border:1px solid var(--line);border-radius:9px;background:var(--bg-2);color:var(--txt-2);
   font:inherit;font-size:12.5px;line-height:1.55;cursor:pointer;user-select:none;
@@ -5471,10 +5613,13 @@ body.preview-open .thread{font-size:.9em}
 .provhub-body{padding:14px 20px 20px;overflow:auto}
 .provhub-sec{margin-bottom:16px}
 .provhub-sec:last-child{margin-bottom:0}
+.provhub-sec>.set-note+.prov-row{margin-top:8px}
 .provhub-sec-h{display:flex;align-items:baseline;gap:9px;margin:2px 0 10px}
 .provhub-sec-h b{font-size:12.5px;color:var(--txt)}
 .provhub-sec-h span{font-size:11px;color:var(--txt-3)}
 .provhub-sec-h .btn-link{margin-left:auto;font-size:11.5px}
+/* #797: font:inherit took the card body size; match .prov-hint 11px and center the icon */
+.prov-row>.btn-link[data-guide]{font-size:11px;display:inline-flex;align-items:center;gap:4px}
 .provhub-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
 .provhub-item{border:1px solid var(--line);border-radius:11px;background:var(--bg-2);overflow:hidden;transition:border-color var(--t),box-shadow var(--t)}
 .provhub-item:hover{border-color:var(--line-strong)}
@@ -5598,6 +5743,38 @@ body.preview-open .thread{font-size:.9em}
 .net-held-t{font-weight:600;color:var(--txt-2)}
 .net-held-d{color:var(--txt-3)}
 .net-pop-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+/* P-USAGE.1 (ADR-0790): the status-bar usage meter and its popover. Amber from 80% (data-level="warn"), red at the
+   limit. Reuses the network popover's rows; each text run is its own element. */
+.usage-seg{gap:6px;min-width:0;max-width:320px}
+.usage-seg .usage-txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.usage-seg.stale .usage-txt{opacity:.7}
+.usage-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--txt-4)}
+[data-level="ok"]>.usage-dot{background:var(--green)}
+[data-level="warn"]>.usage-dot{background:var(--amber)}
+[data-level="limit"]>.usage-dot{background:var(--red)}
+.usage-seg[data-level="warn"] .usage-txt{color:var(--amber-txt)}
+.usage-seg[data-level="limit"] .usage-txt{color:var(--red-txt)}
+.usage-pop{padding:10px 12px;min-width:320px;max-width:400px;display:flex;flex-direction:column;gap:6px}
+.usage-prov{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg-2)}
+.usage-prov[data-level="warn"]{border-color:color-mix(in srgb,var(--amber) 45%,var(--line))}
+.usage-prov[data-level="limit"]{border-color:color-mix(in srgb,var(--red) 45%,var(--line))}
+.usage-prov-h{display:flex;align-items:center;gap:6px}
+.usage-prov-name{flex:1;min-width:0;font-weight:600;color:var(--txt-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.usage-chip{flex:none;white-space:nowrap;font-size:10.5px;padding:1px 6px;border-radius:6px;background:var(--bg-3);color:var(--txt-3)}
+.usage-prov[data-level="warn"] .usage-chip.lvl{background:rgb(var(--amber-rgb) / .18);color:var(--amber-txt)}
+.usage-prov[data-level="limit"] .usage-chip.lvl{background:rgb(var(--red-rgb) / .18);color:var(--red-txt)}
+.usage-win{display:flex;flex-direction:column;gap:3px;padding:2px 0}
+.usage-win-top{display:flex;justify-content:space-between;gap:12px;font-size:12px}
+.usage-win-label{min-width:0;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.usage-win-pct{flex:none;white-space:nowrap;color:var(--txt-2);font-variant-numeric:tabular-nums}
+.usage-win[data-level="warn"] .usage-win-pct{color:var(--amber-txt)}
+.usage-win[data-level="limit"] .usage-win-pct{color:var(--red-txt)}
+.usage-bar{height:5px;border-radius:3px;background:var(--bg-sunk);overflow:hidden}
+.usage-bar>span{display:block;height:100%;background:var(--green)}
+.usage-win[data-level="warn"] .usage-bar>span{background:var(--amber)}
+.usage-win[data-level="limit"] .usage-bar>span{background:var(--red)}
+.usage-win-reset{font-size:11.5px;color:var(--txt-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.usage-pop-note{font-size:11.5px;line-height:1.45;color:var(--txt-4)}
 .netwait-card{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-left:3px solid var(--blue);border-radius:10px;padding:10px 12px;background:rgb(var(--blue-rgb) / .06)}
 .netwait-card.sent{border-left-color:var(--green);background:rgb(var(--green-rgb) / .05)}
 .netwait-h{display:flex;align-items:center;gap:6px;font-weight:600;color:var(--txt-1)}
@@ -5618,7 +5795,7 @@ body.preview-open .thread{font-size:.9em}
 .prov-hint{margin-top:2px;font-size:11px;color:var(--txt-3);line-height:1.45;display:flex;gap:5px;align-items:flex-start}
 .prov-hint svg{flex:none;margin-top:1px;opacity:.7}
 .prov-hint>span{flex:1;min-width:0;overflow-wrap:anywhere}
-.prov-hint a{color:var(--accent-2);text-decoration:underline}
+.prov-hint a{color:var(--accent-2);text-decoration:underline;white-space:nowrap}
 /* P-NETWL.2 (ADR-0106): whitelist add-form controls as a balanced 2x2 GRID. `minmax(0,1fr)` lets each cell
    shrink with the panel (no overflow/clipping ever), and equal tracks keep the pair-of-selects layout even at
    any width - then a single column on a very narrow panel. Selects need min-width:0 so a cell can shrink. */
@@ -5924,7 +6101,13 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .import-pill.stalled .import-pill-text{color:var(--amber)}
 
 /* P-AGENT.2b (ADR-0129): the Agent Builder workflow canvas. Reuses .kg layout (aside + header + canvas). */
-.ab-panel .ab-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+/* #800 (supersedes #799's wrap here): title on one line, tools on one row; overflow moves into the More menu. */
+.ab-panel .set-head{gap:12px}
+.ab-panel .set-title{flex:none;white-space:nowrap}
+.ab-panel .ab-tools{display:flex;flex-wrap:nowrap;gap:6px;align-items:center;flex:1;min-width:0;overflow:hidden;justify-content:flex-end;padding:3px;margin:-3px -3px -3px 0}
+.ab-panel .ab-tools>button{flex:none;white-space:nowrap}
+.markup-pop.ab-more{display:flex;flex-direction:column;gap:2px;padding:5px;width:max-content}
+.ab-more .ab-add,.ab-more .ab-btn{text-align:left;white-space:nowrap}
 .ab-add,.ab-btn{font:inherit;font-size:12px;color:var(--txt-2);background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-sm);padding:4px 9px;cursor:pointer;transition:background var(--t-fast),color var(--t-fast),border-color var(--t-fast)}
 .ab-add:hover,.ab-btn:hover{background:var(--bg-3);color:var(--txt)}
 .ab-add{color:var(--txt-3)}
@@ -6009,8 +6192,15 @@ pre:hover .code-copy-btn,pre:focus-within .code-copy-btn{opacity:1}
 .lp-row{display:flex;align-items:center;gap:8px;padding:8px 10px}
 .lp-rekey{display:flex;gap:6px;align-items:center;padding:8px 10px;border-top:1px solid var(--line)}
 .lp-rekey-input{flex:1;min-width:0}
+/* P-LOCAL.8: the in-row host confirm for a model endpoint file: a prose note block, then its buttons. */
+.lp-me-confirm{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
 .lp-meta{flex:1;min-width:0}
-.lp-name{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--txt);font-weight:600}
+.lp-name{display:flex;align-items:center;gap:7px;min-width:0;font-size:12.5px;color:var(--txt);font-weight:600}
+/* P-LOCAL.8 (invariant 11): in a narrow row the name and its status pill both ellipsize (full text in `title`)
+   instead of the pill running into the row's button; the button never shrinks. */
+.lp-name-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lp-name>.lp-pill{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lp-row>.btn-mini,.lp-row>.lp-pill{flex:none;white-space:nowrap}
 .lp-sub{font-size:11.5px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .lp-pill{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid var(--line)}
 .lp-pill.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,transparent);background:color-mix(in srgb,var(--green) 12%,transparent)}
@@ -6268,6 +6458,8 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .share-dock{position:fixed;z-index:55;display:flex;flex-direction:column;min-width:296px;min-height:200px;
   background:var(--bg-1);border:1px solid var(--line);border-radius:12px;overflow:hidden;
   box-shadow:0 18px 48px rgb(var(--sh-rgb) / .5),0 2px 0 rgb(var(--tint-rgb) / .02) inset;animation:fade .12s ease}
+/* P-FLEET.MIN1 (ADR-0751): the genie (dock_genie.ts) takes no clicks while it runs. */
+.share-dock.genie-anim{pointer-events:none;will-change:transform,clip-path,opacity}
 .share-dock.snap-right{border-right-width:2px;border-right-color:var(--accent)}
 .share-dock.snap-left{border-left-width:2px;border-left-color:var(--accent)}
 .share-dock.dragging{opacity:.94;box-shadow:0 26px 60px rgb(var(--sh-rgb) / .6);cursor:grabbing;user-select:none}
@@ -6298,9 +6490,13 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .share-dock-count:hover{border-color:var(--accent);color:var(--txt)}
 .sd-live-dot{width:8px;height:8px;border-radius:50%;background:var(--txt-4);flex:none;transition:background .2s}
 .sd-live-dot.on{background:var(--green);box-shadow:0 0 7px var(--green);animation:sharePulse 1.8s ease-in-out infinite}
-.share-dock-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;flex:none;
-  border-radius:7px;color:var(--txt-3);background:transparent;cursor:pointer}
+.share-dock-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;flex:none;padding:0;
+  border-radius:7px;color:var(--txt-3);background:transparent;cursor:pointer;
+  /* P-FLEET.MIN1: above the corner resize handle (z 3), whose 15px square reached over the button's top-right
+     corner; the corner still resizes from the 8px band outside the button. */
+  position:relative;z-index:4}
 .share-dock-btn:hover{background:var(--bg-0);color:var(--txt)}
+.share-dock:focus{outline:none} /* #806: a dock takes focus on open so Esc reaches it; the dialog itself draws no ring */
 .share-dock-btn .sd-up{transform:rotate(0)}
 /* participant dropdown (by email) under the count badge */
 .share-dock-people{position:absolute;top:42px;right:8px;left:8px;z-index:2;max-height:200px;overflow:auto;
@@ -6346,9 +6542,12 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .share-dock-rz.sw{left:0;bottom:0;width:15px;height:15px;cursor:nesw-resize}
 /* minimized pill (P-REMOTE.11: lives INSIDE the status bar, to the right of the trivia ticker - not floating
    above it). Re-adopted after every renderStatus innerHTML swap, like the ticker, so no fade-flicker. */
-.share-dock-pill{flex:none;margin-left:8px;display:inline-flex;align-items:center;gap:6px;
+.share-dock-pill{flex:none;margin-left:8px;display:inline-flex;align-items:center;gap:6px;position:relative;
   height:22px;padding:0 10px;border-radius:20px;background:var(--bg-2);border:1px solid var(--line);color:var(--txt);
   font-size:11.5px;font-weight:700;cursor:pointer;transition:border-color var(--t-fast) var(--ease),background var(--t-fast) var(--ease)}
+/* P-FLEET.MIN1: the hit area runs past the pill's edges to most of the status bar's height, so the pill is easy to
+   hit; the 8px between pills keeps neighbors from overlapping. */
+.share-dock-pill::before{content:"";position:absolute;inset:-4px -3px}
 .share-dock-pill:hover{border-color:var(--accent);background:var(--bg-1)}
 .share-dock-pill.live{border-color:color-mix(in srgb,var(--green) 45%,var(--line))}
 .share-dock-pill .sd-up{color:var(--accent-2)}
@@ -6817,7 +7016,13 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
    blocked on me?" without reopening the panel. Each pip owns its own hover naming the lanes.
    The dot colors are taken from the SAME lane-<status> custom properties the cards use (--lane), so the
    two surfaces can never drift apart. */
-#fleetDockPill.attn{border-color:var(--red);position:relative}
+#fleetDockPill.attn{border-color:var(--red)}
+/* P-FLEET.MIN1 (ADR-0751): a bigger target than the share pills (it is the way back to every agent), and a pop
+   as the minimizing dock lands in it (only added when the dock animated; dock_genie.ts gates that). */
+#fleetDockPill{height:24px;padding:0 12px;gap:7px}
+#fleetDockPill.genie-land{animation:genie-land .4s cubic-bezier(.3,1.5,.5,1)}
+@keyframes genie-land{0%{transform:scale(.86);border-color:var(--accent)}55%{transform:scale(1.12)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){#fleetDockPill.genie-land{animation:none}}
 .fleet-pips{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
 .fleet-pip{--lane:var(--txt-4);--lane-dim:color-mix(in srgb,var(--txt-4) 30%,transparent);display:inline-flex;align-items:center;gap:3px;flex:none;cursor:pointer}
 .fleet-pip i{width:7px;height:7px;border-radius:50%;flex:none;background:var(--lane);box-shadow:0 0 6px var(--lane-dim)}
@@ -7847,7 +8052,10 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
     radial-gradient(46% 40% at 84% 14%,rgb(var(--accent-rgb) / .05),transparent 60%);
   animation:orbitNebula 16s ease-in-out infinite alternate}
 @keyframes orbitNebula{from{opacity:.75;transform:scale(1)}to{opacity:1;transform:scale(1.04)}}
-.orbit-head{position:relative;display:flex;align-items:center;gap:12px;padding:12px 16px;
+/* P-ASKLUCID.EDGE1: the header WRAPS (the P-KGMARKET.5 lesson): a no-wrap row of a dozen controls hung its right
+   end (Grid, the default-view pin, Close) off a narrow window or under a docked Ask Lucid. Wrapped rows stay
+   right-aligned under the controls they continue. */
+.orbit-head{position:relative;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:12px;row-gap:8px;padding:12px 16px;
   border-bottom:1px solid var(--line-soft)}
 .orbit-title{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--txt)}
 .orbit-title .ic{color:var(--accent)}
@@ -7991,22 +8199,36 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
   color:var(--txt-3);font-size:12.5px;animation:rise var(--t-slow) var(--ease-out)}
 .orbit-empty p{margin:0}
 /* ── P-FLEET.L17: the spoke takeover banner ── */
-/* Fixed at the top of the SCREEN (not the composer) so "which spoke am I on" survives any scroll. Sits
-   under .popover (95) so its own switch menu opens above it. */
-.spoke-banner{position:fixed;top:48px;left:50%;z-index:94;display:flex;align-items:center;gap:9px;
+/* Floats at the top of the chat COLUMN (main.center, which never scrolls; the thread scrolls inside it), so
+   "which spoke am I on" survives any scroll and a side panel or the right rail beside the chat is never under
+   it. Sits under .popover (95) so its own switch menu opens above it. */
+/* Centered with left/right 0 + auto margins (not left:50% + translate, which caps a shrink-to-fit box at half
+   the column): it is never wider than the column less 8px a side, and the name and repo chip ellipsize. */
+.spoke-banner{position:absolute;top:8px;left:0;right:0;margin:0 auto;width:fit-content;z-index:94;display:flex;align-items:center;gap:9px;
+  max-width:calc(100% - 16px);box-sizing:border-box;min-width:0;
   padding:6px 8px 6px 14px;border-radius:999px;
   border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));
   background:color-mix(in srgb,var(--accent) 12%,var(--bg-1));
   box-shadow:0 8px 30px -8px rgb(var(--accent-rgb) / .5),var(--shadow-md);
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-  opacity:0;transform:translate(-50%,-16px);
+  opacity:0;transform:translateY(-16px);
   transition:opacity 240ms var(--ease-out),transform 240ms var(--spring)}
-.spoke-banner.show{opacity:1;transform:translate(-50%,0)}
+.spoke-banner.show{opacity:1;transform:none}
+/* The CUI notice is the column's first row and wraps at narrow widths: the banner floats 8px under its
+   measured height (--cui-h, set by fleet_orbit.ts from a ResizeObserver), never over its second line. */
+.center:has(> .cui-banner:not([hidden])) > .spoke-banner{top:calc(var(--cui-h,33px) + 8px)}
+/* Docked into the header of a full-screen view (Orbit, Visualize, Knowledge World): one more item in that
+   header's row, which wraps around it, so it never covers the view's own buttons. */
+.spoke-banner.docked,.spoke-banner.docked.show{position:relative;top:auto;left:auto;right:auto;margin:0;z-index:auto;flex:0 1 auto;min-width:0;max-width:100%;
+  transform:none;transition:opacity 240ms var(--ease-out);backdrop-filter:none;-webkit-backdrop-filter:none;
+  box-shadow:0 4px 18px -8px rgb(var(--accent-rgb) / .5)}
+/* In a header the beacon and name already say it, and the row is crowded: the kicker is the first thing to go. */
+.spoke-banner.docked .spoke-kicker{display:none}
 .spoke-beacon{position:relative;flex:none;width:9px;height:9px;border-radius:50%;background:var(--accent)}
 .spoke-beacon::after{content:"";position:absolute;inset:-3px;border-radius:50%;
   border:1px solid rgb(var(--accent-rgb) / .7);animation:orbitPing 2.2s var(--ease-out) infinite}
 .spoke-kicker{font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--txt-3);white-space:nowrap}
-.spoke-name{font-size:13px;color:var(--txt);max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spoke-name{font-size:13px;color:var(--txt);flex:0 1 auto;min-width:4ch;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .spoke-menu-btn{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none;
   border:1px solid var(--line);border-radius:999px;background:var(--bg-1);color:var(--txt-2);
   font-size:11px;padding:3px 10px;cursor:pointer;transition:color var(--t),border-color var(--t)}
@@ -8046,7 +8268,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 }
 
 /* ── P-FLEET.L17: spoke vitals - THIS lane's security + memory, on the takeover banner ────────────── */
-.spoke-vitals{display:inline-flex;align-items:center;gap:5px;flex:none}
+.spoke-vitals{display:inline-flex;align-items:center;gap:6px;flex:none}
 .spoke-chip{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex:none;
   border:1px solid var(--line);border-radius:999px;background:var(--bg-1);color:var(--txt-3);
   font-size:10px;padding:2px 8px;cursor:pointer;transition:color var(--t),border-color var(--t)}
@@ -8689,8 +8911,9 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .repo-chip .rc-branch{flex:none;max-width:16ch;overflow:hidden;text-overflow:ellipsis;font-family:var(--mono);font-size:.92em;
   color:var(--txt-2);background:var(--bg-1);border:1px solid var(--line-soft);border-radius:5px;padding:0 5px}
 .repo-chip .rc-slug{flex:0 1 auto;min-width:6ch;overflow:hidden;text-overflow:ellipsis;color:var(--green)}
-.repo-chip>.ic:nth-of-type(2){color:var(--green)}
-.titlebar .tb-chip.repo-chip{max-width:min(460px,34vw);gap:6px;flex:0 1 auto;min-width:7rem}
+.repo-chip .rc-push{display:inline-flex;align-items:center;gap:5px;flex:0 1 auto;min-width:0;overflow:hidden}
+.repo-chip .rc-push>.ic{flex:none;color:var(--green)}
+.titlebar .tb-chip.repo-chip{max-width:min(460px,34vw);column-gap:6px;flex:0 1 auto;min-width:7rem}
 .titlebar .tb-chip.repo-chip.rc-on-lane{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
 /* sidebar workspace bar: the workspace on top, the repo + push target under it */
 .ws-bar{flex-direction:column;align-items:stretch;gap:3px}
@@ -8705,7 +8928,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* orbit spoke card, hub, spoke banner */
 .orbit-repo{display:flex;font-size:10px}
 .orbit-hub-repo{display:inline-flex;max-width:124px;font-size:9.5px}
-.spoke-repo{flex:0 1 auto;max-width:360px;border:1px solid var(--line);border-radius:999px;background:var(--bg-1);
+.spoke-repo{flex:0 1 auto;min-width:0;max-width:360px;border:1px solid var(--line);border-radius:999px;background:var(--bg-1);
   padding:2px 9px;font:inherit;font-size:11px;cursor:pointer}
 .spoke-repo:hover{border-color:var(--accent-2)}
 /* the details card (inside .popover) */
@@ -8827,9 +9050,20 @@ html.ask-r .body,html.ask-r .statusbar{margin-right:var(--ask-r-app,0px)}
 html.ask-b .statusbar{margin-bottom:var(--ask-b-app,0px)}
 html.ask-r #toasts{right:calc(var(--ask-r,0px) + 18px)}
 /* P-ASKPLUS.1: the full-window views (Visualize, Fleet Orbit) give way too, so a docked Ask Lucid never covers
-   their header controls (Close, View, the style switch). */
-html.ask-r .viz-view,html.ask-r .orbit-view{right:var(--ask-r-app,0px)}
-html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b-app,0px)}
+   their header controls (Close, View, the style switch).
+   P-ASKLUCID.EDGE1: they are children of <body>, outside the zoomed app root, so they give way by the dock's own
+   viewport width (--ask-r), not the zoom-corrected one (that left their right end, the Close button, under him). */
+html.ask-r .viz-view,html.ask-r .orbit-view{right:var(--ask-r,0px)}
+html.ask-b .viz-view,html.ask-b .orbit-view{bottom:var(--ask-b,0px)}
+/* P-LOCAL.8: Settings (moved to <body> by init, so the viewport lengths apply) gives way as well. Open Settings counts
+   as an overlay of the right rail, so a right dock takes the edge and reserves --ask-r while it is up. The window
+   layout re-centres in what is left; the panel layout sits beside the dock. */
+html.ask-r #settings{right:var(--ask-r,0px)}
+html.ask-b #settings{bottom:var(--ask-b,0px)}
+/* The panel layout keeps its left edge on screen: 560px, or whatever the dock leaves when that is less. */
+html.ask-r #settings[data-layout="panel"]{width:min(560px,calc(100vw - var(--ask-r,0px)))}
+html.ask-r #settings[data-layout="window"]{width:min(1100px,calc(94vw - var(--ask-r,0px)))}
+html.ask-b #settings[data-layout="window"]{height:min(760px,calc(100vh - 64px - var(--ask-b,0px)))}
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 
@@ -8917,7 +9151,9 @@ body.ald-dragging .ald-head{cursor:grabbing}
 .al-welcome{margin:auto 0;padding:6px 2px}
 .al-welcome-h{font-size:15px;font-weight:700;color:var(--txt);margin-bottom:6px}
 .al-welcome-d{font-size:12.5px;line-height:1.5;color:var(--txt-2);margin-bottom:12px}
-.al-sugs{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+/* #782: wrap content-sized pills; a fixed auto-fill grid left empty tracks while labels truncated */
+.al-sugs{display:flex;flex-wrap:wrap;gap:8px}
+.al-sugs>.al-sug{flex:0 1 auto;min-width:0;max-width:100%}
 .al-sug{display:block;text-align:left;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg-2);color:var(--txt-1);font:inherit;font-size:12.5px;cursor:pointer;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:border-color var(--t),background var(--t)}
 .al-sug:hover{border-color:var(--accent-2);background:var(--bg-3)}
@@ -9344,6 +9580,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel .fleet-jump{right:12px}
 .viz-panel .fleet-queue{padding:5px 8px;border:1px solid var(--line-soft);border-radius:8px}
 .viz-panel .fleet-attach{gap:8px;padding:8px 6px 2px;border-top:0}
+.viz-panel .fleet-files{padding:2px 0;border-top:0}
 .viz-panel .fleet-compose{align-items:flex-end;gap:6px;padding:0;border-top:0;margin:0}
 .viz-panel .fleet-input{min-height:30px;max-height:120px;font-size:12px}
 .viz-panel .fleet-compose .fleet-card-btn{width:28px;height:28px}
@@ -9371,7 +9608,7 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel-tabs{align-self:flex-start}
 .viz-panel-tabs button{display:inline-flex;align-items:center;gap:5px}
 .viz-panel:not(.talk) .viz-talk{display:none}
-.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-form]{display:none}
+.viz-panel.talk .fleet-out-wrap,.viz-panel.talk [data-viz-panel-queue],.viz-panel.talk [data-viz-panel-attach],.viz-panel.talk [data-viz-panel-files],.viz-panel.talk [data-viz-panel-wave],.viz-panel.talk [data-viz-panel-form]{display:none}
 .viz-talk{display:flex;flex-direction:column;gap:8px;min-height:0}
 .viz-panel.sized .viz-panel-card>.viz-talk{flex:1 1 0;min-height:0}
 .viz-talk-voice{display:flex;align-items:center;gap:8px;min-width:0}
@@ -11515,3 +11752,115 @@ textarea.kgw-harp-in{resize:vertical;min-height:44px;font-family:var(--mono);fon
 /* the tour's capture (capture_kgw_tour.mjs, sample grove only): HUD text out of the picture */
 .kgw-view[data-kgw-shot="hint"] .kgw-hint,
 .kgw-view[data-kgw-shot="clean"] :is(.kgw-hint,.kgw-prompt,.kgw-fish,.kgw-fish-card,.kgw-roast-chip,.kgw-tip,.kgw-points-toasts){visibility:hidden}
+/* P-ATTN.1 (ADR-0781): the "Needs you" bell in the title bar and its dropdown (attention_bell.ts). The count is one
+   nowrap pill; the dropdown reuses the .cfg-opt rows (name ellipsizes, kind and age stay one line). */
+.titlebar .tb-attn{padding:4px 8px;gap:4px}
+.titlebar .tb-attn[hidden]{display:none}
+.titlebar .tb-attn.has-attn{border-color:color-mix(in srgb,var(--amber) 55%,transparent);color:var(--txt)}
+.titlebar .tb-attn.has-attn .ic{color:var(--amber);opacity:1}
+.tb-attn .attn-count{flex:none;min-width:16px;padding:0 5px;border-radius:999px;background:var(--amber);color:var(--on-amber);
+  font-size:10.5px;font-weight:700;line-height:16px;text-align:center;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tb-attn .attn-count[hidden]{display:none}
+.attn-pop .attn-menu{padding:12px 12px 10px}
+.attn-pop .attn-menu .cfg-lbl{margin-bottom:8px}
+.attn-pop .cfg-list{display:flex;flex-direction:column;gap:2px}
+.attn-pop .attn-row .tick{opacity:.9}
+.attn-pop .attn-row[data-kind="needs-approval"] .tick{color:var(--amber)}
+.attn-pop .attn-row[data-kind="needs-input"] .tick{color:var(--cyan)}
+.attn-pop .attn-row[data-kind="stuck"] .tick,.attn-pop .attn-row[data-kind="failed"] .tick{color:var(--red)}
+.attn-pop .attn-row[data-kind="done"] .tick{color:var(--green)}
+.attn-pop .attn-row .id{max-width:48%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.attn-pop .attn-row:focus-visible{outline:2px solid var(--accent-2);outline-offset:-2px}
+.attn-pop .attn-empty{padding:10px;color:var(--txt-3);font-size:12.5px}
+.attn-pop .attn-foot{display:flex;justify-content:flex-end;margin-top:10px;padding-top:10px;border-top:1px solid var(--line-soft)}
+.attn-pop .attn-clear{border:1px solid var(--line);background:var(--bg-2);color:var(--txt-2);border-radius:999px;padding:4px 12px;
+  font-size:12px;cursor:pointer;white-space:nowrap}
+.attn-pop .attn-clear:hover{color:var(--txt);border-color:var(--line-strong)}
+/* P-GITAI.1 (ADR-0783): an agent's commit panel (desktop/renderer/git_ai_panel.ts) inside the anchored popover, opened
+   from Commit in the Review changes footer and lifted one layer above that dialog (popoverLayer, no z-index here).
+   Every section is one column with one even gap; the message box and the hook output share the full width. */
+.gitai .cfg-sec{display:flex;flex-direction:column;gap:10px}
+.gitai [hidden]{display:none}
+.gitai .cfg-lbl{margin-bottom:0}
+.gitai .cfg-lbl .gitai-branch{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gitai-text{margin:0;font-size:12px;line-height:1.45;color:var(--txt-2)}
+.gitai-text[data-tone="bad"]{color:var(--red-txt)}
+.gitai-text[data-tone="ok"]{color:var(--green-txt)}
+.gitai-hint{font-size:11px;color:var(--txt-3)}
+.gitai-files{list-style:none;margin:0;padding:0;max-height:96px;overflow-y:auto;font:11px/1.6 var(--mono);color:var(--txt-2)}
+.gitai-files li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gitai-msg{width:100%;box-sizing:border-box;min-height:84px;resize:vertical;font:12px/1.45 var(--mono);color:var(--txt);
+  background:var(--bg-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.gitai-msg:focus{outline:none;border-color:var(--line-strong)}
+.gitai-out{margin:0;width:100%;box-sizing:border-box;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+  font:11px/1.45 var(--mono);color:var(--txt-2);background:var(--bg-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.gitai-acts{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+
+/* P-DIFFNOTE.1 (ADR-0782): Review changes on a Fleet lane (lane_review_panel.ts). The dialog rides .modal-ov; the
+   diff scrolls on the left, the notes list sits on the right (under it in a narrow window). Labels (paths, note
+   places, the lane name, the footer line) stay on one line and ellipsize; code lines wrap inside their column. The
+   gutter "+" shows only on the row under the pointer, so no two of them ever sit side by side. */
+.dnr-panel{width:min(1180px,96vw);height:min(860px,92vh);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;
+  background:linear-gradient(180deg,var(--bg-2),var(--bg-1));border:1px solid var(--line);border-radius:14px;outline:none;
+  box-shadow:0 24px 60px -20px rgb(var(--sh-rgb) / .7),0 0 0 1px var(--accent-dim);animation:rise var(--t-slow) var(--ease-out);overflow:hidden}
+.dnr-head{display:flex;align-items:center;gap:10px;padding:12px 14px 4px}
+.dnr-title{flex:none;font-size:15px;font-weight:650;color:var(--txt);white-space:nowrap}
+.dnr-lane{flex:1;min-width:0;font-size:12.5px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dnr-icon-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border:0;border-radius:7px;
+  background:transparent;color:var(--txt-2);cursor:pointer}
+.dnr-icon-btn:hover{background:var(--bg-3);color:var(--txt)}
+.dnr-base{padding:0 14px 10px;font-size:12px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-bottom:1px solid var(--line)}
+.dnr-body{display:grid;grid-template-columns:minmax(0,1fr) 300px;min-height:0}
+.dnr-diff{overflow:auto;padding:12px;min-height:0}
+.dnr-empty{margin:24px 8px;color:var(--txt-3);font-size:13px}
+.dnr-file{border:1px solid var(--line);border-radius:9px;margin:0 0 12px;background:var(--bg-1)}
+.dnr-file-h{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.dnr-path{flex:1;min-width:0;font:12px/1.4 var(--mono);color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dnr-st{flex:none;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:rgb(var(--tint-rgb) / .07);color:var(--txt-3);white-space:nowrap}
+.dnr-st[data-st="added"],.dnr-st[data-st="untracked"]{color:var(--green-txt)}
+.dnr-st[data-st="deleted"]{color:var(--red-txt)}
+.dnr-count{flex:none;font:11px/1.4 var(--mono);color:var(--txt-3);white-space:nowrap}
+.dnr-file-note{margin:8px 10px;font-size:12px;color:var(--txt-3)}
+.dnr-hunk{margin:8px;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.dnr-hh{padding:3px 10px;font:11px/1.5 var(--mono);color:var(--txt-3);background:rgb(var(--tint-rgb) / .04);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dnr-row{display:grid;grid-template-columns:24px 42px 42px minmax(0,1fr);align-items:start;font:12px/20px var(--mono);color:var(--txt-2)}
+.dnr-row[data-kind="add"]{background:rgb(var(--green-rgb) / .10)}
+.dnr-row[data-kind="del"]{background:rgb(var(--red-rgb) / .10)}
+.dnr-row.noted{box-shadow:inset 3px 0 0 var(--amber)}
+.dnr-row.sel{background:rgb(var(--accent-rgb) / .24)}
+.dnr-plus{width:16px;height:16px;margin:2px 4px;padding:0;border:0;border-radius:5px;display:grid;place-items:center;
+  background:var(--accent);color:var(--on-fill);font:700 12px/1 var(--mono);cursor:pointer;opacity:0;transition:opacity var(--t)}
+.dnr-row:hover .dnr-plus{opacity:1}
+.dnr-plus:focus{opacity:1}
+.dnr-plus:focus-visible{opacity:1;outline:2px solid var(--accent-2);outline-offset:1px}
+.dnr-no{padding-right:8px;text-align:right;color:var(--txt-4);user-select:none;white-space:nowrap}
+.dnr-code{padding-right:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.dnr-box{margin:8px 10px 10px 32px;padding:10px;border:1px solid var(--accent);border-radius:9px;background:var(--bg-2)}
+.dnr-box-h{margin-bottom:6px;font:11.5px/1.4 var(--mono);color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dnr-input{display:block;width:100%;box-sizing:border-box;min-height:58px;resize:vertical;padding:6px 8px;border:1px solid var(--line);border-radius:7px;
+  background:var(--bg-1);color:var(--txt);font:12.5px/1.45 inherit}
+.dnr-input:focus{outline:none;border-color:var(--accent)}
+.dnr-box-act,.dnr-note-act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+.dnr-side{display:flex;flex-direction:column;min-height:0;overflow:auto;padding:12px;border-left:1px solid var(--line)}
+.dnr-side-h{font-size:12.5px;font-weight:650;color:var(--txt)}
+.dnr-hint{margin:4px 0 10px;font-size:11.5px;line-height:1.5;color:var(--txt-3)}
+.dnr-notes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.dnr-none{font-size:12px;color:var(--txt-4)}
+.dnr-note{padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg-1)}
+.dnr-note-loc{display:block;width:100%;padding:0;border:0;background:transparent;text-align:left;cursor:pointer;
+  font:11.5px/1.5 var(--mono);color:var(--accent-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dnr-note-loc:hover{text-decoration:underline}
+.dnr-note-text{margin:4px 0 0;font-size:12.5px;line-height:1.45;color:var(--txt-2);white-space:pre-wrap;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.dnr-note-stale{margin:4px 0 0;font-size:11px;color:var(--amber)}
+.dnr-note .dnr-input{margin-top:6px}
+.dnr-foot{display:flex;align-items:center;gap:12px;padding:10px 14px;border-top:1px solid var(--line)}
+.dnr-msg{flex:1;min-width:0;font-size:12px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dnr-msg[data-tone="warn"]{color:var(--amber)}
+.dnr-commit,.dnr-send{flex:none;padding:6px 14px;white-space:nowrap}
+.dnr-commit{display:inline-flex;align-items:center;gap:6px}
+@media (max-width:980px){
+  .dnr-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(150px,36%)}
+  .dnr-side{border-left:0;border-top:1px solid var(--line)}
+}
+@media (prefers-reduced-motion:reduce){.dnr-panel{animation:none}.dnr-plus{transition:none}}

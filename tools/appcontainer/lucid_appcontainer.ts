@@ -25,6 +25,7 @@
 import { dlopen, FFIType, ptr, read as ffiRead, toArrayBuffer, CString, type Pointer } from "bun:ffi";
 import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
+import { system32Exe } from "../../desktop/exe_path.ts";
 
 // ── the flag contract (mirrors harness/runs/sandbox_exec.ts appContainerArgs) ─────────────────────────
 export interface HelperPlan {
@@ -193,7 +194,7 @@ function fileRights(mask: number): number {
  *   ACL:  +0 rev u8, +1 pad, +2 AclSize u16, +4 AceCount u16, +6 pad; ACEs from +8.
  *   ACE:  +0 AceType u8 (0 allow, 1 deny), +1 AceFlags u8, +2 AceSize u16, +4 Mask u32, +8 SID.
  */
-export function aclAlreadyGrants(acl: Uint8Array, sid: Uint8Array, mode: "rw" | "rx"): boolean {
+export function aclAlreadyGrants(acl: Uint8Array, sid: Uint8Array, mode: "rw" | "rx", explicitOnly = false): boolean {
   if (acl.length < 8 || sid.length < 8) return false;
   const dv = new DataView(acl.buffer, acl.byteOffset, acl.byteLength);
   const count = dv.getUint16(4, true);
@@ -206,7 +207,7 @@ export function aclAlreadyGrants(acl: Uint8Array, sid: Uint8Array, mode: "rw" | 
     const aceSid = acl.subarray(off + 8, off + 8 + sid.length);
     if (aceSid.length === sid.length && aceSid.every((b, j) => b === sid[j])) {
       if (type === 1) return false; // ACCESS_DENIED for the container: let the grant path handle it
-      if (type === 0) {
+      if (type === 0 && (!explicitOnly || !(flags & 0x10))) {
         const rights = fileRights(dv.getUint32(off + 4, true));
         if (!(flags & 0x08)) here |= rights; // not INHERIT_ONLY: applies to this object
         if ((flags & 0x03) === 0x03 && !(flags & 0x04)) inherits |= rights; // OI|CI, propagates all the way down
@@ -326,6 +327,11 @@ function containerSid(): bigint {
  * Returns false when a grant was already in place and nothing was written (see P-SANDBOX.18 below).
  */
 function modifyDacl(path: string, access: number, accessMode: number, sid: bigint): boolean {
+  return accessDacl(path, sid, { access, accessMode });
+}
+
+// Verification is read-only: a saved path is never authority to create or repair an ACE.
+function accessDacl(path: string, sid: bigint, op: { verify: "rw" | "rx" } | { access: number; accessMode: number }): boolean {
   const advapi = dlopen("advapi32.dll", {
     GetNamedSecurityInfoW: { args: [FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.u32 },
     // OldAcl / NewAcl / pDacl are pointer-sized values passed BY VALUE ⇒ u64 (same convention as HANDLEs above).
@@ -339,6 +345,12 @@ function modifyDacl(path: string, access: number, accessMode: number, sid: bigin
   const sdOut = new BigUint64Array(1); // PSECURITY_DESCRIPTOR (LocalFree'd)
   let rc = advapi.symbols.GetNamedSecurityInfoW(ptr(wpath), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, null, null, ptr(daclOut), null, ptr(sdOut));
   if (rc !== 0) throw new Error(`GetNamedSecurityInfoW(${path}) failed (err=${rc})`);
+
+  if ("verify" in op) {
+    try { return aclAlreadyGrants(aclBytes(daclOut[0]!), sidBytes(sid), op.verify, true); }
+    finally { kfree.symbols.LocalFree(sdOut[0]!); }
+  }
+  const { access, accessMode } = op;
 
   // P-SANDBOX.18 (ADR-0424): SetNamedSecurityInfoW re-propagates the inheritable ACE through EVERY file
   // under `path`, even when the DACL does not change. On a workspace with node_modules/vendor/.git that
@@ -495,6 +507,17 @@ export function checkNetIsolationArgs(op: "add" | "delete"): string[] {
   return ["LoopbackExempt", op === "add" ? "-a" : "-d", `-n=${APPCONTAINER_NAME}`];
 }
 
+/** The full CheckNetIsolation argv, the program by its System32 path (P-SEC.SPAWNPATH1, ADR-0833): this helper
+ *  runs elevated from sandbox_grants, and a bare name is looked up in the working folder first. */
+export function checkNetIsolationArgv(op: "add" | "delete", env: Record<string, string | undefined> = process.env): string[] {
+  return [system32Exe("CheckNetIsolation.exe", env), ...checkNetIsolationArgs(op)];
+}
+
+/** The `icacls <path>` argv for --check-acl, icacls by its System32 path (P-SEC.SPAWNPATH1, ADR-0833). */
+export function icaclsArgv(path: string, env: Record<string, string | undefined> = process.env): string[] {
+  return [system32Exe("icacls.exe", env), path];
+}
+
 function loopbackExemption(op: "add" | "delete"): number {
   if (process.platform !== "win32") {
     process.stderr.write("[lucid-appcontainer] loopback exemption is Windows-only\n");
@@ -512,8 +535,7 @@ function loopbackExemption(op: "add" | "delete"): number {
       return 3;
     }
   }
-  const args = checkNetIsolationArgs(op);
-  const r = Bun.spawnSync(["CheckNetIsolation.exe", ...args], { stdout: "inherit", stderr: "inherit" });
+  const r = Bun.spawnSync(checkNetIsolationArgv(op), { stdout: "inherit", stderr: "inherit" });
   if (r.exitCode !== 0) {
     process.stderr.write(`[lucid-appcontainer] loopback exemption ${op} failed (exit ${r.exitCode}) - run elevated (admin).\n`);
   }
@@ -603,7 +625,7 @@ function checkAcl(path: string): number {
   }
   try {
     const sidStr = containerSidString();
-    const r = Bun.spawnSync(["icacls.exe", path], { stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync(icaclsArgv(path), { stdout: "pipe", stderr: "pipe" });
     if (r.exitCode !== 0) {
       process.stderr.write(`[lucid-appcontainer] acl check failed: icacls exit ${r.exitCode}: ${new TextDecoder().decode(r.stderr).trim()}\n`);
       return 3;
@@ -738,6 +760,14 @@ export function main(argv: string[]): number {
     return applyAcl(mode, p);
   }
   if (argv[0] === "--pick-folder") return pickFolder(argv[1] ?? "");
+  if (argv[0] === "--verify-grant") {
+    const mode = parseAclMode(argv[1]);
+    const path = argv[2];
+    if (!mode || !path || argv.length !== 3) return 2;
+    if (process.platform !== "win32") return 3;
+    try { return accessDacl(path, containerSid(), { verify: mode }) ? 0 : 1; }
+    catch (e) { process.stderr.write(`[lucid-appcontainer] grant verification failed: ${String(e)}\n`); return 3; }
+  }
   if (argv[0] === "--check-acl") {
     const p = argv[1];
     if (!p) { process.stderr.write("[lucid-appcontainer] FAIL-CLOSED: --check-acl needs a path\n"); return 2; }

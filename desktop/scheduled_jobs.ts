@@ -16,7 +16,8 @@
 // agent's loopback token never reaches the routes that write it). Jobs reference lanes across workspaces,
 // so the store is per user, not per workspace (P-GOAL.5's goal automations stay per workspace).
 
-import { closeSync, fchmodSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, fchmodSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { nextFire, parseCron } from "./cron.ts";
@@ -65,6 +66,17 @@ export interface ScheduledJob {
   lastOutcome?: RunOutcome;
   /** Why the job was suspended (disarmed by the scheduler), if it was. */
   suspended?: string;
+  /** P-WAKE.1 (ADR-0483): minted at arm time and kept only in this 0600 store; `lucid job wake` reads it from here
+   *  (never from the OS task's command line), and a wake must present it. */
+  wakeNonce?: string;
+  /** P-WAKE.1: armSnapshot() when armed; a wake is refused once the job was edited after arming. */
+  armedSnapshot?: string;
+  /** P-WAKE.1: the one-way id of the key that signed `armedSnapshot` (job_wake.ts armKeyId), so a job signed under
+   *  another LUCID's key is skipped rather than suspended as edited. */
+  armKeyId?: string;
+  /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. `launcher`: the
+   *  command line the task was registered with (job_os_task.ts launcherKey), so engine start re-registers a moved one. */
+  osTask?: { platform: string; registered: boolean; reason?: string; launcher?: string };
   history: JobRun[];
 }
 
@@ -180,6 +192,11 @@ function storeFile(): string {
   return process.env.LUCID_SCHEDULED_JOBS_FILE || join(homedir(), ".omp", "lucid-scheduled-jobs.json");
 }
 
+/** P-WAKE.1: the store version saveJobs writes. Informational only: nothing trusts it, since any store writer can
+ *  set it. An armed job without its arm-time nonce and snapshot is disarmed at engine start whatever the version
+ *  says (job_os_task.ts reconcileJobOsTasks); only the user re-arming signs a job. */
+export const WAKE_STORE_VERSION = 1;
+
 function isJob(v: unknown): v is ScheduledJob {
   if (!v || typeof v !== "object") return false;
   const o = v as Record<string, unknown>;
@@ -202,11 +219,81 @@ export function loadJobs(): ScheduledJob[] {
 export function saveJobs(jobs: ScheduledJob[]): void {
   const file = storeFile();
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
-  const fd = openSync(file, "w");
+  const fd = openSync(file, "w", 0o600); // created private: the store holds each armed job's wake nonce
   try {
-    writeFileSync(fd, JSON.stringify({ jobs }, null, 2), "utf8");
+    writeFileSync(fd, JSON.stringify({ wakeVersion: WAKE_STORE_VERSION, jobs }, null, 2), "utf8");
     try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }
   } finally { closeSync(fd); }
+}
+
+/** P-WAKE.1: a fire claim older than this is abandoned even if its pid looks alive (pid reuse); above the 720-minute cap. */
+export const FIRE_CLAIM_STALE_MS = 13 * 3600_000;
+
+const pidAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException)?.code === "EPERM"; }
+};
+
+/** P-WAKE.1: the store-level fire claim, so two engines sharing one store (the desktop app's and one a wake started,
+ *  ADR-0483) never fire the same job at once. An O_EXCL lock file beside the store, `<store>.fire-<id>.claim`, holding
+ *  the owner pid. Returns the release function, or null when another live process holds the claim. A claim whose
+ *  owner is gone (or older than FIRE_CLAIM_STALE_MS) is taken over. The caller re-reads the cursor after claiming:
+ *  a fire the other engine already acted on is not owed any more. */
+export function claimFire(jobId: string, now: number = Date.now()): (() => void) | null {
+  const file = `${storeFile()}.fire-${jobId.replace(/[^A-Za-z0-9_-]/g, "_")}.claim`;
+  try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
+  // The body is `<pid>:<nonce>`: release removes only this claim, never one that took over after it went stale.
+  const token = `${process.pid}:${randomBytes(8).toString("hex")}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(file, "wx", 0o600);
+      try { writeFileSync(fd, token, "utf8"); } finally { closeSync(fd); }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const tomb = takeClaimFile(file);
+        if (tomb && tomb.body !== token) restoreClaimFile(tomb.path, file); // someone else's claim: put it back
+        else if (tomb) try { unlinkSync(tomb.path); } catch { /* already gone */ }
+      };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") return null; // cannot claim: fail closed, nothing fires
+      const seen = readClaimFile(file);
+      if (seen) {
+        const pid = Number(seen.body.split(":")[0]);
+        // An empty body is a claim being written right now (create, then write): only abandoned when old.
+        const stale = now - seen.mtimeMs > FIRE_CLAIM_STALE_MS || (seen.body ? !pidAlive(pid) : now - seen.mtimeMs > 10_000);
+        if (!stale) return null;
+        // Take over by renaming the stale claim aside (a rename succeeds once), then confirm it was the one judged
+        // stale. Another engine that re-claimed in between gets its claim back.
+        const tomb = takeClaimFile(file);
+        if (tomb && tomb.body !== seen.body) { restoreClaimFile(tomb.path, file); return null; }
+        if (tomb) try { unlinkSync(tomb.path); } catch { /* already gone */ }
+      } // else it vanished between the create and the read: retry the create
+    }
+  }
+  return null;
+}
+
+/** The claim's body and mtime, read through one handle (no check-then-use on the path). Null when it is gone. */
+function readClaimFile(path: string): { body: string; mtimeMs: number } | null {
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return null; }
+  try { return { body: readFileSync(fd, "utf8").trim(), mtimeMs: fstatSync(fd).mtimeMs }; } catch { return null; } finally { closeSync(fd); }
+}
+
+/** Atomically move the claim aside to a unique name and read it there. Null when it was already gone. */
+function takeClaimFile(path: string): { path: string; body: string } | null {
+  const tomb = `${path}.${process.pid}-${randomBytes(6).toString("hex")}.taken`;
+  try { renameSync(path, tomb); } catch { return null; }
+  const read = readClaimFile(tomb);
+  return { path: tomb, body: read?.body ?? "" };
+}
+
+/** Put a claim taken by mistake back, never over a newer one (a hard link fails when the name exists). */
+function restoreClaimFile(tomb: string, path: string): void {
+  try { linkSync(tomb, path); } catch { /* a newer claim holds the name */ }
+  try { unlinkSync(tomb); } catch { /* already gone */ }
 }
 
 export function updateJob(id: string, patch: (j: ScheduledJob) => ScheduledJob): ScheduledJob | null {

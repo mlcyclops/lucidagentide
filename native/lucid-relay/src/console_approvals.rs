@@ -10,6 +10,7 @@ use crate::console_auth::{email_of, random_bytes, Bind, reason_of, Book, KeyStat
 use crate::console_limits::{Limit, DAY};
 use crate::log::{Fields, Level};
 use serde_json::{json, Map, Value};
+use std::time::Instant;
 
 pub const APPROVAL_MS: i64 = DAY;
 pub const APPROVALS_KEPT_MS: i64 = 90 * DAY;
@@ -30,6 +31,58 @@ fn s<'a>(m: &'a Map<String, Value>, k: &str) -> &'a str {
 
 fn waiting(m: &Map<String, Value>) -> bool {
     s(m, "state") == "waiting"
+}
+
+/// The exact row seen before confirmation. Advance the caller's clock by the time spent
+/// verifying and waiting for locks, even if the system clock moves back.
+pub(crate) struct Approval {
+    pub(crate) row: Map<String, Value>,
+    at: i64,
+    started: Instant,
+}
+
+impl Approval {
+    pub(crate) fn now(&self) -> i64 {
+        self.at.saturating_add(self.started.elapsed().as_millis() as i64)
+    }
+
+    pub(crate) fn action(&self) -> &str {
+        s(&self.row, "action")
+    }
+
+    pub(crate) fn target(&self) -> &str {
+        s(&self.row, "target")
+    }
+
+    pub(crate) fn requester(&self) -> &str {
+        s(&self.row, "requested_by")
+    }
+
+    pub(crate) fn params(&self) -> &Value {
+        &self.row["params"]
+    }
+
+    fn same_change(&self, other: &Map<String, Value>) -> bool {
+        self.action() == s(other, "action") && self.target() == s(other, "target") && self.row.get("relays") == other.get("relays")
+    }
+}
+
+/// A duplicate id is ambiguous even if only one copy still waits.
+fn waiting_index(book: &Book, id: &str) -> Result<usize, ApiError> {
+    let mut rows = book.approvals.iter().enumerate().filter(|(_, a)| s(a, "id") == id);
+    let (index, a) = rows.next().ok_or_else(|| ApiError::of("gone"))?;
+    if id.is_empty() || rows.next().is_some() || !waiting(a)
+        || ["decided_at", "decided_by", "decision_reason", "result"].iter().any(|k| a.get(*k).is_some_and(|v| !v.is_null()))
+    {
+        return Err(ApiError::of("gone"));
+    }
+    Ok(index)
+}
+
+fn active_admin(inner: &crate::console_auth::Inner, who: &Who) -> bool {
+    who.admin && who.role == PersonRole::Admin
+        && inner.sessions.get(&who.sid).is_some_and(|session| session.email == who.email)
+        && inner.book.people.get(&who.email).is_some_and(Person::active_admin)
 }
 
 /// The relay ends an approval (cancelled or expired).
@@ -72,7 +125,7 @@ pub fn sweep(book: &mut Book, t: i64) -> Vec<(String, String)> {
             out.push((s(a, "id").to_owned(), s(a, "action").to_owned()));
         }
     }
-    book.approvals.retain(|a| waiting(a) || a.get("requested_at").and_then(Value::as_i64).is_some_and(|r| t - r < APPROVALS_KEPT_MS));
+    book.approvals.retain(|a| waiting(a) || a.get("requested_at").and_then(Value::as_i64).is_some_and(|r| t.saturating_sub(r) < APPROVALS_KEPT_MS));
     for r in book.requests.iter_mut().filter(|r| waiting(r)) {
         if r.get("expires_at").and_then(Value::as_i64).is_some_and(|e| e <= t) {
             r.insert("state".into(), Value::from("expired"));
@@ -131,6 +184,9 @@ fn summary(action: &str, target: &str, params: &Value) -> String {
         "meet.ai.save" => format!("Save the AI settings of {target}"),
         "meet.ai.approve" => format!("Approve the AI model card {target}"),
         "meet.api.save" => format!("Save the API settings of {target}"),
+        // PE-1 5: the Work emails card
+        "meet.people.policy" if params.get("people").is_some_and(Value::is_null) => format!("Remove the work emails of {target}"),
+        "meet.people.policy" => format!("Change the work emails of {target}"),
         _ => format!("{action} {target}"),
     }
 }
@@ -181,7 +237,7 @@ impl Console {
             return Err(ApiError::with("no-approver", words));
         }
         let hash = sha256_hex(&canonical_json(params).map_err(|e| ApiError::with("invalid", e))?);
-        if let Some(existing) = inner.book.approvals.iter().find(|a| waiting(a) && s(a, "action") == action && s(a, "target") == target && s(a, "params_sha256") == hash) {
+        if let Some(existing) = inner.book.approvals.iter().find(|a| (waiting(a) || inner.running.contains(s(a, "id"))) && s(a, "action") == action && s(a, "target") == target && s(a, "params_sha256") == hash) {
             let e = ApiError::of("approval-exists");
             let view = approval_view(existing);
             drop(inner);
@@ -307,6 +363,10 @@ impl Console {
             .filter(|a| all || waiting(a))
             .map(|a| {
                 let mut v = approval_view(a);
+                // Interrupted after claiming: never replay, and do not imply it is still executing.
+                if s(a, "state") == "running" && !inner.running.contains(s(a, "id")) {
+                    v["state"] = Value::from("unknown");
+                }
                 // A Remote Spokes admin invite, approved: the link goes to its requester (shown, never stored).
                 if s(a, "requested_by") == who.email {
                     if let Some((link, _, expires)) = inner.approved_links.get(s(a, "id")) {
@@ -322,107 +382,196 @@ impl Console {
         Ok(Out::ok(json!({ "ok": true, "approvals": list, "total": total })))
     }
 
-    /// The waiting approval `id`, the caller checked as an eligible approver: (action, target, params, requester).
-    pub(crate) fn approval_for_approver(&self, who: &Who, id: &str, t: i64) -> Result<(String, String, Value, String), ApiError> {
+    /// Keep one immutable copy across the step-up. An id alone does not identify what was confirmed.
+    pub(crate) fn approval_for_approver(&self, who: &Who, id: &str, t: i64) -> Result<Approval, ApiError> {
+        let started = Instant::now();
         let mut inner = self.inner.lock();
-        sweep(&mut inner.book, t);
-        let a = inner.book.approvals.iter().find(|a| s(a, "id") == id && waiting(a)).cloned().ok_or_else(|| ApiError::of("gone"))?;
-        let (requester, target) = (s(&a, "requested_by").to_owned(), s(&a, "target").to_owned());
-        if !who.admin || who.email == requester || who.email == target {
+        if !sweep(&mut inner.book, t).is_empty() {
+            self.save_book(&mut inner)?;
+        }
+        let a = &inner.book.approvals[waiting_index(&inner.book, id)?];
+        if !active_admin(&inner, who) || who.email == s(a, "requested_by") || who.email == s(a, "target") {
             return Err(ApiError::of("not-eligible"));
         }
-        Ok((s(&a, "action").to_owned(), target, a.get("params").cloned().unwrap_or(Value::Null), requester))
+        let request = Approval { row: a.clone(), at: t, started };
+        drop(inner);
+        let params = request.row.get("params").filter(|p| p.is_object()).ok_or_else(|| ApiError::of("gone"))?;
+        let hash = sha256_hex(&canonical_json(params).map_err(|_| ApiError::of("gone"))?);
+        let asked = request.row.get("requested_at").and_then(Value::as_i64).ok_or_else(|| ApiError::of("gone"))?;
+        let expires = request.row.get("expires_at").and_then(Value::as_i64).ok_or_else(|| ApiError::of("gone"))?;
+        if request.action().is_empty() || request.requester().is_empty() || request.row.get("target").and_then(Value::as_str).is_none()
+            || hash != s(&request.row, "params_sha256") || asked > t || expires <= t || expires > asked.saturating_add(APPROVAL_MS)
+        {
+            return Err(ApiError::of("gone"));
+        }
+        Ok(request)
     }
 
-    /// POST approvals/approve {id, stepup}: the step-up is bound to `approvals.approve`, the approval id and the
-    /// approval's own params; the requester is re-checked; the action runs as the requester.
-    pub(crate) fn approve(&self, who: &Who, body: &Value, origin: &str, t: i64) -> Result<Done, ApiError> {
-        let id = str_of(body.get("id")).unwrap_or("").to_owned();
-        let (action, target, params, requester) = self.approval_for_approver(who, &id, t)?;
-        if let Some(section) = self.section() {
-            if !section.may_approve(&action, &params, &who.email) {
-                return Err(ApiError::of("not-eligible"));
-            }
+    /// The dispatcher has already separated the body from the step-up. A refusal confirms its own
+    /// reason; an approval confirms the stored parameters. Both ceremonies are single-use.
+    fn verify_decision(&self, who: &Who, request: &Approval, body: &Value, refusal: Option<&Value>, origin: &str) -> Result<(String, i64), ApiError> {
+        let stepup = body.get("stepup");
+        let ceremony = stepup.and_then(|v| v.get("ceremony")).and_then(Value::as_str);
+        let expires = self.inner.lock().sessions.get(&who.sid).and_then(|session| {
+            session.stepups.iter().find(|step| Some(step.id.as_str()) == ceremony).map(|step| step.expires)
+        });
+        let action = if refusal.is_some() { "approvals.refuse" } else { "approvals.approve" };
+        let binding = Bind { action, target: s(&request.row, "id"), params: refusal.unwrap_or_else(|| request.params()) };
+        let step = self.verify_stepup(who, stepup, binding, origin, request.now())?;
+        Ok((step.method, expires.ok_or_else(|| ApiError::of("stepup-failed"))?))
+    }
+
+    /// Recompute session rights (including product and profile rules) outside the book lock.
+    pub(crate) fn refresh_decider(&self, who: &Who, origin: &str, request: &Approval) -> Result<(), ApiError> {
+        if !self.who_of(&who.sid, origin, false, request.now())?.is_some_and(|w| w.admin && w.email == who.email) {
+            return Err(ApiError::of("not-eligible"));
         }
-        self.verify_stepup(who, body.get("stepup"), Bind { action: "approvals.approve", target: &id, params: &params }, origin, t)?;
-        {
-            let mut inner = self.inner.lock();
-            if !inner.running.insert(id.clone()) {
-                return Err(ApiError::of("gone"));
-            }
-            let requested_role = inner.book.approvals.iter().find(|a| s(a, "id") == id).map(|a| s(a, "requested_role").to_owned()).unwrap_or_default();
-            let still = inner.book.people.get(&requester).is_some_and(|p| p.active_admin() && p.role.as_str() == requested_role);
-            if !still {
-                inner.running.remove(&id);
-                if let Some(a) = inner.book.approvals.iter_mut().find(|a| s(a, "id") == id) {
-                    a.insert("state".into(), Value::from("failed"));
-                    a.insert("decided_by".into(), Value::from(who.email.as_str()));
-                    a.insert("decided_at".into(), Value::from(t));
-                    a.insert("result".into(), json!({ "code": "stale" }));
-                }
-                let _ = self.save_book(&mut inner);
-                return Err(ApiError::with("stale", "Nothing was changed: the person who asked is no longer an admin with the same role."));
-            }
+        Ok(())
+    }
+
+    /// Called only with the book locked. Stamp a verified decision for the caller to finish
+    /// under the same lock. Never change a replacement or a previous decision.
+    fn checked_decision(&self, inner: &mut crate::console_auth::Inner, who: &Who, request: &Approval, method: &str, expires: i64, fleet_signer: Option<&str>) -> Result<(usize, i64), ApiError> {
+        let id = s(&request.row, "id");
+        let index = waiting_index(&inner.book, id)?;
+        if inner.book.approvals[index] != request.row || inner.running.contains(id) {
+            return Err(ApiError::of("gone"));
         }
-        let ran = self.execute(&action, &target, &params, &requester, Some(&who.email), t);
+        if !active_admin(inner, who) || who.email == request.requester() || who.email == request.target() {
+            return Err(ApiError::of("not-eligible"));
+        }
+        let person = &inner.book.people[&who.email];
+        let settings = &inner.book.settings;
+        let working = match method {
+            "totp" => !settings.high() && person.has_totp(),
+            crate::console_smartcard::METHOD => settings.smartcard.is_some(),
+            _ => person.passkeys.iter().any(|k| k.id == method && k.works() && (!settings.high() || self.attested_now(k, &settings.aaguid_list()))),
+        };
+        if !working || (fleet_signer.is_some() && settings.high() && !person.evidence.contains_key(method)) {
+            return Err(ApiError::of("stepup-failed"));
+        }
+        let still = inner.book.people.get(request.requester()).is_some_and(|p| {
+            p.active_admin() && p.role.as_str() == s(&request.row, "requested_role")
+                && fleet_signer.is_none_or(|key| p.passkeys.iter().any(|k| k.id == key && k.works()
+                    && (!settings.high() || (p.evidence.contains_key(key) && self.attested_now(k, &settings.aaguid_list())))))
+        });
+        let t = request.now();
+        if request.row["expires_at"].as_i64().is_none_or(|e| e <= t) {
+            sweep(&mut inner.book, t);
+            self.save_book(inner)?;
+            return Err(ApiError::of("gone"));
+        }
+        if expires <= t {
+            return Err(ApiError::of("stepup-expired"));
+        }
+        let a = &mut inner.book.approvals[index];
+        a.insert("decided_by".into(), Value::from(who.email.as_str()));
+        a.insert("decided_at".into(), Value::from(t));
+        if !still {
+            a.insert("state".into(), Value::from("failed"));
+            a.insert("result".into(), json!({ "code": "stale" }));
+            self.save_book(inner)?;
+            return Err(ApiError::with("stale", "Nothing was changed: the requester no longer has the same admin authority."));
+        }
+        Ok((index, t))
+    }
+
+    /// The decision point for local and fleet actions. Persist a non-waiting row before any effect:
+    /// cancellation (including removal of the target), refusal and expiry can no longer take it.
+    pub(crate) fn claim_approval(&self, who: &Who, request: &Approval, method: &str, expires: i64, fleet_signer: Option<&str>) -> Result<i64, ApiError> {
         let mut inner = self.inner.lock();
-        inner.running.remove(&id);
-        let mut view = Value::Null;
-        if let Some(a) = inner.book.approvals.iter_mut().find(|a| s(a, "id") == id) {
-            a.insert("decided_by".into(), Value::from(who.email.as_str()));
-            a.insert("decided_at".into(), Value::from(t));
-            match &ran {
-                Ok(_) => {
-                    a.insert("state".into(), Value::from("done"));
-                    a.insert("result".into(), json!({ "ok": true }));
-                }
-                Err(e) => {
-                    a.insert("state".into(), Value::from("failed"));
-                    a.insert("result".into(), json!({ "code": e.code, "error": e.message }));
-                }
-            }
-            view = approval_view(a);
+        if !inner.running.is_empty() && inner.book.approvals.iter().any(|a| inner.running.contains(s(a, "id")) && request.same_change(a)) {
+            return Err(ApiError::of("gone"));
         }
-        if ran.is_ok() {
-            // Other parameters for the same (action, target) no longer apply.
-            for a in inner.book.approvals.iter_mut().filter(|a| waiting(a) && s(a, "action") == action && s(a, "target") == target) {
+        let (index, t) = self.checked_decision(&mut inner, who, request, method, expires, fleet_signer)?;
+        inner.book.approvals[index].insert("state".into(), Value::from("running"));
+        if let Err(e) = self.save_book(&mut inner) {
+            inner.book.approvals[index] = request.row.clone();
+            return Err(e);
+        }
+        inner.running.insert(s(&request.row, "id").to_owned());
+        Ok(t)
+    }
+
+    pub(crate) fn finish_approval(&self, request: &Approval, who: &Who, ran: &Result<Value, ApiError>, local: bool) -> Result<Value, ApiError> {
+        let mut inner = self.inner.lock();
+        let id = s(&request.row, "id");
+        if !inner.running.remove(id) {
+            return Err(ApiError::of("gone"));
+        }
+        let a = inner.book.approvals.iter_mut().find(|a| s(a, "id") == id && s(a, "state") == "running" && s(a, "decided_by") == who.email).ok_or_else(|| ApiError::of("gone"))?;
+        let (state, result) = match ran {
+            Ok(_) => ("done", json!({ "ok": true })),
+            Err(e) => ("failed", json!({ "code": e.code, "error": e.message })),
+        };
+        a.insert("state".into(), Value::from(state));
+        a.insert("result".into(), result);
+        let view = if local { approval_view(a) } else { Value::Null };
+        if let Ok(v) = ran {
+            let t = request.now();
+            for a in inner.book.approvals.iter_mut().filter(|a| waiting(a) && request.same_change(a)) {
                 end(a, "cancelled", "stale", t);
             }
-            if action == "admins.invite" {
-                if let Ok(v) = &ran {
-                    if let (Some(link), Some(expires)) = (v.get("link").and_then(Value::as_str), v.get("expires").and_then(Value::as_i64)) {
-                        inner.approved_links.insert(id.clone(), (link.to_owned(), requester.clone(), expires));
-                    }
+            if local && request.action() == "admins.invite" {
+                if let (Some(link), Some(expires)) = (v.get("link").and_then(Value::as_str), v.get("expires").and_then(Value::as_i64)) {
+                    inner.approved_links.insert(id.to_owned(), (link.to_owned(), request.requester().to_owned(), expires));
                 }
             }
         }
         self.save_book(&mut inner)?;
-        drop(inner);
-        // The action's own entry, run as the requester with this approval.
-        let mut r = Record::new(&requester, &action, if ran.is_ok() { "ok" } else { "failed" });
-        r.target = Some(target.clone());
+        Ok(view)
+    }
+
+    /// POST approvals/approve {id, stepup}: run only the action whose parameters were confirmed.
+    pub(crate) fn approve(&self, who: &Who, body: &Value, origin: &str, t: i64) -> Result<Done, ApiError> {
+        let request = self.approval_for_approver(who, str_of(body.get("id")).unwrap_or(""), t)?;
+        // A missing or not-yet-saved fleet binding must not turn a fleet decision into a local one.
+        if self.is_fleet() && (request.row.contains_key("relays") || matches!(request.action(), "settings.profile" | "settings.two-person")) {
+            return Err(ApiError::of("gone"));
+        }
+        if self.section().is_some_and(|section| !section.may_approve(request.action(), request.params(), &who.email)) {
+            return Err(ApiError::of("not-eligible"));
+        }
+        let (method, expires) = self.verify_decision(who, &request, body, None, origin)?;
+        self.run_approval(who, &request, origin, &method, expires)
+    }
+
+    fn run_approval(&self, who: &Who, request: &Approval, origin: &str, method: &str, expires: i64) -> Result<Done, ApiError> {
+        let (action, target, params, requester) = (request.action(), request.target(), request.params(), request.requester());
+        self.refresh_decider(who, origin, request)?;
+        if self.section().is_some_and(|section| !section.may_approve(action, params, &who.email)) {
+            return Err(ApiError::of("not-eligible"));
+        }
+        if self.admin_rule(requester, "") == AdminRule::NotRelayAdmin {
+            return Err(ApiError::of("not-eligible"));
+        }
+        let t = self.claim_approval(who, request, method, expires, None)?;
+        let ran = self.execute(action, target, params, requester, Some(&who.email), t);
+        let view = self.finish_approval(request, who, &ran, true)?;
+        let id = s(&request.row, "id").to_owned();
+        let mut r = Record::new(requester, action, if ran.is_ok() { "ok" } else { "failed" });
+        r.target = Some(target.to_owned());
         r.approval = Some(id.clone());
-        r.detail = json!({ "approved_by": who.email, "params": params_detail(&params) });
+        r.detail = json!({ "approved_by": who.email, "params": params_detail(params) });
         if let Err(e) = &ran {
             r.detail["code"] = Value::from(e.code);
         }
         self.record(r, t);
-        match ran {
-            Err(e) => Err(e),
-            Ok(_) => Ok(Done { out: Out::ok(json!({ "ok": true, "approval": view })), target: Some(id.clone()), result: "ok", approval: Some(id), detail: json!({ "action": action }) }),
-        }
+        ran?;
+        Ok(Done { out: Out::ok(json!({ "ok": true, "approval": view })), target: Some(id.clone()), result: "ok", approval: Some(id), detail: json!({ "action": action }) })
     }
 
     /// POST approvals/refuse {id, reason, stepup}.
-    pub(crate) fn refuse(&self, who: &Who, body: &Value, t: i64) -> Result<Done, ApiError> {
-        let id = str_of(body.get("id")).unwrap_or("").to_owned();
-        let reason = reason_of(body.get("reason"))?;
-        self.approval_for_approver(who, &id, t)?;
+    pub(crate) fn refuse(&self, who: &Who, body: &Value, params: &Value, origin: &str, t: i64) -> Result<Done, ApiError> {
+        let id = str_of(params.get("id")).unwrap_or("").to_owned();
+        let request = self.approval_for_approver(who, &id, t)?;
+        let (method, expires) = self.verify_decision(who, &request, body, Some(params), origin)?;
+        let reason = reason_of(params.get("reason"))?;
+        self.refresh_decider(who, origin, &request)?;
         let mut inner = self.inner.lock();
-        let a = inner.book.approvals.iter_mut().find(|a| s(a, "id") == id && waiting(a)).ok_or_else(|| ApiError::of("gone"))?;
+        let (index, _) = self.checked_decision(&mut inner, who, &request, &method, expires, None)?;
+        let a = &mut inner.book.approvals[index];
         a.insert("state".into(), Value::from("refused"));
-        a.insert("decided_by".into(), Value::from(who.email.as_str()));
-        a.insert("decided_at".into(), Value::from(t));
         a.insert("decision_reason".into(), Value::from(reason.as_str()));
         let view = approval_view(a);
         self.save_book(&mut inner)?;
@@ -431,13 +580,18 @@ impl Console {
 
     /// POST approvals/cancel {id}: the requester only.
     pub(crate) fn cancel_approval(&self, who: &Who, body: &Value, t: i64) -> Result<Done, ApiError> {
+        let started = Instant::now();
         let id = str_of(body.get("id")).unwrap_or("").to_owned();
         let mut inner = self.inner.lock();
-        sweep(&mut inner.book, t);
-        let a = inner.book.approvals.iter_mut().find(|a| s(a, "id") == id && waiting(a)).ok_or_else(|| ApiError::of("gone"))?;
-        if s(a, "requested_by") != who.email {
+        let t = t.saturating_add(started.elapsed().as_millis() as i64);
+        if !sweep(&mut inner.book, t).is_empty() {
+            self.save_book(&mut inner)?;
+        }
+        let index = waiting_index(&inner.book, &id)?;
+        if !active_admin(&inner, who) || s(&inner.book.approvals[index], "requested_by") != who.email {
             return Err(ApiError::of("not-eligible"));
         }
+        let a = &mut inner.book.approvals[index];
         a.insert("state".into(), Value::from("cancelled"));
         a.insert("decided_by".into(), Value::from(who.email.as_str()));
         a.insert("decided_at".into(), Value::from(t));
@@ -1243,6 +1397,157 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         crate::console::open_headless(crate::license::Product::Meet, &d, std::sync::Arc::new(crate::log::Logger::capture("t", Box::new(|_, _| {})))).unwrap()
+    }
+
+    const ORIGIN: &str = "https://console.example.org";
+    use crate::console_webauthn::testkit::Authenticator;
+
+    fn admin(c: &Console, email: &str, seed: u8) -> (Who, Authenticator) {
+        let auth = Authenticator::new(seed);
+        let mut p = person(PersonRole::Admin, PersonState::Active);
+        let id = crate::codec::b64u(&auth.id);
+        p.passkeys[0].id = id.clone();
+        p.passkeys[0].cose = crate::codec::b64u(&auth.cose());
+        let mut inner = c.inner.lock();
+        inner.book.people.insert(email.into(), p);
+        inner.new_session("test", email, (&id, "0a", true), vec![], ORIGIN, ("192.0.2.1", "test"), None, T0).unwrap();
+        let sid = inner.sessions.iter().find(|(_, session)| session.email == email).unwrap().0.clone();
+        (Who { sid, email: email.into(), ..who(PersonRole::Admin) }, auth)
+    }
+
+    fn decision_body(c: &Console, who: &Who, key: &mut Authenticator, id: &str, action: &str, params: &Value) -> Value {
+        let begin = c.stepup_begin(who, &json!({ "action": action, "target": id, "params": params }), ORIGIN, T0).unwrap().body;
+        let challenge = crate::codec::unb64u(begin["publicKey"]["challenge"].as_str().unwrap()).unwrap();
+        let credential = key.assert("console.example.org", ORIGIN, &challenge, None);
+        let mut body = if action == "approvals.refuse" { params.clone() } else { json!({ "id": id }) };
+        body["stepup"] = json!({ "ceremony": begin["ceremony"], "credential": credential });
+        body
+    }
+
+    fn ask(c: &Console, requester: &Who) -> Value {
+        c.inner.lock().book.settings.two_person = true;
+        // One minute remains on the approval, two on the ceremony.
+        let d = c.settings_two_person(requester, &json!({ "twoPerson": "off", "reason": "Change controls" }), T0 - APPROVAL_MS + 60_000).unwrap();
+        d.out.body["approval"].clone()
+    }
+
+    #[test]
+    fn approval_after_stepup_respects_the_winning_decision_and_current_authority() {
+        use std::sync::mpsc::sync_channel;
+        use std::time::Duration;
+        for (race, code, state) in [
+            ("cancel", "gone", "cancelled"), ("refuse", "gone", "refused"), ("approve", "gone", "done"),
+            ("requester", "stale", "failed"), ("approver", "not-eligible", "waiting"), ("session", "not-eligible", "waiting"),
+            ("revoked", "not-eligible", "waiting"), ("target", "gone", "waiting"), ("params", "gone", "waiting"),
+            ("expiry", "gone", "expired"), ("ceremony", "stepup-expired", "waiting"),
+        ] {
+            let c = headless(&format!("decision-{race}"));
+            let (requester, _) = admin(&c, "a@example.org", 1);
+            let (first, mut first_key) = admin(&c, "b@example.org", 2);
+            let (second, mut second_key) = admin(&c, "c@example.org", 3);
+            let row = ask(&c, &requester);
+            let id = row["id"].as_str().unwrap();
+            let body = decision_body(&c, &first, &mut first_key, id, "approvals.approve", &row["params"]);
+            if race == "ceremony" {
+                c.inner.lock().sessions.get_mut(&first.sid).unwrap().stepups.front_mut().unwrap().expires = T0 + 30_000;
+            }
+            let (ready, paused) = sync_channel(1);
+            let (resume, wait) = sync_channel(1);
+            let (result, done) = sync_channel(1);
+            let worker = c.clone();
+            let approver = first.clone();
+            let timeout = Duration::from_secs(5);
+            let thread = std::thread::spawn(move || {
+                let mut request = worker.approval_for_approver(&approver, body["id"].as_str().unwrap(), T0).unwrap();
+                let (key, expires) = worker.verify_decision(&approver, &request, &body, None, ORIGIN).unwrap();
+                ready.send(()).unwrap();
+                request.at += wait.recv_timeout(timeout).unwrap();
+                result.send(worker.run_approval(&approver, &request, ORIGIN, &key, expires).err().map(|e| e.code)).unwrap();
+            });
+            paused.recv_timeout(timeout).unwrap();
+            match race {
+                "cancel" => { c.cancel_approval(&requester, &json!({ "id": id }), T0).unwrap(); }
+                "refuse" => {
+                    let params = json!({ "id": id, "reason": "Keep controls" });
+                    let body = decision_body(&c, &second, &mut second_key, id, "approvals.refuse", &params);
+                    c.refuse(&second, &body, &params, ORIGIN, T0).unwrap();
+                }
+                "approve" => {
+                    let body = decision_body(&c, &second, &mut second_key, id, "approvals.approve", &row["params"]);
+                    c.approve(&second, &body, ORIGIN, T0).unwrap();
+                }
+                "requester" => c.inner.lock().book.people.get_mut(&requester.email).unwrap().role = PersonRole::Viewer,
+                "approver" => c.inner.lock().book.people.get_mut(&first.email).unwrap().role = PersonRole::Viewer,
+                "session" => { c.inner.lock().end_sessions(&first.email, None); }
+                "revoked" => c.inner.lock().book.people.get_mut(&first.email).unwrap().passkeys[0].revoked_at = Some(T0),
+                "target" => { c.inner.lock().book.approvals[0].insert("target".into(), json!("other")); }
+                "params" => {
+                    let mut inner = c.inner.lock();
+                    let a = &mut inner.book.approvals[0];
+                    a.get_mut("params").unwrap()["reason"] = json!("Replacement");
+                    let hash = sha256_hex(&canonical_json(&a["params"]).unwrap());
+                    a.insert("params_sha256".into(), json!(hash));
+                }
+                "expiry" | "ceremony" => {}
+                _ => unreachable!(),
+            }
+            resume.send(match race { "expiry" => 60_000_i64, "ceremony" => 30_000, _ => 0 }).unwrap();
+            assert_eq!(done.recv_timeout(timeout).unwrap(), Some(code), "{race}");
+            thread.join().unwrap();
+            let inner = c.inner.lock();
+            let a = &inner.book.approvals[0];
+            assert_eq!(a["state"], state, "{race}");
+            assert_eq!(inner.book.settings.two_person, race != "approve", "{race}");
+            if matches!(race, "approve" | "refuse") {
+                assert_eq!(a["decided_by"], second.email.as_str());
+            }
+            assert!(inner.running.is_empty());
+        }
+    }
+
+    #[test]
+    fn approval_claim_excludes_cancellation_refusal_expiry_and_second_execution() {
+        let c = headless("decision-claimed");
+        let (requester, _) = admin(&c, "a@example.org", 1);
+        let (first, mut key) = admin(&c, "b@example.org", 2);
+        let (second, _) = admin(&c, "c@example.org", 3);
+        let row = ask(&c, &requester);
+        let id = row["id"].as_str().unwrap();
+        let body = decision_body(&c, &first, &mut key, id, "approvals.approve", &row["params"]);
+        let request = c.approval_for_approver(&first, id, T0).unwrap();
+        let (method, expires) = c.verify_decision(&first, &request, &body, None, ORIGIN).unwrap();
+        assert_eq!(c.verify_decision(&first, &request, &body, None, ORIGIN).unwrap_err().code, "stepup-failed");
+        let t = c.claim_approval(&first, &request, &method, expires, None).unwrap();
+        assert_eq!(c.claim_approval(&first, &request, &method, expires, None).unwrap_err().code, "gone");
+        assert_eq!(c.cancel_approval(&requester, &body, t).err().unwrap().code, "gone");
+        assert_eq!(c.approval_for_approver(&second, id, t).err().unwrap().code, "gone");
+        assert!(cancel_for(&mut c.inner.lock().book, &requester.email, t).is_empty());
+        assert!(sweep(&mut c.inner.lock().book, T0 + APPROVAL_MS).is_empty());
+        let result = c.execute(request.action(), request.target(), request.params(), request.requester(), Some(&first.email), t);
+        let view = c.finish_approval(&request, &first, &result, true).unwrap();
+        assert_eq!(view["state"], "done");
+        assert!(!c.two_person_on());
+        assert_eq!(c.approval_for_approver(&second, id, t).err().unwrap().code, "gone");
+    }
+
+    #[test]
+    fn approval_with_bad_binding_or_unpersisted_claim_never_runs() {
+        let c = headless("decision-write");
+        let (requester, _) = admin(&c, "a@example.org", 1);
+        let (approver, mut key) = admin(&c, "b@example.org", 2);
+        let row = ask(&c, &requester);
+        let id = row["id"].as_str().unwrap();
+        let wrong = decision_body(&c, &approver, &mut key, id, "approvals.approve", &json!({"twoPerson":"on"}));
+        assert_eq!(c.approve(&approver, &wrong, ORIGIN, T0).err().unwrap().code, "stepup-failed");
+        let body = decision_body(&c, &approver, &mut key, id, "approvals.approve", &row["params"]);
+        let request = c.approval_for_approver(&approver, id, T0).unwrap();
+        let (method, expires) = c.verify_decision(&approver, &request, &body, None, ORIGIN).unwrap();
+        c.inner.lock().unreadable = true;
+        assert_eq!(c.run_approval(&approver, &request, ORIGIN, &method, expires).err().unwrap().code, "state-unreadable");
+        let inner = c.inner.lock();
+        assert!(inner.book.settings.two_person);
+        assert_eq!(inner.book.approvals[0], request.row);
+        assert!(inner.running.is_empty());
     }
 
     /// AC-2a 16.1 f-relay (11.2, decision 11): a user manager may ask for `meet.invite` through a fleet call and for

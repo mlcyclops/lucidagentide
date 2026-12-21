@@ -22,6 +22,10 @@ import {
   relayHostStatus, RELAY_HOST_NAME, RELAY_REG_KEY, unpackedExtensionId, type RelayHostDeps, type RunResult,
 } from "./browser_relay_host.ts";
 import type { BrowserRelayPolicy } from "./managed_config.ts";
+import { system32Exe } from "./exe_path.ts";
+
+/** reg.exe by its System32 path (P-SEC.SPAWNPATH1): never a bare name a working folder could supply. */
+const REG = system32Exe("reg.exe");
 
 const USER: BrowserRelayPolicy = { mode: "user", extensionDir: null, managed: false };
 const AUTO: BrowserRelayPolicy = { mode: "auto", extensionDir: null, managed: true };
@@ -82,8 +86,8 @@ function fake(o: FakeOpts = {}) {
     hostCommand: () => hostCmd,
     run: async (argv) => {
       runs.push(argv);
-      if (argv[0] === "reg.exe" && argv[1] === "query") return reg ? done(0, `\r\nHKEY_CURRENT_USER\\Software\\x\r\n    (Default)    REG_SZ    ${reg}\r\n`) : done(1, "", "ERROR: The system was unable to find the specified registry key or value.");
-      if (argv[0] === "reg.exe" && argv[1] === "add") { reg = argv[argv.indexOf("/d") + 1] ?? null; return done(0); }
+      if (argv[0] === REG && argv[1] === "query") return reg ? done(0, `\r\nHKEY_CURRENT_USER\\Software\\x\r\n    (Default)    REG_SZ    ${reg}\r\n`) : done(1, "", "ERROR: The system was unable to find the specified registry key or value.");
+      if (argv[0] === REG && argv[1] === "add") { reg = argv[argv.indexOf("/d") + 1] ?? null; return done(0); }
       if (argv.includes("install")) {
         const exit = o.installExit ?? 0;
         if (exit === 0) simulateInstall(argv[argv.indexOf("--dir") + 1]!);
@@ -284,7 +288,7 @@ describe("status", () => {
     test("the HKCU default value names the manifest; no key means unregistered", async () => {
       const none = fake({ platform: "win32" });
       expect((await relayHostStatus(none.deps, USER)).state).toBe("unregistered");
-      expect(none.runs[0]).toEqual(["reg.exe", "query", RELAY_REG_KEY, "/ve"]);
+      expect(none.runs[0]).toEqual([REG, "query", RELAY_REG_KEY, "/ve"]);
 
       const f = fake({ platform: "win32" });
       await installRelayHost(f.deps, USER);
@@ -300,7 +304,7 @@ describe("status", () => {
       const r = await installRelayHost(f.deps, USER);
       expect(r.status.launcherTarget).toEqual(f.hostCmd);
       expect(r.status.state).toBe("ready");
-      expect(f.runs.some((x) => x[0] === "reg.exe" && x[1] === "add")).toBe(true);
+      expect(f.runs.some((x) => x[0] === REG && x[1] === "add")).toBe(true);
     });
 
     test("paths compare case-insensitively and normalized on Windows; a sibling folder does not match", () => {
@@ -372,7 +376,7 @@ describe("auto registration", () => {
     const before = f.runs.length;
     const second = await autoRegisterRelayHost(f.deps, AUTO);
     expect(second.ran).toBe(false);
-    expect(f.runs.slice(before).every((r) => r[0] === "reg.exe" && r[1] === "query")).toBe(true);
+    expect(f.runs.slice(before).every((r) => r[0] === REG && r[1] === "query")).toBe(true);
     expect(installRuns(f.runs)).toHaveLength(1);
   });
 
@@ -421,8 +425,8 @@ describe("a folder that is not writable (an administrator's read-only extension)
     const policy: BrowserRelayPolicy = { mode: "user", extensionDir: dir, managed: true };
     const f = fake({ platform: "win32", writable: false, files: { [path.win32.join(dir, "manifest.json")]: "{}" } });
     const r = await installRelayHost(f.deps, policy);
-    const add = f.runs.find((x) => x[0] === "reg.exe" && x[1] === "add");
-    expect(add).toEqual(["reg.exe", "add", RELAY_REG_KEY, "/ve", "/t", "REG_SZ", "/d", f.reg()!, "/f"]);
+    const add = f.runs.find((x) => x[0] === REG && x[1] === "add");
+    expect(add).toEqual([REG, "add", RELAY_REG_KEY, "/ve", "/t", "REG_SZ", "/d", f.reg()!, "/f"]);
     expect(f.reg()).toBe(`C:\\Users\\u\\.omp\\browser-relay\\lucid\\${RELAY_HOST_NAME}.json`);
     expect(r.how).toBe("host-only");
     expect(r.status.state).toBe("ready");

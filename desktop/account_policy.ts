@@ -129,6 +129,29 @@ export function deriveAccounts(args: DeriveArgs): AccountView[] {
   return views.sort((a, b) => (a.kind === b.kind ? Number(a.parked ?? false) - Number(b.parked ?? false) : a.kind === "oauth" ? -1 : 1));
 }
 
+/** P-ACCT.2 (ADR-0831): what a turn that stopped on a usage limit offers - ONE click to the provider's other
+ *  account, never a switch on its own (rotating accounts to get past a usage limit without the user is what
+ *  Anthropic's Usage Policy forbids, so LUCID keeps one account active and the human decides). Another OAuth
+ *  account first (the same kind of subscription), else a key account, whose use is metered billing. */
+export interface SwitchOffer { providerId: string; from: string | null; to: { id: string; name: string; kind: "key" | "oauth" } }
+
+export function switchOffer(providerId: string, accounts: readonly AccountView[]): SwitchOffer | null {
+  const others = accounts.filter((a) => !a.active);
+  const to = others.find((a) => a.kind === "oauth") ?? others[0];
+  if (!to) return null;
+  return { providerId, from: accounts.find((a) => a.active)?.name ?? null, to: { id: to.id, name: to.name, kind: to.kind } };
+}
+
+/** P-ACCT.2 (ADR-0831): which identity stays active when a provider has MORE than one active OAuth identity
+ *  (null when it has one or none: nothing to fix). The account LUCID has on record as active (`activeId`) when
+ *  one of the active rows is it; else the most recently written row, which is the login the user just made. */
+export function oneActiveKeep(active: readonly { identityKey: string | null; updatedAt: number }[], activeId: string | undefined): { identityKey: string | null } | null {
+  if (new Set(active.map((r) => r.identityKey)).size < 2) return null;
+  const pinned = active.find((r) => oauthAccountId(r.identityKey) === activeId);
+  const keep = pinned ?? active.reduce((a, r) => (r.updatedAt > a.updatedAt ? r : a));
+  return { identityKey: keep.identityKey };
+}
+
 /** Validate an add/rename name: short, one line, non-empty. Returns the trimmed name or null. */
 export function validAccountName(name: unknown): string | null {
   if (typeof name !== "string") return null;

@@ -105,6 +105,219 @@
       "name": "oversize_int_rejected"
     }
   ],
+  "chain": {
+    "digest": "sha256(sha256(canonical_json(header)) || sha256(body_ciphertext)), lowercase hex - the sha256 of the 64-byte message the device signed",
+    "field": "chain",
+    "max_clock_skew_ms": 300000,
+    "reader_cases": [
+      {
+        "accepted": [
+          1,
+          2,
+          3
+        ],
+        "duplicates": [],
+        "fold": [
+          1,
+          2,
+          3
+        ],
+        "held_at": null,
+        "hold": null,
+        "name": "in_order"
+      },
+      {
+        "accepted": [
+          1,
+          2,
+          3
+        ],
+        "duplicates": [
+          2,
+          1
+        ],
+        "fold": [
+          1,
+          2,
+          2,
+          3,
+          1
+        ],
+        "held_at": null,
+        "hold": null,
+        "name": "replayed"
+      },
+      {
+        "accepted": [
+          1
+        ],
+        "duplicates": [],
+        "fold": [
+          1,
+          3
+        ],
+        "held_at": 3,
+        "hold": "gap",
+        "name": "gap"
+      },
+      {
+        "accepted": [
+          1
+        ],
+        "duplicates": [],
+        "fold": [
+          1,
+          3,
+          2
+        ],
+        "held_at": 3,
+        "hold": "gap",
+        "name": "reordered"
+      },
+      {
+        "accepted": [],
+        "duplicates": [],
+        "fold": [
+          2,
+          3
+        ],
+        "held_at": 2,
+        "hold": "start",
+        "name": "missing_start"
+      }
+    ],
+    "records": [
+      {
+        "body": {
+          "name": "Nick",
+          "notes": "revision 1"
+        },
+        "chain_digest": "5c52477e65cd87b7d425f85f42fa3042a82262224c12d71a8be685eae49199b5",
+        "envelope": {
+          "body": "CayPQ1SLCOl1MNFe6iAlh9/uZw80K63POM6qloat4NTLDHtixpybOP/7zFBEPVX0ekYKDA==",
+          "body_v": 1,
+          "chain": {
+            "prev": null,
+            "seq": 1
+          },
+          "clock": {
+            "hlc": "2026-09-20T10:26:41.302Z-0000-d_4c40086956d0dddd"
+          },
+          "consent": {
+            "scope": "self"
+          },
+          "created": "2026-09-29T00:00:00Z",
+          "device": "d_4c40086956d0dddd",
+          "enc": {
+            "alg": "c20p-hkdf-v1",
+            "key": "ek_2026q3"
+          },
+          "id": "ki_01a0be5a-9016-7001-8203-040506070809",
+          "key": "04e6e113ef2d6d54488fed9c544dc73b",
+          "origin": {
+            "kind": "manual",
+            "ref": null,
+            "shared_by": null
+          },
+          "sig": "xI02DLWTioEEYwQXLv77gGbm3r9hmx2DCsddODQ1NG0snKu/TvSCMWSWEOSZCp0fqsikdGM+cqZ6rHjx26evDw==",
+          "source_app": "meeting-hub",
+          "supersedes": null,
+          "tombstone": false,
+          "type": "contact.mark",
+          "user": "u_5e66747fd84a464d",
+          "v": 1
+        },
+        "header_sha256": "c37e2f99ebd39c622e6eeb694542a8232a2bf5f3e0b623d15f0e4b90b73ac374",
+        "seq": 1
+      },
+      {
+        "body": {
+          "name": "Nick",
+          "notes": "revision 2"
+        },
+        "chain_digest": "c6dc7bacfc32d891297efe8e293ccf8e6cb6a23c157da40e8af002f2ba220003",
+        "envelope": {
+          "body": "uy/P2ytrTERgLPRZUS1Wf/nV9bKoJoGVbyUhdCk3RCIbql9Yff5gHqhfrlk68YuvHVTeNw==",
+          "body_v": 1,
+          "chain": {
+            "prev": "5c52477e65cd87b7d425f85f42fa3042a82262224c12d71a8be685eae49199b5",
+            "seq": 2
+          },
+          "clock": {
+            "hlc": "2026-09-20T10:26:42.302Z-0000-d_4c40086956d0dddd"
+          },
+          "consent": {
+            "scope": "self"
+          },
+          "created": "2026-09-29T00:00:00Z",
+          "device": "d_4c40086956d0dddd",
+          "enc": {
+            "alg": "c20p-hkdf-v1",
+            "key": "ek_2026q3"
+          },
+          "id": "ki_01a0be5a-93fe-7001-8203-040506070809",
+          "key": "04e6e113ef2d6d54488fed9c544dc73b",
+          "origin": {
+            "kind": "manual",
+            "ref": null,
+            "shared_by": null
+          },
+          "sig": "aeyX2JB4tjnwmb/H3q7a1IwWoGtZ4thHMdy5UsLy7l/i0ZTrcFzmjpDiETHX49HV5Ph70BH8NMJp04/amVssBg==",
+          "source_app": "meeting-hub",
+          "supersedes": null,
+          "tombstone": false,
+          "type": "contact.mark",
+          "user": "u_5e66747fd84a464d",
+          "v": 1
+        },
+        "header_sha256": "05a764821e8e2f7efea124bad52401c15b074ce4083490dfcd1500e09ce094b4",
+        "seq": 2
+      },
+      {
+        "body": {
+          "name": "Nick",
+          "notes": "revision 3"
+        },
+        "chain_digest": "89b6d895d8dcd229aac7c3d7950aff7e9e5639354825d051d049f0d6699baf78",
+        "envelope": {
+          "body": "6D75IPJunju6a2FxyfT8DGdYEdI+eybRrmBqD2cgxcNYT3Gb0JrYUI7eewiC8h7QBX7WGw==",
+          "body_v": 1,
+          "chain": {
+            "prev": "c6dc7bacfc32d891297efe8e293ccf8e6cb6a23c157da40e8af002f2ba220003",
+            "seq": 3
+          },
+          "clock": {
+            "hlc": "2026-09-20T10:26:43.302Z-0000-d_4c40086956d0dddd"
+          },
+          "consent": {
+            "scope": "self"
+          },
+          "created": "2026-09-29T00:00:00Z",
+          "device": "d_4c40086956d0dddd",
+          "enc": {
+            "alg": "c20p-hkdf-v1",
+            "key": "ek_2026q3"
+          },
+          "id": "ki_01a0be5a-97e6-7001-8203-040506070809",
+          "key": "04e6e113ef2d6d54488fed9c544dc73b",
+          "origin": {
+            "kind": "manual",
+            "ref": null,
+            "shared_by": null
+          },
+          "sig": "sjV1KWgtC/p5t9Wq6puAqpyqAYJzj71nLK2wW0v4kyj0ze5MGDqt3Z/BU4us73D7S/UDeJyhmdKYhvJ5TPC7Cg==",
+          "source_app": "meeting-hub",
+          "supersedes": null,
+          "tombstone": false,
+          "type": "contact.mark",
+          "user": "u_5e66747fd84a464d",
+          "v": 1
+        },
+        "header_sha256": "0ee4bd78cbef6a948403e802bd0aec032caae165695848b9c1d1b940f3deac53",
+        "seq": 3
+      }
+    ]
+  },
   "envelope_v": 1,
   "envelopes": [
     {

@@ -10,7 +10,7 @@
 // on the chat path here too. The wire format was captured from a live omp turn
 // (DECISIONS ADR-0006).
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { StepTextJoiner } from "./step_text.ts"; // P-STEPTEXT.1: a paragraph break between a turn's tool steps
 import { designDocPath, designInvariantsBlock, isDesignDocPath } from "./design_doc.ts"; // P-DESIGN.1/.2 (ADR-0154): honor DESIGN.md + detect writes
 import { homedir } from "node:os";
@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { ACPClient, acpLogPath } from "./acp.ts";
 import { LiveTurn, type TurnAttachment, type TurnSnapshot, type TurnStatus } from "./turn_recovery.ts";
 import { engineIncident, logTail } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
-import { incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
+import { engineDataRoot, incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import type { IncidentEvent, IncidentKind, IncidentOutcome } from "./incident_report.ts";
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts"; // P-FLEET.L14 (ADR-0337): one shared definition
 import { AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, DELEGATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
@@ -46,7 +46,7 @@ import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
 import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { gatePath, gateRefusal, repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
-import { addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
+import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
@@ -55,28 +55,34 @@ import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type Resolve
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
-import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type SandboxDecision, type SandboxFallback, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
-import type { MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
-import { mxcHost, mxcOffer } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
+import { hostGit } from "./host_git.ts";
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
+import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0826)
+import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
 import { ensureEgressProxy } from "../harness/runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
-import { setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
+import { cachedProbeVerdict, folderGrantRefusal, sandboxStatus, setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
-import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
-import { loadGrants, managedPolicyFolderPlan, saveGrants, setPending, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
-import { caps } from "../harness/runs/profiles.ts";
+import { dataRootRefusal, userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
+import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { caps, type ProfileCaps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
 import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
 import { resolveStartupModel } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
 import { isLocalModel, providerAllowedOnPlatform, providerPrefixOf } from "./renderer/model_families.ts"; // P-MODEL.6: platform-bound providers
-import { providerAuth, typesafeKeySet, type ProviderAuth } from "./auth_status.ts";
+import { GATEWAY, MAJORS, OTHERS, providerAuth, typesafeKeySet, type ProviderAuth } from "./auth_status.ts";
+import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831): one active account per provider at every spawn
+// P-ACCT.2 (ADR-0831): omp's own usage-limit matcher (the one its account rotation uses). Static on purpose: a
+// rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
+import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
 import { parseGoalVerdict } from "./goal_verdict.ts";
 import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
-import { HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
+import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
 import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
 import { PulseTracker, oldestCallStart, pulseVerdict, stoppedCallNote, type SubagentSignal } from "./call_pulse.ts"; // P-LIVENESS.1 (ADR-0418)
@@ -265,6 +271,10 @@ const IMG2THREEJS_EXT = repoAsset("harness", "omp", "img2threejs_extension.ts");
 // LUCID_STREAM_BEAT_URL is absent.
 const STREAM_BEAT_EXT = repoAsset("harness", "omp", "stream_beat_extension.ts");
 const STREAM_BEAT_ARGS: readonly string[] = existsSync(STREAM_BEAT_EXT) ? ["-e", STREAM_BEAT_EXT] : [];
+// P-USAGE.1 (ADR-0790): forwards each provider response's rate-limit headers (only those) to the status-bar usage
+// meter. Master AND lanes. Fail-soft, self-skips when LUCID_USAGE_REPORT_URL is absent.
+const USAGE_CAPTURE_EXT = repoAsset("harness", "omp", "usage_capture_extension.ts");
+const USAGE_CAPTURE_ARGS: readonly string[] = existsSync(USAGE_CAPTURE_EXT) ? ["-e", USAGE_CAPTURE_EXT] : [];
 // P-TASK.3/4 (ADR-0028): config overlay that turns ON task isolation (mode: auto) so subagents
 // can run isolated and return a reviewable patch — containing the blast radius of a bad tool call.
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
@@ -277,6 +287,7 @@ const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
  *  saved TYPESAFE_API_KEY, omp's default `auto` would route judgments to api.typesafe.ai, which under
  *  lockdown is CUI backflow, so "could not pin" must never degrade to "unpinned". */
 async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<string[]> {
+  enforceOneActiveAccounts();
   const args = existsSync(ACP_CONFIG) ? ["--config", ACP_CONFIG] : [];
   const overlay = judgmentOverlayFile();
   const plan = judgePlan();
@@ -300,6 +311,16 @@ async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<st
   const perCallFile = perCallModelOverlayFile();
   writePerCallModelOverlay(perCallFile, perCallModelView().effective);
   return [...args, "--config", overlay, "--config", roles, "--config", windowFile, "--config", perCallFile, "--config", await writeShoppingSkillsOverlay(workspace)];
+}
+
+/** P-ACCT.2 (ADR-0831): before any omp child starts (master, util, fleet lane; and at engine start, dev.ts),
+ *  leave each provider ONE active OAuth account: the one LUCID has on record, the rest parked, losslessly.
+ *  Otherwise a login that landed outside the broker's exit handler would let omp rotate accounts on its own. */
+export function enforceOneActiveAccounts(): void {
+  const providers = [...GATEWAY, ...MAJORS, ...OTHERS];
+  for (const r of enforceOneActiveOauth((vaultId) => { const prov = providers.find((x) => x.oauthId === vaultId); return prov ? activeAccountId(prov.id) : undefined; })) {
+    console.log(`[accounts] ${r.provider}: ${r.parked} extra active account(s) parked; one active account kept`);
+  }
 }
 
 /** P-MODEL.11 (ADR-0602): the stored per-call model choice under the LIVE lock and managed model policy. One
@@ -362,27 +383,217 @@ function logSandboxFallbackOnce(f: SandboxFallback): void {
 }
 /** P-SANDBOX.10 (ADR-0387): run the wrapped `<omp> --version` once per distinct plan and judge it with
  *  runtimeProbeVerdict. Cached per engine process: a runtime that could not boot is not re-probed on
- *  every respawn, and one that did is not paid for twice. Never throws. */
+ *  every respawn, and one that did is not paid for twice. Never throws.
+ *  P-SANDBOX.21 (ADR-0826 amendment 2): keyed by what the plan is made of (`key`), and wrapped only on a miss: an MXC
+ *  plan names a fresh request file each time it is wrapped, which is deleted once the probe has run.
+ *  ADR-0827: `keepFailure` is false for a spawn carrying the user's folders, whose failed probe refuses the start;
+ *  that verdict is not cached (cachedProbeVerdict), so one transient failure does not refuse every retry. */
 const runtimeProbeCache = new Map<string, Promise<ReturnType<typeof runtimeProbeVerdict>>>();
-function appContainerRuntimeProbe(plan: { cmd: string; args: string[]; env: Record<string, string> }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
-  const key = JSON.stringify(plan);
-  let p = runtimeProbeCache.get(key);
-  if (!p) {
-    p = (async () => {
-      try {
-        const child = Bun.spawn([plan.cmd, ...plan.args], { env: { ...process.env, ...plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
-        let timedOut = false;
-        const timer = setTimeout(() => { timedOut = true; child.kill(); }, 60_000);
-        const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-        clearTimeout(timer);
-        return runtimeProbeVerdict({ exitCode, stdout, stderr, timedOut });
-      } catch (e) {
-        return { ok: false as const, reason: `the contained agent runtime could not be probed (${String((e as Error).message ?? e)})` };
-      }
-    })();
-    runtimeProbeCache.set(key, p);
+function appContainerRuntimeProbe(key: string, wrap: () => SandboxPlan, keepFailure: boolean): Promise<ReturnType<typeof runtimeProbeVerdict>> {
+  return cachedProbeVerdict(runtimeProbeCache, key, async () => {
+    let plan: SandboxPlan | undefined;
+    try {
+      plan = wrap();
+      const child = Bun.spawn([plan.cmd, ...plan.args], { env: { ...process.env, ...plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; child.kill(); }, 60_000);
+      const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      clearTimeout(timer);
+      return runtimeProbeVerdict({ exitCode, stdout, stderr, timedOut });
+    } catch (e) {
+      return { ok: false as const, reason: `the contained agent runtime could not be probed (${String((e as Error).message ?? e)})` };
+    } finally {
+      if (plan) releaseMxcRequest(mxcRequestFileOf(plan.args));
+    }
+  }, keepFailure);
+}
+
+/** P-SANDBOX.21 (ADR-0826): which runtime would contain an omp spawn right now. It touches nothing of the main
+ *  session's posture, so a fleet lane can ask the same question. */
+interface AgentSandbox {
+  profileCaps: ProfileCaps;
+  /** The user's Off switch in the Security panel is on (managed policy can override it). */
+  offSwitch: boolean;
+  mxc: MxcHost | undefined;
+  res: BackendResolution;
+}
+function resolveAgentSandbox(): AgentSandbox {
+  // P-SANDBOX.7 (ADR-0173): the packaged Windows helper ships at <repo>/bin/lucid-appcontainer.exe
+  // (bin/** rides the `repo` extraResources), resolved through repo_root (NEVER import.meta.dir,
+  // ADR-0356) and passed ONLY when it exists on disk; bare-name PATH lookup stays the dev loop.
+  // P-SANDBOX.7b (ADR-0174): a mediated (network-on) profile inside an AppContainer reaches the
+  // loopback egress proxy ONLY when the one-time elevated loopback exemption is registered.
+  // Without it, committing to isolation cuts EVERY byte of the child's traffic (provider APIs
+  // included, i.e. a dead chat session), so network-on profiles stay the DISCLOSED passthrough
+  // until `lucid-appcontainer --register-loopback` has run; network-off profiles isolate
+  // regardless (they need no loopback and no exemption).
+  const profileCaps = caps("trusted-local");
+  const acHelper = process.platform === "win32" ? repoAsset("bin", "lucid-appcontainer.exe") : null;
+  const acBundled = !!acHelper && existsSync(acHelper);
+  // P-SANDBOX.12 (ADR-0390): the user's Off switch (a LUCID setting, no admin needed). Managed
+  // require-isolation wins: a policy-required sandbox is never turned off from the panel. P-SANDBOX.14
+  // (ADR-0394): so does a managed sandbox.allowUserOff === false.
+  const offSwitch = process.platform === "win32" && userTurnedSandboxOff(loadSettings().sandboxWindowsMode, managedSandboxLocksOn(managedConfig().config));
+  const userOff = acBundled && offSwitch;
+  const acUsable = acBundled && !userOff && (!profileCaps.canNetwork || loopbackExempted());
+  // P-SANDBOX.WIN1 (ADR-0658): each runtime passed over carries its concrete reason into the resolution;
+  // the headline one is logged once per engine run (logSandboxFallbackOnce) and shown in the panel.
+  const helperFallback: SandboxFallback | undefined = acBundled && !userOff && !acUsable
+    ? { kind: "helper-loopback", detail: `lucid-appcontainer helper bundled but its loopback exemption is not registered; enable it once from an elevated shell: "${acHelper}" --register-loopback` }
+    : undefined;
+  // P-MXC.1 (ADR-0441): the Microsoft eXecution Container executor is tried BEFORE the first-party
+  // helper when it is staged, verified against the pin and answered --probe. Same Off switch; the same
+  // loopback precondition for a network-on profile on the AppContainer (DACL) tier, because MXC runs under
+  // the helper's moniker and reaches the egress proxy only through that one-time exemption; the kernel
+  // tier (BaseContainer) takes an explicit host-loopback allow and needs no exemption.
+  // The executor's own --probe names the elevated steps the host still needs (system-drive metadata, the
+  // NUL device). Until they are done, cmd.exe / node / bun subprocesses die with EPERM inside the
+  // container, so mxcOffer answers "host prep pending" at once, without running the round trip.
+  let mxc: MxcHost | undefined;
+  let mxcFallback: SandboxFallback | undefined;
+  if (process.platform === "win32") {
+    if (offSwitch) mxcFallback = { kind: "user-off", detail: "you turned the Windows sandbox off in the Security panel" };
+    else {
+      const o = mxcOffer(mxcHost({ resourcesPath: process.env.LUCID_RESOURCES || undefined }), { needsNetwork: profileCaps.canNetwork, loopbackExempted });
+      if ("mxc" in o) mxc = o.mxc;
+      else mxcFallback = o.fallback;
+    }
   }
-  return p;
+  // P-SEC.SPAWNPATH1 (ADR-0833): with no usable bundled helper, resolveBackend locates `lucid-appcontainer` on
+  // PATH's absolute entries (the dev loop) and spawns that absolute path, never the bare name in the workspace.
+  // A bundled helper held back (Off switch, loopback missing) is not swapped for a PATH copy: locate finds none.
+  const res = resolveBackend({
+    requireIsolation: managedRequireIsolation(managedConfig().config),
+    appContainerHelper: acUsable ? acHelper! : undefined,
+    locate: acBundled && !acUsable ? () => null : undefined,
+    mxc,
+    mxcFallback,
+    helperFallback,
+  });
+  return { profileCaps, offSwitch, mxc, res };
+}
+
+/** P-SANDBOX.3 (ADR-0167): one deduped audit sink for the mediated-egress proxy: a blocked subprocess reach-out
+ *  becomes a canonical `egress` SecurityEvent (audit / OCSF). One per process (the dedupe set is stateful, and
+ *  the proxy singleton keeps the first sink it is given), shared by the main session and the fleet lanes. */
+const agentEgressAudit = egressAuditSink();
+
+/** P-SANDBOX.2 (ADR-0166): the mediated egress proxy for an isolating backend, or undefined (the spawn then
+ *  runs network-off, fail-closed). P-SANDBOX.21 (ADR-0826): it binds the port the previous engine run used
+ *  (`<data root>/egress-proxy-port`), because a held lane outlives the engine and keeps the proxy address it
+ *  was started with; a new port would cut its network until it is restarted. */
+async function agentEgressProxy(): Promise<SandboxProxy | undefined> {
+  const file = process.env.LUCID_DATA_ROOT ? join(process.env.LUCID_DATA_ROOT, "egress-proxy-port") : null;
+  let saved = 0;
+  try { if (file) saved = Number.parseInt(readFileSync(file, "utf8"), 10) || 0; } catch { /* first run: any port */ }
+  let ep = saved ? await ensureEgressProxy({ dnsPort: 53, httpPort: saved, onEvent: agentEgressAudit }) : null;
+  ep ??= await ensureEgressProxy({ dnsPort: 53, onEvent: agentEgressAudit }); // the saved port is taken: a new one
+  if (!ep) {
+    console.error("[sandbox] mediated egress proxy unavailable - this session runs network-off (fail-closed, ADR-0166).");
+    return undefined;
+  }
+  if (file && ep.httpPort !== saved) {
+    try { writeFileSync(file, String(ep.httpPort)); } catch { /* the next run takes any port */ }
+  }
+  return { host: ep.host, httpPort: ep.httpPort, httpProxyUrl: ep.httpProxyUrl, resolvConfPath: ep.dnsPort === 53 ? ep.resolvConfPath : undefined };
+}
+
+/** Where a contained omp's own files are: the repo it runs from, its bun, and the PATH it would get. */
+interface AgentRuntimeRoots {
+  repoRoot: string;
+  bunBin: string | undefined;
+  /** The spawn's environment (the engine's, or a held lane's mapped onto its runtime copy). */
+  env: Record<string, string | undefined>;
+}
+
+/** The sandbox context for `ompBin` in `workspace` under the resolved backend: grants and environment for an
+ *  AppContainer runtime (helper or MXC), just the workspace and proxy for the others. */
+function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx & { userFolders?: string[] } {
+  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy };
+  // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
+  // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
+  // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
+  let shellPath: string | null = null;
+  try { shellPath = parseOmpShellPath(readFileSync(join(homedir(), ".omp", "agent", "config.yml"), "utf8")); } catch { /* no config: omp discovers a shell itself */ }
+  const g = appContainerRuntimeGrants({ repoRoot: roots.repoRoot, home: homedir(), bunBin: roots.bunBin, ompBin, shellPath, gitRoot: discoverGitRoot(process.env) });
+  // P-SANDBOX.14 (ADR-0394): the admin-approved folders ride every contained spawn (the runtime probe
+  // uses the same ctx, so a grant the helper cannot apply keeps the session off the container).
+  const policy = managedPolicyFolderPlan();
+  // MXC snapshots the folder list at launch. AppContainer already consumes the Windows ACE directly.
+  const grantRx = [...g.grantRx, ...policy.grantRx];
+  const grantRw = [...g.grantRw, ...policy.grantRw];
+  const user = res.backend.name === "mxc" && !managedSandboxFoldersLocked(managedConfig().config)
+    ? verifiedMxcFolders(repoAsset("bin", "lucid-appcontainer.exe"), { grantRx, grantRw, skipped: [] }) : null;
+  if (user) {
+    grantRx.push(...user.grantRx);
+    grantRw.push(...user.grantRw);
+  }
+  const dataRootRefused = dataRootRefusal(workspace, grantRw, grantRx, engineDataRoot()); // ADR-0827 decision 1
+  if (dataRootRefused) throw new Error(dataRootRefused);
+  // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
+  // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
+  // P-SANDBOX.20 (ADR-0825): the backend sets the contained child's PATH (the spawn's, broker shim first: an MXC
+  // container would otherwise start from the user's default PATH) and gives omp its own daemon directory (the
+  // per-user daemon's pipe refuses an AppContainer, which failed session/new; a contained agent must not
+  // reach an uncontained daemon anyway).
+  // P-SANDBOX.21 (ADR-0826): and what the engine adds to an agent's environment (carriedAgentEnv), which an MXC
+  // container would otherwise never see.
+  const pathKey = Object.keys(roots.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const env: Record<string, string> = { ...carriedAgentEnv(roots.env), [pathKey]: roots.env[pathKey] ?? "", ...prependPathOverlay(roots.env, join(roots.repoRoot, "tools", "git-broker")), OMP_DAEMON_DIR: join(homedir(), ".omp", "run", "daemon-contained") };
+  try { mkdirSync(g.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
+  return { workspace, proxy, grantRx, grantRw, tmpDir: g.tmpDir, env, userFolders: user ? [...user.grantRw, ...user.grantRx] : [] };
+}
+
+/** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0826): did the real runtime start through `plan`'s wrap? The
+ *  probe runs `<omp> --version` through the same wrap; and on Windows the real spawn must also fit in a command
+ *  line, which the short probe does not show. */
+async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompBin: string, profileCaps: ProfileCaps, ctx: SandboxCtx & { userFolders?: string[] }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
+  if (process.platform === "win32") {
+    const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
+    if (!fits.ok) return fits;
+  }
+  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
+}
+
+/** P-SANDBOX.21 (ADR-0826): a fleet lane's omp spawn, contained the way the main session's is. `copy` is the lane
+ *  runtime copy the spawn was mapped onto (P-HOLDER.2), null when it runs from the install or a checkout.
+ *  No isolating runtime (or the Off switch): the spawn unchanged, the disclosed passthrough lanes always were.
+ *  Amendment 3: a lane follows the main session's actual posture (lanePosture). While the main session runs as the
+ *  disclosed passthrough because its own runtime check failed, the lane does too. Otherwise a runtime the lane's agent
+ *  cannot start in (its runtime check failed, the Windows command-line limit included) refuses the lane by name, with
+ *  or without managed policy (amendment 2). `spawn.env` is the lane's whole environment (the fleet passes it without the
+ *  engine's agent token). `release` deletes the MXC request file once the child has read it (the caller calls it on
+ *  the child's first output or its end). */
+export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: string, copy: string | null): Promise<HeldSpawn> {
+  const { profileCaps, res } = resolveAgentSandbox();
+  if (!res.ok) throw new Error(`agent "${laneId}" was not started: ${res.reason}`);
+  if (!res.backend.isolates) return spawn;
+  const requireIso = managedRequireIsolation(managedConfig().config);
+  if (lanePosture(sandboxStatus().state, requireIso) === "passthrough") {
+    console.error(`[sandbox] agent "${laneId}" runs as the disclosed passthrough, like the main session, whose agent could not start inside the container (ADR-0826 amendment 3)`);
+    return spawn;
+  }
+  const proxy = profileCaps.canNetwork ? await agentEgressProxy() : undefined;
+  const roots: AgentRuntimeRoots = copy
+    ? { repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
+    : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: spawn.env };
+  const ctx = agentSandboxCtx(res, spawn.cmd, cwd, proxy, roots);
+  const d = wrapForProfile({ argv: [spawn.cmd, ...spawn.args], caps: profileCaps, ctx, resolution: res });
+  if (d.action === "refuse") throw new Error(`agent "${laneId}" was not started: ${d.reason}`);
+  const runtime = res.backend.name;
+  const request = runtime === "mxc" ? mxcRequestFileOf(d.plan.args) : null;
+  if (runtime === "appcontainer" || runtime === "mxc") {
+    const verdict = await containedRuntimeVerdict(res.backend, d.plan, spawn.cmd, profileCaps, ctx);
+    if (!verdict.ok) {
+      releaseMxcRequest(request);
+      if (ctx.userFolders?.length) throw new Error(`agent "${laneId}" was not started: ${folderGrantRefusal(ctx.userFolders, verdict.reason, process.platform, new Date().toISOString()).execBlocked}`);
+      const refusal = laneContainmentRefusal(laneId, runtime, verdict.reason, requireIso);
+      console.error(`[sandbox] ${refusal} (ADR-0826)`);
+      throw new Error(refusal);
+    }
+  }
+  console.error(`[sandbox] agent "${laneId}" runs contained (${res.backend.name}${proxy ? ", network through the egress proxy" : ", network off"}) (ADR-0826)`);
+  return { cmd: d.plan.cmd, args: d.plan.args, env: { ...spawn.env, ...d.plan.env }, release: () => releaseMxcRequest(request) };
 }
 
 function ompBin(): string {
@@ -442,7 +653,7 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
 
@@ -605,12 +816,13 @@ export type ChatEvent =
   | { type: "goal-report"; path: string; summary: string; markdown: string }
   // P-NORESP.1: the model produced NOTHING (no token/thinking/tool) without erroring — a silent failure,
   // typically an overloaded/oversubscribed gov model. The UI surfaces it + recommends a fallback model.
-  | { type: "no-response"; model: string; stopReason?: string; reason?: string }
+  // P-ACCT.2 (ADR-0831): `usageLimit` - the error is a provider usage limit (omp's matcher, on the FULL error).
+  | { type: "no-response"; model: string; stopReason?: string; reason?: string; usageLimit?: boolean }
   // P-HEALTH.1: the harness acted on this session BY ITSELF - it probed a silent turn with the canned
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
-  | { type: "done"; text?: string }; // text = the authoritative full assistant reply (reconciles lossy streaming)
+  | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
 // "Open in editor" need an ABSOLUTE path, so resolve any relative path against the workspace (a path that
@@ -651,6 +863,9 @@ class Backend {
   /** P-RECOVER.1: the master child restart() stopped, until its whole process tree is confirmed ended.
    *  start() spawns nothing while this is set. */
   private retired: ACPClient | null = null;
+  /** P-AGENT.FOLDER1 (ADR-0806): set while Main's own folder is being moved. start() and startUtil() spawn nothing
+   *  until it settles, so no agent is started in the folder mid-move or in the old path after it. */
+  private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
   private listener: ((e: ChatEvent) => void) | null = null;
@@ -766,7 +981,7 @@ class Backend {
   progressView(now = Date.now()): ProgressView {
     return progressView({
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt,
+      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt, compacting: this.compaction.active,
       stepsDone: this.stepsDone, stepsOpen: pendingSnapshot(this.openCalls, now), lastHealth: this.lastHealth,
       model: this.activeModel(), scope: this.sessionId ?? "", history: this.durations, now, // P-PROGRESS.4: the session keys its own history
       toolNameOf: (label) => { for (const [id, c] of this.openCalls) if (c.label === label) return this.toolNames.get(id); return undefined; },
@@ -955,11 +1170,6 @@ class Backend {
   // cannot provide - every exec permission is DENIED (fail-closed) at the request_permission seam.
   private sandboxExecBlock: string | null = null;
 
-  // P-SANDBOX.3 (ADR-0167): one deduped audit sink for this session's mediated-egress proxy — a blocked
-  // subprocess reach-out becomes a canonical `egress` SecurityEvent (audit / OCSF). Created once (the
-  // dedupe set is stateful); the proxy singleton keeps the first sink it is given.
-  private egressAudit = egressAuditSink();
-
   /** ADR-0157: resolve the runtime-sandbox spawn plan for the omp argv. bwrap wrap on Linux; the
    *  DISCLOSED passthrough elsewhere; managed require-isolation without a backend = spawn with exec
    *  DENIED (chat/read tools stay useful - the ADR's "block exec rather than disclose").
@@ -970,57 +1180,12 @@ class Backend {
   // P-BROWSER.4 (ADR-0415): `contained` = the command is the AppContainer helper. That spawn stays console-less
   // (CREATE_NO_WINDOW, the helper's own rule when it has no console); only a passthrough omp shares the
   // engine's hidden console. Whether a contained omp can attach to a console it inherits is not proven.
-  private async resolveSandboxPlan(argv: string[]): Promise<SpawnPlan> {
+  // P-SANDBOX.21 (ADR-0826): `childEnv` is what the engine adds to the child's environment; an MXC container
+  // gets the part of it (and of the engine's own) that carriedAgentEnv picks, since it inherits nothing.
+  private async resolveSandboxPlan(argv: string[], childEnv: Record<string, string>): Promise<SpawnPlan> {
     const at = new Date().toISOString(); // P-SANDBOX.5 (ADR-0169): surface the posture in the Security panel
-    // P-SANDBOX.7 (ADR-0173): the packaged Windows helper ships at <repo>/bin/lucid-appcontainer.exe
-    // (bin/** rides the `repo` extraResources), resolved through repo_root — NEVER import.meta.dir
-    // (ADR-0356) — and passed ONLY when it exists on disk; bare-name PATH lookup stays the dev loop.
-    // P-SANDBOX.7b (ADR-0174): a mediated (network-on) profile inside an AppContainer reaches the
-    // loopback egress proxy ONLY when the one-time elevated loopback exemption is registered.
-    // Without it, committing to isolation cuts EVERY byte of the child's traffic — provider APIs
-    // included, i.e. a dead chat session — so network-on profiles stay the DISCLOSED passthrough
-    // until `lucid-appcontainer --register-loopback` has run; network-off profiles isolate
-    // regardless (they need no loopback and no exemption).
-    const profileCaps = caps("trusted-local");
-    const acHelper = process.platform === "win32" ? repoAsset("bin", "lucid-appcontainer.exe") : null;
-    const acBundled = !!acHelper && existsSync(acHelper);
-    // P-SANDBOX.12 (ADR-0390): the user's Off switch (a LUCID setting, no admin needed). Managed
-    // require-isolation wins: a policy-required sandbox is never turned off from the panel. P-SANDBOX.14
-    // (ADR-0394): so does a managed sandbox.allowUserOff === false.
-    const offSwitch = process.platform === "win32" && userTurnedSandboxOff(loadSettings().sandboxWindowsMode, managedSandboxLocksOn(managedConfig().config));
-    const userOff = acBundled && offSwitch;
+    const { profileCaps, offSwitch, mxc, res } = resolveAgentSandbox();
     if (offSwitch) console.error("[sandbox] the Windows sandbox is turned OFF in the Security panel - this session runs as the disclosed passthrough (ADR-0390).");
-    const acUsable = acBundled && !userOff && (!profileCaps.canNetwork || loopbackExempted());
-    // P-SANDBOX.WIN1 (ADR-0658): each runtime passed over carries its concrete reason into the resolution;
-    // the headline one is logged once per engine run (logSandboxFallbackOnce) and shown in the panel.
-    const helperFallback: SandboxFallback | undefined = acBundled && !userOff && !acUsable
-      ? { kind: "helper-loopback", detail: `lucid-appcontainer helper bundled but its loopback exemption is not registered; enable it once from an elevated shell: "${acHelper}" --register-loopback` }
-      : undefined;
-    // P-MXC.1 (ADR-0441): the Microsoft eXecution Container executor is tried BEFORE the first-party
-    // helper when it is staged, verified against the pin and answered --probe. Same Off switch; the same
-    // loopback precondition for a network-on profile on the AppContainer (DACL) tier, because MXC runs under
-    // the helper's moniker and reaches the egress proxy only through that one-time exemption; the kernel
-    // tier (BaseContainer) takes an explicit host-loopback allow and needs no exemption.
-    // The executor's own --probe names the elevated steps the host still needs (system-drive metadata, the
-    // NUL device). Until they are done, cmd.exe / node / bun subprocesses die with EPERM inside the
-    // container, so mxcOffer answers "host prep pending" at once, without running the round trip.
-    let mxc: MxcHost | undefined;
-    let mxcFallback: SandboxFallback | undefined;
-    if (process.platform === "win32") {
-      if (offSwitch) mxcFallback = { kind: "user-off", detail: "you turned the Windows sandbox off in the Security panel" };
-      else {
-        const o = mxcOffer(mxcHost({ resourcesPath: process.env.LUCID_RESOURCES || undefined }), { needsNetwork: profileCaps.canNetwork, loopbackExempted });
-        if ("mxc" in o) mxc = o.mxc;
-        else mxcFallback = o.fallback;
-      }
-    }
-    const res = resolveBackend({
-      requireIsolation: managedRequireIsolation(managedConfig().config),
-      appContainerHelper: acUsable ? acHelper! : undefined,
-      mxc,
-      mxcFallback,
-      helperFallback,
-    });
     if (res.ok && res.fallback?.[0]) logSandboxFallbackOnce(res.fallback[0]);
     if (!res.ok) {
       this.sandboxExecBlock = res.reason;
@@ -1028,27 +1193,17 @@ class Backend {
       console.error(`[sandbox] FAIL-CLOSED: ${res.reason} - exec is BLOCKED for this session (ADR-0157).`);
       return { cmd: argv[0]!, args: argv.slice(1), env: {}, contained: false };
     }
-    let proxy: SandboxProxy | undefined;
-    if (res.backend.isolates && profileCaps.canNetwork) {
-      const ep = await ensureEgressProxy({ dnsPort: 53, onEvent: this.egressAudit });
-      if (ep) proxy = { host: ep.host, httpPort: ep.httpPort, httpProxyUrl: ep.httpProxyUrl, resolvConfPath: ep.dnsPort === 53 ? ep.resolvConfPath : undefined };
-      else console.error("[sandbox] mediated egress proxy unavailable - this session runs network-off (fail-closed, ADR-0166).");
+    const proxy = res.backend.isolates && profileCaps.canNetwork ? await agentEgressProxy() : undefined;
+    let ctx: SandboxCtx & { userFolders?: string[] };
+    try {
+      ctx = agentSandboxCtx(res, argv[0]!, currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
+    } catch (e) {
+      // ADR-0827: the panel shows why the agent cannot start (the data root refusal), not the previous posture.
+      this.sandboxExecBlock = (e as Error).message;
+      setSandboxState({ backend: null, isolated: false, disclosed: false, platform: process.platform, execBlocked: this.sandboxExecBlock, proxied: false, at });
+      throw new Error(`The agent was not started: ${this.sandboxExecBlock}`);
     }
-    // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
-    // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
-    let acGrants: ReturnType<typeof appContainerRuntimeGrants> | undefined;
-    if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
-      // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
-      let shellPath: string | null = null;
-      try { shellPath = parseOmpShellPath(readFileSync(join(homedir(), ".omp", "agent", "config.yml"), "utf8")); } catch { /* no config: omp discovers a shell itself */ }
-      acGrants = appContainerRuntimeGrants({ repoRoot: resolvedRepo().root, home: homedir(), bunBin: process.env.LUCID_BUN_BIN, ompBin: argv[0], shellPath, gitRoot: discoverGitRoot(process.env) });
-      // P-SANDBOX.14 (ADR-0394): the admin-approved folders ride every contained spawn (the runtime probe
-      // below uses the same ctx, so a grant the helper cannot apply keeps the session off the container).
-      const policy = managedPolicyFolderPlan();
-      acGrants = { ...acGrants, grantRx: [...acGrants.grantRx, ...policy.grantRx], grantRw: [...acGrants.grantRw, ...policy.grantRw] };
-      try { mkdirSync(acGrants.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
-    }
-    const d: SandboxDecision = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: currentWorkspace(), proxy, ...acGrants }, resolution: res });
+    const d: SandboxDecision = wrapForProfile({ argv, caps: profileCaps, ctx, resolution: res });
     if (d.action === "refuse") { // unreachable for trusted-local caps, but never assume: fail closed
       this.sandboxExecBlock = d.reason;
       setSandboxState({ backend: res.backend.name, isolated: res.backend.isolates, disclosed: res.disclosed, platform: process.platform, execBlocked: d.reason, proxied: false, at });
@@ -1057,11 +1212,19 @@ class Backend {
     }
     // P-SANDBOX.10 (ADR-0387): presence and a stdio round trip are not "chat works". Before committing
     // to the AppContainer, prove the REAL runtime boots through the SAME wrap. A failure keeps chat up on
-    // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged.
+    // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged. P-SANDBOX.21
+    // (ADR-0826 amendment 3): fleet lanes follow the posture recorded here (containLaneSpawn, lanePosture).
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
-      const ctx = { workspace: currentWorkspace(), proxy, ...acGrants };
-      const verdict = await appContainerRuntimeProbe(res.backend.wrap([argv[0]!, "--version"], profileCaps, ctx));
+      const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
       if (!verdict.ok) {
+        releaseMxcRequest(mxcRequestFileOf(d.plan.args)); // ADR-0826 amendment 2: this plan is not spawned
+        if (ctx.userFolders?.length) {
+          // ADR-0827: the panel shows the refusal and the way out, not the previous session's posture.
+          const refused = folderGrantRefusal(ctx.userFolders, verdict.reason, process.platform, at);
+          this.sandboxExecBlock = refused.execBlocked;
+          setSandboxState(refused);
+          throw new Error(`The agent was not started: ${refused.execBlocked}`);
+        }
         const requireIso = managedRequireIsolation(managedConfig().config);
         console.error(`[sandbox] the AppContainer is available but ${verdict.reason} - ${requireIso ? "exec is BLOCKED (managed policy requires isolation)" : "this session runs as the disclosed passthrough"} (ADR-0387).`);
         this.sandboxExecBlock = requireIso ? `managed policy requires runtime isolation, but ${verdict.reason}` : null;
@@ -1075,10 +1238,7 @@ class Backend {
     this.sandboxExecBlock = null;
     setSandboxState({ backend: res.backend.name, ...(mxc && res.backend.name === "mxc" ? { tier: mxc.tier } : {}), isolated: d.isolated, disclosed: d.disclosed, platform: process.platform, execBlocked: null, proxied: !!proxy, at, ...(res.fallback ? { fallback: res.fallback } : {}) });
     if (d.disclosed) console.error(sandboxDisclosure());
-    // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
-    // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
-    const gitShim = res.backend.name === "appcontainer" || res.backend.name === "mxc" ? prependPathOverlay(process.env, join(resolvedRepo().root, "tools", "git-broker")) : {};
-    return { cmd: d.plan.cmd, args: d.plan.args, env: { ...d.plan.env, ...gitShim }, contained: res.backend.name === "appcontainer" || res.backend.name === "mxc" };
+    return { cmd: d.plan.cmd, args: d.plan.args, env: d.plan.env, contained: res.backend.name === "appcontainer" || res.backend.name === "mxc" };
   }
 
   private async start(): Promise<void> {
@@ -1094,6 +1254,7 @@ class Backend {
         // be confirmed ended first (ACPClient.stop), or the old agent and its tools could still be working in
         // the workspace while the replacement resumes the same turn. If it cannot be confirmed, every start
         // refuses; each attempt asks the old client again, which retries while its root is still running.
+        while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: start in the folder the move leaves behind
         while (this.retired) {
           const old = this.retired;
           if (!(await old.stop())) throw new Error(AGENT_NOT_STOPPED);
@@ -1148,21 +1309,32 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
-        const spawnPlan = await this.resolveSandboxPlan(ompArgv);
+        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
+        // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
+        const wsCwd = currentWorkspace();
+        const wsSecrets = workspaceSecretEnv(wsCwd);
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) };
+        const spawnPlan = await this.resolveSandboxPlan(ompArgv, { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
         // shim, P-SANDBOX.17).
         const planSetsPath = Object.keys(spawnPlan.env).some((k) => k.toUpperCase() === "PATH");
         const gitEnv = process.platform === "win32" && !planSetsPath ? prependPathOverlay(process.env, gitCmdDir()) : {};
-        // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
-        // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
-        const wsCwd = currentWorkspace();
-        const wsSecrets = workspaceSecretEnv(wsCwd);
-        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) }, spawnPlan.contained ? { windowsHide: true } : {});
+        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...sessionEnv }, spawnPlan.contained ? { windowsHide: true } : {});
+        // P-SANDBOX.21 (ADR-0826 amendment 2): an MXC plan's request file (the session's tokens and vault credentials,
+        // kept off the command line) is deleted once the agent has started.
+        const requestFile = mxcRequestFileOf(spawnPlan.args);
+        if (spawnPlan.contained && requestFile) acp.releaseAfterStart(() => releaseMxcRequest(requestFile));
         acp.onNotify = (method, params) => {
-          if (method !== "session/update") return;
+          if (method !== "session/update") {
+            if (this.acp === acp && !this.replaying && this.streamArm && this.compaction.observe(method, params?.sessionId, this.sessionId)) {
+              this.streamArm();
+              this.progressTick?.();
+            }
+            return;
+          }
           const u = params?.update ?? params;
           // P-LOC.5: exclude history and shared utility sessions, whose model is not Main's.
           const notificationSessionId = typeof params?.sessionId === "string" ? params.sessionId : this.sessionId;
@@ -1697,7 +1869,7 @@ class Backend {
     });
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
-   *  "Grant until revoked", park the approved {path,mode} in the grants store's ONE-SHOT pending slot
+   *  "Grant until revoked", park the approved {path,mode} in the desktop engine's ONE-SHOT pending slot
    *  BEFORE replying allow — the loopback endpoint consumes it and refuses any POST no fresh approval
    *  matches (defense in depth). Fail-closed: non-Windows, a missing helper, a malformed call, no live
    *  UI, or a timeout ⇒ deny (cancelled), logged/audited. */
@@ -1756,15 +1928,9 @@ class Backend {
       const granted = optionId === "grant:allow";
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: granted ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${granted ? "grant until revoked" : gateDenyReason(optionId)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
       if (!granted) { settle(block()); return; }
-      // Park the approval BEFORE replying allow, so the extension's POST finds it on file. A failed
-      // write denies the call (fail-closed) — an allow the endpoint would refuse anyway helps nobody.
-      try {
-        saveGrants(setPending(loadGrants(), { path: dirPath, mode, reason, at: new Date().toISOString() }));
-      } catch (e) {
-        console.error("[sandbox-grant] could not record the approval - denying:", e);
-        settle(block());
-        return;
-      }
+      // Park the approval in engine memory BEFORE replying allow, so the extension's POST finds it.
+      // Never on disk: the contained agent can write ~/.omp and would approve itself (ADR-0824).
+      approveFolder({ path: dirPath, mode, reason, at: new Date().toISOString() });
       settle(approve());
     });
     return promise;
@@ -1846,6 +2012,37 @@ class Backend {
     return this.listener !== null ? { busy: true, startedAt: this.turnStartedAtMs } : { busy: false, startedAt: null };
   }
 
+  /** P-AGENT.FOLDER1 (ADR-0806): why Main's folder must not change under it now, or null. A chat turn, a goal loop
+   *  or any automation (an agent-kind run works in Main's folder too) is still working there. */
+  folderBusy(): string | null {
+    if (this.midTurn().busy) return "a turn is running";
+    if (this.autoRunning) return "an automation is running";
+    return this.switchBlocker();
+  }
+
+  /** P-AGENT.FOLDER1 (ADR-0806): move Main's own folder safely. Both omp children (chat and util) run with the folder
+   *  as their working directory, and Windows will not rename a folder a live process works in. They are stopped and
+   *  their whole process trees confirmed ended, then `work` runs while nothing may start (start() and startUtil()
+   *  wait), and Main starts again on the next call, in the folder the settings name by then. When an exit cannot be
+   *  confirmed `work` never runs and the reason is thrown. */
+  async holdForFolderChange<T>(work: () => Promise<T>): Promise<T> {
+    if (this.folderHold) throw new Error("Another folder change is holding Main. Try again when it is done.");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.folderHold = promise;
+    try {
+      const util = this.utilAcp;
+      this.restart();
+      const main = this.retired;
+      const [mainEnded, utilEnded] = await Promise.all([main ? main.stop() : true, util ? util.stop() : true]);
+      if (mainEnded && this.retired === main) this.retired = null;
+      if (!mainEnded || !utilEnded) throw new Error("Main's agent could not be confirmed stopped, so its folder may still be open. Nothing changed. Try again in a moment.");
+      return await work();
+    } finally {
+      this.folderHold = null;
+      resolve();
+    }
+  }
+
   private recoveryTurn: LiveTurn<ChatEvent> | null = null;
 
   turnStatus(turnId?: string, requestId?: string): TurnStatus | null {
@@ -1875,6 +2072,8 @@ class Backend {
     if (cancelId && this.acp && !this.acp.isDead) { try { this.acp.notify("session/cancel", { sessionId: cancelId }); } catch { /* best-effort */ } }
     if (this.turnSink && this.listener === this.turnSink) { this.listener = null; this.turnStartedAtMs = null; }
     this.turnSink = null;
+    this.streamArm = null;
+    this.compaction.reset();
     this.askActive = false;
     this.openCalls.clear();
     this.aiLoc.clear();
@@ -1934,6 +2133,7 @@ class Backend {
     for (const [, fn] of this.permPending) fn(null);
     this.permPending.clear(); this.pendingPerms = 0; this.askActive = false;
     this.openCalls.clear();
+    this.compaction.reset();
     this.aiLoc.clear(); // P-STALL.2: a respawn orphans any tracked calls
   }
 
@@ -1984,7 +2184,7 @@ class Backend {
       // session is alive.
       this.healthActivityAt = silentSince;
       this.healthEpisode = onActivity(this.healthEpisode, silentSince);
-      if (this.pendingPerms > 0) return;
+      if (this.pendingPerms > 0 || this.compaction.active) return;
       const notify = () => {
         try { onEvent({ type: "slow", waitedMs: Date.now() - silentSince, pending: pendingSnapshot(this.openCalls, Date.now()) }); } catch { /* stream gone, the turn continues server-side */ }
         slow = setTimeout(notify, Backend.SLOW_NOTICE_MS);
@@ -2145,7 +2345,10 @@ class Backend {
       }
       if (this.listener === sink) { this.listener = null; this.turnStartedAtMs = null; }
       if (this.turnSink === sink) this.turnSink = null;
-      if (this.streamArm === arm) this.streamArm = null;
+      if (this.streamArm === arm) {
+        this.streamArm = null;
+        this.compaction.reset();
+      }
     }
     if (this.recoveryTurn !== turn) return;
     // P-NORESP.1: the turn produced NO content at all (no token/thinking/tool) — either a silent empty
@@ -2153,13 +2356,19 @@ class Backend {
     // returning HTTP 429/5xx, or Claude Fable 5 erroring). Both leave the user with nothing, so surface a
     // notice that names the provider + recommends a fallback model. `reason` carries the error when it threw.
     // (A deliberate lockdown block already printed its reason above and is excluded.)
+    // P-ACCT.2 (ADR-0831): classified HERE, on the full error (the renderer only ever sees 200 characters).
+    const usageLimit = errored && !lockBlocked && !!failMsg && matchesUsageLimitText(failMsg);
     if (!sawOutput && !lockBlocked) {
       this.turnDiag(`prompt.no-response session=${this.sessionId} model=${this.activeModel()} stopReason=${lastStopReason ?? "?"} errored=${errored}`);
-      onEvent({ type: "no-response", model: this.activeModel(), stopReason: lastStopReason, reason: errored ? failMsg?.slice(0, 200) : undefined });
+      onEvent({ type: "no-response", model: this.activeModel(), stopReason: lastStopReason, reason: errored ? failMsg?.slice(0, 200) : undefined, ...(usageLimit ? { usageLimit } : {}) });
     }
     // Carry the FULL accumulated reply on `done` so the UI can reconcile a lossy live stream (if some
     // token chunks didn't reach the browser, the turn still renders the complete final answer on settle).
-    turn.finish();
+    // P-ACCT.2 (ADR-0831): `done` also names the model the turn ran on, and a turn that died of a usage limit
+    // AFTER output (mid-run, after some tool calls) says so, so the renderer can offer the provider's other
+    // account under the partial answer.
+    const model = this.activeModel();
+    turn.finish({ ...(model ? { model } : {}), ...(usageLimit && sawOutput ? { usageLimit } : {}) });
     void learnFromTurn(text, turn.text, (sys, usr) => this.complete(sys, usr)); // best-effort
     // ADR-0009 Phase B (issue #12): capture the turn for traceability. Sanitized + sha only,
     // GUI-side (can't co-write DuckDB); fully guarded so it never affects the chat.
@@ -2249,7 +2458,7 @@ class Backend {
     // LOC: pin a baseline COMMIT now; at the end, diff the tree against it (captures committed-since +
     // uncommitted) and subtract any changes that were already present at start. Best-effort, git-only.
     const startRef = this.gitHead();
-    const startDiff = startRef ? this.gitDiffVs(startRef) : null;
+    const startDiff = startRef ? await this.gitDiffVs(startRef) : null;
     let terminalOutcome: LoopOutcome = "stopped";
     let terminalReason = `stopped: hit the ${maxIters}-iteration cap without meeting the condition`;
 
@@ -2348,7 +2557,7 @@ class Backend {
       try {
         let loc: LocStat | null = null;
         if (startRef) {
-          const end = this.gitDiffVs(startRef);
+          const end = await this.gitDiffVs(startRef);
           if (end) loc = { added: Math.max(0, end.added - (startDiff?.added ?? 0)), removed: Math.max(0, end.removed - (startDiff?.removed ?? 0)), files: end.files };
         }
         const metrics: LoopMetrics = {
@@ -2387,10 +2596,12 @@ class Backend {
     catch { return null; }
   }
   /** P-GOAL.9: parsed `git diff --numstat <ref>` for the working tree vs `ref` (tracked changes,
-   *  staged + unstaged + committed-since). Null on any git failure — LOC tracking is best-effort. */
-  private gitDiffVs(ref: string): LocStat | null {
-    try { return parseNumstat(execFileSync(gitExe(), ["diff", "--numstat", ref], { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] })); }
-    catch { return null; }
+   *  staged + unstaged + committed-since). Null on any git failure or refusal: LOC tracking is best-effort.
+   *  A working-tree diff in the agent's workspace would run a `core.fsmonitor` command or a clean filter the
+   *  agent put in .git/config, so it goes through host_git.ts (ADR-0804) and never enters a submodule. */
+  private async gitDiffVs(ref: string): Promise<LocStat | null> {
+    const r = await hostGit(currentWorkspace(), ["diff", "--numstat", "--no-textconv", "--no-ext-diff", "--ignore-submodules=dirty", ref], { timeoutMs: 5_000, cap: 4 * 1024 * 1024 });
+    return r.ok && !r.capped ? parseNumstat(r.out) : null;
   }
 
   /** P-GOAL.2: stop a running /goal loop — aborts the current maker turn and halts further iterations.
@@ -2713,6 +2924,7 @@ class Backend {
   // genuinely running a long build is never probed (a note interleaved into a running call is noise) and
   // never canceled (ADR-0263 removed the wall-clock kill precisely because it destroyed that work).
   // Only a DEAD child overrides, and that is evidence rather than a guess about how long work may take.
+  private readonly compaction = new CompactionWatch();
   private healthEpisode: HealthEpisode = newEpisode(Date.now());
   private healthActivityAt = Date.now();
   /** P-HEALTH.3: the running turn's activity clock (its `arm`), so a streaming beat can reset it. */
@@ -2739,7 +2951,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     return { action: v.action, silentMs: v.silentMs, reason: v.reason, pending: pendingSnapshot(this.openCalls, now), last: this.lastHealth, exhausted: this.ladderExhausted(v, input), dead: input.dead };
@@ -2753,7 +2965,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     if (v.action !== "probe" && v.action !== "recover") {
@@ -2920,7 +3132,7 @@ class Backend {
    *  child, or a turn silent past recoverMs with no tool call open). */
   private ladderExhausted(v: HealthVerdict, i: HealthInput): boolean {
     if (v.action !== "quiet" || i.episode.recovers < HEALTH_DEFAULTS.maxRecovers) return false;
-    return i.dead || (i.busy && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
+    return i.dead || (i.busy && !i.compacting && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
   }
 
   /** Configure where recovery bookkeeping goes. dev.ts wires the last-session persister (it owns PORT);
@@ -3080,6 +3292,7 @@ class Backend {
       this.utilStarting = (async () => {
         let spawned: ACPClient | null = null;
         try {
+          while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: same rule as start()
           this.applyAttributionEnv(); // same env threading as the chat spawn
           // P-GATE-PATH.1 (ADR-0356): the util connection is a real omp child running real tools, so it
           // gets the same refusal as the chat spawn. Returning null degrades to the shared (also gated)

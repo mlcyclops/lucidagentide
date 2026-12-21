@@ -9,7 +9,7 @@ import { describe, expect, it } from "bun:test";
 import {
   defaultShape, clampToViewport, snapDecision, loadDockState, saveDockState, participantSummary, isCollapsed,
   orderBindAddresses, redactShareSnapshot, classifyInviteLink, JOIN_DOCK_KEY,
-  DOCK_MIN_W, DOCK_MIN_H, type DockStorage, type DockState,
+  DOCK_MIN_W, DOCK_MIN_H, DOCK_Z, TITLEBAR_H, dockEscapes, restackDocks, type DockLike, type DockStorage, type DockState,
 } from "./share_dock.ts";
 
 type Fam = "IPv4" | "IPv6";
@@ -40,6 +40,17 @@ describe("defaultShape / clampToViewport (P-SHARE.1)", () => {
     expect(c.y).toBeGreaterThanOrEqual(0);
     expect(c.x + c.w).toBeLessThanOrEqual(VW);
     expect(c.y + c.h).toBeLessThanOrEqual(VH);
+  });
+
+  it("never covers the titlebar, the window's drag handle (P-FLEET.MIN1)", () => {
+    for (const s of [{ x: 300, y: 0, w: 600, h: 400 }, { x: 300, y: 20, w: 600, h: 99999 }, defaultShape(VW, 300)]) {
+      const c = clampToViewport(s, VW, VH);
+      expect(c.y).toBeGreaterThanOrEqual(TITLEBAR_H + 6);
+      expect(c.y + c.h).toBeLessThanOrEqual(VH);
+    }
+    expect(defaultShape(VW, 300).y).toBeGreaterThanOrEqual(TITLEBAR_H + 6);
+    const restored = loadDockState(memStorage({ "lucid.shareDock.v1": JSON.stringify({ shape: { x: 200, y: 4, w: 400, h: 300 } }) }), VW, VH);
+    expect(restored.shape.y).toBeGreaterThanOrEqual(TITLEBAR_H + 6); // a dock saved over the titlebar comes back below it
   });
 
   it("never shrinks below the minimum even in a tiny viewport", () => {
@@ -240,5 +251,36 @@ describe("classifyInviteLink (P-SHARE.3): feature the https phone link, demote t
     const empty = classifyInviteLink("", "");
     expect(empty).toEqual({ phoneLink: "", desktopLink: "", phoneReach: "none", showQr: false });
     expect(classifyInviteLink(null, null).phoneReach).toBe("none");
+  });
+});
+
+// #806: the dock used last is on top, and one Escape acts on the focused dock only.
+describe("restackDocks", () => {
+  const mk = (): DockLike => ({ hidden: false, style: { zIndex: "" }, contains: () => false });
+  it("raising many times keeps z in a fixed band in last-used order", () => {
+    const a = mk(), b = mk(), c = mk(), all = [a, b, c];
+    for (let i = 0; i < 50; i++) for (const d of all) restackDocks(all, d);
+    restackDocks(all, b);
+    expect([a, b, c].map((d) => Number(d.style.zIndex))).toEqual([DOCK_Z, DOCK_Z + 2, DOCK_Z + 1]);
+  });
+});
+
+describe("dockEscapes", () => {
+  const esc = { key: "Escape", defaultPrevented: false };
+  const dock = (hidden = false): DockLike => ({ hidden, style: { zIndex: "" }, contains: (n) => n === "in" });
+  it("acts when focus is inside the dock", () => {
+    expect(dockEscapes(dock(), esc, "in")).toBe(true);
+  });
+  it("never acts for focus outside the dock, even on the page body", () => {
+    expect(dockEscapes(dock(), esc, "body")).toBe(false);
+    expect(dockEscapes(dock(), esc, null)).toBe(false);
+  });
+  it("an open overlay owns Escape even with focus inside the dock", () => {
+    expect(dockEscapes(dock(), esc, "in", true)).toBe(false);
+  });
+  it("a consumed Escape, another key, or a hidden dock does nothing", () => {
+    expect(dockEscapes(dock(), { key: "Escape", defaultPrevented: true }, "in")).toBe(false);
+    expect(dockEscapes(dock(), { key: "Enter", defaultPrevented: false }, "in")).toBe(false);
+    expect(dockEscapes(dock(true), esc, "in")).toBe(false);
   });
 });

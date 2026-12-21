@@ -79,7 +79,7 @@ function kgRow(item: KgListItem): string {
       ${kgSourceBadge(item)}${item.read_only ? `<span class="kgp-ro" role="img" aria-label="Read-only pack" data-tip="Read-only pack">${icon("lock", 11)}</span>` : ""}
     </button>
     <button class="kgp-rowbtn" data-kgexport="${esc(item.kg_id)}" data-tip="Export this KG as a .lkgpack pack" aria-label="Export pack">${icon("download", 12)}</button>
-    <button class="kgp-rowbtn" data-kgrename="${esc(item.kg_id)}" data-tip="Rename this KG" aria-label="Rename">${icon("editor", 12)}</button>
+    <button class="kgp-rowbtn" data-kgrename="${esc(item.kg_id)}" data-tip="Rename this KG" aria-label="Rename">${icon("pen", 12)}</button>
   </div>`;
 }
 

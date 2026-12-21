@@ -22,6 +22,7 @@ import type { Finding } from "../contracts.ts";
 // P-PACKSCAN.1 (ADR-0368): the ONE probed repo root (ADR-0356). Same import direction the launcher
 // already uses (harness/launcher/lucid_acp.ts imports it too), so this adds no new coupling.
 import { repoAsset } from "../../desktop/repo_root.ts";
+import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -116,7 +117,7 @@ export class ScanUnavailableError extends Error {
   }
 }
 
-function resolvePython(dir: string): string {
+function resolvePython(dir: string): string | null {
   if (process.env.SCANNER_PYTHON) return process.env.SCANNER_PYTHON;
   const win = join(dir, ".venv", "Scripts", "python.exe");
   const posix = join(dir, ".venv", "bin", "python");
@@ -127,7 +128,9 @@ function resolvePython(dir: string): string {
   // instantly and the gate reported "scanner stdin not writable" (P-SCANPY.1 / ADR-0366). `python3` is
   // the correct name to ask for; a caller that needs a specific interpreter sets SCANNER_PYTHON, and
   // the packaged launcher now always does (harness/launcher/lucid_acp.ts scannerPythonCandidates).
-  return process.platform === "win32" ? "python" : "python3";
+  // P-SEC.SPAWNPATH1 (ADR-0833): by its absolute PATH location, never the bare name (the `lucid` launcher's
+  // working folder is usually the project, and Windows looks there first). Null: none installed.
+  return programPath(process.platform === "win32" ? "python" : "python3");
 }
 
 interface Pending {
@@ -211,8 +214,15 @@ export class ScannerClient {
       return;
     }
     const py = resolvePython(sidecar.dir);
+    if (!py) {
+      this.#crash("not started: no Python found (set SCANNER_PYTHON, or create scanner-sidecar/.venv)");
+      return;
+    }
+    // No __pycache__ beside server.py; in a packaged build that dir is the install folder (P-UPDATE.2). The env
+    // var, not -B, so it also holds when SCANNER_PYTHON is a wrapper script.
     const proc = spawn(py, ["server.py"], {
       cwd: sidecar.dir,
+      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.#proc = proc;

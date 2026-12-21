@@ -6,7 +6,7 @@
 // carries `Authorization: LucidWeb <session>` (never a cookie), checked against the deny list and the CRLs each time;
 // POSTs are JSON. The guest port's connection caps apply.
 
-use crate::meet::{self as m, address_of, http_date, is_client_gone, log_error, log_info, quiet_end, read_head, reason_phrase, send_error, Ctx, Head, Raw, Relay, Settings, Tls, E, R, SERVER_VERSION};
+use crate::meet::{self as m, address_of, http_date, is_client_gone, log_error, log_info, quiet_end, read_head, reason_phrase, send_error, Ctx, Head, Relay, Settings, Tls, E, R, SERVER_VERSION};
 use crate::meet_guest_port::{static_file, WEB_STATIC};
 use crate::meet_hub::{guests, wa};
 use crate::meet_json::{self as pj, obj, Obj};
@@ -86,8 +86,8 @@ pub fn start(settings: &Settings, relay: Arc<Relay>) -> Result<(), String> {
     std::thread::Builder::new()
         .name("relay-web-port".into())
         .spawn(move || {
-            for conn in listener.incoming() {
-                let Ok(tcp) = conn else { continue };
+            let mut workers = crate::meet::workers::Listener::default();
+            while let Some(tcp) = workers.accept(&listener) {
                 let Ok(peer) = tcp.peer_addr() else { continue };
                 let address = address_of(&peer);
                 let Some(slot) = Slot::take(&server, &address) else {
@@ -95,7 +95,8 @@ pub fn start(settings: &Settings, relay: Arc<Relay>) -> Result<(), String> {
                     drop(tcp);
                     continue;
                 };
-                let _ = std::thread::Builder::new().name("relay-web".into()).spawn(move || {
+                let Some(worker) = workers.slot(false) else { continue };
+                workers.spawn("relay-web", worker, move || {
                     serve(&slot.port, tcp, &address);
                     drop(slot);
                 });
@@ -238,6 +239,7 @@ fn answer(result: R<Obj>) -> Option<Answer> {
         Err(E::Forbidden(msg)) => (403, error(&msg), true, Vec::new()),
         Err(E::Bad(msg)) => (400, error(&msg), false, Vec::new()),
         Err(E::Unavailable(msg)) => (501, error(&msg), false, Vec::new()),
+        Err(E::Status(status, msg, shut)) => (status, error(&msg), shut, Vec::new()),
         Err(e) => {
             log_error(&format!("web request failed\n{}", e.message()));
             (500, error("the relay failed this request"), false, Vec::new())
@@ -271,9 +273,21 @@ fn stage_refused(port: &Port, who: &m::Identity, body: &Obj) -> &'static str {
     APP_ONLY
 }
 
+fn refuse_profile(port: &Port, reader: &mut BufReader<Tls>, head: &Head, body_read: bool) -> std::io::Result<bool> {
+    let (status, payload) = m::profile_refusal();
+    json(reader.get_mut(), &port.csp, status, &payload)?;
+    m::drain_unread(reader, head, body_read);
+    Ok(false)
+}
+
 /// One request: Ok(false) when the connection closes after it.
 fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Result<bool> {
     let Some(head) = read_head(reader)? else { return Ok(false) };
+    let Some(_active) = crate::meet::workers::admit(reader.get_mut())? else { return Ok(false) };
+    // Before even the redirect, brand, files, sign-in configuration and session creation.
+    if port.relay.profile.blocked() {
+        return refuse_profile(port, reader, &head, false);
+    }
     let (path, query) = head.path_query();
     let close = head.close;
     let csp = port.csp.as_str();
@@ -297,6 +311,9 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     // TH-1 4: the organization's brand, like the page files (no session, before any gate)
     if let Some(answer) = crate::meet_brand::port_read(&port.relay.settings.state_dir, "/w/", &head.method, &path, &query) {
         use crate::meet_brand::{Answer, JSON_CACHE, NO_LOGO};
+        if port.relay.profile.blocked() {
+            return refuse_profile(port, reader, &head, false);
+        }
         let sent = match answer {
             Answer::Json(v) => write(reader.get_mut(), csp, 200, "application/json", JSON_CACHE, &[], pj::dumps(&v).as_bytes()),
             Answer::Logo { ctype, cache, bytes } => write(reader.get_mut(), csp, 200, ctype, cache, &[], &bytes),
@@ -307,6 +324,7 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     if get {
         if let Some((file, ctype)) = static_file(&WEB_STATIC, "/w/", &path) {
             let sent = match std::fs::read(&file) {
+                Ok(_) if port.relay.profile.blocked() => return refuse_profile(port, reader, &head, false),
                 Ok(data) => write(reader.get_mut(), csp, 200, ctype, "no-cache", &[], &data),
                 Err(_) => json(reader.get_mut(), csp, 404, &error(UNKNOWN)),
             };
@@ -315,15 +333,25 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     }
     let relay = port.relay.clone();
     let hub = relay.hub.clone();
+    let (_route, _answered) = crate::meet_hub::lock::browser_request(&path);
     // the routes before a session: where members sign in, the challenge and the session itself
     let early: Option<R<Obj>> = match (get, path.as_str()) {
         (true, "/w/v1/config") => Some(Ok(hub.wa_web_config())),
-        (false, "/w/v1/session/challenge") => Some(json_body(reader, &head, m::BODY_MAX).and_then(|_| hub.wa_challenge(address))),
-        (false, "/w/v1/session") => Some(json_body(reader, &head, m::BODY_MAX).and_then(|b| hub.wa_session_open(&b, address))),
+        (false, "/w/v1/session/challenge") => Some(json_body(reader, &head, m::BODY_MAX).and_then(|_| {
+            relay.profile.check()?;
+            hub.wa_challenge(address)
+        })),
+        (false, "/w/v1/session") => Some(json_body(reader, &head, m::BODY_MAX).and_then(|b| {
+            relay.profile.check()?;
+            hub.wa_session_open(&b, address)
+        })),
         _ => None,
     };
     if let Some(result) = early {
         let drained = m::drain_unread(reader, &head, !get);
+        if relay.profile.blocked() {
+            return refuse_profile(port, reader, &head, true);
+        }
         let Some((status, payload, shut, extra)) = answer(result) else { return Ok(false) };
         let sent = write(reader.get_mut(), csp, status, "application/json", "no-store", &extra, pj::dumps(&Value::Object(payload)).as_bytes());
         return Ok(sent.is_ok() && !close && !shut && !drained);
@@ -355,6 +383,9 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
                 return Ok(false);
             }
         };
+        if relay.profile.blocked() {
+            return refuse_profile(port, reader, &head, true);
+        }
         let refused = if inner == "/v1/stage" { stage_refused(port, &who, &body) } else { "" };
         if !refused.is_empty() {
             let _ = json(reader.get_mut(), csp, 403, &error(refused));
@@ -370,17 +401,16 @@ fn one(port: &Port, reader: &mut BufReader<Tls>, address: &str) -> std::io::Resu
     let (body_read, closing) = (ctx.body_read || preset_read, ctx.close);
     drop(ctx);
     let close = m::drain_unread(reader, &head, body_read) || close || closing;
+    if relay.profile.blocked() {
+        return refuse_profile(port, reader, &head, true);
+    }
     let (status, payload) = match result {
         Ok(Some(a)) => a,
         Ok(None) => return Ok(false),
         Err(_) => (500, error("the relay failed this request")),
     };
     if let Some(raw) = raw {
-        let keep = match raw {
-            Raw::File(file) => m::send_file(reader.get_mut(), file, &inner, None),
-            Raw::Bytes(headers, body) | Raw::Held(headers, body, _) => m::send_bytes(reader.get_mut(), &headers, &body, &inner, None),
-        };
-        return Ok(keep && !close);
+        return Ok(m::send_raw(&relay.profile, reader.get_mut(), raw, &inner, None) && !close);
     }
     match json(reader.get_mut(), csp, status, &payload) {
         Ok(()) => Ok(!close),
@@ -396,6 +426,49 @@ mod tests {
     use crate::meet_console::LinkStats;
     use crate::meet_hub::Hub;
     use serde_json::json;
+
+    #[test]
+    fn dod1_a_web_identity_already_admitted_cannot_bypass_a_live_mismatch() {
+        let site = m::profile_tests::Site::new();
+        let relay = &site.relay;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let conn = rustls::ServerConnection::new(relay.tls.read().clone()).unwrap();
+        let mut reader = BufReader::new(Tls::new(conn, tcp));
+        let head = Head { requestline: "GET /w/v1/whoami HTTP/1.1".into(), method: "GET".into(), target: "/w/v1/whoami".into(), close: false, headers: Vec::new() };
+        site.set_government(false);
+        let mut ctx = Ctx::web(relay, &mut reader, &head, "127.0.0.1", "/v1/whoami".into(), "", who("ann@x.org", "0123456789abcdef"), None);
+        assert_eq!(crate::meet_routes::dispatch(&mut ctx, "GET").unwrap().1["principal"], "ann@x.org");
+        site.set_government(true);
+        assert_eq!(crate::meet_routes::dispatch(&mut ctx, "GET").unwrap(), m::profile_refusal());
+        site.set_government(false);
+        assert_eq!(crate::meet_routes::dispatch(&mut ctx, "GET").unwrap().0, 200);
+    }
+
+    #[test]
+    fn dod1_web_sign_in_and_member_routes_require_a_matching_profile() {
+        use m::profile_tests::{refused, request, Site};
+        let site = Site::new();
+        let port = Port {
+            relay: site.relay.clone(), tls: guest_tls_config(&site.relay.settings).unwrap(), csp: String::new(),
+            open: Mutex::default(), total: AtomicUsize::new(0), refusals: RefusalLog::new(),
+        };
+        let call = |method, path| request(&site.client, method, path, |tcp, peer| serve(&port, tcp, &address_of(&peer)));
+        for path in ["/w", "/w/", "/w/v1/brand", "/w/v1/config", "/w/v1/inbox"] {
+            refused(&call("GET", path));
+        }
+        for path in ["/w/v1/session/challenge", "/w/v1/session", "/w/v1/hello"] {
+            refused(&call("POST", path));
+        }
+        site.set_government(false);
+        assert_eq!(call("GET", "/w/v1/config").status, 200);
+        let challenge = call("POST", "/w/v1/session/challenge");
+        assert_eq!(challenge.status, 200);
+        assert!(serde_json::from_slice::<Value>(&challenge.body).unwrap()["challenge"].is_string());
+        assert_eq!(call("GET", "/w/v1/inbox").status, 401, "a matching profile still needs a session");
+        site.set_government(true);
+        refused(&call("POST", "/w/v1/session/challenge"));
+    }
 
     fn who(p: &str, device: &str) -> Identity {
         Identity { principal: p.into(), name: p.to_uppercase(), device: device.into(), kind: "person".into(), ..Default::default() }

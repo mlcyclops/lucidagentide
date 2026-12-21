@@ -9,7 +9,7 @@
 // deny-network container cannot reach the net); the parser is where the boundary correctness lives.
 
 import { expect, test } from "bun:test";
-import { aclAlreadyGrants, aclTargets, buildBrowseInfoW, buildCommandLine, buildExplicitAccessW, buildStartupInfoExW, creationFlags, inheritableHandleList, checkNetIsolationArgs, icaclsListsSid, isPackageReadablePath, main, parentDir, PICK_CANCEL_MARK, PICK_PICKED_MARK, parseAclMode, parseHelperArgs, quoteArg } from "./lucid_appcontainer.ts";
+import { aclAlreadyGrants, aclTargets, buildBrowseInfoW, buildCommandLine, buildExplicitAccessW, buildStartupInfoExW, creationFlags, inheritableHandleList, checkNetIsolationArgs, checkNetIsolationArgv, icaclsArgv, icaclsListsSid, isPackageReadablePath, main, parentDir, PICK_CANCEL_MARK, PICK_PICKED_MARK, parseAclMode, parseHelperArgs, quoteArg } from "./lucid_appcontainer.ts";
 import type { HelperPlan } from "./lucid_appcontainer.ts";
 import { CANCEL_MARK, PICKED_MARK, parseWinPick } from "../../desktop/native_dialog.ts";
 
@@ -146,6 +146,13 @@ test("checkNetIsolationArgs builds the CheckNetIsolation LoopbackExempt add/dele
   expect(checkNetIsolationArgs("delete")).toEqual(["LoopbackExempt", "-d", "-n=LucidAgentIDE.Sandbox.v1"]);
 });
 
+test("P-SEC.SPAWNPATH1: CheckNetIsolation and icacls are spawned by their System32 path, never a bare name", () => {
+  const env = { SystemRoot: "D:\\Win" };
+  expect(checkNetIsolationArgv("add", env)).toEqual(["D:\\Win\\System32\\CheckNetIsolation.exe", "LoopbackExempt", "-a", "-n=LucidAgentIDE.Sandbox.v1"]);
+  expect(icaclsArgv("C:\\data", env)).toEqual(["D:\\Win\\System32\\icacls.exe", "C:\\data"]);
+  expect(icaclsArgv("C:\\data", { SystemRoot: "\\Win" })[0]).toBe("C:\\Windows\\System32\\icacls.exe"); // a drive-less root is not trusted
+});
+
 // ── P-SANDBOX.8: the standalone --apply-acl / --check-acl subcommands (arg validation only — the
 // Win32/icacls sides mutate host state and are verified live, like runInAppContainer) ──────────────
 test("parseAclMode accepts only the rx/rw vocabulary", () => {
@@ -160,6 +167,12 @@ test("main() fail-closes --apply-acl on a missing/invalid mode or path (exit 2, 
   expect(main(["--apply-acl"])).toBe(2);
   expect(main(["--apply-acl", "rx"])).toBe(2); // no path
   expect(main(["--apply-acl", "rz", "C:\\data"])).toBe(2); // unknown mode
+});
+
+test("--verify-grant refuses incomplete or unexpected access requests", () => {
+  expect(main(["--verify-grant", "rx"])).toBe(2);
+  expect(main(["--verify-grant", "write", "C:\\data"])).toBe(2);
+  expect(main(["--verify-grant", "rx", "C:\\data", "extra"])).toBe(2);
 });
 
 test("main() fail-closes --check-acl without a path (exit 2)", () => {
@@ -267,6 +280,15 @@ test("aclAlreadyGrants: the stored two-ACE form of a grant counts, for its mode 
   expect(aclAlreadyGrants(acl(...rxStored), CONTAINER_SID, "rw")).toBe(false);
   // inherited from a granted parent (e.g. ~/.omp/lucid-sandbox-tmp under ~/.omp)
   expect(aclAlreadyGrants(acl(ace(0, 0x13, 0x1f01ff, CONTAINER_SID)), CONTAINER_SID, "rw")).toBe(true);
+});
+
+test("standing grants require explicit, inheritable permissions for the requested mode", () => {
+  expect(aclAlreadyGrants(acl(...rxStored), CONTAINER_SID, "rx", true)).toBe(true);
+  expect(aclAlreadyGrants(acl(...rxStored), CONTAINER_SID, "rw", true)).toBe(false);
+  expect(aclAlreadyGrants(acl(...rwStored), CONTAINER_SID, "rw", true)).toBe(true);
+  expect(aclAlreadyGrants(acl(ace(0, 0x13, 0x1f01ff, CONTAINER_SID)), CONTAINER_SID, "rw", true)).toBe(false);
+  expect(aclAlreadyGrants(acl(ace(1, 0x13, 0x10000, CONTAINER_SID), ...rwStored), CONTAINER_SID, "rx", true)).toBe(false);
+  expect(aclAlreadyGrants(acl(rwStored[0]!), CONTAINER_SID, "rx", true)).toBe(false);
 });
 
 test("aclAlreadyGrants: half a grant, another SID, a deny, or a malformed ACL is written again", () => {

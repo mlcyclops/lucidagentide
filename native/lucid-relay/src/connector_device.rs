@@ -425,6 +425,11 @@ impl MemberDevice {
         self.logs.get(cid).is_some_and(|l| l.members.contains(&self.id.principal))
     }
 
+    /// A membership transition is a durability boundary for a run of verified posts.
+    pub(crate) fn has_changes(&self) -> bool {
+        !self.changes.is_empty()
+    }
+
     /// Membership changes of this app since the last call: `(cid, now a member)`.
     pub fn drain_changes(&mut self) -> Vec<(String, bool)> {
         std::mem::take(&mut self.changes)

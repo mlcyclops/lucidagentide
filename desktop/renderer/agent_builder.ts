@@ -129,8 +129,10 @@ export function agentBuilderPanelHtml(): string {
         <button class="ab-btn" id="abImportBtn" data-tip="Import|Load a shared .lucid-agent.json OR an n8n workflow JSON. Either is security-scanned and held for YOUR review before it can run">Import</button>
         <button class="ab-btn" id="abN8n" data-tip="Export for n8n|Save this workflow as an importable n8n workflow JSON. Approvals become real Wait nodes; a provenance sticky embeds the portable LUCID agent for lossless round-trip">n8n ⇩</button>
         <button class="ab-btn" id="abN8nPush" data-tip="Push to n8n|Send this workflow straight to your private hosted n8n instance. Requires the LUCID enterprise add-on's n8n connector">n8n ⇧</button>
+        <button class="ab-btn" id="abMoreBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="abMore" data-tip="More actions" hidden>More ▾</button>
         <input type="file" id="abImportFile" accept=".json,application/json" hidden />
       </div>
+      <div class="markup-pop ab-more" id="abMore" role="menu" aria-label="More Agent Builder actions" hidden></div>
     </div>
     <div class="ab-trust" id="abTrust" hidden></div>
     <div class="ab-errs" id="abErrs" hidden></div>
@@ -468,4 +470,71 @@ export function nodeEditorHtml(node: AgentNode, tools: string[], mcpTools: McpCa
     ${reliability}
     <button class="ab-del" id="abDelNode" data-tip="Remove this node + its edges">Delete node</button>
   </div>`;
+}
+
+/** #800: which toolbar buttons move into More. Drops unpinned buttons from the END until the kept ones plus
+ *  the More button fit `avail`. Returns overflowed indices ascending; [] when everything fits. */
+export function abOverflow(widths: number[], avail: number, moreW: number, gap: number, pinned: Set<number>): number[] {
+  const sum = (ix: number[]) => ix.reduce((a, i) => a + widths[i], 0) + gap * Math.max(0, ix.length - 1);
+  const all = widths.map((_, i) => i);
+  if (sum(all) <= avail) return [];
+  const kept = [...all];
+  const out: number[] = [];
+  for (let i = widths.length - 1; i >= 0 && sum(kept) + gap + moreW > avail; i--) {
+    if (pinned.has(i)) continue;
+    kept.splice(kept.indexOf(i), 1);
+    out.unshift(i);
+  }
+  return out;
+}
+
+/** #800: keep the toolbar one row. Buttons move between the bar and #abMore (a markup-pop, the #prevMore
+ *  pattern) as real DOM, so their ids and listeners survive. Re-split on every panel resize. */
+export function wireAbToolbarOverflow(): void {
+  const bar = document.querySelector<HTMLElement>("#agentBuilder .ab-tools");
+  const btn = document.getElementById("abMoreBtn") as HTMLButtonElement | null;
+  const pop = document.getElementById("abMore");
+  if (!bar || !btn || !pop) return;
+  const buttons = [...bar.querySelectorAll<HTMLButtonElement>(":scope > button:not(#abMoreBtn)")];
+  const close = () => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("mousedown", outside, true); document.removeEventListener("keydown", onKey, true); };
+  const outside = (e: MouseEvent) => { if (!pop.contains(e.target as Node) && !btn.contains(e.target as Node)) close(); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); close(); btn.focus(); } };
+  let prev = "";
+  const split = () => {
+    if (!bar.clientWidth) return;
+    const wasOpen = !pop.hidden;
+    const focused = document.activeElement;
+    btn.hidden = false;
+    for (const b of buttons) bar.insertBefore(b, btn);
+    const moreW = btn.offsetWidth;
+    btn.hidden = true;
+    const pinned = new Set(buttons.flatMap((b, i) => (b.id === "abSave" || b.id === "abRun" ? [i] : [])));
+    const cs = getComputedStyle(bar);
+    const avail = bar.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+    const out = abOverflow(buttons.map((b) => b.offsetWidth), avail, moreW, parseFloat(cs.columnGap) || 0, pinned);
+    for (const i of out) pop.appendChild(buttons[i]);
+    btn.hidden = out.length === 0;
+    // Opening the popover resizes the moved buttons and fires the observer; only an actual change in
+    // which buttons overflow may close the menu, otherwise More opens and shuts at once (#800).
+    const key = out.join(",");
+    if (key !== prev || !out.length) close();
+    else if (wasOpen && focused instanceof HTMLElement && focused !== document.activeElement) focused.focus();
+    prev = key;
+  };
+  btn.addEventListener("click", () => {
+    if (!pop.hidden) { close(); return; }
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    const r = btn.getBoundingClientRect();
+    pop.style.left = "auto";
+    pop.style.right = `${Math.max(8, window.innerWidth - r.right)}px`;
+    pop.style.top = `${r.bottom + 6}px`;
+    setTimeout(() => { if (!pop.hidden) document.addEventListener("mousedown", outside, true); }, 0);
+    document.addEventListener("keydown", onKey, true);
+    pop.querySelector<HTMLButtonElement>("button")?.focus();
+  });
+  pop.addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) close(); });
+  const ro = new ResizeObserver(split);
+  ro.observe(bar);
+  for (const b of buttons) ro.observe(b);
 }

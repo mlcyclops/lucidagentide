@@ -6,10 +6,10 @@
 // subfolder would work in the wrong place; both are placement bugs this pins.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createLaneWorktree, remoteWorktreePlan, worktreePlan } from "./lane_worktree.ts";
+import { basename, dirname, join } from "node:path";
+import { closeLaneWorktree, createLaneWorktree, remoteWorktreePlan, worktreePlan } from "./lane_worktree.ts";
 
 const root = join("C:", "work", "myrepo");
 
@@ -44,4 +44,163 @@ describe("createLaneWorktree refusals", () => {
       if (!r.ok) { expect(r.code).toBe("no-repo"); expect(r.reason).toContain("not inside a git repository"); }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+});
+
+// ADR-0804 (host_git.ts, PR #850 review): an agent can write the repository's .git/hooks, .git/config and
+// attributes, and a lane's worktree is made in that repository. Host git here runs no hook and no filter: a
+// config that defines one is refused with the key named. Each case first proves the hook or filter is real by
+// letting plain git run it.
+describe("host git on an agent-writable repository", () => {
+  const fwd = (p: string): string => p.replace(/\\/g, "/");
+  function scratch(): { base: string; repo: string; marker: string; script: string; git(dir: string, ...args: string[]): string } {
+    const base = mkdtempSync(join(tmpdir(), "lucid-wt-guard-"));
+    const repo = join(base, "repo");
+    mkdirSync(repo);
+    const git = (dir: string, ...args: string[]): string => {
+      const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd: dir, stdout: "pipe", stderr: "pipe" });
+      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+      return r.stdout.toString().trim();
+    };
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(join(repo, ".gitattributes"), "*.txt filter=x\n"); // no driver defined yet: git stores the file as is
+    writeFileSync(join(repo, "a.txt"), "one\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "--no-verify", "-m", "init");
+    const marker = join(base, "ran");
+    const script = join(base, "filter.sh");
+    writeFileSync(script, `#!/bin/sh\necho ran >> "${fwd(marker)}"\ncat\n`);
+    return { base, repo, marker, script, git };
+  }
+
+  test("createLaneWorktree runs no post-checkout hook from .git/hooks", async () => {
+    const s = scratch();
+    try {
+      const hook = join(s.repo, ".git", "hooks", "post-checkout");
+      mkdirSync(join(s.repo, ".git", "hooks"), { recursive: true });
+      writeFileSync(hook, `#!/bin/sh\necho ran >> "${fwd(s.marker)}"\n`);
+      chmodSync(hook, 0o755);
+      const wt = await createLaneWorktree(s.repo, "hooked");
+      if (!wt.ok) throw new Error(wt.reason);
+      expect(existsSync(join(wt.path, "a.txt"))).toBe(true);
+      expect(existsSync(s.marker)).toBe(false);
+      s.git(s.repo, "-c", `core.hooksPath=${fwd(join(s.repo, ".git", "hooks"))}`, "worktree", "add", "-q", "-b", "plain", join(s.base, "plain"), "HEAD");
+      expect(existsSync(s.marker)).toBe(true); // the hook is real
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // PR #868 review item 1: `make install` sets core.hooksPath=.githooks (husky does the same), and VS Code and gh write
+  // inert keys. The forced `-c core.hooksPath=<empty folder>` overrides the repository's, so such a repository still
+  // gets a lane worktree, closes it, and no hook from .githooks or .git/hooks runs.
+  test("a repository with core.hooksPath=.githooks and tool-written keys gets a worktree, closes it, and runs no hook", async () => {
+    const s = scratch();
+    try {
+      const hookBody = `#!/bin/sh\necho ran >> "${fwd(s.marker)}"\n`;
+      const writeHooks = (d: string): void => {
+        mkdirSync(d, { recursive: true });
+        for (const name of ["post-checkout", "pre-commit", "post-commit", "reference-transaction"]) {
+          writeFileSync(join(d, name), hookBody);
+          chmodSync(join(d, name), 0o755);
+        }
+      };
+      // .githooks is committed (as in this repository), so every worktree carries it; .git/hooks is filled after the
+      // commit so the setup itself runs none of them.
+      writeHooks(join(s.repo, ".githooks"));
+      s.git(s.repo, "add", ".githooks");
+      s.git(s.repo, "commit", "-q", "--no-verify", "-m", "hooks");
+      writeHooks(join(s.repo, ".git", "hooks"));
+      s.git(s.repo, "config", "core.hooksPath", ".githooks");
+      s.git(s.repo, "config", "core.fsmonitor", "false");
+      s.git(s.repo, "config", "branch.main.vscode-merge-base", "origin/main");
+      s.git(s.repo, "config", "remote.origin.url", "https://example.invalid/r.git");
+      s.git(s.repo, "config", "remote.origin.gh-resolved", "base");
+      const wt = await createLaneWorktree(s.repo, "githooks");
+      if (!wt.ok) throw new Error(wt.reason);
+      expect(existsSync(join(wt.path, "a.txt"))).toBe(true);
+      writeFileSync(join(wt.path, "b.txt"), "agent work\n");
+      const closed = await closeLaneWorktree(wt, "lane snapshot");
+      if (!closed.ok) throw new Error(closed.reason);
+      expect(closed.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(existsSync(wt.path)).toBe(false);
+      expect(s.git(s.repo, "show", `${wt.branch}:b.txt`)).toBe("agent work");
+      expect(existsSync(s.marker)).toBe(false);
+      s.git(s.repo, "worktree", "add", "-q", "-b", "plain", join(s.base, "plain"), "HEAD");
+      expect(existsSync(s.marker)).toBe(true); // the .githooks hook is real
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // A submodule's own config is not host git's to check, and `git add -A` looks inside every populated one whatever
+  // --ignore-submodules or the forced config says. So a worktree holding a nested repository, untracked or already a
+  // submodule entry, is not snapshotted: the worktree stays and the nested repository's filter never runs.
+  test("a worktree holding a nested repository is not snapshotted; it stays, and the nested filter never runs", async () => {
+    const s = scratch();
+    try {
+      const wt = await createLaneWorktree(s.repo, "nested");
+      if (!wt.ok) throw new Error(wt.reason);
+      const lib = join(wt.path, "vendor", "lib");
+      mkdirSync(lib, { recursive: true });
+      writeFileSync(join(lib, "a.txt"), "nested\n");
+      s.git(lib, "init", "-q", "-b", "main");
+      s.git(lib, "add", "-A");
+      s.git(lib, "commit", "-q", "--no-verify", "-m", "nested");
+      s.git(lib, "config", "filter.x.clean", `sh "${fwd(s.script)}"`);
+      writeFileSync(join(lib, ".git", "info", "attributes"), "*.txt filter=x\n");
+      writeFileSync(join(wt.path, "b.txt"), "agent work\n");
+      const stale = (): void => utimesSync(join(lib, "a.txt"), new Date(2001, 0, 1), new Date(2001, 0, 1)); // git re-reads it
+      stale();
+      const untracked = await closeLaneWorktree(wt, "lane snapshot");
+      expect(!untracked.ok && untracked.reason).toContain("another git repository at vendor/lib/");
+      expect(existsSync(join(wt.path, "b.txt"))).toBe(true);
+      s.git(wt.path, "add", "vendor/lib"); // now a submodule entry of the lane's branch
+      stale();
+      const linked = await closeLaneWorktree(wt, "lane snapshot");
+      expect(!linked.ok && linked.reason).toContain("another git repository at vendor/lib.");
+      expect(existsSync(s.marker)).toBe(false);
+      stale();
+      s.git(wt.path, "add", "-A");
+      expect(existsSync(s.marker)).toBe(true); // the nested filter is real
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // PR #868 review: a repository with a submodule, cloned with --recurse-submodules (`submodule.active=.`), still gets a
+  // lane worktree, and closes it: a worktree add leaves the submodule folder empty, which is no nested repository.
+  test("a repository with a submodule and submodule.active gets a worktree and closes it with a snapshot", async () => {
+    const s = scratch();
+    try {
+      const src = join(s.base, "libsrc");
+      mkdirSync(src);
+      writeFileSync(join(src, "l.md"), "lib\n");
+      s.git(src, "init", "-q", "-b", "main");
+      s.git(src, "add", "-A");
+      s.git(src, "commit", "-q", "--no-verify", "-m", "lib");
+      s.git(s.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "../libsrc", "lib");
+      s.git(s.repo, "commit", "-q", "--no-verify", "-m", "add lib");
+      s.git(s.repo, "config", "submodule.active", ".");
+      const wt = await createLaneWorktree(s.repo, "withsub");
+      if (!wt.ok) throw new Error(wt.reason);
+      writeFileSync(join(wt.path, "b.txt"), "agent work\n");
+      const closed = await closeLaneWorktree(wt, "lane snapshot");
+      if (!closed.ok) throw new Error(closed.reason);
+      expect(existsSync(wt.path)).toBe(false);
+      expect(s.git(s.repo, "show", `${wt.branch}:b.txt`)).toBe("agent work");
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  test("a repository whose config defines a smudge filter, or turns on per-worktree config, gets no worktree; the key is named and the filter never runs", async () => {
+    const s = scratch();
+    try {
+      s.git(s.repo, "config", "filter.x.smudge", `sh "${fwd(s.script)}"`);
+      const r = await createLaneWorktree(s.repo, "smudged");
+      expect(r.ok).toBe(false);
+      if (!r.ok) { expect(r.reason).toContain(`"filter.x.smudge"`); expect(r.code).toBeUndefined(); }
+      expect(existsSync(join(dirname(s.repo), `${basename(s.repo)}.lucid-worktrees`))).toBe(false);
+      expect(existsSync(s.marker)).toBe(false);
+      s.git(s.repo, "worktree", "add", "-q", "-b", "plain", join(s.base, "plain"), "HEAD");
+      expect(existsSync(s.marker)).toBe(true); // the filter is real
+
+      s.git(s.repo, "config", "--unset", "filter.x.smudge");
+      s.git(s.repo, "config", "extensions.worktreeConfig", "true"); // config.worktree files would join the config git reads
+      const wc = await createLaneWorktree(s.repo, "per-worktree");
+      expect(!wc.ok && wc.reason).toContain(`"extensions.worktreeconfig"`);
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
 });

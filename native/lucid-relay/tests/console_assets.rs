@@ -782,6 +782,11 @@ fn settings_ai_renders_the_contract_words_and_approve_only_after_a_pass() {
 }
 
 #[test]
+fn operator_readiness_and_support_show_failures_and_clear_after_recovery() {
+    run_harness("operator", "");
+}
+
+#[test]
 fn capacity_page_renders_the_pools_and_a_join_code_is_shown_once() {
     // SC-1d in the DOM double, from the contract's GET meet/capacity shape: the region's pools, mode and provider, the
     // stopped alert with Resume, a recommendation's words, the decisions table, Drain and Remove by node state, and Add
@@ -795,6 +800,22 @@ fn own_network_page_shows_the_consequences_the_last_outage_and_posts_the_change(
     // sentence beside sync, the per-site lan_scope, the devices seen, the waiting-to-upload sentence, held items by
     // verdict, the 8.2 collision sentence, the calls with stages and host decisions, and the change's body.
     run_harness("ownnet", "");
+}
+
+#[test]
+fn intune_card_shows_the_registration_looks_up_the_tenant_and_posts_the_change() {
+    // IN-1 9 in the DOM double: the card off and on, the registration command in the setup dialog, the domain looked
+    // up before the change with the cloud Microsoft named, the Intune step with the bundle ID, and Turn off's null
+    // tenant.
+    run_harness("intune", "");
+}
+
+#[test]
+fn people_card_lists_the_work_emails_and_posts_each_change() {
+    // PE-1 5 in the DOM double: the card with no rows and with two, Add with the hide switch (the typed sign-in
+    // address trimmed and lowercased), Remove keeping the other row and the switch, and the last row's removal
+    // posting a null `people`.
+    run_harness("people", "");
 }
 
 #[test]
@@ -1359,6 +1380,14 @@ async function main() {
     if (ac !== "current-password" && ac !== "new-password") fail("a password field with autocomplete " + ac);
   }
   if (!find("button", "Forgot your password?")) fail("Standard shows Forgot your password?");
+  // Without a banner, High must open directly to passwordless sign-in.
+  boot({
+    "GET me": { ok: true, user: null, product: "meet", profile: "high", relay: { host: "relay.acme.example" }, sections: ["overview"] },
+    "GET banner": { ok: true, banner: null },
+  });
+  await settle();
+  if (!doc.querySelector('input[type="email"]')) fail("no email field without a banner");
+  if (doc.querySelector('input[type="password"]') || find("button", "Forgot your password?")) fail("High offered password sign-in");
   console.log("dom: lock screen and sign-in banner ok");
 }
 // ---- AC-2a: the fleet console (12.1 to 12.4, 8, 9.6, 11) ----
@@ -1430,7 +1459,7 @@ async function fleetMain(v) {
       { id: r1, name: "Dallas east", site: "us-east", product: "spokes", state: "active", connected: true, lastContactAt: t0, version: "2.5.0", health: "ok",
         license: { state: "valid", daysLeft: 200 }, scopes: ["read-health", "people"], readOnly: false, confirm: [] },
       { id: r2, name: "Hub west", site: "us-west", product: "meet", state: "unconfirmed", connected: true, lastContactAt: t0, version: "2.5.0", health: "bad",
-        license: { state: "expired", daysLeft: -3, service: { state: "stopped", stopsAt: null, why: "expired" } }, scopes: ["read-health"], readOnly: true, confirm: ["people"] }] },
+        license: { state: "expired", daysLeft: -3, service: "stopped", stopsAt: null, why: "expired" }, scopes: ["read-health"], readOnly: true, confirm: ["people"] }] },
     "GET fleet/licenses": { ok: true, relays: [{ relay: r2, product: "meet", license: { state: "expired" }, service: { state: "stopped", stopsAt: null, why: "expired" },
       reminders: [{ kind: "stopped", at: t0 }], seats: { seated: 5, users: 4 } }], library: [] },
     "GET fleet/metrics": { ok: true, range: "24h", step: 300000, series: [
@@ -1556,6 +1585,7 @@ async function fleetMain(v) {
     W["deploy.need-dns-meet"], W["deploy.need-ports-meet"], "console.acme.example:8444 (TCP)", W["deploy.need-tls-meet"], W["deploy.need-sudo"], W["deploy.env-proxmox"], W["deploy.need-proxmox"],
     W["deploy.env-docker"], W["deploy.need-docker"], W["deploy.docker-turn-note"], "This console cannot hand out the Linux relay program (no Docker build for this console).",
     W["deploy.env-installed"], W["deploy.env-installed-help"], W["deploy.env-azure"], W["deploy.env-next"], W["deploy.env-aws"], W["deploy.env-gcp"], W["deploy.env-windows"]], "deploy step 2");
+  if (where.split("trusted preflight verifier").length !== 4 || where.includes("One command installs everything")) fail("Meet setup omitted release prerequisites");
   for (const v of ["docker", "azure", "aws", "gcp", "windows"]) {
     const r = radios().find((x) => x.getAttribute("value") === v);
     if (!r || !r.disabled) fail("the " + v + " card is not disabled");
@@ -1571,10 +1601,25 @@ async function fleetMain(v) {
   inOrder(det, ["Step 3 of 4", W["deploy.details-h"], W["enroll.name"], W["deploy.host"], W["deploy.turn-host"], W["deploy.pki"], W["deploy.pki-console"], W["deploy.pki-own"],
     W["deploy.license"], W["deploy.license-none"], W["deploy.admins-note"], W["deploy.make"]], "deploy step 3");
   if (doc.getElementById("view").querySelectorAll("label").some((l) => /admin/i.test(l.textContent) && l.getAttribute("for"))) fail("the details have an admins field");
+  // The scope checkbox also has the label License.
+  const license = doc.getElementById("view").querySelectorAll("select").find((s) =>
+    s.querySelectorAll("option").some((o) => o.textContent === W["deploy.license-none"]));
+  const note = doc.getElementById(license.getAttribute("aria-describedby"));
+  if (!note || note.textContent !== W["deploy.license-none"]) fail("the no-license consequence is hidden inside the select");
   if (radios().some((r) => r.checked)) fail("a relay certificate source is preselected");
   fieldOf(W["enroll.name"]).value = "Hub east";
   fieldOf(W["deploy.host"]).value = "Meet.Acme.Example";
   await pick("console");
+  const logs = fieldOf(W["scope.read-logs"]), people = fieldOf(W["scope.people"]);
+  const scopeError = v.refusals["fleet-scope-needs-people"].words;
+  people.checked = false;
+  people.dispatchEvent(new FEvent("change"));
+  find("button", W["deploy.make"]).click();
+  await settle();
+  if (!view().includes(scopeError) || logs.getAttribute("aria-invalid") !== "true" || doc.getElementById("confirm").open) fail("Logs without People was not refused at the field");
+  people.checked = true;
+  people.dispatchEvent(new FEvent("change"));
+  if (view().includes(scopeError) || logs.hasAttribute("aria-invalid")) fail("selecting People did not clear the Logs error");
   find("button", W["deploy.make"]).click();
   await settle();
   if (!doc.getElementById("confirm").open) fail("Make code and command does not open the enroll dialog");
@@ -1586,6 +1631,7 @@ async function fleetMain(v) {
   const mint = calls.find((c) => c.route === "POST fleet/enroll");
   if (!mint) fail("no mint was posted");
   const mb = mint.body;
+  if (!mb.scopes.includes("read-logs") || !mb.scopes.includes("people")) fail("the corrected scopes did not reach the mint");
   if (mb.product !== "meet" || mb.env !== "linux" || !mb.deploy || mb.deploy.host !== "meet.acme.example" || mb.deploy.pki !== "console" || mb.deploy.turnHost !== null
     || "admins" in mb || "admins" in mb.deploy) fail("the mint body is not 6.1's: " + JSON.stringify(mb));
   // The code and the command are separate, and the command never carries the code (A1-M1).
@@ -1621,6 +1667,74 @@ async function fleetMain(v) {
   for (const w of [W["meet-ca.title"], W["spokes-root.title"], W["spokes-root.help"], W["spokes-root.set"]]) {
     if (!lic2.includes(w)) fail("the license page lacks " + w);
   }
+
+  // 3.6: a fresh browser has no local mint. The enrollment supplies product and name, not proof of service.
+  const route = "GET fleet/enrollments/en_0123456789abcdef";
+  const hash = "#/relays/add/en_0123456789abcdef";
+  const enrollment = answers[route].enrollment;
+  const relay = { ...enrollment.relay, name: "North hub", state: "active", license: { service: "stopped" } };
+  const reopened = { ...answers, [route]: { ok: true, enrollment: { ...enrollment, relay } } };
+  const { advance } = boot(reopened, { hash });
+  await settle();
+  inOrder(view(), ["Confirmed. North hub is part of this console.", W["relay.license-stopped"], "Install a license", "What to set up next"], "reopened Meeting Hub");
+  const install = () => find(".deploy-wait a", "Install a license");
+  if (view().includes(W["deploy.service-on"]) || install().getAttribute("href") !== "#/license?relay=" + relay.id) fail("stopped relay did not offer its own license page");
+  for (const [service, words] of [["on", W["deploy.service-on"]], [null, "Unknown"], [{ state: "on" }, W["deploy.service-on"]],
+      [{ state: "stopped" }, W["relay.license-stopped"]], ["grace", "Grace"], ["upgrade-period", "Upgrade period"], ["unreported", "Unknown"]]) {
+    relay.license.service = service;
+    await advance(3000);
+    const text = doc.querySelector(".deploy-wait").textContent;
+    if (!text.includes(words) || text.includes(W["deploy.service-on"]) !== (words === W["deploy.service-on"])) fail("wrong service after poll: " + text);
+    if (words === W["relay.license-stopped"] && !install()) fail("nested stopped service has no install link");
+  }
+  for (const result of [{ ok: false, status: 404, code: "not-found" }, { ok: true, enrollment: { ...enrollment, state: "expired", relay: null } }]) {
+    boot({ ...answers, [route]: result }, { hash });
+    await settle();
+    find("button", W["deploy.new-code"]).click();
+    await settle();
+    if (loc.hash !== "#/relays/add" || !view().includes(W["deploy.product-h"]) || !cont().disabled || radios().some((r) => r.checked)) fail("new code without saved choices did not restart at product");
+  }
+
+  // 12.2: the wizard uses the settings form's validation and step-up before marking the step done.
+  const setup = { ...answers, "GET setup": { ...answers["GET setup"], steps: { signin: "open", email: "open", license: "open", relay: "open" } },
+    "GET fleet/relays": { ok: true, total: 0, relays: [] } };
+  boot(setup, { hash: "#/setup/signin" });
+  await settle();
+  const idle = doc.querySelector('#view input[type="number"]');
+  idle.value = "2";
+  find("button", W["setup.save"]).click();
+  await settle();
+  const savedStep = (id) => calls.find((c) => c.route === "POST setup/step" && c.body.step === id);
+  if (loc.hash !== "#/setup/signin" || idle.getAttribute("aria-invalid") !== "true" || !view().includes("5 to 60 minutes") || savedStep("signin") || doc.getElementById("confirm").open) fail("invalid idle time passed Save and continue");
+  idle.value = "10";
+  idle.dispatchEvent(new FEvent("input"));
+  find("button", W["setup.save"]).click();
+  await settle();
+  if (!doc.getElementById("confirm").open || savedStep("signin")) fail("sign-in settings skipped confirmation");
+  doc.querySelector('#confirm-fields textarea[data-key="reason"]').value = "Shorter sessions";
+  doc.getElementById("confirm-go").click();
+  await settle();
+  doc.getElementById("code-input").value = "123456";
+  doc.getElementById("code-go").click();
+  await settle();
+  const settings = calls.find((c) => c.route === "POST settings/sign-in");
+  if (!settings || settings.body.idleMinutes !== 10 || loc.hash !== "#/setup/email") fail("the corrected idle time was not saved before continuing");
+  await go("#/setup/signin");
+  find("button", W["setup.save"]).click();
+  await settle();
+  if (loc.hash !== "#/setup/email" || savedStep("signin")?.body.state !== "done" || doc.getElementById("confirm").open) fail("accepting current session lengths should not require a settings change");
+  await go("#/setup/relay");
+  find("button", W["setup.finish"]).click();
+  await settle();
+  if (savedStep("relay") || loc.hash !== "#/setup/relay" || !doc.getElementById("alert").textContent.includes(W["setup.skip"])) fail("Finish accepted an empty fleet or gave no recovery");
+  find("button", W["setup.skip"]).click();
+  await settle();
+  if (loc.hash !== "#/overview" || savedStep("relay")?.body.state !== "skipped") fail("the relay step did not record an explicit skip");
+  await go("#/setup/relay");
+  setup["GET fleet/relays"] = answers["GET fleet/relays"];
+  find("button", W["setup.finish"]).click();
+  await settle();
+  if (loc.hash !== "#/overview" || !calls.some((c) => c.route === "POST setup/step" && c.body.step === "relay" && c.body.state === "done")) fail("Finish missed a relay that joined during setup");
 
   // AC-1 7.2 phone widths: tables become stacked cards with folded filters, charts draw narrow, still with their tables.
   for (const [hash, what] of [["#/relays", "relays"], ["#/people", "people"], ["#/relays/health", "charts"]]) {
@@ -1751,6 +1865,170 @@ async function aiMain() {
     if (!t3.includes(w)) fail("the small organization's archive section lacks " + w + ":\n" + t3);
   }
   console.log("ai: Settings > AI ok");
+}
+
+// ---- IN-1 9: the Microsoft Intune card on the Organizations page ----
+async function intuneMain() {
+  const host = { host: "relay.acme.example", version: "0.99.8", uptimeSeconds: 100, fips: false };
+  const me = {
+    ok: true, product: "meet", profile: "standard", origin: "https://relay.acme.example", relay: host,
+    sections: ["overview", "meet", "approvals", "admins"], idle: { minutes: 15, maxHours: 12 },
+    user: { email: "ann@acme.example", role: "admin", rights: "admin", rightsWhy: null, state: "active", breakGlass: false,
+      methods: { webauthn: [], password: false, totp: false }, mustSetPassword: false, sessions: 1, mail: [] },
+  };
+  const tenant = "fae6d70f-954b-4811-92b6-0530d6f84c43";
+  const app = "2d5e090e-3e33-4cc6-9da5-1f964b4898ae";
+  const script = "APP=$(az ad app create --display-name \"Lucid Meet (Intune)\") && echo \"$APP\"";
+  const org = (i) => ({ id: "acme", label: "Acme", policy: true, seq: 4, intune: i, saving: [], results: [] });
+  const intune = (i) => ({ ok: true, orgs: [org(i)], needs: null, bundle_id: "com.lucid.LucidMeet", redirect_uris: ["msauth.com.lucid.LucidMeet://auth"], script });
+  const base = {
+    "GET me": me, "GET settings": { ok: true, twoPerson: "on", profile: "standard", links: [] }, "GET banner": { ok: true, banner: null },
+    "GET overview": { ok: true, product: "meet", relay: host, cards: [], attention: [], approvals: { waiting: 0, mine: 0 }, requests: { waiting: 0 }, links: [], banners: [] },
+    "GET meet/organizations": { ok: true, organizations: [{ id: "acme", label: "Acme", members: 3, bridgesOn: false, orgAdmins: 1, policy: { seq: 4, issued: 1763290000000 } }] },
+    "GET meet/organizations/inventory": { ok: true, rows: [], counts: {} },
+    "GET meet/protect": { ok: true, orgs: [], needs: null },
+    "GET meet/intune": intune(null),
+    "GET meet/intune/tenant": { ok: true, tenant, cloud: "usgov", region: "DOD" },
+    "POST stepup/begin": { ok: true, ceremony: "c1", totp: true, publicKey: {} },
+  };
+  const submit = async () => {
+    doc.getElementById("confirm-fields").querySelectorAll("textarea").find((e) => e.getAttribute("data-key") === "reason").value = "phones";
+    doc.getElementById("confirm-go").click();
+    for (let i = 0; i < 4; i++) await settle();
+    if (doc.getElementById("code-dlg").open) {
+      doc.getElementById("code-input").value = "123456";
+      doc.getElementById("code-go").click();
+      for (let i = 0; i < 6; i++) await settle();
+    }
+  };
+  const posted = () => {
+    const sent = calls.find((x) => x.route === "POST meet/intune/policy");
+    if (!sent) fail("nothing was posted to meet/intune/policy: " + calls.map((x) => x.route).join(", "));
+    if (!sent.body.stepup) fail("the change was posted without a step-up");
+    const body = Object.assign({}, sent.body);
+    delete body.stepup;
+    return JSON.stringify(body);
+  };
+  const field = (label) => {
+    const l = doc.getElementById("confirm-fields").querySelectorAll("label").find((x) => x.textContent === label);
+    if (!l) fail("the setup dialog has no field " + JSON.stringify(label));
+    return doc.getElementById(l.getAttribute("for"));
+  };
+  // off: the card says so and offers the setup; the dialog shows the registration command; the domain is looked
+  // up and the tenant, the pasted app ID and the cloud Microsoft named are the change
+  boot(base, { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  const t1 = view();
+  for (const w of ["Microsoft Intune", "including GCC, GCC High and DoD tenants", "Microsoft tenant", "Set up Microsoft Intune"]) {
+    if (!t1.includes(w)) fail("the Organizations page does not show " + JSON.stringify(w) + ":\n" + t1);
+  }
+  if (t1.includes("Turn off Microsoft Intune")) fail("Turn off is offered while Intune is off");
+  find("button", "Set up Microsoft Intune").click();
+  await settle();
+  const dlgText = doc.getElementById("confirm-body").textContent;
+  if (!dlgText.includes("Azure Cloud Shell (Bash)") || !dlgText.includes(script)) fail("the setup dialog does not show the registration command:\n" + dlgText);
+  field("Microsoft domain or tenant ID").value = " army.mil ";
+  field("Application (client) ID").value = " " + app.toUpperCase() + " ";
+  await submit();
+  const lookup = calls.find((x) => x.route === "GET meet/intune/tenant");
+  if (!lookup || !lookup.url.endsWith("name=army.mil")) fail("the domain was not looked up trimmed: " + JSON.stringify(lookup));
+  if (posted() !== JSON.stringify({ org: "acme", tenant, client_id: app, cloud: "usgov", reason: "phones" })) fail("the setup posted " + posted());
+  // on: the tenant, the cloud, the app registration and the Intune step with the bundle ID; Turn off posts a null tenant
+  boot(Object.assign({}, base, { "GET meet/intune": intune({ tenant, client_id: app, cloud: "usgov" }) }), { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  const t2 = view();
+  for (const w of [tenant, "GCC High or DoD", app, "bundle ID com.lucid.LucidMeet", "Android package com.lucid.LucidMeet", "it asks them to sign in with Microsoft", "Intune Company Portal", "Change the setup", "Turn off Microsoft Intune"]) {
+    if (!t2.includes(w)) fail("the Intune card with a tenant does not show " + JSON.stringify(w) + ":\n" + t2);
+  }
+  find("button", "Turn off Microsoft Intune").click();
+  await settle();
+  await submit();
+  if (posted() !== JSON.stringify({ org: "acme", tenant: null, reason: "phones" })) fail("Turn off posted " + posted());
+  if (view().includes("\u2014") || view().includes("\u2013")) fail("a long dash on the Organizations page");
+  console.log("intune: Microsoft Intune card ok");
+}
+
+// ---- PE-1 5: the Work emails card on the Organizations page ----
+async function peopleMain() {
+  const host = { host: "relay.acme.example", version: "0.99.8", uptimeSeconds: 100, fips: false };
+  const me = {
+    ok: true, product: "meet", profile: "standard", origin: "https://relay.acme.example", relay: host,
+    sections: ["overview", "meet", "approvals", "admins"], idle: { minutes: 15, maxHours: 12 },
+    user: { email: "ann@acme.example", role: "admin", rights: "admin", rightsWhy: null, state: "active", breakGlass: false,
+      methods: { webauthn: [], password: false, totp: false }, mustSetPassword: false, sessions: 1, mail: [] },
+  };
+  const org = (p) => ({ id: "acme", label: "Acme", policy: true, seq: 4, domains: ["acme.example"], people: p, saving: [], results: [] });
+  const people = (p) => ({ ok: true, orgs: [org(p)], needs: null });
+  const base = {
+    "GET me": me, "GET settings": { ok: true, twoPerson: "on", profile: "standard", links: [] }, "GET banner": { ok: true, banner: null },
+    "GET overview": { ok: true, product: "meet", relay: host, cards: [], attention: [], approvals: { waiting: 0, mine: 0 }, requests: { waiting: 0 }, links: [], banners: [] },
+    "GET meet/organizations": { ok: true, organizations: [{ id: "acme", label: "Acme", members: 3, bridgesOn: false, orgAdmins: 1, policy: { seq: 4, issued: 1763290000000 } }] },
+    "GET meet/organizations/inventory": { ok: true, rows: [], counts: {} },
+    "GET meet/protect": { ok: true, orgs: [], needs: null },
+    "GET meet/intune": { ok: true, orgs: [], needs: null, bundle_id: "com.lucid.LucidMeet", redirect_uris: [], script: "" },
+    "GET meet/people/emails": people(null),
+    "POST stepup/begin": { ok: true, ceremony: "c1", totp: true, publicKey: {} },
+  };
+  const submit = async () => {
+    doc.getElementById("confirm-fields").querySelectorAll("textarea").find((e) => e.getAttribute("data-key") === "reason").value = "work emails";
+    doc.getElementById("confirm-go").click();
+    for (let i = 0; i < 4; i++) await settle();
+    if (doc.getElementById("code-dlg").open) {
+      doc.getElementById("code-input").value = "123456";
+      doc.getElementById("code-go").click();
+      for (let i = 0; i < 6; i++) await settle();
+    }
+  };
+  const posted = () => {
+    const sent = calls.filter((x) => x.route === "POST meet/people/policy").slice(-1)[0];
+    if (!sent) fail("nothing was posted to meet/people/policy: " + calls.map((x) => x.route).join(", "));
+    if (!sent.body.stepup) fail("the change was posted without a step-up");
+    const body = Object.assign({}, sent.body);
+    delete body.stepup;
+    return JSON.stringify(body);
+  };
+  const field = (label) => {
+    const l = doc.getElementById("confirm-fields").querySelectorAll("label").find((x) => x.textContent === label);
+    if (!l) fail("the work email dialog has no field " + JSON.stringify(label));
+    return doc.getElementById(l.getAttribute("for"));
+  };
+  // none yet: the card says so and offers Add; the row, typed with spaces and capitals, and the switch are the change
+  boot(base, { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  const t1 = view();
+  for (const w of ["Work emails", "No work emails yet.", "Hide personal sign-in addresses", "Add a work email"]) {
+    if (!t1.includes(w)) fail("the Organizations page does not show " + JSON.stringify(w) + ":\n" + t1);
+  }
+  if (t1.includes("Change hiding")) fail("Change hiding is offered with no work emails");
+  find("button", "Add a work email").click();
+  await settle();
+  field("Sign-in address").value = " Enrique.Mertins@gmail.com ";
+  field("Work email").value = "enrique@acme.example";
+  const sw = doc.querySelectorAll('input[role="switch"]');
+  if (sw.length !== 1 || sw[0].checked) fail("the hide switch is missing or on while the policy does not hide");
+  sw[0].checked = true;
+  await submit();
+  if (posted() !== JSON.stringify({ org: "acme", people: { emails: { "enrique.mertins@gmail.com": "enrique@acme.example" }, hide_principal: true }, reason: "work emails" })) fail("Add posted " + posted());
+  // two rows, hidden: the table lists both; Remove keeps the other row and the switch; removing the last row removes `people`
+  const two = { emails: { "nick@gmail.com": "nick@acme.example", "enrique.mertins@gmail.com": "enrique@acme.example" }, hide_principal: true };
+  boot(Object.assign({}, base, { "GET meet/people/emails": people(two) }), { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  const t2 = view();
+  for (const w of ["enrique.mertins@gmail.com", "enrique@acme.example", "nick@gmail.com", "nick@acme.example", "Change hiding"]) {
+    if (!t2.includes(w)) fail("the Work emails card with two rows does not show " + JSON.stringify(w) + ":\n" + t2);
+  }
+  find("button", "Remove").click();
+  await settle();
+  await submit();
+  if (posted() !== JSON.stringify({ org: "acme", people: { emails: { "nick@gmail.com": "nick@acme.example" }, hide_principal: true }, reason: "work emails" })) fail("Remove posted " + posted());
+  boot(Object.assign({}, base, { "GET meet/people/emails": people({ emails: { "nick@gmail.com": "nick@acme.example" } }) }), { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  find("button", "Remove").click();
+  await settle();
+  await submit();
+  if (posted() !== JSON.stringify({ org: "acme", people: null, reason: "work emails" })) fail("removing the last row posted " + posted());
+  if (view().includes("\u2014") || view().includes("\u2013")) fail("a long dash on the Organizations page");
+  console.log("people: Work emails card ok");
 }
 
 // ---- SC-1c wire contract 8.10 (SC1c-7): the Own network page ----
@@ -2927,6 +3205,49 @@ async function apiR6Main(v) {
   console.log("api-r6: tabs, partner card check and hand-off, agent and service hub clients, agents, cards, card keys, well-known, tasks and Remote Spokes ok");
 }
 
+// Local-only admin console responses. No passkey, session or network needed.
+const operatorFixture = {
+  "GET me": {
+    "ok": true, "product": "meet", "profile": "standard", "origin": "https://relay.example", "relay": {"host":"relay.example"},
+    "sections": ["overview", "meet", "approvals", "admins"], "idle": {"minutes":15,"maxHours":12},
+    "user": {"email":"admin@relay.example", "role":"admin", "rights":"admin", "state":"active", "breakGlass":false,
+      "methods":{"webauthn":[],"password":false,"totp":false}, "mustSetPassword":false, "sessions":1, "mail":[]}
+  },
+  "GET settings": {"ok":true, "twoPerson":"off", "profile":"standard", "links":[]},
+  "GET banner": {"ok":true, "banner":null},
+  "GET overview": {
+    "ok":true, "product":"meet", "relay":{"host":"relay.example", "version":"0.99.0", "uptimeSeconds":100, "fips":false},
+    "license":{"state":"valid", "users":20, "used":3, "daysLeft":100},
+    "cards":[{"id":"health", "state":"bad", "readiness":{"eligible":false,"policy":"blocked","issue":"policy-unsupported","roleReady":true,"license":"on"}}],
+    "attention":[{"kind":"policy-unsupported","severity":"bad","args":{},"go":"#/meet/servers"},{"kind":"support-unavailable","severity":"bad","args":{},"go":"#/meet/support"}],
+    "approvals":{"waiting":0,"mine":0}, "requests":{"waiting":0}, "links":[], "banners":[]
+  },
+  "GET meet/servers": {"ok":true,"signer":{"healthy":true,"days_left":85},"files":null,"readiness":{"eligible":false,"policy":"blocked","issue":"policy-unsupported","roleReady":true,"license":"on"}},
+  "GET meet/support": {"ok":false,"status":503,"code":"state-unreadable","error":"The relay cannot read the ticket store."}
+};
+
+async function operatorMain() {
+  const a = operatorFixture;
+  const timer = boot(a, { hash: "#/overview" });
+  await settle();
+  inOrder(view(), ["Console reachable", "Not eligible to serve", "Signer policy: Blocked", "Upgrade the signer", "Support tickets are unavailable"], "blocked overview");
+  const ready = { eligible: true, policy: "verified", issue: null, roleReady: true, license: "on" };
+  a["GET overview"].cards = [{ id: "health", state: "ok", readiness: ready }];
+  a["GET overview"].attention = [];
+  await timer.advance(31000);
+  if (!view().includes("Eligible to serve") || view().includes("Upgrade the signer")) fail("overview did not recover: " + view());
+  await go("#/meet/servers");
+  inOrder(view(), ["Service eligibility", "Reachable", "Signer policy", "Blocked", "Upgrade the signer"], "servers");
+  await go("#/meet/support");
+  if (!view().includes("restore a verified backup") || view().includes("No tickets") || view().includes("No support tickets")) fail("unreadable tickets shown as empty: " + view());
+  a["GET meet/servers"].readiness = ready;
+  await go("#/meet/servers");
+  if (!view().includes("Verified") || view().includes("Upgrade the signer")) fail("servers did not recover: " + view());
+  a["GET meet/support"] = { ok: true, open: 0, answered: 1, total: 0, tickets: [] };
+  await go("#/meet/support");
+  inOrder(view(), ["Before handing over this node", "Waiting for you", "Answered", "Tickets stay on this node", "No tickets in this state"], "node-local inventory");
+}
+
 // ---- SC-1d: Meeting Hub > Capacity on the relay console ----
 async function capacityMain() {
   const host = { host: "relay.acme.example", version: "0.99.0", uptimeSeconds: 100, fips: false };
@@ -3102,8 +3423,11 @@ else if (mode === "api") apiMain(JSON.parse(fs.readFileSync(extra, "utf8"))).the
 else if (mode === "api-r4") apiR4Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r5") apiR5Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "api-r6") apiR6Main(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
+else if (mode === "operator") operatorMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "capacity") capacityMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ownnet") ownnetMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
+else if (mode === "people") peopleMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
+else if (mode === "intune") intuneMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ai") aiMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "fleet") fleetMain(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else fail("unknown mode " + mode);

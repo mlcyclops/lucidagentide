@@ -40,7 +40,7 @@ ok(!userTurnedSandboxOff("off", managedSandboxLocksOn(cfg)), "the next agent spa
 ok(planModeChange({ mode: "off" }, view).action === "refuse", "Turn off is refused");
 
 console.log("\n[3] the admin's folders ride every contained spawn, bounded like a user's pick");
-const plan = policyFolderPlan({ ...managedSandboxFolders(cfg), env: { USERPROFILE: "C:\\Users\\U" }, home: "C:\\Users\\U", isDir: () => true });
+const plan = policyFolderPlan({ ...managedSandboxFolders(cfg), env: { USERPROFILE: "C:\\Users\\U" }, home: "C:\\Users\\U", dataRoot: null, isDir: () => true });
 ok(plan.grantRx.join() === "C:\\Users\\U\\Documents\\Specs" && plan.grantRw.join() === "D:\\scratch", "%USERPROFILE% expands per user; read and read-write sort into their grants");
 ok(plan.skipped.length === 1 && plan.skipped[0]!.entry === "C:\\" && plan.skipped[0]!.why.includes("whole drive"), "a drive root is refused even from policy, and the skip is explained");
 const listed = runtimeFolderView({ workspace: "C:\\ws", grantRx: [], grantRw: [], tmpDir: "C:\\t", policy: plan });

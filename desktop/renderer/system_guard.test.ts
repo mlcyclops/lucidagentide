@@ -86,3 +86,22 @@ describe("resource panel", () => {
     expect(h).not.toContain("<b>evil</b>");
   });
 });
+
+describe("resource panel columns and names (#793)", () => {
+  test("CPU column header and cells are omitted when every cpuSec is null", () => {
+    const b = resourcePanelBodyHtml(status({ procs: [{ name: "a", count: 1, memMB: 10, cpuSec: null }, { name: "b", count: 2, memMB: 5, cpuSec: null }] }));
+    expect(b).not.toContain("CPU time");
+    expect(b).not.toContain("sysres-cpu");
+    expect(b).toContain("sysres-nocpu");
+  });
+  test("CPU column stays when any cpuSec is a number (null cells render empty)", () => {
+    const b = resourcePanelBodyHtml(status());
+    expect(b).toContain("CPU time");
+    expect(b).not.toContain("sysres-nocpu");
+    expect((b.match(/class="sysres-cpu"/g) ?? []).length).toBe(2);
+  });
+  test("each name carries a title tooltip with the full (escaped) name", () => {
+    const b = resourcePanelBodyHtml(status({ procs: [{ name: 'Google Chrome Helper "x"', count: 3, memMB: 10, cpuSec: 1 }] }));
+    expect(b).toContain('title="Google Chrome Helper &quot;x&quot;"');
+  });
+});

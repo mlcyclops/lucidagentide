@@ -17,13 +17,15 @@
 
 import {
   AGENTS_KEY, AGENT_PURPOSES, VIEW_KEY, addAgent, displayNames, type AgentPurpose, laneFolderIds, laneSourceFolders, laneTurnEnds, loadDoc, mergeSources,
-  moveAgent, normFolder, recolorAgent, removeAgent, renameAgent, restoreAgent, saveDoc, workingFolders, isLaneBusy,
+  moveAgent, normFolder, recolorAgent, relocateAgent, removeAgent, renameAgent, restoreAgent, saveDoc, workingFolders, isLaneBusy, baseName,
   NAME_MAX, type AgentRecord, type AgentsDoc, type LaneLike, type LaneMemo, type RailView, type ThemeKey,
 } from "./agents_store.ts";
 import { addArt, agentArt, agrIcon, paletteOf, paletteStyle, PRESETS, THEME_HUES, type AgentPalette, type ArtState } from "./agents_rail_art.ts";
 import { esc } from "./format.ts";
 import { baseTier, pollDelay, type PerfTier } from "./perf_tier.ts";
-import type { FleetStatusView } from "./bridge.ts";
+import type { AgentFolderView, FleetStatusView } from "./bridge.ts";
+import type { FolderChangeRequest, FolderMode, FolderProgress } from "../agent_folder.ts"; // P-AGENT.FOLDER1: types only
+import type { KgwReply } from "../kgw_draft.ts";
 import type { ToastOpts } from "./ui.ts";
 import type { JobsData, JobView } from "./jobs_view.ts";
 import { agentJobs, DAY_NAMES, defaultTime, describeSchedule, fmtWhen, isoDay, jobName, nextRun, ONCE_MAX_DAYS, PROMPT_MAX, REPEATS, scheduleCron, scheduleSummary, type Repeat } from "./agent_schedule.ts";
@@ -47,6 +49,23 @@ export type ActivateKind = "takeover" | "fleet" | "world";
 export type Eyes = "up" | "down" | "around";
 
 export const readView = (raw: string | null | undefined): RailView => (raw === "agents" ? "agents" : "metrics");
+
+/** P-AGENT.FOLDER1: how often the Change folder form asks the engine how far a change has got. */
+const FOLD_POLL_MS = 400;
+/** PURE: the Change folder form's progress line for one running change (single sentence, block paragraph). */
+export function foldProgressText(p: FolderProgress): string {
+  const size = (n: number): string => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+  switch (p.phase) {
+    case "waiting": return "Getting ready: checking that no agent is working in this folder...";
+    case "moving": return "Moving the folder...";
+    case "counting": return "Counting the files to copy...";
+    case "copying": return `Copying ${p.files.toLocaleString()} of ${p.totalFiles.toLocaleString()} files (${size(p.bytes)} of ${size(p.totalBytes)})...`;
+    case "verifying": return `Checking all ${p.totalFiles.toLocaleString()} files against the original...`;
+    case "saving": return "Saving where the Agent lives now...";
+    case "repointing": return "Updating the folder's path in its instruction files...";
+    case "removing": return "Removing the old folder...";
+  }
+}
 
 // ── pure geometry ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -150,9 +169,18 @@ export interface AgentsRailDeps {
   getMainFolder(): string | null;
   isMainBusy(): boolean;
   fleetStatus(): Promise<FleetStatusView | null>;
-  pickFolder(): Promise<string | null>;
+  /** The folder dialog; `o` words it for the caller (default: adding an Agent). */
+  pickFolder(o?: { title: string; confirm: string }): Promise<string | null>;
   toast(o: ToastOpts): () => void;
   activate(kind: ActivateKind, folder: string, name: string): Promise<{ ok: boolean; message?: string }>;
+  /** P-AGENT.FOLDER1 (ADR-0806): the engine points, copies or moves the Agent's folder (bridge.agentFolderChange). */
+  changeFolder(req: FolderChangeRequest): Promise<KgwReply<AgentFolderView>>;
+  /** The engine's running folder changes (bridge.agentFolderProgress), polled while one runs. */
+  folderProgress(): Promise<FolderProgress[] | null>;
+  /** Stop the change of `from` while its copy is still being made or checked; true when the engine stopped it. */
+  cancelFolder(from: string): Promise<boolean>;
+  /** After a change: the app re-reads the workspace (Main may have moved) and repaints the Jobs tile. */
+  folderChanged(view: AgentFolderView): void;
   /** P-SCHED.AGENT1: the engine's scheduled jobs (desktop/scheduled_jobs.ts); `changed` repaints the Jobs tile. */
   jobs: {
     list(): Promise<JobsData | null>;
@@ -246,11 +274,6 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
   }
   function setView(v: RailView): void {
     if (v === view) return;
-    if (v === "agents" && d.inspector.classList.contains("rail")) {
-      // Keep the width the metrics view measured, so flipping never shifts the center column.
-      const w = d.inspector.getBoundingClientRect().width;
-      if (w > 0) d.inspector.style.setProperty("--agr-w", `${Math.round(w)}px`);
-    }
     view = v;
     kv.setItem(VIEW_KEY, v);
     closeModule(false);
@@ -333,7 +356,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     const st = stateOf(a.id);
     return `<div class="tile agent agr-tile${st === "work" ? " work" : ""}" role="button" tabindex="0" aria-haspopup="dialog" aria-label="${esc(name)}"`
       + ` data-agent="${esc(a.id)}" data-path="${esc(a.path)}" data-state="${st}" style="${paletteStyle(paletteOf(a))}">`
-      + `<i class="agr-led" aria-hidden="true"></i>${agentArt(st, loopDelay(a.id))}<div class="l">${esc(name)}</div></div>`;
+      + `<i class="agr-led" aria-hidden="true"></i>${agentArt(st, loopDelay(a.id))}<div class="l" title="${esc(name)}">${esc(name)}</div></div>`;
   }
   const sigOf = (n: Map<string, string>): string => doc.agents.map((a) => `${a.id}\u0001${n.get(a.id) ?? ""}`).join("\u0002");
 
@@ -345,7 +368,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       const top = list.scrollTop;
       const focused = (document.activeElement as HTMLElement | null)?.closest?.(".agr-tile")?.getAttribute("data-agent") ?? null;
       list.innerHTML = doc.agents.map((a) => tileHtml(a, n.get(a.id) ?? a.path)).join("")
-        + `<div class="tile agent agr-tile agr-add" role="button" tabindex="0" aria-label="Add a folder as an Agent" data-agr-add>${addArt()}<div class="l">add agent</div></div>`;
+        + `<div class="tile agent agr-tile agr-add" role="button" tabindex="0" aria-label="Add a folder as an Agent" data-agr-add>${addArt()}<div class="l">Add agent</div></div>`;
       list.scrollTop = top;
       renderedSig = sig;
       if (focused) tileOf(focused)?.focus({ preventScroll: true });
@@ -753,6 +776,8 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       + `<div class="agr-sw" role="group" aria-label="Color presets">${sw}</div></div>`
       + `<div class="cfg-sec agr-acts">`
       + `<button class="ctx-it" type="button" data-act="rename">${agrIcon("pencil", 15)}<span class="agr-nm">Rename</span></button>`
+      // P-AGENT.FOLDER1: point the Agent at another folder, or copy or move its folder there.
+      + `<button class="ctx-it" type="button" data-act="folder">${agrIcon("folder", 15)}<span class="agr-nm">Change folder</span></button>`
       + `<button class="ctx-it" type="button" data-act="activate" aria-expanded="${expanded}">${agrIcon("play", 15)}<span class="agr-nm">Activate</span>${agrIcon("chev", 14, "agr-chev")}</button>`
       + `<div class="agr-sub${expanded ? " open" : ""}" role="group" aria-label="Activate">`
       + go("takeover", "chat", "Take over main composer", "Main moves to this folder")
@@ -796,6 +821,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     pop.setAttribute("style", paletteStyle(paletteOf(a)));
     pop.setAttribute("aria-label", `Agent ${name}`);
     sched = null;
+    fold = null;
     pop.innerHTML = moduleHtml(a, name, expanded);
     pop.classList.add("show");
     place();
@@ -808,6 +834,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     t.classList.remove("hot");
     cur = null;
     sched = null;
+    fold = null;
     pop.classList.remove("show");
     nub.classList.remove("show");
     if (refocus && t.isConnected) t.focus({ preventScroll: true });
@@ -1031,6 +1058,149 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     await loadJobs();
   }
 
+  // ── P-AGENT.FOLDER1: Change folder ──
+  // The module turns into a short form: Point at (use another folder as it is), Copy (copy everything to a new folder;
+  // the copy is a new Agent next to this one) or Move (copy, then remove the old folder, after a confirm). The engine
+  // does the work (agent_folder.ts) and repoints the folder's path in the Agent's own AGENTS.md, CLAUDE.md and skills
+  // when the box is ticked; Main's folder and the Agent's schedules follow a move. The result reopens on the Agent's
+  // new box with what changed.
+  interface FoldDraft { mode: FolderMode; to: string; rewrite: boolean }
+  let fold: FoldDraft | null = null;
+  const FOLD_MODES: readonly { mode: FolderMode; label: string; what: string; go: string }[] = [
+    { mode: "point", label: "Point at", go: "Point here", what: "The Agent uses the folder you choose, as it is. Nothing is copied and the old folder stays." },
+    { mode: "copy", label: "Copy", go: "Copy", what: "Copies everything to a new folder. The copy becomes a new Agent next to this one; the old folder stays." },
+    { mode: "move", label: "Move", go: "Move", what: "Copies everything to a new folder, checks it, then removes the old folder. Stop its Fleet lanes first." },
+  ];
+  const foldMode = (m: FolderMode) => FOLD_MODES.find((x) => x.mode === m)!;
+  function foldHtml(a: AgentRecord, name: string): string {
+    const f = fold!;
+    const m = foldMode(f.mode);
+    const making = f.mode !== "point";
+    return `<div class="agr-ph"><div class="agr-ph-art">${agentArt(stateOf(a.id), loopDelay(a.id))}</div><div class="agr-ph-id">`
+      + `<div class="agr-ph-name" title="${esc(name)}">${esc(name)}</div><div class="agr-ph-path" title="${esc(a.path)}">${esc(a.path)}</div></div></div>`
+      + `<div class="cfg-sec agr-fold"><div class="cfg-lbl"><span>Change folder</span></div>`
+      + `<div class="agr-seg" role="radiogroup" aria-label="What happens to the files">`
+      + FOLD_MODES.map((x) => `<button type="button" role="radio" class="agr-seg-b" data-fold-mode="${x.mode}" aria-checked="${f.mode === x.mode}">${x.label}</button>`).join("") + `</div>`
+      + `<p class="agr-sched-note" data-fold-what>${esc(m.what)}</p>`
+      + `<label class="agr-field"><span data-fold-lbl>${making ? "New folder (LUCID makes it)" : "Folder to use"}</span>`
+      + `<input type="text" data-fold-to spellcheck="false" autocomplete="off" value="${esc(f.to)}" placeholder="${esc(making ? `${a.path}-copy` : a.path)}"></label>`
+      + `<div class="agr-add-row agr-fold-pick"><button class="btn-mini" type="button" data-act="fold-pick">${agrIcon("folder", 13)}<span data-fold-pick-lbl>${making ? "Choose where it goes" : "Choose a folder"}</span></button></div>`
+      + `<label class="agr-check"><input type="checkbox" data-fold-rewrite${f.rewrite ? " checked" : ""}><span>Update the folder's path in its AGENTS.md, CLAUDE.md and skills</span></label>`
+      + `<div class="agr-fold-go" data-fold-go><div class="agr-add-row"><button class="btn-mini" type="button" data-act="fold-back">${agrIcon("back", 13)}Back</button>`
+      + `<button class="btn-mini ok" type="button" data-act="fold-go">${esc(m.go)}</button></div></div>`
+      + `<div class="agr-msg" data-ap-msg role="status" hidden></div></div>`;
+  }
+  function paintFoldMode(): void {
+    if (!fold) return;
+    const m = foldMode(fold.mode);
+    const making = fold.mode !== "point";
+    pop.querySelectorAll<HTMLElement>("[data-fold-mode]").forEach((x) => x.setAttribute("aria-checked", String(x.dataset.foldMode === fold!.mode)));
+    const set = (sel: string, text: string): void => { const n = pop.querySelector(sel); if (n) n.textContent = text; };
+    set("[data-fold-what]", m.what);
+    set("[data-fold-lbl]", making ? "New folder (LUCID makes it)" : "Folder to use");
+    set("[data-fold-pick-lbl]", making ? "Choose where it goes" : "Choose a folder");
+    set('[data-act="fold-go"]', m.go);
+    const a = cur ? agentById(cur.id) : undefined;
+    const inp = pop.querySelector<HTMLInputElement>("[data-fold-to]");
+    if (inp && a) inp.placeholder = making ? `${a.path}-copy` : a.path;
+    foldGoRow();
+    showMsg("");
+  }
+  /** The Back / go row, or the move's confirm in its place. */
+  function foldGoRow(confirm = false): void {
+    const box = pop.querySelector("[data-fold-go]");
+    if (!box || !fold) return;
+    const a = cur ? agentById(cur.id) : undefined;
+    box.innerHTML = confirm && a
+      ? `<div class="agr-confirm"><span class="agr-confirm-q" title="Remove ${esc(a.path)} after the move">Remove old folder?</span>`
+        + `<button class="agr-yes" type="button" data-act="fold-yes">Move</button><button class="agr-no" type="button" data-act="fold-no">Cancel</button></div>`
+      : `<div class="agr-add-row"><button class="btn-mini" type="button" data-act="fold-back">${agrIcon("back", 13)}Back</button>`
+        + `<button class="btn-mini ok" type="button" data-act="fold-go">${esc(foldMode(fold.mode).go)}</button></div>`;
+    box.querySelector<HTMLElement>(confirm ? '[data-act="fold-no"]' : '[data-act="fold-go"]')?.focus({ preventScroll: true });
+    place();
+  }
+  function openFold(): void {
+    if (!cur) return;
+    const a = agentById(cur.id);
+    if (!a) return;
+    fold ??= { mode: "point", to: "", rewrite: true };
+    cur.locked = true; // a form is open: hovering away must not close it
+    pop.innerHTML = foldHtml(a, names().get(a.id) ?? a.path);
+    place();
+    pop.querySelector<HTMLElement>("[data-fold-to]")?.focus({ preventScroll: true });
+  }
+  function closeFold(focusItem = true): void {
+    if (!cur) return;
+    const a = agentById(cur.id);
+    fold = null;
+    cur.locked = false;
+    if (!a) { closeModule(false); return; }
+    pop.innerHTML = moduleHtml(a, names().get(a.id) ?? a.path, false);
+    place();
+    if (focusItem) pop.querySelector<HTMLElement>('[data-act="folder"]')?.focus({ preventScroll: true });
+  }
+  async function pickFold(): Promise<void> {
+    if (!cur || !fold) return;
+    const a = agentById(cur.id);
+    const point = fold.mode === "point";
+    const picked = await d.pickFolder(point ? { title: "Choose the folder this Agent uses", confirm: "Use this folder" } : { title: "Choose where the folder goes", confirm: "Put it here" }).catch(() => null);
+    if (!picked || !fold || !a) return;
+    // Copy and move make a NEW folder: the chosen one is where it goes, named like the Agent's folder.
+    const sep = picked.includes("\\") ? "\\" : "/";
+    const inside = `${picked.replace(/[\\/]+$/, "")}${sep}${baseName(a.path)}`;
+    fold.to = fold.mode === "point" ? picked : normFolder(inside) === a.id ? `${inside}-copy` : inside;
+    const inp = pop.querySelector<HTMLInputElement>("[data-fold-to]");
+    if (inp) { inp.value = fold.to; inp.focus({ preventScroll: true }); }
+    showMsg("");
+  }
+  async function runFold(): Promise<void> {
+    if (!cur || !fold) return;
+    const a = agentById(cur.id);
+    if (!a) return;
+    const to = fold.to.trim();
+    if (!to) { showMsg("Choose the new folder first."); pop.querySelector<HTMLElement>("[data-fold-to]")?.focus(); return; }
+    const { mode, rewrite } = fold;
+    // While it runs the go row is a Stop button, shown only while the engine can still stop it (a copy not yet checked),
+    // and the message line follows the engine's progress.
+    const box = pop.querySelector("[data-fold-go]");
+    if (box) box.innerHTML = `<div class="agr-add-row"><button class="btn-mini" type="button" data-act="fold-stop" data-fold-from="${esc(a.path)}" hidden>Stop</button></div>`;
+    showMsg(mode === "point" ? "Pointing the Agent at that folder..." : mode === "copy" ? "Copying the folder..." : "Moving the folder...", true);
+    let running = true;
+    const poll = window.setInterval(() => {
+      void d.folderProgress().then((ps) => {
+        const p = ps?.find((x) => normFolder(x.from) === normFolder(a.path));
+        if (!running || !p || !fold || cur?.id !== a.id) return;
+        showMsg(foldProgressText(p), true);
+        const stop = pop.querySelector<HTMLButtonElement>('[data-act="fold-stop"]');
+        if (stop) stop.hidden = !p.cancellable;
+      }).catch(() => {});
+    }, FOLD_POLL_MS);
+    const r = await d.changeFolder({ from: a.path, to, mode, rewrite }).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
+    running = false;
+    window.clearInterval(poll);
+    if (!r.ok) {
+      if (fold && cur) { foldGoRow(); showMsg(r.error); } else d.toast({ tone: "warn", title: "The Agent's folder did not change", desc: r.error, timeout: 8000 });
+      return;
+    }
+    const v = r.data;
+    commit(relocateAgent(doc, a.id, v.path, mode));
+    fold = null;
+    if (cur) cur.locked = false;
+    render();
+    d.folderChanged(v);
+    const t = tileOf(normFolder(v.path));
+    const done = mode === "point" ? "The Agent now uses this folder." : mode === "copy" ? "Copied. The copy is this new Agent; the old folder is unchanged." : "Moved.";
+    const files = v.files.length ? ` Updated its path in ${v.files.length} file${v.files.length > 1 ? "s" : ""}: ${v.files.slice(0, 4).join(", ")}${v.files.length > 4 ? ", and more" : ""}.` : rewrite ? " No instruction file named the old folder." : "";
+    const extra = `${v.mainMoved ? " Main moved with it." : ""}${v.jobsMoved ? ` ${v.jobsMoved} schedule${v.jobsMoved > 1 ? "s" : ""} now run${v.jobsMoved > 1 ? "" : "s"} there.` : ""}`
+      + `${v.sessionsMoved ? ` ${v.sessionsMoved} chat${v.sessionsMoved > 1 ? "s" : ""} moved with it.` : ""}${v.worktrees === "repaired" ? " Git's worktrees now find it." : ""}`;
+    if (v.unchanged.length) d.toast({ tone: "warn", title: "Some files still name the old folder", desc: `LUCID could not write ${v.unchanged.slice(0, 4).join(", ")}${v.unchanged.length > 4 ? ", and more" : ""}. Update them by hand.`, timeout: 12000 });
+    if (v.leftover) d.toast({ tone: "warn", title: "Part of the old folder is still there", desc: v.leftover, timeout: 12000 });
+    if (!t) { d.toast({ tone: "info", title: done, desc: `${files}${extra}`.trim(), timeout: 8000 }); closeModule(false); return; }
+    closeModule(false);
+    openModule(t, false);
+    showMsg(`${done}${files}${extra}`, true);
+  }
+
   function confirmRemove(): void {
     const box = pop.querySelector("[data-agr-rm]");
     if (!box) return;
@@ -1105,7 +1275,26 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
         return;
       }
     }
+    // P-AGENT.FOLDER1: the Change folder form's own controls.
+    if (fold && b.dataset.foldMode) {
+      fold.mode = b.dataset.foldMode as FolderMode; // only FOLD_MODES keys are rendered into data-fold-mode
+      paintFoldMode();
+      return;
+    }
     switch (b.dataset.act) {
+      case "folder": openFold(); return;
+      case "fold-back": closeFold(); return;
+      case "fold-pick": void pickFold(); return;
+      case "fold-go": if (fold?.mode === "move" && fold.to.trim()) foldGoRow(true); else void runFold(); return;
+      case "fold-yes": void runFold(); return;
+      case "fold-no": foldGoRow(); return;
+      case "fold-stop": {
+        const from = b.dataset.foldFrom;
+        if (!from) return;
+        b.disabled = true; // the change's own answer ("Stopped. Nothing changed...") redraws the row
+        void d.cancelFolder(from).then((ok) => { if (!ok && b.isConnected) b.disabled = false; });
+        return;
+      }
       case "schedule": openSchedule(); return;
       case "sched-back": closeSchedule(); return;
       case "sched-save": void saveSchedule(); return;
@@ -1125,6 +1314,15 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
   });
   pop.addEventListener("input", (e) => {
     const t = e.target as HTMLElement;
+    if (fold && t instanceof HTMLInputElement) {
+      if (t.matches("[data-fold-to]")) {
+        fold.to = t.value;
+        if (!pop.querySelector<HTMLElement>("[data-ap-msg]")?.hidden) showMsg("");
+        if (pop.querySelector('[data-act="fold-yes"]')) { foldGoRow(); t.focus({ preventScroll: true }); } // an edited path needs a new confirm
+        return;
+      }
+      if (t.matches("[data-fold-rewrite]")) { fold.rewrite = t.checked; return; }
+    }
     if (sched && (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement)) {
       if (t.matches("[data-sched-time]")) sched.time = t.value;
       else if (t.matches("[data-sched-date]")) sched.date = t.value;
@@ -1167,6 +1365,12 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
   document.addEventListener("pointerdown", (e) => {
     if (cur && !(e.target instanceof Element && e.target.closest(".agr-pop, .agr-tile[data-agent]"))) closeModule(false);
   }, true);
+  pop.addEventListener("keydown", (e) => {
+    // P-AGENT.FOLDER1: Enter in the folder field is the form's go button (a move still asks its confirm).
+    if (e.key !== "Enter" || !fold || !(e.target instanceof HTMLInputElement) || !e.target.matches("[data-fold-to]")) return;
+    e.preventDefault();
+    pop.querySelector<HTMLButtonElement>('[data-act="fold-go"], [data-act="fold-yes"]')?.click();
+  });
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !cur) return;
     if (e.target instanceof HTMLElement && e.target.dataset.agrRename) return; // the rename field cancels itself

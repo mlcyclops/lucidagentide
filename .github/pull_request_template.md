@@ -6,6 +6,19 @@
 
 <!-- The scoped tests you ran and the demo target, if any. -->
 
+## Prompt bars
+
+<!--
+Required when this PR changes prompt-bar code: a file every bar shares, or a line in a bar's module that uses the shared
+attach or send helpers or the bar's own controls (tools/prompt_bars.json, AGENTS.md invariant #13). A fix or feature
+found on one bar is checked on every bar. Name each bar id with what this PR did for it, or why it is outside that bar's
+goal, for example:  Prompt bars: composer, fleet-lane, worlds-panel, ask-lucid fixed; worlds-talk N/A (text only)
+or write "Prompt bars: all" when the change covers each one. Run make demo-P-PROMPTBARS.1 for a change to attaching
+or dictation.
+-->
+
+Prompt bars:
+
 ## UX review
 
 <!--

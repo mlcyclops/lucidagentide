@@ -10,6 +10,8 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  COMPACTION_CEILING_MS,
+  CompactionWatch,
   HEALTH_ACTION_GAP_MS,
   HEALTH_DEFAULTS,
   HEALTH_PROBE_NOTE,
@@ -42,6 +44,39 @@ function ep(over: Partial<HealthEpisode> = {}): HealthEpisode {
 function silent(ms: number, over: Partial<HealthInput> = {}): HealthInput {
   return { busy: true, dead: false, lastActivityAt: NOW - ms, now: NOW, openCalls: 0, episode: ep(), ...over };
 }
+
+test("only this session's unfinished context rewrites explain silence, never a dead child", () => {
+  const watch = new CompactionWatch();
+  const verdict = (dead = false) => healthVerdict(silent(439_000, { compacting: watch.active, dead }));
+  watch.observe("_omp/compaction/start", "utility", "main");
+  expect(verdict().action).toBe("recover");
+  watch.observe("_omp/compaction/start", "main", "main");
+  watch.observe("_omp/compaction/start", "main", "main");
+  watch.observe("_omp/compaction/end", "utility", "main");
+  watch.observe("_omp/compaction/end", "main", "main");
+  expect(verdict().action).toBe("quiet");
+  expect(verdict(true).action).toBe("recover");
+  watch.observe("_omp/compaction/end", "main", "main");
+  expect(verdict().action).toBe("recover");
+});
+
+test("a compaction that never ends holds the watchdog off only up to the ceiling, timed from its first start", () => {
+  let now = 0;
+  const watch = new CompactionWatch(() => now);
+  watch.observe("_omp/compaction/start", "main", "main");
+  now = COMPACTION_CEILING_MS - 60_000;
+  watch.observe("_omp/compaction/start", "main", "main"); // a replacement pass does not restart the clock
+  expect(watch.active).toBe(true);
+  now = COMPACTION_CEILING_MS;
+  expect(watch.active).toBe(false);
+  expect(healthVerdict(silent(439_000, { compacting: watch.active })).action).toBe("recover");
+  // Once every pass ended, the next compaction gets its own full allowance.
+  watch.observe("_omp/compaction/end", "main", "main");
+  watch.observe("_omp/compaction/end", "main", "main");
+  watch.observe("_omp/compaction/start", "main", "main");
+  now += COMPACTION_CEILING_MS - 1;
+  expect(watch.active).toBe(true);
+});
 
 describe("P-HEALTH.2: the recovered run is resumed, not silently dropped", () => {
   test("a recovery with a live session resumes, and SAYS so in the words the user reads", () => {

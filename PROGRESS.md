@@ -6908,3 +6908,277 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-04):** `compact` layout/render option and CLI `--compact` (no 720px minimum frame, 32-unit margin); the frame takes in overhanging edge routes and label pills; lucid-sketch skill documents the flag and the single-column phone spec rule (ADR-0740).
 - **stubbed:** none.
 - **next:** lucid-agents.com learn.html ships its sketches with compact phone drawings (add-on ADR-A185).
+## P-ENDPOINT.1: a held lane follows its engine to a new port
+- **shipped (2026-12-07):** the engine writes `lane-holders/engine-endpoint.json` (port, pid; 0600, temp then rename) once bound; held lanes get its path in `LUCID_ENGINE_ENDPOINT` and `engineFetch` re-reads it on every call back, so the commit gate, notes, check-ins and agent-route tools reach an engine that came back on another port, still behind the channel proof (ADR-0789).
+- **stubbed:** none.
+- **next:** run `make demo-P-ENDPOINT.1` on Windows and Linux with the release holder build.
+## P-USAGE.1: per-provider rate-limit usage in the status bar
+- **shipped (2026-12-07):** harness/omp/usage_capture_extension.ts forwards only the rate-limit headers of each provider response (omp `after_provider_response`, no extra request) to the engine; the status bar reads "Claude 82% · Codex 40%", amber from 80%, red at the limit, with a popover of each window's percent, reset time, auth kind, model and age (ADR-0790).
+- **stubbed:** none; the account and any header a provider does not send show as not reported.
+- **next:** offer a one-time toast when a window first crosses 80%, if users ask for more than the amber meter.
+## P-ATTN.1 (ADR-0781): "Needs you" attention notifications
+- **shipped (2026-12-07):** `attention.ts` (shared rules and `onAttention` hook), `attention_center.ts` inbox over `FleetLaneManager.laneViews()`, `GET /api/attention` and `POST /api/attention/ack`, Electron OS notifications that open the lane (`attention_notifier.ts`), the title bar bell with count and dropdown, Settings -> Notifications (on, sound, per kind) kept as `lucid.attention.v1`.
+- **stubbed:** none; OS notifications exist only in the desktop app (a browser view shows the bell alone).
+- **next:** none in this branch; phone push returns with its own capability PR.
+## P-GITAI.1: an agent card's commit panel: Draft with AI and a local Commit
+- **shipped (2026-12-07):** a git button on each local agent card opens a commit panel (desktop/renderer/git_ai_panel.ts, engine desktop/git_ai.ts, POST /api/git-ai/*): Draft with AI fills the message from the staged diff (cut at 40,000 characters, stated) through Ask Lucid's one-shot model call; Commit runs the user's hooks and shows a hook's rejection (ADR-0783).
+- **stubbed:** none.
+- **next:** none in this branch; the gh half returns with the github capability.
+## P-DIFFNOTE.1: Review changes on a Fleet lane, line notes sent back as one prompt
+- **shipped (2026-12-07):** a Review button on each lane card opens the lane's diff against its base (staged, unstaged, its own commits, untracked files) as hunks; gutter "+" and Shift-drag plus `c` add line notes (Enter saves, Shift+Enter newline, Esc cancels; edit, delete, jump); "Send N notes to lane" stages ONE scanned prompt with each file, range and fenced quote, clearing the notes only once the lane took it (ADR-0782).
+- **stubbed:** none; a repository whose local config the git broker would refuse (filter or diff drivers, includes) is not diffed and the dialog names the key.
+- **next:** keep unsent notes across app restarts; a split (side-by-side) diff view.
+## P-PICK.1: Pick element in the Preview panel
+- **shipped (2026-12-07):** Pick button and Ctrl+Shift+C in the Preview header; hover highlight with a tag/class label, click picks without pressing the page, Esc stops; each pick (unique selector, capped outerHTML, computed-style subset, box, screenshot in the desktop app, page, optional note) lands on the main composer as a scanned attachment chip named by its selector and reaches the model fenced as untrusted; several picks per message (ADR-0786).
+- **stubbed:** none; the screenshot needs the desktop app's capture seam, so the browser build says it was not captured.
+- **next:** offer Pick on the Fleet lane prompt bars and Ask Lucid, and let the agent request a pick from the user.
+## P-JOBEDIT.1 (ADR-0798): edit a saved scheduled job
+- **shipped (2026-12-07):** Edit on every Jobs sheet row turns the one job form (`jobFormHtml`) into Edit job, prefilled with every field; Save sends only the changed fields to `/api/jobs/update` after the create path's checks (`jobSpecFrom`); Cancel restores New job and focus; a changed schedule restarts the fire cursor so it applies from its next fire.
+- **stubbed:** none.
+- **next:** duplicate a job from its row (the same prefilled form, saved as new).
+## P-PERSIST.1 (ADR-0796): review notes and the Needs you inbox survive a restart
+- **shipped (2026-12-07):** unsent Review changes notes saved per agent in the renderer preference store (`lucid.reviewNotes.v1`, bounded, versioned), back after an app restart, a restored note whose lines are gone removed with "N notes no longer match the changes and were removed.", notes of removed agents dropped once the engine has brought its agents back (`restoring` on /api/fleet/status); the Needs you inbox (`attention-inbox.json`, epoch and sequence kept) saved atomically under the data root; `start_qa_fleet.mjs --keep` restarts a QA engine over its folder.
+- **stubbed:** none; only agents that come back after a restart (held or controller agents) keep their saved state, and the staged prompts themselves still live in engine memory.
+- **next:** keep a held agent's staged prompts across an engine restart.
+- **shipped (2026-12-06):** P-UPDATE.2 (ADR-0742, #753): packaged gate DB (agent_obs.duckdb + .wal + .mirror.json) lives under LUCID_DATA_ROOT with a one-time rename out of the install folder; the scanner sidecar runs `python -B` so no __pycache__ lands in resources/repo; `make demo-P-UPDATE.2`.
+- **stubbed:** install-folder hash check runs against a simulated packaged layout, not a real NSIS/dmg build (none buildable on this mac).
+- **next:** P-UPDATE.3 per ADR-0743.
+## P-FLEET.MIN1: docks stay below the titlebar; the Fleet Minimize button works everywhere; the dock pours into its pill
+- **shipped (2026-12-06):** no dock covers the titlebar (clampToViewport keeps every dock below it, so the window stays easy to move and Minimize never falls in its drag region), the button sits above the corner resize handle, a genie minimize/restore into the status-bar pill (instant under reduced motion or CPU/memory at 80%+), and a bigger padded pill hit area (ADR-0751).
+- **stubbed:** none.
+- **next:** give the share and join docks the genie once they have a load signal.
+## P-VIZ.IDLE1: the Agent Worlds panel no longer treats an idle agent as busy
+- **shipped (2026-12-07):** the panel's Send, Stop turn and empty transcript follow the lane's own status word (lane_view_model.vizLaneBusy), so an idle agent ("awaiting-input") takes a prompt at once like the Fleet card instead of staging it; demo_p_viz_idle_1.mjs proves it in the real UI.
+- **stubbed:** none.
+- **next:** the subagent-runs poll still visits idle lanes it reads as waiting; give it the same rule to save the calls.
+- shipped: #853 (ADR-0803) the classic terminal hub is removed: `lucid hub` prints a removal note and exits 2; no Fleet/Orbit hub button, no /api/hub/open, no lucid-hub bin, demos, Makefile targets or skill; Herd keeps hub_tui/control/spaces/tmux_verbs/agents_panel/palette.
+- stubbed: nothing; plugins/herd text still says "the classic lucid hub is unchanged" (Herd untouched by owner rule).
+- next: Herd help text follow-up; #851 author decides on its Classic hub tab.
+## P-PROMPTBARS.1: a PDF from any prompt bar is read; the Agent Worlds panel takes files; a prompt-bar fix lands on every bar
+- **shipped (2026-12-07):** PDFs no longer come back Blocked on the composer, lanes and Ask Lucid (pdf.js got a Node Buffer); the Agent Worlds panel's "+" adds files and folders like the lane card; tools/prompt_bars.json lists the bars, AGENTS.md #13 and the PR gate require every prompt-bar PR to name them, and demo_p_promptbars_1.mjs drives each bar's "+" (ADR-0753).
+- **stubbed:** none.
+- **next:** give the Worlds panel's "+" Knowledge and Skills once their pickers open above the Agent Worlds overlay.
+## P-STT.LANE1: the Fleet lane cards, the Agent Worlds panel and Ask Lucid dictate like the main composer
+- **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
+- **stubbed:** none.
+- **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+## P-AGENT.FOLDER1: a right-rail Agent can point at another folder, be copied, or be moved, with its paths repointed
+- **shipped (2026-12-08):** Change folder in the Agent's module (Point at, Copy, Move with a confirm); agent_folder.ts behind /api/agents/folder copies or moves safely, repoints the folder's path in AGENTS.md, CLAUDE.md, skills and .mcp.json, repairs git worktrees, and moves Main, recents and schedules with it; demo_p_agent_folder_1.mjs proves it wide and narrow (ADR-0806).
+- **shipped (2026-12-21, review fixes):** the copy, check and delete run off the event loop with a progress line and a Stop button; a change is transactional and journaled (state written only after the disk change, undone if that write fails, finished or undone at the next start); moving Main's own folder stops Main's agents first; chats, the lane ledger and schedules (without their old lane id) follow; UNC paths, POSIX look-alikes, BOM and file mode are handled; a linked worktree is never copied (ADR-0806 fix round 1).
+- **stubbed:** none.
+- **next:** offer the same Change folder on a Fleet lane card's folder menu, so a lane's checkout can move without leaving the grid.
+## P-ASKLUCID.EDGE1: Ask Lucid docked right no longer hides the Knowledge or Fleet Orbit header's right end
+- **shipped (2026-12-09):** the fly-out beside the rail holds only while the rail is there; over Knowledge, the Fleet Orbit, Visualize or the Knowledge World he takes the edge and the view shrinks beside him; full-window views give way by the dock's real width; the Fleet Orbit header wraps; demo_p_asklucid_edge_1.mjs proves it wide and narrow (ADR-0807).
+- **stubbed:** none.
+- **next:** let the floating Fleet grid dock shift clear of a docked Ask Lucid too, since its right end still sits under him on the chat.
+## CI: match the bundled Bun runtime (2026-12-19, ADR-0526)
+- **shipped:** CI, AppContainer smoke, OMP compatibility checks and desktop builds read the Bun version from the desktop runtime pin. Bun 1.5.0 could not load OMP 19.4.10's `streamSimple` export, which also left the skills directory empty.
+- **stubbed:** No tests skipped or skill trust rules changed. This does not make the upstream shim compatible with Bun 1.5.0.
+- **next:** Verify the SDK import and native skill discovery before raising the bundled Bun pin.
+
+## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra plan card (beta)
+- **shipped (2026-12-10):** omp 19.4.10 (LSP source-policy port in the welcome extension; R-07 at 103 ids); a "Google · AI Ultra plan (pilot)" card on omp's own `google-ai-ultra` login, gated behind LUCID's acceptance (personal accounts only, Unpaid Services Terms, pilot through 2027-01-09) with omp's terms line read live; gated cards take their words from the engine; CUI lockdown refuses the sign-in and never routes its models; Herd's classic TUI alias patched onto the 19.4.10 stack; relay host lists Helium; demo_p_ultra_1.mjs (both themes, two widths).
+- **stubbed:** cost showback labels these models as omp-reported cost, not plan allowance; `ultraPilotEnded` is not yet shown on the card; eligibility of an omp-SDK host is unconfirmed with Google and omp.
+- **next:** ask Google (AI Studio feedback) and can1357 whether an omp-SDK host is covered; a UI demo for the Ultra card on an isolated QA engine; cut it into the next beta.
+## Release cut: v2.8.2-beta.1 (prerelease): Google AI Ultra plan sign-in
+- **shipped (2026-12-10):** v2.8.2-beta.1 = 2.8.1 plus master through #861 (omp 19.4.10 and the Google AI Ultra plan card for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite, ADR-0808) and #860 (Ask Lucid docked right clears Knowledge and the Fleet Orbit header, ADR-0807); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
+- **stubbed:** no live Gemini request has run on the Ultra card yet; this beta is that test.
+- **next:** sign in with a personal AI Ultra account on the beta and run Gemini 4 Neon; record the result in ADR-0808.
+
+## 2026-12-16: Meet review pair (ADR-0809, workspace ADR-0422)
+
+- **shipped:** local only, pending push on `review/q4-relay-1216`: `f6c7e9a949a8`. Protect profile boundaries, enrollment, reset grants, support ownership, caption receipts, retained-history recovery and release checks. Standard 147 selected tests, FIPS feature 71. Separate HTTPS selections 24 and 15 against the disposable lab build. Both release profiles passed three artifact checks, plus the separate negative build test. Cargo audit passed with unmaintained chrono, chrono-tz and rustls-pemfile warnings.
+- **stubbed:** none. Unsigned local executables. SHA-256 standard `96842fa8b200a8d24ecdf41d5795faaa972d0f29f62b70bd667037c50151d09d`; FIPS feature `5b68bee14642f734365188bfcdaf67f7f636a03857af4f51fe19898a94626c1f` with matching runtime DLL `1d184141919177d8123c60fe1626e1b7abff9958484d82aee8935eb08061cbef`; lab `a082bc5dc62228a93e862263beab180b35f70f0f3ea7afadd50466727bf366d5`. The Windows FIPS test process needed the built DLL directory on its search path.
+- **next:** review with the client branch `review/q4-reliability-20261216`, signed inventory, physical operator checks, ticket continuity, maintenance replacements and profile isolation retest. Never roll back a pool containing bound enrollments to readers that ignore binding. Do not publish the new policy field to old strict readers. No deployment or compliance determination.
+
+## 2026-12-16: Meet integration checks
+
+- Local only: `release/meet-pair-0.99.7.10`, merge `cfc01b9de9` and correction `657d40b032`. Protected enrollment waits for the local journal. First-use matching is independent of PEM line endings. Release scans include versioned names.
+- Selected tests: 148 standard, 71 FIPS-feature; separate scans passed for both rebuilt Windows profiles. Negative compilation guard passed separately. Disposable HTTPS: 24 selected plus four browser-port checks. Not signed, published or deployed.
+- Next: exercise paired recovery, operational stop and restore, the target platform inventory and compatibility gates before release. No compliance determination.
+
+## 2026-12-16: Paired relay branch verification
+
+- Implemented in ae0069e2ee and 4c5bd4ae90. Bound pair enrollment now requires a fresh verified checkpoint. Added drain and stop failure handling, shared worker limits, guest recovery, policy and operator readiness, approval serialization, bounded delivery work and signed release inventory checks. See ADR-0810.
+- Windows, locked inputs: 918 targeted Rust checks passed, one ignored. Separate FIPS-feature selection: 78 passed. The two optimized Windows profiles passed four artifact checks and four disposable signed-media tests each. The negative feature guard passed separately. No production credentials. Three dependency maintenance warnings remain.
+- Disposable checks: pinned pair acknowledgment after a missing peer and restart, credential change, guest gap, idle connection during shutdown and explicit final-write failure. HTTPS page bytes checked separately. These are not production failover, platform parity or compliance evidence.
+- Next: rehearse signed deployment and rollback on each intended host, including service manager and container behavior. Check witness transitions, real storage deadlines, case continuity and provider behavior under approved conditions. Keep optional gateway rollout on hold. No deployment or publication.
+
+## 2026-12-16: Local command and Console verification
+
+- Shipped locally in ef0796ce5d: keep handover replies in the drain, validate setup progress and display the reported service state. See ADR-0811. Pending push on the release branch only.
+- Verified: 39 cluster tests and one focused Console asset test passed. Two planned handovers with disposable nodes returned correlated CLI results and clean exits. Console browser checks used synthetic responses, not a live administrator session.
+- Next: rebuild both release profiles from the new revision, verify approved media and exercise supervisor restart, result storage failure and witness recovery in an authorized host lab. No publication or deployment.
+
+## 2026-12-16: Sign-in and release profile verification
+
+- Fixed signed-out access in c2b42316f7. The setup helper no longer replaces the login form. Verified both forms, the notice, idle lock and direct passwordless entry. All 34 Console tests passed. Browser checks used synthetic responses, not a live administrator account.
+- Windows: 2,308 binary tests passed with 10 ignored. Integration targets passed, including 26 deployment script cases. Ran the separate negative release-feature guard. Clean Standard and High builds passed artifact scans and disposable media drills. High initially encountered access denied during a directory rename. Staging also refused inconsistent loader inventories in a stripped Windows environment. Inventory checks remain strict.
+- Release branch only. Before any distribution, reproduce on clean target hosts, resolve any loader variation, independently approve the inventory and verify signed service recovery. No publication or deployment.
+
+## 2026-12-16: Meet release checks and caption repair
+
+- Local release branch commits awaiting push: 2ca23464ad requires verified policy for the Meet API and authenticates installer inputs before setup. 91ab0c47e1 clarifies external prerequisites and the no-license consequence. f8635ff258 uses room sequence and time together for caption repair. This record is local too.
+- Windows: locked Rust tests passed 2,380 with 11 ignored. Ran the separate negative feature guard. Standard and High each passed four release media drills and four artifact checks. Verified an exact retained copy in a separate empty store with disposable trust. Planned handover returned replies in both directions. No live deployment or authorization.
+- Next: test service-account access, loader changes after host patching, signed cold starts, policy recovery and upgrades on supported isolated hosts. Check consent, seat changes and recovery independently of the ordinary member log. Do not infer readiness from liveness or use a development build in production.
+
+## 2026-12-17: Auxiliary listener review
+
+- The earlier release branch through 955ea12a77 was pushed for review. ae7efcf66c applies the service gate to phone, SMS and node requests. bfd37eb30a checks protected state and the response after blocking work. This record accompanies those changes for draft review only.
+- Focused Windows checks passed 55 cases, including policy changes during registration and renewal. Locked Rust tests passed 2,384 with 11 ignored. Ran the separate negative feature guard and 23 High checks. Both release profiles passed four media and four artifact checks each. Verify application service identity, signer reconciliation, installed loader and restart on authorized hosts. No deployment or certification.
+
+## 2026-12-17: Meet draft #874
+
+- Review only. At b51c623855 the PR gate found a duplicate decision number and flagged the HTTPS fixture. ADR-0809 now identifies delivery. The test-only TLS floor at 5ffe1f9d79 passed all four media checks against each previously verified profile. No release binary changes.
+- Next: the repository administrator must configure authorized read access for the conformance workflow. Its token precheck failed before tests. Check the paired reference before rerunning. Do not merge or publish from these checks.
+
+## 2026-12-17: Local Meet directory and room retention review
+
+- Local only on fix/meet-room-retention-1217. Return a consumed answer only for the requesting account and the stored seed in the consumption ledger (ADR-0814). Locate the unread room tail across membership changes, with the full retained scan for a missing first sequence. Access and time filters still apply.
+- The focused offline run passed 116 tests, including order, limit, pruning and membership changes. Three paired loopback enrollment cases passed with the development profile. These are not release binary, hosted conformance or deployment results.
+- Next: review compatibility, qualify the selected pair and release profiles, and resolve the existing hosted conformance prerequisite. No push or release.
+
+## 2026-12-17: Support queue capacity
+
+- Local only, pending review before push. Preserve open and answered cases at the storage limit. Return a conflict for a new case when all slots are active. No migration or new route.
+- Fifteen focused offline tests passed, including capacity, replies, retention, storage errors, handover and Console status. Rebuild binaries before using this revision. No release or deployment.
+
+## 2026-12-17: Windows relay compatibility
+
+- Local only. Embed the compatibility declaration for MSVC builds of lucid-relay. The release verifier and dependency checks are unchanged. Rebuild Standard and High before using the new executable.
+- Validate fresh copies and signed inventory staging on the target. No service installation or activation. Await explicit push approval.
+
+## 2026-12-17: Room history boundaries
+
+- Split retained history and ordinary rejoin at the departure record, including events with equal timestamps. Recheck both release profiles, paired conformance and recovery before use. Await explicit push approval.
+
+## 2026-12-17: Admission and room history
+
+- Record only admitted visits. Preserve the recovery boundary after cancellation and ordinary catch-up for the creator of a new stay. Rebuild and pair before release. No distribution.
+
+## 2026-12-17: Recovery across stays
+
+- Keep delayed admission distinct from first contact. Preserve the recovery cutoff through saved restarts, transfer a departing host's role to an admitted participant and restrict option changes to members. Pair and verify before distribution.
+
+## 2026-12-18: Separate relay checks from paired acceptance
+
+- ADR-0820: public pull requests run relay unit tests and build the development binary without a private checkout. Retain the manual production checks. Require separate paired evidence before release.
+
+## 2026-12-18: Reproducible CI checks
+
+- ADR-0821: pin Bun for CI. Check the observed heartbeat generation and age against the clock interval of the status read, not a same-second assumption. No change to the relay runtime. Require fresh CI results.
+- ADR-0822: preserve the actual relay profile and provider selection on both Cargo layouts. Rebuild the paired revision before qualifying media.
+
+## 2026-12-21: Meet #874 review fixes (ADR-0810 revision)
+
+- A certificate server refusal no longer strands a protected enrollment in `signing`. A lost answer is listed for admins (`reconcile` in `/v1/admin/pending`, the Console's enrollments page) and resolved with `POST /v1/admin/enrollment/resolve`.
+- Stop wakes event-feed long polls and saves state after a drain timeout too. The start gate (`current --start`) and `activate` no longer read host loader bytes; `stage` still does. Installs from before signed releases are adopted (Linux program file, Docker `lucid-relay-local:<version>`). Runbook: `native/lucid-relay/docs/meet-release-runbook.md`.
+- Legacy receipt-less enrollment is replaced by a newer request again; a concurrent legacy enroll answers 503. The relay unit test job runs every test target and the release tool's offline tests.
+- Next: rebuild both profiles and re-sign any inventory after rebasing on #884's lockfile; a patched-host upgrade drill and an existing-install migration on an isolated host. No deployment.
+
+## P-MODEL.12 (ADR-0828): omp 19.6.0 and GPT-6.3 Astra
+- **shipped (2026-12-13):** omp 19.6.0 (GPT-6.3 Astra on openai, openai-codex, opencode-zen, openrouter, vercel-ai-gateway); the MCP and artifact gates take omp's audio and video blocks and pass neither; R-07 at 104 ids; $8/$40 price row for GPT-6.2/6.3 Astra, a picker card, 6.3 Astra the GPT default when listed; `make demo-P-MODEL.12`.
+- **shipped (2026-12-16):** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes; a fleet restart preserves partial output and offers Retry once the agent is ready (ADR-0828 item 7).
+- **shipped (2026-12-19):** the 922K Codex window for GPT-6.3 Astra only (ADR-0828 item 5).
+- **shipped (2026-12-21, review of #869):**
+  - omp 19.5's idle compaction and Claude cache keepalive pinned off (item 6).
+  - A 30-minute ceiling on how long a compaction holds the watchdog off.
+  - Route-qualified GPT-6.3 Astra windows in the ring and in Memory (item 8), and the picker card shows 922K.
+  - The seeded-transcript rewrite was dropped for #866's (ADR-0830).
+- **stubbed:** no live GPT-6.3 Astra request from LUCID yet (needs a paid Codex or OpenAI API account); `desktop/tsconfig.server.json` still reports the `kgw_url_fetch.ts` TextDecoder error.
+- **next:** run one turn on `openai-codex/gpt-6.3-astra` on a signed-in engine, including one long compaction; cut it into the next beta.
+## P-ACCT.2 (ADR-0831): second subscription account without signing out; one-click switch after a usage limit
+- **shipped (2026-12-12):** "Add another account" on a signed-in provider card; a login lands its identity as the one active account and parks the others (no more waking every parked row); a usage limit (before output or mid-run) offers "Continue on <other account>", which switches and re-sends; never automatic (Anthropic Usage Policy).
+- **shipped (2026-12-20, review of #867):** the add resolves only when the second account lands (baseline of the provider's accounts before the sign-in; a failed add is reported; no client respawn under a running turn); one active OAuth account per provider enforced at engine start and before every omp spawn; an abandoned add with a token refresh no longer switches accounts; usage limit classified in the engine on the full error and flagged on `no-response`/`done`, `done` carries the model; the offer is guarded against an in-flight turn and re-sends the prompt that hit the limit.
+- **stubbed:** none; a real second Anthropic `auth-broker login` was not run end to end (the QA engine's omp is a fake), the landing logic is unit-tested on omp's table shape.
+- **next:** sign in a second real Anthropic account in the packaged app and confirm it lands parked-beside, then hit a real usage limit once.
+## P-FLEET.PROMOTE1 (ADR-0830): promote lands on the composer with full tool detail
+- **shipped (2026-12-12, review fixes 2026-12-20):** the Fleet card's "Talk to this agent from the main chat" minimizes the dock and focuses the composer; the composer shows every tool call (seeded and live) as the master chat's expandable chip with its detail, one chip per call; promote() sends the in-flight turn as rich records. Review of #866: a call that arrives already finished, or opens before the watch attaches, is drawn settled (`lane_thread.laneToolStep`; the fleet card follows the same rule); an open drilldown's tool line updates on settle; older transcripts fold their `[ran ...]` lines into one chip (`lane_thread.laneRecordView`).
+- **stubbed:** none; the real-UI proof ran headless Chrome against the scripted QA engine, not in the packaged Electron app.
+- **next:** watch one promote in the packaged app on a real model turn, and record it with the next beta's video.
+## Orca local-only split of #850 and #851 (feat/orca-local)
+- **shipped (2026-12-12):** the posture-neutral half of #850/#851 per Nick's review: Needs you attention (P-ATTN.1), Review changes with line notes (P-DIFFNOTE.1), Draft with AI and local Commit (P-GITAI.1), Pick element (P-PICK.1), held-lane endpoint file (P-ENDPOINT.1), status-bar usage meter (P-USAGE.1), saved review notes and inbox (P-PERSIST.1), job edit (P-JOBEDIT.1), agentNames with `child_env` and `host_git` (ADR-0804); Commit refused under RequireIsolation before any git call (F5, ADR-0783 amendment); a lane's review notes cleared when the lane is removed (ADR-0796 amendment).
+- **stubbed:** none.
+- **next:** after ADR-0829 lands, bring the out features back as capability PRs one at a time (github, issues, coordinator, worktree setup, job precheck, outside agents, phone push, Push, remote changes, terminal), each with its own video.
+## P-CAPS.1 (ADR-0829): a build-time capability list in core, default empty
+- **shipped (2026-12-12):** `desktop/build_capabilities.ts` with the closed set `github`, `linear`, `phonePush`, `gitPush`, `coordinator`, `worktreeSetup`, `jobPrecheck`, `externalAgents`, `terminal`, `remoteChanges`; a packaged build reads only its stamped `lucidBuildCapabilities` (absent, malformed or unknown means none, no env override), a dev run reads `LUCID_BUILD_CAPABILITIES`; main hands its list to the engine over any inherited value, a packaged engine without its main reads none; one accessor `hasBuildCapability(name)`; `/api/build-info` reports `capabilities`; the standard build and the Creator overlay stamp nothing (tested), so Lucid Tahiti needs no patch (review on #851).
+- **stubbed:** no feature is gated yet, because none of the governed modules are on master; each returns as its own PR with its gates (ADR-0829 Consequences). Not run on a packaged build; resolution and handoff are proven by unit tests.
+- **next:** the first capability PR (`externalAgents`) gates its construction, routes and renderer entry on `hasBuildCapability`.
+## Lane holder: RustSec coverage and patched serde_json (2026-12-19)
+- **shipped:** `native/lucid-holder/Cargo.lock` to serde_json 1.0.157 (RUSTSEC-2026-0649, 0650, 0659) and serde 1.0.230 (1.0.229 yanked); the RustSec workflow audits the holder beside the relay; Dependabot watches the holder's cargo deps.
+- **stubbed:** none.
+- **next:** none; the weekly audit now covers both shipped Rust crates.
+
+## P-SANDBOX.GRANT1 (ADR-0824): sandbox folder approvals live in engine memory
+- **shipped (2026-12-19):** the one-shot `sandbox_grant_dir` approval moved from the agent-writable `~/.omp/lucid-sandbox-grants.json` into engine memory, so a contained agent can no longer forge its own folder grant; `/api/sandbox/grant` and `applyGrantAce` refuse too-broad and redirected (junction, symlink, 8.3, subst) paths; `make demo-P-SANDBOX.GRANT1`.
+- **stubbed:** no packaged-app run of the grant dialog on this branch; the unit proof covers the handshake and the refusals.
+- **next:** rebase #878 onto this, then grant and revoke a folder in a packaged build.
+
+## P-SANDBOX.22 (ADR-0827): approved folders on Windows MXC launches
+- **shipped:** Source fix for main and fleet launches. The grant list moved from the agent-writable `~/.omp` into the engine data root, the Windows helper checks the saved mode without changing permissions, at most 16 saved folders are checked per launch, a parent of home is refused, and a start refused for a granted folder shows in the Security panel with "Revoke <folder> in Security to start". `make demo-P-SANDBOX.22`.
+- **shipped (2026-12-21):** review of #878. At boot every well-formed, allowed row of the old `~/.omp` file is imported as unconfirmed (no helper check, no cap, its reason and date dropped) and the file is deleted; the Security panel lists unconfirmed rows apart, with "add this folder again to use it" and Revoke (which still removes the Windows ACL); they are never launched until the user adds the folder again. A failed runtime probe for a start carrying user folders is no longer cached, so a retry probes again instead of refusing until restart. The engine data root is never granted: a folder grant, a policy folder or a contained agent's workspace that is, holds or sits inside it is refused.
+- **stubbed:** No installed IDE change. On 2026-12-19, before the store move, two fresh Windows base-container launches with the compiled helper and pinned executor read the read-only fixture, could not write it, read and wrote the writable fixture and could not access the unapproved fixture; after both revocations a new launch denied all three even with stale rows. The store move, the import of the old file and the start refusals are proven by unit tests only.
+- **next:** Package the updated engine and helper together. Verify a fresh main session and a held fleet lane in the installed desktop, including the import of existing grants as unconfirmed, re-adding one, and restart after revocation.
+
+## P-WAKE.1 review fixes (ADR-0483 review addendum): external wake off by default, keyed snapshot, cross-engine fire claim
+- **shipped (2026-12-19):** a wake-spawned engine never serves the UI token in its HTML; the arm snapshot is an HMAC under a key derived from the engine vault's master key (never a listed vault entry); a store-level fire claim stops the app's engine and a wake-started engine firing one job twice; external wake is off by default under every posture, with a Jobs-sheet switch ("Run armed jobs while LUCID is closed") that managed `jobs.allowExternalWake: false` overrides; turning it off disables stale OS tasks; the task launcher comes from the install; a failed registration audits as `block`. Tests in `desktop/job_wake_review.test.ts`, run by `make demo-P-WAKE.1`.
+- **stubbed:** the GET / token check is proven on the decision helper (`injectTokenMeta`), not on a live wake-spawned engine.
+- **next:** owner decision on whether external wake should ever default on; agree merge order with #859 (its folder move rewrites `target.cwd` outside the job routes, which suspends armed jobs as changed outside LUCID).
+
+## P-WAKE.1 re-review fixes (ADR-0483, 2026-12-21 addendum): no automatic re-signing, no wake token in ~/.omp, honest copy per OS
+- **shipped (2026-12-21):** engine start never signs a job: an armed job with no nonce or snapshot (armed before P-WAKE.1, or stripped by a store writer) is disarmed, shown as "re-arm to keep this job running" and its OS task disabled by id; an edit re-signs only a job whose stored snapshot still verifies; disarm clears the arm record; the snapshot covers the job id. `lucid job wake` starts an engine only with the desktop app's data root, never `~/.omp`, and a wake-started engine writes no token file into `~/.omp`. Only Windows says an OS task wakes the machine; macOS and Linux say it starts LUCID while the machine is awake. AppImage, portable, MSI, Store, disk-image and temp installs refuse OS tasks with the reason, and engine start re-registers a task whose launcher moved. Discovery finds `<name>-<port>` and Creator instances; nonce records skip the token-file owner check (ADR-0503); `cloudWakeTemplate` checks the job id. An unreadable vault no longer swaps in the file key, and a job signed under another key (`armKeyId`) is skipped, not suspended as edited. Tests in `desktop/job_wake_review.test.ts`, `desktop/job_os_task.test.ts`, `harness/launcher/job_cli.test.ts`, `desktop/renderer/jobs_view.test.ts`, `desktop/engine_discovery.test.ts`.
+- **stubbed:** no packaged, LUCID-closed wake has reached a model whose key lives only in safeStorage (the headless engine gets the app's data root, not main's provider-key env); no person has run the Windows path (a Task Scheduler task waking the machine, NSIS uninstall cleanup); a locked backend that answers `unavailable` still falls back to the file key at that start (jobs signed under the other key are skipped via `armKeyId`, not suspended), and the key is tied to the vault directory, not the job store.
+- **next:** the owner's manual Windows run (`.pr771_manual_test.md` in the PR); then tie the arm key to the job store (review item 3's last ask).
+## P-SANDBOX.21 (ADR-0826): fleet lanes run in the main session's sandbox
+- **shipped (2026-12-19):** held lanes contained after the runtime copy mapping, unheld lanes through `startContained`; the runtime copy carries the container runtimes; `carriedAgentEnv` gives the contained agent the engine's variables and vault credentials; the egress proxy keeps its port. Amendment 2 (review of #877): the MXC request (tokens, vault credentials) is a `--config` file in the engine's data root, deleted once the agent has started, never argv; a lane's brokered git is confined to its own folder; a lane that cannot start contained is refused by name, never run uncontained; the copy's `wxc-exec.exe` is checked against the pin before each use; concurrent egress proxy starts share one proxy and a failed start releases its listeners; `make demo-P-SANDBOX.21`.
+- **shipped (2026-12-21):** amendment 3 (re-review of #877): no lane keeps the engine's agent token (every `?t=` emptied before the sandbox sees the environment), a contained lane without a holder calls back on its own channel and runs git in its own folder, and an agent-token git call that names a lane is refused; a lane in the worktree LUCID created for it runs brokered git there (its gitfile must name the recorded git directory, never followed); `ASKSAGE_*` reaches the container, and a test fails on any engine-set variable that does not; a lane follows the main session's actual posture (the disclosed passthrough after the main session's own failed probe, refused by name only while the main session is contained).
+- **stubbed:** no packaged-app run on a contained held lane yet; the probe cache still re-probes each lane (its key includes the lane's channel key); a worktree lane's brokered git is proven on the policy seam (`findRepo`, `brokerScope`), not yet with real host git on Windows.
+- **next:** start two held lanes in a packaged build with MXC prepared, one with the worktree option: confirm no token on any process command line or lane environment (Process Explorer), git in a lane outside the main workspace and in the worktree lane, then retarget #877 to master for the full gate.
+## P-LOCAL.8: the Private AI Platform's model endpoint files land in Local Providers; a Context window field
+- **shipped (2026-12-20, ADR-0832):** `~/.omp/model_endpoints/<id>.json` (lucid-model-endpoint v1) is an untrusted mailbox: a bounded async scan (the folder itself must not be a link, `opendir` capped at 1024 entries, 64 regular files read, size checked first, stem must be the id), a fail-closed parser (no secrets, vault NAME only, https for a keyed host other than localhost, ::1 or 127.0.0.0/8, ids that cannot collide once slugified, a public host is always external, display-safe capped text), and an ENGINE-built Add that asks for a confirm naming the origin AND vault entry for every keyed endpoint, a public host, a rebind of a keyed provider, or an already held or elsewhere-sent vault name; the general upsert enforces the binding rules too, and a confirm for a file rewritten since the row was drawn asks again. After each save the engine re-applies the vault env, and Discover reads the key by the provider's current vaultRef. Add never sets the enclave tick and updates an existing provider in place; the add form's Context window field is filled by Discover. Settings gives way to a docked Ask Lucid. `make demo-P-LOCAL.8`; `node desktop/scripts/demo_p_local_8.mjs` drives the card header, add form, Add, the host confirm, Cancel, the Base URL field and Discover with real input in 6 layouts, and proves a planted public file cannot be added without the confirm.
+- **stubbed:** a floating Ask Lucid still opens over Settings controls; the demo drags, shortens or minimizes him and records F-ASKFLOAT-SETTINGS (same root cause as F-ASKFLOAT-PICK on #868). The QA browser's first-run gates are pressed through the DOM when a real click does not take (#891, #778). The "already held" check sees the engine vault, not entries still only in safeStorage.
+- **next:** decide where an unplaced float opens when Settings is up (F-ASKFLOAT-SETTINGS); have the platform's "Send to LUCID" write https (or SSH-forwarded loopback) URLs for keyed boxes, then Add one in a packaged build.
+## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder
+- **shipped (2026-12-20):** `desktop/exe_path.ts` is the one resolver (PATH's fully qualified entries only, System32 for Windows tools, fail-closed); `gitExe()` (now with a msys2/cygwin PATH fallback), the omp resolver, the `lucid-appcontainer` helper (located once, probed and spawned by that path), a remote agent's command, the Azure CLI (`cmd /d /s /c` verbatim, safe under `Program Files (x86)`), the helper's own CheckNetIsolation/icacls, Electron main's bun and every other bare host spawn in desktop/, harness/, tools/ and plugins/ route through it; Herd 0.2.2; `make demo-P-SEC.SPAWNPATH1`.
+- **stubbed:** no packaged-app run on this branch; the Windows real-process tests cover git, gh (both now fail if the plant runs) and the `a (x86)` az path, the static tripwire covers literal names, and resolver unit tests cover names held in variables.
+- **next:** #889 rebases to import from this `desktop/exe_path.ts`; then plant omp.exe and lucid-appcontainer.exe in a lane worktree on a packaged build and start a turn; track the cwd `.env` auto-load lead as its own issue.
+## Review of #868: fixes before merge (ADR-0829, ADR-0804, ADR-0783 and ADR-0781 amendments)
+- **shipped (2026-12-20):** host git's own config predicate (`core.hooksPath=.githooks` repos get lane worktrees and Review changes again, exec-capable keys still refused); a packaged engine reads its build capabilities from the stamped package.json in `app.asar`, intersected with main's handoff; P-CAPS.1 renumbered ADR-0829; a damaged managed policy refuses Commit and every hook-running Commit is audited; Commit hooks no longer see `*_TOKEN`/`*_SECRET`/`*_PASSWORD` variables; capped git-ai, usage-report and attention bodies; the Needs you bell names agents in-app, opens above toasts and keeps focus; Pick element and the review gutter work by keyboard; Edit and Delete wait for a send; a failed endpoint publish removes the stale file; `make demo-P-ATTN.KEYS1`.
+- **stubbed:** the packaged-engine capability read is proven on in-memory asar archives, not on a packaged build; S9 (bell names under a regulated posture) is proven by route tests, not in the real UI.
+- **next:** run the capability read on a packaged build when the first capability PR (`externalAgents`) lands.
+
+## P-SEC.AUTOLOAD1: shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder (ADR-0834, #894)
+- **shipped (2026-12-20):**
+  - `bin/lucid`, `bin/lucid-engine` and `bin/lucid-appcontainer.exe` are compiled with `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`, across every build path: package scripts, the Makefile, macOS staging and the smoke workflow.
+  - CI plants a `bunfig.toml` preload next to the compiled launcher (Linux) and helper (Windows), with a plain-bun control, and fails if either binary runs it.
+- **stubbed:** none.
+- **next:** start omp as `bun --config=<LUCID-owned empty bunfig> --no-env-file <cli.js>`. Today a workspace `bunfig.toml` preload still runs inside omp, next to the gate extension (ADR-0834, Not covered).
+## Host git: submodules and the two calls outside the guard (ADR-0804 amendment)
+- **shipped (2026-12-20):**
+  - The checkout registry's `git status` and the goal loop's `git diff --numstat` now go through `hostGit`, so an agent's `core.fsmonitor` or clean filter no longer runs on the host.
+  - Every host status and working-tree diff passes `--ignore-submodules=dirty`, so a submodule's own config never runs.
+  - A lane close refuses to snapshot a worktree holding a nested repository, and keeps the worktree.
+  - `submodule.active` is allowed, so `--recurse-submodules` clones get lane worktrees again.
+- **stubbed:** none. Proven by real-git tests on Windows, not run in a packaged build.
+- **next:** the other plain host git calls on repositories a user picks (`repo_collect.ts`, `dev.ts` `gitOut`, `vault_env_import.ts`, `tools/memory_data.ts`) run commit-to-commit diffs, logs and fetches; review them for config-run programs (`diff.*.textconv`, `core.sshCommand`).
+## Release cut: v2.8.2-beta.2 (prerelease): two subscription accounts, Fleet promote, title bar search
+- **shipped (2026-12-21):** v2.8.2-beta.2 = 2.8.2-beta.1 plus master through #867 (second subscription account, one-click switch after a usage limit, ADR-0831), #866 (Fleet promote onto the composer with tool chips, ADR-0830), #868 (Orca parity local-only split, ADR-0829), #881 (a contained agent cannot approve its own folder grant, ADR-0824), #763 (title bar search), #769 (update checks every 4 hours), #768 (local crash dumps), #843 (floating Ask Lucid placement), #879 (Knowledge Envelope 1.1), #875, #884, #886, #887 (relay and holder locks), #882 (CI Bun pin); quiet in What's new; README prerelease links; published as a GitHub prerelease by the beta_release dispatch.
+- **stubbed:** a real second Anthropic login through omp's broker has not run end to end (the demos use a QA broker).
+- **next:** sign in a second Anthropic account on the beta and hit a usage limit; then the stable cut with the sites, the Tahiti repin and the Intune package.
+
+## P-SANDBOX.20: the agent starts inside the MXC container again; Herd 0.2.2 (ADR-0825)
+- **shipped (2026-12-21):** the contained child's PATH (the engine's, git broker shim first) and its own `OMP_DAEMON_DIR` ride in the sandbox request, so an MXC container finds bun and never reaches the uncontained per-user omp daemon; MXC keeps Win32k on (clipboard and input injection off) so omp's native addon loads; Herd's package is 0.2.2 and imports only the classic pi-tui alias. Amendment 1: a `git` sh script beside `git.cmd` for sh and bash callers in a workspace on a network share, and the git shim no longer truncates a piped stdout. Synced with master through #895.
+- **stubbed:** not run inside a live MXC session on a packaged build. The engine's `LUCID_*` and vault variables reach the container only with P-SANDBOX.21 (#877), so the two land together and no build is cut between them.
+- **next:** #877 (P-SANDBOX.21), then a packaged MXC session on the owner's workstation.
+## Release cut: v2.8.2-beta.3 (prerelease): GPT-6.3 Astra, spawn and git hardening, Windows beta build
+- **shipped (2026-12-21):** v2.8.2-beta.3 = 2.8.2-beta.2 plus the Windows build fix (`desktop/build/fetch-runtimes.ts` extracts zips with System32 `tar.exe`; beta.2's Windows job failed on a missing `unzip`, so beta.2 is macOS and Linux only), #869 (omp 19.6.0, GPT-6.3 Astra, ADR-0828), #890 (host spawns never run an exe from the child's working folder, ADR-0833), #893 (host git never enters a submodule, ADR-0804), #880 (the On agent banner bounded by the chat column, ADR-0823), #895 (shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder, ADR-0834); quiet in What's new; README prerelease links; published by the beta_release dispatch.
+- **stubbed:** none.
+- **next:** the stable cut with the sites, the Tahiti repin and the Intune package (ADR-0824, ADR-0833 and ADR-0834 are security fixes).
+## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
+- **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
+- **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
+- **next:** none for themes.
+## P-ATTACH.2: drop documents anywhere on the chat; invisible formatting characters are removed before the scan (ADR-0836)
+- **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
+- **stubbed:** none.
+- **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.

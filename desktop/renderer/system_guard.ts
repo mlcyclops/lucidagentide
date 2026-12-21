@@ -75,11 +75,11 @@ export function guardBlockedHtml(status: SystemStatusView, feature: string): str
     </div></div>`;
 }
 
-function procRow(p: SystemStatusView["procs"][number]): string {
-  return `<div class="sysres-row">
-    <span class="sysres-name">${esc(p.name)}${p.count > 1 ? `<span class="sysres-count">×${p.count}</span>` : ""}</span>
+function procRow(p: SystemStatusView["procs"][number], cpu: boolean): string {
+  return `<div class="sysres-row${cpu ? "" : " sysres-nocpu"}">
+    <span class="sysres-name"><span class="sysres-label" title="${esc(p.name)}">${esc(p.name)}</span>${p.count > 1 ? `<span class="sysres-count">×${p.count}</span>` : ""}</span>
     <span class="sysres-mem">${esc(fmtMemMB(p.memMB))}</span>
-    <span class="sysres-cpu">${p.cpuSec !== null ? esc(`${p.cpuSec}s CPU`) : ""}</span>
+    ${cpu ? `<span class="sysres-cpu">${p.cpuSec !== null ? esc(`${p.cpuSec}s CPU`) : ""}</span>` : ""}
   </div>`;
 }
 
@@ -89,12 +89,13 @@ export function resourcePanelBodyHtml(status: SystemStatusView): string {
   const chip = v.level === "blocked" ? `<span class="sysres-chip sysres-bad">Heavy features paused</span>`
     : v.level === "strained" ? `<span class="sysres-chip sysres-warn">Strained</span>`
     : `<span class="sysres-chip sysres-ok">Healthy</span>`;
+  const cpu = status.procs.some((p) => p.cpuSec !== null);
   const rows = status.procs.length
-    ? status.procs.map(procRow).join("")
+    ? status.procs.map((p) => procRow(p, cpu)).join("")
     : `<div class="sysres-empty">Couldn't read the process list on this platform.</div>`;
   return `<div class="sysres-machine">${esc(machineLine(status.snap))} ${chip}</div>
     ${v.reasons.length ? `<ul class="sysres-why">${v.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
-    <div class="sysres-head"><span>Top processes by memory</span><span>RAM</span><span>CPU time</span></div>
+    <div class="sysres-head${cpu ? "" : " sysres-nocpu"}"><span>Top processes by memory</span><span>RAM</span>${cpu ? "<span>CPU time</span>" : ""}</div>
     <div class="sysres-list">${rows}</div>
     <div class="sysres-foot">Close what you don't need, then Refresh. LUCID re-checks before every heavy build.</div>`;
 }

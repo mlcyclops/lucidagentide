@@ -31,7 +31,7 @@ use crate::connector::Enclave;
 use crate::connector_device::{revoked_now, DeviceId, MemberDevice, Opened, Policies};
 use crate::connector_enroll::{AppIdentity, Enroll, RENEW_ROUTE};
 use crate::connector_seal::{names, wipe, SealedStore};
-use crate::connector_store::{ContentStore, Purged, StopReason, StoreError, StoredMessage};
+use crate::connector_store::{ContentStore, Purged, StopReason, StoreError, StoredMessage, POST_BATCH_MAX};
 use crate::meet::{log_error, log_info, log_warn};
 use crate::meet_org_policy::{self as op, Obj};
 use crate::meet_x509::{pem_blocks, Cert, Crl};
@@ -689,6 +689,14 @@ pub struct Shared {
     pub enclave: bool,
 }
 
+/// Only consecutive verified, authorized posts can share a checkpoint. Never persisted in device state.
+#[derive(Default)]
+struct PostBatch {
+    cid: String,
+    kind: &'static str,
+    messages: Vec<StoredMessage>,
+}
+
 struct State {
     device: Option<MemberDevice>,
     not_after_ms: i64,
@@ -1008,10 +1016,18 @@ impl AppSession {
         if st.device.is_none() {
             return Err(STOP_NO_CERTIFICATE.to_string());
         }
-        let mut acked: Option<i64> = None;
+        let mut acked = None;
+        let mut through: Option<i64> = None;
         let mut stopped: Option<String> = None;
-        for ev in events {
-            let mut applied = self.apply_event(&mut st, ev, now_ms);
+        let mut posts = PostBatch::default();
+        for (i, ev) in events.iter().enumerate() {
+            let mut applied = self.apply_event(&mut st, ev, now_ms, &mut posts);
+            if applied.is_ok() && !posts.messages.is_empty() {
+                let next_is_post = events.get(i + 1).is_some_and(|next| text_at(next, "type") == "channel_message");
+                if !next_is_post || posts.messages.len() == POST_BATCH_MAX || st.device.as_ref().is_some_and(MemberDevice::has_changes) {
+                    applied = self.flush_posts(&mut posts);
+                }
+            }
             if applied.is_ok() {
                 applied = self.after_changes(&mut st, now_ms);
             }
@@ -1025,7 +1041,10 @@ impl AppSession {
                 break;
             }
             if let Some(seq) = ev.get("seq").and_then(ce::int_of) {
-                acked = Some(acked.map_or(seq, |a| a.max(seq)));
+                through = Some(through.map_or(seq, |a| a.max(seq)));
+            }
+            if posts.messages.is_empty() {
+                acked = through;
             }
         }
         if let Some(d) = st.device.as_mut() {
@@ -1037,7 +1056,25 @@ impl AppSession {
         Ok((acked, stopped))
     }
 
-    fn apply_event(&self, st: &mut State, ev: &Value, now_ms: i64) -> Result<(), String> {
+    fn flush_posts(&self, posts: &mut PostBatch) -> Result<(), String> {
+        if posts.messages.is_empty() {
+            return Ok(());
+        }
+        match self.shared.store.put_batch(&self.app, &posts.cid, posts.kind, &posts.messages) {
+            Ok(added) => {
+                for i in added {
+                    let event = ContentEvent { kind: ContentKind::MessageCreated, conv: posts.cid.clone(), mid: Some(std::mem::take(&mut posts.messages[i].mid)) };
+                    self.shared.hooks.event(&self.app, &event);
+                }
+            }
+            Err(StoreError::Stopped(_)) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        posts.messages.clear();
+        Ok(())
+    }
+
+    fn apply_event(&self, st: &mut State, ev: &Value, now_ms: i64, posts: &mut PostBatch) -> Result<(), String> {
         let (relay, trust) = (&*self.relay, &self.shared.trust);
         let me = match st.device.as_ref() {
             Some(d) => d.id.principal.clone(),
@@ -1075,12 +1112,12 @@ impl AppSession {
                     return Ok(());
                 }
                 let Some(cid) = st.device.as_mut().and_then(|d| d.note_pair(&me, &author).ok()) else { return Ok(()) };
-                self.handle_row(st, &cid, ev, &author, true, now_ms)?;
+                self.handle_row(st, &cid, ev, &author, true, now_ms, None)?;
             }
             "channel_message" => {
                 let Some(row) = ev.get("message").filter(|m| m.is_object()) else { return Ok(()) };
                 let Ok(cid) = ce::channel_cid(text_at(row, "channel")) else { return Ok(()) };
-                self.handle_row(st, &cid, row, text_at(row, "from"), true, now_ms)?;
+                self.handle_row(st, &cid, row, text_at(row, "from"), true, now_ms, Some(posts))?;
             }
             "chat_event" => {
                 let Some(inner) = ev.get("event").filter(|e| e.is_object()) else { return Ok(()) };
@@ -1102,7 +1139,7 @@ impl AppSession {
                     _ => return Ok(()),
                 };
                 let row = json!({"id": inner.get("id"), "enc": inner.get("enc"), "rts": inner.get("rts")});
-                self.handle_row(st, &cid, &row, &from, true, now_ms)?;
+                self.handle_row(st, &cid, &row, &from, true, now_ms, None)?;
             }
             _ => {}
         }
@@ -1170,15 +1207,14 @@ impl AppSession {
         }
     }
 
-    fn take_history_row(&self, st: &mut State, cid: &str, row: &Value, now_ms: i64) -> Result<(), String> {
-        let author = text_at(row, "from").to_string();
+    fn take_history_row(&self, st: &mut State, cid: &str, row: &Value, now_ms: i64, mut posts: Option<&mut PostBatch>) -> Result<(), String> {
         if row.get("enc").is_some_and(Value::is_object) {
-            self.handle_row(st, cid, row, &author, false, now_ms)?;
+            self.handle_row(st, cid, row, text_at(row, "from"), false, now_ms, posts.as_deref_mut())?;
         }
         for ev in row.get("events").and_then(Value::as_array).into_iter().flatten() {
             let evrow = json!({"id": ev.get("id"), "enc": ev.get("enc"), "rts": ev.get("rts")});
             if evrow.get("enc").is_some_and(Value::is_object) {
-                self.handle_row(st, cid, &evrow, text_at(ev, "from"), false, now_ms)?;
+                self.handle_row(st, cid, &evrow, text_at(ev, "from"), false, now_ms, posts.as_deref_mut())?;
             }
         }
         Ok(())
@@ -1204,24 +1240,26 @@ impl AppSession {
                 d.names.insert(cid.to_string(), name.to_string());
             }
         }
-        let rows: Vec<Value> = got.get("messages").and_then(Value::as_array).into_iter().flatten().filter(|r| r.is_object()).cloned().collect();
+        let rows = got.get("messages").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         if rows.len() >= HISTORY_LIMIT {
             log_warn(&format!("connector_history_window app={} cid={cid} (older rows after the last sync are not served)", self.app));
         }
         let mut newest = after;
-        for row in &rows {
-            self.take_history_row(st, cid, row, now_ms)?;
+        let mut posts = PostBatch::default();
+        for row in rows.iter().filter(|r| r.is_object()) {
+            self.take_history_row(st, cid, row, now_ms, Some(&mut posts))?;
             newest = newest.max(row.get("ts").and_then(Value::as_f64).unwrap_or(0.0));
             if row.get("replies").and_then(Value::as_i64).unwrap_or(0) > 0 {
                 let q = [("id", channel.clone()), ("after", format!("{after}")), ("thread", text_at(row, "id").to_string()), ("limit", HISTORY_LIMIT.to_string())];
                 if let Ok(t) = get_json(&*self.relay, "/v1/channels/history", &q) {
                     for reply in t.get("messages").and_then(Value::as_array).into_iter().flatten().skip(1) {
-                        self.take_history_row(st, cid, reply, now_ms)?;
+                        self.take_history_row(st, cid, reply, now_ms, Some(&mut posts))?;
                         newest = newest.max(reply.get("ts").and_then(Value::as_f64).unwrap_or(0.0));
                     }
                 }
             }
         }
+        self.flush_posts(&mut posts)?;
         if let Some(d) = st.device.as_mut() {
             d.synced.insert(cid.to_string(), newest);
         }
@@ -1242,7 +1280,7 @@ impl AppSession {
         };
         let mut newest = after;
         for row in got.get("messages").and_then(Value::as_array).into_iter().flatten().filter(|r| r.is_object()) {
-            self.take_history_row(st, cid, row, now_ms)?;
+            self.take_history_row(st, cid, row, now_ms, None)?;
             newest = newest.max(row.get("ts").and_then(Value::as_f64).unwrap_or(0.0));
         }
         if let Some(d) = st.device.as_mut() {
@@ -1259,7 +1297,7 @@ impl AppSession {
         };
         let mut rest = waiting.into_iter();
         while let Some(p) = rest.next() {
-            if let Err(e) = self.handle_row(st, &p.cid, &p.row, &p.author, false, now_ms) {
+            if let Err(e) = self.handle_row(st, &p.cid, &p.row, &p.author, false, now_ms, None) {
                 if let Some(d) = st.device.as_mut() {
                     d.push_pending(&p.cid, &p.row, &p.author);
                     for q in rest {
@@ -1274,7 +1312,8 @@ impl AppSession {
 
     /// One relay row: opened and verified by the device, then authorized and applied. Err only when it could not be
     /// applied durably.
-    fn handle_row(&self, st: &mut State, cid: &str, row: &Value, author: &str, live: bool, now_ms: i64) -> Result<(), String> {
+    #[allow(clippy::too_many_arguments)]
+    fn handle_row(&self, st: &mut State, cid: &str, row: &Value, author: &str, live: bool, now_ms: i64, posts: Option<&mut PostBatch>) -> Result<(), String> {
         let (relay, trust) = (&*self.relay, &self.shared.trust);
         let Ok(kind) = ce::cid_kind(cid) else { return Ok(()) };
         let temporary = matches!(st.stop, Some(STOP_STARTING | STOP_UNVERIFIED | STOP_CRL));
@@ -1323,13 +1362,19 @@ impl AppSession {
                 log_info(&format!("connector_row_refused app={} code={}", self.app, e.code));
                 Ok(())
             }
-            Opened::Message(msg) => self.apply_message(st, msg, now_ms),
+            Opened::Message(msg) => self.apply_message(st, msg, now_ms, posts),
         }
     }
 
     /// A verified message, authorized (CE-1 6 table, revision 11 with the pinned `api` apps), then applied: group chat
     /// and channel content to the store and `event`; the person's `apra` and `stop` in the app's DM to the hooks.
-    fn apply_message(&self, st: &mut State, msg: OpenedMessage, now_ms: i64) -> Result<(), String> {
+    fn apply_message(&self, st: &mut State, msg: OpenedMessage, now_ms: i64, mut posts: Option<&mut PostBatch>) -> Result<(), String> {
+        // Authorizing a mutation reads the previous message, including any preceding verified post.
+        if msg.kind != "post" {
+            if let Some(batch) = posts.as_deref_mut() {
+                self.flush_posts(batch)?;
+            }
+        }
         let store = &self.shared.store;
         let cid = msg.cid.clone();
         let Some(d) = st.device.as_ref() else { return Ok(()) };
@@ -1390,6 +1435,15 @@ impl AppSession {
                     mentions: payload.get("m").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
                     dlg: payload.get("dlg").filter(|v| v.is_object()).cloned(),
                 };
+                if let Some(batch) = posts {
+                    if batch.cid != cid || batch.kind != conv_kind || batch.messages.len() == POST_BATCH_MAX {
+                        self.flush_posts(batch)?;
+                        batch.cid = cid;
+                        batch.kind = conv_kind;
+                    }
+                    batch.messages.push(m);
+                    return Ok(());
+                }
                 store.put(&self.app, &cid, conv_kind, &m).map(|new| new.then(|| ev(ContentKind::MessageCreated)))
             }
             "edit" => store.edit(&self.app, &cid, &msg.ref_, text_at(payload, "t"), msg.s).map(|changed| changed.then(|| ev(ContentKind::MessageEdited))),
@@ -1526,7 +1580,7 @@ impl AppSession {
         let (mid, row, m) = d.send(&*self.relay, &self.shared.trust, cid, kind, ref_, payload, t, mid, now_ms, &mut save)?;
         self.save(d)?;
         if !dm {
-            self.apply_message(&mut st, m, now_ms)?;
+            self.apply_message(&mut st, m, now_ms, None)?;
         }
         Ok(json!({"id": mid, "row": row}))
     }
@@ -2007,6 +2061,36 @@ pub(crate) mod tests {
         let e = get_bytes(&link, "/v1/crl", &[]).unwrap_err();
         assert_eq!(e.status, 0);
         assert!(e.message.contains("reply too large"), "{e}");
+    }
+
+    #[test]
+    fn failed_post_checkpoint_publishes_neither_events_nor_cursor_and_replays() {
+        let w = World::new();
+        let key = [7; 32];
+        let (cid, head) = w.conversation("opsbatch", &key);
+        let post = |n, mid| {
+            let env = w.envelope(&cid, mid, n, "post", "", json!({"t": "batch", "m": []}), head, &key);
+            w.post_event(n + 1, &cid, mid, env)
+        };
+        w.session.deliver(&[json!({"seq":1,"type":"chat_keys"}), post(1, M1)], w.now).unwrap();
+        let app_dir = w.dir.join("store").join(APP);
+        let index = std::fs::read_dir(app_dir).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_dir()).unwrap().join("index.bin");
+        let backup = index.with_extension("held");
+        std::fs::rename(&index, &backup).unwrap();
+        std::fs::create_dir(&index).unwrap();
+        let events = [post(2, M2), post(3, M3)];
+        let created = || w.hooks.0.lock().iter().filter(|e| e.starts_with("message.created ")).count();
+        assert!(w.session.deliver(&events, w.now).is_err());
+        assert_eq!(created(), 1);
+        assert_eq!(w.fake.acks.lock().last().unwrap().0, 2);
+        assert_eq!(w.store.page(APP, &cid, None, 5).unwrap().len(), 1);
+        std::fs::remove_dir(&index).unwrap();
+        std::fs::rename(&backup, &index).unwrap();
+        assert_eq!(w.session.deliver(&events, w.now), Ok(Some(4)));
+        assert_eq!(created(), 3);
+        let reopened = ContentStore::open(&w.dir, w.session.shared().sealed.clone()).unwrap();
+        let page = reopened.page(APP, &cid, None, 5).unwrap();
+        assert_eq!(page.iter().map(|m| m.mid.as_str()).collect::<Vec<_>>(), [M3, M2, M1]);
     }
 
     #[test]
