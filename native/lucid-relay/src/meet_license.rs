@@ -133,6 +133,10 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("GET", "/v1/chat/devices", S),
     ("GET", "/v1/chat/keys", S),
     ("GET", "/v1/chat/log", S),
+    // MV-2d: the person's sealed message key backup
+    ("GET", "/v1/backup", S),
+    ("GET", "/v1/backup/entries", S),
+    ("GET", "/v1/backup/have", S),
     ("GET", "/v1/org/policy", S),
     ("GET", "/v1/org/ai", S),
     ("GET", "/v1/ai/allowed", S),
@@ -276,6 +280,10 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/chat/ownnet/upload", S),
     ("POST", "/v1/ownnet/bridge", S),
     ("POST", "/v1/chat/log", S),
+    // MV-2d: the person's sealed message key backup
+    ("POST", "/v1/backup", S),
+    ("POST", "/v1/backup/delete", S),
+    ("POST", "/v1/backup/entries", S),
     ("POST", "/v1/org/policy", S),
     ("POST", "/v1/org/policy/sign", S),
     ("POST", "/v1/org/ai", S),

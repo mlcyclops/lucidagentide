@@ -5361,11 +5361,77 @@
     return [panel(PROTW.title, el("p", null, PROTW.note), el("p", null, PROTW.limits), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
       ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
   }
+  // ---- Microsoft Intune for the phones (IN-1 9): an organization that runs its phones under Intune (commercial, GCC,
+  // GCC High or DoD) sets it up here; Lucid holds no Microsoft tenant. The organization registers Lucid Meet in its
+  // own tenant with the script shown, the relay looks up the tenant and its cloud from the domain or tenant ID, and
+  // the tenant, app ID and cloud are the organization's next policy, approved by a second admin and signed on the
+  // requester's Meeting Hub. Turning it off removes `intune`. ----
+  const INTW = {
+    title: "Microsoft Intune",
+    note: "Organizations that run their phones under Microsoft Intune, including GCC, GCC High and DoD tenants, can apply their Intune app protection policies to the Lucid Meet iPhone and Android apps. People sign in with their work Microsoft account once in the app; then Intune's rules and selective wipe apply. Without this the app ignores Intune.",
+    tenant: "Microsoft tenant",
+    cloud: "Microsoft cloud",
+    app: "App registration",
+    clouds: { public: "Commercial or GCC", usgov: "GCC High or DoD" },
+    off: "Off",
+    waiting: "Waiting for an admin to approve on their Meeting Hub",
+    published: "Published as policy version <seq>.",
+    noPolicy: "This organization has no signed policy on this relay yet.",
+    steps: [
+      "In the Microsoft Intune admin center, add Lucid Meet as a custom app (iOS bundle ID <bundle>, Android package <bundle>) to an app protection policy for each platform and assign the policies to your people.",
+      "The next time Lucid Meet opens on their iPhones and Android phones, it asks them to sign in with Microsoft. Android phones also need the Intune Company Portal app from Google Play.",
+    ],
+    register: "Register Lucid Meet in your own tenant first. In Azure Cloud Shell (Bash), signed in to your organization's tenant (in the Azure Government portal for GCC High and DoD) as an administrator who can grant consent for the whole organization, run the command below. It registers Lucid Meet for your tenant only, grants the consent and prints the application (client) ID.",
+    setUp: "Set up Microsoft Intune",
+    change: "Change the setup",
+    turnOff: "Turn off Microsoft Intune",
+    field: "Microsoft domain or tenant ID",
+    hint: "Like contoso.com. Lucid looks up the tenant and its cloud from Microsoft.",
+    appField: "Application (client) ID",
+    appHint: "The ID the command printed.",
+    dlg: { title: "Use Microsoft Intune for <org>?", body: ["The organization's policy names your tenant and app registration once your Meeting Hub signs it."], button: ["Ask for approval"] },
+    offDlg: { title: "Turn off Microsoft Intune for <org>?", body: ["Phones stop asking for the Microsoft sign-in and let their Intune account go. Intune's rules stop applying to Lucid Meet."], button: ["Ask for approval"] },
+  };
+  function intuneChange(d, o, off) {
+    const org = o.label || o.id;
+    const now = o.intune || {};
+    confirmDialog({
+      spec: off ? INTW.offDlg : INTW.dlg, vals: { org }, name: org, id: o.id, two: true, danger: !!off,
+      fields: (off ? [] : [{ key: "name", label: INTW.field, value: now.tenant || "", note: INTW.hint },
+        { key: "client_id", label: INTW.appField, value: now.client_id || "", note: INTW.appHint }]).concat([{ kind: "reason" }]),
+      extra: off ? null : () => [el("p", null, INTW.register), el("pre", null, el("code", null, d.script))],
+      run: async (v) => {
+        if (off) return post("meet/intune/policy", { org: o.id, tenant: null, reason: v.reason }, { action: "meet.intune.policy", target: o.id });
+        const t = await api("GET", "meet/intune/tenant?name=" + encodeURIComponent(String(v.name || "").trim()));
+        const body = { org: o.id, tenant: t.tenant, client_id: String(v.client_id || "").trim().toLowerCase(), cloud: t.cloud, reason: v.reason };
+        return post("meet/intune/policy", body, { action: "meet.intune.policy", target: o.id });
+      },
+    });
+  }
+  function intuneCards(d) {
+    if (!d) return [];
+    const cards = (d.orgs || []).map((o) => {
+      const saving = o.saving || [];
+      const last = (o.results || []).slice(-1)[0];
+      const i = o.intune;
+      const steps = i ? el("ol", null, el("li", null, fillText(INTW.steps[0], { bundle: d.bundle_id })), el("li", null, INTW.steps[1])) : null;
+      const admin = isAdmin() && o.policy;
+      return sub(o.label || o.id,
+        o.policy ? null : banner("warn", MSG.sev.warn, INTW.noPolicy),
+        saving.length ? banner("info", MSG.sev.info, INTW.waiting) : last ? el("p", null, fillText(INTW.published, { seq: last.seq })) : null,
+        pairs(i ? [[INTW.tenant, code(i.tenant)], [INTW.cloud, INTW.clouds[i.cloud] || i.cloud], [INTW.app, code(i.client_id)]] : [[INTW.tenant, INTW.off]]),
+        steps,
+        admin ? btn(i ? INTW.change : INTW.setUp, () => intuneChange(d, o, false), "primary") : null,
+        admin && i ? btn(INTW.turnOff, () => intuneChange(d, o, true)) : null);
+    });
+    return [panel(INTW.title, el("p", null, INTW.note), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
+      ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
+  }
   pages.meet_organizations = async () => {
-    const [d, inv, protect] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
-      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null]);
+    const [d, inv, protect, intune] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
+      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null, isAdmin() ? api("GET", "meet/intune").catch(() => null) : null]);
     const migration = inv.error !== undefined ? (inv.error ? [pageError(inv.error)] : []) : orgMigration(inv);
-    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), panel(null, dataTable({
+    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), ...intuneCards(intune), panel(null, dataTable({
       caption: PAGE_LABEL.meet.organizations, rows: d.organizations || [], empty: W["empty.organizations"], text: (o) => [o.id, o.label].join(" "), name: (o) => o.label || o.id,
       cols: [{ key: "label", label: "Organization", cell: (o) => u(o.label || o.id) }, { key: "id", label: W["dialog.id"], cell: (o) => code(o.id) }, { key: "members", label: "Members" },
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },

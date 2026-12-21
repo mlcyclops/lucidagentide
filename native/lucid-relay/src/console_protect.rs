@@ -15,12 +15,17 @@ pub const PROTECT_FIELD: &str = "protect is the rules object, or null to remove 
 /// (`t` in ms), checked by `check` (the relay's check_policy and client_gate, whose words refuse it). Removing the
 /// rules never meets the gate (client_gate looks only at keys present).
 pub fn next_policy(current: &Value, protect: &Value, t: i64, check: &dyn Fn(&Value) -> Result<(), String>) -> Result<Value, ApiError> {
+    next_policy_with(current, "protect", protect, t, check)
+}
+
+/// `next_policy` for any top-level key (IN-1's `intune` as well): `value` null removes `key`.
+pub fn next_policy_with(current: &Value, key: &str, value: &Value, t: i64, check: &dyn Fn(&Value) -> Result<(), String>) -> Result<Value, ApiError> {
     let before = current.as_object().ok_or_else(|| stale(console_ownnet::NO_POLICY))?;
     let mut p = before.clone();
-    if protect.is_null() {
-        p.shift_remove("protect");
+    if value.is_null() {
+        p.shift_remove(key);
     } else {
-        p.insert("protect".into(), protect.clone());
+        p.insert(key.into(), value.clone());
     }
     if p == *before {
         return Err(invalid(console_ownnet::SAME));
@@ -35,7 +40,7 @@ pub fn next_policy(current: &Value, protect: &Value, t: i64, check: &dyn Fn(&Val
 
 /// The relay's own checks of a next policy: check_policy under the signer policy it holds, then client_gate under
 /// its minimum app versions (AP-1 2.2).
-fn checks(relay: &Relay) -> impl Fn(&Value) -> Result<(), String> {
+pub(super) fn checks(relay: &Relay) -> impl Fn(&Value) -> Result<(), String> {
     let terms = relay.hub.pc_signer_policy_value().as_object().and_then(|p| op::signer_terms(p).ok()).unwrap_or_default();
     let minimums = relay.minimums(&relay.release());
     move |p: &Value| {

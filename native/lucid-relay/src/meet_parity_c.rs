@@ -3676,11 +3676,17 @@ impl Hub {
     /// Tests: legal holds on, and a current policy of `org` covering `domain`.
     #[cfg(test)]
     pub(crate) fn pc_test_holds(&self, org: &str, domain: &str) {
-        let mut st = self.st.lock();
-        st.pc.holds = true;
-        let policy = serde_json::json!({"org": org, "domains": [domain], "expires": pj::now() as i64 + 86_400}).as_object().cloned().unwrap_or_default();
+        self.st.lock().pc.holds = true;
+        self.pc_test_policy(org, domain, &Obj::new());
+    }
+
+    /// Tests: a current policy of `org` covering `domain`, with the fields of `extra` (replacing the org's).
+    #[cfg(test)]
+    pub(crate) fn pc_test_policy(&self, org: &str, domain: &str, extra: &Obj) {
+        let mut policy = serde_json::json!({"org": org, "domains": [domain], "expires": pj::now() as i64 + 86_400}).as_object().cloned().unwrap_or_default();
+        policy.extend(extra.clone());
         let verified = op::Verified { wire: Obj::new(), policy, org: org.into(), label: org.into(), seq: 1, hash: String::new(), signer: "root".into() };
-        st.pc.store.get_or_insert_with(op::Store::default).newest.insert(org.into(), verified);
+        self.st.lock().pc.store.get_or_insert_with(op::Store::default).newest.insert(org.into(), verified);
     }
 
     /// API-1 revision 4 2.5 `api-hold-status`: whether the relay hold of API hold `hold` is released, None when this
