@@ -202,7 +202,7 @@ import { engineDesktopDir } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260)
 import { ensureHiddenConsole, ompWindowsHide } from "./console_host.ts"; // P-BROWSER.4 (ADR-0415): a hidden console the omp children share
 import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
-import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
+import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompLaunch, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -2925,7 +2925,7 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   const beforeCred = credentialSnapshot(vaultId);
   clearOauthFailure(vaultId); // a fresh attempt owns the failure slot - stale reasons never linger
   let proc: ReturnType<typeof Bun.spawn>;
-  try { proc = Bun.spawn([ompBin(), "auth-broker", "login", oauthId], { stdout: "pipe", stderr: "pipe", stdin: "pipe" }); }
+  try { proc = Bun.spawn([...ompLaunch(ompBin()), "auth-broker", "login", oauthId], { stdout: "pipe", stderr: "pipe", stdin: "pipe" }); }
   // stdin: "pipe" (NOT "ignore") — the broker reads stdin as a fallback for pasting the auth code.
   // "ignore" closes stdin immediately → broker sees EOF → shuts down its callback server
   // before the browser redirect arrives. "pipe" keeps it open; for device-flow providers (xAI)
@@ -6255,7 +6255,7 @@ return Bun.serve({
         // soft-disables and can time out on a cold/reinstalled box, leaving the row "connected". Deleting the
         // credential row is what actually clears the login (the token lives in that row's `data`), so the
         // Settings status reflects it regardless of whether the omp spawn succeeded.
-        Bun.spawnSync([ompBin(), "auth-broker", "logout", id], { timeout: 4000 });
+        Bun.spawnSync([...ompLaunch(ompBin()), "auth-broker", "logout", id], { timeout: 4000 });
         disconnectCredential(id);
         setOauthMemory(forgetOauth(oauthMemory(), [id])); // P-AUTH.RELOGIN1: a deliberate sign-out never prompts a re-login
         return json({ ok: true, data: providerAuth() });

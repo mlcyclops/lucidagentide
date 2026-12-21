@@ -7182,3 +7182,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
 - **stubbed:** none.
 - **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
+## P-SEC.AUTOLOAD2: omp starts on LUCID's Bun with the workspace's bunfig.toml and dotenv files unread (ADR-0838)
+- **shipped (2026-12-21):** `ompLaunchArgv` runs omp's `cli.js` on LUCID's Bun with `--config=<null device> --no-env-file` at every omp spawn (main, lanes, utility, built agents, OAuth broker, `lucid acp/tui/rpc`); the relay host and wake launcher pass the same flags; sandbox grant and runtime probe follow the new head; unit tests plus a real Bun run with a planted preload and a control.
+- **stubbed:** none.
+- **next:** omp's worker processes (JS eval, title, embedding) still start `bun cli.js` in the workspace without the flags; needs an omp change.
