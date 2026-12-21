@@ -46,6 +46,24 @@ const applied = new Map<string, string>();
 const spawnBinding = new Map<string, string>();
 let spawnBindingTaken = false;
 const bindingOf = (d: LocalProviderDef): string => `${d.vaultRef ?? ""} ${baseUrlOrigin(d.baseUrl) ?? ""}`;
+/** Each LUCID_LP_* name this module applied -> the binding its provider had then. */
+const appliedBinding = new Map<string, string>();
+
+/** ADR-0832: remove a Local Provider env value set for a binding its provider no longer has, whoever set it (this
+ *  module's last application, else main's spawn-time injection). Runs on every application, a readable vault or
+ *  not: a rebind while the vault cannot be read must not leave the old key under the name the new host reads.
+ *  `keep`: names this application sets again. */
+function dropReboundProviderEnv(defs: readonly LocalProviderDef[], keep: (name: string) => boolean): void {
+  for (const d of defs) {
+    const name = providerEnvVar(d);
+    if (keep(name) || process.env[name] === undefined) continue;
+    const ours = applied.has(name) && process.env[name] === applied.get(name);
+    if ((ours ? appliedBinding.get(name) : spawnBinding.get(name)) === bindingOf(d)) continue;
+    delete process.env[name];
+    applied.delete(name);
+    appliedBinding.delete(name);
+  }
+}
 /** The Meeting Hub bearer last taken from the vault. */
 let hubFromVault = "";
 /** applyVaultEnv has read the vault at least once (see HUB-STALE-INJECTION). */
@@ -62,6 +80,7 @@ export function applyVaultEnv(): VaultEnvReport {
   }
   const vault = readVault(keyVaultDir());
   if (vault.problem) {
+    dropReboundProviderEnv(listLocalProviders(), () => false);
     const note = `problem:${vault.problem}`;
     if (note !== lastNote) { lastNote = note; console.error(`[vault] engine-side credentials not applied: ${vault.problem}`); }
     return { names: [], meetingHub: false, localProviders: [], problem: vault.problem };
@@ -109,16 +128,20 @@ export function applyVaultEnv(): VaultEnvReport {
     } catch (e) {
       console.error(`[vault] local providers not materialized: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
     }
-    // A rebound provider's env name may still hold main's value for its OLD binding: remove it.
-    for (const d of defs) {
-      const name = providerEnvVar(d);
-      if (!(name in env) && spawnBinding.get(name) !== bindingOf(d)) delete process.env[name];
-    }
+    // A rebound provider's env name may still hold a value for its OLD binding: remove it.
+    dropReboundProviderEnv(defs, (name) => name in env);
   }
 
   for (const [name, value] of applied) if (!(name in env) && process.env[name] === value) delete process.env[name];
   applied.clear();
-  for (const [name, value] of Object.entries(env)) { process.env[name] = value; applied.set(name, value); }
+  appliedBinding.clear();
+  const lpBinding = new Map(defs.map((d) => [providerEnvVar(d), bindingOf(d)] as const));
+  for (const [name, value] of Object.entries(env)) {
+    process.env[name] = value;
+    applied.set(name, value);
+    const b = lpBinding.get(name);
+    if (b !== undefined) appliedBinding.set(name, b);
+  }
   const names = Object.keys(env).sort();
   const note = `names:${names.join(",")}|hub:${hub ? 1 : 0}`;
   if (note !== lastNote) {
@@ -149,6 +172,7 @@ export function vaultRedactEnv(overlay: Readonly<Record<string, string>>): { LUC
 /** Test-only: forget what this module applied (does not touch process.env). */
 export function _resetVaultEnvForTest(): void {
   applied.clear();
+  appliedBinding.clear();
   spawnBinding.clear();
   spawnBindingTaken = false;
   hubFromVault = "";

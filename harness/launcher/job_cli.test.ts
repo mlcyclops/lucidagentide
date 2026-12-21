@@ -47,7 +47,7 @@ describe("a started engine stays up for every job", () => {
   async function cli(poll: (n: number) => Poll) {
     const r = { polls: 0, stopped: false };
     const code = await runJobCli(["wake", "job_a"], {}, {
-      attach: async () => ({ engine: { port: 1, token: "t" }, stop: async () => { r.stopped = true; } }),
+      engines: async function* () { yield { engine: { port: 1, token: "t" }, stop: async () => { r.stopped = true; } }; },
       nonce: () => "N",
       fetch: (async (url: string) => (url.endsWith("/wake") ? Response.json({ ok: true, data: { fireAt: 0 } }) : Response.json({ ok: true, data: poll(++r.polls) }))) as unknown as typeof fetch,
       sleep: async () => {}, now: () => 0, out: () => {},

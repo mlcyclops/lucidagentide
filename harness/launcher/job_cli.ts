@@ -31,8 +31,12 @@ import { herdBun, herdDataRoot, IDE_USER_DATA } from "./herd_cli.ts";
 type Env = Readonly<Record<string, string | undefined>>;
 
 export interface JobCliEngine { port: number; token: string }
+/** An engine to ask, and how to stop it when this command started it (null: it was already running). */
+export interface JobCliAttached { engine: JobCliEngine; stop: (() => Promise<void>) | null }
 export interface JobCliDeps {
-  attach: (env: Env) => Promise<{ engine: JobCliEngine; stop: (() => Promise<void>) | null } | null>;
+  /** The engines to ask, in order, produced lazily: the next one is found or started only when the previous one
+   *  answered that the job is not its own (WAKE_NOT_MINE). */
+  engines: (env: Env) => AsyncIterable<JobCliAttached>;
   /** The job's wake nonce from the same-user job store. */
   nonce?: (id: string) => string | undefined;
   fetch?: typeof fetch;
@@ -56,6 +60,13 @@ export function parseJobArgv(argv: readonly string[]): { id: string; trigger: st
   return { id: argv[1], trigger };
 }
 
+/** Refusals that mean "this engine is not the job's": the job was armed under another engine's vault key (the shared
+ *  job store holds the Agent's and the Creator's jobs), or this engine's own policy turns external wake off. The wake
+ *  then asks the next engine, which applies its own policy and its own key (review of #771, N4). */
+export const WAKE_NOT_MINE: ReadonlySet<string> = new Set(["signed-elsewhere", "external-wake-disabled"]);
+
+type WakeBody = { ok?: boolean; refused?: string; data?: { fireAt?: number } };
+
 export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliDeps): Promise<number> {
   const out = deps.out ?? ((l: string) => { process.stdout.write(`${l}\n`); });
   const args = parseJobArgv(argv);
@@ -64,15 +75,29 @@ export async function runJobCli(argv: readonly string[], env: Env, deps: JobCliD
   const nonce = (deps.nonce ?? ((id: string) => loadJobs().find((j) => j.id === id)?.wakeNonce))(args.id);
   const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms));
   const now = deps.now ?? Date.now;
-  const attached = await deps.attach(env);
-  if (!attached) { out(JSON.stringify({ ok: false, error: "no engine: none running and starting one failed" })); return 1; }
-  const base = `http://127.0.0.1:${attached.engine.port}`;
   // The client header keeps these token-bearing calls from counting as an attached window (isUiHeartbeat).
-  const headers = { "x-lucid-token": attached.engine.token, "content-type": "application/json", [CLI_CLIENT_HEADER]: "job-wake" };
+  const headersOf = (e: JobCliEngine) => ({ "x-lucid-token": e.token, "content-type": "application/json", [CLI_CLIENT_HEADER]: "job-wake" });
+  let attached: JobCliAttached | null = null;
+  let body: WakeBody = {};
+  let notMine: WakeBody | null = null;
+  for await (const a of deps.engines(env)) {
+    let b: WakeBody;
+    try {
+      const res = await f(`http://127.0.0.1:${a.engine.port}/api/jobs/${encodeURIComponent(args.id)}/wake`, { method: "POST", headers: headersOf(a.engine), body: JSON.stringify({ trigger: args.trigger, nonce }) });
+      b = (await res.json().catch(() => ({}))) as WakeBody;
+    } catch (e) { if (a.stop) await a.stop(); throw e; }
+    if (!b.ok && b.refused && WAKE_NOT_MINE.has(b.refused)) { notMine = b; if (a.stop) await a.stop(); continue; }
+    attached = a; body = b;
+    break;
+  }
+  if (!attached) {
+    out(JSON.stringify(notMine ?? { ok: false, error: "no engine: none running and starting one failed" }));
+    return notMine ? 3 : 1;
+  }
+  const base = `http://127.0.0.1:${attached.engine.port}`;
+  const headers = headersOf(attached.engine);
   let leave = false;
   try {
-    const res = await f(`${base}/api/jobs/${encodeURIComponent(args.id)}/wake`, { method: "POST", headers, body: JSON.stringify({ trigger: args.trigger, nonce }) });
-    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; refused?: string; data?: { fireAt?: number } };
     out(JSON.stringify(body));
     if (!body.ok) return 3;
     if (!attached.stop) return 0;
@@ -177,19 +202,24 @@ export async function shutdownEngine(engine: JobCliEngine, child: Child, deps: {
   return "shutdown";
 }
 
-/** The real attach: a verified engine in any discovery root, else a spawned headless one (hub_tui's handshake). */
-export async function attachEngine(env: Env): Promise<{ engine: JobCliEngine; stop: (() => Promise<void>) | null } | null> {
+/** The real engines, in order: every verified engine in the discovery roots (the Agent's, other instances', the
+ *  Creator's, a dev engine's), then a headless one started at the desktop app's data root (hub_tui's handshake) when
+ *  none of them was that root's own. Lazy: runJobCli stops iterating at the first engine that takes the wake. */
+export async function* wakeEngines(env: Env): AsyncGenerator<JobCliAttached> {
   // Lazy, as lucid_acp.ts does for `lucid hub`: pi-tui stays out of every other launcher subcommand.
   const { attachOrSpawnEngine, findEngine } = await import("./hub_tui.ts");
-  for (const root of wakeDiscoveryDirs(env)) {
-    const engine = await findEngine({ ...env, LUCID_DATA_ROOT: root });
-    if (engine) return { engine, stop: null };
-  }
   const root = wakeDataRoot(env);
-  if (!root) return null; // no desktop app data: never start an engine that would publish its token in ~/.omp
+  let rootAnswered = false;
+  for (const dir of wakeDiscoveryDirs(env)) {
+    const engine = await findEngine({ ...env, LUCID_DATA_ROOT: dir });
+    if (!engine) continue;
+    if (root && sameDir(dir, root, process.platform)) rootAnswered = true;
+    yield { engine, stop: null };
+  }
+  if (!root || rootAnswered) return; // no desktop app data: never start an engine that would publish its token in ~/.omp
   const spawn = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
   const a = await attachOrSpawnEngine(wakeSpawnEnv(env, root), spawn.cwd, { cmd: [spawn.cmd, ...spawn.args], cwd: spawn.cwd });
-  if (!a) return null;
+  if (!a) return;
   const child = a.child;
-  return { engine: a.engine, stop: child ? async () => { await shutdownEngine(a.engine, child); } : null };
+  yield { engine: a.engine, stop: child ? async () => { await shutdownEngine(a.engine, child); } : null };
 }

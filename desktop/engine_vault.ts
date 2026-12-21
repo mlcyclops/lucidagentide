@@ -64,7 +64,9 @@ const SPAWN_TIMEOUT_MS = 15_000;
 export type VaultBackendKind = "dpapi" | "keychain" | "libsecret";
 export type VaultCustody = VaultBackendKind | "plaintext-file";
 export type VaultState = "ok" | "unavailable" | "unreadable";
-export interface VaultStatus { custody: VaultCustody; state: VaultState; detail?: string }
+/** `masterMiss`: with an OS backend present but no master key in hand (state `unavailable`), why: `unreadable` means a
+ *  key record exists that could not be read (a corrupted or foreign DPAPI blob, a Keychain refusal, a locked item). */
+export interface VaultStatus { custody: VaultCustody; state: VaultState; detail?: string; masterMiss?: "unavailable" | "unreadable" }
 
 /** Why a master key is not in hand. `absent` = no record exists (safe to create one); `unavailable` = the
  *  backend cannot be reached; `unreadable` = a record may exist but could not be read (never replace it). */
@@ -720,7 +722,7 @@ export function vaultStatus(vaultDir: string): VaultStatus {
     try { sealed = sealedFilesIn(dir); } catch (e) { return { custody: store.kind, state: "unreadable", detail: String((e as Error)?.message ?? e).slice(0, 160) }; }
     return sealed.length ? { custody: store.kind, state: "unreadable", detail: `${MASTER_MISSING} (${sealed.join(", ")})` } : { custody: store.kind, state: "ok" };
   }
-  return { custody: "plaintext-file", state: "unavailable", detail: m.detail ?? `master key ${m.missing}` };
+  return { custody: "plaintext-file", state: "unavailable", detail: m.detail ?? `master key ${m.missing}`, masterMiss: m.missing };
 }
 
 /** P-WAKE.1 (ADR-0483): a 32-byte key for one engine-internal `purpose`, derived from this vault's master key

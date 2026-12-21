@@ -63,7 +63,7 @@ describe("an engine this CLI started stays up while any job needs it", () => {
     }) as unknown as typeof fetch;
     let t = 0;
     const code = await runJobCli(["wake", "job_a"], {}, {
-      attach: async () => ({ engine: { port: 1, token: "t" }, stop: async () => { stoppedAfter = polled; } }),
+      engines: async function* () { yield { engine: { port: 1, token: "t" }, stop: async () => { stoppedAfter = polled; } }; },
       nonce: () => "n",
       fetch: fetchMock,
       sleep: async () => {},
