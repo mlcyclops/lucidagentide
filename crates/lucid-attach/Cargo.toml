@@ -1,0 +1,15 @@
+[package]
+name = "lucid-attach"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "BUSL-1.1"
+description = "Attachment kinds, folder browser, preview relay and Visualize artifact gate, ported from desktop/*.ts"
+
+[dependencies]
+getrandom = "0.3"
+
+[dev-dependencies]
+serde_json = "1"
+
+[workspace]
