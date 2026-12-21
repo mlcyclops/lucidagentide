@@ -81,7 +81,7 @@ TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 fil
 |---|---|
 | empty state -> empty preamble | `ts_preamble_empty_state_empty_preamble` |
 | persona + skill + profile are all included on a turn | `ts_preamble_persona_skill_profile_are_all_included_on_a_turn` |
-| persona/skill/profile PERSIST across turns (re-delivered every turn) — issue #54 | `ts_preamble_persona_skill_profile_persist_across_turns_issue_54` |
+| persona/skill/profile PERSIST across turns (re-delivered every turn) - issue #54 | `ts_preamble_persona_skill_profile_persist_across_turns_issue_54` |
 | cross-session memory recall is delivered exactly once and flips the flag | `ts_preamble_cross_session_memory_recall_is_delivered_exactly_once_and_flips_the_flag` |
 | the live profile reflects the latest value each turn (re-read, not cached) | `ts_preamble_the_live_profile_reflects_the_latest_value_each_turn` |
 | P-VOICE.5: the spoken-reply block is STANDING while conversation mode is on, and vanishes with it | `ts_preamble_p_voice_5_the_spoken_reply_block_is_standing_and_vanishes_with_the_mode` |
@@ -107,10 +107,10 @@ TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 fil
 | tool+fail records cap per turn at STEP_CAP | `ts_session_steps_fold_tool_and_fail_records_cap_per_turn_at_step_cap` |
 | fail rows keep command/detail; blank ones become undefined | `ts_session_steps_fold_fail_rows_keep_command_detail_blank_ones_become_none` |
 | record → endTurn → read: thinking + tools + failure land under the right turn | `ts_session_steps_record_end_turn_read_thinking_tools_failure_land_under_the_right_turn` |
-| a REAL quarantine (quarantined !== false) is NOT recorded here — it lives in the security ledger | `ts_session_steps_a_real_quarantine_is_not_recorded_here` |
+| a REAL quarantine (quarantined !== false) is NOT recorded here - it lives in the security ledger | `ts_session_steps_a_real_quarantine_is_not_recorded_here` |
 | token and other events are ignored (hot-path early return) | `ts_session_steps_token_and_other_events_are_ignored` |
 | turn ordinals survive a GUI restart (reseeded from the sidecar itself) | `ts_session_steps_turn_ordinals_survive_a_gui_restart` |
-| syncStepTurns only ever raises — turns run outside the GUI shift the NEXT anchor forward | `ts_session_steps_sync_step_turns_only_ever_raises` |
+| syncStepTurns only ever raises - turns run outside the GUI shift the NEXT anchor forward | `ts_session_steps_sync_step_turns_only_ever_raises` |
 | events before any known turn are dropped, never misattached | `ts_session_steps_events_before_any_known_turn_are_dropped` |
 | blank / hostile session ids can't write outside the steps dir | `ts_session_steps_blank_or_hostile_session_ids_cannot_write_outside_the_steps_dir` |
 | deleteSteps removes the sidecar with its session | `ts_session_steps_delete_steps_removes_the_sidecar_with_its_session` |
