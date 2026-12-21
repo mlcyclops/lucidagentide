@@ -360,7 +360,7 @@ test("the shared singleton starts once and exposes a loopback endpoint; stop cle
   await stopEgressProxy();
 });
 
-test("P-SANDBOX.21 (ADR-0811 amendment 2): lanes starting together share one proxy, and a failed start releases what it bound", async () => {
+test("P-SANDBOX.21 (ADR-0826 amendment 2): lanes starting together share one proxy, and a failed start releases what it bound", async () => {
   const [a, b, c] = await Promise.all([ensureEgressProxy(), ensureEgressProxy(), ensureEgressProxy()]);
   expect(a).not.toBeNull();
   expect(b).toEqual(a);

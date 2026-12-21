@@ -80,7 +80,7 @@ describe("mxcRequest + mxcArgs", () => {
     expect(r.process.cwd).toBe("C:\\work\\repo");
     expect(r.containerId).toBe(MXC_CONTAINER_ID);
     expect(r.version).toBe(MXC_SCHEMA_VERSION);
-    // P-SANDBOX.20 (ADR-0810): Win32k stays on (omp's native addon imports user32); clipboard and input injection stay off.
+    // P-SANDBOX.20 (ADR-0825): Win32k stays on (omp's native addon imports user32); clipboard and input injection stay off.
     expect(r.ui).toEqual({ disable: false, clipboard: "none", injection: false });
     expect(decode(mxcProbeArgv("C:\\mxc\\wxc-exec.exe", "C:\\tmp\\probe").slice(1)).ui).toEqual(r.ui);
   });
@@ -166,7 +166,7 @@ describe("MxcBackend in resolveBackend", () => {
     const noExec = wrapForProfile({ argv: ["x"], caps: { ...NET_OFF, canExec: false }, ctx, resolution: { ok: true, backend: b, disclosed: false } });
     expect(noExec.action).toBe("refuse");
   });
-  test("P-SANDBOX.21 (ADR-0811 amendment 2): a lane's tokens, token'd URLs, secret-request token, channel key and vault credentials reach the container through the staged request and never the command line", () => {
+  test("P-SANDBOX.21 (ADR-0826 amendment 2): a lane's tokens, token'd URLs, secret-request token, channel key and vault credentials reach the container through the staged request and never the command line", () => {
     const secrets = {
       LUCID_GIT_URL: "http://127.0.0.1:5319/api/git/exec?t=agent-token-0123456789abcdef",
       LUCID_INTERJECT_URL: "http://127.0.0.1:5319/api/interject/pending?t=agent-token-0123456789abcdef",

@@ -16,21 +16,32 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const posix = (...p: string[]) => p.join("/");
+/** The omp on PATH, as exe_path.programPath reports it: an absolute path (P-SEC.SPAWNPATH1, ADR-0833). */
+const ON_PATH = "/usr/local/bin/omp";
 const input = (over: Partial<OmpCandidateInput> = {}): OmpCandidateInput =>
-  ({ home: "/home/n", exeSuffix: "", join: posix, ...over });
+  ({ home: "/home/n", exeSuffix: "", join: posix, pathBin: ON_PATH, ...over });
 
 const PROGRAM_FILES = "C:/Program Files/LucidAgentIDE/resources/repo/node_modules/.bin/omp";
 
 describe("ompCandidates", () => {
-  test("env binary first, then the user's bun bin, then the bare name", () => {
+  test("env binary first, then the user's bun bin, then the omp on PATH by its absolute path", () => {
     expect(ompCandidates(input({ envBin: "/opt/omp" })))
-      .toEqual(["/opt/omp", "/home/n/.bun/bin/omp", "omp"]);
+      .toEqual(["/opt/omp", "/home/n/.bun/bin/omp", ON_PATH]);
   });
 
   test("an absent or blank env binary is simply not a candidate", () => {
-    expect(ompCandidates(input())).toEqual(["/home/n/.bun/bin/omp", "omp"]);
-    expect(ompCandidates(input({ envBin: "   " }))).toEqual(["/home/n/.bun/bin/omp", "omp"]);
-    expect(ompCandidates(input({ envBin: undefined }))).toEqual(["/home/n/.bun/bin/omp", "omp"]);
+    expect(ompCandidates(input())).toEqual(["/home/n/.bun/bin/omp", ON_PATH]);
+    expect(ompCandidates(input({ envBin: "   " }))).toEqual(["/home/n/.bun/bin/omp", ON_PATH]);
+    expect(ompCandidates(input({ envBin: undefined }))).toEqual(["/home/n/.bun/bin/omp", ON_PATH]);
+  });
+
+  test("P-SEC.SPAWNPATH1: never the bare name, which Windows looks up in the agent's workspace first", () => {
+    for (const over of [{}, { pathBin: null }, { envBin: "/opt/omp" }, { exeSuffix: ".exe", pathBin: null }]) {
+      expect(ompCandidates(input(over))).not.toContain("omp");
+    }
+    expect(ompCandidates(input({ pathBin: null }))).toEqual(["/home/n/.bun/bin/omp"]);
+    // nothing anywhere: the answer is still an absolute path, so the spawn fails naming it
+    expect(resolveOmpBin(input({ pathBin: null }), () => false).bin).toBe("/home/n/.bun/bin/omp");
   });
 
   test("the env binary is trimmed, because an env var picks up stray whitespace", () => {
@@ -41,10 +52,10 @@ describe("ompCandidates", () => {
     expect(ompCandidates(input({ exeSuffix: ".exe" }))).toContain("/home/n/.bun/bin/omp.exe");
   });
 
-  test("the bare name is ALWAYS last: it is the one candidate that cannot be an unreadable install file", () => {
+  test("the PATH omp is ALWAYS last: it is the one candidate that cannot be an unreadable install file", () => {
     for (const over of [{}, { envBin: "/opt/omp" }, { exeSuffix: ".exe" }]) {
       const c = ompCandidates(input(over));
-      expect(c[c.length - 1]).toBe("omp");
+      expect(c[c.length - 1]).toBe(ON_PATH);
     }
   });
 });
@@ -66,13 +77,13 @@ describe("resolveOmpBin", () => {
     expect(probed).toEqual(["/opt/omp"]); // the fallbacks are never even asked
   });
 
-  test("every candidate failing yields the bare name, flagged NOT proven, with the full attempt list", () => {
+  test("every candidate failing yields the last one tried, flagged NOT proven, with the full attempt list", () => {
     // Deliberately not a throw: the caller's job is to report "omp is not installed or not on PATH",
     // which is a better message for a user than an exception out of a resolver.
     const r = resolveOmpBin(input({ envBin: PROGRAM_FILES }), () => false);
-    expect(r.bin).toBe("omp");
+    expect(r.bin).toBe(ON_PATH);
     expect(r.proven).toBe(false);
-    expect(r.rejected).toEqual([PROGRAM_FILES, "/home/n/.bun/bin/omp", "omp"]);
+    expect(r.rejected).toEqual([PROGRAM_FILES, "/home/n/.bun/bin/omp", ON_PATH]);
   });
 
   test("a THROWING probe counts as a failed probe, never as a crash", () => {
@@ -91,9 +102,9 @@ describe("resolveOmpBin", () => {
     expect(resolveOmpBin(input({ envBin: PROGRAM_FILES }), sloppy).rejected).toContain(PROGRAM_FILES);
   });
 
-  test("the bare name can itself be the proven answer on a dev box", () => {
-    const r = resolveOmpBin(input(), (c) => c === "omp");
-    expect(r).toEqual({ bin: "omp", proven: true, rejected: ["/home/n/.bun/bin/omp"], timedOut: [] });
+  test("the PATH omp can itself be the proven answer on a dev box", () => {
+    const r = resolveOmpBin(input(), (c) => c === ON_PATH);
+    expect(r).toEqual({ bin: ON_PATH, proven: true, rejected: ["/home/n/.bun/bin/omp"], timedOut: [] });
   });
 });
 
@@ -129,7 +140,7 @@ describe("a timed-out probe", () => {
   test("the FIRST timeout wins when several are slow, preserving candidate order", () => {
     const r = resolveOmpBin(input({ envBin: BUNDLED, installed: ["/managed/omp"] }), () => "timeout");
     expect(r.bin).toBe(BUNDLED);
-    expect(r.timedOut).toEqual([BUNDLED, "/managed/omp", "/home/n/.bun/bin/omp", "omp"]);
+    expect(r.timedOut).toEqual([BUNDLED, "/managed/omp", "/home/n/.bun/bin/omp", ON_PATH]);
     expect(r.rejected).toEqual([]);
   });
 
@@ -141,9 +152,9 @@ describe("a timed-out probe", () => {
     expect(r.bin).toBe(BUNDLED);
   });
 
-  test("a genuine all-fail still reports not-proven with the bare name and no timeouts", () => {
+  test("a genuine all-fail still reports not-proven with the last candidate and no timeouts", () => {
     const r = resolveOmpBin(input({ envBin: BUNDLED }), () => false);
-    expect(r.bin).toBe("omp");
+    expect(r.bin).toBe(ON_PATH);
     expect(r.proven).toBe(false);
     expect(r.indeterminate).toBeUndefined();
     expect(r.timedOut).toEqual([]);
@@ -159,7 +170,7 @@ describe("resolveOmpBinAsync", () => {
     ["env binary runs", { envBin: "/opt/omp" }, () => true],
     ["unrunnable install binary skipped", { envBin: PROGRAM_FILES }, (c) => c !== PROGRAM_FILES],
     ["every candidate fails", { envBin: PROGRAM_FILES }, () => false],
-    ["throwing probe", { envBin: PROGRAM_FILES }, (c) => { if (c === PROGRAM_FILES) throw new Error("EPERM"); return c === "omp"; }],
+    ["throwing probe", { envBin: PROGRAM_FILES }, (c) => { if (c === PROGRAM_FILES) throw new Error("EPERM"); return c === ON_PATH; }],
     ["slow bundled shim stays usable", { envBin: BUNDLED }, (c) => (c === BUNDLED ? "timeout" : false)],
     ["a later answer beats a timeout", { envBin: BUNDLED }, (c) => (c === BUNDLED ? "timeout" : c === "/home/n/.bun/bin/omp")],
     ["all slow keeps the first", { envBin: BUNDLED, installed: ["/managed/omp"] }, () => "timeout"],
@@ -219,12 +230,12 @@ describe("installed candidates (Electron main's own locations)", () => {
 
   test("they are probed after envBin and before the generic fallbacks", () => {
     expect(ompCandidates(input({ envBin: "/opt/omp", installed: [BUNDLED, MANAGED] })))
-      .toEqual(["/opt/omp", BUNDLED, MANAGED, "/home/n/.bun/bin/omp", "omp"]);
+      .toEqual(["/opt/omp", BUNDLED, MANAGED, "/home/n/.bun/bin/omp", ON_PATH]);
   });
 
   test("null, undefined and blank entries are not candidates (main passes unresolved lookups as null)", () => {
     expect(ompCandidates(input({ installed: [null, undefined, "   ", BUNDLED] })))
-      .toEqual([BUNDLED, "/home/n/.bun/bin/omp", "omp"]);
+      .toEqual([BUNDLED, "/home/n/.bun/bin/omp", ON_PATH]);
   });
 
   test("a duplicate is probed ONCE: main's bundled path is often also envBin", () => {
@@ -232,7 +243,7 @@ describe("installed candidates (Electron main's own locations)", () => {
     // the rejected list, which makes the diagnostic read as if two different things were broken.
     const c = ompCandidates(input({ envBin: BUNDLED, installed: [BUNDLED, MANAGED] }));
     expect(c.filter((x) => x === BUNDLED)).toHaveLength(1);
-    expect(c).toEqual([BUNDLED, MANAGED, "/home/n/.bun/bin/omp", "omp"]);
+    expect(c).toEqual([BUNDLED, MANAGED, "/home/n/.bun/bin/omp", ON_PATH]);
   });
 
   test("THE REGRESSION: a bundled shim that EXISTS but cannot run is rejected, and a managed one wins", () => {
@@ -248,7 +259,7 @@ describe("installed candidates (Electron main's own locations)", () => {
     // findOmp() returns null on !proven, so needsBootstrap() becomes true and ensureRuntimes installs.
     const r = resolveOmpBin(input({ installed: [BUNDLED, MANAGED] }), () => false);
     expect(r.proven).toBe(false);
-    expect(r.rejected).toEqual([BUNDLED, MANAGED, "/home/n/.bun/bin/omp", "omp"]);
+    expect(r.rejected).toEqual([BUNDLED, MANAGED, "/home/n/.bun/bin/omp", ON_PATH]);
   });
 });
 
@@ -259,6 +270,11 @@ describe("isOmpSpawnFailure", () => {
     expect(isOmpSpawnFailure(new Error(`acp: agent process failed to start: Executable not found in $PATH: "omp"`))).toBe(true);
     expect(isOmpSpawnFailure(new Error(`ENOENT: no such file or directory, uv_spawn 'C:\\Temp\\x\\resources\\repo\\node_modules\\.bin\\omp.exe'`))).toBe(true);
     expect(isOmpSpawnFailure(new Error(`EPERM reading "C:\\Program Files\\LucidAgentIDE\\resources\\repo\\node_modules\\.bin\\omp.exe"`))).toBe(true);
+  });
+
+  test("the all-fail answer is now the last absolute candidate, and its ENOENT is still recognized", () => {
+    expect(isOmpSpawnFailure(new Error(`ENOENT: no such file or directory, posix_spawn '/home/n/.bun/bin/omp'`))).toBe(true);
+    expect(isOmpSpawnFailure(new Error(`ENOENT: no such file or directory, uv_spawn 'C:\\Users\\n\\.bun\\bin\\omp.exe'`))).toBe(true);
   });
 
   test("the v2.0.0 shape too, which named the shim's TARGET rather than the shim (version.ts:394)", () => {

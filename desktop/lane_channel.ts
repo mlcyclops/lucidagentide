@@ -20,7 +20,7 @@ export interface ChannelSpeaker { in: "query" | "body"; field: string; is: "lane
 /** The routes a held lane's channel opens, each with its speaker (null: the route names none). The first group is
  *  the channel itself (the notes drain, check-in, the checkout gate and claims, the beat); the rest are listed as
  *  lane-safe: they act for whoever calls and name no other session. The git broker is open to a lane for its own
- *  `target` only (P-SANDBOX.21, ADR-0811 amendment 1): a contained lane has the broker shim first on its PATH and
+ *  `target` only (P-SANDBOX.21, ADR-0826 amendment 1): a contained lane has the broker shim first on its PATH and
  *  no other git, and the target is who the checkout gate holds responsible. Amendment 2: such a call runs git in the
  *  lane's own folder only (git_broker.ts brokerScope), never in the main workspace. Left out on purpose:
  *  /api/sandbox/grant (it changes the master's sandbox). */
@@ -35,6 +35,7 @@ export const CHANNEL_ROUTES: Readonly<Record<string, ChannelSpeaker | null>> = {
   "/api/agent/beat": { in: "body", field: "session", is: "session" },
   "/api/judgment/trace": { in: "body", field: "target", is: "lane" },
   "/api/tool/meta": null,
+  "/api/usage/limits/report": null, // P-USAGE.1 (ADR-0790): rate-limit headers only; names no session
   "/api/kb/retrieve": null, "/api/kg/recall": null, "/api/kg/retain": null,
   "/api/fleet/status": null,
   "/api/preview/shot": null, "/api/preview/open": null, "/api/preview/inspect": null, "/api/preview/act": null,

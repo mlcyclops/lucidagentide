@@ -166,7 +166,7 @@ describe("P-SANDBOX.WIN1: the concrete reason and the prep gate", () => {
   });
 });
 
-describe("P-SANDBOX.21 (ADR-0811 amendment 2): request files", () => {
+describe("P-SANDBOX.21 (ADR-0826 amendment 2): request files", () => {
   test("staged under the engine's data root, never ~/.omp or %TEMP%; %LOCALAPPDATA% only for an engine without one", () => {
     expect(mxcRequestDir({ LUCID_DATA_ROOT: "C:\\Users\\U\\AppData\\Roaming\\LUCID Agent IDE", LOCALAPPDATA: "C:\\L" })).toBe(join("C:\\Users\\U\\AppData\\Roaming\\LUCID Agent IDE", "mxc-requests"));
     expect(mxcRequestDir({ LOCALAPPDATA: "C:\\Users\\U\\AppData\\Local" })).toBe(join("C:\\Users\\U\\AppData\\Local", "LucidAgentIDE", "mxc-requests"));

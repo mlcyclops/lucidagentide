@@ -8,6 +8,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { system32Exe } from "./exe_path.ts";
 import { SMOKE_LEAF, bootVerdict, hardenPlan, pickSmokeRoot, requiredLayout, restorePlan } from "./engine_pf_smoke.ts";
 
 describe("pickSmokeRoot", () => {
@@ -43,7 +44,7 @@ describe("pickSmokeRoot", () => {
 describe("hardenPlan / restorePlan", () => {
   test("win32 hardening is an inheritable deny of write+delete applied to the whole existing tree", () => {
     const [cmd] = hardenPlan("C:\\Program Files\\X", "runner", "win32");
-    expect(cmd[0]).toBe("icacls");
+    expect(cmd[0]).toBe(system32Exe("icacls.exe"));
     expect(cmd).toContain("/deny");
     expect(cmd).toContain("runner:(OI)(CI)(WD,AD,WEA,WA,DE,DC)");
     expect(cmd).toContain("/T");

@@ -27,6 +27,7 @@ import { join } from "node:path";
 import { MXC_ASSETS, MXC_TARBALL_INTEGRITY, MXC_TARBALL_URL, mxcAssetsFor, mxcPlatformKey, verifyMxcAsset, type MxcPlatformKey } from "../harness/runs/mxc_assets.ts";
 import { MXC_CONTAINER_ID, mxcProbeArgv, mxcProbePassed, parseMxcTier, type MxcHost, type MxcTier } from "../harness/runs/sandbox_mxc.ts";
 import type { SandboxFallback } from "../harness/runs/sandbox_exec.ts";
+import { powershellExe, system32Exe, systemTool } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 export interface MxcDir { dir: string; source: "env" | "bundled" | "staged" }
 
@@ -76,7 +77,7 @@ export function verifiedMxcExecutors(dir: MxcDir, platform: NodeJS.Platform = pr
   return { ok: true, executors: { exe: join(dir.dir, "wxc-exec.exe"), prep: join(dir.dir, "wxc-host-prep.exe"), prepSha256, platform: key, source: dir.source } };
 }
 
-/** P-SANDBOX.21 (ADR-0811 amendment 2): does the file at `path` hold this platform's pinned `wxc-exec.exe`? A lane
+/** P-SANDBOX.21 (ADR-0826 amendment 2): does the file at `path` hold this platform's pinned `wxc-exec.exe`? A lane
  *  runtime copy's executor is checked before each use, not only when the copy was made: the copy is reused on its
  *  completion marker, and its folder is the user's to write. */
 export function verifyMxcExecutorFile(path: string, platform: NodeJS.Platform = process.platform, arch: string = process.arch): { ok: true } | { ok: false; reason: string } {
@@ -88,7 +89,7 @@ export function verifyMxcExecutorFile(path: string, platform: NodeJS.Platform = 
   return verifyMxcAsset(spec, measured.bytes, measured.sha256);
 }
 
-// ── request files (P-SANDBOX.21, ADR-0811 amendment 2) ────────────────────────────────────────────────────
+// ── request files (P-SANDBOX.21, ADR-0826 amendment 2) ────────────────────────────────────────────────────
 // An agent's MXC request carries its environment: the engine's token'd URLs, the secret-request token, a lane's
 // channel key and the vault credentials. On a command line those are readable by any process lister and by
 // process-creation logging, so the request is a file the executor reads once at start (`--config <path>`).
@@ -291,7 +292,7 @@ export function mxcBootTaskInstalled(prepSha256: string): boolean {
   let ok = false;
   try {
     const copy = mxcBootPrepPath(process.env.ProgramFiles || "C:\\Program Files");
-    const q = Bun.spawnSync({ cmd: ["schtasks.exe", "/Query", "/TN", MXC_BOOT_TASK], stdout: "ignore", stderr: "ignore", stdin: "ignore", timeout: 10_000 });
+    const q = Bun.spawnSync({ cmd: [system32Exe("schtasks.exe"), "/Query", "/TN", MXC_BOOT_TASK], stdout: "ignore", stderr: "ignore", stdin: "ignore", timeout: 10_000 });
     ok = q.exitCode === 0 && existsSync(copy) && sha256File(copy).sha256 === prepSha256;
   } catch { ok = false; }
   bootTaskCache.installed = ok;
@@ -302,8 +303,9 @@ export function mxcBootTaskInstalled(prepSha256: string): boolean {
  *  callers re-read `readMxcProbe` (after `resetMxcProbeCache`) and `loopbackExempted()` for the truth. */
 export function runMxcHostPrepElevated(prep: string, steps: MxcPrepSteps, prepSha256: string): boolean {
   const inner = mxcHostPrepScript(prep, steps, prepSha256);
-  const cmd = `$p = Start-Process -FilePath powershell -ArgumentList '-NoProfile','-Command',${psQuote(inner)} -Verb RunAs -Wait -PassThru; exit $p.ExitCode`;
-  const r = Bun.spawnSync(["powershell", "-NoProfile", "-Command", cmd], { stdout: "pipe", stderr: "pipe" });
+  const ps = powershellExe();
+  const cmd = `$p = Start-Process -FilePath ${psQuote(ps)} -ArgumentList '-NoProfile','-Command',${psQuote(inner)} -Verb RunAs -Wait -PassThru; exit $p.ExitCode`;
+  const r = Bun.spawnSync([ps, "-NoProfile", "-Command", cmd], { stdout: "pipe", stderr: "pipe" });
   return (r.exitCode ?? 1) === 0;
 }
 
@@ -341,7 +343,9 @@ export async function stageMxcExecutors(dir: string, key: MxcPlatformKey, io: { 
   const work = join(dir, "extract.part");
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  const r = Bun.spawnSync({ cmd: ["tar", "-xzf", tgz, "-C", work, ...missing.map((s) => s.tarPath)], stdout: "pipe", stderr: "pipe" });
+  let tar: string;
+  try { tar = systemTool("tar"); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
+  const r = Bun.spawnSync({ cmd: [tar, "-xzf", tgz, "-C", work, ...missing.map((s) => s.tarPath)], stdout: "pipe", stderr: "pipe" });
   if (r.exitCode !== 0) return { ok: false, reason: `tar failed (${r.exitCode}): ${r.stderr.toString().slice(0, 300)}` };
 
   const staged: string[] = [];

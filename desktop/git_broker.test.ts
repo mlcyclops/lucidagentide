@@ -63,7 +63,7 @@ describe("paths stay inside the workspace", () => {
   });
 });
 
-describe("P-SANDBOX.21 (ADR-0811 amendment 2): a held lane's git is confined to its own folder", () => {
+describe("P-SANDBOX.21 (ADR-0826 amendment 2): a held lane's git is confined to its own folder", () => {
   const LANE = "D:\\lanes\\lane-1"; // outside the main workspace WS
   const folders: Record<string, string> = { "lane-1": LANE, "lane-2": `${WS}\\sub` };
   const laneFolder = (id: string) => folders[id] ?? null;

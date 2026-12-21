@@ -9,6 +9,7 @@
 // fail-quiet topProcesses seam. All io injected.
 
 import { describe, expect, test } from "bun:test";
+import { powershellExe } from "./exe_path.ts";
 import {
   aggregateProcs, assessSystem, busyPct, cpuTotals, fmtMB, parseCpuTime, parsePsProcesses, parseUnixProcesses,
   sampleSystem, topProcesses, CPU_CRIT_PCT, CPU_HIGH_PCT, MEM_CRIT_MB, type ProfileIo, type SystemSnapshot,
@@ -138,7 +139,7 @@ describe("process listing", () => {
   test("topProcesses uses a FIXED argv per platform and fails quiet to []", () => {
     let seen: string[] = [];
     const win = topProcesses("win32", (argv) => { seen = argv; return JSON.stringify([{ ProcessName: "x", WorkingSet64: 1024 ** 2 }]); });
-    expect(seen[0]).toBe("powershell");
+    expect(seen[0]).toBe(powershellExe()); // P-SEC.SPAWNPATH1: never a bare name a working folder could supply
     expect(seen).toContain("-NoProfile");
     expect(win).toHaveLength(1);
     const unix = topProcesses("linux", (argv) => { seen = argv; return "1024 0:01 node"; });

@@ -81,7 +81,7 @@ describe("the copy", () => {
     const dir = await rt.prepare();
     expect(dir).toBe(rt.dir);
     for (const rel of [["repo", "bin", "lucid-holder.exe"], ["repo", "node_modules", ".bin", "omp.exe"], ["repo", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"], ["repo", "harness", "omp", "security_extension.ts"], ["repo", "scanner-sidecar", "server.py"], ["runtimes", "bun.exe"], ["runtimes", "python-win32-x64", "python.exe"],
-      // P-SANDBOX.21 (ADR-0811): the container runtimes a contained held lane runs under.
+      // P-SANDBOX.21 (ADR-0826): the container runtimes a contained held lane runs under.
       ["repo", "bin", "lucid-appcontainer.exe"], ["mxc", "win32-x64", "wxc-exec.exe"]]) {
       expect({ rel: rel.join("/"), there: existsSync(join(dir!, ...rel)) }).toEqual({ rel: rel.join("/"), there: true });
     }
@@ -96,7 +96,7 @@ describe("the copy", () => {
     expect(readdirSync(join(data, "lane-runtime"))).toEqual([rt.key]);
   });
 
-  // P-SANDBOX.21 (ADR-0811): an MXC read-only grant opens files but cannot list folders, and bun lists folders to
+  // P-SANDBOX.21 (ADR-0826): an MXC read-only grant opens files but cannot list folders, and bun lists folders to
   // resolve modules; the installer's ALL APPLICATION PACKAGES entry is what lets a container list the install.
   test.skipIf(process.platform !== "win32")("on Windows every folder of the copy is readable by containers, as the install folder is", async () => {
     const { resources, data } = install();

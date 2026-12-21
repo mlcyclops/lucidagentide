@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // desktop/renderer/composer_target.test.ts - P-FLEET.L8: the pure model behind promoting a fleet lane into the
-// main composer and pulling it back (target identity, badge wording, capability mask, transcript seed,
+// main composer and pulling it back (target identity, badge wording, capability mask,
 // fail-closed promotion refusals, and the provenance audit strings).
 
 import { describe, expect, it } from "bun:test";
 import {
-  MASTER_TARGET, isLaneTarget, sameTarget, targetBadge, targetCaps, seedTurns,
+  MASTER_TARGET, isLaneTarget, sameTarget, targetBadge, targetCaps,
   promoteNotice, demoteNotice, promoteRefusal, promoteAgentNote, demoteAgentNote,
-  type ComposerTarget, type SeedTurn,
+  type ComposerTarget,
 } from "./composer_target.ts";
 
 const EM_DASH = "\u2014";
@@ -128,95 +128,6 @@ describe("targetCaps (P-FLEET.L8)", () => {
     expect(why).toContain("goal loop");
     expect(why).toContain("slash command");
     expect(c.why).not.toContain(EM_DASH);
-  });
-});
-
-describe("seedTurns (P-FLEET.L8)", () => {
-  it("empty transcript yields an empty array", () => {
-    expect(seedTurns([])).toEqual([]);
-  });
-
-  it("returns a NEW array and does not mutate the input", () => {
-    const src: SeedTurn[] = [{ role: "user", text: "hi" }];
-    const out = seedTurns(src);
-    expect(out).not.toBe(src as unknown as SeedTurn[]);
-    expect(out).toEqual([{ role: "user", text: "hi" }]);
-    out.push({ role: "user", text: "mutated" });
-    expect(src).toHaveLength(1);
-  });
-
-  it("drops blank entries and preserves order", () => {
-    const out = seedTurns([
-      { role: "user", text: "first" },
-      { role: "assistant", text: "   " },
-      { role: "assistant", text: "" },
-      { role: "user", text: "\n\t\n" },
-      { role: "assistant", text: "second" },
-      { role: "user", text: "third" },
-    ]);
-    expect(out.map((t) => t.text)).toEqual(["first", "second", "third"]);
-    expect(out.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
-  });
-
-  it("collapses [ran: x] prefix lines into ONE leading note and keeps the prose verbatim", () => {
-    const out = seedTurns([{ role: "assistant", text: "[ran: read]\n[ran: edit]\nHello" }]);
-    expect(out).toHaveLength(1);
-    const lines = out[0]!.text.split("\n");
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toBe("[ran 2 tool calls: read, edit]");
-    expect(lines[1]).toBe("Hello"); // prose survives byte for byte
-  });
-
-  it("a multi-line tool title (a heredoc) from an older engine still collapses into the one note", () => {
-    const heredoc = "$ cat > x <<'EOF'\nhi\nEOF";
-    const out = seedTurns([{ role: "assistant", text: `[ran: ${heredoc}]\n[ran: read]\nDone.`, tools: [{ name: "bash", detail: heredoc }, { name: "read", detail: "read" }] }]);
-    expect(out[0]!.text).toBe("[ran 2 tool calls: $ cat > x <<'EOF' hi EOF, read]\nDone.");
-  });
-
-  it("keeps multi-line prose, its blank lines and its indentation verbatim", () => {
-    const prose = "  indented first\n\nsecond para\ttabbed";
-    const out = seedTurns([{ role: "assistant", text: `[ran: bash]\n${prose}\n` }]);
-    expect(out[0]!.text.split("\n").slice(1).join("\n")).toBe(prose);
-    expect(out[0]!.text.startsWith("[ran 1 tool call: bash]\n")).toBe(true);
-  });
-
-  it("counts every call but lists each distinct name once, and never reorders the names", () => {
-    const out = seedTurns([{ role: "assistant", text: "[ran: read]\n[ran: read]\n[ran: edit]\ndone" }]);
-    expect(out[0]!.text.split("\n")[0]).toBe("[ran 3 tool calls: read, edit]");
-  });
-
-  it("bounds the note's name list and says how many it withheld", () => {
-    const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
-    const out = seedTurns([{ role: "assistant", text: `${names.map((n) => `[ran: ${n}]`).join("\n")}\ndone` }]);
-    expect(out[0]!.text.split("\n")[0]).toBe("[ran 10 tool calls: a, b, c, d, e, f, g, h, +2 more]");
-  });
-
-  it("handles a real folded turn: tool lines lead, the error tail stays prose", () => {
-    // Shape produced by fleet_lanes.ts #foldLiveTurn.
-    const raw = "[ran: bash]\n[ran: edit]\nPatched the loader.\n[turn ended in error: child exited]";
-    const out = seedTurns([{ role: "assistant", text: raw }]);
-    expect(out[0]!.text).toBe("[ran 2 tool calls: bash, edit]\nPatched the loader.\n[turn ended in error: child exited]");
-  });
-
-  it("names no tool it was not given, and keeps a tools-only turn", () => {
-    const out = seedTurns([{ role: "assistant", text: "[ran: ]" }]);
-    expect(out).toHaveLength(1);
-    expect(out[0]!.text).toBe("[ran 1 tool call]");
-  });
-
-  it("leaves a user turn verbatim even when it looks like a tool line", () => {
-    const out = seedTurns([{ role: "user", text: "[ran: read]\nwhat did that do?" }]);
-    expect(out[0]!.text).toBe("[ran: read]\nwhat did that do?");
-  });
-
-  it("leaves an assistant turn with no tool lines untouched", () => {
-    const out = seedTurns([{ role: "assistant", text: "just prose" }]);
-    expect(out[0]!.text).toBe("just prose");
-  });
-
-  it("emits no em dash", () => {
-    const out = seedTurns([{ role: "assistant", text: "[ran: read]\n[ran: write]\nok" }]);
-    expect(out[0]!.text).not.toContain(EM_DASH);
   });
 });
 

@@ -14,9 +14,9 @@
 //   (f) one flipped byte in the executor refuses before any child starts, naming both hashes; a malformed
 //       request refuses in --dry-run;
 //   (g) the posture carries the backend and its tier;
-//   (i) P-SANDBOX.21 (ADR-0811 amendment 2): the plan carries the request in a staged file (`--config <path>`), so
+//   (i) P-SANDBOX.21 (ADR-0826 amendment 2): the plan carries the request in a staged file (`--config <path>`), so
 //       the agent's environment (tokens, vault credentials) is never on the executor's command line;
-//   (j) P-SANDBOX.20 (ADR-0810): omp's bin shim finds bun only with the engine's PATH in the request, and
+//   (j) P-SANDBOX.20 (ADR-0825): omp's bin shim finds bun only with the engine's PATH in the request, and
 //       omp's native addon loads only with Win32k on (clipboard and input injection still off).
 // (h), every prior demo staying green, is `make test`.
 //
@@ -61,7 +61,7 @@ r = resolveBackend({ platform: "win32", ...none, mxc: host(false), requireIsolat
 ok(!r.ok, "managed require-isolation with neither runtime REFUSES (no passthrough)");
 ok(MXC_CONTAINER_ID === APPCONTAINER_MONIKER, "mxc runs under the helper's moniker: one loopback exemption for both");
 
-console.log("\n[i] the plan carries its request in a staged file, never on argv (P-SANDBOX.21, ADR-0811 amendment 2)");
+console.log("\n[i] the plan carries its request in a staged file, never on argv (P-SANDBOX.21, ADR-0826 amendment 2)");
 const plan = new MxcBackend(host(true)).wrap(["C:\\bun\\bun.exe", "x.ts"], caps("trusted-local"), { workspace: "C:\\w", env: { LUCID_SECRET_REQUEST_TOKEN: "demo-secret" } });
 const requestFile = mxcRequestFileOf(plan.args);
 ok(plan.args[0] === "--config" && !!requestFile && stagedRequests.has(requestFile) && !plan.args.includes("--config-base64") && !plan.args.join(" ").includes("demo-secret"), "request travels as --config <staged file>; the environment is not on argv");
@@ -131,7 +131,7 @@ const profileTarget = join(homedir(), `lucid-mxc-escape-${Date.now()}.txt`);
 await run([live.host.exe, ...mxcArgs(reqOff, ["cmd.exe", "/c", `echo out > `])]);
 ok(!existsSync(profileTarget), "a write into the user profile was refused");
 
-console.log("\n[j] P-SANDBOX.20 (ADR-0810): what the agent runtime needs to start inside the container");
+console.log("\n[j] P-SANDBOX.20 (ADR-0825): what the agent runtime needs to start inside the container");
 // omp.exe is bun's bin shim: it finds bun.exe by PATH, and the container starts from the user's default PATH.
 const shim = join(import.meta.dir, "..", "..", "node_modules", ".bin", "omp.exe");
 const bunDir = join(bun, "..");

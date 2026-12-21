@@ -186,7 +186,7 @@ test("loadGrants tolerates a corrupt file (empty store, never a throw)", async (
   expect(loadGrants()).toEqual({ grants: [] });
 });
 
-// ── ADR-0812: the grant list lives where the contained agent cannot write ─────────────────────────────
+// ── ADR-0827: the grant list lives where the contained agent cannot write ─────────────────────────────
 const noPolicy = { grantRx: [], grantRw: [], skipped: [] };
 
 test("grantsFile is the engine data root, never ~/.omp; with no such root nothing can be granted", () => {

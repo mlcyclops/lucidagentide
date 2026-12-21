@@ -106,15 +106,21 @@
 //   - minimax-cn: MiniMax's mainland-China endpoint. China-origin vendor: every `minimax-cn/<id>` value
 //     matches `isChinaModel` through the `minimax` provider prefix and sits behind the ACKNOWLEDGE; never a
 //     default, never resolvable in lockdown.
+//
+// 19.4.10 -> 19.6.0 (P-MODEL.12, ADR-0828, GPT-6.3 Astra) ADDED one, REMOVED none, reviewed 2026-12-13:
+//   - coralbricks-subscription: CoralBricks' flat-rate plan (`CORAL_SUBSCRIPTION_KEY`, one request at a time),
+//     the same gateway as `coralbricks`. Bundled ids `deepseek-v4.1-flash-value` (the default),
+//     `deepseek-v4.1-flash-abliterated` and `amazon-ergo-1.0-value`: both DeepSeek ids match `isChinaModel`
+//     and sit behind the ACKNOWLEDGE, never a default; Amazon Ergo is U.S.-origin. No provider-level gate.
 
 import { expect, test } from "bun:test";
 import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog";
 
-// Pinned universe at @oh-my-pi/pi-catalog 19.4.10 (the exact version package.json pins). Sorted, 103 ids.
+// Pinned universe at @oh-my-pi/pi-catalog 19.6.0 (the exact version package.json pins). Sorted, 104 ids.
 const PINNED_PROVIDER_IDS = [
 	"abliteration", "aiand", "aimlapi", "alibaba-coding-plan", "alibaba-token-plan", "amazon-bedrock",
 	"anthropic", "antigravity-cli", "apple", "arkanecloud", "azure", "baseten", "bedrock-mantle", "bifrost", "cerebras", "charm-hyper", "chutes", "cline-pass",
-	"cloudflare-ai-gateway", "cloudflare-workers-ai", "commandcode", "coralbricks", "coreweave", "cursor", "deepinfra", "deepseek", "devin",
+	"cloudflare-ai-gateway", "cloudflare-workers-ai", "commandcode", "coralbricks", "coralbricks-subscription", "coreweave", "cursor", "deepinfra", "deepseek", "devin",
 	"factory-droid", "firepass", "fireworks", "github-copilot", "gitlab-duo", "gitlab-duo-agent", "gmi-cloud", "google",
 	"google-ai-ultra", "google-vertex", "groq", "helmcode", "huggingface", "inception", "kilo",
 	"kimi-code", "kimi-code-global", "kiro", "liquid", "litellm", "lm-studio", "local", "meta", "minimax", "minimax-cn", "minimax-code", "minimax-code-cn",

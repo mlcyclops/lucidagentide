@@ -9,8 +9,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import type { Api, AssistantMessage, Context, Model } from "@oh-my-pi/pi-ai";
 import type { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { getBundledModels } from "@oh-my-pi/pi-catalog";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { envValue, systemShell } from "../../desktop/exe_path.ts";
 import {
-  AZ_TOKEN_ARGS, AZURE_ENTRA_API, AzureEntraError, azureCliTokenFetcher, COGNITIVE_SERVICES_RESOURCE, EntraTokenSource,
+  AZ_TOKEN_ARGS, azSpawn, AZURE_ENTRA_API, AzureEntraError, azureCliTokenFetcher, COGNITIVE_SERVICES_RESOURCE, EntraTokenSource,
   ENTRA_KEY_PLACEHOLDER, imdsTokenFetcher, REFRESH_MARGIN_MS, resolveAzureAuth, type AzResult, type EntraToken,
 } from "./azure_entra.ts";
 import { registerAzureEntra } from "./azure_entra_extension.ts";
@@ -121,6 +125,45 @@ describe("azureCliTokenFetcher (fake az)", () => {
     await expect(signedOut()).rejects.toThrow("azure-cli: az account get-access-token exited 1: ERROR: Please run 'az login' to setup account.");
     const missing = azureCliTokenFetcher({ run: async () => { throw Object.assign(new Error("spawn az ENOENT"), { name: "ENOENT" }); } });
     await expect(missing()).rejects.toThrow("Install the Azure CLI and run az login");
+  });
+});
+
+describe("azSpawn: az.cmd through cmd.exe keeps a Program Files (x86) path whole", () => {
+  const AZ86 = String.raw`C:\Program Files (x86)\Microsoft SDKs\Azure\CLI2\wbin\az.cmd`;
+  const SHELL = String.raw`C:\Windows\System32\cmd.exe`;
+
+  test("win32: /d /s /c with one outer quote pair around the quoted script path, passed verbatim", () => {
+    expect(azSpawn(AZ86, AZ_TOKEN_ARGS, "win32", SHELL)).toEqual({
+      argv: [SHELL, "/d", "/s", "/c", `""${AZ86}" account get-access-token --resource ${COGNITIVE_SERVICES_RESOURCE} --output json"`],
+      windowsVerbatimArguments: true,
+    });
+  });
+
+  test("POSIX runs az directly; win32 refuses a missing shell, a quote or % in the path, and a metacharacter argument", () => {
+    expect(azSpawn("/usr/bin/az", ["account"], "linux", null)).toEqual({ argv: ["/usr/bin/az", "account"], windowsVerbatimArguments: false });
+    expect(() => azSpawn(AZ86, ["account"], "win32", null)).toThrow("cannot locate cmd.exe");
+    expect(() => azSpawn(String.raw`C:\a"b\az.cmd`, ["account"], "win32", SHELL)).toThrow("refusing an az path");
+    expect(() => azSpawn(String.raw`C:\%TEMP%\az.cmd`, ["account"], "win32", SHELL)).toThrow("refusing an az path");
+    for (const bad of ["a&b", "a|b", "a b", "a>b", "(x)", "a^b", "%PATH%", "a\"b", ""]) {
+      expect(() => azSpawn(AZ86, ["account", bad], "win32", SHELL)).toThrow("refusing an argument");
+    }
+  });
+
+  test.skipIf(process.platform !== "win32")("a real .cmd under a folder named `a (x86)` runs with its arguments", () => {
+    const root = mkdtempSync(join(tmpdir(), "lucid-az-"));
+    try {
+      const dir = join(root, "a (x86)");
+      mkdirSync(dir);
+      const az = join(dir, "az.cmd");
+      writeFileSync(az, "@echo lucid-az-marker %*\r\n");
+      const shell = systemShell(envValue(process.env, "ComSpec"), envValue(process.env, "SystemRoot"));
+      const { argv, windowsVerbatimArguments } = azSpawn(az, AZ_TOKEN_ARGS, "win32", shell);
+      const r = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe", windowsVerbatimArguments });
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout.toString().trim()).toBe(`lucid-az-marker ${AZ_TOKEN_ARGS.join(" ")}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

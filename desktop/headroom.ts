@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { load, save } from "./settings_store.ts";
+import { requireProgram } from "./exe_path.ts";
 
 export const HEADROOM_PORT = 8787;
 export const HEADROOM_URL = `http://localhost:${HEADROOM_PORT}`;
@@ -35,7 +36,7 @@ function headroomBin(): string {
     join(homedir(), ".local", "bin", `headroom${exe}`),
     join(homedir(), ".bun", "bin", `headroom${exe}`),
   ]) if (existsSync(c)) return c;
-  return "headroom";
+  return requireProgram("headroom"); // P-SEC.SPAWNPATH1 (ADR-0833): by absolute path, never the bare name
 }
 
 export interface HeadroomStatus {

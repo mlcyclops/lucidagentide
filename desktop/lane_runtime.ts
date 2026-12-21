@@ -103,7 +103,7 @@ export class LaneRuntime {
   #plan(): { dirs: string[]; files: string[] } {
     return {
       dirs: ["repo", this.#pythonDir],
-      // P-SANDBOX.21 (ADR-0811): a contained held lane runs under the MXC executor, so the copy carries it too.
+      // P-SANDBOX.21 (ADR-0826): a contained held lane runs under the MXC executor, so the copy carries it too.
       files: [join("runtimes", `bun${this.#exe}`), ...(this.#platform === "win32" ? [join("mxc", `${this.#platform}-${this.#arch}`, "wxc-exec.exe")] : [])],
     };
   }
@@ -194,7 +194,7 @@ export class LaneRuntime {
     return dest;
   }
 
-  /** P-SANDBOX.21 (ADR-0811): on Windows, the copy's root gets the read-and-execute entry for ALL APPLICATION
+  /** P-SANDBOX.21 (ADR-0826): on Windows, the copy's root gets the read-and-execute entry for ALL APPLICATION
    *  PACKAGES (S-1-15-2-1) that the installer puts on the install folder, inherited by every file copied in after.
    *  A container can then list the copy's folders: an MXC read-only grant opens files but cannot list folders,
    *  and bun lists folders to resolve modules, so a held lane could not start contained without it. A failure

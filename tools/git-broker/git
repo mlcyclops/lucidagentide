@@ -2,7 +2,7 @@
 # Copyright (c) 2026 TechLead 187 LLC
 # SPDX-License-Identifier: BUSL-1.1
 #
-# P-SANDBOX.20 (ADR-0810, amendment 1): the contained agent's `git` for sh and bash callers (the agent's bash
+# P-SANDBOX.20 (ADR-0825, amendment 1): the contained agent's `git` for sh and bash callers (the agent's bash
 # tool, Git Bash). Both pick this file before git.cmd in the same directory. git.cmd runs under cmd.exe, which
 # cannot keep a UNC working directory: from a workspace on a network share (\\server\share\...) it starts in
 # C:\Windows, the shim sends that as the cwd, and the broker refuses it as outside the workspace. bun keeps the

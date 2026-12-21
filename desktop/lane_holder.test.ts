@@ -201,7 +201,7 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     expect(pool.all()).toEqual([]);
   }, TIMEOUT);
 
-  // P-SANDBOX.21 (ADR-0811): a held lane is contained after its spawn is mapped, and the holder runs what the
+  // P-SANDBOX.21 (ADR-0826): a held lane is contained after its spawn is mapped, and the holder runs what the
   // sandbox returned (here a script that prints a marker in place of one that does not exist).
   test("the holder runs the spawn the sandbox returns", async () => {
     const pool = holderFolder();

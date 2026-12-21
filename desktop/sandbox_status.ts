@@ -35,7 +35,7 @@ export interface SandboxState {
   disclosed: boolean;
   platform: string;
   /** Non-null ⇒ exec is fail-closed BLOCKED for this session, and why (managed policy requires isolation and
-   *  none is available, or verified user folders need a container the agent could not start in, ADR-0812). */
+   *  none is available, or verified user folders need a container the agent could not start in, ADR-0827). */
   execBlocked: string | null;
   /** true ⇒ subprocess egress is routed through the mediated loopback proxy this session (ADR-0166). */
   proxied: boolean;
@@ -71,7 +71,7 @@ export function setSandboxState(s: SandboxState): void {
   current = s;
 }
 
-/** ADR-0812: the posture of an agent refused because verified user folders need a container it could not
+/** ADR-0827: the posture of an agent refused because verified user folders need a container it could not
  *  start in. `execBlocked` names the folders and the way out, for the panel and the start error alike. */
 export function folderGrantRefusal(folders: readonly string[], reason: string, platform: string, at: string): SandboxState {
   const execBlocked = `folder grants require isolation, but ${reason}. Revoke ${folders.join(", ")} in Security to start.`;

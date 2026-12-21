@@ -7,7 +7,25 @@
 // summarizing what the remote asked, and picking an approve option only when policy = "allow".
 
 import { test, expect } from "bun:test";
-import { permissionRequestSummary, pickApproveOption } from "./acp_client.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AcpAgentClient, permissionRequestSummary, pickApproveOption } from "./acp_client.ts";
+
+test("P-SEC.SPAWNPATH1: a remote command found only in its working folder, or given as a relative path, never runs", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "lucid-remote-plant-"));
+  try {
+    const name = "lucid-remote-plant-agent";
+    writeFileSync(join(cwd, process.platform === "win32" ? `${name}.exe` : name), "x", { mode: 0o755 });
+    const bare = new AcpAgentClient({ command: name, args: ["acp"], cwd });
+    await expect(bare.connect()).rejects.toThrow(`${name} is not installed`);
+    await expect(bare.connect()).rejects.toThrow("is not installed"); // refused again, not a cached spawn
+    const relative = new AcpAgentClient({ command: `.${process.platform === "win32" ? "\\" : "/"}${name}`, args: ["acp"], cwd });
+    await expect(relative.connect()).rejects.toThrow("is not installed");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 test("permissionRequestSummary extracts the toolCall title, then kind, else a generic label", () => {
   expect(permissionRequestSummary({ toolCall: { title: "rm -rf /" } })).toBe("rm -rf /");

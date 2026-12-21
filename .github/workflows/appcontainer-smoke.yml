@@ -27,7 +27,7 @@ jobs:
       - name: Build the helper
         run: |
           bun install
-          bun build tools/appcontainer/lucid_appcontainer.ts --compile --outfile bin/lucid-appcontainer.exe
+          bun build tools/appcontainer/lucid_appcontainer.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile bin/lucid-appcontainer.exe
       - name: Contained omp must boot
         shell: pwsh
         run: ./harness/scripts/appcontainer_smoke.ps1

@@ -13,6 +13,7 @@
 
 import { join } from "node:path";
 import { engineExeName } from "./engine_launch.ts";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 /** The staged install leaf. The SPACE is deliberate: "Program Files" has one, and spawn/path quoting
  *  bugs around it are a classic Windows failure class this smoke should also catch. */
@@ -63,13 +64,13 @@ export function requiredLayout(platform: NodeJS.Platform): string[] {
  * POSIX (a dev mac/linux running the demo): chmod -R a-w is the same semantic.
  */
 export function hardenPlan(root: string, user: string, platform: NodeJS.Platform): string[][] {
-  if (platform === "win32") return [["icacls", root, "/deny", `${user}:(OI)(CI)(WD,AD,WEA,WA,DE,DC)`, "/T", "/C", "/Q"]];
+  if (platform === "win32") return [[system32Exe("icacls.exe"), root, "/deny", `${user}:(OI)(CI)(WD,AD,WEA,WA,DE,DC)`, "/T", "/C", "/Q"]];
   return [["chmod", "-R", "a-w", root]];
 }
 
 /** Undo hardenPlan so the staged tree can be deleted. */
 export function restorePlan(root: string, user: string, platform: NodeJS.Platform): string[][] {
-  if (platform === "win32") return [["icacls", root, "/remove:d", user, "/T", "/C", "/Q"]];
+  if (platform === "win32") return [[system32Exe("icacls.exe"), root, "/remove:d", user, "/T", "/C", "/Q"]];
   return [["chmod", "-R", "u+w", root]];
 }
 

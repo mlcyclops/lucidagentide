@@ -71,15 +71,17 @@ test("the writer round-trips the manifest and reports, rather than throws, when 
 // userData also holds settings, logs and the Windows safeStorage key. The only other file the uninstaller
 // may delete is the P-TUI.2 `lucid.cmd` forwarder, and only one carrying our marker: a lucid.cmd the user
 // wrote themselves must survive.
-test("the NSIS uninstaller deletes only the manifest and a marked CLI forwarder, wired for both flavors", () => {
+test("the NSIS uninstaller deletes only the manifest, a marked CLI forwarder and the LOCALAPPDATA crash-dumps folders, wired for both flavors", () => {
   const nsh = readFileSync(join(import.meta.dir, "build", "installer.nsh"), "utf8");
   const code = nsh.split(/\r?\n/).filter((l) => !l.trimStart().startsWith("#")).join("\n");
   expect(code).toContain(`!define LUCID_AGENT_MANIFEST "${LOCAL_AGENT_MANIFEST_FILE}"`);
   const deletes = code.match(/^\s*(Delete|RMDir)\b.*$/gm) ?? [];
   const manifest = /^\s*Delete "[^"]*\\\$\{LUCID_AGENT_MANIFEST\}(\.\*\.tmp)?"$/;
   const forwarder = /^\s*Delete "\$\{LUCID_CLI_FORWARDER\}"$/;
+  // ADR-0748: only the crash-dumps subfolder under LOCALAPPDATA, never the data dir that holds it.
+  const dumps = /^\s*RMDir \/r "\$LOCALAPPDATA\\(\$\{LUCID_DATA_DIR_NAME\}|\$R1)\\crash-dumps"$/;
   expect(deletes.filter((l) => manifest.test(l)).length).toBeGreaterThan(0);
-  for (const line of deletes) expect(manifest.test(line) || forwarder.test(line)).toBe(true);
+  for (const line of deletes) expect(manifest.test(line) || forwarder.test(line) || dumps.test(line)).toBe(true);
 
   // The forwarder delete is reachable only past the marker comparison, and the comparison reads exactly
   // as many characters as the marker the app writes (a length drift would never match, or match a prefix).

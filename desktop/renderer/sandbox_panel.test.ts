@@ -46,7 +46,7 @@ test("fail-closed exec-blocked renders the red posture with the reason and auto-
   expect(h).toContain('class="acc open"');
 });
 
-test("ADR-0812: a start refused for a granted folder shows the folder and the way out, not a managed-policy claim", () => {
+test("ADR-0827: a start refused for a granted folder shows the folder and the way out, not a managed-policy claim", () => {
   const refused = folderGrantRefusal(["D:\\Data", "E:\\Out"], "the contained agent runtime exited 1", "win32", "t");
   const h = renderSandboxSection({ state: refused, egressBlocks: [] });
   expect(h).toContain("sbx-row bad");
