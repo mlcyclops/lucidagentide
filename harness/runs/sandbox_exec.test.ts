@@ -9,6 +9,8 @@
 // rule for network-off profiles on a passthrough backend. Hermetic: `which` is injected everywhere.
 
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   appContainerArgs,
   AppContainerBackend,
@@ -21,6 +23,7 @@ import {
   discoverGitRoot,
   hostGitPath,
   laneContainmentRefusal,
+  lanePosture,
   WINDOWS_COMMAND_LINE_MAX,
   windowsCommandLineLength,
   windowsCommandLineVerdict,
@@ -336,6 +339,34 @@ test("carriedAgentEnv (P-SANDBOX.21): the engine's namespaces and its vault cred
   });
 });
 
+// ADR-0826 amendment 3: the variables the engine sets for omp outside its own LUCID_/PI_/OMP_ namespaces, read from
+// where it sets them, so a new one that would never reach an MXC container fails here instead of silently. AskSage's
+// come from Settings (settings_store applyEnv / setAsksage): without ASKSAGE_BASE_URL a contained session on another
+// tenant called the default endpoint. PATH is the sandbox's own (agentSandboxCtx, broker shim first); provider keys
+// ride by name through LUCID_VAULT_REDACT_NAMES (above).
+test("carriedAgentEnv (P-SANDBOX.21, ADR-0826 amendment 3): every variable the engine sets for omp reaches the MXC container, AskSage's included", () => {
+  const ENGINE_SET_UNPREFIXED = ["ASKSAGE_BASE_URL", "ASKSAGE_DATASETS", "ASKSAGE_PERSONA", "ASKSAGE_QUERY_MODEL", "SCANNER_PYTHON"];
+  const desktop = join(import.meta.dir, "..", "..", "desktop");
+  const set = new Set<string>();
+  for (const f of ["settings_store.ts", "acp_backend.ts", "dev.ts"]) for (const m of readFileSync(join(desktop, f), "utf8").matchAll(/process\.env\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
+  for (const m of readFileSync(join(desktop, "runtime.ts"), "utf8").matchAll(/\benv\.([A-Z][A-Z0-9_]*)\s*=(?!=)/g)) set.add(m[1]!);
+  set.delete("PATH");
+  expect([...set].filter((k) => !/^(LUCID|PI|OMP)_/.test(k)).sort()).toEqual(ENGINE_SET_UNPREFIXED);
+  const env = Object.fromEntries([...set].map((k) => [k, `set-${k}`]));
+  expect(carriedAgentEnv({ ...env, Path: "C:\\x", USERPROFILE: "C:\\Users\\me" })).toEqual(env);
+});
+
+test("lanePosture (P-SANDBOX.21, ADR-0826 amendment 3): a lane follows the main session's actual posture", () => {
+  const contained = { isolated: true, disclosed: false, execBlocked: null };
+  const fellBack = { isolated: false, disclosed: true, execBlocked: null }; // the main session's own runtime check failed
+  const blocked = { isolated: false, disclosed: false, execBlocked: "managed policy requires runtime isolation, but omp exited 1" };
+  expect(lanePosture(fellBack, false)).toBe("passthrough"); // the lane runs the same disclosed passthrough
+  expect(lanePosture(contained, false)).toBe("contain"); // its own failed check then refuses it by name
+  expect(lanePosture(blocked, true)).toBe("contain");
+  expect(lanePosture(null, false)).toBe("contain"); // no main session yet: nothing to follow outside the sandbox
+  expect(lanePosture(fellBack, true)).toBe("contain"); // managed policy never lets a lane run the passthrough
+});
+
 test("windowsCommandLineLength (P-SANDBOX.21) bounds the command line from above, so a too-long contained spawn is caught before it runs", () => {
   const argv = ["C:\\mxc\\wxc-exec.exe", "--config-base64", "QUJD", "--", "omp", "say \"hi\""];
   const quoted = argv.map((a) => `"${a.replace(/(["\\])/g, "\\$1")}"`).join(" ");
@@ -354,7 +385,7 @@ test("P-SANDBOX.21 (ADR-0826 amendment 2): a lane whose agent cannot start in th
   // line), and the refusal names the runtime, the measured cause and the two ways forward.
   const byDefault = laneContainmentRefusal("lane-1", "mxc", verdict.reason, false);
   expect(byDefault).toStartWith('agent "lane-1" was not started: it could not start inside the MXC container (the contained command line would be ');
-  expect(byDefault).toContain("does not run an agent outside the sandbox");
+  expect(byDefault).toContain("runs an agent outside the sandbox only when the main session itself runs outside it");
   expect(byDefault).toContain("turn the Windows sandbox off in the Security panel");
   expect(laneContainmentRefusal("lane-1", "appcontainer", "omp exited 1", true)).toBe('agent "lane-1" was not started: managed policy requires runtime isolation, but it could not start inside the AppContainer: omp exited 1');
 });

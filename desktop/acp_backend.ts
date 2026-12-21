@@ -56,13 +56,13 @@ import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; /
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
-import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
 import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
 import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0826)
 import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
 import { ensureEgressProxy } from "../harness/runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
-import { setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
+import { sandboxStatus, setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
 import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { approveFolder, managedPolicyFolderPlan, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
@@ -550,21 +550,27 @@ async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok:
 /** P-SANDBOX.21 (ADR-0826): a fleet lane's omp spawn, contained the way the main session's is. `copy` is the lane
  *  runtime copy the spawn was mapped onto (P-HOLDER.2), null when it runs from the install or a checkout.
  *  No isolating runtime (or the Off switch): the spawn unchanged, the disclosed passthrough lanes always were.
- *  Amendment 2: a runtime the agent cannot start in (the runtime check failed, the Windows command-line limit
- *  included) refuses the lane by name, with or without managed policy: a lane never runs uncontained beside a main
- *  session the Security panel shows as isolated. `release` deletes the MXC request file once the child has read it
- *  (the caller calls it on the child's first output or its end). */
+ *  Amendment 3: a lane follows the main session's actual posture (lanePosture). While the main session runs as the
+ *  disclosed passthrough because its own runtime check failed, the lane does too. Otherwise a runtime the lane's agent
+ *  cannot start in (its runtime check failed, the Windows command-line limit included) refuses the lane by name, with
+ *  or without managed policy (amendment 2). `spawn.env` is the lane's whole environment (the fleet passes it without the
+ *  engine's agent token). `release` deletes the MXC request file once the child has read it (the caller calls it on
+ *  the child's first output or its end). */
 export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: string, copy: string | null): Promise<HeldSpawn> {
   const { profileCaps, res } = resolveAgentSandbox();
   if (!res.ok) throw new Error(`agent "${laneId}" was not started: ${res.reason}`);
   if (!res.backend.isolates) return spawn;
+  const requireIso = managedRequireIsolation(managedConfig().config);
+  if (lanePosture(sandboxStatus().state, requireIso) === "passthrough") {
+    console.error(`[sandbox] agent "${laneId}" runs as the disclosed passthrough, like the main session, whose agent could not start inside the container (ADR-0826 amendment 3)`);
+    return spawn;
+  }
   const proxy = profileCaps.canNetwork ? await agentEgressProxy() : undefined;
   const roots: AgentRuntimeRoots = copy
     ? { repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
-    : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...spawn.env } };
+    : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: spawn.env };
   const ctx = agentSandboxCtx(res, spawn.cmd, cwd, proxy, roots);
   const d = wrapForProfile({ argv: [spawn.cmd, ...spawn.args], caps: profileCaps, ctx, resolution: res });
-  const requireIso = managedRequireIsolation(managedConfig().config);
   if (d.action === "refuse") throw new Error(`agent "${laneId}" was not started: ${d.reason}`);
   const runtime = res.backend.name;
   const request = runtime === "mxc" ? mxcRequestFileOf(d.plan.args) : null;
@@ -1186,7 +1192,8 @@ class Backend {
     }
     // P-SANDBOX.10 (ADR-0387): presence and a stdio round trip are not "chat works". Before committing
     // to the AppContainer, prove the REAL runtime boots through the SAME wrap. A failure keeps chat up on
-    // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged.
+    // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged. P-SANDBOX.21
+    // (ADR-0826 amendment 3): fleet lanes follow the posture recorded here (containLaneSpawn, lanePosture).
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
       const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
       if (!verdict.ok) {

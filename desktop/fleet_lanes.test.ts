@@ -9,6 +9,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import { CHANNEL_ENV } from "../harness/omp/engine_channel.ts";
 import { FleetLaneManager, type LaneEvent } from "./fleet_lanes.ts";
 import type { SystemSnapshot } from "./system_profile.ts";
 import { DurationHistory } from "./turn_progress.ts";
@@ -91,6 +92,35 @@ test("a lane runs the spawn the sandbox returns for it, with its own id and fold
   expect(r.lane!.status).toBe("awaiting-input");
   expect(seen).toEqual([{ laneId: r.lane!.id, cmd: "bun", args: [join(import.meta.dir, "no-such-agent.ts")], cwd: import.meta.dir, copy: null }]);
   expect(released).toBe(1);
+}, TIMEOUT);
+
+// ADR-0826 amendment 3: a contained lane that is this engine's own child (no holder) gets a channel key the engine
+// knows it by, and no agent token: its git then runs in its own folder, never in the main workspace.
+test("a contained lane with no holder calls back on its own channel, without the engine's agent token", async () => {
+  const token = "e".repeat(64);
+  const before = process.env.LUCID_GIT_URL;
+  process.env.LUCID_GIT_URL = `http://127.0.0.1:9/api/git/exec?t=${token}`;
+  try {
+    const envs: Record<string, string | undefined>[] = [];
+    live = new FleetLaneManager({
+      argv: () => ({ cmd: "bun", args: [FAKE] }),
+      contain: async (_laneId, spawn) => { envs.push(spawn.env); return spawn; },
+      masterModel: () => "master-model-a",
+      sample: async () => healthy,
+    });
+    const r = await live.spawn({ cwd: import.meta.dir });
+    expect(r.ok).toBe(true);
+    const env = envs[0]!;
+    expect(env.LUCID_GIT_URL).toBe("http://127.0.0.1:9/api/git/exec?t=");
+    expect(Object.values(env).some((v) => v?.includes(token))).toBe(false);
+    const key = env[CHANNEL_ENV]!;
+    expect(live.channels.knows(r.lane!.id, key)).toBe(true);
+    expect(live.laneGitScope(r.lane!.id)).toEqual({ folder: import.meta.dir, worktree: null });
+    await live.remove(r.lane!.id, true).ended;
+    expect(live.channels.knows(r.lane!.id, key)).toBe(false); // its channel ends with it
+  } finally {
+    if (before === undefined) delete process.env.LUCID_GIT_URL; else process.env.LUCID_GIT_URL = before;
+  }
 }, TIMEOUT);
 
 test("a lane the sandbox refuses is a named refusal and leaves no orphan lane", async () => {

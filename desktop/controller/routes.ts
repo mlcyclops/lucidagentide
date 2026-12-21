@@ -37,7 +37,8 @@ import type { EventName } from "../../harness/contracts.ts";
 import type { GateDecision } from "../../harness/security/gate.ts";
 import { Telemetry, type EventSink } from "../../harness/telemetry/events.ts";
 import type { LaneEvent, LaneTurnRecord, LaneView } from "../fleet_lanes.ts";
-import { closeLaneWorktree, createRemoteLaneWorktree, removeLaneWorktree } from "../lane_worktree.ts";
+import type { EngineWorktree } from "../git_broker.ts";
+import { closeLaneWorktree, createRemoteLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "../lane_worktree.ts";
 import type { ControllerLane, ControllerLaneStore } from "./lane_store.ts";
 import { controllerOpenApi } from "./openapi.ts";
 import { DEFAULT_APPROVAL_HOURS, MAX_APPROVAL_HOURS, p256FromSpki, verifyRemoteDecision, type RemoteAsk } from "./remote_policy.ts";
@@ -68,7 +69,7 @@ export interface ControllerDeps {
   /** ADR-0501: what each controller lane needs to come back after an engine restart. */
   lanes: ControllerLaneStore;
   fleet: {
-    spawn(opts: { cwd: string; id: string; name?: string; model?: string; supervised: true; remote?: { approvalHours: number; offTask: boolean }; resume?: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } }): Promise<{ ok: boolean; lane?: LaneView; reason?: string }>;
+    spawn(opts: { cwd: string; id: string; name?: string; model?: string; supervised: true; remote?: { approvalHours: number; offTask: boolean }; resume?: { sessionId: string; transcript: LaneTurnRecord[]; turns: number }; worktree?: EngineWorktree | null }): Promise<{ ok: boolean; lane?: LaneView; reason?: string }>;
     /** `ended` settles once the lane's agent is confirmed ended (a held lane: its holder too). */
     remove(laneId: string, force: boolean): { ok: boolean; reason?: string; ended?: Promise<void> };
     pendingAsk(laneId: string): RemoteAsk | null;
@@ -294,7 +295,8 @@ export async function handleController(req: Request, path: string, pairing: Pair
     const wt = pairing.remote ? await createRemoteLaneWorktree(pairing.workspace, id) : null;
     if (wt && !wt.ok) return reply(503, { ok: false, error: wt.reason });
     const cwd = wt?.ok ? wt.laneCwd : pairing.workspace;
-    const r = await deps.fleet.spawn({ id, cwd, ...(b.name ? { name: b.name } : {}), ...(b.model ? { model: b.model } : {}), supervised: true, ...(pairing.remote ? { remote: { approvalHours: pairing.remote.approvalHours, offTask: pairing.remote.offTask } } : {}) });
+    const worktree = wt?.ok ? laneWorktreeRecord(wt) : null; // P-SANDBOX.21 (ADR-0826 amendment 3): for the git broker
+    const r = await deps.fleet.spawn({ id, cwd, ...(b.name ? { name: b.name } : {}), ...(b.model ? { model: b.model } : {}), supervised: true, ...(pairing.remote ? { remote: { approvalHours: pairing.remote.approvalHours, offTask: pairing.remote.offTask } } : {}), ...(worktree ? { worktree } : {}) });
     if (!r.ok || !r.lane) {
       if (wt?.ok) await removeLaneWorktree(wt);
       return reply(503, { ok: false, error: r.reason ?? "lane did not start" });
@@ -490,6 +492,7 @@ export async function restoreControllerLanes(deps: ControllerDeps): Promise<stri
       id: rec.id, cwd: rec.cwd, name: rec.name, model: rec.model, supervised: true,
       ...(pairing.remote ? { remote: { approvalHours: pairing.remote.approvalHours, offTask: pairing.remote.offTask } } : {}),
       ...(rec.sessionId ? { resume: { sessionId: rec.sessionId, transcript, turns: rec.turns } } : {}),
+      ...(rec.worktree ? { worktree: laneWorktreeRecord(rec.worktree) } : {}), // ADR-0826 amendment 3: the engine's own record
     });
     if (!r.ok || !r.lane) {
       const review = await retireLane(deps, rec.id, pairing.id, "ended: it could not start again after an engine restart");

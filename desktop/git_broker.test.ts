@@ -5,7 +5,7 @@
 // user's full reach, so each test here is a way the contained agent could turn it into a confused deputy.
 
 import { describe, expect, test } from "bun:test";
-import { brokerEnv, brokerScope, findRepo, forcedConfig, planGitCall, pushUpstreamCalls, refusedConfigKey, refusedGitCall } from "./git_broker.ts";
+import { brokerEnv, brokerScope, findRepo, forcedConfig, isEngineWorktree, planGitCall, pushUpstreamCalls, refusedConfigKey, refusedGitCall, worktreeRecord } from "./git_broker.ts";
 
 const WS = "C:\\Users\\U\\ws";
 const plan = (argv: string[], cwd = WS) => planGitCall(argv, cwd, WS);
@@ -66,17 +66,17 @@ describe("paths stay inside the workspace", () => {
 describe("P-SANDBOX.21 (ADR-0826 amendment 2): a held lane's git is confined to its own folder", () => {
   const LANE = "D:\\lanes\\lane-1"; // outside the main workspace WS
   const folders: Record<string, string> = { "lane-1": LANE, "lane-2": `${WS}\\sub` };
-  const laneFolder = (id: string) => folders[id] ?? null;
+  const laneFolder = (id: string) => { const folder = folders[id]; return folder ? { folder, worktree: null } : null; };
   // The plan as dev.ts runs it: the scope picks the workspace, then the broker plans inside it.
-  const laneCall = (laneId: string | null, argv: string[], cwd: string) => {
-    const scope = brokerScope({ laneId, cwd }, laneFolder, WS);
+  const laneCall = (laneId: string | null, argv: string[], cwd: string, target = laneId ?? "master") => {
+    const scope = brokerScope({ laneId, target, cwd }, laneFolder, WS);
     if (!scope.ok) return scope.reason;
     const r = planGitCall(argv, cwd, scope.workspace);
     return r.ok ? null : r.reason;
   };
 
   test("(a) a lane outside the main workspace runs git in its own folder", () => {
-    expect(brokerScope({ laneId: "lane-1", cwd: `${LANE}\\pkg` }, laneFolder, WS)).toEqual({ ok: true, workspace: LANE });
+    expect(brokerScope({ laneId: "lane-1", target: "lane-1", cwd: `${LANE}\\pkg` }, laneFolder, WS)).toEqual({ ok: true, workspace: LANE, worktree: null });
     expect(laneCall("lane-1", ["status"], LANE)).toBeNull();
     expect(laneCall("lane-1", ["add", "src\\a.ts"], `${LANE}\\pkg`)).toBeNull();
     // Confined to the main workspace (the behavior this replaces), the same call was refused.
@@ -95,8 +95,63 @@ describe("P-SANDBOX.21 (ADR-0826 amendment 2): a held lane's git is confined to 
 
   test("a lane this engine does not run gets no folder; the main session keeps the main workspace", () => {
     expect(laneCall("lane-9", ["status"], LANE)).toContain('agent "lane-9" is not running in this engine');
-    expect(brokerScope({ laneId: null, cwd: `${WS}\\repo` }, laneFolder, WS)).toEqual({ ok: true, workspace: WS });
+    expect(brokerScope({ laneId: null, target: "master", cwd: `${WS}\\repo` }, laneFolder, WS)).toEqual({ ok: true, workspace: WS, worktree: null });
     expect(refusedGitCall(["push"], "why")).toEqual({ code: 128, stdout: new Uint8Array(), stderr: "lucid-git: refused: why\n", refused: "why", sub: "push" });
+  });
+
+  // Amendment 3: a lane that came by the engine's agent token (it skipped its channel) would have been scoped to the
+  // main workspace. A call that names a lane this engine runs, without that lane's channel, runs nowhere.
+  test("a call with the agent token that names a running lane is refused, never run in the main workspace", () => {
+    expect(laneCall(null, ["reset", "--hard"], `${WS}\\repo`, "lane-2")).toBe('agent "lane-2" runs git over its own channel to LUCID; this call came without it, and LUCID does not run it in the main workspace');
+    expect(laneCall(null, ["status"], LANE, "lane-1")).toContain("runs git over its own channel");
+    // The main session (and a shim that names nobody) keeps the main workspace.
+    expect(laneCall(null, ["status"], `${WS}\\repo`, "master")).toBeNull();
+    expect(laneCall(null, ["status"], `${WS}\\repo`, "unknown")).toBeNull();
+  });
+});
+
+describe("P-SANDBOX.21 (ADR-0826 amendment 3): a lane's git in the worktree the engine created for it", () => {
+  const REPO = "C:\\Users\\U\\repo";
+  const TOP = "C:\\Users\\U\\repo.lucid-worktrees\\fix-a1b2c3";
+  const wt = worktreeRecord(REPO, TOP);
+  const real: Record<string, "dir" | "file" | "reparse"> = {
+    [`${TOP}\\.git`]: "file", [`${REPO}\\.git`]: "dir", [`${REPO}\\.git\\worktrees`]: "dir", [`${REPO}\\.git\\worktrees\\fix-a1b2c3`]: "dir",
+  };
+  // What `git worktree add` writes, with forward slashes.
+  const io = (gitfile: string, kinds = real) => ({ kind: (p: string) => kinds[p] ?? null, read: (p: string) => (p === `${TOP}\\.git` ? gitfile : null) });
+  const made = "gitdir: C:/Users/U/repo/.git/worktrees/fix-a1b2c3\n";
+
+  test("the recorded worktree's gitfile is accepted, and git runs on the recorded directories", () => {
+    expect(wt).toEqual({ top: TOP, gitDir: `${REPO}\\.git\\worktrees\\fix-a1b2c3`, commonDir: `${REPO}\\.git` });
+    expect(findRepo(`${TOP}\\src`, TOP, io(made), wt)).toEqual({ top: TOP, gitDir: wt.gitDir, commonDir: wt.commonDir });
+    // The lane's folder can be a subfolder the user picked inside the repo: the worktree's top is above it.
+    expect(findRepo(`${TOP}\\pkg\\a`, `${TOP}\\pkg`, io(made), wt)).toEqual({ top: TOP, gitDir: wt.gitDir, commonDir: wt.commonDir });
+    const env = brokerEnv({}, { gitDir: wt.gitDir, commonDir: wt.commonDir, workTree: TOP, proxyUrl: null });
+    expect([env.GIT_DIR, env.GIT_COMMON_DIR, env.GIT_WORK_TREE]).toEqual([wt.gitDir, wt.commonDir, TOP]);
+  });
+
+  test("a gitfile the lane rewrote to point anywhere else is refused, and never followed", () => {
+    for (const forged of ["gitdir: C:/Users/U/secret/.git\n", "gitdir: C:/Users/U/repo/.git\n", "gitdir: ../../repo/.git/worktrees/other\n"]) {
+      const r = findRepo(TOP, TOP, io(forged), wt);
+      expect(r).toEqual({ refuse: expect.stringContaining(`not to ${wt.gitDir}, the git directory of the worktree LUCID created for this agent; LUCID never follows a gitfile anywhere else`) });
+    }
+    expect(findRepo(TOP, TOP, io("ref: nothing"), wt)).toEqual({ refuse: `${TOP}\\.git does not name a git directory` });
+  });
+
+  test("a gitfile anywhere but the recorded worktree, or with no record, is refused by name; so is a linked repository folder", () => {
+    const other = "C:\\Users\\U\\repo.lucid-worktrees\\other-d4e5f6";
+    expect(findRepo(other, other, { kind: (p) => (p === `${other}\\.git` ? "file" : null), read: () => made }, wt)).toEqual({ refuse: expect.stringContaining(`${other} is not the worktree LUCID created for this agent`) });
+    expect(findRepo(TOP, TOP, io(made))).toEqual({ refuse: expect.stringContaining("is a gitfile (a linked worktree or a submodule)") });
+    expect(findRepo(TOP, TOP, io(made, { ...real, [`${REPO}\\.git\\worktrees`]: "reparse" }), wt)).toEqual({ refuse: `${REPO}\\.git\\worktrees is a link; LUCID runs git on this worktree only through real directories` });
+    const pruned = Object.fromEntries(Object.entries(real).filter(([p]) => p !== wt.gitDir));
+    expect(findRepo(TOP, TOP, io(made, pruned), wt)).toEqual({ refuse: `${wt.gitDir} is missing, so the worktree LUCID created for this agent is no longer registered in its repository` });
+  });
+
+  test("a held lane's record from disk counts only when it is one the engine makes", () => {
+    expect(isEngineWorktree(wt)).toBe(true);
+    expect(isEngineWorktree({ ...wt, gitDir: "C:\\Users\\U\\secret\\.git" })).toBe(false);
+    expect(isEngineWorktree({ ...wt, commonDir: "C:\\Users\\U\\secret" })).toBe(false);
+    expect(isEngineWorktree(null)).toBe(false);
   });
 });
 
@@ -168,7 +223,7 @@ describe("forced overrides and environment", () => {
 describe("findRepo", () => {
   const kinds = (m: Record<string, "dir" | "file" | "reparse">) => ({ kind: (p: string) => m[p] ?? null });
   test("walks up to the repo, but never above the workspace", () => {
-    expect(findRepo(`${WS}\\src\\a`, WS, kinds({ [`${WS}\\.git`]: "dir" }))).toEqual({ top: WS, gitDir: `${WS}\\.git` });
+    expect(findRepo(`${WS}\\src\\a`, WS, kinds({ [`${WS}\\.git`]: "dir" }))).toEqual({ top: WS, gitDir: `${WS}\\.git`, commonDir: `${WS}\\.git` });
     expect(findRepo(`${WS}\\src`, WS, kinds({ "C:\\Users\\U\\.git": "dir" }))).toBeNull();
   });
   test("a gitfile, a linked .git, or a commondir redirect is refused", () => {

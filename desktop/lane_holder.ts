@@ -24,7 +24,8 @@ import { dlopen, FFIType, ptr, type Library } from "bun:ffi";
 import { hmacSha256, randomBytes } from "../harness/crypto/fips_crypto.ts";
 import { CHANNEL_ENV, mintChannelKey } from "../harness/omp/engine_channel.ts";
 import { ENDPOINT_ENV, endpointPath, writeEngineEndpoint } from "../harness/omp/engine_endpoint.ts";
-import { LaneChannels } from "./lane_channel.ts";
+import { LaneChannels, withoutAgentToken } from "./lane_channel.ts";
+import type { EngineWorktree } from "./git_broker.ts";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -406,6 +407,9 @@ export interface HeldLaneRecord {
   /** P-HOLDER.2 (ADR-0574): the lane runtime copy this lane's processes run from (its key), or null (or absent, a
    *  record from before it) when they run from the install folder. A copy a record names is never deleted. */
   runtime?: string | null;
+  /** P-SANDBOX.21 (ADR-0826 amendment 3): the worktree the engine created for the lane (P-FLEET.WT1), or null (or
+   *  absent, a record from before it). The git broker accepts that worktree's gitfile and no other. */
+  worktree?: EngineWorktree | null;
 }
 
 /** A held lane's command, arguments and environment. `release` (P-SANDBOX.21, ADR-0826 amendment 2), set by the
@@ -472,10 +476,14 @@ export class HolderPool {
     return this.runtime.cleanup(inUse);
   }
 
-  /** Start a holder for `laneId` running `cmd args` in `cwd` with `env` plus the lane's new channel key, and attach
+  /** Start a holder for `laneId` running `cmd args` in `cwd` with `given` plus the lane's new channel key, and attach
    *  to it from offset 0. LH-06: the attach token goes to the holder on its stdin (one line, then end of input),
-   *  never in an environment, so it is not in the holder's or the agent's process environment. */
-  async launch(laneId: string, cmd: string, args: string[], cwd: string, env: Record<string, string | undefined>, contain?: LaunchContain): Promise<LaunchedHolder> {
+   *  never in an environment, so it is not in the holder's or the agent's process environment. P-SANDBOX.21 (ADR-0826
+   *  amendment 3): nor is the engine's agent token. The lane calls back on its channel (engineFetch drops the `t` of
+   *  every URL anyway), and a token in its environment would let a call without the channel headers act as the main
+   *  session (host git in the main workspace), so it is taken out before the mapping and the sandbox see the environment. */
+  async launch(laneId: string, cmd: string, args: string[], cwd: string, given: Record<string, string | undefined>, contain?: LaunchContain): Promise<LaunchedHolder> {
+    const env = withoutAgentToken(given);
     const holderId = `${laneId}-${randomBytes(2).toString("hex")}`;
     if (!HOLDER_ID_RE.test(holderId)) throw new Error(`lane id "${laneId}" cannot name a holder`);
     const token = randomBytes(32).toString("hex");
