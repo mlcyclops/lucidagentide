@@ -309,7 +309,9 @@ export function topModel<T extends { value: string }>(models: readonly T[], acce
 // scales). The old cross-family sort therefore put `gpt-6-astra` [6] above `claude-opus-5` [5] purely
 // because 6 > 5, which made the first model a new user ever sees an artifact of regex digit racing rather
 // than a decision. Landing a new flagship is now a deliberate one-line edit HERE, reviewed like any other
-// product choice, and can never be an emergent property of a number.
+// product choice, and can never be an emergent property of a number. P-MODEL.13 narrows that to new LINES:
+// a newer release of a line already listed (Opus 5.6 after 5.5) wins inside its own entry, comparing
+// versions of one line only, which is the comparison cmpModelsByLevel calls meaningful.
 
 /** P-MODEL.8: the ONE deliberate small-tier default, now the Google FALLBACK behind Gemini 4 Neon (the
  *  first Google entry in DEFAULT_MODEL_PREFERENCE, omp 19.4.1's own default Google model). When Neon is not
@@ -320,6 +322,14 @@ export function topModel<T extends { value: string }>(models: readonly T[], acce
  *  -tts, -live), which is why preferredDefaultModel exempts it from the small-model guard. */
 export const GEMINI_DEFAULT = /gemini-3[-.]8-flash(?![\w.-])/;
 
+/** P-MODEL.13 (ADR-0837): a DEFAULT_MODEL_PREFERENCE entry for whole Claude lines at major 5 and newer:
+ *  `claude-<line>-<major>` with an optional `[-.]<minor>`, end-anchored like every entry, so `-mini`,
+ *  `-fast`, dated snapshots and `-1m` variants never match. Opus 4.x stays below the GPT-6 entries through
+ *  its own entry; this floor is what keeps it there. */
+function claudeLinesFrom5(...lines: string[]): RegExp {
+  return new RegExp(`claude-(?:${lines.join("|")})-(?:[5-9]|[1-9]\\d)(?:[-.]\\d{1,2})?(?![\\w.-])`);
+}
+
 /** P-MODEL.2: the ordered list of ids we deliberately want a FRESH install to open on, best first.
  *  Matched UNANCHORED against the provider-stripped, lowercased id (`bareId`, hence no `i` flag), so a gov
  *  copy (`asksage-anthropic/google-claude-fable-5`) hits the same entry as the direct route and the two are
@@ -329,8 +339,12 @@ export const GEMINI_DEFAULT = /gemini-3[-.]8-flash(?![\w.-])/;
  *  deliberate exception, GEMINI_DEFAULT. Google sits below every Claude/GPT flagship, so a Gemini default
  *  only applies when no curated Anthropic/OpenAI model is on offer. */
 export const DEFAULT_MODEL_PREFERENCE: readonly RegExp[] = [
-  /claude-opus-5[-.]5(?![\w.-])/,                                       // Opus 5.5 (2026-09-22): Fable-5.1-level on most work, 40% cheaper to run than Opus 5
-  /claude-opus-5(?![\w.-])/,                                            // Opus 5: 1M ctx Anthropic flagship, the prior house default
+  // P-MODEL.13 (ADR-0837): a Claude entry names a LINE from a floor version up, not one release. Every
+  // survivor of one entry is ranked by cmpModelsByLevel, whose version tiebreak puts the newest first, so
+  // Opus 5.6 (2026-12-21) outranks Opus 5.5 and Opus 5, and the next Opus outranks 5.6 the day omp lists
+  // it, with no edit here. The cross-family order of the entries is still the deliberate decision P-MODEL.2
+  // asks for: a new LINE, or moving one line above another, stays a reviewed edit of this list.
+  claudeLinesFrom5("opus"),                                             // Opus 5 and newer: the house default line since Opus 5
   // GPT-6 tier codenames (omp 18.2.10, 2026-09-23): Astra is the flagship, Sol the mid tier, Luna the fast
   // tier. Three entries, not one, so a provider carrying Sol and Luna but not Astra defaults to Sol: a
   // single catch-all put Luna and Sol on one rank and left the pick to survivor order.
@@ -338,16 +352,12 @@ export const DEFAULT_MODEL_PREFERENCE: readonly RegExp[] = [
   /gpt-6(?:\.\d+)?-sol(?![\w.-])/,
   /gpt-6(?:\.\d+)?(?:-(?!mini|nano|lite|flash|oss|luna)[a-z]+)?(?![\w.-])/, // any other GPT-6 tier, and bare gpt-6
   /gpt-6(?:\.\d+)?-luna(?![\w.-])/,
-  // P-MODEL.10 (ADR-pending): Fable 5.2 / Mythos 5.2 (omp 18.18.6, $8/$40) replace the 5.1 pair here.
-  // Mythos 5.2 matches only when the account's model list carries it (Anthropic-verified orgs).
-  /claude-fable-5[-.]2(?![\w.-])/,                                      // Fable 5.2 (API-credit billed, see isApiOnlyModel)
-  /claude-mythos-5[-.]2(?![\w.-])/,                                     // Mythos 5.2, the same model for verified orgs
-  /claude-fable-5(?![\w.-])/,
-  // Sonnet 5.5 (omp 18.4.4, 2026-09-30): the balanced tier of the 5.5 family, directly above the Sonnet it
-  // supersedes and below every flagship entry. `[-.]` takes both `claude-sonnet-5-5` and the aggregators'
-  // `anthropic/claude-sonnet-5.5`; the Sonnet 5 entry below is end-anchored, so it never matches 5.5.
-  /claude-sonnet-5[-.]5(?![\w.-])/,
-  /claude-sonnet-5(?![\w.-])/,
+  // P-MODEL.10: Fable and Mythos (API-credit billed, see isApiOnlyModel) are one model sold under two names;
+  // Mythos is listed only to Anthropic-verified orgs, so it matches only when the account's list carries it.
+  // One entry for both lines: the newest version wins, and at the same version Fable sorts ahead of Mythos.
+  claudeLinesFrom5("fable", "mythos"),
+  // Sonnet 5 and newer: the balanced tier, below every flagship entry.
+  claudeLinesFrom5("sonnet"),
   /gpt-5[-.]6(?:-(?!mini|nano|lite|flash|oss)[a-z]+)?(?![\w.-])/,       // 5.6 + the gov tier codenames (luna/sol/terra)
   /claude-opus-4[-.]8(?![\w.-])/,
   /gemini-4-neon(?![\w.-])/,                                            // Gemini 4 Neon (omp 19.4.1's default Google model, $3/$15): the Google pick, ahead of the 3.8 Flash fallback

@@ -11,51 +11,38 @@
 //      they've never run still gets a sensible estimate.
 // Both are estimates; the UI says so. PURE + unit-tested; no I/O (the ledger is passed in).
 
+import { claudeReleaseFor } from "./claude_releases.ts";
+
 export interface Price { inPerM: number; outPerM: number } // USD per 1,000,000 tokens
 
 // Built-in list prices by tier, matched in order (cheapest/most-specific markers first so e.g.
-// "flash-lite" matches lite, "gpt-5-mini" matches mini, before the broader family fallbacks).
-const TABLE: [RegExp, Price][] = [
+// "flash-lite" matches lite, "gpt-5-mini" matches mini, before the broader family fallbacks). A row is a
+// marker and its price, or a function that prices the id or passes (null) to the next row.
+type Row = [RegExp, Price] | ((n: string) => Price | null);
+const TABLE: Row[] = [
   // P-MODEL.6: omp's `apple` provider runs Apple's Foundation Model on the Mac itself (keyless, no API
   // bill), so its list price is zero rather than the sonnet-ish default. Anchored on the provider prefix.
   [/^apple\//, { inPerM: 0, outPerM: 0 }],
   [/nano/, { inPerM: 0.05, outPerM: 0.40 }],
   [/lite/, { inPerM: 0.10, outPerM: 0.40 }],
   [/\bmini\b/, { inPerM: 0.25, outPerM: 2.00 }], // \b so it never matches the "mini" inside "geMINI"
-  // Haiku 5.5 (2026-10-08, from omp 18.8.6's catalog: anthropic and vercel-ai-gateway's dotted
-  // `claude-haiku-5.5`): $0.10/$0.50 per Mtok (cache read $0.01 / write $0.125; above 100K input tokens
-  // the tier is $0.50/$2.50, which Price cannot express, so the base rate is the estimate). Must precede
-  // the generic /haiku/ row, which stays the $0.80/$4 Haiku 4.5 estimate. Same version tail as Sonnet 5.5.
-  [/haiku-?5[-.]5(\b|[-.])/, { inPerM: 0.10, outPerM: 0.50 }],
+  // P-MODEL.13 (ADR-0837): every Claude 5.x price (Opus 5 to 5.6, Sonnet 5.5 and 5.6, Haiku 5.5, Fable and
+  // Mythos 5 to 5.2) comes from the release table in claude_releases.ts, on every route spelling. A release
+  // newer than the table is estimated at its line's newest row (Opus 5.7 at Opus 5.6's $4/$20) instead of
+  // dropping to the older generic row below; metered usage replaces the estimate after its first run. Ids
+  // below a line's first row (Opus 4.x, Sonnet 4.x and 5, Haiku 4.5) fall through to the generic rows.
+  (n) => { const r = claudeReleaseFor(n); return r ? { inPerM: r.inPerM, outPerM: r.outPerM } : null; },
   [/haiku/, { inPerM: 0.80, outPerM: 4.00 }],
   [/flash/, { inPerM: 0.30, outPerM: 2.50 }],
   [/oss/, { inPerM: 0.10, outPerM: 0.40 }],
   [/spark/, { inPerM: 0.25, outPerM: 2.00 }],
-  // P-MODEL.2: three corrections, all ORDER-SENSITIVE (first match wins, so these must precede the
-  // broader family rows below).
-  // Fable / Mythos list at $10/$50 per Mtok. Without a row they fell through to DEFAULT_PRICE
+  // P-MODEL.2: Fable / Mythos list at $10/$50 per Mtok. Without a row they fell through to DEFAULT_PRICE
   // (sonnet-ish $3/$15), understating the priciest models in the catalog by more than 3x. These are also
   // the models that bill as pay-as-you-go credits outside a plan's included usage, so a low estimate is
-  // exactly the wrong direction to be wrong in.
-  // P-MODEL.10 (ADR-pending): Fable 5.2 / Mythos 5.2 (2026-11-09, from omp 18.18.6's catalog) cut that
-  // to $8/$40 per Mtok (cache read $0.20, 5m cache write $10, 1h cache write $16; Price carries no cache
-  // fields). Must precede the generic Fable / Mythos row, which keeps Fable 5 and 5.1 at $10/$50. The
-  // `(\b|[-.])` tail ends the version (same as Haiku 5.5), so a future `fable-5-20` never lands here.
-  [/(?:fable|mythos)-?5[-.]2(\b|[-.])/, { inPerM: 8.0, outPerM: 40.0 }],
+  // exactly the wrong direction to be wrong in. Versioned Fable / Mythos ids are priced by the Claude row
+  // above; this row keeps the gateway spellings that carry no `claude-<line>-<version>` id.
   [/fable|mythos/, { inPerM: 10.0, outPerM: 50.0 }],
-  // Opus 5.5 (2026-09-22) cut the flagship rate again to $4/$20 (cache read $0.20 / write $5 per Mtok on
-  // the API; Price carries no cache fields, so those live in this comment). Must be matched BEFORE the
-  // Opus 5 row, whose `[-.]` tail would otherwise eat the second "5" and price 5.5 at the 5 rate.
-  [/opus-?5[-.]5(\b|[-.])/, { inPerM: 4.0, outPerM: 20.0 }],
-  // Opus 5 halved the Opus price to $5/$25. It must be matched BEFORE the generic /opus/ row, which
-  // still correctly prices 4.6/4.7/4.8 at $15/$75.
-  [/opus-?5(\b|[-.])/, { inPerM: 5.0, outPerM: 25.0 }],
   [/opus/, { inPerM: 15.0, outPerM: 75.0 }],
-  // Sonnet 5.5 (2026-09-30, from omp 18.4.4's catalog: anthropic, amazon-bedrock, google-vertex, and the
-  // aggregators' dotted `claude-sonnet-5.5`): $2/$10 per Mtok (cache read $0.20 / write $2.50). Must precede
-  // the generic /sonnet/ row, which stays the $3/$15 estimate for Sonnet 4.x and 5. `(\b|[-.])` ends the
-  // version so a future `sonnet-5-50` never lands here.
-  [/sonnet-?5[-.]5(\b|[-.])/, { inPerM: 2.0, outPerM: 10.0 }],
   [/sonnet/, { inPerM: 3.00, outPerM: 15.0 }],
   [/\bpro\b/, { inPerM: 1.25, outPerM: 10.0 }],
   [/\bo[34]\b|o3|o4/, { inPerM: 2.00, outPerM: 8.00 }],
@@ -108,7 +95,10 @@ export function listPrice(model: string): Price {
     const p = listPrice(n.slice(0, -BATCH_SUFFIX.length));
     return { inPerM: p.inPerM / 2, outPerM: p.outPerM / 2 };
   }
-  for (const [re, p] of TABLE) if (re.test(n)) return p;
+  for (const row of TABLE) {
+    const p = typeof row === "function" ? row(n) : row[0].test(n) ? row[1] : null;
+    if (p) return p;
+  }
   return DEFAULT_PRICE;
 }
 

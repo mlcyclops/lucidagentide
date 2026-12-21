@@ -112,21 +112,33 @@
 //     the same gateway as `coralbricks`. Bundled ids `deepseek-v4.1-flash-value` (the default),
 //     `deepseek-v4.1-flash-abliterated` and `amazon-ergo-1.0-value`: both DeepSeek ids match `isChinaModel`
 //     and sit behind the ACKNOWLEDGE, never a default; Amazon Ergo is U.S.-origin. No provider-level gate.
+//
+// 19.6.0 -> 19.8.7 (P-MODEL.13, ADR-0837, Claude Opus 5.6 and Sonnet 5.6) ADDED three, REMOVED one, reviewed
+// 2026-12-21:
+//   None of the three has a LUCID provider card (desktop/auth_status.ts), so LUCID offers no sign-in for them;
+//   their models list only when the user sets the key outside LUCID. None is an AskSage or enclave route, and
+//   no DEFAULT_MODEL_PREFERENCE entry matches the `sarvam-*` or `subq-*` ids.
+//   - sarvam: Sarvam AI's Token Factory (`SARVAM_API_KEY`, api.sarvam.ai), an Indian vendor serving its own
+//     `sarvam-*` models. Not China-origin.
+//   - stencil: omp's own hosted services account (stencil.so, OAuth), whose model provider resells other
+//     vendors' models (`anthropic/claude-opus-5-6` among them), an aggregator like openrouter.
+//   - subq: SubQ (`SUBQ_API_KEY`, api.subq.ai), its own `subq-*` models. No origin gate.
+//   - REMOVED factory-droid (dropped upstream in omp 19.8.3): no LUCID allowlist, pack or provider card names it.
 
 import { expect, test } from "bun:test";
 import { DEFAULT_MODEL_PER_PROVIDER } from "@oh-my-pi/pi-catalog";
 
-// Pinned universe at @oh-my-pi/pi-catalog 19.6.0 (the exact version package.json pins). Sorted, 104 ids.
+// Pinned universe at @oh-my-pi/pi-catalog 19.8.7 (the exact version package.json pins). Sorted, 106 ids.
 const PINNED_PROVIDER_IDS = [
 	"abliteration", "aiand", "aimlapi", "alibaba-coding-plan", "alibaba-token-plan", "amazon-bedrock",
 	"anthropic", "antigravity-cli", "apple", "arkanecloud", "azure", "baseten", "bedrock-mantle", "bifrost", "cerebras", "charm-hyper", "chutes", "cline-pass",
 	"cloudflare-ai-gateway", "cloudflare-workers-ai", "commandcode", "coralbricks", "coralbricks-subscription", "coreweave", "cursor", "deepinfra", "deepseek", "devin",
-	"factory-droid", "firepass", "fireworks", "github-copilot", "gitlab-duo", "gitlab-duo-agent", "gmi-cloud", "google",
+	"firepass", "fireworks", "github-copilot", "gitlab-duo", "gitlab-duo-agent", "gmi-cloud", "google",
 	"google-ai-ultra", "google-vertex", "groq", "helmcode", "huggingface", "inception", "kilo",
 	"kimi-code", "kimi-code-global", "kiro", "liquid", "litellm", "lm-studio", "local", "meta", "minimax", "minimax-cn", "minimax-code", "minimax-code-cn",
 	"mistral", "modal", "modular", "moonshot", "muse-code", "nace", "nanogpt", "novita", "nvidia", "ollama", "ollama-cloud", "openai",
 	"openai-codex", "opencode-go", "opencode-zen", "openrouter", "otari", "qianfan", "qwen-portal", "refuseless", "sakana",
-	"sambanova", "scaleway", "siliconflow", "siliconflow-cn", "singularityapi-dev", "singularityapi-tech", "snowflake", "stepfun", "synthetic", "together",
+	"sambanova", "sarvam", "scaleway", "siliconflow", "siliconflow-cn", "singularityapi-dev", "singularityapi-tech", "snowflake", "stencil", "stepfun", "subq", "synthetic", "together",
 	"typesafe", "umans", "venice", "vercel-ai-gateway", "verda", "vllm", "wafer-serverless", "web", "xai",
 	"xai-oauth", "xiaomi", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn", "xiaomi-token-plan-sgp",
 	"yolo-auto", "zai", "zenmux", "zhipu-coding-plan",
