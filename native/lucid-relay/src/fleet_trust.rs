@@ -496,6 +496,10 @@ pub const FLEET_SCOPES: &[ScopeRow] = &[
     // AP-1 9.2: mobile app protection is organization policy, configuration like the brand
     row("GET", "meet/protect", Health::Refused, CONFIG),
     row("POST", "meet/protect/policy", Health::Write, CONFIG),
+    // IN-1 9: Microsoft Intune is organization policy too; the tenant lookup is a read
+    row("GET", "meet/intune", Health::Refused, CONFIG),
+    row("GET", "meet/intune/tenant", Health::Refused, CONFIG),
+    row("POST", "meet/intune/policy", Health::Write, CONFIG),
 ];
 /// The SC-1b and SC-1d rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
 #[cfg(test)]
@@ -515,12 +519,15 @@ const TH1_ROWS: [(&str, &str); 4] = [("GET", "meet/brand"), ("POST", "meet/brand
 /// 5.4 table does not list yet.
 #[cfg(test)]
 const CONTACT_ROWS: [(&str, &str, &[&str]); 3] = [("POST", "meet/organizations/settings", CONFIG_PEOPLE), ("POST", "meet/profile", PEOPLE), ("POST", "meet/profile/photo", PEOPLE)];
-/// The organization inventory and AP-1 rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
+/// The organization inventory, AP-1 and IN-1 rows above, which the AC-2a step-up vector's 5.4 table does not list yet.
 #[cfg(test)]
-const ORG_ROWS: [(&str, &str, &[&str], Health); 3] = [
+const ORG_ROWS: [(&str, &str, &[&str], Health); 6] = [
     ("GET", "meet/organizations/inventory", PEOPLE, Health::Refused),
     ("GET", "meet/protect", CONFIG, Health::Refused),
     ("POST", "meet/protect/policy", CONFIG, Health::Write),
+    ("GET", "meet/intune", CONFIG, Health::Refused),
+    ("GET", "meet/intune/tenant", CONFIG, Health::Refused),
+    ("POST", "meet/intune/policy", CONFIG, Health::Write),
 ];
 
 pub fn scope_row(method: &str, path: &str) -> Option<&'static ScopeRow> {

@@ -34,6 +34,9 @@ mod console_ownnet;
 // Mobile app protection (AP-1 9.2): a child module, so the policy change shares the AI save's signing.
 #[path = "console_protect.rs"]
 mod console_protect;
+// Microsoft Intune (IN-1 9): a child module, so the policy change shares the AI save's signing.
+#[path = "console_intune.rs"]
+mod console_intune;
 
 pub const BLOCKS_FILE: &str = "console-blocks.json";
 pub const LICENSE_FILE: &str = "license.lic";
@@ -65,7 +68,7 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 79] = [
+pub static ROUTES: [RouteSpec; 82] = [
     // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
     // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), a policy
     // the console cannot sign is saved after a step-up and signed from the admin's device (`meet.capacity.sign`, as
@@ -88,6 +91,11 @@ pub static ROUTES: [RouteSpec; 79] = [
     // change signed from the admin's device, as the own-network setting is
     RouteSpec { method: "GET", path: "meet/protect", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/protect/policy", role: Role::Admin, action: "meet.protect.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "protect", "reason"], body_max: 8192 },
+    // IN-1 9 (console_intune.rs): the Microsoft Intune card; the tenant lookup reads Microsoft's public OpenID
+    // configuration, and the tenant is an org policy change signed from the admin's device, as `protect` is
+    RouteSpec { method: "GET", path: "meet/intune", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "GET", path: "meet/intune/tenant", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/intune/policy", role: Role::Admin, action: "meet.intune.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "tenant", "reason"], body_max: 4096 },
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -1593,6 +1601,7 @@ impl MeetSection {
             "meet.ai.approve" => Self::ai_approve_run(&relay, &p, &who.principal),
             "meet.ownnet.policy" => Self::ownnet_policy_run(&relay, &p, &who.principal, t),
             "meet.protect.policy" => Self::protect_policy_run(&relay, &p, &who.principal, t),
+            "meet.intune.policy" => Self::intune_policy_run(&relay, &p, &who.principal, t),
             "meet.files.start" => {
                 relay.console.start_files_now().map_err(|why| stale(&why))?;
                 let f = relay.console.files();
@@ -1979,6 +1988,9 @@ impl ProductSection for MeetSection {
             ("POST", "meet/ownnet/policy") => Self::ownnet_policy(&relay, call),
             ("GET", "meet/protect") => read(Self::protect_view(&relay, call)),
             ("POST", "meet/protect/policy") => Self::protect_policy(&relay, call),
+            ("GET", "meet/intune") => read(Self::intune_view(&relay, call)),
+            ("GET", "meet/intune/tenant") => read(Self::intune_tenant(call)),
+            ("POST", "meet/intune/policy") => Self::intune_policy(&relay, call),
             _ => Err(not_found("page")),
         }
     }
@@ -2104,7 +2116,7 @@ struct AiSave {
     step: ai::SignStep,
     request: String,
     /// Which page's save it is: `ai` (map, then policy), or the policy alone (`policy_save_start`): `ownnet`
-    /// (console_ownnet.rs) or `protect` (console_protect.rs).
+    /// (console_ownnet.rs), `protect` (console_protect.rs) or `intune` (console_intune.rs).
     what: &'static str,
 }
 
@@ -3877,6 +3889,37 @@ mod tests {
         // an approved change whose policy moved (here: gone) since it was asked is refused, nothing asked of a device
         let params = json!({"org": "acme", "protect": {"save": "refuse"}, "reason": "phones", "base": 4});
         let run = Approved { action: "meet.protect.policy", target: "acme", params: &params, requested_by: "ann@x.org", approved_by: Some("bob@x.org"), t: T0 };
+        assert_eq!(section.execute(&run).err().unwrap().message, stale(console_ownnet::MOVED).message);
+        assert!(ai_state(&relay).lock().saves.is_empty());
+    }
+
+    /// IN-1 9: the Microsoft Intune card reads for an admin with the app to approve; the tenant lookup refuses anything
+    /// but a domain before any request; a change needs the step-up, a tenant (null turns it off) and a signed policy,
+    /// and an approved change whose policy moved is refused.
+    #[test]
+    fn intune_reads_looks_up_and_changes_the_tenant_through_a_second_admin() {
+        let (relay, section) = fixture(&["ann@x.org", "bob@x.org"]);
+        let v = match call(&section, "GET", "meet/intune", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        assert_eq!((v["orgs"].clone(), v["client_id"].as_str(), v["bundle_id"].as_str()), (json!([]), Some(console_intune::CLIENT_ID), Some("com.lucid.LucidMeet")));
+        assert_eq!(v["needs"].as_str(), Some(crate::meet_org_policy::INTUNE_NEEDS));
+        for (m, p) in [("GET", "meet/intune"), ("GET", "meet/intune/tenant"), ("POST", "meet/intune/policy")] {
+            assert_eq!(spec(m, p).role, Role::Admin, "{p}");
+        }
+        assert!(spec("POST", "meet/intune/policy").stepup && matches!(spec("POST", "meet/intune/policy").need, Need::Product));
+        assert_eq!(spec("POST", "meet/intune/policy").action, "meet.intune.policy");
+        let lookup = call(&section, "GET", "meet/intune/tenant", "domain=not%20a%20domain", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((lookup.code, lookup.message), ("invalid", console_intune::INTUNE_DOMAIN.to_string()));
+        assert_eq!(call(&section, "GET", "meet/intune/tenant", "url=x", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap().code, "invalid");
+        let missing = call(&section, "POST", "meet/intune/policy", "", json!({"org": "acme", "reason": "phones"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((missing.code, missing.message), ("invalid", console_intune::INTUNE_FIELD.to_string()));
+        let change = json!({"org": "acme", "tenant": "b8207759-64ce-40b1-9467-fa5eefa823b2", "reason": "phones"});
+        let refused = call(&section, "POST", "meet/intune/policy", "", change, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((refused.code, refused.message), ("stale", stale(console_ownnet::NO_POLICY).message));
+        let params = json!({"org": "acme", "intune": {"tenant": "b8207759-64ce-40b1-9467-fa5eefa823b2"}, "reason": "phones", "base": 4});
+        let run = Approved { action: "meet.intune.policy", target: "acme", params: &params, requested_by: "ann@x.org", approved_by: Some("bob@x.org"), t: T0 };
         assert_eq!(section.execute(&run).err().unwrap().message, stale(console_ownnet::MOVED).message);
         assert!(ai_state(&relay).lock().saves.is_empty());
     }

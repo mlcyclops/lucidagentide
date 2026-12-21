@@ -61,7 +61,7 @@ pub const INTUNE_NEEDS: &str =
     "Microsoft Intune can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
 
 /// IN-1 3: a lowercase GUID, 8-4-4-4-12 hex digits.
-fn tenant_id(s: &str) -> bool {
+pub fn tenant_id(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
     parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
         && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))

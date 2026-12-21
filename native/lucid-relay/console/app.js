@@ -5341,11 +5341,77 @@
     return [panel(PROTW.title, el("p", null, PROTW.note), el("p", null, PROTW.limits), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
       ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
   }
+  // ---- Microsoft Intune for the iPhone app (IN-1 9): the organization's own admin sets it up here, nothing is asked of
+  // Lucid. The tenant comes from the organization's Microsoft domain (or is pasted), the consent link approves Lucid's
+  // app registration in that tenant once, and the tenant is the organization's next policy, approved by a second
+  // admin and signed on the requester's Meeting Hub. Turning it off removes `intune`. ----
+  const INTW = {
+    title: "Microsoft Intune",
+    note: "Organizations that run Microsoft Intune can apply their Intune app protection policies to the Lucid Meet iPhone app. People then sign in with their work Microsoft account once in the app, and Intune's rules and selective wipe apply. Without it the app ignores Intune.",
+    tenant: "Microsoft tenant",
+    off: "Off",
+    waiting: "Waiting for an admin to approve on their Meeting Hub",
+    published: "Published as policy version <seq>.",
+    noPolicy: "This organization has no signed policy on this relay yet.",
+    steps: [
+      "Approve Lucid Meet in Microsoft Entra once, signed in as an administrator who can grant consent for the whole organization:",
+      "In the Microsoft Intune admin center, add the iOS store app with bundle ID <bundle> to an app protection policy and assign the policy to your people.",
+      "The next time Lucid Meet opens on their iPhones, it asks them to sign in with Microsoft.",
+    ],
+    approve: "Open the Microsoft approval page",
+    setUp: "Set up Microsoft Intune",
+    change: "Change the tenant",
+    turnOff: "Turn off Microsoft Intune",
+    field: "Microsoft domain or tenant ID",
+    hint: "Like contoso.com or contoso.onmicrosoft.com. Lucid looks up the tenant ID from Microsoft. You can also paste the tenant ID from the Microsoft Entra admin center.",
+    dlg: { title: "Use Microsoft Intune for <org>?", body: ["The organization's policy names the tenant once your Meeting Hub signs it."], button: ["Ask for approval"] },
+    offDlg: { title: "Turn off Microsoft Intune for <org>?", body: ["iPhones stop asking for the Microsoft sign-in and let their Intune account go. Intune's rules stop applying to Lucid Meet."], button: ["Ask for approval"] },
+  };
+  const TENANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  // The tenant ID a typed value names: itself when it is one, else the Microsoft domain's tenant (the relay looks it up).
+  async function intuneTenantOf(typed) {
+    const t = String(typed || "").trim().toLowerCase();
+    if (TENANT_ID.test(t)) return t;
+    const r = await api("GET", "meet/intune/tenant?domain=" + encodeURIComponent(t));
+    return r.tenant;
+  }
+  function intuneChange(o, off) {
+    const org = o.label || o.id;
+    confirmDialog({
+      spec: off ? INTW.offDlg : INTW.dlg, vals: { org }, name: org, id: o.id, two: true, danger: !!off,
+      fields: (off ? [] : [{ key: "tenant", label: INTW.field, value: o.tenant || "", note: INTW.hint }]).concat([{ kind: "reason" }]),
+      run: async (v) => {
+        const tenant = off ? null : await intuneTenantOf(v.tenant);
+        return post("meet/intune/policy", { org: o.id, tenant, reason: v.reason }, { action: "meet.intune.policy", target: o.id });
+      },
+    });
+  }
+  function intuneCards(d) {
+    if (!d) return [];
+    const cards = (d.orgs || []).map((o) => {
+      const saving = o.saving || [];
+      const last = (o.results || []).slice(-1)[0];
+      const steps = o.tenant ? el("ol", null,
+        el("li", null, INTW.steps[0], " ", el("a", { href: o.consent, target: "_blank", rel: "noopener noreferrer" }, INTW.approve)),
+        el("li", null, fillText(INTW.steps[1], { bundle: d.bundle_id })),
+        el("li", null, INTW.steps[2])) : null;
+      const admin = isAdmin() && o.policy;
+      return sub(o.label || o.id,
+        o.policy ? null : banner("warn", MSG.sev.warn, INTW.noPolicy),
+        saving.length ? banner("info", MSG.sev.info, INTW.waiting) : last ? el("p", null, fillText(INTW.published, { seq: last.seq })) : null,
+        pairs([[INTW.tenant, o.tenant ? code(o.tenant) : INTW.off]]),
+        steps,
+        admin ? btn(o.tenant ? INTW.change : INTW.setUp, () => intuneChange(o, false), "primary") : null,
+        admin && o.tenant ? btn(INTW.turnOff, () => intuneChange(o, true)) : null);
+    });
+    return [panel(INTW.title, el("p", null, INTW.note), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
+      ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
+  }
   pages.meet_organizations = async () => {
-    const [d, inv, protect] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
-      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null]);
+    const [d, inv, protect, intune] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
+      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null, isAdmin() ? api("GET", "meet/intune").catch(() => null) : null]);
     const migration = inv.error !== undefined ? (inv.error ? [pageError(inv.error)] : []) : orgMigration(inv);
-    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), panel(null, dataTable({
+    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), ...intuneCards(intune), panel(null, dataTable({
       caption: PAGE_LABEL.meet.organizations, rows: d.organizations || [], empty: W["empty.organizations"], text: (o) => [o.id, o.label].join(" "), name: (o) => o.label || o.id,
       cols: [{ key: "label", label: "Organization", cell: (o) => u(o.label || o.id) }, { key: "id", label: W["dialog.id"], cell: (o) => code(o.id) }, { key: "members", label: "Members" },
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },
