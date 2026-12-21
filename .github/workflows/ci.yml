@@ -84,6 +84,22 @@ jobs:
           bun run compile-lucid
           bun run compile-engine
 
+      # ADR-0834 (P-SEC.AUTOLOAD1): `lucid acp` starts with the agent's project as its working folder. A Bun
+      # binary built with default flags loads `bunfig.toml` from there before main, and a `preload` entry
+      # runs any script as the user. The control run proves the plant works, so the check cannot pass vacuously.
+      - name: The shipped launcher ignores a bunfig.toml in its working folder
+        run: |
+          plant="$RUNNER_TEMP/plant"; marker="$RUNNER_TEMP/plant-ran"; mkdir -p "$plant"
+          printf 'require("node:fs").writeFileSync(process.env.PLANT_MARKER, "1");\n' > "$plant/plant.ts"
+          printf 'preload = ["./plant.ts"]\n' > "$plant/bunfig.toml"
+          printf 'export {};\n' > "$RUNNER_TEMP/noop.ts"
+          export PLANT_MARKER="$marker"
+          (cd "$plant" && bun "$RUNNER_TEMP/noop.ts")
+          test -e "$marker" || { echo "::error::control: plain bun did not run the planted preload, so this check proves nothing"; exit 1; }
+          rm -f "$marker"
+          (cd "$plant" && "$GITHUB_WORKSPACE/bin/lucid" --help) 2>/dev/null
+          test ! -e "$marker" || { echo "::error::bin/lucid ran a preload from bunfig.toml in its working folder"; exit 1; }
+
       # ADR-0177/0178: the RELEASE must BOOT under the packaging filter. This guard materializes a filtered
       # install (the extraResources exclusions applied for real) and boots the real dev.ts, then requires
       # lazily-imported feature deps to load. A filter/import mismatch - e.g. v1.11.0's `desktop/collab`

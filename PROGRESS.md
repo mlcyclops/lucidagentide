@@ -7001,3 +7001,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-20):** host git's own config predicate (`core.hooksPath=.githooks` repos get lane worktrees and Review changes again, exec-capable keys still refused); a packaged engine reads its build capabilities from the stamped package.json in `app.asar`, intersected with main's handoff; P-CAPS.1 renumbered ADR-0829; a damaged managed policy refuses Commit and every hook-running Commit is audited; Commit hooks no longer see `*_TOKEN`/`*_SECRET`/`*_PASSWORD` variables; capped git-ai, usage-report and attention bodies; the Needs you bell names agents in-app, opens above toasts and keeps focus; Pick element and the review gutter work by keyboard; Edit and Delete wait for a send; a failed endpoint publish removes the stale file; `make demo-P-ATTN.KEYS1`.
 - **stubbed:** the packaged-engine capability read is proven on in-memory asar archives, not on a packaged build; S9 (bell names under a regulated posture) is proven by route tests, not in the real UI.
 - **next:** run the capability read on a packaged build when the first capability PR (`externalAgents`) lands.
+
+## P-SEC.AUTOLOAD1: shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder (ADR-0834, #894)
+- **shipped (2026-12-20):**
+  - `bin/lucid`, `bin/lucid-engine` and `bin/lucid-appcontainer.exe` are compiled with `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`, across every build path: package scripts, the Makefile, macOS staging and the smoke workflow.
+  - CI plants a `bunfig.toml` preload next to the compiled launcher (Linux) and helper (Windows), with a plain-bun control, and fails if either binary runs it.
+- **stubbed:** none.
+- **next:** start omp as `bun --config=<LUCID-owned empty bunfig> --no-env-file <cli.js>`. Today a workspace `bunfig.toml` preload still runs inside omp, next to the gate extension (ADR-0834, Not covered).

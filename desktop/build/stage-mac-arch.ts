@@ -44,6 +44,9 @@ const DESKTOP = join(HERE, "..");
 const REPO = join(DESKTOP, "..");
 const BUN = process.execPath;
 const RUST_TRIPLE: Record<MacArch, string> = { arm64: "aarch64-apple-darwin", x64: "x86_64-apple-darwin" };
+// ADR-0834: a compiled binary must not load `.env` or `bunfig.toml` from its working folder, which is the
+// agent's project. Same flags as compile-lucid / compile-engine.
+const NO_AUTOLOAD = ["--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig"];
 
 function fail(msg: string): never {
   console.error(`\nstage-mac: ${msg}\n`);
@@ -123,8 +126,8 @@ for (const arch of MAC_ARCHS) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const target = `--target=bun-darwin-${arch}`;
-  run([BUN, "build", "--compile", target, "../harness/launcher/lucid_acp.ts", "--outfile", join(out, "lucid")], DESKTOP);
-  run([BUN, "build", "--compile", target, "dev.ts", "--outfile", join(out, "lucid-engine"), "--external", "*.node", "--external", "omp-legacy-pi-modules"], DESKTOP);
+  run([BUN, "build", "--compile", ...NO_AUTOLOAD, target, "../harness/launcher/lucid_acp.ts", "--outfile", join(out, "lucid")], DESKTOP);
+  run([BUN, "build", "--compile", ...NO_AUTOLOAD, target, "dev.ts", "--outfile", join(out, "lucid-engine"), "--external", "*.node", "--external", "omp-legacy-pi-modules"], DESKTOP);
   run([BUN, "run", "build/build-holder.ts", `--target=${RUST_TRIPLE[arch]}`, `--outdir=${rel}`], DESKTOP);
   run([BUN, "run", "build/copy-natives.ts", "--platform=darwin", `--arch=${arch}`, `--outdir=${rel}`], DESKTOP);
 
