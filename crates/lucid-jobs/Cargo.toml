@@ -11,5 +11,6 @@ serde_json = "1"
 
 [dev-dependencies]
 chrono-tz = "0.10"
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [workspace]
