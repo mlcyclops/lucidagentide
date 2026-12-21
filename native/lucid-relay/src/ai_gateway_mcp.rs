@@ -962,7 +962,7 @@ mod tests {
         s.call(&call("t1_search_issues", "{\"q\":\"secret words\"}"), NOW, LONG).await;
         s.call(&call("t1_search_issues", "{\"q\":\"more\"}"), NOW, LONG).await;
         assert_eq!(*w.fake.audited_first.lock(), [true, true]);
-        let lines = w.audit.since(0);
+        let lines = w.audit.since(0).unwrap();
         assert_eq!(lines.len(), 2);
         assert_eq!((lines[0]["action"].as_str(), lines[0]["server"].as_str(), lines[0]["working_class"].as_str()), (Some("ai.mcp.call"), Some(SERVER_A), Some("internal")));
         assert!(!lines[0].to_string().contains("secret words"));

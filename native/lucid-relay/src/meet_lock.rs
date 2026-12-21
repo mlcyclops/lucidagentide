@@ -11,7 +11,10 @@ use std::time::{Duration, Instant};
 
 /// The routes the lock's times are counted under: the busy client routes by name, the relay's own threads, and the
 /// rest together.
-pub const ROUTES: [&str; 15] = ["other", "hello", "inbox", "events", "dm", "status", "join", "chat", "leave", "activity", "upkeep", "presence", "save", "console", "tls"];
+pub const ROUTES: [&str; 30] = [
+    "other", "hello", "inbox", "events", "dm", "status", "join", "chat", "leave", "activity", "upkeep", "presence", "save", "console", "tls", "caption", "captions", "room_captions",
+    "guest_wait", "guest_events", "guest_chat", "guest_signal", "guest_other", "web_inbox", "web_events", "web_room_captions", "web_join", "web_chat", "web_signal", "web_other",
+];
 const OTHER: usize = 0;
 pub const UPKEEP: usize = 10;
 pub const PRESENCE: usize = 11;
@@ -41,6 +44,21 @@ pub fn route_of(path: &str) -> usize {
         "/v1/chat" => 7,
         "/v1/leave" => 8,
         "/v1/activity" => 9,
+        "/v1/caption" => 15,
+        "/v1/captions" => 16,
+        "/v1/room/captions" => 17,
+        "/g/v1/wait" => 18,
+        "/g/v1/events" => 19,
+        "/g/v1/chat" => 20,
+        "/g/v1/signal" => 21,
+        _ if path.starts_with("/g/v1/") => 22,
+        "/w/v1/inbox" => 23,
+        "/w/v1/events" => 24,
+        "/w/v1/room/captions" => 25,
+        "/w/v1/join" => 26,
+        "/w/v1/chat" => 27,
+        "/w/v1/signal" => 28,
+        _ if path.starts_with("/w/v1/") => 29,
         _ if path.starts_with("/v1/admin/") || path.starts_with("/console") => 13,
         _ => OTHER,
     }
@@ -121,19 +139,31 @@ fn percentile(counts: &[u64; BUCKETS], q: f64) -> u64 {
 /// SC-1a round 2: how long the relay took per request route, from its first line read (the TLS handshake done) to
 /// its answer written, and the TLS handshakes themselves (`tls`): the relay's side of a load test's latencies.
 struct Answered {
-    n: [AtomicU64; ROUTES.len()],
     hist: [[AtomicU64; BUCKETS]; ROUTES.len()],
 }
 
-static ANSWERED: std::sync::LazyLock<Answered> = std::sync::LazyLock::new(|| Answered { n: std::array::from_fn(|_| AtomicU64::new(0)), hist: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))) });
+impl Answered {
+    fn new() -> Self {
+        Self { hist: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))) }
+    }
+
+    fn record(&self, route: usize, took: Duration) {
+        self.hist[route.min(ROUTES.len() - 1)][bucket(took)].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+static ANSWERED: std::sync::LazyLock<Answered> = std::sync::LazyLock::new(Answered::new);
 static ANSWERED_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// A request of `route` was answered in `took`.
 pub fn answered(route: usize, took: Duration) {
-    let a = &*ANSWERED;
-    let r = route.min(ROUTES.len() - 1);
-    a.n[r].fetch_add(1, Ordering::Relaxed);
-    a.hist[r][bucket(took)].fetch_add(1, Ordering::Relaxed);
+    ANSWERED.record(route, took);
+}
+
+/// Keep browser timings separate from mTLS even when the web route dispatches to the same handler.
+pub(crate) fn browser_request(path: &str) -> (RouteScope, AnswerTimer) {
+    let route = route_of(path);
+    (route_scope(route), answer_timer(route))
 }
 
 /// Times a request of `route` from now until dropped (`answered`).
@@ -154,11 +184,15 @@ impl Drop for AnswerTimer {
 pub fn answered_report() -> Vec<String> {
     let now = Instant::now();
     let span = ANSWERED_SINCE.lock().replace(now).map_or(LOCK_REPORT_EVERY, |t| (now - t).as_secs_f64()).max(1e-3);
-    let a = &*ANSWERED;
+    report_answers(&ANSWERED, span)
+}
+
+fn report_answers(a: &Answered, span: f64) -> Vec<String> {
     let mut out = Vec::new();
     for (r, name) in ROUTES.iter().enumerate() {
-        let n = a.n[r].swap(0, Ordering::Relaxed);
         let hist: [u64; BUCKETS] = std::array::from_fn(|i| a.hist[r][i].swap(0, Ordering::Relaxed));
+        // A request crossing the report boundary must count in the same interval as its latency.
+        let n: u64 = hist.iter().sum();
         if n == 0 {
             continue;
         }
@@ -193,16 +227,67 @@ pub fn names_report() -> Option<String> {
     (!m.is_empty()).then(|| format!("tls.names {}", m.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")))
 }
 
+/// Relay-wide counters, never labeled by peer, message, client, principal or room. An eviction
+/// can be normal turnover. A resync means a poll actually asked for a missing event.
+#[derive(Default)]
+pub(super) struct MediaCounts {
+    pub(super) queue_evictions: AtomicU64,
+    pub(super) room_resyncs: AtomicU64,
+    pub(super) guest_resyncs: AtomicU64,
+    pub(super) inbox_resyncs: AtomicU64,
+    stored: AtomicU64,
+    repeats: AtomicU64,
+    late_acks: AtomicU64,
+}
+
+pub(super) static MEDIA: std::sync::LazyLock<MediaCounts> = std::sync::LazyLock::new(MediaCounts::default);
+
+impl MediaCounts {
+    pub(super) fn caption(&self, repeat: bool, late: bool) {
+        let count = if repeat { &self.repeats } else { &self.stored };
+        count.fetch_add(1, Ordering::Relaxed);
+        if late {
+            self.late_acks.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn report(&self) -> Option<String> {
+        let take = |v: &AtomicU64| v.swap(0, Ordering::Relaxed);
+        let (evictions, rooms, inboxes) = (take(&self.queue_evictions), take(&self.room_resyncs), take(&self.inbox_resyncs));
+        let guests = take(&self.guest_resyncs);
+        let (stored, repeats, late) = (take(&self.stored), take(&self.repeats), take(&self.late_acks));
+        (evictions | rooms | inboxes | guests | stored | repeats | late != 0).then(|| {
+            format!("media queue_evictions={evictions} room_resyncs={rooms} inbox_resyncs={inboxes} captions_stored={stored} caption_repeats={repeats} caption_late_acks={late} guest_resyncs={guests}")
+        })
+    }
+}
+
+pub(super) type LogLines = Vec<(fn(&str), String)>;
+
+#[derive(Default)]
+struct AfterUnlock(LogLines);
+
+impl Drop for AfterUnlock {
+    fn drop(&mut self) {
+        for (write, line) in &self.0 {
+            write(line);
+        }
+    }
+}
+
 /// A lock that counts, per route, how long its takers waited for it and held it.
 pub struct TimedLock<T> {
     m: Mutex<T>,
     times: Box<[RouteTimes]>,
     since: Mutex<Instant>,
+    take_logs: fn(&mut T) -> LogLines,
 }
 
 /// The lock held: the value, and the time it was taken (counted when it is dropped).
 pub struct Held<'a, T> {
+    // Rust drops fields in declaration order: I/O runs after the guard unlocks, even on an early return.
     g: MutexGuard<'a, T>,
+    after: AfterUnlock,
     at: Instant,
     route: usize,
     lock: &'a TimedLock<T>,
@@ -210,7 +295,12 @@ pub struct Held<'a, T> {
 
 impl<T> TimedLock<T> {
     pub fn new(v: T) -> TimedLock<T> {
-        TimedLock { m: Mutex::new(v), times: (0..ROUTES.len()).map(|_| RouteTimes::new()).collect(), since: Mutex::new(Instant::now()) }
+        TimedLock { m: Mutex::new(v), times: (0..ROUTES.len()).map(|_| RouteTimes::new()).collect(), since: Mutex::new(Instant::now()), take_logs: |_| Vec::new() }
+    }
+
+    pub(super) fn with_logs(mut self, take_logs: fn(&mut T) -> LogLines) -> Self {
+        self.take_logs = take_logs;
+        self
     }
 
     pub fn lock(&self) -> Held<'_, T> {
@@ -222,7 +312,7 @@ impl<T> TimedLock<T> {
         let waited = at - asked;
         t.waited_ns.fetch_add(waited.as_nanos() as u64, Ordering::Relaxed);
         t.waited[bucket(waited)].fetch_add(1, Ordering::Relaxed);
-        Held { g, at, route, lock: self }
+        Held { g, after: AfterUnlock::default(), at, route, lock: self }
     }
 
     fn count_held(&self, route: usize, held: Duration) {
@@ -235,7 +325,7 @@ impl<T> TimedLock<T> {
     }
 
     /// One line per route taken since the last report: takes, the share of the time the route held the lock, held
-    /// p50, p99 and max, waited p50 and p99 and the mean wait (microseconds); the counts start again.
+    /// p50, p95, p99 and max, waited p50 and p99 and the mean wait (microseconds); the counts start again.
     pub fn report(&self) -> Vec<String> {
         let now = Instant::now();
         let span = {
@@ -256,7 +346,7 @@ impl<T> TimedLock<T> {
                 continue;
             }
             out.push(format!(
-                "lock route={} takes={takes} per_s={:.0} held_share={:.1}% held_p50_us={} held_p99_us={} held_max_us={} wait_p50_us={} wait_p99_us={} wait_mean_us={}",
+                "lock route={} takes={takes} per_s={:.0} held_share={:.1}% held_p50_us={} held_p99_us={} held_max_us={} wait_p50_us={} wait_p99_us={} wait_mean_us={} held_p95_us={}",
                 ROUTES[route],
                 takes as f64 / span,
                 held_ns as f64 / 1e7 / span,
@@ -266,6 +356,7 @@ impl<T> TimedLock<T> {
                 percentile(&waited, 0.5),
                 percentile(&waited, 0.99),
                 waited_ns / 1000 / takes,
+                percentile(&held, 0.95),
             ));
         }
         out
@@ -297,6 +388,7 @@ impl<T> DerefMut for Held<'_, T> {
 
 impl<T> Drop for Held<'_, T> {
     fn drop(&mut self) {
+        self.after.0 = (self.lock.take_logs)(&mut self.g);
         self.lock.count_held(self.route, self.at.elapsed());
     }
 }
@@ -325,6 +417,69 @@ mod tests {
         assert!(other.contains("takes=2 "), "{other}");
         // the counts start again after a report
         assert!(lock.report().is_empty());
+    }
+
+    #[test]
+    fn caption_lock_costs_and_media_counters_are_separate_and_reset_each_interval() {
+        let lock = TimedLock::new(0usize);
+        for path in ["/v1/caption", "/v1/captions", "/v1/room/captions"] {
+            let _route = route_scope(route_of(path));
+            *lock.lock() += 1;
+        }
+        let report = lock.report();
+        for name in ["caption", "captions", "room_captions"] {
+            assert!(report.iter().any(|line| line.starts_with(&format!("lock route={name} takes=1 ")) && line.contains(" held_p95_us=")));
+        }
+        let counts = MediaCounts::default();
+        counts.queue_evictions.fetch_add(4, Ordering::Relaxed);
+        counts.room_resyncs.fetch_add(1, Ordering::Relaxed);
+        counts.caption(false, false);
+        counts.caption(true, true);
+        assert_eq!(counts.report().as_deref(), Some("media queue_evictions=4 room_resyncs=1 inbox_resyncs=0 captions_stored=1 caption_repeats=1 caption_late_acks=1 guest_resyncs=0"));
+        counts.guest_resyncs.fetch_add(2, Ordering::Relaxed);
+        let line = counts.report().unwrap();
+        assert!(line.contains("queue_evictions=0 room_resyncs=0") && line.ends_with("guest_resyncs=2"));
+        assert!(counts.report().is_none());
+    }
+
+    #[test]
+    fn browser_poll_latency_does_not_blend_with_native_or_other_routes() {
+        let times = Answered::new();
+        let start = Instant::now();
+        for (path, ms) in [("/g/v1/events", 1), ("/w/v1/events", 10_000), ("/v1/events", 2), ("/w/v1/private", 3)] {
+            let end = start + Duration::from_millis(ms);
+            times.record(route_of(path), end - start);
+        }
+        let lines = report_answers(&times, 10.0);
+        let p95 = |name: &str| -> f64 {
+            let line = lines.iter().find(|l| l.starts_with(&format!("answered route={name} n=1 "))).unwrap();
+            line.split_once("p95_ms=").unwrap().1.split_whitespace().next().unwrap().parse().unwrap()
+        };
+        assert!(p95("guest_events") < p95("events"));
+        assert!(p95("web_events") >= 10_000.0 && p95("web_other") < 5.0);
+        assert!(!lines.iter().any(|l| l.contains("private")));
+        assert!(report_answers(&times, 10.0).is_empty());
+    }
+
+    #[test]
+    fn deferred_writes_see_the_lock_available_and_preserve_order() {
+        thread_local! {
+            static LOCK: TimedLock<LogLines> = TimedLock::new(Vec::new()).with_logs(std::mem::take);
+            static NEXT: Cell<usize> = const { Cell::new(1) };
+        }
+        fn write(line: &str) {
+            LOCK.with(|lock| assert!(lock.m.try_lock().is_some(), "a slow writer must not block hub requests"));
+            NEXT.with(|n| {
+                assert_eq!(line, n.get().to_string());
+                n.set(n.get() + 1);
+            });
+        }
+        LOCK.with(|lock| {
+            let mut held = lock.lock();
+            held.push((write, "1".into()));
+            held.push((write, "2".into()));
+        });
+        NEXT.with(|n| assert_eq!(n.get(), 3));
     }
 
     #[test]

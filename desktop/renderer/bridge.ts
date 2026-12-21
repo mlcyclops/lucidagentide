@@ -154,6 +154,9 @@ import { pathFileName, type ImageModelsView } from "./ask_image_card.ts"; // P-A
 import type { BuddyReply, BuddySurface } from "../agent_buddy_service.ts";
 import type { TalkReply, TalkRequest } from "../agent_talk_service.ts"; // P-WORLDS.TALK1 (ADR-0708)
 import type { KgDraft, KgwCommitView, KgwReply, KgwTargets } from "../kgw_draft.ts"; // KG4 (ADR-0710): types only
+import type { FolderChangeRequest, FolderChangeView, FolderProgress } from "../agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806): types only
+/** The engine's answer to a folder change: the result plus what of LUCID's state followed (Main, jobs, chats). */
+export type AgentFolderView = FolderChangeView;
 import type { KgwAsset, KgwAssetKind } from "../kgw_assets.ts"; // KG5/KG7: types only
 // KG11 (ADR-0716): the groom wire shapes, defined once in the engine module and re-exported here (imported, never
 // mirrored, so they cannot drift).
@@ -973,6 +976,12 @@ export interface LucidBridge {
   jobsRun(id: string): Promise<{ started: boolean } | null>;
   /** P-WAKE.1 (ADR-0483): the "Run armed jobs while LUCID is closed" switch (off by default). */
   jobsExternalWake(enabled: boolean): Promise<ExternalWakeView | null>;
+  /** P-AGENT.FOLDER1 (ADR-0806): a right-rail Agent points at, copies to or moves to another folder (UI token only). */
+  agentFolderChange(req: FolderChangeRequest): Promise<KgwReply<AgentFolderView>>;
+  /** P-AGENT.FOLDER1: every folder change running in the engine, for the module's progress line. Null = no answer. */
+  agentFolderProgress(): Promise<FolderProgress[] | null>;
+  /** P-AGENT.FOLDER1: stop the change of `from` while its copy is still being made or checked. */
+  agentFolderCancel(from: string): Promise<{ cancelled: boolean } | null>;
   /** Release one quarantined call - the audited fail-closed override (ADR-0019 C). */
   securityApprove(id: string): Promise<BlockRecord | null>;
   /** P-SANDBOX.8: revoke one standing directory grant (helper --revoke-acl + store removal). */
@@ -2230,6 +2239,9 @@ export const bridge: LucidBridge = {
   jobsDelete: (id) => post("/api/jobs/delete", { id }),
   jobsRun: (id) => post("/api/jobs/run", { id }),
   jobsExternalWake: (enabled) => post("/api/jobs/external-wake", { enabled }),
+  agentFolderChange: (req) => postReply("/api/agents/folder", req),
+  agentFolderProgress: () => getData("/api/agents/folder/progress"),
+  agentFolderCancel: (from) => post("/api/agents/folder/cancel", { from }),
   sandboxGrantAdd: (mode) => post("/api/security/sandbox-grant/add", { mode }),
   securityDismiss: (id) => post("/api/security/dismiss", { id }),
   securityDismissAll: () => post("/api/security/dismiss-all", {}),

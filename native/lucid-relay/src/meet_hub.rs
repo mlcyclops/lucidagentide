@@ -72,6 +72,9 @@ pub mod guests;
 pub mod bridge;
 #[path = "meet_chat_e2ee.rs"]
 pub mod ce;
+// MV-2d (docs/mv-2/contract-d.md): a person's sealed message key backup (persisted state: ext["backup"]).
+#[path = "meet_backup.rs"]
+pub mod backup;
 // Parity wave A (contract PA-1): prefs, status `until`, forwarded messages, co-organizers, attendance, custom emoji.
 #[path = "meet_parity.rs"]
 pub mod parity;
@@ -407,6 +410,11 @@ pub struct Peer {
     pub last_seen: f64,
     seq: i64,
     events: VecDeque<Queued>,
+    /// Join's rseq, advanced only by a subsequent poll acknowledging an offered (seq, rseq).
+    /// A lost HTTP answer must not advance the recovery floor.
+    acked_rseq: i64,
+    offered: Option<(i64, i64)>,
+    resync: bool,
     /// Rung (under the hub's lock) when `events` grows or the peer goes: its own `/v1/events` polls wait on it, so an
     /// event wakes only them.
     bell: Arc<Condvar>,
@@ -421,7 +429,7 @@ pub struct Peer {
     admission_pending: bool,
     pub address: String,
     pub client: Obj,
-    captions: IndexMap<i64, Obj>,
+    captions: IndexMap<i64, Arc<Obj>>,
     reported_weak: bool,
     lapsed: bool,
     weak: bool,
@@ -454,6 +462,10 @@ pub struct Peer {
 }
 
 impl Peer {
+    fn missed_events(&self, after: i64) -> bool {
+        self.events.front().is_some_and(|q| q.seq > after.max(0).saturating_add(1))
+    }
+
     pub fn public(&self) -> Obj {
         obj([("peer", Value::from(self.peer_id.clone())), ("name", Value::from(self.who.name.clone())), ("principal", Value::from(self.who.principal.clone()))])
     }
@@ -639,8 +651,9 @@ fn shared<'a>(slot: &'a mut Option<Arc<Obj>>, event: &Obj) -> &'a Arc<Obj> {
 fn push(seq: &mut i64, events: &mut VecDeque<Queued>, bell: &Condvar, event: &Arc<Obj>) {
     *seq += 1;
     events.push_back(Queued { seq: *seq, event: Arc::clone(event) });
-    while events.len() > QUEUE_KEEP {
+    if events.len() > QUEUE_KEEP {
         events.pop_front();
+        lock::MEDIA.queue_evictions.fetch_add(1, Ordering::Relaxed);
     }
     bell.notify_all();
 }
@@ -649,9 +662,55 @@ fn seq_of(e: &Obj) -> i64 {
     pj::as_int(e.get("seq")).unwrap_or(0)
 }
 
+/// Stable across re-seating, but never inferred from a seat-local counter, words or ciphertext.
+/// The digest binds the authenticated sender and (for delegated speech) the assigned speaker.
+type RetryKey = ([u8; 32], u128);
+
+#[derive(Default)]
+struct CaptionReceipts {
+    lines: HashMap<RetryKey, Arc<Obj>>,
+    order: VecDeque<(f64, RetryKey)>,
+}
+
+impl CaptionReceipts {
+    fn expire(&mut self, now: f64) {
+        while self.order.front().is_some_and(|(until, _)| *until <= now) {
+            self.remove_oldest();
+        }
+    }
+
+    fn remove_oldest(&mut self) {
+        if let Some((_, key)) = self.order.pop_front() {
+            self.lines.remove(&key);
+        }
+    }
+
+    /// Only new acknowledgments enter the FIFO. Retries never extend its lifetime.
+    fn remember(&mut self, key: RetryKey, line: Arc<Obj>, now: f64) {
+        if self.order.len() == ROOM_LOG_KEEP {
+            self.remove_oldest();
+        }
+        self.order.push_back((now + CATCHUP_WINDOW, key));
+        self.lines.insert(key, line);
+    }
+}
+
+/// A stay can outlive a seat. Keep the private catch-up boundary across disconnects too.
+struct RoomWindow {
+    since: f64,
+    // The first join in this stay, independent of later changes to late history.
+    joined_rseq: i64,
+    origin: Option<[u8; 32]>,
+    floor: i64,
+    admitted: bool,
+}
+
 struct Stay {
     start: f64,
-    seen: IndexMap<String, f64>,
+    start_rseq: i64,
+    /// In memory only. Neither the identifier nor its binding enters the wire history or the journal.
+    receipts: CaptionReceipts,
+    seen: IndexMap<String, RoomWindow>,
     late_history: bool,
     /// The stay id of the call's chat (cid `room:<room>:<chat_stay>`; meet_chat_e2ee), "" until a join starts it.
     chat_stay: String,
@@ -664,8 +723,8 @@ struct Stay {
 }
 
 impl Stay {
-    fn new(start: f64, seen: IndexMap<String, f64>, late_history: bool) -> Stay {
-        Stay { start, seen, late_history, chat_stay: String::new(), chat_catchup: None, captioning: Obj::new(), caption_requested: false, captioner_removed: false }
+    fn new(start: f64, start_rseq: i64, late_history: bool) -> Stay {
+        Stay { start, start_rseq, seen: IndexMap::new(), late_history, receipts: CaptionReceipts::default(), chat_stay: String::new(), chat_catchup: None, captioning: Obj::new(), caption_requested: false, captioner_removed: false }
     }
 }
 
@@ -707,10 +766,19 @@ pub struct State {
     invites: journal::Kept,
     rooms: journal::Kept,
     left: Obj,
+    // Sparse recovery cutoff, never a grant of membership. Bounded by left.
+    admission_floors: Obj,
     renewals: Obj,
     renewed: Obj,
     enrollments: Obj,
     consumed_seeds: Obj,
+    enrolling: HashSet<String>,
+    // Process-local only. Replaying a durable receipt must not flush unrelated traffic.
+    delivery_revision: u64,
+    delivery_saved: u64,
+    delivery_checkpoint: u64,
+    // A first hello cannot publish a session until its consumption revision is durable.
+    pending_installs: HashMap<String, u64>,
     seed_requests: Obj,
     seeded: Obj,
     pub(crate) denied: Obj,
@@ -724,8 +792,8 @@ pub struct State {
     seen_saved: HashMap<String, HashMap<String, f64>>,
     /// A live `last_seen` stamp is newer than state.json (`close` writes it).
     seen_lag: bool,
-    /// Info lines of the request in progress, written once it released the lock (`info`); None: written at once.
-    logs: Option<Vec<String>>,
+    /// Drained on every exit from the hub lock, including timeouts and errors.
+    logs: lock::LogLines,
     last_prune: f64,
     /// PR-1 1.4: when (wall seconds) the reaper last looked for an away (mobile) that ran out.
     mobile_checked: f64,
@@ -1754,8 +1822,12 @@ impl State {
     }
 
     fn broadcast(&mut self, room: &str, event: &Obj, skip: Option<&str>) {
+        self.broadcast_with(room, event, skip, None);
+    }
+
+    /// A caption's receipt is already shared, so the queues need no separate deep copy.
+    fn broadcast_with(&mut self, room: &str, event: &Obj, skip: Option<&str>, mut one: Option<Arc<Obj>>) {
         let control = matches!(event.get("type").and_then(Value::as_str), Some("recording" | "recording_request" | "recording_consent" | "moved"));
-        let mut one = None;
         for p in self.peers.values_mut() {
             if p.room == room && Some(p.peer_id.as_str()) != skip {
                 if p.admission_pending && !control {
@@ -2234,7 +2306,7 @@ impl State {
             ("ts", f(pj::now())),
         ]);
         self.broadcast(&room, &event, None);
-        log_info(&format!("weak room={room} principal={principal} {} why={why}", if weak { "on" } else { "off" }));
+        self.info(format!("weak room={room} principal={principal} {} why={why}", if weak { "on" } else { "off" }));
     }
 
     fn report_weak(&mut self, id: &str, weak: Option<bool>) {
@@ -2254,18 +2326,21 @@ impl State {
 
     /// _log: keep one line of the room's history (chat and caption lines get the room's next rseq).
     fn room_log(&mut self, room: &str, line: &mut Obj) {
-        let kind = pj::text_of(line, "kind");
-        if kind == "chat" || kind == "caption" {
-            let next = self.rseq(room) + 1;
-            self.room_seq.insert(room.to_string(), next);
+        if matches!(line.get("kind").and_then(Value::as_str), Some("chat" | "caption")) {
+            let next = match self.room_seq.get_mut(room) {
+                Some(seq) => {
+                    *seq += 1;
+                    *seq
+                }
+                None => {
+                    let seq = self.rseq(room) + 1;
+                    self.room_seq.insert(room.to_string(), seq);
+                    seq
+                }
+            };
             line.insert("rseq".into(), Value::from(next));
         }
-        let lines = self.rooms.entry(room.to_string()).or_default();
-        lines.push(line.clone());
-        if lines.len() > ROOM_LOG_KEEP {
-            let cut = lines.len() - ROOM_LOG_KEEP;
-            lines.drain(..cut);
-        }
+        self.rooms.append(room, line.clone(), ROOM_LOG_KEEP);
         self.dirty = true;
     }
 
@@ -2516,7 +2591,7 @@ impl State {
                 people.push(who.principal.clone());
             }
             self.tell(&people, &event, None);
-            log_warn(&format!("device certificate in use from two places: principal={} device={} addresses={addr},{address}", who.principal, who.device));
+            self.warn(format!("device certificate in use from two places: principal={} device={} addresses={addr},{address}", who.principal, who.device));
             return Err(E::Conflict("this device's certificate is already signed in from another computer".into()));
         }
         Ok(())
@@ -2592,6 +2667,30 @@ impl State {
         }
     }
 
+    // A prior departure can authorize catch-up even after the stay ends.
+    // Never create such a departure for a waiting seat.
+    fn hold_recovery(&mut self, principal: &str, room: &str, floor: i64) {
+        if as_obj(self.left.get(principal)).is_some_and(|row| row.contains_key(room)) {
+            obj_mut(&mut self.admission_floors, principal).insert(room.into(), Value::from(floor));
+            self.dirty = true;
+        }
+    }
+
+    /// Only admitted seats start a visit. A pending seat still has a recovery
+    /// boundary, but is not a past member if it disconnects before admission.
+    fn log_admission(&mut self, room: &str, id: &str) {
+        let who = &self.peers[id].who;
+        let mut line = obj([
+            ("kind", Value::from("join")),
+            ("id", Value::from(pj::token_hex(6))),
+            ("peer", Value::from(id)),
+            ("name", Value::from(who.name.clone())),
+            ("principal", Value::from(who.principal.clone())),
+            ("ts", f(pj::now())),
+        ]);
+        self.room_log(room, &mut line);
+    }
+
     /// _admit_waiting: a late joiner who has accepted every active recorder joins the call.
     fn admit_waiting(&mut self, room: &str) {
         let waiting: Vec<String> = self.peers.values().filter(|p| p.room == room && p.admission_pending).map(|p| p.peer_id.clone()).collect();
@@ -2600,8 +2699,22 @@ impl State {
             if !accepted {
                 continue;
             }
+            let floor = self.rseq(room);
             let Some(p) = self.peers.get_mut(&id) else { continue };
             p.admission_pending = false;
+            p.acked_rseq = floor;
+            // Accepting now cannot authorize the content of the consent wait.
+            if let Some(window) = self.stays.get_mut(room).and_then(|s| s.seen.get_mut(&p.who.principal)) {
+                if !window.admitted {
+                    window.since = pj::now();
+                    window.joined_rseq = floor;
+                    window.admitted = true;
+                }
+                window.floor = floor;
+            }
+            let principal = p.who.principal.clone();
+            self.hold_recovery(&principal, room, floor);
+            self.log_admission(room, &id);
             self.onc_admitted(&id);
             let host_here = self.stage_host(room).map(|h| self.peers.contains_key(&h)).unwrap_or(false);
             // SC-1c 10.2: a kept host's role waits for its principal
@@ -2682,18 +2795,32 @@ impl State {
         // its polls answer from `gone` now
         peer.bell.notify_all();
         let now = pj::now();
-        self.broadcast(&peer.room, &obj([("type", Value::from("leave")), ("peer", Value::from(id)), ("why", Value::from(why))]), None);
-        let mut line = obj([
-            ("kind", Value::from("leave")),
-            ("id", Value::from(pj::token_hex(6))),
-            ("peer", Value::from(id)),
-            ("name", Value::from(peer.who.name.clone())),
-            ("principal", Value::from(peer.who.principal.clone())),
-            ("why", Value::from(why)),
-            ("ts", f(now)),
-        ]);
-        self.room_log(&peer.room, &mut line);
-        obj_mut(&mut self.left, &peer.who.principal).insert(peer.room.clone(), f(now));
+        if peer.admission_pending {
+            let floor = self.rseq(&peer.room);
+            self.hold_recovery(&peer.who.principal, &peer.room, floor);
+            if let Some(window) = self.stays.get_mut(&peer.room).and_then(|s| s.seen.get_mut(&peer.who.principal)) {
+                window.floor = floor;
+            }
+        } else {
+            self.broadcast(&peer.room, &obj([("type", Value::from("leave")), ("peer", Value::from(id)), ("why", Value::from(why))]), None);
+            let mut line = obj([
+                ("kind", Value::from("leave")),
+                ("id", Value::from(pj::token_hex(6))),
+                ("peer", Value::from(id)),
+                ("name", Value::from(peer.who.name.clone())),
+                ("principal", Value::from(peer.who.principal.clone())),
+                ("why", Value::from(why)),
+                ("ts", f(now)),
+            ]);
+            self.room_log(&peer.room, &mut line);
+            obj_mut(&mut self.left, &peer.who.principal).insert(peer.room.clone(), f(now));
+            if let Some(row) = self.admission_floors.get_mut(&peer.who.principal).and_then(Value::as_object_mut) {
+                row.shift_remove(&peer.room);
+                if row.is_empty() {
+                    self.admission_floors.shift_remove(&peer.who.principal);
+                }
+            }
+        }
         self.pa_attend_out(&peer);
         self.stage_drop(&peer, why, !end_stay, by);
         self.wave3_left(&peer, why);
@@ -2741,13 +2868,12 @@ impl State {
         self.info(format!("bye principal={} session={id} why={why}", s.who.principal));
     }
 
-    /// An info line: kept for after the lock when the request collects them (`logs`, Hub::write_logs), else written
-    /// now. Writing to stderr under the hub's lock would hold every other request behind it.
     fn info(&mut self, line: String) {
-        match &mut self.logs {
-            Some(lines) => lines.push(line),
-            None => log_info(&line),
-        }
+        self.logs.push((log_info, line));
+    }
+
+    fn warn(&mut self, line: String) {
+        self.logs.push((log_warn, line));
     }
 
     /// _session: the caller's live presence session.
@@ -2771,6 +2897,24 @@ impl State {
             Some(p) if p.who.principal != who.principal => forbidden("that session belongs to someone else"),
             Some(_) => Ok(()),
         }
+    }
+
+    /// Seat IDs are visible to other participants. The account alone is insufficient to fetch
+    /// another device's live media queue, caption receipts or catch-up window.
+    fn media_peer(&self, id: &str, who: &Identity) -> R<()> {
+        self.owned(id, who)?;
+        let joined = &self.peers[id].who;
+        if joined.device == who.device && who.own_device() && !who.guest && !who.seed && !who.is_service() && !who.connector
+            && !joined.cert_pem.is_empty() && !who.cert_pem.is_empty() && joined.cert_pem != who.cert_pem
+            && !joined.serial.is_empty() && !who.serial.is_empty() && joined.serial != who.serial {
+            // The authenticated device is the same but this is not the joined leaf. A 410 would
+            // make existing clients take over the seat automatically. Require an explicit join.
+            return Err(E::Coded(403, "media-rejoin-required", "your device certificate changed; leave and rejoin the call".into()));
+        }
+        if joined.device != who.device || joined.serial != who.serial || joined.cert_pem != who.cert_pem {
+            return forbidden("media belongs to the joined certificate");
+        }
+        Ok(())
     }
 
     fn check_admin(&self, session: &str, who: &Identity) -> R<()> {
@@ -2813,6 +2957,8 @@ impl State {
             lines.retain(|_, v| !v.is_empty());
         };
         keep(&mut self.rooms, hist_cut);
+        // An idle stay may outlive every retained line. Its next rseq must still advance.
+        self.room_seq.retain(|room, _| self.stays.contains_key(room) || self.rooms.contains_key(room));
         // PC-1: the longest of the members' signed retentions, capped by mail_days and channel_days; a held
         // conversation's pruned rows go to the hold store
         for key in self.dms.keys().cloned().collect::<Vec<_>>() {
@@ -2854,11 +3000,18 @@ impl State {
             }
         }
         self.left.retain(|_, v| v.as_object().map(|o| !o.is_empty()).unwrap_or(false));
+        self.admission_floors.retain(|principal, value| {
+            let Some(left) = as_obj(self.left.get(principal)) else { return false };
+            let Some(row) = value.as_object_mut() else { return false };
+            row.retain(|room, _| left.contains_key(room));
+            !row.is_empty()
+        });
         let by_ts = |rows: &mut Obj, key: &str, cut: f64| rows.retain(|_, v| as_obj(Some(v)).map(|r| pj::num(r, key)).unwrap_or(0.0) >= cut);
         by_ts(&mut self.renewals, "ts", mail_cut);
         by_ts(&mut self.renewed, "ts", mail_cut);
-        by_ts(&mut self.enrollments, "ts", mail_cut);
         let seed_cut = now - self.mail_s.max(SEED_KEEP);
+        // Do not reopen an issued invite while it can still be presented.
+        by_ts(&mut self.enrollments, "ts", seed_cut);
         self.consumed_seeds.retain(|_, t| pj::as_num(Some(t)).unwrap_or(0.0) >= seed_cut);
         by_ts(&mut self.seed_requests, "ts", mail_cut);
         by_ts(&mut self.seeded, "ts", mail_cut);
@@ -2918,6 +3071,9 @@ impl State {
             ("push_tokens", Value::Object(self.push_tokens.clone())),
             ("ext", Value::Object(self.pr_ext())),
         ]);
+        if !self.admission_floors.is_empty() {
+            out.insert("admission_floors".into(), Value::Object(self.admission_floors.clone()));
+        }
         if let Some(o) = &self.orgs {
             out.insert("orgs".into(), o.to_value(true));
         }
@@ -2980,6 +3136,7 @@ impl State {
         self.guests_sweep();
         self.bridge_prune(now);
         self.ce_prune(now);
+        self.backup_prune(now);
         self.pa_prune(now);
         self.pc_prune(now);
         self.ai_prune(now);
@@ -3174,6 +3331,13 @@ fn proof_fields(who: &Identity, chain: Option<&Value>, proof: Option<&Value>, ts
     obj([("chain", Value::Bool(true)), ("proof", Value::from(pj::py_str(proof.unwrap_or(&Value::Null)))), ("proof_ts", proof_ts(ts)), ("requester_pem", Value::from(who.cert_pem.clone()))])
 }
 
+fn same_leaf(a: &str, b: &str) -> bool {
+    if a.trim() == b.trim() { return !a.trim().is_empty(); }
+    // Issuers can wrap PEM differently or include the chain.
+    let leaf = |s: &str| pem_blocks(s.as_bytes(), "CERTIFICATE").into_iter().next().map(|b| b.1);
+    leaf(a).is_some_and(|der| Some(der) == leaf(b))
+}
+
 fn issued(answer: &Obj) -> Obj {
     obj([("cert_pem", Value::from(pj::s(answer, "cert_pem"))), ("chain_pem", Value::from(pj::s(answer, "chain_pem"))), ("ca_pem", Value::from(pj::s(answer, "ca_pem")))])
 }
@@ -3251,6 +3415,7 @@ pub struct Hub {
     save_lock: Mutex<journal::Journal>,
     /// MR-2a 4.3: the mesh coordinator's change log, handed every save's operations (none outside mesh mode).
     sink: Mutex<Option<Arc<dyn journal::ChangeSink>>>,
+    pub(crate) call_events: Mutex<Option<crate::api_event_outbox::Pump>>,
     stop: AtomicBool,
     /// AC-1: the Admin Console's hooks (anchor latching, request observation) and its device blocks.
     console_hooks: Mutex<Option<Arc<dyn ConsoleHooks>>>,
@@ -3262,7 +3427,13 @@ pub struct Hub {
     /// SC-1a round 2: the state's presence log and sessions' mailboxes, for inbox polls that never take `st`.
     plog: Arc<fanout::SharedLog>,
     mailboxes: Arc<fanout::Mailboxes>,
+    /// NT-1 3.5 addendum 2026-12-12: each device's last hello `{app, current, minimum, outdated, at}` per principal,
+    /// in memory only (never in state.json), at most CLIENTS_MAX devices per principal.
+    clients: Mutex<HashMap<String, HashMap<String, Obj>>>,
 }
+
+/// NT-1 3.5 addendum 2026-12-12: the most devices remembered per principal (the oldest `at` goes).
+pub const CLIENTS_MAX: usize = 16;
 
 /// What the Admin Console wants to hear from the hub (contract 3.2 latching, 3.8 observation).
 pub trait ConsoleHooks: Send + Sync {
@@ -3291,8 +3462,52 @@ pub trait ConsoleHooks: Send + Sync {
 }
 
 type Body<'a> = Option<&'a Value>;
-/// One checked caption line: its text and its optional numbers.
-type CaptionLine = (String, Option<i64>, Option<i64>, Option<i64>);
+/// Parsed before taking the hub lock. The original request still passes the whole-batch encryption check.
+struct CaptionLine {
+    text: String,
+    cseq: Option<i64>,
+    age: Option<i64>,
+    dur: Option<i64>,
+    retry_id: Option<u128>,
+}
+
+impl CaptionLine {
+    fn parse(item: &Value) -> R<Self> {
+        let Some(o) = item.as_object() else { return bad("each line must be an object") };
+        let text = pj::s(o, "text");
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return bad("empty caption");
+        }
+        if pj::char_len(trimmed) > m::TEXT_MAX {
+            return bad(format!("captions are limited to {} characters", m::TEXT_MAX));
+        }
+        let text = if trimmed.len() == text.len() { text } else { trimmed.to_string() };
+        let cseq = cseq(o.get("cseq"))?;
+        let age = ms(o.get("age_ms"), "age_ms", AGE_MS_MAX)?;
+        let dur = ms(o.get("dur_ms"), "dur_ms", DUR_MS_MAX)?;
+        let retry_id = match o.get("retry_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.len() == 32 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) => Some(u128::from_str_radix(s, 16).expect("32 hex digits")),
+            _ => return bad("retry_id must be 32 lowercase hex digits"),
+        };
+        Ok(Self { text, cseq, age, dur, retry_id })
+    }
+}
+
+/// Hash only once per id-bearing batch, before taking the lock. An invite, guest or shared legacy
+/// identity cannot prove a device origin. Their cseq is still scoped to the current seat.
+fn caption_origin(who: &Identity, target: Body) -> Option<[u8; 32]> {
+    if !who.own_device() || who.cert_pem.is_empty() || who.seed || who.guest {
+        return None;
+    }
+    let mut ctx = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    for field in [who.cert_pem.as_str(), &who.principal, &who.device, &who.serial, target.and_then(Value::as_str).unwrap_or_default()] {
+        ctx.update(&(field.len() as u64).to_be_bytes());
+        ctx.update(field.as_bytes());
+    }
+    Some(ctx.finish().as_ref().try_into().expect("SHA-256"))
+}
 
 impl Hub {
     pub fn new(state_dir: Option<PathBuf>, admins: &[String], history_hours: f64, mail_days: f64, channel_days: f64, signer: Option<Arc<SignerClient>>, links: Arc<LinkStats>) -> Hub {
@@ -3318,10 +3533,16 @@ impl Hub {
             invites: journal::Kept::default(),
             rooms: journal::Kept::default(),
             left: Obj::new(),
+            admission_floors: Obj::new(),
             renewals: Obj::new(),
             renewed: Obj::new(),
             enrollments: Obj::new(),
             consumed_seeds: Obj::new(),
+            enrolling: HashSet::new(),
+            delivery_revision: 0,
+            delivery_saved: 0,
+            delivery_checkpoint: 0,
+            pending_installs: HashMap::new(),
             seed_requests: Obj::new(),
             seeded: Obj::new(),
             denied: Obj::new(),
@@ -3332,7 +3553,7 @@ impl Hub {
             dirty: false,
             seen_saved: HashMap::new(),
             seen_lag: false,
-            logs: None,
+            logs: Vec::new(),
             last_prune: pj::mono(),
             mobile_checked: pj::now(),
             history_s: history_hours * 3600.0,
@@ -3390,7 +3611,7 @@ impl Hub {
             ont: Default::default(),
             onc: Default::default(),
         };
-        let hub = Hub { st: lock::TimedLock::new(st), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes };
+        let hub = Hub { st: lock::TimedLock::new(st).with_logs(|st| std::mem::take(&mut st.logs)), cond: Condvar::new(), signer, links, state_dir, save_lock: Mutex::new(journal::Journal::default()), sink: Mutex::new(None), call_events: Mutex::new(None), stop: AtomicBool::new(false), console_hooks: Mutex::new(None), denied_until: Mutex::new(HashMap::new()), gate: Mutex::new(None), cluster: std::sync::OnceLock::new(), plog, mailboxes, clients: Mutex::new(HashMap::new()) };
         if hub.state_dir.is_some() {
             hub.load();
         }
@@ -3402,25 +3623,6 @@ impl Hub {
     /// the polls it concerns, not every poll in the relay.
     fn wake(&self) {
         self.cond.notify_all();
-    }
-
-    /// Starts collecting the request's info lines (State::info) while it holds the lock; `write_logs` writes them.
-    fn hold_logs(st: &mut State) {
-        // keeps any lines a request that panicked under the lock left behind
-        if st.logs.is_none() {
-            st.logs = Some(Vec::new());
-        }
-    }
-
-    /// The lines `hold_logs` collected, taken before the lock is released and written after.
-    fn take_logs(st: &mut State) -> Vec<String> {
-        st.logs.take().unwrap_or_default()
-    }
-
-    fn write_logs(lines: Vec<String>) {
-        for line in lines {
-            log_info(&line);
-        }
     }
 
     fn path(&self) -> Option<PathBuf> {
@@ -3455,6 +3657,17 @@ impl Hub {
         st.invites = journal::Kept::new(lines_of(raw.get("invites")));
         st.rooms = journal::Kept::new(lines_of(raw.get("rooms")));
         st.left = section("left");
+        // Live seats disappear on restart. An unfinished hold protects all
+        // retained lines up to the restored tail, not future messages.
+        let mut floors = section("admission_floors");
+        for row in floors.values_mut().filter_map(Value::as_object_mut) {
+            for (room, value) in row {
+                let tail = st.rseq(room);
+                let n = value.as_i64().filter(|n| *n >= 0).unwrap_or(tail);
+                *value = Value::from(n.min(tail));
+            }
+        }
+        st.admission_floors = floors;
         st.renewals = by_device(&section("renewals"));
         st.renewed = by_device(&section("renewed"));
         st.enrollments = only_objects(raw.get("enrollments"));
@@ -3474,7 +3687,7 @@ impl Hub {
                 Ok(entry) => {
                     st.org_edits.insert(principal, Value::Object(entry));
                 }
-                Err(_) => log_warn(&format!("state file: organization of {principal} unreadable; ignored")),
+                Err(_) => st.warn(format!("state file: organization of {principal} unreadable; ignored")),
             }
         }
         // FE-1p 2.3: the migration part (made by orgs_start when absent)
@@ -3510,7 +3723,7 @@ impl Hub {
             if meetings::stored_meeting(&mid, &meeting) {
                 st.meetings.insert(mid, meeting);
             } else {
-                log_warn(&format!("state file: meeting {} unreadable; ignored", kv(&mid)));
+                st.warn(format!("state file: meeting {} unreadable; ignored", kv(&mid)));
             }
         }
         st.channels = section("channels")
@@ -3572,16 +3785,73 @@ impl Hub {
     /// small, after a start or once the journal grew (meet_journal.rs). Err when it is not on disk: the state stays
     /// dirty, so the upkeep saves again (whole). Without a state folder there is nothing to write (Ok).
     pub fn save_synced(&self) -> Result<(), String> {
-        self.save_as(false)
+        self.save_as(false, false)
     }
 
-    fn save_as(&self, whole: bool) -> Result<(), String> {
-        let (Some(path), Some(dir)) = (self.path(), self.state_dir.clone()) else { return Ok(()) };
+    // A mesh has no all-replica installation barrier. Never downgrade a private
+    // receipt to the one-read protocol when its storage contract cannot be met.
+    fn delivery_storage(&self) -> R<()> {
+        if self.state_dir.is_none() {
+            return Err(E::Unavailable("protected enrollment requires persistent storage".into()));
+        }
+        if self.cluster().is_some_and(|c| c.is_mesh() || !c.serving()) {
+            return Err(E::Status(503, "protected enrollment requires the active pair or a standalone relay".into(), false));
+        }
+        Ok(())
+    }
+
+    // Never hold the hub lock over the journal write. A failed write leaves the
+    // same in-memory answer pending: a retry must flush it, not sign again.
+    fn sync_delivery(&self) -> R<()> {
+        self.delivery_storage()?;
+        let (revision, checkpoint) = {
+            let st = self.st.lock();
+            if st.delivery_revision == st.delivery_saved { return Ok(()); }
+            (st.delivery_revision, st.delivery_checkpoint)
+        };
+        // A pair copies a whole checkpoint. The standby call happens outside
+        // both the hub lock and the journal lock, before signing or replying.
+        if revision > checkpoint {
+            self.save_as(self.cluster().is_some(), true).map_err(|e| {
+                log_warn(&format!("cannot persist enrollment: {e}"));
+                E::Unavailable("could not save enrollment; retry shortly".into())
+            })?;
+            if self.cluster().is_some() {
+                let mut st = self.st.lock();
+                st.delivery_checkpoint = st.delivery_checkpoint.max(revision);
+            }
+        }
+        if let Some(c) = self.cluster() {
+            c.confirm_delivery(revision, Duration::from_secs(4))
+                .map_err(|e| E::Status(503, e, false))?;
+            self.delivery_storage()?;
+        }
+        let mut st = self.st.lock();
+        st.delivery_saved = st.delivery_saved.max(revision);
+        if self.cluster().is_some() {
+            let mut removed = false;
+            let state = &mut *st;
+            state.enrollments.retain(|_, row| {
+                let retire = row.get("installed_serial").and_then(Value::as_str)
+                    .is_some_and(|s| state.pending_installs.get(s).is_some_and(|pending| *pending <= revision));
+                removed |= retire;
+                !retire
+            });
+            state.dirty |= removed;
+        }
+        st.pending_installs.retain(|_, pending| *pending > revision);
+        Ok(())
+    }
+
+    fn save_as(&self, whole: bool, delivery: bool) -> Result<(), String> {
+        let (Some(path), Some(dir)) = (self.path(), self.state_dir.clone()) else {
+            return if delivery { Err("no state folder".into()) } else { Ok(()) };
+        };
         let mut j = self.save_lock.lock();
         let _route = lock::route_scope(lock::SAVE);
         // MR-1 2.3: a standby's state.json is the active's copy; its own Hub never writes over it
         if self.cluster().is_some_and(|c| !c.saves_allowed()) {
-            return Ok(());
+            return if delivery { Err("not the active relay".into()) } else { Ok(()) };
         }
         let fold = !whole && j.fold_due();
         let sink = self.sink.lock().clone();
@@ -3795,6 +4065,20 @@ impl Hub {
     }
 
     pub fn set_cluster(&self, c: Arc<crate::meet_cluster::Cluster>) {
+        if !c.is_mesh() {
+            // A crash can leave a local save without the peer's confirmation.
+            // Repeat the barrier before replaying it or opening the new session.
+            let mut st = self.st.lock();
+            let state = &mut *st;
+            for row in state.enrollments.values() {
+                if let Some(serial) = row.get("installed_serial").and_then(Value::as_str) {
+                    state.pending_installs.insert(serial.to_owned(), 1);
+                    state.delivery_revision = 1;
+                } else if row.get("delivery_hash").is_some() {
+                    state.delivery_revision = 1;
+                }
+            }
+        }
         let _ = self.cluster.set(c);
     }
 
@@ -3840,18 +4124,19 @@ impl Hub {
     pub fn start(self: &Arc<Self>) {
         // SC-1a: the presence ticker rings the polls whose presence answer is due (meet_fanout.rs)
         let ticker = self.clone();
-        let _ = std::thread::Builder::new().name("relay-presence".into()).spawn(move || {
+        std::thread::Builder::new().name("relay-presence".into()).spawn(move || {
             let _route = lock::route_scope(lock::PRESENCE);
             loop {
                 std::thread::sleep(Duration::from_secs_f64(fanout::PRESENCE_TICK));
-                if ticker.stop.load(Ordering::Relaxed) {
+                let Some(_active) = m::begin_request() else { return };
+                if ticker.stopping() {
                     return;
                 }
                 ticker.st.lock().presence_ring(pj::mono());
             }
-        });
+        }).expect("cannot start Meet maintenance worker");
         let hub = self.clone();
-        let _ = std::thread::Builder::new().name("relay-upkeep".into()).spawn(move || {
+        std::thread::Builder::new().name("relay-upkeep".into()).spawn(move || {
             let _route = lock::route_scope(lock::UPKEEP);
             let mut last_reap = pj::mono();
             let mut last_save = pj::mono();
@@ -3860,7 +4145,8 @@ impl Hub {
             let mut last_names = pj::mono();
             loop {
                 std::thread::sleep(Duration::from_secs_f64(NT_TICK));
-                if hub.stop.load(Ordering::Relaxed) {
+                let Some(_active) = m::begin_request() else { return };
+                if hub.stopping() {
                     return;
                 }
                 // ADR-0353 Phase 4: which relay names clients still dial
@@ -3877,7 +4163,7 @@ impl Hub {
                 // SC-1a round 2: how long each route held the hub lock and waited for it since the last report
                 if pj::mono() - last_report >= lock::LOCK_REPORT_EVERY {
                     last_report = pj::mono();
-                    for line in hub.st.report().into_iter().chain(lock::answered_report()) {
+                    for line in hub.st.report().into_iter().chain(lock::answered_report()).chain(lock::MEDIA.report()) {
                         log_info(&line);
                     }
                 }
@@ -3906,22 +4192,35 @@ impl Hub {
                     crate::meet::log_error("upkeep failed");
                 }
             }
-        });
+        }).expect("cannot start Meet maintenance worker");
     }
 
-    /// Stop the upkeep and write any unsaved state; SC-1a: state.json whole when a journal follows it, so a relay
-    /// stopped cleanly leaves everything in state.json.
-    pub fn close(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+    pub(crate) fn stopping(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    // Wake each waiter under the lock protecting its predicate. This also covers
+    // requests which were admitted before shutdown but have not parked yet.
+    pub(crate) fn quiesce(&self) {
+        self.stop.store(true, Ordering::Release);
+        let st = self.st.lock();
+        self.wake();
+        for p in st.peers.values() { p.bell.notify_all(); }
+        for s in st.sessions.values() { s.mailbox.interrupt(); }
+    }
+
+    /// The caller has closed admission, woken polls and drained all writers (or stopped waiting for a slow one;
+    /// what it changes after this save is lost, the rest is not).
+    /// A clean stop leaves a whole state.json, including deferred seen stamps.
+    pub fn close(&self) -> Result<(), String> {
         let unsaved = {
             let st = self.st.lock();
             st.dirty || st.seen_lag
         };
         if unsaved || self.save_lock.lock().has_segments() {
-            if let Err(e) = self.save_as(true) {
-                log_warn(&e);
-            }
+            self.save_as(true, false)?;
         }
+        Ok(())
     }
 
     pub fn reap(&self) {
@@ -3945,6 +4244,9 @@ impl Hub {
             st.end_session(&id, "timeout", true);
         }
         st.moved.retain(|_, v| now - v.at <= PEER_TIMEOUT);
+        for stay in st.stays.values_mut() {
+            stay.receipts.expire(now);
+        }
         // a status whose `until` came goes back to automatic
         st.pa_status_sweep();
         st.mobile_expire();
@@ -3978,12 +4280,9 @@ impl Hub {
         }
         let empty = Obj::new();
         let mut st = self.st.lock();
-        Self::hold_logs(&mut st);
         let r = self.join_held(&mut st, room, who, address, late_history, ext.unwrap_or(&empty));
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         r
     }
 
@@ -4034,6 +4333,14 @@ impl Hub {
         let was_host = old_host.map(|h| mine.contains(&h)).unwrap_or(false);
         let took_over = !mine.is_empty();
         let stage_before = st.stages.contains_key(room).then(|| st.stage_view(room));
+        // An overflow forces the normal 410 rejoin. Recover only this device's prior admitted
+        // window, never a handoff to another seat owner. A fresh join keeps the usual history policy.
+        let same_leaf = mine.iter().map(|id| &st.peers[id]).find(|p| {
+            who.own_device() && who.device == p.who.device && who.serial == p.who.serial && !p.cert.is_empty() && p.cert == who.cert_pem
+        });
+        let recovery = same_leaf.filter(|p| p.resync && !p.admission_pending).map(|p| (p.joined, p.acked_rseq));
+        let origin = caption_origin(who, None);
+        let handoff = (took_over && same_leaf.is_none()) || st.stays.get(room).and_then(|s| s.seen.get(&who.principal)).is_some_and(|w| w.origin != origin);
         for old in mine {
             let device = st.peers[&old].who.device.clone();
             if device != who.device {
@@ -4051,6 +4358,7 @@ impl Hub {
                 st.drop_peer(&old, "replaced", false, true, "");
             }
         }
+        let join_rseq = st.rseq(room);
         let mut peer = Peer {
             peer_id: pj::token_urlsafe(12),
             room: room.to_string(),
@@ -4058,6 +4366,9 @@ impl Hub {
             last_seen: pj::mono(),
             seq: 0,
             events: VecDeque::new(),
+            acked_rseq: join_rseq,
+            offered: None,
+            resync: false,
             bell: Default::default(),
             joined: pj::now(),
             recording: false,
@@ -4102,15 +4413,28 @@ impl Hub {
         let now = pj::now();
         let creates = !st.stays.contains_key(room);
         if creates {
-            st.stays.insert(room.to_string(), Stay::new(now, IndexMap::new(), late_history));
+            st.stays.insert(room.to_string(), Stay::new(now, join_rseq, late_history));
             st.wave3_stay_created(room, who, ext);
             if late_history {
                 st.info(format!("options room={room} principal={} late_history=on why=created", who.principal));
             }
         }
+        if pending {
+            st.hold_recovery(&who.principal, room, -1);
+        }
+        let saved_floor = as_obj(st.admission_floors.get(&who.principal)).and_then(|row| pj::as_int(row.get(room))).unwrap_or(0);
         let stay = st.stays.get_mut(room).expect("the stay");
-        let mut late_join = stay.late_history && !stay.seen.contains_key(&who.principal);
-        stay.seen.entry(who.principal.clone()).or_insert(now);
+        let window = stay.seen.entry(who.principal.clone()).or_insert(RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: 0, admitted: false });
+        let late_join = !creates && !handoff && stay.late_history && !window.admitted;
+        if !pending && !window.admitted {
+            window.admitted = true;
+            window.since = now;
+            window.joined_rseq = join_rseq;
+        }
+        if handoff {
+            *window = RoomWindow { since: now, joined_rseq: join_rseq, origin, floor: join_rseq, admitted: window.admitted };
+        }
+        let prior_floor = window.floor.max(saved_floor).max(if late_join { stay.start_rseq } else { 0 });
         let (stay_start, stay_late) = (stay.start, stay.late_history);
         let peer_id = peer.peer_id.clone();
         st.add_peer(peer);
@@ -4127,6 +4451,9 @@ impl Hub {
                 st.stage_mut(room).insert("host".into(), Value::from(peer_id.clone()));
             }
             st.onc_admitted(&peer_id);
+        } else if was_host && !st.onc.kept.contains_key(room) {
+            let successor = st.next_host(room);
+            st.stage_mut(room).insert("host".into(), successor);
         }
         // the organizer of the scheduled meeting in this room takes the host role
         let organizer = st.organizer_host(room, &peer_id);
@@ -4145,35 +4472,49 @@ impl Hub {
             } else if acting_moved || (took_over && stage_before.as_ref().map(|b| *b != st.stage_view(room)).unwrap_or(false)) {
                 st.stage_event(room, "join", &who.principal, Some(&peer_id));
             }
+        } else if took_over && stage_before.as_ref().is_some_and(|s| *s != st.stage_view(room)) {
+            st.stage_event(room, "leave", &who.principal, Some(&peer_id));
         }
         st.wa_joined(room, &peer_id);
         let stage_view = st.stage_view_ext(room);
-        let log = st.rooms.get(room).cloned().unwrap_or_default();
-        let chats: Vec<&Obj> = log.iter().filter(|l| pj::text_of(l, "kind") == "chat").collect();
-        let history: Vec<Value> = chats[chats.len().saturating_sub(CHAT_KEEP)..].iter().map(|l| Value::Object((*l).clone())).collect();
-        let mut since: Option<Value> = as_obj(st.left.get(&who.principal)).and_then(|o| o.get(room)).cloned();
-        if late_join && !creates {
+        // The join lock admits no concurrent messages. A guest has no eligible history yet,
+        // including when a prior line shares the join timestamp or the wall clock moved back.
+        let log = if pending || who.guest { &[][..] } else { st.rooms.get(room).map(Vec::as_slice).unwrap_or_default() };
+        let mut history: Vec<Value> = log.iter().rev().filter(|l| l.get("kind").and_then(Value::as_str) == Some("chat"))
+            .take(CHAT_KEEP).map(|l| Value::Object(l.clone())).collect();
+        history.reverse();
+        let mut since: Option<Value> = if handoff { None } else { as_obj(st.left.get(&who.principal)).and_then(|o| o.get(room)).cloned() };
+        if late_join {
             since = Some(f(stay_start.max(now - CATCHUP_WINDOW)));
-        } else {
-            late_join = false;
         }
+        if let Some((joined, _)) = recovery {
+            since = Some(f(joined.max(stay_start).max(now - CATCHUP_WINDOW)));
+        }
+        let missed_after = recovery.map(|(_, floor)| floor).or_else(|| (prior_floor > 0).then_some(prior_floor));
         let missed: Vec<Value> = match since.as_ref().and_then(|v| pj::as_num(Some(v))) {
             None if since.is_none() => Vec::new(),
             s => {
                 let s = s.unwrap_or(0.0);
-                log.iter().filter(|l| matches!(pj::text_of(l, "kind").as_str(), "chat" | "caption") && pj::num(l, "ts") >= s).map(|l| Value::Object(l.clone())).collect()
+                // Ordinary rejoin starts after the last departure even if a line on
+                // either side shares its timestamp. Recovery instead uses the last ACK.
+                let first = if late_join || recovery.is_some() {
+                    0
+                } else {
+                    log.iter().rposition(|row| row.get("kind").and_then(Value::as_str) == Some("leave")
+                        && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str()))
+                        .map_or(0, |i| i + 1)
+                };
+                log[first..].iter().filter(|l| {
+                    matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption"))
+                        && (first > 0 || pj::num(l, "ts") >= s)
+                        && missed_after.is_none_or(|floor| pj::as_int(l.get("rseq")).is_some_and(|r| r > floor))
+                }).map(|l| Value::Object(l.clone())).collect()
             }
         };
-        let rseq = st.rseq(room);
-        let mut line = obj([
-            ("kind", Value::from("join")),
-            ("id", Value::from(pj::token_hex(6))),
-            ("peer", Value::from(peer_id.clone())),
-            ("name", Value::from(who.name.clone())),
-            ("principal", Value::from(who.principal.clone())),
-            ("ts", f(pj::now())),
-        ]);
-        st.room_log(room, &mut line);
+        let rseq = st.peers[&peer_id].acked_rseq;
+        if !pending {
+            st.log_admission(room, &peer_id);
+        }
         // NT-1 section 3.5: the person's invitations to this room are answered (they stay, settled, joinable)
         st.nt_joined(who, room);
         st.announce(who, &before);
@@ -4187,7 +4528,7 @@ impl Hub {
             ("peer", Value::from(peer_id.clone())),
             ("you", Value::Object(you)),
             ("members", Value::Array(members)),
-            ("chat", Value::Array(if pending { Vec::new() } else { history })),
+            ("chat", Value::Array(history)),
             ("missed", Value::Object(if pending { Obj::new() } else { out_missed })),
             ("recording", Value::Array(recording)),
             ("recording_notices", Value::Array(notices)),
@@ -4219,7 +4560,7 @@ impl Hub {
                 }
             }
         }
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         let (lapsed, bell) = {
             let p = st.peers.get_mut(peer_id).expect("owned");
             p.last_seen = pj::mono();
@@ -4231,16 +4572,20 @@ impl Hub {
             self.wake();
         }
         let out = loop {
-            let found = match st.peers.get(peer_id) {
-                Some(p) => queued_after(&p.events, after),
-                None => break st.gone.get(peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
+            let Some(p) = st.peers.get(peer_id) else {
+                // A removed seat may still have a final moved/removed notice for its waiting poll.
+                break Some(st.gone.get(peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default());
             };
+            if p.missed_events(after) {
+                break None;
+            }
+            let found = queued_after(&p.events, after);
             if !found.is_empty() {
-                break found;
+                break Some(found);
             }
             let left = deadline - pj::mono();
-            if left <= 0.0 {
-                break Vec::new();
+            if left <= 0.0 || self.stopping() {
+                break Some(Vec::new());
             }
             // the peer's own bell: rung with the lock held, so nothing lands between the look above and this wait
             st.wait_for(&bell, Duration::from_secs_f64(left));
@@ -4248,6 +4593,19 @@ impl Hub {
         if let Some(p) = st.peers.get_mut(peer_id) {
             p.polls -= 1;
             p.poll_end = pj::mono();
+            if let Some((_, rseq)) = p.offered.filter(|(seq, _)| *seq <= after) {
+                p.acked_rseq = p.acked_rseq.max(rseq);
+                p.offered = None;
+            }
+            let Some(found) = &out else {
+                p.resync = true;
+                lock::MEDIA.room_resyncs.fetch_add(1, Ordering::Relaxed);
+                return Err(E::Gone("room events expired; join again".into()));
+            };
+            if let Some(mark) = found.iter().rev().filter(|q| matches!(q.event.get("kind").and_then(Value::as_str), Some("chat" | "caption")))
+                .find_map(|q| pj::as_int(q.event.get("rseq")).map(|r| (q.seq, r))) {
+                p.offered = Some(mark);
+            }
         } else if let Some(g) = st.gone.get_mut(peer_id) {
             g.waiters -= 1;
             if g.waiters <= 0 {
@@ -4255,7 +4613,7 @@ impl Hub {
             }
         }
         drop(st);
-        Ok(Polled(Found::Queued(out), Obj::new()))
+        Ok(Polled(Found::Queued(out.expect("a live queue or final notice")), Obj::new()))
     }
 
     pub fn signal(&self, peer_id: &str, who: &Identity, to: &str, data: Value) -> R<()> {
@@ -4848,18 +5206,23 @@ impl Hub {
     }
 
     pub fn caption(&self, peer_id: &str, who: &Identity, text: &str, cseq_v: Body, age_v: Body, dur_v: Body) -> R<Obj> {
-        let cseq = cseq(cseq_v)?;
-        let age = ms(age_v, "age_ms", AGE_MS_MAX)?;
-        let dur = ms(dur_v, "dur_ms", DUR_MS_MAX)?;
+        let input = CaptionLine {
+            cseq: cseq(cseq_v)?,
+            age: ms(age_v, "age_ms", AGE_MS_MAX)?,
+            dur: ms(dur_v, "dur_ms", DUR_MS_MAX)?,
+            text: text.to_string(),
+            retry_id: None,
+        };
         let mut st = self.st.lock();
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         st.sfu_caption_check(peer_id, std::iter::once(text))?;
         let room = st.peers[peer_id].room.clone();
-        let (line, repeat) = Self::caption_line(&mut st, peer_id, who, text, cseq, age, dur, None)?;
+        let late = input.age.is_some_and(|age| age > CAPTION_LATE_MS);
+        let (line, repeat) = Self::caption_line(&mut st, peer_id, who, &room, input, None, None)?;
         drop(st);
         self.wake();
-        Self::caption_logged(&room, who, text, &line, repeat);
-        Ok(line)
+        Self::caption_logged(&room, who, &line, repeat, late);
+        Ok(Arc::unwrap_or_clone(line))
     }
 
     /// `for_`: the seat whose speech the caller captions (WA-1 section 5.2), only from its assigned captioner.
@@ -4869,16 +5232,29 @@ impl Hub {
             return bad(format!("send 1 to {CAPTIONS_BATCH_MAX} lines at a time"));
         }
         let sent = pj::as_num(sent_ms);
-        let mut out: Vec<Value> = Vec::new();
-        let mut done: Vec<(String, Obj, bool)> = Vec::new();
+        let checked: Vec<_> = lines.iter().map(|item| {
+            CaptionLine::parse(item).map_err(|e| {
+                let c = pj::as_int(item.get("cseq")).map(Value::from).unwrap_or(Value::Null);
+                Value::Object(obj([("cseq", c), ("refused", Value::from(e.message()))]))
+            })
+        }).collect();
+        let origin = if checked.iter().flatten().any(|l| l.retry_id.is_some()) { caption_origin(who, for_) } else { None };
+        let mut replies = Vec::with_capacity(lines.len());
         let mut st = self.st.lock();
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         let target = match for_ {
             Some(t) => Some(st.wa_caption_for(peer_id, t)?),
             None => None,
         };
-        st.sfu_caption_check(peer_id, lines.iter().filter_map(Value::as_object).map(|o| pj::s(o, "text")).filter(|t| !t.trim().is_empty()))?;
+        // Even a line with invalid metadata must pass the ciphertext check before storing any of its batch.
+        st.sfu_caption_check(peer_id, lines.iter().filter_map(Value::as_object).map(|o| match o.get("text") {
+            Some(Value::String(t)) => std::borrow::Cow::Borrowed(t.as_str()),
+            v => std::borrow::Cow::Owned(pj::str_or(v)),
+        }).filter(|t| !t.trim().is_empty()))?;
         let room = st.peers[peer_id].room.clone();
+        if origin.is_some() {
+            st.stays.get_mut(&room).expect("the stay").receipts.expire(pj::mono());
+        }
         st.report_weak(peer_id, weak);
         let mut transit = 0i64;
         if let Some(sent) = sent {
@@ -4887,68 +5263,55 @@ impl Hub {
             if p.clock_gap.map(|g| gap < g).unwrap_or(true) {
                 p.clock_gap = Some(gap);
             }
-            transit = (gap - p.clock_gap.unwrap_or(gap)).max(0.0) as i64;
+            transit = (gap - p.clock_gap.unwrap_or(gap)).clamp(0.0, AGE_MS_MAX as f64) as i64;
         }
-        for item in lines {
-            let raw = item.as_object().and_then(|o| o.get("cseq"));
-            let checked = (|| -> R<CaptionLine> {
-                let Some(o) = item.as_object() else { return bad("each line must be an object") };
-                let t = pj::s(o, "text").trim().to_string();
-                if t.is_empty() {
-                    return bad("empty caption");
+        for input in checked {
+            let mut input = match input {
+                Err(refused) => {
+                    replies.push(Err(refused));
+                    continue;
                 }
-                let t = m::text(Some(&Value::from(t)), "captions")?;
-                let c = cseq(raw)?;
-                let mut age = ms(o.get("age_ms"), "age_ms", AGE_MS_MAX)?;
-                if let Some(a) = age {
-                    if transit != 0 {
-                        age = Some(AGE_MS_MAX.min(a + transit));
-                    }
-                }
-                let dur = ms(o.get("dur_ms"), "dur_ms", DUR_MS_MAX)?;
-                Ok((t, c, age, dur))
-            })();
-            match checked {
+                Ok(input) => input,
+            };
+            input.age = input.age.map(|age| age.saturating_add(transit).min(AGE_MS_MAX));
+            let late = input.age.is_some_and(|age| age > CAPTION_LATE_MS);
+            match Self::caption_line(&mut st, peer_id, who, &room, input, origin, target.as_deref()) {
+                Ok((line, repeat)) => replies.push(Ok((line, repeat, late))),
                 Err(e) => {
-                    let c = pj::as_int(raw).map(Value::from).unwrap_or(Value::Null);
-                    out.push(Value::Object(obj([("cseq", c), ("refused", Value::from(e.message()))])));
-                }
-                Ok((t, c, age, dur)) => {
-                    let (line, repeat) = match Self::caption_line(&mut st, peer_id, who, &t, c, age, dur, target.as_deref()) {
-                        Ok(stored) => stored,
-                        Err(e) => {
-                            // a late joiner's refusal ends the batch, after any weak report it carried
-                            drop(st);
-                            self.wake();
-                            return Err(e);
-                        }
-                    };
-                    out.push(Value::Object(line.clone()));
-                    done.push((t, line, repeat));
+                    // A late joiner's refusal ends the batch, after any weak report it carried.
+                    drop(st);
+                    self.wake();
+                    return Err(e);
                 }
             }
         }
         drop(st);
         self.wake();
-        for (t, line, repeat) in &done {
-            Self::caption_logged(&room, who, t, line, *repeat);
-        }
+        let out = replies.into_iter().map(|answer| match answer {
+            Ok((line, repeat, late)) => {
+                Self::caption_logged(&room, who, &line, repeat, late);
+                Value::Object(Arc::unwrap_or_clone(line))
+            }
+            Err(refused) => refused,
+        }).collect();
         Ok(obj([("lines", Value::Array(out))]))
     }
 
     /// `target`: the seat whose speech the captioner `peer_id` captions (WA-1 5.2): the line is that seat's, with
     /// `peer` (the target) and `by` (the captioner).
-    #[allow(clippy::too_many_arguments)]
-    fn caption_line(st: &mut State, peer_id: &str, who: &Identity, text: &str, cseq: Option<i64>, age: Option<i64>, dur: Option<i64>, target: Option<&str>) -> R<(Obj, bool)> {
+    fn caption_line(st: &mut State, peer_id: &str, who: &Identity, room: &str, input: CaptionLine, origin: Option<[u8; 32]>, target: Option<&str>) -> R<(Arc<Obj>, bool)> {
         if st.peers[peer_id].admission_pending {
             return forbidden(ADMISSION_FIRST);
         }
-        if let Some(c) = cseq {
-            if let Some(stored) = st.peers[peer_id].captions.get(&c) {
-                return Ok((stored.clone(), true));
-            }
+        let CaptionLine { text, cseq, age, dur, retry_id } = input;
+        let retry = origin.zip(retry_id);
+        let stored = match retry {
+            Some(key) => st.stays[room].receipts.lines.get(&key),
+            None => cseq.and_then(|c| st.peers[peer_id].captions.get(&c)),
+        };
+        if let Some(stored) = stored {
+            return Ok((Arc::clone(stored), true));
         }
-        let room = st.peers[peer_id].room.clone();
         let speaker = target.and_then(|t| st.peers.get(t)).map(|p| (p.peer_id.clone(), p.who.name.clone(), p.who.principal.clone()));
         let (from, name, principal) = speaker.unwrap_or_else(|| (peer_id.to_string(), who.name.clone(), who.principal.clone()));
         let mut line = obj([
@@ -4978,12 +5341,15 @@ impl Hub {
         if let Some(d) = dur {
             line.insert("dur_ms".into(), Value::from(d));
         }
-        st.room_log(&room, &mut line);
-        st.broadcast(&room, &line, Some(peer_id));
+        st.room_log(room, &mut line);
+        let line = Arc::new(line);
+        st.broadcast_with(room, &line, Some(peer_id), Some(Arc::clone(&line)));
         let p = st.peers.get_mut(peer_id).expect("owned");
         p.tally.caption(&line);
-        if let Some(c) = cseq {
-            p.captions.insert(c, line.clone());
+        if let Some(key) = retry {
+            st.stays.get_mut(room).expect("the stay").receipts.remember(key, Arc::clone(&line), pj::mono());
+        } else if let Some(c) = cseq {
+            p.captions.insert(c, Arc::clone(&line));
             while p.captions.len() > CSEQ_KEEP {
                 p.captions.shift_remove_index(0);
             }
@@ -4991,7 +5357,9 @@ impl Hub {
         Ok((line, false))
     }
 
-    fn caption_logged(room: &str, who: &Identity, text: &str, line: &Obj, repeat: bool) {
+    fn caption_logged(room: &str, who: &Identity, line: &Obj, repeat: bool, late: bool) {
+        // A retry may now be late even if the original line was on time. Its receipt stays unchanged.
+        lock::MEDIA.caption(repeat, late || pj::truthy(line.get("late")));
         if repeat {
             log_info(&format!("caption room={room} principal={} cseq={} repeat", who.principal, pj::as_int(line.get("cseq")).unwrap_or(0)));
             return;
@@ -4999,7 +5367,7 @@ impl Hub {
         log_info(&format!(
             "caption room={room} principal={} chars={} cseq={} age_ms={}{}",
             who.principal,
-            pj::char_len(text),
+            pj::char_len(line["text"].as_str().expect("caption text")),
             kv_of(line.get("cseq")),
             kv_of(line.get("age_ms")),
             if pj::truthy(line.get("late")) { " late" } else { "" }
@@ -5009,12 +5377,9 @@ impl Hub {
     pub fn leave(&self, peer_id: &str, who: &Identity) -> R<()> {
         let mut st = self.st.lock();
         st.owned(peer_id, who)?;
-        Self::hold_logs(&mut st);
         st.drop_peer(peer_id, "left", true, true, "");
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         Ok(())
     }
 
@@ -5137,13 +5502,10 @@ impl Hub {
         let mut st = self.st.lock();
         st.owned(peer_id, who)?;
         let room = st.peers[peer_id].room.clone();
-        let now = pj::now();
-        let stay = st.stays.entry(room.clone()).or_insert_with(|| {
-            let mut seen = IndexMap::new();
-            seen.insert(who.principal.clone(), now);
-            Stay::new(now, seen, false)
-        });
-        let changed = stay.late_history != late;
+        if st.peers[peer_id].admission_pending {
+            return forbidden(ADMISSION_FIRST);
+        }
+        let changed = st.stays[&room].late_history != late;
         let attendance = Value::Bool(st.pa_attendance_on());
         if changed {
             if let Some(stay) = st.stays.get_mut(&room) {
@@ -5175,29 +5537,40 @@ impl Hub {
         let after = whole(after)?;
         let limit = whole(limit)?.clamp(1, m::CAPTIONS_LIMIT_MAX) as usize;
         let st = self.st.lock();
-        st.owned(peer_id, who)?;
+        st.media_peer(peer_id, who)?;
         let p = &st.peers[peer_id];
         if p.admission_pending {
             return forbidden(ADMISSION_FIRST);
         }
-        let now = pj::now();
-        let start = match st.stays.get(&p.room) {
-            Some(s) if s.late_history => s.start,
-            Some(s) => s.seen.get(&who.principal).copied().unwrap_or(p.joined),
-            None => p.joined,
-        }
-        .max(now - CATCHUP_WINDOW);
-        let lines: Vec<Value> = st
-            .rooms
-            .get(&p.room)
-            .map(|l| l.as_slice())
-            .unwrap_or_default()
+        let stay = &st.stays[&p.room];
+        let window = &stay.seen[&who.principal];
+        // The wall clock limits age but cannot order two events in the same tick.
+        // Late history never overrides an admission or device handoff boundary.
+        let (start, floor) = if stay.late_history { (stay.start, stay.start_rseq) } else { (window.since, window.joined_rseq) };
+        let after = after.max(window.floor).max(floor);
+        let start = start.max(pj::now() - CATCHUP_WINDOW);
+        let current = st.rseq(&p.room);
+        let history = st.rooms.get(&p.room).map(Vec::as_slice).unwrap_or_default();
+        // Only chat and captions advance rseq. Start at the expected offset and
+        // walk back over intervening membership records. A pruned first sequence
+        // cannot justify skipping anything, so keep the original scan in that case.
+        let unread = current.saturating_sub(after);
+        let candidates = if unread <= 0 {
+            &history[..0]
+        } else if unread < history.len() as i64 {
+            let offset = history.len() - unread as usize;
+            let first = history[..=offset].iter().rposition(|line| pj::as_int(line.get("rseq")) == Some(after + 1));
+            &history[first.unwrap_or(0)..]
+        } else {
+            history
+        };
+        let lines: Vec<Value> = candidates
             .iter()
-            .filter(|l| matches!(pj::text_of(l, "kind").as_str(), "chat" | "caption") && pj::as_int(l.get("rseq")).map(|r| r > after).unwrap_or(false) && pj::num(l, "ts") >= start)
+            .filter(|l| matches!(l.get("kind").and_then(Value::as_str), Some("chat" | "caption")) && pj::as_int(l.get("rseq")).map(|r| r > after).unwrap_or(false) && pj::num(l, "ts") >= start)
             .take(limit)
             .map(|l| Value::Object(l.clone()))
             .collect();
-        Ok(obj([("lines", Value::Array(lines)), ("rseq", Value::from(st.rseq(&p.room)))]))
+        Ok(obj([("lines", Value::Array(lines)), ("rseq", Value::from(current))]))
     }
 
     fn windows(st: &State, room: &str, principal: &str) -> Vec<(f64, f64)> {
@@ -5231,19 +5604,32 @@ impl Hub {
         if st.peers.values().any(|p| p.room == room && p.who.principal == who.principal && p.admission_pending) {
             return forbidden(ADMISSION_FIRST);
         }
-        let mut lines: Vec<&Obj> = st.rooms.get(&room).map(|l| l.iter().filter(|l| pj::num(l, "ts") > since).collect()).unwrap_or_default();
-        if !st.peers.values().any(|p| p.room == room && p.who.principal == who.principal) {
-            if !as_obj(st.left.get(&who.principal)).map(|o| o.contains_key(&room)).unwrap_or(false) {
-                return forbidden("you are not in that room");
-            }
-            let windows = Self::windows(&st, &room, &who.principal);
-            lines.retain(|l| {
-                let ts = pj::num(l, "ts");
-                windows.iter().any(|(a, b)| *a <= ts && ts <= *b)
-            });
+        let current = st.peers.values().any(|p| p.room == room && p.who.principal == who.principal);
+        if !current && !as_obj(st.left.get(&who.principal)).is_some_and(|o| o.contains_key(&room)) {
+            return forbidden("you are not in that room");
         }
-        let cut = lines.len().saturating_sub(limit);
-        Ok(obj([("lines", Value::Array(lines[cut..].iter().map(|l| Value::Object((*l).clone())).collect()))]))
+        // Scan backward from each departure, including both endpoints. A trimmed join
+        // covers the retained prefix; an unmatched join alone grants nothing.
+        let mut visits = HashSet::new();
+        let mut lines = Vec::new();
+        for row in st.rooms.get(&room).into_iter().flatten().rev() {
+            let mut visible = current || !visits.is_empty();
+            if !current && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str()) {
+                if let Some(peer) = row.get("peer").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+                    match row.get("kind").and_then(Value::as_str) {
+                        Some("leave") => { visits.insert(peer); visible = true; }
+                        Some("join") => { visits.remove(peer); }
+                        _ => {}
+                    }
+                }
+            }
+            if visible && pj::num(row, "ts") > since {
+                lines.push(Value::Object(row.clone()));
+                if lines.len() == limit { break; }
+            }
+        }
+        lines.reverse();
+        Ok(obj([("lines", Value::Array(lines))]))
     }
 
     // ── presence ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -5284,7 +5670,41 @@ impl Hub {
         }
         let client = m::client(Some(&Value::Object(client.clone())));
         let mut st = self.st.lock();
-        Self::hold_logs(&mut st);
+        // First use of the issued leaf over mTLS retires its receipt. Flush before replacing
+        // sessions or announcing presence, including on a retry of a failed retirement.
+        if who.own_device() && !who.cert_pem.is_empty() {
+            let ack = st.enrollments.iter().find_map(|(serial, value)| {
+                let row = value.as_object()?;
+                (row.contains_key("delivery_hash")
+                    && row.get("state").and_then(Value::as_str) == Some("signed")
+                    && row.get("device").and_then(Value::as_str) == Some(who.device.as_str())
+                    && row.get("principal").and_then(Value::as_str) == Some(who.principal.as_str())
+                    && row.get("cert_pem").and_then(Value::as_str).is_some_and(|pem| same_leaf(pem, &who.cert_pem)))
+                    .then(|| serial.clone())
+            });
+            if let Some(serial) = ack {
+                self.delivery_storage()?;
+                st.check_copy(who, address, resume)?;
+                let now = pj::now();
+                if self.cluster().is_some() {
+                    // No key, certificate or receipt survives retirement. Only a
+                    // crash-recovery marker waits for the companion checkpoint.
+                    st.enrollments.insert(serial.clone(), serde_json::json!({"state":"installed", "installed_serial":who.serial, "ts":now}));
+                } else {
+                    st.enrollments.shift_remove(&serial);
+                }
+                st.consumed_seeds.insert(serial, f(now));
+                st.delivery_revision += 1;
+                let revision = st.delivery_revision;
+                st.pending_installs.insert(who.serial.clone(), revision);
+                st.dirty = true;
+            }
+            if st.pending_installs.contains_key(&who.serial) {
+                drop(st);
+                self.sync_delivery()?;
+                st = self.st.lock();
+            }
+        }
         let r = (|| -> R<(Hello, String)> {
             st.check_copy(who, address, resume)?;
             let resumed = st.proven_session(who, resume);
@@ -5362,10 +5782,8 @@ impl Hub {
             });
             Ok((Hello::new(reply, lists), sid))
         })();
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         let (reply, sid) = r?;
         log_info(&format!(
             "hello principal={} session={sid} device={} device_label={} app={} version={} platform={}",
@@ -5394,19 +5812,22 @@ impl Hub {
             return forbidden("that session belongs to someone else");
         }
         let every = self.mailboxes.presence_every();
-        let out = mailbox.poll(&self.plog, after, wait, every, self.mailboxes.clock()).ok_or_else(gone)?;
+        let out = mailbox.poll(&self.plog, after, wait, every, self.mailboxes.clock(), &self.stop).ok_or_else(gone)?;
+        // Test the merged sequence, not the inbox alone: presence ranges interleave with direct events.
+        // Apps and archives remove messages explicitly by ack and can legitimately ask from zero again.
+        if !matches!(who.kind.as_str(), "app" | "archive") && out.last().is_some_and(|q| q.seq - after.max(0) > out.len() as i64) {
+            lock::MEDIA.inbox_resyncs.fetch_add(1, Ordering::Relaxed);
+            return Err(gone());
+        }
         Ok(Polled(Found::Queued(out), Obj::new()))
     }
 
     pub fn bye(&self, session: &str, who: &Identity) -> R<Obj> {
         let mut st = self.st.lock();
         st.session(session, who)?;
-        Self::hold_logs(&mut st);
         st.end_session(session, "bye", true);
-        let lines = Self::take_logs(&mut st);
         drop(st);
         self.wake();
-        Self::write_logs(lines);
         Ok(obj([("ok", Value::Bool(true))]))
     }
 
@@ -5929,7 +6350,51 @@ impl Hub {
         drop(st);
         self.wake();
         log_info(&format!("invite from={} room={room} people={}", who.principal, out.len()));
+        // NT-1 3.5 addendum 2026-12-12: the inviter's answer only (these entries are copies of the stored invites)
+        for (t, entry) in targets.iter().zip(out.iter_mut()) {
+            if let (Some(info), Some(e)) = (self.update_required(t), entry.as_object_mut()) {
+                log_info(&format!("invite update_required from={} to={t} app={} current={}", who.principal, pj::s(&info, "app"), kv_of(info.get("current"))));
+                e.insert("update_required".into(), Value::Object(info));
+            }
+        }
         Ok(obj([("invites", Value::Array(out))]))
+    }
+
+    /// NT-1 3.5 addendum 2026-12-12: remember a device's hello (`minimum` empty when not outdated); a hello without a
+    /// device id records nothing; past CLIENTS_MAX devices the oldest `at` goes.
+    pub fn note_client(&self, principal: &str, device: &str, app: &str, current: &str, minimum: &str, outdated: bool, at: f64) {
+        if device.is_empty() {
+            return;
+        }
+        let mut clients = self.clients.lock();
+        let devices = clients.entry(principal.to_string()).or_default();
+        let record = obj([
+            ("app", Value::from(app)),
+            ("current", Value::from(current)),
+            ("minimum", Value::from(if outdated { minimum } else { "" })),
+            ("outdated", Value::Bool(outdated)),
+            ("at", f(at)),
+        ]);
+        devices.insert(device.to_string(), record);
+        while devices.len() > CLIENTS_MAX {
+            let oldest = devices.iter().min_by(|a, b| pj::as_num(a.1.get("at")).unwrap_or(0.0).total_cmp(&pj::as_num(b.1.get("at")).unwrap_or(0.0))).map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => devices.remove(&k),
+                None => break,
+            };
+        }
+    }
+
+    /// NT-1 3.5 addendum 2026-12-12: `{app, current, minimum}` of the target's most recent record when it has at least
+    /// one and every one is outdated; None otherwise.
+    pub fn update_required(&self, principal: &str) -> Option<Obj> {
+        let clients = self.clients.lock();
+        let devices = clients.get(principal).filter(|d| !d.is_empty())?;
+        if !devices.values().all(|r| r.get("outdated") == Some(&Value::Bool(true))) {
+            return None;
+        }
+        let latest = devices.values().max_by(|a, b| pj::as_num(a.get("at")).unwrap_or(0.0).total_cmp(&pj::as_num(b.get("at")).unwrap_or(0.0)))?;
+        Some(latest.iter().filter(|(k, _)| matches!(k.as_str(), "app" | "current" | "minimum")).map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     // ── sessions, admins, the version gate ───────────────────────────────────────────────────────────────────
@@ -6408,11 +6873,175 @@ impl Hub {
         self.st.lock().consumed_seeds.contains_key(&m::serial(serial))
     }
 
-    fn enrol_used(st: &State, serial: &str) -> bool {
-        st.consumed_seeds.contains_key(serial) || as_obj(st.enrollments.get(serial)).map(|r| pj::text_of(r, "state") == "signed").unwrap_or(false)
+    // A CSR is public, not a receipt. Only a seed plus its original private delivery
+    // token may resume an opted-in request. Never put the token in state or signer jobs.
+    fn previous_enrollment(st: &State, who: &Identity, serial: &str, pem: &str, digest: Option<&str>) -> R<Option<Obj>> {
+        let conflict = || E::Conflict("this invite was already used on another device".into());
+        if st.consumed_seeds.contains_key(serial) { return Err(conflict()); }
+        let Some(row) = as_obj(st.enrollments.get(serial)) else { return Ok(None) };
+        if !row.contains_key("delivery_hash") {
+            // A request without a receipt is replaced by a newer one from the same invite, as before receipts
+            // (the paired legacy client retries with a new key); a signed one never is, and a client with a
+            // receipt never takes over a legacy row.
+            if digest.is_some() || pj::text_of(row, "state") == "signed" { return Err(conflict()); }
+            return Ok(None);
+        }
+        if row.get("csr_pem").and_then(Value::as_str) != Some(pem) { return Err(conflict()); }
+        // Earlier protected rows without a proof kept the seed token but not its PEM.
+        if digest.is_none() || row.get("delivery_hash").and_then(Value::as_str) != digest
+            || row.get("principal").and_then(Value::as_str) != Some(who.principal.as_str())
+            || row.get("token").and_then(Value::as_str) != Some(who.seed_token.as_str())
+            || row.get("requester_pem").is_some_and(|v| !v.as_str().is_some_and(|s| same_leaf(s, &who.cert_pem))) {
+            return Err(conflict());
+        }
+        Self::bound_answer(row).map(Some)
     }
 
-    pub fn enroll(&self, who: &Identity, csr_pem: Body, chain: Body, proof: Body, ts: Body) -> R<Obj> {
+    fn reconcile_enrollment() -> E {
+        E::Status(503, "the certificate server's decision needs reconciliation by an admin".into(), false)
+    }
+
+    /// How long a `signing` claim may still have its certificate server call in flight (seconds).
+    const SIGNING_SETTLE: f64 = crate::meet_tls::SIGNER_TIMEOUT + 5.0;
+
+    fn bound_answer(row: &Obj) -> R<Obj> {
+        let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
+        let mut answer = obj([("delivery_bound", Value::Bool(true)), ("state", Value::from(state))]);
+        match state {
+            "signed" => update(&mut answer, issued(row)),
+            "refused" => { answer.insert("reason".into(), Value::from(pj::s(row, "reason"))); }
+            "waiting" => {}
+            _ => return Err(Self::reconcile_enrollment()),
+        }
+        Ok(answer)
+    }
+
+    // A 200 alone is not an issuance decision. Check the returned leaf against the
+    // authenticated request before replacing a durable, non-reissuable signing intent.
+    fn signed_enrollment_matches(body: &Obj, answer: &Obj) -> bool {
+        let Some(csr) = csr_blocks(&pj::s(body, "csr_pem")).first().and_then(|b| Csr::from_der(b)) else { return false };
+        let Some(cert) = Cert::from_pem(&pj::s(answer, "cert_pem")) else { return false };
+        let Some(ca) = Cert::from_pem(&pj::s(answer, "ca_pem")) else { return false };
+        let chain: Vec<Cert> = pem_blocks(pj::s(answer, "chain_pem").as_bytes(), "CERTIFICATE").into_iter().filter_map(|(_, der)| Cert::from_der(&der)).collect();
+        cert.spki == csr.spki && cert_emails(&cert).contains(&csr_identity(&csr).1)
+            && m::uri_value(&cert.names.uris, m::DEVICE_URI_PREFIX) == csr_device(&csr).0
+            && cert.verify_chain(&chain, &ca, pj::now() as i64)
+    }
+
+    // The signer need not support an idempotency key. Record the exclusive claim BEFORE
+    // sending either an automatic request or an approval. A lost reply (including a crash
+    // before local commit) must never turn into another signing job or an issuer-PC job.
+    fn sign_bound_enrollment(&self, serial: &str, row: Obj, body: &Obj, admin: Option<(&str, &Identity)>) -> R<Obj> {
+        self.delivery_storage()?;
+        let Some(signer) = &self.signer else { return Err(E::Unavailable(SIGNER_DOWN.into())) };
+        let previous = self.claim_signing(serial, row, admin)?;
+        let result = signer.call("sign_enrollment", body);
+        self.finish_signing(serial, body, admin.is_some(), previous, result)
+    }
+
+    /// Record the `signing` claim durably before any request leaves this process; the waiting row it replaced.
+    fn claim_signing(&self, serial: &str, mut row: Obj, admin: Option<(&str, &Identity)>) -> R<Option<Value>> {
+        let previous = {
+            let mut st = self.st.lock();
+            if let Some((session, who)) = admin {
+                st.check_admin(session, who)?;
+                if as_obj(st.enrollments.get(serial)) != Some(&row) {
+                    return Err(E::Conflict("that enrollment is no longer waiting".into()));
+                }
+            }
+            row.insert("state".into(), Value::from("signing"));
+            // Do not let retention of the old waiting row expire during a signing call.
+            row.insert("ts".into(), f(pj::now()));
+            st.delivery_revision += 1;
+            st.dirty = true;
+            st.enrollments.insert(serial.to_string(), Value::Object(row))
+        };
+        if let Err(e) = self.sync_delivery() {
+            // No request left this process. Only this preflight failure is safe to undo.
+            let mut st = self.st.lock();
+            if let Some(waiting) = previous {
+                st.enrollments.insert(serial.to_string(), waiting);
+            } else {
+                st.enrollments.shift_remove(serial);
+            }
+            st.delivery_revision += 1;
+            st.dirty = true;
+            return Err(e);
+        }
+        Ok(previous)
+    }
+
+    /// Apply the certificate server's answer to a claimed enrollment. A refusal (4xx) is a definitive "not
+    /// signed", so it never leaves the row in `signing`: the device's own request becomes `refused` (403, 409)
+    /// or waits for an admin (any other refusal), and a refused admin approval puts the waiting row back. Only a
+    /// lost or unreadable answer keeps `signing`, which an admin resolves with `admin_resolve_enrollment`.
+    fn finish_signing(&self, serial: &str, body: &Obj, by_admin: bool, previous: Option<Value>, result: Result<Obj, SignerErr>) -> R<Obj> {
+        let answer = match result {
+            Ok(a) => a,
+            Err(SignerErr::Refused(e @ (E::Forbidden(_) | E::Conflict(_)))) if !by_admin => {
+                obj([("state", Value::from("refused")), ("reason", Value::from(e.message()))])
+            }
+            Err(SignerErr::Refused(e)) if !by_admin => obj([("state", Value::from("waiting")), ("reason", Value::from(e.message()))]),
+            Err(SignerErr::Refused(e)) => {
+                let mut st = self.st.lock();
+                let claimed = as_obj(st.enrollments.get(serial)).is_some_and(|r| r.get("state").and_then(Value::as_str) == Some("signing") && r.get("csr_pem") == body.get("csr_pem"));
+                if !claimed { return Err(Self::reconcile_enrollment()); }
+                match previous {
+                    Some(waiting) => { st.enrollments.insert(serial.to_string(), waiting); }
+                    None => { st.enrollments.shift_remove(serial); }
+                }
+                st.delivery_revision += 1;
+                st.dirty = true;
+                drop(st);
+                self.wake();
+                self.sync_delivery()?;
+                return Err(e);
+            }
+            Err(SignerErr::Down(_)) => return Err(Self::reconcile_enrollment()),
+        };
+        let state = pj::text_of(&answer, "state");
+        match state.as_str() {
+            "signed" if Self::signed_enrollment_matches(body, &answer) => {}
+            "waiting" | "refused" => {}
+            _ => return Err(Self::reconcile_enrollment()),
+        }
+        let mut st = self.st.lock();
+        let current = st.enrollments.get_mut(serial).and_then(Value::as_object_mut);
+        let Some(current) = current.filter(|r| r.get("state").and_then(Value::as_str) == Some("signing") && r.get("csr_pem") == body.get("csr_pem")) else {
+            return Err(Self::reconcile_enrollment());
+        };
+        current.insert("state".into(), Value::from(state.as_str()));
+        current.insert("origin".into(), Value::from(pj::s(&answer, "origin")));
+        if state == "signed" {
+            update(current, issued(&answer));
+            current.shift_remove("reason");
+        } else {
+            current.insert("reason".into(), Value::from(m::reason(answer.get("reason"))));
+            current.insert("needs_admin".into(), Value::Bool(true));
+        }
+        let reply = Self::bound_answer(current)?;
+        if state == "waiting" && !by_admin {
+            let event = Self::enroll_request(current);
+            st.tell_admins(&event);
+        }
+        st.delivery_revision += 1;
+        st.dirty = true;
+        drop(st);
+        self.wake();
+        self.sync_delivery()?;
+        Ok(reply)
+    }
+
+    fn enroll_request(row: &Obj) -> Obj {
+        let mut event = obj([("type", Value::from("enroll_request"))]);
+        for field in ["principal", "name", "device_label", "origin", "ts"] {
+            event.insert(field.into(), row[field].clone());
+        }
+        event
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enroll(&self, who: &Identity, csr_pem: Body, chain: Body, proof: Body, ts: Body, delivery: Body) -> R<Obj> {
         if !who.seed {
             return forbidden("only a new device's invite can ask for a first certificate");
         }
@@ -6423,33 +7052,70 @@ impl Hub {
             return bad("the certificate request does not name this device");
         }
         let serial = m::serial(&who.serial);
-        let used = "this invite was already used on another device";
-        if Self::enrol_used(&self.st.lock(), &serial) {
-            return Err(E::Conflict(used.into()));
-        }
+        let digest = match delivery {
+            None => None,
+            Some(Value::String(token)) if crate::codec::lower_hex_ok(token, 64) => Some(crate::codec::sha256_hex(token.as_bytes())),
+            _ => return bad("invalid enrollment delivery token"),
+        };
+        let bound = digest.is_some();
+        if bound { self.delivery_storage()?; }
         let pem = str_value(csr_pem);
-        let answer = self.ask_signer("sign_enrollment", who, chain, proof, ts, obj([("csr_pem", Value::from(pem.clone()))]))?;
-        let signed = answer.as_ref().map(|a| pj::text_of(a, "state") == "signed").unwrap_or(false);
-        let now = pj::now();
-        let mut st = self.st.lock();
-        if Self::enrol_used(&st, &serial) {
-            return Err(E::Conflict(used.into()));
+        {
+            let mut st = self.st.lock();
+            if bound && st.enrolling.contains(&serial) {
+                // Join the first submission rather than dispatch another signer request.
+                let deadline = pj::mono() + crate::meet_tls::SIGNER_TIMEOUT;
+                while st.enrolling.contains(&serial) {
+                    let left = deadline - pj::mono();
+                    if self.stopping() || left <= 0.0 { return Err(E::Status(503, "enrollment is in progress; retry shortly".into(), false)); }
+                    st.wait_for(&self.cond, Duration::from_secs_f64(left));
+                }
+            }
+            if let Some(answer) = Self::previous_enrollment(&st, who, &serial, &pem, digest.as_deref())? {
+                if st.delivery_revision == st.delivery_saved { return Ok(answer); }
+                drop(st);
+                self.sync_delivery()?;
+                return Ok(answer);
+            }
+            if !st.enrolling.insert(serial.clone()) { return Err(E::Status(503, "enrollment is in progress; retry shortly".into(), false)); }
         }
-        let origin = answer.as_ref().map(|a| pj::s(a, "origin")).unwrap_or_default();
+        let now = pj::now();
         let mut row = obj([
             ("seed_serial", Value::from(serial.clone())),
             ("principal", Value::from(who.principal.clone())),
             ("name", Value::from(who.name.clone())),
             ("token", Value::from(who.seed_token.clone())),
-            ("csr_pem", Value::from(pem)),
+            ("csr_pem", Value::from(pem.as_str())),
             ("device", Value::from(device.clone())),
-            ("device_label", Value::from(label.clone())),
+            ("device_label", Value::from(label)),
             ("ts", f(now)),
             ("state", Value::from("waiting")),
-            ("origin", Value::from(origin.clone())),
+            ("origin", Value::from("")),
         ]);
         update(&mut row, proof_fields(who, chain, proof, ts));
+        let result = if let Some(hash) = digest {
+            row.insert("delivery_hash".into(), Value::from(hash));
+            row.entry("requester_pem").or_insert_with(|| Value::from(who.cert_pem.as_str()));
+            if proved(who, chain, proof) && self.signer_ready() {
+                let body = obj([("csr_pem", Value::from(pem)), ("cert_pem", row["requester_pem"].clone()), ("proof", row["proof"].clone()), ("ts", row["proof_ts"].clone())]);
+                let result = self.sign_bound_enrollment(&serial, row, &body, None);
+                self.st.lock().enrolling.remove(&serial);
+                self.wake();
+                return result;
+            }
+            Ok(None)
+        } else {
+            self.ask_signer("sign_enrollment", who, chain, proof, ts, obj([("csr_pem", Value::from(pem.as_str()))]))
+        };
+        let mut st = self.st.lock();
+        st.enrolling.remove(&serial);
+        self.wake();
+        let answer = result?;
+        if !bound { Self::previous_enrollment(&st, who, &serial, &pem, None)?; }
+        let signed = answer.as_ref().is_some_and(|a| pj::text_of(a, "state") == "signed");
+        let origin = answer.as_ref().map(|a| pj::s(a, "origin")).unwrap_or_default();
         if let Some(a) = &answer {
+            row.insert("origin".into(), Value::from(origin.as_str()));
             if signed {
                 update(&mut row, issued(a));
                 row.insert("state".into(), Value::from("signed"));
@@ -6457,30 +7123,26 @@ impl Hub {
                 update(&mut row, obj([("needs_admin", Value::Bool(true)), ("reason", Value::from(m::reason(a.get("reason"))))]));
             }
         }
+        if bound { st.delivery_revision += 1; }
+        if !signed { st.tell_admins(&Self::enroll_request(&row)); }
         st.enrollments.insert(serial.clone(), Value::Object(row));
         st.dirty = true;
-        if !signed {
-            st.tell_admins(&obj([
-                ("type", Value::from("enroll_request")),
-                ("principal", Value::from(who.principal.clone())),
-                ("name", Value::from(who.name.clone())),
-                ("device_label", Value::from(label)),
-                ("origin", Value::from(origin.clone())),
-                ("ts", f(now)),
-            ]));
-        }
         drop(st);
-        self.wake();
         log_info(&format!(
             "enrollment {} principal={} device={device} seed={serial} origin={}",
             if signed { "signed by signer" } else { "requested" },
             who.principal,
             if origin.is_empty() { "-" } else { &origin }
         ));
-        match answer {
-            Some(a) if signed => Ok(with(&issued(&a), obj([("state", Value::from("signed"))]))),
-            _ => Ok(obj([("state", Value::from("waiting"))])),
+        let mut reply = match answer {
+            Some(a) if signed => with(&issued(&a), obj([("state", Value::from("signed"))])),
+            _ => obj([("state", Value::from("waiting"))]),
+        };
+        if bound {
+            self.sync_delivery()?;
+            reply.insert("delivery_bound".into(), Value::Bool(true));
         }
+        Ok(reply)
     }
 
     pub fn enroll_status(&self, who: &Identity) -> R<Obj> {
@@ -6493,6 +7155,7 @@ impl Hub {
             return forbidden("this invite was already used");
         }
         let Some(row) = as_obj(st.enrollments.get(&serial)).cloned() else { return Err(E::NotFound("this device has not asked for its certificate yet".into())) };
+        if row.contains_key("delivery_hash") { return forbidden("resume on the requesting device"); }
         match pj::text_of(&row, "state").as_str() {
             "signed" => {
                 st.enrollments.shift_remove(&serial);
@@ -6511,7 +7174,8 @@ impl Hub {
     pub fn admin_enrollments(&self, session: &str, who: &Identity) -> R<Obj> {
         let st = self.st.lock();
         st.check_admin(session, who)?;
-        let rows = Self::rows_by_ts(&st.enrollments, |r| pj::text_of(r, "state") == "waiting" && !pj::truthy(r.get("needs_admin")));
+        let protected = self.delivery_storage().is_ok();
+        let rows = Self::rows_by_ts(&st.enrollments, |r| pj::text_of(r, "state") == "waiting" && !pj::truthy(r.get("needs_admin")) && (protected || !r.contains_key("delivery_hash")));
         let fields = ["seed_serial", "principal", "name", "token", "csr_pem", "device", "device_label", "ts"];
         let out = rows.iter().map(|r| Value::Object(fields.iter().map(|k| (k.to_string(), r.get(*k).cloned().unwrap_or(Value::Null))).collect())).collect();
         Ok(obj([("requests", Value::Array(out))]))
@@ -6524,26 +7188,27 @@ impl Hub {
         let (csr_pem, principal, device) = {
             let st = self.st.lock();
             let Some(row) = as_obj(st.enrollments.get(&serial)) else { return Err(E::NotFound("no enrollment is waiting for that invite".into())) };
-            if pj::text_of(row, "state") == "signed" {
+            if row.contains_key("installed_serial") || pj::text_of(row, "state") == "signed" {
                 return Err(E::Conflict("that enrollment was already signed".into()));
+            }
+            if row.contains_key("delivery_hash") {
+                self.delivery_storage()?;
+                if pj::text_of(row, "state") != "waiting" {
+                    return Err(E::Conflict("that enrollment is no longer waiting".into()));
+                }
             }
             (row.get("csr_pem").cloned().unwrap_or(Value::Null), pj::text_of(row, "principal"), row.get("device").cloned().unwrap_or(Value::Null))
         };
         if reason.is_empty() {
-            let (cert, _) = load_issued(cert_pem, ca_pem)?;
-            if !cert_emails(&cert).contains(&principal) {
-                return bad("the certificate is for a different email");
-            }
-            if m::uri_value(&cert.names.uris, m::DEVICE_URI_PREFIX) != device {
-                return bad("the certificate is not for the device that asked");
-            }
-            if cert.spki != load_csr(Some(&csr_pem))?.spki {
-                return bad("the certificate is not for the key that device made");
-            }
+            Self::check_enrollment_cert(cert_pem, ca_pem, &principal, &device, &csr_pem)?;
         }
         let mut st = self.st.lock();
+        st.check_admin(session, who)?;
         let row = st.enrollments.get_mut(&serial).and_then(Value::as_object_mut);
-        let Some(row) = row.filter(|r| pj::text_of(r, "state") != "signed") else { return Err(E::Conflict("that enrollment was already answered".into())) };
+        let Some(row) = row.filter(|r| {
+            let state = pj::text_of(r, "state");
+            state == "waiting" || (!r.contains_key("delivery_hash") && state != "signed")
+        }) else { return Err(E::Conflict("that enrollment was already answered".into())) };
         if row.get("csr_pem") != Some(&csr_pem) {
             return bad("the device sent a new request meanwhile; read it again");
         }
@@ -6554,10 +7219,86 @@ impl Hub {
             row.shift_remove("reason");
         }
         let principal = pj::py_str(row.get("principal").unwrap_or(&Value::Null));
+        let bound = row.contains_key("delivery_hash");
+        if bound { st.delivery_revision += 1; }
         st.dirty = true;
         drop(st);
+        if bound { self.sync_delivery()?; }
         log_info(&format!("enrollment {} principal={principal} seed={serial} by={}", if reason.is_empty() { "signed" } else { "refused" }, who.principal));
         Ok(obj([("ok", Value::Bool(true))]))
+    }
+
+    /// The certificate an issuer posted is for this enrollment: its email, its device and its key.
+    fn check_enrollment_cert(cert_pem: Body, ca_pem: Body, principal: &str, device: &Value, csr_pem: &Value) -> R<()> {
+        let (cert, _) = load_issued(cert_pem, ca_pem)?;
+        if !cert_emails(&cert).iter().any(|e| e == principal) {
+            return bad("the certificate is for a different email");
+        }
+        if m::uri_value(&cert.names.uris, m::DEVICE_URI_PREFIX) != *device {
+            return bad("the certificate is not for the device that asked");
+        }
+        if cert.spki != load_csr(Some(csr_pem))?.spki {
+            return bad("the certificate is not for the key that device made");
+        }
+        Ok(())
+    }
+
+    /// Resolve a protected enrollment left in `signing`: its certificate server answer was lost (the call failed
+    /// after it was sent, the relay stopped during the call, or the answer was no decision). Signing again could
+    /// issue twice, so only an admin who checked the certificate server's own record decides, with `outcome`:
+    /// `signed` (the certificate it issued, checked against the request), `refused` (with a reason), or `waiting`
+    /// (it issued nothing; the request goes back to the approval list). Refused while a call may be in flight.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admin_resolve_enrollment(&self, session: &str, who: &Identity, seed_serial: &str, outcome: &str, cert_pem: Body, ca_pem: Body, reason: Body) -> R<Obj> {
+        let serial = m::serial(seed_serial);
+        self.check_admin(session, who)?;
+        if !matches!(outcome, "signed" | "refused" | "waiting") {
+            return bad("outcome must be signed, refused or waiting");
+        }
+        self.delivery_storage()?;
+        let stuck = |st: &State| -> R<Obj> {
+            let row = as_obj(st.enrollments.get(&serial)).filter(|r| r.contains_key("delivery_hash") && pj::text_of(r, "state") == "signing");
+            let Some(row) = row else { return Err(E::NotFound("no enrollment for that invite needs reconciliation".into())) };
+            if st.enrolling.contains(&serial) || pj::now() - pj::num(row, "ts") < Self::SIGNING_SETTLE {
+                return Err(E::Conflict("the certificate server may still be answering; try again in a minute".into()));
+            }
+            Ok(row.clone())
+        };
+        let row = stuck(&self.st.lock())?;
+        let csr_pem = row.get("csr_pem").cloned().unwrap_or(Value::Null);
+        if outcome == "signed" {
+            Self::check_enrollment_cert(cert_pem, ca_pem, &pj::text_of(&row, "principal"), row.get("device").unwrap_or(&Value::Null), &csr_pem)?;
+        }
+        let reason = m::reason(reason);
+        let mut st = self.st.lock();
+        st.check_admin(session, who)?;
+        if stuck(&st)?.get("csr_pem") != Some(&csr_pem) {
+            return Err(E::Conflict("that enrollment changed; read it again".into()));
+        }
+        let Some(current) = st.enrollments.get_mut(&serial).and_then(Value::as_object_mut) else { return Err(E::NotFound("no enrollment for that invite needs reconciliation".into())) };
+        current.insert("state".into(), Value::from(outcome));
+        match outcome {
+            "signed" => {
+                update(current, obj([("cert_pem", Value::from(str_value(cert_pem))), ("ca_pem", Value::from(str_value(ca_pem))), ("chain_pem", Value::from(""))]));
+                current.shift_remove("reason");
+            }
+            "refused" => {
+                current.insert("reason".into(), Value::from(if reason.is_empty() { "refused by an admin".to_string() } else { reason }));
+            }
+            _ => {
+                current.insert("needs_admin".into(), Value::Bool(true));
+                current.insert("reason".into(), Value::from(if reason.is_empty() { "returned for approval after the certificate server's answer was lost".to_string() } else { reason }));
+                current.insert("ts".into(), f(pj::now()));
+            }
+        }
+        st.delivery_revision += 1;
+        st.dirty = true;
+        drop(st);
+        self.wake();
+        self.sync_delivery()?;
+        self.pending_changed("enroll", &serial, outcome);
+        log_info(&format!("enrollment reconciled as {outcome} principal={} seed={serial} by={}", pj::text_of(&row, "principal"), who.principal));
+        Ok(obj([("ok", Value::Bool(true)), ("state", Value::from(outcome))]))
     }
 
     // ── add a device ─────────────────────────────────────────────────────────────────────────────────────────
@@ -6618,6 +7359,15 @@ impl Hub {
         let Some(a) = as_obj(st.seeded.get(request)).filter(|a| pj::text_of(a, "principal") == who.principal) else { return Err(E::NotFound("no such request".into())) };
         if pj::text_of(a, "state") == "refused" {
             return Ok(obj([("request", Value::from(request)), ("state", Value::from("refused")), ("reason", a.get("reason").cloned().unwrap_or(Value::from("")))]));
+        }
+        // A different device appearing in the directory does not spend this seed.
+        if !st.consumed_seeds.is_empty() {
+            if let Some(cert) = Cert::from_pem(&pj::s(a, "cert_pem")) {
+                let serial = m::serial(&cert.serial);
+                if st.consumed_seeds.contains_key(&serial) {
+                    return Ok(obj([("request", Value::from(request)), ("state", Value::from("consumed")), ("seed_serial", Value::from(serial))]));
+                }
+            }
         }
         let get = |k: &str| a.get(k).cloned().ok_or_else(|| E::Gone(format!("'{k}'")));
         Ok(obj([("request", Value::from(request)), ("state", Value::from("seeded")), ("cert_pem", get("cert_pem")?), ("ca_pem", get("ca_pem")?), ("chain_pem", a.get("chain_pem").cloned().unwrap_or(Value::from("")))]))
@@ -6715,12 +7465,37 @@ impl Hub {
     // ── admin approvals ──────────────────────────────────────────────────────────────────────────────────────
 
     pub fn admin_pending(&self, session: &str, who: &Identity) -> R<Obj> {
-        let (enrolls, seeds, renews, admins) = {
+        let (enrolls, stuck, seeds, renews, admins) = {
             let st = self.st.lock();
             st.check_admin(session, who)?;
             let pick = |rows: &Obj, keep: &dyn Fn(&Obj) -> bool| -> Vec<Obj> { rows.values().filter_map(Value::as_object).filter(|r| keep(r)).cloned().collect() };
-            (pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting"), pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
+            let protected = self.delivery_storage().is_ok();
+            let enrollments = pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting" && (protected || !r.contains_key("delivery_hash")));
+            let stuck = pick(&st.enrollments, &|r| pj::text_of(r, "state") == "signing" && r.contains_key("delivery_hash"));
+            (enrollments, stuck, pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
         };
+        // Protected enrollments whose certificate server answer was lost: `admin_resolve_enrollment` decides them
+        // once `settled` (no call can still be in flight).
+        let now = pj::now();
+        let reconcile: Vec<Value> = stuck
+            .iter()
+            .map(|r| {
+                let pem = pj::s(r, "csr_pem");
+                Value::Object(obj([
+                    ("kind", Value::from("enroll")),
+                    ("id", Value::from(pj::s(r, "seed_serial"))),
+                    ("principal", r.get("principal").cloned().unwrap_or(Value::from(""))),
+                    ("name", r.get("name").cloned().unwrap_or(Value::from(""))),
+                    ("device", r.get("device").cloned().unwrap_or(Value::from(""))),
+                    ("device_label", r.get("device_label").cloned().unwrap_or(Value::from(""))),
+                    ("check_code", Value::from(check_code(&pem))),
+                    ("csr_sha256", Value::from(csr_hash(&pem))),
+                    ("state", Value::from("signing")),
+                    ("settled", Value::Bool(now - pj::num(r, "ts") >= Self::SIGNING_SETTLE)),
+                    ("ts", r.get("ts").cloned().unwrap_or(Value::from(0))),
+                ]))
+            })
+            .collect();
         let get = |r: &Obj, k: &str| r.get(k).cloned().unwrap_or(Value::from(""));
         // RC-1: whether the principal is a relay admin, so the console's auto approval leaves it to a person
         let admin = |r: &Obj| Value::Bool(admins.contains(&pj::s(r, "principal")));
@@ -6789,7 +7564,7 @@ impl Hub {
             let t = |o: &Obj| if pj::truthy(o.get("ts")) { pj::num(o, "ts") } else { 0.0 };
             t(a).partial_cmp(&t(b)).unwrap_or(std::cmp::Ordering::Equal)
         });
-        Ok(obj([("items", Value::Array(items.into_iter().map(Value::Object).collect()))]))
+        Ok(obj([("items", Value::Array(items.into_iter().map(Value::Object).collect())), ("reconcile", Value::Array(reconcile))]))
     }
 
     fn pending_row(st: &State, kind: &str, id: &str) -> R<Obj> {
@@ -6816,6 +7591,8 @@ impl Hub {
             return bad("decision must be approve or refuse");
         }
         let row = Self::pending_row(&self.st.lock(), kind, id)?;
+        let bound = kind == "enroll" && row.contains_key("delivery_hash");
+        if bound { self.delivery_storage()?; }
         let pem = pj::s(&row, "csr_pem");
         if csr_hash(&pem) != csr_sha256.to_lowercase() {
             return bad("that request changed since you read it; read it again");
@@ -6873,6 +7650,14 @@ impl Hub {
         ]);
         if kind == "seed" {
             update(&mut body, obj([("origin", Value::from("device")), ("label", row.get("label").cloned().unwrap_or(Value::from("")))]));
+        }
+        if bound {
+            let reply = self.sign_bound_enrollment(&m::serial(id), row, &body, Some((session, who)))?;
+            let state = pj::text_of(&reply, "state");
+            self.pending_changed(kind, id, &state);
+            if state != "signed" { return bad("the certificate server did not sign it"); }
+            log_info(&format!("{kind} approved principal={principal} id={id} by={}", who.principal));
+            return Ok(obj([("ok", Value::Bool(true)), ("state", Value::from(state))]));
         }
         let answer = self.signer_call(op, &body)?;
         let state = pj::text_of(&answer, "state");
@@ -7933,6 +8718,134 @@ mod tests {
     }
 
     #[test]
+    fn caption_batch_bounds_extreme_transit_and_keeps_partial_answers_ordered() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let first = json!([{"text":"one", "cseq":1, "age_ms":10}]);
+        h.captions(&a, &ann, Some(&first), None, Some(&json!(f64::MAX)), None).unwrap();
+        let burst = json!([
+            {"text":"two", "cseq":2, "age_ms":1, "dur_ms":1e20},
+            {"text":"invalid", "cseq":3, "retry_id":"0123456789abcdef0123456789abcdeF"},
+            {"text":"four", "cseq":4},
+            {"text":"one", "cseq":1, "age_ms":9000}
+        ]);
+        let got = h.captions(&a, &ann, Some(&burst), None, Some(&json!(-f64::MAX)), None).unwrap();
+        let lines = got["lines"].as_array().unwrap();
+        assert_eq!(lines[0]["age_ms"], json!(AGE_MS_MAX));
+        assert_eq!(lines[0]["dur_ms"], json!(DUR_MS_MAX));
+        assert_eq!(lines[0]["late"], json!(true));
+        assert_eq!(lines[1], json!({"cseq":3, "refused":"retry_id must be 32 lowercase hex digits"}));
+        assert!(lines[2].get("age_ms").is_none());
+        assert_eq!(lines[2]["rseq"], json!(3));
+        assert_eq!(lines[3]["age_ms"], json!(10), "a late retry does not change the stored line");
+    }
+
+    #[test]
+    fn caption_receipt_survives_lost_answer_and_reseat_without_broadcasting_twice() {
+        let h = hub();
+        let ann = Identity { cert_pem: "ann-leaf".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let token = "0123456789abcdef0123456789abcdef";
+        let first = json!([{"text":"original", "cseq":41, "age_ms":1, "retry_id":token}]);
+        let lost = h.captions(&a, &ann, Some(&first), Some(true), None, None).unwrap();
+        let next = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        assert!(matches!(h.captions(&a, &ann, Some(&first), None, None, None), Err(E::Gone(_))));
+        // The new seat starts its cseq at one and may have sealed the words again with a new key.
+        let again = json!([{"text":"re-sealed", "cseq":1, "age_ms":9001, "retry_id":token}]);
+        let receipt = h.captions(&next, &ann, Some(&again), Some(true), None, None).unwrap();
+        assert_eq!(lost, receipt);
+        let fresh = json!([{"text":"original", "cseq":2, "retry_id":"1123456789abcdef0123456789abcdef"}]);
+        let sent = h.captions(&next, &ann, Some(&fresh), Some(false), None, None).unwrap();
+        assert_eq!(sent["lines"][0]["rseq"], json!(2));
+        let events = h.events(&b, &ben, 0).unwrap();
+        let order: Vec<_> = events["events"].as_array().unwrap().iter().filter_map(|e| match e["type"].as_str() {
+            Some("caption") => Some(e["rseq"].clone()),
+            Some("weak") => Some(e["weak"].clone()),
+            _ => None,
+        }).collect();
+        assert_eq!(order, [json!(true), json!(1), json!(true), json!(false), json!(2)]);
+        let history = h.room_captions(&b, &ben, "0", "50").unwrap();
+        assert_eq!(history["lines"], json!([lost["lines"][0], sent["lines"][0]]));
+        for wire in [Value::Object(events), Value::Object(receipt), Value::Object(history), h.st.lock().snapshot_value()] {
+            let text = pj::dumps(&wire);
+            assert!(!text.contains(token) && !text.contains("retry_id"));
+        }
+    }
+
+    #[test]
+    fn caption_retry_scope_requires_the_same_certificate_device_principal_and_stay() {
+        let h = hub();
+        let ann = Identity { cert_pem: "ann-leaf".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let device = Identity { device: "dddddddddddddddd".into(), ..ann.clone() };
+        let renewed = Identity { cert_pem: "different-leaf".into(), ..device.clone() };
+        let other = Identity { principal: "other@x".into(), ..renewed.clone() };
+        let lines = json!([{"text":"same", "cseq":1, "retry_id":"0123456789abcdef0123456789abcdef"}]);
+        let send = |p: &str, w: &Identity| h.captions(p, w, Some(&lines), None, None, None);
+        let join = |w: &Identity| peer_of(&h.join("ops", w, "", false, None).unwrap());
+        let a = join(&ann);
+        assert_eq!(send(&a, &ann).unwrap()["lines"][0]["rseq"], json!(1));
+        assert!(matches!(send(&a, &device), Err(E::Forbidden(_))));
+        h.st.lock().push_peer(&a, obj([("type", json!("caption")), ("text", json!("lme2:sealed"))]));
+        assert!(matches!(h.events(&a, &device, 0), Err(E::Forbidden(_))));
+        assert_eq!(h.events(&a, &ann, 0).unwrap()["events"][0]["text"], json!("lme2:sealed"));
+        assert!(matches!(h.room_captions(&a, &device, "0", "50"), Err(E::Forbidden(_))));
+        assert!(matches!(h.caption(&a, &device, "same", Some(&json!(1)), None, None), Err(E::Forbidden(_))));
+        let d = join(&device);
+        assert_eq!(send(&d, &device).unwrap()["lines"][0]["rseq"], json!(2));
+        let r = join(&renewed);
+        assert_eq!(send(&r, &renewed).unwrap()["lines"][0]["rseq"], json!(3));
+        let o = join(&other);
+        assert_eq!(send(&o, &other).unwrap()["lines"][0]["rseq"], json!(4));
+        h.leave(&o, &other).unwrap();
+        h.leave(&r, &renewed).unwrap();
+        let fresh = join(&ann);
+        assert_eq!(send(&fresh, &ann).unwrap()["lines"][0]["rseq"], json!(5));
+        let legacy = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let one = join(&legacy);
+        let two = send(&one, &legacy).unwrap();
+        assert_eq!(send(&one, &legacy).unwrap(), two);
+        assert_eq!(send(&join(&legacy), &legacy).unwrap()["lines"][0]["rseq"], json!(7));
+    }
+
+    #[test]
+    fn caption_receipts_evict_oldest_first_and_expire_at_the_window() {
+        let mut receipts = CaptionReceipts::default();
+        let line = Arc::new(obj([("id", json!("stored"))]));
+        let key = |n: usize| ([7; 32], n as u128);
+        for n in 0..=ROOM_LOG_KEEP {
+            receipts.remember(key(n), Arc::clone(&line), n as f64 / 100.0);
+        }
+        assert!(!receipts.lines.contains_key(&key(0)));
+        assert!(receipts.lines.contains_key(&key(1)));
+        receipts.expire(CATCHUP_WINDOW + 0.01);
+        assert!(!receipts.lines.contains_key(&key(1)));
+        assert!(receipts.lines.contains_key(&key(2)));
+    }
+
+    #[test]
+    fn caption_retry_cannot_bypass_readmission_or_outlive_its_window() {
+        let h = hub();
+        let ann = Identity { cert_pem: "ann-leaf".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let lines = json!([{"text":"private", "cseq":1, "retry_id":"0123456789abcdef0123456789abcdef"}]);
+        let send = |p: &str| h.captions(p, &ann, Some(&lines), None, None, None);
+        let first = send(&a).unwrap();
+        h.leave(&a, &ann).unwrap();
+        assert_eq!(on(&h, &b, &ben, true).unwrap()["on"], json!(true));
+        let next = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        assert_eq!(refusal(send(&next)), format!("403 {ADMISSION_FIRST}"));
+        h.recording(&b, &ben, Some(&json!(false)), None, None).unwrap();
+        assert_eq!(send(&next).unwrap(), first);
+        h.st.lock().stays.get_mut("ops").unwrap().receipts.expire(pj::mono() + CATCHUP_WINDOW + 1.0);
+        assert_eq!(send(&next).unwrap()["lines"][0]["rseq"], json!(2));
+    }
+
+    #[test]
     fn state_json_round_trips_in_python_text() {
         let text = "{\"v\": 2, \"directory\": {\"ann@x\": {\"name\": \"Ann\", \"last_seen\": 1.5}}, \"dms\": {}, \"read\": {}, \"invites\": {}, \"rooms\": {}, \"left\": {}, \"renewals\": {}, \"renewed\": {}, \"enrollments\": {}, \"consumed_seeds\": {}, \"seed_requests\": {}, \"seeded\": {}, \"denied\": {}, \"organizations\": {\"ben@x\": null, \"cy@x\": {\"id\": \"o\", \"label\": \"O\"}}, \"status\": {\"ann@x\": {\"state\": \"busy\", \"text\": \"\", \"until\": 4102444800000}, \"ben@x\": {\"state\": \"away\", \"text\": \"\"}}, \"receipts\": {\"ann@x\": {\"ben@x\": 2.5}}, \"meetings\": {\"m-abcdefgh23\": {\"id\": \"m-abcdefgh23\", \"room\": \"m-abcdefgh23\", \"title\": \"Weekly\", \"description\": \"\", \"start\": 1700000000.0, \"end\": 1700001800.0, \"recurrence\": \"weekly\", \"tz\": \"Europe/Paris\", \"organizer\": {\"principal\": \"ann@x\", \"name\": \"Ann\"}, \"attendees\": [{\"principal\": \"ben@x\", \"name\": \"Ben\", \"response\": \"none\"}], \"created\": 1.5, \"updated\": 1.5, \"canceled\": null}}, \"channels\": {\"c-01\": {\"id\": \"c-01\", \"kind\": \"public\", \"name\": \"general\", \"topic\": \"\", \"created_by\": \"ann@x\", \"members\": [\"ann@x\"], \"created\": 1.5, \"archived\": null, \"last\": 1.5, \"e2ee\": true, \"bridgeable\": false, \"e2ee_since\": 1500}}, \"channel_messages\": {\"c-01\": [{\"id\": \"m1\", \"channel\": \"c-01\", \"from\": \"ann@x\", \"from_name\": \"Ann\", \"from_org\": null, \"text\": \"hi\", \"ts\": 1.5, \"reactions\": {}}]}, \"channel_read\": {\"ann@x\": {\"c-01\": 1.5}}, \"prefs\": {\"ann@x\": {\"rev\": 2, \"notify\": {\"dm:ben@x\": \"off\"}, \"sections\": [{\"id\": \"s-0123abcd\", \"name\": \"Team\", \"convs\": [\"dm:ben@x\"]}], \"channel_default\": \"mentions\", \"order\": [\"chats\", \"s-0123abcd\"], \"hidden\": {\"sms:+15550100\": 1700000000, \"meeting:m-1\": 1.5}}}, \"emoji\": {\"party\": {\"name\": \"party\", \"hash\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"type\": \"png\", \"org\": null, \"by\": \"ann@x\", \"ts\": 1500}}, \"attendance\": {\"ops\": [{\"id\": \"0123456789abcdef\", \"start\": 4102444000000, \"end\": 4102444800000, \"people\": [{\"principal\": \"ann@x\", \"name\": \"Ann\", \"org\": null, \"joins\": [[4102444000000, 4102444800000]], \"role\": \"host\"}]}]}, \"push_tokens\": {\"ann@x\": {\"aaaaaaaaaaaaaaaa\": {\"token\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\", \"env\": \"sandbox\", \"ts\": 1700000000000, \"serial\": \"1a\", \"seal\": \"BI2v5YHwWUGbhOdhiQ3+w8TpAkRe9LcJA7pzR9JxIttNKHIyizRAXX5o3tD/EcIKYpNmh5Ct9aJ6I8UdyL9fGrc=\", \"sk\": \"d197f269\", \"seal_prev\": \"\", \"sk_prev\": \"\", \"voip\": \"\", \"callkit\": true}}}, \"ext\": {\"files\": {\"v\": 1, \"files\": {}}, \"guests\": {\"revoked\": {}, \"blocked\": {}}, \"bridge\": {\"v\": 1, \"policies\": {}, \"links\": {}, \"codes\": {}, \"connectors\": {}, \"seq\": 0, \"outbox\": {}, \"map\": {}, \"offered\": {}}, \"ce\": {\"v\": 1, \"since\": 1500, \"seq\": 0, \"bundles\": {}, \"wraps\": {}, \"logs\": {}}, \"pc\": {\"v\": 1, \"policies\": [], \"holds\": [], \"kept\": {}, \"sso\": {}, \"adds\": [], \"docs\": {}, \"proposals\": {}, \"suspended\": {}, \"stale\": {}, \"lowerings\": {}, \"signer_policy\": null, \"maps\": [], \"held_stops\": {}}}}";
         let dir = std::env::temp_dir().join(format!("meet-state-{}", pj::token_hex(4)));
@@ -8006,11 +8919,229 @@ mod tests {
         assert!((0..QUEUE_KEEP).all(|i| one_shared(&queues, i, 2)));
         drop(st);
         for (i, s) in sessions.iter().enumerate() {
-            for from in [after[i], after[i] + QUEUE_KEEP as i64, after[i] + QUEUE_KEEP as i64 + 3] {
+            assert_eq!(refusal(h.inbox(s, &people[i], after[i], 0.0)), format!("410 {NOT_CONNECTED}"));
+            // Exactly at the retention boundary, and anywhere above it, the bytes are unchanged.
+            for from in [after[i] + 3, after[i] + QUEUE_KEEP as i64, after[i] + QUEUE_KEEP as i64 + 3] {
                 let got = serde_json::to_string(&h.inbox(s, &people[i], from, 0.0).unwrap()).unwrap();
                 assert_eq!(got, old_answer(&old[i].1, from), "session {i} after {from}");
             }
         }
+    }
+
+    #[test]
+    fn inbox_overflow_recovers_with_a_fresh_hello() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let old = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let mark = h.st.lock().seq_now(&old);
+        {
+            let st = h.st.lock();
+            let event = Arc::new(obj([("type", json!("crl"))]));
+            for _ in 0..=QUEUE_KEEP {
+                st.sessions[&old].put(&st.plog, &event);
+            }
+        }
+        assert!(matches!(h.inbox(&old, &ann, mark, 0.0), Err(E::Gone(_))));
+        let new = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let mark = h.st.lock().seq_now(&new);
+        h.st.lock().tell(std::slice::from_ref(&ann.principal), &obj([("type", json!("crl"))]), None);
+        let got = h.inbox(&new, &ann, mark, 0.0).unwrap();
+        assert_eq!(got["events"], json!([{"type":"crl", "seq":mark + 1}]));
+    }
+
+    fn roll_queue(h: &Hub, peer: &str) {
+        let event = Arc::new(obj([("type", json!("weak")), ("weak", json!(true))]));
+        let mut st = h.st.lock();
+        for _ in 0..QUEUE_KEEP {
+            st.push_peer(peer, Arc::clone(&event));
+        }
+    }
+
+    #[test]
+    fn room_sequence_prune_keeps_live_or_retained_rooms_only() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let live = peer_of(&h.join("live", &ann, "", false, None).unwrap());
+        let first = h.caption(&live, &ann, "one", None, None, None).unwrap();
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        for i in 0..64 {
+            let id = peer_of(&h.join(&format!("short-{i}"), &ben, "", false, None).unwrap());
+            h.caption(&id, &ben, "short", None, None, None).unwrap();
+            h.leave(&id, &ben).unwrap();
+        }
+        {
+            let mut st = h.st.lock();
+            let now = pj::now();
+            st.prune(now);
+            assert_eq!(st.room_seq.len(), 65, "ended rooms still have history");
+            let expired = now + st.history_s + 1.0;
+            st.prune(expired);
+            assert!(st.rooms.is_empty());
+            assert_eq!(st.room_seq.len(), 1);
+            assert_eq!(st.room_seq["live"], first["rseq"].as_i64().unwrap());
+        }
+        assert_eq!(h.caption(&live, &ann, "two", None, None, None).unwrap()["rseq"], json!(2));
+        h.leave(&live, &ann).unwrap();
+        let mut st = h.st.lock();
+        let expired = pj::now() + st.history_s + 1.0;
+        st.prune(expired);
+        assert!(st.room_seq.is_empty());
+    }
+
+    #[test]
+    fn caption_tail_preserves_order_and_limits_across_membership_changes() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let send = |text| h.caption(&a, &ann, text, None, None, None).unwrap();
+        let read = |cursor, limit| h.room_captions(&a, &ann, cursor, limit).unwrap();
+        send("one");
+        let two = send("two");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let three = send("three");
+        h.leave(&b, &ben).unwrap();
+        let four = send("four");
+        let five = send("five");
+        assert_eq!(read("1", "2")["lines"], json!([two, three]));
+        assert_eq!(read("3", "1")["lines"], json!([four]));
+        assert_eq!(read("3", "10")["lines"], json!([four, five]));
+        // A retention gap must not skip the first remaining unread line.
+        h.st.lock().rooms.get_mut("ops").unwrap().retain(|row| pj::as_int(row.get("rseq")) != Some(3));
+        assert_eq!(read("2", "1")["lines"], json!([four]));
+        for cursor in ["5", "6", "9223372036854775807"] {
+            assert_eq!(read(cursor, "1"), obj([("lines", json!([])), ("rseq", json!(5))]));
+        }
+    }
+
+    #[test]
+    fn caption_repair_orders_equal_timestamps_and_respects_late_history_changes() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        h.caption(&a, &ann, "before", None, None, None).unwrap();
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        h.caption(&a, &ann, "after", None, None, None).unwrap();
+        {
+            let mut st = h.st.lock();
+            let tick = st.stays["ops"].seen[&ben.principal].since;
+            for line in st.rooms.get_mut("ops").unwrap() {
+                line.insert("ts".into(), f(tick));
+            }
+        }
+        let read = || h.room_captions(&b, &ben, "0", "10").unwrap()["lines"].as_array().unwrap().iter()
+            .map(|line| line["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(read(), ["after"]);
+        h.room_options(&a, &ann, Some(&json!(true))).unwrap();
+        assert_eq!(read(), ["before", "after"]);
+        h.room_options(&a, &ann, Some(&json!(false))).unwrap();
+        assert_eq!(read(), ["after"]);
+    }
+
+    #[test]
+    fn room_history_and_catchup_split_at_the_leave_even_in_one_tick() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = who("ben@x", "bbbbbbbbbbbbbbbb");
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let say = |s| h.caption(&a, &ann, s, None, None, None).unwrap();
+        say("before");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        let heard = say("during");
+        h.leave(&b, &ben).unwrap();
+        let away = say("away");
+        {
+            let mut st = h.st.lock();
+            let tick = st.left[&ben.principal]["ops"].clone();
+            for line in st.rooms.get_mut("ops").unwrap() {
+                line.insert("ts".into(), tick.clone());
+            }
+        }
+        let history = h.room_history(&json!("ops"), &ben, &json!(0), 10).unwrap();
+        let lines = history["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1]["id"], heard["id"]);
+        let back = h.join("ops", &ben, "", false, None).unwrap();
+        let missed = back["missed"]["lines"].as_array().unwrap();
+        assert_eq!(missed.len(), 1);
+        assert_eq!(missed[0]["id"], away["id"]);
+    }
+
+    #[test]
+    fn room_renewal_refuses_old_media_and_requires_a_deliberate_fresh_seat() {
+        let h = hub();
+        let ann = Identity { serial: "1".into(), cert_pem: "one".into(), ..who("ann@x", "aaaaaaaaaaaaaaaa") };
+        let renewed = Identity { serial: "2".into(), cert_pem: "two".into(), ..ann.clone() };
+        let other = Identity { device: "bbbbbbbbbbbbbbbb".into(), ..renewed.clone() };
+        let peer = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        h.stage(&peer, &ann, Some(&json!("present")), None, None, None).unwrap();
+        h.stage(&peer, &ann, Some(&json!("hand")), None, Some(&json!(true)), None).unwrap();
+        h.caption(&peer, &ann, "before renewal", None, None, None).unwrap();
+        assert!(matches!(h.events(&peer, &renewed, 0), Err(E::Coded(403, "media-rejoin-required", _))));
+        assert!(matches!(h.room_captions(&peer, &renewed, "0", "10"), Err(E::Coded(403, "media-rejoin-required", _))));
+        assert!(matches!(h.events(&peer, &other, 0), Err(E::Forbidden(_))));
+        roll_queue(&h, &peer);
+        assert!(matches!(h.events(&peer, &ann, 0), Err(E::Gone(_))));
+        let fresh = h.join("ops", &renewed, "", false, None).unwrap();
+        assert_ne!(peer_of(&fresh), peer);
+        assert!(fresh["stage"]["presenter"].is_null());
+        assert_eq!(fresh["stage"]["hands"], json!([]));
+        assert_eq!(fresh["missed"]["lines"], json!([]));
+        let id = peer_of(&fresh);
+        let new = h.caption(&id, &renewed, "new", None, None, None).unwrap();
+        assert_eq!(h.room_captions(&id, &renewed, "0", "10").unwrap()["lines"], json!([new]));
+        // A disconnected seat must not be a way around the same boundary.
+        let ben = who("ben@x", "cccccccccccccccc");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        h.leave(&id, &renewed).unwrap();
+        h.caption(&b, &ben, "while away", None, None, None).unwrap();
+        let moved = h.join("ops", &other, "", false, None).unwrap();
+        assert_eq!(moved["missed"]["lines"], json!([]));
+        assert_eq!(h.room_captions(&peer_of(&moved), &other, "0", "10").unwrap()["lines"], json!([]));
+    }
+
+    #[test]
+    fn room_overflow_rejoins_from_the_last_acknowledged_not_offered_rseq() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = Identity { cert_pem: "ben-leaf".into(), ..who("ben@x", "bbbbbbbbbbbbbbbb") };
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let say = |text: &str| h.caption(&a, &ann, text, None, None, None).unwrap();
+        say("before ben");
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        say("delivered");
+        let heard = h.events(&b, &ben, 0).unwrap();
+        let after = heard["events"].as_array().unwrap().last().unwrap()["seq"].as_i64().unwrap();
+        let lost = say("this answer is lost");
+        let _ = h.events(&b, &ben, after).unwrap();
+        roll_queue(&h, &b);
+        assert!(matches!(h.events(&b, &ben, after), Err(E::Gone(_))));
+        let back = h.join("ops", &ben, "", false, None).unwrap();
+        assert_eq!(back["missed"]["lines"], json!([lost]));
+        assert_eq!(back["rseq"], json!(3));
+        let live = say("live again");
+        assert_eq!(h.events(&peer_of(&back), &ben, 0).unwrap()["events"][0]["id"], live["id"]);
+    }
+
+    #[test]
+    fn room_overflow_boundary_is_contiguous_and_does_not_transfer_a_recovery_window() {
+        let h = hub();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let ben = Identity { cert_pem: "ben-leaf".into(), ..who("ben@x", "bbbbbbbbbbbbbbbb") };
+        let a = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let b = peer_of(&h.join("ops", &ben, "", false, None).unwrap());
+        h.caption(&a, &ann, "before handoff", None, None, None).unwrap();
+        let boundary = h.st.lock().peers[&b].seq;
+        roll_queue(&h, &b);
+        let got = h.events(&b, &ben, boundary).unwrap();
+        assert_eq!(got["events"][0]["seq"], json!(boundary + 1));
+        assert!(matches!(h.events(&b, &ben, boundary - 1), Err(E::Gone(_))));
+        let laptop = Identity { device: "dddddddddddddddd".into(), cert_pem: "laptop-leaf".into(), ..ben.clone() };
+        let moved = h.join("ops", &laptop, "", false, None).unwrap();
+        assert_eq!(moved["missed"]["lines"], json!([]));
+        assert_eq!(h.room_captions(&peer_of(&moved), &laptop, "0", "10").unwrap()["lines"], json!([]));
+        assert_eq!(h.events(&b, &ben, 0).unwrap()["events"][0]["type"], json!("moved"));
     }
 
     #[test]
@@ -8886,6 +10017,52 @@ mod tests {
         h.st.lock().seq_now(session)
     }
 
+    #[test]
+    fn quiesce_wakes_inbox_and_room_polls_including_late_waiters() {
+        let h = Arc::new(hub());
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let session = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let peer = peer_of(&h.join("ops", &ann, "", false, None).unwrap());
+        let after = seq_now(&h, &session);
+        let last = h.st.lock().peers[&peer].seq;
+        let inbox = inbox_poll(&h, &session, &ann, after);
+        let room = events_poll(&h, &peer, &ann, last);
+        parked(&h, |st| st.sessions[&session].probe().waiters == 1 && st.peers[&peer].polls == 1);
+        h.quiesce();
+        for reply in [inbox, room, inbox_poll(&h, &session, &ann, after), events_poll(&h, &peer, &ann, last)] {
+            let (got, took) = reply.join().unwrap();
+            assert_eq!(got["events"], json!([]));
+            assert!(took < 5.0, "stop left the poll waiting for {took} seconds");
+        }
+    }
+
+    #[test]
+    fn clean_stop_includes_an_admitted_late_write_and_reports_failed_persistence() {
+        let dir = std::env::temp_dir().join(format!("meet-stop-{}", pj::token_hex(8)));
+        std::fs::create_dir(&dir).unwrap();
+        let open = || Hub::new(Some(dir.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let h = open();
+        let ann = who("ann@x", "aaaaaaaaaaaaaaaa");
+        let session = sid(&h.hello(&ann, "", &Obj::new()).unwrap());
+        let requests = m::workers::Requests::new();
+        let active = requests.enter().unwrap();
+        requests.close();
+        h.quiesce();
+        assert!(requests.enter().is_none());
+        assert!(requests.drain(std::time::Instant::now()).is_err());
+        h.set_status(&session, &ann, Some(&json!("busy")), Some(&json!("Testing")), None).unwrap();
+        drop(active);
+        requests.drain(std::time::Instant::now()).unwrap();
+        let file = dir.join(STATE_FILE);
+        std::fs::create_dir(&file).unwrap();
+        assert!(h.close().is_err());
+        std::fs::remove_dir(&file).unwrap();
+        h.close().unwrap();
+        let reopened = open();
+        assert_eq!(reopened.st.lock().snapshot_value()["status"]["ann@x"]["state"], "busy");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// Inbox polls wait on their own session's bell: a direct message wakes its receiver's poll at once with that event,
     /// another person's events leave it waiting, and ending the session ends its poll at once.
     #[test]
@@ -8999,6 +10176,230 @@ mod tests {
         pj::dumps(&v)
     }
 
+    #[test]
+    fn bound_delivery_retries_a_failed_save_before_replaying() {
+        let dir = std::env::temp_dir().join(format!("meet-bind-{}", pj::token_hex(8)));
+        std::fs::create_dir(&dir).unwrap();
+        let open = || Hub::new(Some(dir.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let h = open();
+        let file = dir.join(STATE_FILE);
+        std::fs::create_dir(&file).unwrap(); // a deterministic write failure, even as root
+        {
+            let mut st = h.st.lock();
+            st.enrollments.insert("abcd".into(), json!({"delivery_hash":"digest", "state":"waiting", "csr_pem":"csr", "principal":"eve@x", "token":"seed", "ts":pj::now()}));
+            st.dirty = true;
+            st.delivery_revision += 1;
+        }
+        assert!(matches!(h.sync_delivery(), Err(E::Unavailable(_))));
+        std::fs::remove_dir(&file).unwrap();
+        h.sync_delivery().unwrap();
+        let reopened = open();
+        let st = reopened.st.lock();
+        let mut seed = Identity { seed: true, serial: "abcd".into(), seed_token: "seed".into(), ..who("eve@x", "") };
+        let replay = Hub::previous_enrollment(&st, &seed, "abcd", "csr", Some("digest")).unwrap().unwrap();
+        assert_eq!(replay["state"], "waiting");
+        assert_eq!(replay["delivery_bound"], true);
+        assert!(matches!(Hub::previous_enrollment(&st, &seed, "abcd", "csr", None), Err(E::Conflict(_))));
+        seed.seed_token = "another invite".into();
+        assert!(matches!(Hub::previous_enrollment(&st, &seed, "abcd", "csr", Some("digest")), Err(E::Conflict(_))));
+        drop(st);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A legacy (receipt-less) request that is waiting or refused is replaced by a new request from the same invite,
+    /// so `admin_enrolled` can still see "a new request meanwhile"; a signed one, or a client with a receipt, is not.
+    #[test]
+    fn legacy_enrollment_is_replaced_until_signed() {
+        let h = hub();
+        let seed = Identity { seed: true, serial: "abcd".into(), seed_token: "seed".into(), ..who("eve@x", "") };
+        for state in ["waiting", "refused"] {
+            h.st.lock().enrollments.insert("abcd".into(), json!({"state":state, "csr_pem":"old", "principal":"eve@x", "token":"seed"}));
+            let st = h.st.lock();
+            assert!(Hub::previous_enrollment(&st, &seed, "abcd", "new", None).unwrap().is_none(), "{state}");
+            assert!(matches!(Hub::previous_enrollment(&st, &seed, "abcd", "new", Some("digest")), Err(E::Conflict(_))), "{state}");
+        }
+        h.st.lock().enrollments.insert("abcd".into(), json!({"state":"signed", "csr_pem":"old", "principal":"eve@x", "token":"seed"}));
+        assert!(matches!(Hub::previous_enrollment(&h.st.lock(), &seed, "abcd", "new", None), Err(E::Conflict(_))));
+    }
+
+    #[test]
+    fn bound_delivery_failed_retirement_never_opens_a_session_and_retries_through_fold() {
+        use crate::meet_tls::testpki::{pem, Ca, Key};
+        let dir = std::env::temp_dir().join(format!("meet-retire-{}", pj::token_hex(8)));
+        let open = || Hub::new(Some(dir.clone()), &[], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+        let h = open();
+        h.journal_limits(0, Some(0));
+        h.save_synced().unwrap();
+        let ca = Ca::new("test");
+        let mut device = who("eve@x", "aaaaaaaaaaaaaaaa");
+        device.serial = "42".into();
+        let uri = format!("{}{}", m::DEVICE_URI_PREFIX, device.device);
+        device.cert_pem = pem("CERTIFICATE", &ca.leaf(&[0x42], "Eve", Some(&device.principal), &[&uri], &Key::new(), true));
+        {
+            let mut st = h.st.lock();
+            st.enrollments.insert("abcd".into(), json!({
+                "delivery_hash":"digest", "state":"signed", "ts":pj::now(), "principal":device.principal,
+                "device":device.device, "cert_pem":device.cert_pem.replace('\n', "\r\n")
+            }));
+            st.delivery_revision += 1;
+            st.dirty = true;
+        }
+        h.sync_delivery().unwrap();
+        assert!(h.save_lock.lock().has_segments());
+        // A folder at the new segment's location would also block cleanup. Force the
+        // next whole write to fail instead, leaving the previous checkpoint readable.
+        h.journal_limits(usize::MAX, None);
+        let blocked = dir.join("state.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(matches!(h.hello(&device, "", &Obj::new()), Err(E::Unavailable(_))));
+        assert!(h.st.lock().sessions.is_empty());
+        assert!(matches!(h.hello(&device, "", &Obj::new()), Err(E::Unavailable(_))));
+        std::fs::remove_dir(&blocked).unwrap();
+        let original = journal::read_state(&dir).unwrap();
+        assert_eq!(original["enrollments"]["abcd"]["state"], "signed");
+        h.hello(&device, "", &Obj::new()).unwrap();
+        h.journal_limits(0, Some(0));
+        h.test_post("a|b", false, obj([("id", json!("m")), ("ts", f(pj::now()))]));
+        h.save_synced().unwrap();
+        assert!(h.save_lock.lock().has_segments());
+        h.save_synced().unwrap();
+        assert!(!h.save_lock.lock().has_segments());
+        drop(h);
+        let restored = open();
+        assert!(restored.seed_used("abcd"));
+        assert!(!restored.st.lock().enrollments.contains_key("abcd"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bound_delivery_rejects_stateless_standby_and_mesh_even_on_clean_replay() {
+        use crate::meet_cluster::{parse, Cluster};
+        assert!(matches!(hub().sync_delivery(), Err(E::Unavailable(_))));
+        for (mode, role) in [("pair", "standby"), ("mesh", "active")] {
+            let dir = std::env::temp_dir().join(format!("meet-bound-{}", pj::token_hex(8)));
+            std::fs::create_dir(&dir).unwrap();
+            let mut settings = json!({"id":"test", "mode":mode, "node":"one", "role":role,
+                "client_cert":"client.crt", "client_key":"client.key"});
+            if mode == "pair" {
+                settings["peer"] = json!({"node":"two", "url":"https://two.example.org", "spki_sha256":"A".repeat(43)});
+            }
+            let h = Hub::new(Some(dir.clone()), &["ann@x".into()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new()));
+            h.set_cluster(Cluster::open(&parse(&settings).unwrap(), &dir).unwrap());
+            let device = Identity { serial: "42".into(), cert_pem: "issued leaf".into(), ..who("eve@x", "aaaaaaaaaaaaaaaa") };
+            {
+                let mut st = h.st.lock();
+                st.enrollments.insert("abcd".into(), json!({"delivery_hash":"digest", "state":"signed",
+                    "principal":device.principal, "device":device.device, "cert_pem":device.cert_pem}));
+                st.enrollments.insert("1234".into(), json!({"delivery_hash":"other", "state":"waiting"}));
+            }
+            assert!(matches!(h.sync_delivery(), Err(E::Status(503, _, _))));
+            assert!(matches!(h.hello(&device, "", &Obj::new()), Err(E::Status(503, _, _))));
+            let admin = Identity::console_admin("ann@x");
+            assert_eq!(h.admin_enrollments("", &admin).unwrap()["requests"], json!([]));
+            assert_eq!(h.admin_pending("", &admin).unwrap()["items"], json!([]));
+            assert!(matches!(h.admin_enrolled("", &admin, "1234", None, None, Some(&json!("no"))), Err(E::Status(503, _, _))));
+            assert!(!h.seed_used("abcd"));
+            assert_eq!(h.st.lock().enrollments["1234"]["state"], "waiting");
+            drop(h);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    fn bound_row(csr: &str, state: &str, ts: f64) -> Value {
+        json!({"seed_serial":"abcd", "delivery_hash":"digest", "state":state, "principal":"eve@x", "name":"Eve",
+            "device":"aaaaaaaaaaaaaaaa", "device_label":"Laptop", "csr_pem":csr, "ts":ts, "origin":""})
+    }
+
+    fn bound_hub(tag: &str) -> (Hub, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("meet-{tag}-{}", pj::token_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        (Hub::new(Some(dir.clone()), &["ann@x".into()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new())), dir)
+    }
+
+    /// A certificate server refusal (4xx) is a decision, so no exit leaves a protected enrollment in `signing`: a
+    /// refused admin approval puts the waiting row back, and the device's own request is refused (403, 409) or waits
+    /// for an admin (any other refusal). Only a lost answer keeps `signing`.
+    #[test]
+    fn bound_enrollment_signer_refusal_never_strands_signing() {
+        let (h, dir) = bound_hub("refused");
+        let admin = Identity::console_admin("ann@x");
+        let body = obj([("csr_pem", Value::from("csr"))]);
+        let state = |h: &Hub| pj::text_of(as_obj(h.st.lock().enrollments.get("abcd")).unwrap(), "state");
+        let waiting = bound_row("csr", "waiting", pj::now() - 5.0);
+        h.st.lock().enrollments.insert("abcd".into(), waiting.clone());
+        let previous = h.claim_signing("abcd", waiting.as_object().unwrap().clone(), Some(("", &admin))).unwrap();
+        assert_eq!(state(&h), "signing");
+        let refused = h.finish_signing("abcd", &body, true, previous, Err(SignerErr::Refused(E::Forbidden("policy".into()))));
+        assert!(matches!(&refused, Err(E::Forbidden(m)) if m == "policy"));
+        assert_eq!(h.st.lock().enrollments["abcd"], waiting, "the admin sees the same waiting request again");
+        assert_eq!(h.admin_pending("", &admin).unwrap()["items"].as_array().unwrap().len(), 1);
+
+        for (err, want) in [(E::Bad("malformed".into()), "waiting"), (E::NotFound("unknown op".into()), "waiting"), (E::Conflict("used".into()), "refused")] {
+            h.st.lock().enrollments.shift_remove("abcd");
+            let previous = h.claim_signing("abcd", bound_row("csr", "waiting", pj::now()).as_object().unwrap().clone(), None).unwrap();
+            let reply = h.finish_signing("abcd", &body, false, previous, Err(SignerErr::Refused(err))).unwrap();
+            assert_eq!(reply["state"], want);
+            assert_eq!(state(&h), want);
+            assert_eq!(h.st.lock().enrollments["abcd"]["needs_admin"], true);
+        }
+
+        h.st.lock().enrollments.shift_remove("abcd");
+        let previous = h.claim_signing("abcd", bound_row("csr", "waiting", pj::now()).as_object().unwrap().clone(), None).unwrap();
+        assert!(matches!(h.finish_signing("abcd", &body, false, previous.clone(), Err(SignerErr::Down("timed out".into()))), Err(E::Status(503, _, _))));
+        assert_eq!(state(&h), "signing", "a lost answer may have signed, so it waits for an admin");
+        assert!(matches!(h.finish_signing("abcd", &body, false, previous, Ok(obj([("state", Value::from("maybe"))]))), Err(E::Status(503, _, _))));
+        assert_eq!(state(&h), "signing");
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A protected enrollment stranded in `signing` is listed for admins and resolved only after any call in flight
+    /// has ended: back to waiting, refused, or signed with a certificate that matches the request.
+    #[test]
+    fn stranded_signing_enrollment_is_listed_and_resolved_by_an_admin() {
+        use crate::meet_tls::testpki::{pem, Ca, Key};
+        let (h, dir) = bound_hub("resolve");
+        let admin = Identity::console_admin("ann@x");
+        let key = Key::new();
+        let csr = pem("CERTIFICATE REQUEST", &key.csr("Eve"));
+        let strand = |ts: f64| h.st.lock().enrollments.insert("abcd".into(), bound_row(&csr, "signing", ts));
+        let resolve = |outcome: &str, cert: Option<&Value>, ca: Option<&Value>, reason: Option<&Value>| h.admin_resolve_enrollment("", &admin, "abcd", outcome, cert, ca, reason);
+
+        strand(pj::now());
+        let pending = h.admin_pending("", &admin).unwrap();
+        assert_eq!(pending["items"], json!([]));
+        assert_eq!((pending["reconcile"][0]["id"].as_str(), pending["reconcile"][0]["settled"].as_bool()), (Some("abcd"), Some(false)));
+        assert!(matches!(resolve("waiting", None, None, None), Err(E::Conflict(_))), "a call may still be in flight");
+        assert!(h.admin_resolve_enrollment("", &who("bob@x", "bbbbbbbbbbbbbbbb"), "abcd", "waiting", None, None, None).is_err());
+
+        strand(pj::now() - 60.0);
+        assert_eq!(h.admin_pending("", &admin).unwrap()["reconcile"][0]["settled"], true);
+        assert!(matches!(resolve("again", None, None, None), Err(E::Bad(_))));
+        assert_eq!(resolve("waiting", None, None, None).unwrap()["state"], "waiting");
+        let pending = h.admin_pending("", &admin).unwrap();
+        assert_eq!((pending["items"].as_array().unwrap().len(), pending["reconcile"].as_array().unwrap().len()), (1, 0));
+        assert!(matches!(resolve("refused", None, None, None), Err(E::NotFound(_))), "only a stranded row resolves");
+
+        strand(pj::now() - 60.0);
+        resolve("refused", None, None, Some(&json!("not issued"))).unwrap();
+        let row = h.st.lock().enrollments["abcd"].clone();
+        assert_eq!((row["state"].as_str(), row["reason"].as_str()), (Some("refused"), Some("not issued")));
+
+        strand(pj::now() - 60.0);
+        let ca = Ca::new("Issuer");
+        let uri = format!("{}aaaaaaaaaaaaaaaa", m::DEVICE_URI_PREFIX);
+        let other = Value::from(pem("CERTIFICATE", &ca.leaf(&[7], "Eve", Some("mallory@x"), &[&uri], &key, true)));
+        let cert = Value::from(pem("CERTIFICATE", &ca.leaf(&[8], "Eve", Some("eve@x"), &[&uri], &key, true)));
+        let ca_pem = Value::from(ca.pem());
+        assert!(matches!(resolve("signed", Some(&other), Some(&ca_pem), None), Err(E::Bad(_))));
+        assert_eq!(h.st.lock().enrollments["abcd"]["state"], "signing");
+        assert_eq!(resolve("signed", Some(&cert), Some(&ca_pem), None).unwrap()["state"], "signed");
+        let answer = Hub::bound_answer(as_obj(h.st.lock().enrollments.get("abcd")).unwrap()).unwrap();
+        assert_eq!((answer["state"].as_str(), answer["cert_pem"].as_str()), (Some("signed"), cert.as_str()));
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A save makes state.json's text after releasing the lock: byte for byte what the serialization under the lock
     /// made, for a state with people, a call's log, a departure and a status.
     #[test]
@@ -9067,7 +10468,8 @@ mod tests {
         assert!(!st.dirty && st.seen_lag);
         let live = st.directory["ann@x"]["last_seen"].clone();
         drop(st);
-        h.close();
+        h.quiesce();
+        h.close().unwrap();
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(STATE_FILE)).unwrap()).unwrap();
         assert_eq!(saved["directory"]["ann@x"]["last_seen"], live);
         assert_eq!(saved["directory"]["ann@x"]["devices"][device]["label"], json!("Laptop"));

@@ -20,7 +20,7 @@ use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
@@ -1178,6 +1178,17 @@ fn account_named(d: &Obj, email: &str) -> String {
     table(d, "accounts").iter().find(|(_, a)| a.get("email").and_then(Value::as_str) == Some(email)).map(|(u, _)| u.clone()).unwrap_or_default()
 }
 
+/// Password approval rights end in the same transaction as an account reset or removal.
+fn invalidate_signins(d: &mut Obj, username: &str) {
+    table_mut(d, "signin_seeds").retain(|_, r| r.get("username").and_then(Value::as_str) != Some(username));
+}
+
+/// Only a live reset is part of a sign-in's authority. Expired links may be pruned by an unrelated invite.
+fn reset_invite<'a>(d: &'a Obj, email: &str, now: f64) -> Option<&'a str> {
+    table(d, "account_invites").iter().find(|(_, r)| truthy(r.get("reset")) && num(r.get("expires")) > now
+        && r.get("email").and_then(Value::as_str) == Some(email)).map(|(h, _)| h.as_str())
+}
+
 /// `meet-accounts.json` (owner-only, written whole), one reader or writer at a time.
 struct Store {
     path: PathBuf,
@@ -1371,6 +1382,8 @@ pub struct Accounts {
     testflight: Option<TestFlight>,
     files_secret: Option<Vec<u8>>,
     approve_mu: Mutex<()>,
+    /// Serialize the final enrollment authorization and relay decision with invalidation, not with the whole pass.
+    enrollment_mu: Mutex<()>,
     clock: Clock,
     runtime: Option<tokio::runtime::Handle>,
     /// IC-1 11: the release gates held verified.
@@ -1461,6 +1474,7 @@ impl Accounts {
             testflight: parts.testflight,
             files_secret: parts.files_secret,
             approve_mu: Mutex::new(()),
+            enrollment_mu: Mutex::new(()),
             clock,
             runtime,
             gates: parts.gates.unwrap_or_else(|| crate::meet_org_policy::RELAY_GATES.iter().map(|g| (*g).to_owned()).collect()),
@@ -1697,6 +1711,12 @@ impl Accounts {
         self.relay_admin("POST", "/v1/admin/approve", Some(body)).map(|_| ())
     }
 
+    /// Do not let an approval pass use a grant after the edit that revoked it has committed.
+    fn edit_enrollment<R>(&self, f: impl FnOnce(&mut Obj) -> Result<R, Refusal>) -> Result<R, Refusal> {
+        let _commit = self.enrollment_mu.lock();
+        self.store.edit(f)
+    }
+
     /// (approval mode, the sign-in seeds of the last 2 days by serial); older ones dropped from the state.
     fn signin_seeds(&self) -> Result<(&'static str, Obj), Refusal> {
         let cutoff = self.now() - SIGNIN_SEEDS_KEEP;
@@ -1704,7 +1724,8 @@ impl Accounts {
         let (mode, seeds, stale) = self.store.read(|d| {
             let rows = table(d, "signin_seeds");
             let seeds: Obj = rows.iter().filter(|(_, r)| fresh(r)).map(|(k, r)| (k.clone(), r.clone())).collect();
-            Ok((approval_of(d), seeds.clone(), seeds.len() != rows.len()))
+            let stale = seeds.len() != rows.len();
+            Ok((approval_of(d), seeds, stale))
         })?;
         if stale {
             self.store.edit(|d| {
@@ -1725,30 +1746,22 @@ impl Accounts {
     /// while its person has fewer than `ACCOUNT_DEVICES_MAX` devices. Audited with `by` the approver word; a refusal of
     /// one item is audited and the rest go on. The relay is not asked when nothing could be approved.
     pub fn auto_approve_once(&self) -> Result<usize, Refusal> {
-        let people: Vec<String> = self.settings.as_ref().map(|s| s.auto_approve.clone()).unwrap_or_default();
+        let people = self.settings.as_ref().map(|s| s.auto_approve.as_slice()).unwrap_or_default();
+        let started = Instant::now();
+        let at = self.now();
         let (mode, seeds) = self.signin_seeds()?;
-        let signins = if mode == "auto" { seeds } else { Obj::new() };
-        if people.is_empty() && signins.is_empty() {
+        if people.is_empty() && (mode != "auto" || seeds.is_empty()) {
             return Ok(0);
         }
         let _one = self.approve_mu.lock();
         let mut done = 0;
         let mut counts: Option<HashMap<String, usize>> = None;
         for item in self.pending()? {
-            let (by, reason, username) = if people.contains(&item.principal) && AUTO_APPROVE_KINDS.contains(&item.kind.as_str()) {
-                (AUTO_APPROVE_BY, "approved by the console: auto_approve", String::new())
-            } else if item.kind == "enroll" && signins.contains_key(&item.id) {
-                // RC-1: a privileged person's device is never approved on a password alone
+            let listed = people.contains(&item.principal) && AUTO_APPROVE_KINDS.contains(&item.kind.as_str());
+            let seed = seeds.get(&item.id).filter(|_| item.kind == "enroll" && (listed || mode == "auto"));
+            let (by, reason, username) = if let Some(seed) = seed {
+                // RC-1: even an explicitly listed person must pass the password enrollment checks.
                 if item.admin || self.privileged(&item.principal) {
-                    continue;
-                }
-                // RC-2: only for an account that still exists, is not locked and still has that email
-                let username = str_or(signins.get(&item.id).and_then(|r| r.get("username")));
-                let now = self.now();
-                let live = self.store.read(|d| {
-                    Ok(table(d, "accounts").get(&username).and_then(Value::as_object).is_some_and(|a| num(a.get("locked_until")) <= now && str_or(a.get("email")).trim().to_lowercase() == item.principal))
-                })?;
-                if !live {
                     continue;
                 }
                 if counts.is_none() {
@@ -1757,7 +1770,9 @@ impl Accounts {
                 if counts.as_ref().and_then(|c| c.get(&item.principal)).copied().unwrap_or(0) >= ACCOUNT_DEVICES_MAX {
                     continue;
                 }
-                (ACCOUNT_BY, ACCOUNT_REASON, username)
+                (ACCOUNT_BY, ACCOUNT_REASON, str_or(seed.get("username")))
+            } else if listed {
+                (AUTO_APPROVE_BY, "approved by the console: auto_approve", String::new())
             } else {
                 continue;
             };
@@ -1766,8 +1781,33 @@ impl Accounts {
             if item.kind == "renew" && self.renewal_refused(&item.principal) {
                 continue;
             }
+            // The pending and device lists may have taken time. Check the exact grant again under the same
+            // lock as reset and removal, and keep it through the decision, not through the audit or next item.
+            let decision = if item.kind == "enroll" {
+                let _commit = self.enrollment_mu.lock();
+                let live = self.store.read(|d| {
+                    let now = self.now();
+                    let grant_time = now.max(at + started.elapsed().as_secs_f64());
+                    let Some(seed) = seed else {
+                        // A listed password account cannot fall back to email alone after a reset cleared its seed.
+                        return Ok(account_named(d, &item.principal).is_empty());
+                    };
+                    Ok((listed || approval_of(d) == "auto")
+                        && table(d, "signin_seeds").get(&item.id) == Some(seed)
+                        && num(seed.get("ts")) > grant_time - SIGNIN_SEEDS_KEEP
+                        && table(d, "accounts").get(&username).and_then(Value::as_object).is_some_and(|a| {
+                            num(a.get("locked_until")) <= now && str_or(a.get("email")).trim().to_lowercase() == item.principal
+                        }))
+                })?;
+                if !live {
+                    continue;
+                }
+                self.approve(&item, reason)
+            } else {
+                self.approve(&item, reason)
+            };
             let target = format!("{}:{}", item.kind, item.id);
-            if let Err(e) = self.approve(&item, reason) {
+            if let Err(e) = decision {
                 self.host.audit(Entry { actor: by, action: "meet.account.auto-approve", target: &target, result: "failed", ip: None, detail: json!({ "principal": item.principal, "username": username, "error": e.message }) });
                 continue;
             }
@@ -1887,7 +1927,7 @@ impl Accounts {
         let now = self.now();
         let needs_set = !self.org_of(&email).is_empty();
         let lowered = self.cutover_of(&email).is_none();
-        let (out, email, reset, invite) = self.store.edit(|d| {
+        let (out, email, reset, invite) = self.edit_enrollment(|d| {
             let (h, row) = self.invite_row(d, b.get("token"))?;
             let email = str_or(row.get("email"));
             let owner = account_named(d, &email);
@@ -1897,6 +1937,10 @@ impl Accounts {
             let keep = needs_set && !reset && (owner.is_empty() || pending);
             if !keep {
                 take(table_mut(d, "account_invites"), &h);
+            }
+            if reset {
+                // The previous password still worked while the reset link was outstanding.
+                invalidate_signins(d, &username);
             }
             let accounts = table_mut(d, "accounts");
             if !owner.is_empty() && owner == username && (reset || pending) {
@@ -1955,8 +1999,9 @@ impl Accounts {
         if label.chars().count() > ACCOUNT_LABEL_MAX || !printable(&label) {
             return Err(refuse(400, format!("The device name can have {ACCOUNT_LABEL_MAX} characters at most.")));
         }
+        let started = Instant::now();
         let now = self.now();
-        let (key, acct) = self.lookup(b.get("username"))?;
+        let (key, acct, reset) = self.lookup(b.get("username"))?;
         let email = acct.as_ref().map(|a| str_or(a.get("email"))).unwrap_or_default();
         let detail = json!({ "platform": platform });
         // IC-1 6.4: after the end every hash is unusable (an unknown username hears the console's own org)
@@ -1993,19 +2038,31 @@ impl Accounts {
         // 160 bits, so this stays text: a u128 parse refused every one of them and auto approval never matched.
         let serial = crate::meet::serial(&seed.serial);
         let mode = self.store.edit(|d| {
-            if let Some(row) = table_mut(d, "accounts").get_mut(&key).and_then(Value::as_object_mut) {
-                // RC-3: a right password clears its own source only; the account's count expires by itself
-                if let Some(sources) = row.get_mut("sources").and_then(Value::as_object_mut) {
-                    sources.remove(address);
-                }
-                row.insert("last_signin".into(), Value::from(now));
+            // Password verification and seed issuance ran outside the state lock. A reset, replacement, or
+            // lock in the meantime must not let the old sign-in put an approval back or return the code.
+            let checked = self.now();
+            let reset_time = checked.max(now + started.elapsed().as_secs_f64());
+            let same_reset = reset_invite(d, &email, reset_time) == reset.as_deref();
+            let row = table_mut(d, "accounts").get_mut(&key).filter(|a| {
+                same_reset && a.get("reset_generation") == acct.get("reset_generation")
+                    && a.get("pw") == acct.get("pw") && a.get("email") == acct.get("email")
+                    && num(a.get("locked_until")) <= checked && num(source_row(a, address).get("locked_until")) <= checked
+            }).and_then(Value::as_object_mut).ok_or_else(|| refuse(401, SIGNIN_WRONG))?;
+            // RC-3: a right password clears its own source only; the account's count expires by itself
+            if let Some(sources) = row.get_mut("sources").and_then(Value::as_object_mut) {
+                sources.remove(address);
             }
+            row.insert("last_signin".into(), Value::from(now));
             self.prune_seeds(d);
             if !serial.is_empty() {
                 let label = if label.is_empty() { word.to_owned() } else { label.clone() };
                 table_mut(d, "signin_seeds").insert(serial.clone(), json!({ "username": key, "email": email, "ts": now, "platform": platform, "label": label }));
             }
             Ok(approval_of(d))
+        }).inspect_err(|e| {
+            if e.status == 401 {
+                self.host.audit(Entry { actor: &key, action: "meet.account.signin", target: &email, result: "refused", ip: Some(address), detail: with_error("account changed", &detail) });
+            }
         })?;
         // RC-1: an admin approves a privileged person's device (the relay's own admins are known only to the pass)
         let mode = if self.privileged(&email) { "queue" } else { mode };
@@ -2016,8 +2073,8 @@ impl Accounts {
         Ok(json!({ "ok": true, "code": seed.code, "name": acct.get("name"), "email": acct.get("email"), "approval": mode, "expires": seed.expires }))
     }
 
-    /// The account a username or email names: (its username, its row); ("", None) for none.
-    fn lookup(&self, typed: Option<&Value>) -> Result<(String, Option<Value>), Refusal> {
+    /// The username, its row, and any outstanding reset digest from the same state snapshot.
+    fn lookup(&self, typed: Option<&Value>) -> Result<(String, Option<Value>, Option<String>), Refusal> {
         let who: String = str_or(typed).trim().to_lowercase().chars().take(254).collect();
         self.store.read(|d| {
             let key = if who.is_empty() {
@@ -2030,7 +2087,8 @@ impl Accounts {
                 String::new()
             };
             let acct = (!key.is_empty()).then(|| table(d, "accounts").get(&key).cloned()).flatten();
-            Ok((key, acct))
+            let reset = acct.as_ref().and_then(|a| a.get("email")).and_then(Value::as_str).and_then(|email| reset_invite(d, email, self.now())).map(str::to_owned);
+            Ok((key, acct, reset))
         })
     }
 
@@ -2400,10 +2458,15 @@ impl Accounts {
             return Err(refuse(409, ACCOUNT_OFF));
         }
         let username = str_or(b.get("username")).trim().to_lowercase();
-        let (name, email, token, expires) = self.store.edit(|d| {
-            let acct = table(d, "accounts").get(&username).filter(|a| a.is_object()).cloned().ok_or_else(|| refuse(404, "No such account."))?;
+        let (name, email, token, expires) = self.edit_enrollment(|d| {
+            let acct = table_mut(d, "accounts").get_mut(&username).and_then(Value::as_object_mut).ok_or_else(|| refuse(404, "No such account."))?;
             let name = if truthy(acct.get("name")) { str_or(acct.get("name")) } else { username.clone() };
             let email = str_or(acct.get("email"));
+            // A link issued and then expired or pruned during one sign-in must still invalidate its snapshot.
+            let generation = acct.get("reset_generation").map_or(Some(1), |v| v.as_u64()?.checked_add(1))
+                .ok_or_else(|| state_failed("Invalid account reset generation."))?;
+            acct.insert("reset_generation".into(), Value::from(generation));
+            invalidate_signins(d, &username);
             let (token, expires) = self.new_invite(d, &name, &email, by, true);
             Ok((name, email, token, expires))
         })?;
@@ -2422,12 +2485,11 @@ impl Accounts {
     /// Delete the account and its open invites; devices it set up stay until revoked.
     pub fn remove(&self, b: &Obj) -> Result<(Value, String, Value), Refusal> {
         let username = str_or(b.get("username")).trim().to_lowercase();
-        let email = self.store.edit(|d| {
+        let email = self.edit_enrollment(|d| {
             let acct = take(table_mut(d, "accounts"), &username).filter(Value::is_object).ok_or_else(|| refuse(404, "No such account."))?;
             let email = acct.get("email").cloned().unwrap_or(Value::Null);
             table_mut(d, "account_invites").retain(|_, i| !(i.is_object() && i.get("email") == Some(&email)));
-            // RC-2: its sign-in seeds are never auto approved after it is gone
-            table_mut(d, "signin_seeds").retain(|_, r| r.get("username").and_then(Value::as_str) != Some(username.as_str()));
+            invalidate_signins(d, &username);
             Ok(str_or(Some(&email)))
         })?;
         Ok((json!({ "ok": true }), username, json!({ "email": email })))
@@ -2817,7 +2879,7 @@ impl Accounts {
                 return Err(refuse(503, ic::fill(ic::KEY_NOT_APPROVED, &[("<org>", &label)])));
             }
         }
-        let (key, acct) = self.lookup(b.get("username"))?;
+        let (key, acct, _) = self.lookup(b.get("username"))?;
         let email = acct.as_ref().map(|a| str_or(a.get("email"))).unwrap_or_default();
         let detail = json!({ "provider": ticket.provider, "ticket_sha256": ticket.sha256 });
         // RC-3, as `signin`: the password is checked either way and a lock answers as a wrong password does
@@ -3830,6 +3892,9 @@ mod tests {
         pending: Mutex<Vec<Value>>,
         devices: Mutex<Vec<Value>>,
         approved: Mutex<Vec<Value>>,
+        seed_serial: Mutex<&'static str>,
+        /// One intervention while a particular relay request is outstanding.
+        during: Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>,
         calls: Mutex<Vec<String>>,
         down: Mutex<bool>,
         /// A standby cluster node: every route but `GET /v1/relays` answers 503 naming this active node.
@@ -3863,6 +3928,8 @@ mod tests {
                 pending: Mutex::default(),
                 devices: Mutex::default(),
                 approved: Mutex::default(),
+                seed_serial: Mutex::new(SIGNER_SERIAL),
+                during: Mutex::default(),
                 calls: Mutex::default(),
                 down: Mutex::new(false),
                 standby: Mutex::new(None),
@@ -3878,6 +3945,10 @@ mod tests {
                 sent: Mutex::default(),
                 crl: Mutex::default(),
             }
+        }
+
+        fn during(&self, path: &'static str, run: impl FnOnce() + Send + 'static) {
+            *self.during.lock() = Some((path, Box::new(run)));
         }
 
         fn routes_called(&self) -> Vec<String> {
@@ -3909,6 +3980,10 @@ mod tests {
             }
             let b = body.cloned().unwrap_or(Value::Null);
             let route = path.split('?').next().unwrap_or("");
+            let hook = f.during.lock().take_if(|(at, _)| *at == route);
+            if let Some((_, run)) = hook {
+                run();
+            }
             if route == "/v1/relays" {
                 let (status, wire) = f.relays.lock().clone();
                 return Ok((status, json!({ "ok": status == 200, "directory": wire })));
@@ -3934,7 +4009,7 @@ mod tests {
                     let now = crate::codec::now_ms();
                     let spec = MeetSpec { profile: &MeetProfile::SignerClient, serial: &[0x0a, 0x1b], not_before_ms: now - 60_000, not_after_ms: now + 30 * 86_400_000, spki: &csr.spki, ca_der: &f.ca_der };
                     let cert = meet_issue(&spec, &f.ca_key).unwrap();
-                    (200, json!({ "cert_pem": der_to_pem(&cert), "serial": SIGNER_SERIAL }))
+                    (200, json!({ "cert_pem": der_to_pem(&cert), "serial": *f.seed_serial.lock() }))
                 }
                 "/v1/admin/pending" => (200, json!({ "items": f.pending.lock().clone() })),
                 "/v1/admin/devices" => (200, json!({ "devices": f.devices.lock().clone() })),
@@ -4674,6 +4749,149 @@ https://lucidhubmeeting.emertins.com:8443/meet/signin\n";
         assert_eq!(w.a.store.read(|d| Ok(table(d, "signin_seeds").len())).unwrap(), 0);
         assert_eq!(w.a.auto_approve_once().unwrap(), 0);
         assert!(w.relay.approved.lock().is_empty());
+    }
+
+    #[test]
+    fn reset_revokes_all_prior_signins_only_for_that_account_even_when_listed() {
+        let mut w = with_account("acct-reset-pending");
+        signin(&w, "john", "a long sentence I remember").unwrap();
+        let now = *w.clock.lock();
+        w.a.store.edit(|d| {
+            table_mut(d, "accounts").insert("ana".into(), json!({"email": "ana@example.com"}));
+            let seeds = table_mut(d, "signin_seeds");
+            seeds.insert("a2".into(), json!({"username": "john", "email": "john@example.com", "ts": now}));
+            seeds.insert("b1".into(), json!({"username": "ana", "email": "ana@example.com", "ts": now}));
+            Ok(())
+        }).unwrap();
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com"), item("enroll", "a2", "john@example.com"), item("enroll", "b1", "ana@example.com")];
+        w.a.reset(&obj(json!({"username": "John"})), "admin@example.com").unwrap();
+        // Reopen the store and enable both approval paths. Neither may use a grant from before reset.
+        let mut s = settings(&der_to_pem(&w.relay.ca_der));
+        s.auto_approve.push("john@example.com".into());
+        w.a = accounts_on(&w.dir, s, &w.relay, &w.peer, &w.device, &w.host, &w.clock);
+        w.a.set_approval(&obj(json!({"mode": "auto"}))).unwrap();
+        assert_eq!(w.a.auto_approve_once().unwrap(), 1);
+        assert_eq!(w.relay.approved.lock()[0]["id"], "b1");
+    }
+
+    #[test]
+    fn reset_completion_unlocks_without_reviving_pending_signins_and_accepts_fresh_enrollment() {
+        let w = with_account("acct-reset-complete");
+        let (link, _, _) = w.a.reset(&obj(json!({"username": "john"})), "admin@example.com").unwrap();
+        // A sign-in started after the request can still use the old password until the link is redeemed.
+        signin(&w, "john", "a long sentence I remember").unwrap();
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
+        w.a.set_approval(&obj(json!({"mode": "auto"}))).unwrap();
+        let until = *w.clock.lock() + ACCOUNT_LOCK;
+        w.a.store.edit(|d| {
+            table_mut(d, "accounts").get_mut("john").unwrap()["locked_until"] = json!(until);
+            Ok(())
+        }).unwrap();
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        assert!(w.a.signin_seeds().unwrap().1.contains_key(SEED_ID));
+        join(&w, &token_of(&link), "john", "another long sentence here").unwrap();
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        assert!(w.relay.approved.lock().is_empty());
+        *w.relay.seed_serial.lock() = "00F123";
+        w.a.set_approval(&obj(json!({"mode": "queue"}))).unwrap();
+        signin(&w, "john", "another long sentence here").unwrap();
+        w.relay.pending.lock().push(item("enroll", "f123", "john@example.com"));
+        w.a.set_approval(&obj(json!({"mode": "auto"}))).unwrap();
+        assert_eq!(w.a.auto_approve_once().unwrap(), 1);
+        assert_eq!(w.relay.approved.lock()[0]["id"], "f123");
+    }
+
+    #[test]
+    fn reset_during_seed_issuance_or_approval_lookup_cannot_restore_a_stale_grant() {
+        let w = with_account("acct-reset-inflight");
+        let reset_during = |route| {
+            let accounts = Arc::downgrade(&w.a);
+            w.relay.during(route, move || {
+                accounts.upgrade().unwrap().reset(&obj(json!({ "username": "john" })), "admin@example.com").unwrap();
+            });
+        };
+        reset_during("/v1/admin/invite");
+        assert_eq!(signin(&w, "john", "a long sentence I remember").unwrap_err(), refuse(401, SIGNIN_WRONG));
+        assert!(w.a.signin_seeds().unwrap().1.is_empty());
+        signin(&w, "john", "a long sentence I remember").unwrap();
+        w.a.set_approval(&obj(json!({"mode": "auto"}))).unwrap();
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
+        reset_during("/v1/admin/devices");
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        assert!(w.a.signin_seeds().unwrap().1.is_empty());
+        assert!(w.relay.approved.lock().is_empty());
+    }
+
+    #[test]
+    fn reset_expiry_during_signin_requires_a_fresh_attempt_even_if_pruned() {
+        let w = with_account("acct-reset-expiry");
+        let now = w.a.now().floor();
+        *w.clock.lock() = now;
+        let user = obj(json!({"username": "john"}));
+        let (link, _, _) = w.a.reset(&user, "admin@example.com").unwrap();
+        let expires = link["expires"].as_f64().unwrap();
+        let clock = w.clock.clone();
+        w.relay.during("/v1/admin/invite", move || *clock.lock() = expires);
+        assert_eq!(signin(&w, "john", "a long sentence I remember").unwrap_err(), refuse(401, SIGNIN_WRONG));
+        assert!(w.a.signin_seeds().unwrap().1.is_empty());
+        assert_eq!(w.a.join_info(&obj(json!({ "token": token_of(&link) })), "192.0.2.2").unwrap_err().status, 404);
+
+        // No live link at either read, but a reset was issued in between. An unrelated invite pruned it.
+        let accounts = Arc::downgrade(&w.a);
+        let clock = w.clock.clone();
+        w.relay.during("/v1/admin/invite", move || {
+            let a = accounts.upgrade().unwrap();
+            let (link, _, _) = a.reset(&user, "admin@example.com").unwrap();
+            *clock.lock() = link["expires"].as_f64().unwrap();
+            a.store.edit(|d| Ok(a.new_invite(d, "Ana", "ana@example.com", "admin@example.com", false))).unwrap();
+        });
+        assert_eq!(signin(&w, "john", "a long sentence I remember").unwrap_err(), refuse(401, SIGNIN_WRONG));
+        assert!(w.a.signin_seeds().unwrap().1.is_empty());
+        // Neither link changed the password. A new attempt works after expiry.
+        signin(&w, "john", "a long sentence I remember").unwrap();
+        assert!(w.a.signin_seeds().unwrap().1.contains_key(SEED_ID));
+    }
+
+    #[test]
+    fn reset_waits_for_one_active_approval_then_revokes_the_grant() {
+        use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+        let w = with_account("acct-reset-latency");
+        signin(&w, "john", "a long sentence I remember").unwrap();
+        w.a.set_approval(&obj(json!({"mode": "auto"}))).unwrap();
+        *w.relay.pending.lock() = vec![item("enroll", SEED_ID, "john@example.com")];
+        let timeout = Duration::from_secs(5);
+        let (entered, active) = sync_channel(1);
+        let (release, hold) = sync_channel(1);
+        w.relay.during("/v1/admin/approve", move || {
+            entered.send(()).unwrap();
+            hold.recv_timeout(timeout).unwrap();
+        });
+        let (approved, outcome) = sync_channel(1);
+        let a = w.a.clone();
+        let pass = std::thread::spawn(move || approved.send(a.auto_approve_once()).unwrap());
+        active.recv_timeout(timeout).unwrap();
+        assert!(w.a.enrollment_mu.try_lock().is_none());
+        let (starting, started) = sync_channel(1);
+        let (reset, finished) = sync_channel(1);
+        let a = w.a.clone();
+        let writer = std::thread::spawn(move || {
+            let start = Instant::now();
+            starting.send(()).unwrap();
+            a.reset(&obj(json!({"username": "john"})), "admin@example.com").unwrap();
+            reset.send(start.elapsed()).unwrap();
+        });
+        started.recv_timeout(timeout).unwrap();
+        assert_eq!(finished.recv_timeout(Duration::from_millis(20)), Err(RecvTimeoutError::Timeout));
+        let released = Instant::now();
+        release.send(()).unwrap();
+        let latency = finished.recv_timeout(timeout).unwrap();
+        eprintln!("reset behind approval: total_us={} after_release_us={}", latency.as_micros(), released.elapsed().as_micros());
+        assert_eq!(outcome.recv_timeout(timeout).unwrap().unwrap(), 1);
+        writer.join().unwrap();
+        pass.join().unwrap();
+        assert!(w.a.signin_seeds().unwrap().1.is_empty());
+        assert_eq!(w.a.auto_approve_once().unwrap(), 0);
+        assert_eq!(w.relay.approved.lock().len(), 1);
     }
 
     #[test]

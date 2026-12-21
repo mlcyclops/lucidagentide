@@ -155,6 +155,8 @@ pub(super) struct Rec {
     pub(super) email_verified: bool,
     /// PH-1 revision 3 (section 11.4): the knock's `caps` listed `phone` (its seat may take a phone stay).
     phone: bool,
+    /// Older pages cannot reconcile a snapshot and must explicitly rejoin on a gap.
+    event_resync: bool,
 }
 
 /// In memory: the guest port's origin and link secret, the lobby rows, each room's lobby option (this stay), who the
@@ -538,6 +540,7 @@ impl State {
             email: String::new(),
             email_verified: false,
             phone: false,
+            event_resync: false,
         };
         self.guests.rec.insert(id.clone(), rec);
         id
@@ -554,7 +557,7 @@ impl State {
         if self.admins.contains(&who.principal) {
             return true;
         }
-        if self.stays.get(room).map(|s| s.seen.contains_key(&who.principal)).unwrap_or(false) {
+        if self.stays.get(room).and_then(|s| s.seen.get(&who.principal)).is_some_and(|w| w.admitted) {
             return true;
         }
         if self.guests.let_in.get(room).map(|s| s.contains(&who.principal)).unwrap_or(false) {
@@ -701,6 +704,56 @@ impl State {
             return forbidden(BAD_PASS);
         }
         Ok(gid.to_string())
+    }
+
+    /// A point-in-time replacement, not a replay. Only the live room's bounded seat and stage
+    /// lists are eligible. Never copy certificates, lobby details, conversation or other votes.
+    fn guests_snapshot(&self, seat: &Peer, pass: &Rec) -> Obj {
+        let pending = seat.admission_pending;
+        let mut notices = Vec::new();
+        let mut members = Vec::new();
+        for p in self.peers.values().filter(|p| p.room == seat.room && p.peer_id != seat.peer_id && !p.admission_pending) {
+            if !p.recording_request.is_empty() || p.recording {
+                notices.push(Value::Object(obj([
+                    ("request", p.recording_request.get("request").cloned().unwrap_or(Value::Null)),
+                    ("peer", Value::from(p.peer_id.as_str())),
+                    ("name", Value::from(crate::meet_guest_port::hide(&p.who.name))),
+                    ("notice", Value::from(RECORDING_NOTICE)),
+                    ("on", Value::Bool(p.recording)),
+                    ("paused", Value::Bool(p.recording_paused)),
+                    ("accepted", Value::from(p.recording_replies.get(&seat.peer_id).copied())),
+                ])));
+            }
+            if !pending {
+                let mut row = obj([("peer", Value::from(p.peer_id.as_str())), ("name", Value::from(crate::meet_guest_port::hide(&p.who.name))), ("guest", Value::Bool(p.who.guest))]);
+                self.sfu_member(p, &mut row);
+                members.push(Value::Object(row));
+            }
+        }
+        let stage = if pending {
+            Value::Null
+        } else {
+            let stage = &self.stages[&seat.room];
+            let peer = |e: &Value| Value::Object(obj([("peer", Value::from(entry_peer(e)))]));
+            let hands = stage.get("hands").and_then(Value::as_array).into_iter().flatten().map(peer).collect();
+            Value::Object(obj([
+                ("host", stage.get("host").cloned().unwrap_or(Value::Null)),
+                ("presenter", stage.get("presenter").filter(|p| p.is_object()).map(peer).unwrap_or(Value::Null)),
+                ("hands", Value::Array(hands)),
+                ("spotlight", stage.get("spotlight").cloned().unwrap_or(Value::Null)),
+                ("captioning", Value::Object(self.stays[&seat.room].captioning.clone())),
+            ]))
+        };
+        obj([
+            ("peer", Value::from(seat.peer_id.as_str())),
+            ("seq", Value::from(seat.seq)),
+            ("admission_pending", Value::Bool(pending)),
+            ("recording_notices", Value::Array(notices)),
+            ("members", Value::Array(members)),
+            ("stage", stage),
+            ("phone", Value::Bool(self.phone_stay(&seat.room))),
+            ("rules", pass.rules.as_ref().map(|rules| Value::Object(Self::wa_guest_view(rules, &pass.host_org))).unwrap_or(Value::Null)),
+        ])
     }
 
     /// _guests_live: (peer id, Identity) of an admitted guest in the call; its link expiring ends it.
@@ -874,7 +927,7 @@ impl Hub {
                 _ => {}
             }
             let left = deadline - pj::mono();
-            if left <= 0.0 {
+            if left <= 0.0 || self.stopping() {
                 return Ok(obj([("admitted", Value::Bool(false)), ("room", Value::from(last.2))]));
             }
             st.wait_for(&self.cond, Duration::from_secs_f64(left));
@@ -1113,6 +1166,7 @@ impl Hub {
                 r.email = email.clone();
                 r.email_verified = !verified.is_null();
                 r.phone = phone;
+                r.event_resync = body.get("event_resync") == Some(&Value::Bool(true));
             }
             st.guests_lobby_event(&link.room, "");
             st.wa_bypass(&id);
@@ -1177,7 +1231,7 @@ impl Hub {
                     _ => {}
                 }
                 let left = deadline - pj::mono();
-                if left <= 0.0 {
+                if left <= 0.0 || self.stopping() {
                     return Ok(obj([("admitted", Value::Bool(false))]));
                 }
                 st.wait_for(&self.cond, Duration::from_secs_f64(left));
@@ -1188,14 +1242,12 @@ impl Hub {
         r
     }
 
-    /// _guests_enter: the admitted guest takes its seat (a join with the lock held). It sees only the chat of this
-    /// stay, never older history.
+    /// _guests_enter: the admitted guest takes its seat with the lock held and no prior conversation.
     fn guests_enter(&self, st: &mut State, id: &str) -> R<Obj> {
         let (room, who, address, exp, keyed, log_hours, phone) = {
             let r = &st.guests.rec[id];
             (r.room.clone(), r.who.clone(), r.address.clone(), r.exp, !r.key.is_empty(), r.rules.as_ref().and_then(|x| pj::as_int(x.get("log_hours"))), r.phone)
         };
-        let seated = pj::now();
         // a guest with its key encrypts like a member (WA-1 4.3)
         let mut ext = obj([("client", Value::Object(obj([("app", Value::from("guest")), ("platform", Value::from("web"))]))), ("e2ee", Value::Bool(keyed))]);
         // PH-1 revision 3 (section 11.4): the knock's `phone` cap
@@ -1223,9 +1275,7 @@ impl Hub {
             st.guests_fix_host(&room);
             answer.insert("stage".into(), st.stage_view_ext(&room));
         }
-        // only what was said from its seat time on (WA-1 4.4, 5.4)
-        let chat: Vec<Value> = answer.get("chat").and_then(Value::as_array).into_iter().flatten().filter(|l| l.get("ts").and_then(|t| pj::as_num(Some(t))).unwrap_or(0.0) >= seated).cloned().collect();
-        answer.insert("chat".into(), Value::Array(chat));
+        // Guest joins carry neither a prior conversation nor a catch-up window.
         answer.insert("missed".into(), Value::Object(Obj::new()));
         answer.insert("admitted".into(), Value::Bool(true));
         answer.insert("expires".into(), Value::from(exp as i64)); // when the link (and so the seat) ends
@@ -1272,17 +1322,40 @@ impl Hub {
             r.poll
         };
         self.wake();
-        let out = loop {
-            let found = match st.peers.get(&peer_id) {
-                Some(p) => queued_after(&p.events, after),
-                None => st.gone.get(&peer_id).map(|g| queued_after(&g.events, after)).unwrap_or_default(),
-            };
-            if !found.is_empty() {
-                break found;
+        let mut out = Vec::new();
+        let result = loop {
+            let Some(r) = st.guests.rec.get(&id) else { break Err(ended("")) };
+            if r.poll != mine || r.peer != peer_id {
+                break Ok(None);
             }
-            let left = deadline - pj::mono();
-            if left <= 0.0 || !st.peers.contains_key(&peer_id) || st.guests.rec.get(&id).map(|r| r.poll) != Some(mine) {
-                break Vec::new();
+            let ttl = r.exp - pj::now();
+            if r.state == "in" && ttl <= 0.0 {
+                st.guests_end(&id, "expired");
+                self.wake();
+                continue;
+            }
+            // A removal wins over a gap, even if it happened while the poll was asleep. Never
+            // return the old queue's tail, which can include private content or stale consent.
+            if r.state != "in" || !st.peers.contains_key(&peer_id) {
+                if let Some(g) = st.moved.get(&peer_id).filter(|g| g.principal == who.principal && seq_of(&g.event) > after) {
+                    break Ok(Some(obj([("events", Value::Array(vec![Value::Object(g.event.clone())]))])));
+                }
+                break Err(ended(&r.why));
+            }
+            let p = &st.peers[&peer_id];
+            if p.missed_events(after) {
+                lock::MEDIA.guest_resyncs.fetch_add(1, Ordering::Relaxed);
+                if !r.event_resync {
+                    st.guests_end(&id, "events_expired");
+                    self.wake();
+                    break Err(E::Gone("room events expired; open the guest link and rejoin".into()));
+                }
+                break Ok(Some(obj([("events", Value::Array(Vec::new())), ("resync", Value::Object(st.guests_snapshot(p, r)))])));
+            }
+            out = queued_after(&p.events, after);
+            let left = (deadline - pj::mono()).min(ttl);
+            if !out.is_empty() || left <= 0.0 || self.stopping() {
+                break Ok(None);
             }
             st.wait_for(&self.cond, Duration::from_secs_f64(left));
         };
@@ -1296,7 +1369,7 @@ impl Hub {
             }
         }
         drop(st);
-        Ok(obj([("events", answers(&out))]))
+        Ok(result?.unwrap_or_else(|| obj([("events", answers(&out))])))
     }
 
     /// `(who, link expiry)` when a seated guest's TURN credentials are due for renewal (issued ICE_RENEW ago), stamping
@@ -1374,6 +1447,10 @@ impl Hub {
     /// takes part in encrypted call chat (WA-1 4.4 revision 3).
     fn guests_device(st: &mut State, header: &str, address: &str) -> R<(String, Identity)> {
         let (peer_id, mut who) = st.guests_live(header, address)?;
+        st.owned(&peer_id, &who)?;
+        if st.peers[&peer_id].admission_pending {
+            return forbidden(ADMISSION_FIRST);
+        }
         let rec = st.guests.rec.get(&guest_id(&who.principal));
         if !wa::chat_guest(rec) {
             return forbidden(wa::SIGN_IN_CHAT);
@@ -1391,7 +1468,6 @@ impl Hub {
         let mut st = self.st.lock();
         let r = (|| -> R<(Obj, String, Identity)> {
             let (peer_id, who) = Self::guests_device(&mut st, header, address)?;
-            st.owned(&peer_id, &who)?;
             let room = st.peers[peer_id.as_str()].room.clone();
             let mut out = obj([("ok", Value::Bool(true))]);
             if let Some(wraps) = body.get("wraps").filter(|v| !v.is_null()) {
@@ -1420,8 +1496,7 @@ impl Hub {
     pub fn guests_chat_devices(&self, header: &str, address: &str) -> R<Obj> {
         let mut st = self.st.lock();
         let r = (|| -> R<Obj> {
-            let (peer_id, who) = Self::guests_device(&mut st, header, address)?;
-            st.owned(&peer_id, &who)?;
+            let (peer_id, _) = Self::guests_device(&mut st, header, address)?;
             let room = st.peers[peer_id.as_str()].room.clone();
             let now = pj::now();
             let seats: Vec<(String, String, String)> = st.peers.values().filter(|p| p.room == room && !p.admission_pending && !p.who.guest && !p.who.is_service()).map(|p| (p.peer_id.clone(), p.who.principal.clone(), p.who.device.clone())).collect();
@@ -1511,6 +1586,112 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PASS: &str = "0123456789abcdef.test";
+
+    fn lobby(resync: bool) -> (Hub, Identity, String) {
+        let h = Hub::new(None, &[], 24.0, 30.0, 30.0, None, Arc::new(LinkStats::new()));
+        let host = Identity { principal: "host@example.test".into(), name: "host@example.test".into(), device: "aaaaaaaaaaaaaaaa".into(), cert_pem: "private-leaf".into(), ..Default::default() };
+        let peer = pj::s(&h.join("ops", &host, "", false, None).unwrap(), "peer");
+        let mut st = h.st.lock();
+        let id = st.guests_new("guest", "ops", "Guest", Identity::default(), "", pj::now() + 300.0, "", "test", "0123456789abcdef");
+        st.guests.rec.get_mut(&id).unwrap().event_resync = resync;
+        drop(st);
+        (h, host, peer)
+    }
+
+    fn enter(h: &Hub) -> Obj {
+        h.st.lock().guests.admit("0123456789abcdef");
+        h.guests_wait(PASS, "").unwrap()
+    }
+
+    fn queue(h: &Hub, peer: &str, count: usize) {
+        let mut st = h.st.lock();
+        let stale = Arc::new(obj([("type", Value::from("chat")), ("text", Value::from("private-tail"))]));
+        for _ in 0..count {
+            st.push_peer(peer, Arc::clone(&stale));
+        }
+    }
+
+    #[test]
+    fn guest_gap_replaces_only_the_current_admission_and_removal_wins() {
+        let (h, host, a) = lobby(true);
+        assert!(matches!(h.guests_events(PASS, "", 0), Err(E::Forbidden(_))));
+        h.st.lock().room_log("ops", &mut obj([("kind", Value::from("chat")), ("ts", f(pj::now() + 60.0)), ("text", Value::from("prior"))]));
+        let joined = enter(&h);
+        let g = pj::s(&joined, "peer");
+        assert!(joined["chat"].as_array().unwrap().is_empty());
+        h.stage(&a, &host, Some(&Value::from("present")), None, None, None).unwrap();
+        h.guests_act(PASS, "", &obj([("action", Value::from("hand")), ("up", Value::Bool(true))])).unwrap();
+        let after = h.st.lock().peers[&g].seq;
+        queue(&h, &g, QUEUE_KEEP);
+        let tail = h.guests_events(PASS, "", after).unwrap();
+        assert_eq!(tail["events"][0]["seq"], after + 1);
+        assert_eq!(tail["events"].as_array().unwrap().len(), QUEUE_KEEP);
+        queue(&h, &g, 1);
+        let exact = h.guests_events(PASS, "", after + 1).unwrap();
+        assert_eq!(exact["events"][0]["seq"], after + 2);
+        let answer = h.guests_events(PASS, "", after).unwrap();
+        assert!(answer["events"].as_array().unwrap().is_empty());
+        let s = &answer["resync"];
+        assert_eq!(s["peer"], g);
+        assert_eq!(s["stage"]["hands"][0]["peer"], g);
+        assert_eq!(s["stage"]["presenter"]["peer"], a);
+        assert_eq!(s["members"][0]["name"], "");
+        assert!(!s.to_string().contains("private") && !s.to_string().contains('@'));
+        let mark = s["seq"].as_i64().unwrap();
+        assert_eq!(mark, after + QUEUE_KEEP as i64 + 1);
+        h.st.lock().push_peer(&g, obj([("type", Value::from("host_mute"))]));
+        assert_eq!(h.guests_events(PASS, "", mark).unwrap()["events"][0]["type"], "host_mute");
+        h.st.lock().guests_end("0123456789abcdef", "removed");
+        let last = h.guests_events(PASS, "", 0).unwrap();
+        assert_eq!(last["events"][0]["type"], "removed");
+        assert!(last.get("resync").is_none());
+        assert!(matches!(h.guests_events(PASS, "", i64::MAX), Err(E::Gone(_))));
+    }
+
+    #[test]
+    fn guest_gap_consent_held_then_admitted_without_replaying_recording_events() {
+        let (h, host, a) = lobby(true);
+        let yes = Value::Bool(true);
+        let request = h.recording(&a, &host, Some(&yes), Some(&yes), None).unwrap();
+        let joined = enter(&h);
+        let g = pj::s(&joined, "peer");
+        assert_eq!(joined["admission_pending"], true);
+        queue(&h, &g, QUEUE_KEEP + 1);
+        let held = h.guests_events(PASS, "", 0).unwrap();
+        let s = &held["resync"];
+        assert!(s["stage"].is_null() && s["members"].as_array().unwrap().is_empty());
+        assert_eq!(s["recording_notices"][0]["request"], request["request"]);
+        assert!(s["recording_notices"][0]["accepted"].is_null());
+        assert!(matches!(h.guests_chat_devices(PASS, ""), Err(E::Forbidden(_))));
+        h.guests_consent(PASS, "", request.get("request"), Some(&yes)).unwrap();
+        h.recording(&a, &host, Some(&yes), None, Some(&yes)).unwrap();
+        queue(&h, &g, QUEUE_KEEP);
+        let admitted = h.guests_events(PASS, "", s["seq"].as_i64().unwrap()).unwrap();
+        let state = &admitted["resync"];
+        assert_eq!(state["admission_pending"], false);
+        assert_eq!(state["members"][0]["peer"], a);
+        assert_eq!(state["recording_notices"][0]["accepted"], true);
+        assert_eq!(state["recording_notices"][0]["paused"], true);
+        assert!(admitted["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn guest_gap_legacy_page_must_rejoin_and_expired_pass_never_recovers() {
+        let (h, _, _) = lobby(false);
+        let g = pj::s(&enter(&h), "peer");
+        queue(&h, &g, QUEUE_KEEP + 1);
+        assert!(matches!(h.guests_events(PASS, "", 0), Err(E::Gone(_))));
+        assert!(!h.st.lock().peers.contains_key(&g));
+        let (h, _, _) = lobby(true);
+        let g = pj::s(&enter(&h), "peer");
+        queue(&h, &g, QUEUE_KEEP + 1);
+        h.st.lock().guests.rec.get_mut("0123456789abcdef").unwrap().exp = 0.0;
+        let expired = h.guests_events(PASS, "", 0).unwrap();
+        assert_eq!(expired["events"][0]["why"], "expired");
+        assert!(expired.get("resync").is_none());
+    }
 
     #[test]
     fn addresses_count_by_ipv4_or_ipv6_prefix() {

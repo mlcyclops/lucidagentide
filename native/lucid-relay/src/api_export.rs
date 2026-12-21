@@ -1028,6 +1028,8 @@ struct DestRt {
     /// Held across one delivery; a config change takes it first, so it never returns while a delivery made under
     /// the wider config is in flight. Lock order: `send`, then `cfg`, then `q`.
     send: Mutex<()>,
+    /// Nested inside `send` only while using a named client's event grant, which is not part of `Dest`.
+    event_grant: Mutex<()>,
     cfg: Mutex<Dest>,
     q: Mutex<Queues>,
     cv: Condvar,
@@ -1073,6 +1075,7 @@ impl DestRt {
             id: dest.id.clone(),
             dir,
             send: Mutex::new(()),
+            event_grant: Mutex::new(()),
             cfg: Mutex::new(dest),
             q: Mutex::new(queues),
             cv: Condvar::new(),
@@ -1144,6 +1147,8 @@ pub struct ExportEngine {
     logger: Arc<Logger>,
     threads: bool,
     me: Weak<ExportEngine>,
+    /// Serialize map reads with their application so a slow, older snapshot cannot undo a tightening.
+    refresh_lock: Mutex<()>,
     dests: Mutex<BTreeMap<Key, Arc<DestRt>>>,
     /// org -> signals some live destination carries (read on call paths), by `idx`.
     wanted: Mutex<HashMap<String, [bool; 5]>>,
@@ -1287,6 +1292,7 @@ impl ExportEngine {
             logger,
             threads,
             me: me.clone(),
+            refresh_lock: Mutex::new(()),
             dests: Mutex::new(BTreeMap::new()),
             wanted: Mutex::new(HashMap::new()),
             intake: Mutex::new(Intake::default()),
@@ -1392,6 +1398,7 @@ impl ExportEngine {
     /// and audit is taken again from the first unsent seq), suspended, or deleted (queues and credential removed).
     /// `now_s` is unix seconds.
     pub fn refresh(&self, now_s: i64) {
+        let _refresh = self.refresh_lock.lock();
         let (edition, orgs) = self.host.config(now_s);
         let now = now_s.saturating_mul(1000);
         let serving: BTreeSet<&str> = orgs.iter().filter(|o| o.serving).map(|o| o.org.as_str()).collect();
@@ -1428,6 +1435,15 @@ impl ExportEngine {
         self.update_wanted();
     }
 
+    /// A map or journal change can revoke event access without changing the destination itself. Drain reads
+    /// using the previous grant before returning to the writer. Periodic refreshes need no such barrier.
+    pub(crate) fn policy_changed(&self, now_s: i64) {
+        self.refresh(now_s);
+        for rt in self.snapshot() {
+            drop(rt.event_grant.lock());
+        }
+    }
+
     /// `from`: a relay's failover start per audit source (`Gate::from`), applied before the new config can go live.
     fn upsert(&self, dest: Dest, from: &[(String, [u64; 3])], now: i64) {
         let existing = self.dests.lock().get(&dest.key()).cloned();
@@ -1453,6 +1469,10 @@ impl ExportEngine {
     /// A changed config: after any delivery in flight (the send lock), the config and its generation change together
     /// under the queue lock, and a narrower one drops what was queued under the wider form.
     fn apply(&self, rt: &DestRt, dest: Dest, now: i64) {
+        // Never hold cfg while waiting for send. A delivery can change cfg itself (webhook 410), so check again.
+        if *rt.cfg.lock() == dest {
+            return;
+        }
         let _send = rt.send.lock();
         let mut c = rt.cfg.lock();
         if *c == dest {
@@ -1565,6 +1585,7 @@ impl ExportEngine {
     /// `delete`, 12.3): after any delivery in flight, delivery stops and the destination's queues and credential are
     /// removed (`Host::delete_credential`). Nothing when the engine does not hold it.
     pub fn remove(&self, org: &str, id: &str) {
+        let _refresh = self.refresh_lock.lock();
         let rt = self.dests.lock().get(&(org.to_string(), id.to_string())).cloned();
         if let Some(rt) = rt {
             self.delete(&rt);
@@ -1575,6 +1596,7 @@ impl ExportEngine {
     /// The destination's credential was stored again: the sink is made anew and a failed destination tries at once.
     pub fn credential_changed(&self, org: &str, id: &str) {
         let Some(rt) = self.dests.lock().get(&(org.to_string(), id.to_string())).cloned() else { return };
+        let _send = rt.send.lock();
         rt.gen.fetch_add(1, Ordering::Relaxed);
         {
             let mut q = rt.q.lock();
@@ -2021,6 +2043,9 @@ impl ExportEngine {
                 }
             }
             let sig = SIGNALS[slot];
+            if !cfg.carries(sig) {
+                continue;
+            }
             let i = idx(sig);
             let batch = {
                 let q = rt.q.lock();
@@ -2103,6 +2128,7 @@ impl ExportEngine {
             self.ev_blocked(rt, Some("The webhook endpoint is not verified, so nothing is delivered. Verify it."));
             return EvDone::Idle;
         }
+        let _grant = rt.event_grant.lock();
         let Some(view) = self.host.event_view(&cfg.org, events_client(&cfg.entry), now.div_euclid(1000)) else {
             self.ev_blocked(rt, Some("The destination's client may not read events now (suspended, expired, without events.subscribe, or the API is off)."));
             return EvDone::Idle;
@@ -2962,6 +2988,19 @@ mod tests {
         fn resource(&self, org: &str) -> Vec<(String, String)> {
             vec![("service.name".into(), "lucid-console".into()), ("lucid.org".into(), org.into())]
         }
+        fn events_tail(&self, _org: &str) -> Option<String> {
+            Some("tail".into())
+        }
+        fn event_view(&self, _org: &str, client: &str, _now: i64) -> Option<EventView> {
+            if self.cfg.lock().1[0].active.iter().any(|e| e.action == "client_suspend" && e.target == client) {
+                return None;
+            }
+            Some(EventView { scopes: vec!["events.subscribe".into()], ceiling: Ceiling::Public, reaches: Arc::new(|_| true) })
+        }
+        fn events_page(&self, _org: &str, after: Option<&str>, _limit: usize, _view: &EventView, _repr: Repr, _types: Option<Vec<String>>) -> Result<Value, FeedError> {
+            let seq = if after == Some("tail") { 1 } else { 2 };
+            Ok(json!({"events": [{"id": seq.to_string(), "lucidseq": seq, "type": format!("{}client.suspended", crate::api_events::TYPE_PREFIX)}], "next": seq.to_string()}))
+        }
         fn make_sink(&self, _d: &Value, _c: Credential) -> Result<Box<dyn Sink>, SinkError> {
             self.made.fetch_add(1, Ordering::Relaxed);
             Ok(Box::new(FakeSink { sent: self.sent.clone(), fail: self.fail.clone(), hold: self.hold.clone(), entered: self.entered.clone() }))
@@ -3190,6 +3229,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// With the sink held by the caller, even an events destination must allow a routine refresh to finish.
+    fn blocked_send_and_refresh(e: &Arc<ExportEngine>, host: &FakeHost) -> std::thread::JoinHandle<bool> {
+        let sender = e.clone();
+        let sending = std::thread::spawn(move || sender.deliver_once(&sender.rt(ORG, D1), T));
+        for _ in 0..500 {
+            if host.entered.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(host.entered.load(Ordering::SeqCst), "the delivery is in flight");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let engine = e.clone();
+        let refresh = std::thread::spawn(move || {
+            engine.refresh(NOW);
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(1)).expect("unchanged refresh waited for a blocked send");
+        refresh.join().unwrap();
+        sending
+    }
+
+    #[test]
+    fn client_suspension_drains_in_flight_events_even_with_an_unchanged_destination() {
+        let dir = tmp("event-grant");
+        let mut d = dest(D1, "otlp", &["events"], "confidential", "removed");
+        d["settings"]["events_client"] = json!(CANARY_CLIENT);
+        let host = FakeHost::new(Some(Edition::Enterprise), vec![d], vec![]);
+        let e = engine(&dir, &host);
+        let gate = host.hold.lock();
+        let sender = blocked_send_and_refresh(&e, &host);
+        host.set_active(vec![tighten(1, "client_suspend", json!(CANARY_CLIENT))]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let writer = e.clone();
+        let suspension = std::thread::spawn(move || {
+            writer.policy_changed(NOW);
+            tx.send(()).unwrap();
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_millis(200)), Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        drop(gate);
+        assert!(sender.join().unwrap());
+        suspension.join().unwrap();
+        assert!(!e.deliver_once(&e.rt(ORG, D1), T));
+        assert_eq!(host.delivered(Signal::Events).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_tightening_refuses_stale_appends_and_waits_for_a_send_in_flight() {
         let dir = tmp("stale");
@@ -3208,15 +3294,11 @@ mod tests {
         e.refresh(NOW);
         e.pull_audit(T);
         let gate = host.hold.lock();
-        let (e2, done) = (e.clone(), Arc::new(AtomicBool::new(false)));
-        let sender = std::thread::spawn(move || e2.pump(T));
-        for _ in 0..500 {
-            if host.entered.load(Ordering::SeqCst) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(host.entered.load(Ordering::SeqCst), "the delivery is in flight");
+        let sender = blocked_send_and_refresh(&e, &host);
+        // This record is queued under the wider representation, behind the batch already in flight.
+        host.add_audit(3..=3);
+        e.pull_audit(T);
+        let done = Arc::new(AtomicBool::new(false));
         host.set_active(vec![tighten(1, "destination_identities", json!({"destination": D1, "identities": "removed"}))]);
         let (e3, d) = (e.clone(), done.clone());
         let tightening = std::thread::spawn(move || {
@@ -3226,9 +3308,15 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert!(!done.load(Ordering::SeqCst), "the tightening returned while a wider delivery was in flight");
         drop(gate);
-        sender.join().unwrap();
+        assert!(sender.join().unwrap());
         tightening.join().unwrap();
         assert!(done.load(Ordering::SeqCst));
+        assert_eq!(e.pump(T), 0, "the wider queued record cannot leave after tightening");
+        e.pull_audit(T);
+        e.pump(T);
+        assert_eq!(host.seqs(), vec![1, 2, 3]);
+        let audit = host.delivered(Signal::Audit);
+        assert!(audit[2]["body"].get("client").is_none() && audit[2]["body"].get("ip").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -315,6 +315,12 @@ fn load(path: Option<&PathBuf>) -> Vec<Obj> {
     crate::codec::parse_json(&text).and_then(|v| v.get("jobs").and_then(Value::as_array).cloned()).unwrap_or_default().into_iter().filter_map(|a| a.as_object().cloned()).collect()
 }
 
+#[cfg(test)]
+std::thread_local! {
+    // Count successful durable rewrites and their serialized bytes on the measuring thread only.
+    static METADATA_WRITES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 fn save(path: Option<&PathBuf>, jobs: &mut Vec<Obj>) -> Result<(), Refusal> {
     let Some(path) = path else { return Ok(()) };
     if jobs.len() > EXPORTS_MAX {
@@ -331,7 +337,13 @@ fn save(path: Option<&PathBuf>, jobs: &mut Vec<Obj>) -> Result<(), Refusal> {
         crate::store::make_dir(dir).map_err(|e| io(e.to_string()))?;
     }
     let text = crate::codec::stringify(&json!({ "v": 1, "jobs": jobs }));
-    crate::fleet_local::write_durable(path, text.as_bytes()).map_err(io)
+    crate::fleet_local::write_durable(path, text.as_bytes()).map_err(io)?;
+    #[cfg(test)]
+    METADATA_WRITES.with(|counter| {
+        let (writes, bytes) = counter.get();
+        counter.set((writes + 1, bytes + text.len()));
+    });
+    Ok(())
 }
 
 /// Whether the job ended (on this relay, or as the archive last reported it).
@@ -376,13 +388,21 @@ pub fn keep_new(jobs: &mut Vec<Obj>, rec: Obj) -> Result<usize, Refusal> {
 
 /// `f` on the job's record under the lock, saved after; None when this relay holds no such job.
 fn update<T>(relay: &Relay, org: &str, job: &str, f: impl FnOnce(&mut Obj) -> T) -> Result<Option<T>, Refusal> {
-    let path = exports_path(relay, org);
+    update_at(exports_path(relay, org).as_ref(), job, f)
+}
+
+fn update_at<T>(path: Option<&PathBuf>, job: &str, f: impl FnOnce(&mut Obj) -> T) -> Result<Option<T>, Refusal> {
     let _one = EXPORTS_LOCK.lock();
-    let mut jobs = load(path.as_ref());
+    let mut jobs = load(path);
     let Some(rec) = jobs.iter_mut().find(|r| s(r, "job") == job) else { return Ok(None) };
     let out = f(rec);
-    save(path.as_ref(), &mut jobs)?;
+    save(path, &mut jobs)?;
     Ok(Some(out))
+}
+
+fn record_ack(path: Option<&PathBuf>, job: &str, acked: u64) -> Result<(), Refusal> {
+    update_at(path, job, |rec| rec.insert("acked".into(), Value::from(acked)))?;
+    Ok(())
 }
 
 fn get(relay: &Relay, org: &str, job: &str) -> Option<Obj> {
@@ -842,6 +862,7 @@ fn transfer(relay: &Relay, org: &str, job: &str) -> Result<(), Refusal> {
             rec.insert("parts".into(), Value::from(parts));
         })?;
     }
+    let progress_path = exports_path(relay, org);
     let mut at = n(&rec, "acked");
     while at < parts {
         if still_on(relay, org, job).is_none() {
@@ -861,8 +882,7 @@ fn transfer(relay: &Relay, org: &str, job: &str) -> Result<(), Refusal> {
         }
         archive_json(relay, org, "POST", &format!("/v1/exports/{job}/ack"), Some(&json!({ "n": at })))?;
         at += 1;
-        let acked = at;
-        update(relay, org, job, |rec| rec.insert("acked".into(), Value::from(acked)))?;
+        record_ack(progress_path.as_ref(), job, at)?;
     }
     crate::meet::log_info(&format!("api export org={org} job={job} parts={parts} transferred"));
     Ok(())
@@ -1016,6 +1036,39 @@ mod tests {
         assert_eq!((target["op"].as_str(), target["label"].as_str(), target["body"]["reviewer"].as_str()), (Some(OP), Some(LABEL), Some("rita@acme.example")));
         assert_eq!(target["preview_wraps"]["0123456789abcdef"]["epk"], "e");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn part_ack_rewrite_cost_and_restart_progress() {
+        let dir = std::env::temp_dir().join(format!("lucid-export-ack-cost-{}-{}", std::process::id(), crate::codec::now_ms()));
+        let path = dir.join("acme").join(EXPORTS);
+        let parts = 8u64;
+        for count in [1usize, 64] {
+            let mut req = request_of(Some(&job())).unwrap();
+            let mut jobs: Vec<_> = (0..count).map(|i| {
+                req.insert("job".into(), json!(format!("j_{i:016x}")));
+                let mut rec = new_record(&req, Obj::new(), Obj::new(), "export@apps.acme.example", "Export", 1);
+                rec.insert("parts".into(), json!(parts));
+                rec.insert("state".into(), json!("transferring"));
+                rec
+            }).collect();
+            save(Some(&path), &mut jobs).unwrap();
+            let id = s(&jobs[count - 1], "job");
+            METADATA_WRITES.set((0, 0));
+            let mut elapsed = Duration::ZERO;
+            for acked in 1..=parts {
+                let started = Instant::now();
+                record_ack(Some(&path), id, acked).unwrap();
+                elapsed += started.elapsed();
+                // A restart after any acknowledgement must resume at precisely the next part.
+                let back = load(Some(&path));
+                assert_eq!(n(&back[count - 1], "acked"), acked);
+                assert_eq!(back[..count - 1], jobs[..count - 1]);
+            }
+            let (writes, bytes) = METADATA_WRITES.get();
+            eprintln!("jobs={count} parts={parts} metadata_writes={writes} bytes={bytes} writes_per_part={:.2} bytes_per_part={} us_per_part={}", writes as f64 / parts as f64, bytes / parts as usize, elapsed.as_micros() / u128::from(parts));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

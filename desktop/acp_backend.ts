@@ -10,7 +10,7 @@
 // on the chat path here too. The wire format was captured from a live omp turn
 // (DECISIONS ADR-0006).
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { StepTextJoiner } from "./step_text.ts"; // P-STEPTEXT.1: a paragraph break between a turn's tool steps
 import { designDocPath, designInvariantsBlock, isDesignDocPath } from "./design_doc.ts"; // P-DESIGN.1/.2 (ADR-0154): honor DESIGN.md + detect writes
 import { homedir } from "node:os";
@@ -56,16 +56,17 @@ import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; /
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
-import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type AppContainerRuntimeGrants, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
-import type { MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
-import { mxcHost, mxcOffer } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
+import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0826)
+import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
 import { ensureEgressProxy } from "../harness/runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
-import { setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
+import { sandboxStatus, setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
 import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { approveFolder, managedPolicyFolderPlan, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
-import { caps } from "../harness/runs/profiles.ts";
+import { caps, type ProfileCaps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
 import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
 import { resolveStartupModel } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
@@ -382,14 +383,17 @@ function logSandboxFallbackOnce(f: SandboxFallback): void {
 }
 /** P-SANDBOX.10 (ADR-0387): run the wrapped `<omp> --version` once per distinct plan and judge it with
  *  runtimeProbeVerdict. Cached per engine process: a runtime that could not boot is not re-probed on
- *  every respawn, and one that did is not paid for twice. Never throws. */
+ *  every respawn, and one that did is not paid for twice. Never throws.
+ *  P-SANDBOX.21 (ADR-0826 amendment 2): keyed by what the plan is made of (`key`), and wrapped only on a miss: an MXC
+ *  plan names a fresh request file each time it is wrapped, which is deleted once the probe has run. */
 const runtimeProbeCache = new Map<string, Promise<ReturnType<typeof runtimeProbeVerdict>>>();
-function appContainerRuntimeProbe(plan: { cmd: string; args: string[]; env: Record<string, string> }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
-  const key = JSON.stringify(plan);
+function appContainerRuntimeProbe(key: string, wrap: () => SandboxPlan): Promise<ReturnType<typeof runtimeProbeVerdict>> {
   let p = runtimeProbeCache.get(key);
   if (!p) {
     p = (async () => {
+      let plan: SandboxPlan | undefined;
       try {
+        plan = wrap();
         const child = Bun.spawn([plan.cmd, ...plan.args], { env: { ...process.env, ...plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
         let timedOut = false;
         const timer = setTimeout(() => { timedOut = true; child.kill(); }, 60_000);
@@ -398,11 +402,189 @@ function appContainerRuntimeProbe(plan: { cmd: string; args: string[]; env: Reco
         return runtimeProbeVerdict({ exitCode, stdout, stderr, timedOut });
       } catch (e) {
         return { ok: false as const, reason: `the contained agent runtime could not be probed (${String((e as Error).message ?? e)})` };
+      } finally {
+        if (plan) releaseMxcRequest(mxcRequestFileOf(plan.args));
       }
     })();
     runtimeProbeCache.set(key, p);
   }
   return p;
+}
+
+/** P-SANDBOX.21 (ADR-0826): which runtime would contain an omp spawn right now. It touches nothing of the main
+ *  session's posture, so a fleet lane can ask the same question. */
+interface AgentSandbox {
+  profileCaps: ProfileCaps;
+  /** The user's Off switch in the Security panel is on (managed policy can override it). */
+  offSwitch: boolean;
+  mxc: MxcHost | undefined;
+  res: BackendResolution;
+}
+function resolveAgentSandbox(): AgentSandbox {
+  // P-SANDBOX.7 (ADR-0173): the packaged Windows helper ships at <repo>/bin/lucid-appcontainer.exe
+  // (bin/** rides the `repo` extraResources), resolved through repo_root (NEVER import.meta.dir,
+  // ADR-0356) and passed ONLY when it exists on disk; bare-name PATH lookup stays the dev loop.
+  // P-SANDBOX.7b (ADR-0174): a mediated (network-on) profile inside an AppContainer reaches the
+  // loopback egress proxy ONLY when the one-time elevated loopback exemption is registered.
+  // Without it, committing to isolation cuts EVERY byte of the child's traffic (provider APIs
+  // included, i.e. a dead chat session), so network-on profiles stay the DISCLOSED passthrough
+  // until `lucid-appcontainer --register-loopback` has run; network-off profiles isolate
+  // regardless (they need no loopback and no exemption).
+  const profileCaps = caps("trusted-local");
+  const acHelper = process.platform === "win32" ? repoAsset("bin", "lucid-appcontainer.exe") : null;
+  const acBundled = !!acHelper && existsSync(acHelper);
+  // P-SANDBOX.12 (ADR-0390): the user's Off switch (a LUCID setting, no admin needed). Managed
+  // require-isolation wins: a policy-required sandbox is never turned off from the panel. P-SANDBOX.14
+  // (ADR-0394): so does a managed sandbox.allowUserOff === false.
+  const offSwitch = process.platform === "win32" && userTurnedSandboxOff(loadSettings().sandboxWindowsMode, managedSandboxLocksOn(managedConfig().config));
+  const userOff = acBundled && offSwitch;
+  const acUsable = acBundled && !userOff && (!profileCaps.canNetwork || loopbackExempted());
+  // P-SANDBOX.WIN1 (ADR-0658): each runtime passed over carries its concrete reason into the resolution;
+  // the headline one is logged once per engine run (logSandboxFallbackOnce) and shown in the panel.
+  const helperFallback: SandboxFallback | undefined = acBundled && !userOff && !acUsable
+    ? { kind: "helper-loopback", detail: `lucid-appcontainer helper bundled but its loopback exemption is not registered; enable it once from an elevated shell: "${acHelper}" --register-loopback` }
+    : undefined;
+  // P-MXC.1 (ADR-0441): the Microsoft eXecution Container executor is tried BEFORE the first-party
+  // helper when it is staged, verified against the pin and answered --probe. Same Off switch; the same
+  // loopback precondition for a network-on profile on the AppContainer (DACL) tier, because MXC runs under
+  // the helper's moniker and reaches the egress proxy only through that one-time exemption; the kernel
+  // tier (BaseContainer) takes an explicit host-loopback allow and needs no exemption.
+  // The executor's own --probe names the elevated steps the host still needs (system-drive metadata, the
+  // NUL device). Until they are done, cmd.exe / node / bun subprocesses die with EPERM inside the
+  // container, so mxcOffer answers "host prep pending" at once, without running the round trip.
+  let mxc: MxcHost | undefined;
+  let mxcFallback: SandboxFallback | undefined;
+  if (process.platform === "win32") {
+    if (offSwitch) mxcFallback = { kind: "user-off", detail: "you turned the Windows sandbox off in the Security panel" };
+    else {
+      const o = mxcOffer(mxcHost({ resourcesPath: process.env.LUCID_RESOURCES || undefined }), { needsNetwork: profileCaps.canNetwork, loopbackExempted });
+      if ("mxc" in o) mxc = o.mxc;
+      else mxcFallback = o.fallback;
+    }
+  }
+  // P-SEC.SPAWNPATH1 (ADR-0833): with no usable bundled helper, resolveBackend locates `lucid-appcontainer` on
+  // PATH's absolute entries (the dev loop) and spawns that absolute path, never the bare name in the workspace.
+  // A bundled helper held back (Off switch, loopback missing) is not swapped for a PATH copy: locate finds none.
+  const res = resolveBackend({
+    requireIsolation: managedRequireIsolation(managedConfig().config),
+    appContainerHelper: acUsable ? acHelper! : undefined,
+    locate: acBundled && !acUsable ? () => null : undefined,
+    mxc,
+    mxcFallback,
+    helperFallback,
+  });
+  return { profileCaps, offSwitch, mxc, res };
+}
+
+/** P-SANDBOX.3 (ADR-0167): one deduped audit sink for the mediated-egress proxy: a blocked subprocess reach-out
+ *  becomes a canonical `egress` SecurityEvent (audit / OCSF). One per process (the dedupe set is stateful, and
+ *  the proxy singleton keeps the first sink it is given), shared by the main session and the fleet lanes. */
+const agentEgressAudit = egressAuditSink();
+
+/** P-SANDBOX.2 (ADR-0166): the mediated egress proxy for an isolating backend, or undefined (the spawn then
+ *  runs network-off, fail-closed). P-SANDBOX.21 (ADR-0826): it binds the port the previous engine run used
+ *  (`<data root>/egress-proxy-port`), because a held lane outlives the engine and keeps the proxy address it
+ *  was started with; a new port would cut its network until it is restarted. */
+async function agentEgressProxy(): Promise<SandboxProxy | undefined> {
+  const file = process.env.LUCID_DATA_ROOT ? join(process.env.LUCID_DATA_ROOT, "egress-proxy-port") : null;
+  let saved = 0;
+  try { if (file) saved = Number.parseInt(readFileSync(file, "utf8"), 10) || 0; } catch { /* first run: any port */ }
+  let ep = saved ? await ensureEgressProxy({ dnsPort: 53, httpPort: saved, onEvent: agentEgressAudit }) : null;
+  ep ??= await ensureEgressProxy({ dnsPort: 53, onEvent: agentEgressAudit }); // the saved port is taken: a new one
+  if (!ep) {
+    console.error("[sandbox] mediated egress proxy unavailable - this session runs network-off (fail-closed, ADR-0166).");
+    return undefined;
+  }
+  if (file && ep.httpPort !== saved) {
+    try { writeFileSync(file, String(ep.httpPort)); } catch { /* the next run takes any port */ }
+  }
+  return { host: ep.host, httpPort: ep.httpPort, httpProxyUrl: ep.httpProxyUrl, resolvConfPath: ep.dnsPort === 53 ? ep.resolvConfPath : undefined };
+}
+
+/** Where a contained omp's own files are: the repo it runs from, its bun, and the PATH it would get. */
+interface AgentRuntimeRoots {
+  repoRoot: string;
+  bunBin: string | undefined;
+  /** The spawn's environment (the engine's, or a held lane's mapped onto its runtime copy). */
+  env: Record<string, string | undefined>;
+}
+
+/** The sandbox context for `ompBin` in `workspace` under the resolved backend: grants and environment for an
+ *  AppContainer runtime (helper or MXC), just the workspace and proxy for the others. */
+function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx {
+  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy };
+  // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
+  // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
+  // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
+  let shellPath: string | null = null;
+  try { shellPath = parseOmpShellPath(readFileSync(join(homedir(), ".omp", "agent", "config.yml"), "utf8")); } catch { /* no config: omp discovers a shell itself */ }
+  const g = appContainerRuntimeGrants({ repoRoot: roots.repoRoot, home: homedir(), bunBin: roots.bunBin, ompBin, shellPath, gitRoot: discoverGitRoot(process.env) });
+  // P-SANDBOX.14 (ADR-0394): the admin-approved folders ride every contained spawn (the runtime probe
+  // uses the same ctx, so a grant the helper cannot apply keeps the session off the container).
+  const policy = managedPolicyFolderPlan();
+  // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
+  // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
+  // P-SANDBOX.20 (ADR-0825): the backend sets the contained child's PATH (the spawn's, broker shim first: an MXC
+  // container would otherwise start from the user's default PATH) and gives omp its own daemon directory (the
+  // per-user daemon's pipe refuses an AppContainer, which failed session/new; a contained agent must not
+  // reach an uncontained daemon anyway).
+  // P-SANDBOX.21 (ADR-0826): and what the engine adds to an agent's environment (carriedAgentEnv), which an MXC
+  // container would otherwise never see.
+  const pathKey = Object.keys(roots.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const env: Record<string, string> = { ...carriedAgentEnv(roots.env), [pathKey]: roots.env[pathKey] ?? "", ...prependPathOverlay(roots.env, join(roots.repoRoot, "tools", "git-broker")), OMP_DAEMON_DIR: join(homedir(), ".omp", "run", "daemon-contained") };
+  try { mkdirSync(g.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
+  return { workspace, proxy, grantRx: [...g.grantRx, ...policy.grantRx], grantRw: [...g.grantRw, ...policy.grantRw], tmpDir: g.tmpDir, env };
+}
+
+/** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0826): did the real runtime start through `plan`'s wrap? The
+ *  probe runs `<omp> --version` through the same wrap; and on Windows the real spawn must also fit in a command
+ *  line, which the short probe does not show. */
+async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompBin: string, profileCaps: ProfileCaps, ctx: SandboxCtx): Promise<ReturnType<typeof runtimeProbeVerdict>> {
+  if (process.platform === "win32") {
+    const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
+    if (!fits.ok) return fits;
+  }
+  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx));
+}
+
+/** P-SANDBOX.21 (ADR-0826): a fleet lane's omp spawn, contained the way the main session's is. `copy` is the lane
+ *  runtime copy the spawn was mapped onto (P-HOLDER.2), null when it runs from the install or a checkout.
+ *  No isolating runtime (or the Off switch): the spawn unchanged, the disclosed passthrough lanes always were.
+ *  Amendment 3: a lane follows the main session's actual posture (lanePosture). While the main session runs as the
+ *  disclosed passthrough because its own runtime check failed, the lane does too. Otherwise a runtime the lane's agent
+ *  cannot start in (its runtime check failed, the Windows command-line limit included) refuses the lane by name, with
+ *  or without managed policy (amendment 2). `spawn.env` is the lane's whole environment (the fleet passes it without the
+ *  engine's agent token). `release` deletes the MXC request file once the child has read it (the caller calls it on
+ *  the child's first output or its end). */
+export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: string, copy: string | null): Promise<HeldSpawn> {
+  const { profileCaps, res } = resolveAgentSandbox();
+  if (!res.ok) throw new Error(`agent "${laneId}" was not started: ${res.reason}`);
+  if (!res.backend.isolates) return spawn;
+  const requireIso = managedRequireIsolation(managedConfig().config);
+  if (lanePosture(sandboxStatus().state, requireIso) === "passthrough") {
+    console.error(`[sandbox] agent "${laneId}" runs as the disclosed passthrough, like the main session, whose agent could not start inside the container (ADR-0826 amendment 3)`);
+    return spawn;
+  }
+  const proxy = profileCaps.canNetwork ? await agentEgressProxy() : undefined;
+  const roots: AgentRuntimeRoots = copy
+    ? { repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
+    : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: spawn.env };
+  const ctx = agentSandboxCtx(res, spawn.cmd, cwd, proxy, roots);
+  const d = wrapForProfile({ argv: [spawn.cmd, ...spawn.args], caps: profileCaps, ctx, resolution: res });
+  if (d.action === "refuse") throw new Error(`agent "${laneId}" was not started: ${d.reason}`);
+  const runtime = res.backend.name;
+  const request = runtime === "mxc" ? mxcRequestFileOf(d.plan.args) : null;
+  if (runtime === "appcontainer" || runtime === "mxc") {
+    const verdict = await containedRuntimeVerdict(res.backend, d.plan, spawn.cmd, profileCaps, ctx);
+    if (!verdict.ok) {
+      releaseMxcRequest(request);
+      const refusal = laneContainmentRefusal(laneId, runtime, verdict.reason, requireIso);
+      console.error(`[sandbox] ${refusal} (ADR-0826)`);
+      throw new Error(refusal);
+    }
+  }
+  console.error(`[sandbox] agent "${laneId}" runs contained (${res.backend.name}${proxy ? ", network through the egress proxy" : ", network off"}) (ADR-0826)`);
+  return { cmd: d.plan.cmd, args: d.plan.args, env: { ...spawn.env, ...d.plan.env }, release: () => releaseMxcRequest(request) };
 }
 
 function ompBin(): string {
@@ -672,6 +854,9 @@ class Backend {
   /** P-RECOVER.1: the master child restart() stopped, until its whole process tree is confirmed ended.
    *  start() spawns nothing while this is set. */
   private retired: ACPClient | null = null;
+  /** P-AGENT.FOLDER1 (ADR-0806): set while Main's own folder is being moved. start() and startUtil() spawn nothing
+   *  until it settles, so no agent is started in the folder mid-move or in the old path after it. */
+  private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
   private listener: ((e: ChatEvent) => void) | null = null;
@@ -976,11 +1161,6 @@ class Backend {
   // cannot provide - every exec permission is DENIED (fail-closed) at the request_permission seam.
   private sandboxExecBlock: string | null = null;
 
-  // P-SANDBOX.3 (ADR-0167): one deduped audit sink for this session's mediated-egress proxy — a blocked
-  // subprocess reach-out becomes a canonical `egress` SecurityEvent (audit / OCSF). Created once (the
-  // dedupe set is stateful); the proxy singleton keeps the first sink it is given.
-  private egressAudit = egressAuditSink();
-
   /** ADR-0157: resolve the runtime-sandbox spawn plan for the omp argv. bwrap wrap on Linux; the
    *  DISCLOSED passthrough elsewhere; managed require-isolation without a backend = spawn with exec
    *  DENIED (chat/read tools stay useful - the ADR's "block exec rather than disclose").
@@ -991,61 +1171,12 @@ class Backend {
   // P-BROWSER.4 (ADR-0415): `contained` = the command is the AppContainer helper. That spawn stays console-less
   // (CREATE_NO_WINDOW, the helper's own rule when it has no console); only a passthrough omp shares the
   // engine's hidden console. Whether a contained omp can attach to a console it inherits is not proven.
-  private async resolveSandboxPlan(argv: string[]): Promise<SpawnPlan> {
+  // P-SANDBOX.21 (ADR-0826): `childEnv` is what the engine adds to the child's environment; an MXC container
+  // gets the part of it (and of the engine's own) that carriedAgentEnv picks, since it inherits nothing.
+  private async resolveSandboxPlan(argv: string[], childEnv: Record<string, string>): Promise<SpawnPlan> {
     const at = new Date().toISOString(); // P-SANDBOX.5 (ADR-0169): surface the posture in the Security panel
-    // P-SANDBOX.7 (ADR-0173): the packaged Windows helper ships at <repo>/bin/lucid-appcontainer.exe
-    // (bin/** rides the `repo` extraResources), resolved through repo_root — NEVER import.meta.dir
-    // (ADR-0356) — and passed ONLY when it exists on disk; bare-name PATH lookup stays the dev loop.
-    // P-SANDBOX.7b (ADR-0174): a mediated (network-on) profile inside an AppContainer reaches the
-    // loopback egress proxy ONLY when the one-time elevated loopback exemption is registered.
-    // Without it, committing to isolation cuts EVERY byte of the child's traffic — provider APIs
-    // included, i.e. a dead chat session — so network-on profiles stay the DISCLOSED passthrough
-    // until `lucid-appcontainer --register-loopback` has run; network-off profiles isolate
-    // regardless (they need no loopback and no exemption).
-    const profileCaps = caps("trusted-local");
-    const acHelper = process.platform === "win32" ? repoAsset("bin", "lucid-appcontainer.exe") : null;
-    const acBundled = !!acHelper && existsSync(acHelper);
-    // P-SANDBOX.12 (ADR-0390): the user's Off switch (a LUCID setting, no admin needed). Managed
-    // require-isolation wins: a policy-required sandbox is never turned off from the panel. P-SANDBOX.14
-    // (ADR-0394): so does a managed sandbox.allowUserOff === false.
-    const offSwitch = process.platform === "win32" && userTurnedSandboxOff(loadSettings().sandboxWindowsMode, managedSandboxLocksOn(managedConfig().config));
-    const userOff = acBundled && offSwitch;
+    const { profileCaps, offSwitch, mxc, res } = resolveAgentSandbox();
     if (offSwitch) console.error("[sandbox] the Windows sandbox is turned OFF in the Security panel - this session runs as the disclosed passthrough (ADR-0390).");
-    const acUsable = acBundled && !userOff && (!profileCaps.canNetwork || loopbackExempted());
-    // P-SANDBOX.WIN1 (ADR-0658): each runtime passed over carries its concrete reason into the resolution;
-    // the headline one is logged once per engine run (logSandboxFallbackOnce) and shown in the panel.
-    const helperFallback: SandboxFallback | undefined = acBundled && !userOff && !acUsable
-      ? { kind: "helper-loopback", detail: `lucid-appcontainer helper bundled but its loopback exemption is not registered; enable it once from an elevated shell: "${acHelper}" --register-loopback` }
-      : undefined;
-    // P-MXC.1 (ADR-0441): the Microsoft eXecution Container executor is tried BEFORE the first-party
-    // helper when it is staged, verified against the pin and answered --probe. Same Off switch; the same
-    // loopback precondition for a network-on profile on the AppContainer (DACL) tier, because MXC runs under
-    // the helper's moniker and reaches the egress proxy only through that one-time exemption; the kernel
-    // tier (BaseContainer) takes an explicit host-loopback allow and needs no exemption.
-    // The executor's own --probe names the elevated steps the host still needs (system-drive metadata, the
-    // NUL device). Until they are done, cmd.exe / node / bun subprocesses die with EPERM inside the
-    // container, so mxcOffer answers "host prep pending" at once, without running the round trip.
-    let mxc: MxcHost | undefined;
-    let mxcFallback: SandboxFallback | undefined;
-    if (process.platform === "win32") {
-      if (offSwitch) mxcFallback = { kind: "user-off", detail: "you turned the Windows sandbox off in the Security panel" };
-      else {
-        const o = mxcOffer(mxcHost({ resourcesPath: process.env.LUCID_RESOURCES || undefined }), { needsNetwork: profileCaps.canNetwork, loopbackExempted });
-        if ("mxc" in o) mxc = o.mxc;
-        else mxcFallback = o.fallback;
-      }
-    }
-    // P-SEC.SPAWNPATH1 (ADR-0833): with no usable bundled helper, resolveBackend locates `lucid-appcontainer` on
-    // PATH's absolute entries (the dev loop) and spawns that absolute path, never the bare name in the workspace.
-    // A bundled helper held back (Off switch, loopback missing) is not swapped for a PATH copy: locate finds none.
-    const res = resolveBackend({
-      requireIsolation: managedRequireIsolation(managedConfig().config),
-      appContainerHelper: acUsable ? acHelper! : undefined,
-      locate: acBundled && !acUsable ? () => null : undefined,
-      mxc,
-      mxcFallback,
-      helperFallback,
-    });
     if (res.ok && res.fallback?.[0]) logSandboxFallbackOnce(res.fallback[0]);
     if (!res.ok) {
       this.sandboxExecBlock = res.reason;
@@ -1053,35 +1184,9 @@ class Backend {
       console.error(`[sandbox] FAIL-CLOSED: ${res.reason} - exec is BLOCKED for this session (ADR-0157).`);
       return { cmd: argv[0]!, args: argv.slice(1), env: {}, contained: false };
     }
-    let proxy: SandboxProxy | undefined;
-    if (res.backend.isolates && profileCaps.canNetwork) {
-      const ep = await ensureEgressProxy({ dnsPort: 53, onEvent: this.egressAudit });
-      if (ep) proxy = { host: ep.host, httpPort: ep.httpPort, httpProxyUrl: ep.httpProxyUrl, resolvConfPath: ep.dnsPort === 53 ? ep.resolvConfPath : undefined };
-      else console.error("[sandbox] mediated egress proxy unavailable - this session runs network-off (fail-closed, ADR-0166).");
-    }
-    // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
-    // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
-    let acGrants: (AppContainerRuntimeGrants & Pick<SandboxCtx, "env">) | undefined;
-    if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
-      // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
-      let shellPath: string | null = null;
-      try { shellPath = parseOmpShellPath(readFileSync(join(homedir(), ".omp", "agent", "config.yml"), "utf8")); } catch { /* no config: omp discovers a shell itself */ }
-      acGrants = appContainerRuntimeGrants({ repoRoot: resolvedRepo().root, home: homedir(), bunBin: process.env.LUCID_BUN_BIN, ompBin: argv[0], shellPath, gitRoot: discoverGitRoot(process.env) });
-      // P-SANDBOX.14 (ADR-0394): the admin-approved folders ride every contained spawn (the runtime probe
-      // below uses the same ctx, so a grant the helper cannot apply keeps the session off the container).
-      const policy = managedPolicyFolderPlan();
-      // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
-      // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
-      // P-SANDBOX.20 (ADR-0825): the backend sets the contained child's PATH (the engine's, broker shim first: an MXC
-      // container would otherwise start from the user's default PATH) and gives omp its own daemon directory (the
-      // per-user daemon's pipe refuses an AppContainer, which failed session/new; a contained agent must not
-      // reach an uncontained daemon anyway).
-      const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-      const env: Record<string, string> = { [pathKey]: process.env[pathKey] ?? "", ...prependPathOverlay(process.env, join(resolvedRepo().root, "tools", "git-broker")), OMP_DAEMON_DIR: join(homedir(), ".omp", "run", "daemon-contained") };
-      acGrants = { ...acGrants, grantRx: [...acGrants.grantRx, ...policy.grantRx], grantRw: [...acGrants.grantRw, ...policy.grantRw], env };
-      try { mkdirSync(acGrants.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
-    }
-    const d: SandboxDecision = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: currentWorkspace(), proxy, ...acGrants }, resolution: res });
+    const proxy = res.backend.isolates && profileCaps.canNetwork ? await agentEgressProxy() : undefined;
+    const ctx = agentSandboxCtx(res, argv[0]!, currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
+    const d: SandboxDecision = wrapForProfile({ argv, caps: profileCaps, ctx, resolution: res });
     if (d.action === "refuse") { // unreachable for trusted-local caps, but never assume: fail closed
       this.sandboxExecBlock = d.reason;
       setSandboxState({ backend: res.backend.name, isolated: res.backend.isolates, disclosed: res.disclosed, platform: process.platform, execBlocked: d.reason, proxied: false, at });
@@ -1090,11 +1195,12 @@ class Backend {
     }
     // P-SANDBOX.10 (ADR-0387): presence and a stdio round trip are not "chat works". Before committing
     // to the AppContainer, prove the REAL runtime boots through the SAME wrap. A failure keeps chat up on
-    // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged.
+    // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged. P-SANDBOX.21
+    // (ADR-0826 amendment 3): fleet lanes follow the posture recorded here (containLaneSpawn, lanePosture).
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
-      const ctx = { workspace: currentWorkspace(), proxy, ...acGrants };
-      const verdict = await appContainerRuntimeProbe(res.backend.wrap([argv[0]!, "--version"], profileCaps, ctx));
+      const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
       if (!verdict.ok) {
+        releaseMxcRequest(mxcRequestFileOf(d.plan.args)); // ADR-0826 amendment 2: this plan is not spawned
         const requireIso = managedRequireIsolation(managedConfig().config);
         console.error(`[sandbox] the AppContainer is available but ${verdict.reason} - ${requireIso ? "exec is BLOCKED (managed policy requires isolation)" : "this session runs as the disclosed passthrough"} (ADR-0387).`);
         this.sandboxExecBlock = requireIso ? `managed policy requires runtime isolation, but ${verdict.reason}` : null;
@@ -1124,6 +1230,7 @@ class Backend {
         // be confirmed ended first (ACPClient.stop), or the old agent and its tools could still be working in
         // the workspace while the replacement resumes the same turn. If it cannot be confirmed, every start
         // refuses; each attempt asks the old client again, which retries while its root is still running.
+        while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: start in the folder the move leaves behind
         while (this.retired) {
           const old = this.retired;
           if (!(await old.stop())) throw new Error(AGENT_NOT_STOPPED);
@@ -1179,18 +1286,23 @@ class Backend {
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
         const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
-        const spawnPlan = await this.resolveSandboxPlan(ompArgv);
+        // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
+        // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
+        const wsCwd = currentWorkspace();
+        const wsSecrets = workspaceSecretEnv(wsCwd);
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) };
+        const spawnPlan = await this.resolveSandboxPlan(ompArgv, { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
         // shim, P-SANDBOX.17).
         const planSetsPath = Object.keys(spawnPlan.env).some((k) => k.toUpperCase() === "PATH");
         const gitEnv = process.platform === "win32" && !planSetsPath ? prependPathOverlay(process.env, gitCmdDir()) : {};
-        // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
-        // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
-        const wsCwd = currentWorkspace();
-        const wsSecrets = workspaceSecretEnv(wsCwd);
-        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) }, spawnPlan.contained ? { windowsHide: true } : {});
+        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...sessionEnv }, spawnPlan.contained ? { windowsHide: true } : {});
+        // P-SANDBOX.21 (ADR-0826 amendment 2): an MXC plan's request file (the session's tokens and vault credentials,
+        // kept off the command line) is deleted once the agent has started.
+        const requestFile = mxcRequestFileOf(spawnPlan.args);
+        if (spawnPlan.contained && requestFile) acp.releaseAfterStart(() => releaseMxcRequest(requestFile));
         acp.onNotify = (method, params) => {
           if (method !== "session/update") {
             if (this.acp === acp && !this.replaying && this.streamArm && this.compaction.observe(method, params?.sessionId, this.sessionId)) {
@@ -1874,6 +1986,37 @@ class Backend {
    *  counts as busy too (it occupies the session either way). */
   midTurn(): { busy: boolean; startedAt: number | null } {
     return this.listener !== null ? { busy: true, startedAt: this.turnStartedAtMs } : { busy: false, startedAt: null };
+  }
+
+  /** P-AGENT.FOLDER1 (ADR-0806): why Main's folder must not change under it now, or null. A chat turn, a goal loop
+   *  or any automation (an agent-kind run works in Main's folder too) is still working there. */
+  folderBusy(): string | null {
+    if (this.midTurn().busy) return "a turn is running";
+    if (this.autoRunning) return "an automation is running";
+    return this.switchBlocker();
+  }
+
+  /** P-AGENT.FOLDER1 (ADR-0806): move Main's own folder safely. Both omp children (chat and util) run with the folder
+   *  as their working directory, and Windows will not rename a folder a live process works in. They are stopped and
+   *  their whole process trees confirmed ended, then `work` runs while nothing may start (start() and startUtil()
+   *  wait), and Main starts again on the next call, in the folder the settings name by then. When an exit cannot be
+   *  confirmed `work` never runs and the reason is thrown. */
+  async holdForFolderChange<T>(work: () => Promise<T>): Promise<T> {
+    if (this.folderHold) throw new Error("Another folder change is holding Main. Try again when it is done.");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.folderHold = promise;
+    try {
+      const util = this.utilAcp;
+      this.restart();
+      const main = this.retired;
+      const [mainEnded, utilEnded] = await Promise.all([main ? main.stop() : true, util ? util.stop() : true]);
+      if (mainEnded && this.retired === main) this.retired = null;
+      if (!mainEnded || !utilEnded) throw new Error("Main's agent could not be confirmed stopped, so its folder may still be open. Nothing changed. Try again in a moment.");
+      return await work();
+    } finally {
+      this.folderHold = null;
+      resolve();
+    }
   }
 
   private recoveryTurn: LiveTurn<ChatEvent> | null = null;
@@ -3125,6 +3268,7 @@ class Backend {
       this.utilStarting = (async () => {
         let spawned: ACPClient | null = null;
         try {
+          while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: same rule as start()
           this.applyAttributionEnv(); // same env threading as the chat spawn
           // P-GATE-PATH.1 (ADR-0356): the util connection is a real omp child running real tools, so it
           // gets the same refusal as the chat spawn. Returning null degrades to the shared (also gated)

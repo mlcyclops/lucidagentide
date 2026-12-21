@@ -24,8 +24,9 @@
 // and a worktree holding a populated one is not staged (see nestedRepository).
 
 import { randomBytes } from "node:crypto";
-import { existsSync, rmdirSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { worktreeRecord, type EngineWorktree } from "./git_broker.ts";
 import { hostGit, hostRepoPaths } from "./host_git.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
@@ -105,6 +106,13 @@ async function addWorktree(root: string, plan: WorktreePlan): Promise<WorktreeRe
   const add = await git(root, ["worktree", "add", "-b", plan.branch, plan.path, "HEAD"]);
   if (!add.ok) return { ok: false, reason: `git could not create the worktree: ${add.err.split(/\r?\n/).pop() || "unknown error"}` };
   return { ok: true, root, ...plan };
+}
+
+/** P-SANDBOX.21 (ADR-0826 amendment 3): the engine's record of a lane worktree it created, in real paths, for the git
+ *  broker to accept that worktree's gitfile (and no other). Taken right after the worktree is made, or from a record
+ *  only the engine writes; null when either folder is gone (the lane's git is then refused by name). */
+export function laneWorktreeRecord(wt: { root: string; path: string }): EngineWorktree | null {
+  try { return worktreeRecord(realpathSync.native(wt.root), realpathSync.native(wt.path)); } catch { return null; }
 }
 
 /** ADR-0502: the identity of the snapshot commit a closing lane leaves. The engine made it, so it carries the

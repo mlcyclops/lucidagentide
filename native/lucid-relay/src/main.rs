@@ -241,6 +241,42 @@ fn die(msg: &str) -> ! {
     std::process::exit(1);
 }
 
+// Release tooling asks the loader which files actually backed this invocation, after
+// the provider check. Paths are local verification inputs, not startup log fields.
+#[cfg(target_os = "linux")]
+fn version_modules() -> std::io::Result<Vec<String>> {
+    let maps = std::fs::read_to_string("/proc/self/maps")?;
+    Ok(maps.lines().filter(|line| line.split_whitespace().nth(1).is_some_and(|p| p.contains('x')))
+        .filter_map(|line| line.find('/').map(|start| line[start..].to_owned())).collect())
+}
+
+#[cfg(windows)]
+fn version_modules() -> std::io::Result<Vec<String>> {
+    use std::ffi::c_void;
+    type Handle = *mut c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> Handle;
+        fn K32EnumProcessModules(process: Handle, modules: *mut Handle, bytes: u32, needed: *mut u32) -> i32;
+        fn GetModuleFileNameW(module: Handle, name: *mut u16, size: u32) -> u32;
+    }
+    let mut modules = [std::ptr::null_mut::<c_void>(); 1024];
+    let mut needed = 0;
+    let bytes = std::mem::size_of_val(&modules) as u32;
+    // SAFETY: the pseudo-handle is our process, both output buffers are valid for
+    // their exact advertised sizes, and only complete results are consumed.
+    if unsafe { K32EnumProcessModules(GetCurrentProcess(), modules.as_mut_ptr(), bytes, &mut needed) } == 0 || needed > bytes {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut buffer = vec![0u16; 32768];
+    modules[..needed as usize / std::mem::size_of::<Handle>()].iter().map(|&module| {
+        // SAFETY: module was returned for this process; length is in UTF-16 code units.
+        let len = unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+        if len == 0 || len >= buffer.len() { return Err(std::io::Error::last_os_error()); }
+        String::from_utf16(&buffer[..len]).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }).collect()
+}
+
 /// `--name value` and `--name=value`, the last one winning; `relay serve` in front is accepted.
 fn parse_args(args: &[String]) -> Result<HashMap<String, String>, String> {
     let mut flags = HashMap::new();
@@ -254,7 +290,28 @@ fn parse_args(args: &[String]) -> Result<HashMap<String, String>, String> {
             continue;
         };
         if name == "version" {
+            // Keep the first line stable for installer version comparisons. The second
+            // identifies the actual build; it is not an attestation or a license.
             println!("lucid-relay {}", env!("CARGO_PKG_VERSION"));
+            println!("{}", serde_json::json!({
+                "format": concat!("lucid-relay-build-v1:", env!("LUCID_BUILD_PROFILE"), ":", env!("LUCID_BUILD_TARGET"), ":", env!("LUCID_BUILD_FEATURES"), ":end"),
+                "version": env!("CARGO_PKG_VERSION"),
+                "revision": env!("LUCID_BUILD_REVISION"),
+                "clean": env!("LUCID_BUILD_CLEAN") == "true",
+                "target": env!("LUCID_BUILD_TARGET"),
+                "profile": env!("LUCID_BUILD_PROFILE"),
+                "features": env!("LUCID_BUILD_FEATURES"),
+                "extraRustflags": env!("LUCID_BUILD_EXTRA_FLAGS") == "true",
+                "optLevel": env!("LUCID_BUILD_OPT"),
+                "debugAssertions": cfg!(debug_assertions),
+                "provider": if cfg!(feature = "fips") { "aws-lc-fips" } else { "aws-lc" },
+                "lockSha256": codec::sha256_hex(include_bytes!("../Cargo.lock")),
+            }));
+            #[cfg(any(target_os = "linux", windows))]
+            if args.get(i).is_some_and(|a| a == "--loader-paths") {
+                let paths = version_modules().unwrap_or_else(|e| die(&format!("cannot inspect loader: {e}")));
+                println!("{}", serde_json::json!(paths));
+            }
             std::process::exit(0);
         }
         let (name, value) = match name.split_once('=') {

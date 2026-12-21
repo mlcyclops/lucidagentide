@@ -22,13 +22,70 @@ fn found(data: &[u8]) -> Vec<String> {
     forbidden().into_iter().filter(|w| contains(data, w.as_bytes())).collect()
 }
 
-fn artifacts(dir: &Path) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    rd.filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.is_file())
-        .filter(|p| p.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("lucid-relay")))
-        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), None | Some("exe")))
-        .collect()
+// Do not execute an unauthenticated file just to learn its build profile.
+fn has_release_identity(data: &[u8], target: &str, features: &str) -> bool {
+    let marker = format!("lucid-relay-build-v1:release:{target}:{features}:end");
+    (data.starts_with(b"\x7fELF") || data.starts_with(b"MZ") || data.starts_with(b"\xcf\xfa\xed\xfe"))
+        && contains(data, marker.as_bytes())
+}
+
+#[test]
+fn release_identity_rejects_a_wrong_target_profile_feature_or_nonprogram() {
+    let data = b"\x7fELF\0lucid-relay-build-v1:release:linux:fips:end";
+    assert!(has_release_identity(data, "linux", "fips"));
+    assert!(!has_release_identity(data, "linux", ""));
+    assert!(!has_release_identity(data, "windows", "fips"));
+    assert!(!has_release_identity(&data[4..], "linux", "fips"));
+    assert!(!has_release_identity(b"MZlucid-relay-build-v1:lab:linux::end", "linux", ""));
+}
+
+fn artifacts(dir: &Path, required: bool) -> std::io::Result<Vec<PathBuf>> {
+    use std::io::{Error, ErrorKind};
+    let rd = match std::fs::read_dir(dir) {
+        Err(e) if !required && e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        other => other?,
+    };
+    let mut bins = Vec::new();
+    for entry in rd {
+        let entry = entry?;
+        let p = entry.path();
+        if !p.file_name().is_some_and(|s| s.to_string_lossy().starts_with("lucid-relay")) {
+            continue;
+        }
+        // Only Cargo's known sidecars are not programs. A versioned Linux
+        // executable can have a dotted suffix just like a renamed lab binary.
+        if matches!(p.file_name().and_then(|n| n.to_str()), Some("lucid-relay.d" | "lucid-relay.pdb")) {
+            continue;
+        }
+        if !entry.file_type()?.is_file() || entry.metadata()?.len() == 0 {
+            return Err(Error::new(ErrorKind::InvalidData, format!("not a regular, nonempty binary: {}", p.display())));
+        }
+        bins.push(p);
+    }
+    if required && bins.is_empty() {
+        return Err(Error::new(ErrorKind::NotFound, "no relay release binaries"));
+    }
+    Ok(bins)
+}
+
+#[test]
+fn a_required_scan_rejects_missing_empty_and_unreadable_inputs() {
+    let dir = std::env::temp_dir().join(format!("lucid-release-check-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    assert!(artifacts(&dir.join("missing"), true).is_err());
+    assert!(artifacts(&dir, true).is_err());
+    let path = dir.join("lucid-relay.exe");
+    std::fs::write(&path, []).unwrap();
+    assert!(artifacts(&path, true).is_err());
+    assert!(artifacts(&dir, true).is_err());
+    std::fs::write(&path, b"candidate").unwrap();
+    assert_eq!(artifacts(&dir, true).unwrap(), [path]);
+    let dotted = dir.join("lucid-relay-0.99.7");
+    std::fs::write(&dotted, forbidden()[0].as_bytes()).unwrap();
+    let all = artifacts(&dir, true).unwrap();
+    assert!(all.contains(&dotted));
+    assert!(all.iter().any(|p| !found(&std::fs::read(p).unwrap()).is_empty()));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -44,18 +101,25 @@ fn the_scan_finds_each_forbidden_string() {
 
 #[test]
 fn release_binaries_carry_no_test_clock_and_no_development_license_path() {
-    let dir = std::env::var_os("LUCID_RELEASE_ARTIFACTS").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("release"));
-    let bins = artifacts(&dir);
+    let supplied = std::env::var_os("LUCID_RELEASE_ARTIFACTS");
+    let required = supplied.is_some() || !cfg!(debug_assertions);
+    let dir = supplied.map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("release"));
+    let bins = artifacts(&dir, required).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     if bins.is_empty() {
         eprintln!("release_artifact_scan: no release binaries under {}; build with `cargo build --release` to scan", dir.display());
         return;
     }
     for bin in bins {
         let name = bin.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
-        assert_ne!(name, "lucid-relay-seatclock-check", "the live check binary is never a release artifact: {}", bin.display());
+        assert!(!name.starts_with("lucid-relay-seatclock-check"), "the live check binary is never a release artifact: {}", bin.display());
         let data = std::fs::read(&bin).unwrap_or_else(|e| panic!("{}: {e}", bin.display()));
         let bad = found(&data);
         assert!(bad.is_empty(), "{} contains {bad:?}", bin.display());
+        let target = env!("LUCID_BUILD_TARGET");
+        let features = if cfg!(feature = "fips") { "fips" } else { "" };
+        assert!(has_release_identity(&data, target, features)
+                || (!required && has_release_identity(&data, target, if features.is_empty() { "fips" } else { "" })),
+                "{} has no matching release identity for {target} (features: {features})", bin.display());
     }
 }
 
@@ -63,13 +127,15 @@ fn release_binaries_carry_no_test_clock_and_no_development_license_path() {
 /// `cargo test --test release_artifact_scan -- --ignored`.
 #[test]
 #[ignore]
-fn a_release_build_with_the_live_check_clock_does_not_compile() {
-    let target = std::env::temp_dir().join("lucid-relay-scan-target");
-    let status = std::process::Command::new(env!("CARGO"))
-        .args(["build", "--release", "--features", "live-check-clock", "--bin", "lucid-relay-seatclock-check", "--target-dir"])
-        .arg(&target)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .status()
-        .expect("cargo runs");
-    assert!(!status.success(), "a release build with live-check-clock compiled");
+fn production_guards_reject_each_lab_feature() {
+    for feature in ["live-check-clock", "dev-license", "lab-witness"] {
+        let output = std::process::Command::new(env!("CARGO"))
+            .args(["check", "--locked", "--release", "--features", feature, "--bin", "lucid-relay"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .expect("cargo runs");
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && errors.contains(&format!("error: the {feature} feature")),
+                "expected the {feature} production guard, got {errors}");
+    }
 }
