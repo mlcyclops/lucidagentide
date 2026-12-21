@@ -21672,7 +21672,7 @@ function authUrlActions(url: string): { label: string; kind?: "ok" | "danger"; r
 
 /** The provider card a login id belongs to. P-PROV.3: a device alias (`openai-codex-device`) lands on the card
  *  whose `deviceOauthId` it is. */
-function oauthCardFor(a: AuthStatus | null, oauthId: string): ProviderAuth | undefined {
+function providerCardOf(a: AuthStatus | null, oauthId: string): ProviderAuth | undefined {
   return [...(a?.gateway ?? []), ...(a?.majors ?? []), ...(a?.others ?? [])].find((x) => x.oauthId === oauthId || x.deviceOauthId === oauthId);
 }
 
@@ -21686,7 +21686,7 @@ function oauthAccountsKey(views: AccountsSnapshot[string] | undefined): string {
 async function oauthBaseline(oauthId: string): Promise<OauthBaseline> {
   const at = Date.now();
   const [a, accts] = await Promise.all([bridge.auth().catch(() => null), bridge.accounts().catch(() => null)]);
-  const prov = oauthCardFor(a, oauthId);
+  const prov = providerCardOf(a, oauthId);
   return { at, accounts: prov ? oauthAccountsKey(accts?.[prov.id]) : "", wasActive: !!prov?.oauthActive };
 }
 
@@ -21702,7 +21702,7 @@ async function pollOauthThenRefresh(oauthId: string, base: OauthBaseline): Promi
   const check = async (): Promise<boolean> => {
     if (resolved) return true;
     const [a, accts] = await Promise.all([bridge.auth(), bridge.accounts().catch(() => null)]);
-    const prov = oauthCardFor(a, oauthId);
+    const prov = providerCardOf(a, oauthId);
     // The broker exited WITHOUT a credential: stop spinning and say why. The browser's "Authentication
     // Successful" page renders before the token exchange + provider onboarding run, so this toast is
     // the user's ONLY evidence of what actually failed (e.g. Google's "requires GOOGLE_CLOUD_PROJECT"
