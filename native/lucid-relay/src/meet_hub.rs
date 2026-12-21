@@ -72,6 +72,9 @@ pub mod guests;
 pub mod bridge;
 #[path = "meet_chat_e2ee.rs"]
 pub mod ce;
+// MV-2d (docs/mv-2/contract-d.md): a person's sealed message key backup (persisted state: ext["backup"]).
+#[path = "meet_backup.rs"]
+pub mod backup;
 // Parity wave A (contract PA-1): prefs, status `until`, forwarded messages, co-organizers, attendance, custom emoji.
 #[path = "meet_parity.rs"]
 pub mod parity;
@@ -3133,6 +3136,7 @@ impl State {
         self.guests_sweep();
         self.bridge_prune(now);
         self.ce_prune(now);
+        self.backup_prune(now);
         self.pa_prune(now);
         self.pc_prune(now);
         self.ai_prune(now);
