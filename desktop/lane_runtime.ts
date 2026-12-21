@@ -34,6 +34,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { resolvedRepo } from "./repo_root.ts";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833): System32 tools by absolute path
 
 const COMPLETE = ".complete";
 /** P-HOLDER.3 (ADR-0606): the omp settings overlay in a copy that names the copy's Python as omp's interpreter. */
@@ -198,11 +199,11 @@ export class LaneRuntime {
    *  PACKAGES (S-1-15-2-1) that the installer puts on the install folder, inherited by every file copied in after.
    *  A container can then list the copy's folders: an MXC read-only grant opens files but cannot list folders,
    *  and bun lists folders to resolve modules, so a held lane could not start contained without it. A failure
-   *  is logged and the copy is still made: that lane then fails its runtime probe and runs uncontained. */
+   *  is logged and the copy is still made: that lane then fails its runtime probe and follows the main session's posture (lanePosture). */
   async #grantContainers(dir: string): Promise<void> {
     if (this.#platform !== "win32" || process.platform !== "win32") return;
     try {
-      const p = Bun.spawn(["icacls", dir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)"], { stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
+      const p = Bun.spawn([system32Exe("icacls.exe"), dir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)"], { stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
       const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
       if (code !== 0) this.#log(`[fleet] lane runtime copy: the container read grant failed (icacls exit ${code}: ${err.trim().slice(0, 200)})`);
     } catch (e) {
