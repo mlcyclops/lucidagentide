@@ -219,6 +219,25 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     await h.link.kill();
   }, TIMEOUT);
 
+  // ADR-0826 amendment 3: the sandbox (an MXC request carries what it is given) and the holder never see the engine's
+  // agent token, so the lane's calls are its channel's only; its channel key is there for them.
+  test("a held lane's spawn reaches the sandbox without the engine's agent token, and with its channel key", async () => {
+    const pool = holderFolder();
+    const ws = temp("ws");
+    const token = "f".repeat(64);
+    const seen: Record<string, string | undefined>[] = [];
+    const h = await pool.launch("lane-0d0c0b0a", "bun", [FAKE], ws, { ...process.env, LUCID_GIT_URL: `http://127.0.0.1:9/api/git/exec?t=${token}`, LUCID_KG_RECALL_URL: `http://127.0.0.1:9/api/kg/recall?t=${token}` }, async (spawn) => {
+      seen.push(spawn.env);
+      return spawn;
+    });
+    await h.link.kill();
+    const env = seen[0]!;
+    expect(env.LUCID_GIT_URL).toBe("http://127.0.0.1:9/api/git/exec?t=");
+    expect(env.LUCID_KG_RECALL_URL).toBe("http://127.0.0.1:9/api/kg/recall?t=");
+    expect(Object.values(env).some((v) => v?.includes(token))).toBe(false);
+    expect(env[CHANNEL_ENV]).toBe(h.channel);
+  }, TIMEOUT);
+
   test("a holder no engine comes back to ends its agent when its keep-for runs out", async () => {
     const pool = holderFolder();
     const h = await pool.launch("lane-0a0b0c0d", "bun", [FAKE], temp("ws"), { ...process.env });

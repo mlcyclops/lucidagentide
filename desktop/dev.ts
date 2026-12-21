@@ -157,7 +157,7 @@ import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawL
 import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
 import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
-import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
+import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
@@ -2954,7 +2954,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { const channel = laneHolders === null ? null : await laneHolders.channels.authenticate(req, new URL(req.url)); const reply = await (async (): Promise<Response> => {
+  async fetch(req, srv) { const channel = await fleet.channels.authenticate(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await (async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3135,12 +3135,13 @@ return Bun.serve({
         // P-OWN.1: the shim names its session; a shim that names none is gated as "unknown", which owns
         // nothing, so any sweep over another session's dirty files is refused (fail-closed on identity).
         const gateTarget = String(b.target ?? "").trim() || "unknown";
-        // P-SANDBOX.21 (ADR-0826 amendment 2): a held lane's call (it authenticated on the lane's channel) is confined
-        // to that lane's own folder, the one its sandbox grants, not to the main workspace.
+        // P-SANDBOX.21 (ADR-0826 amendment 2): a lane's call (it authenticated on the lane's channel) is confined to that
+        // lane's own folder, the one its sandbox grants, not to the main workspace. Amendment 3: and to the worktree the
+        // engine created for it; a call with the agent token that names a lane as its target is refused.
         const gitCwd = String(b.cwd ?? "");
-        const scope = brokerScope({ laneId: channel?.laneId ?? null, cwd: gitCwd }, (laneId) => fleet.sessionsView().find((s) => s.id === laneId)?.cwd ?? null, currentWorkspace());
+        const scope = brokerScope({ laneId: channel?.laneId ?? null, target: gateTarget, cwd: gitCwd }, (laneId) => fleet.laneGitScope(laneId), currentWorkspace());
         const r = !scope.ok ? refusedGitCall(args, scope.reason) : await runBrokeredGit({ args, cwd: gitCwd }, {
-          workspace: scope.workspace, gitExe: cmdDir ? join(cmdDir, "git.exe") : null, proxyUrl: runningEgressProxyUrl(),
+          workspace: scope.workspace, worktree: scope.worktree, gitExe: cmdDir ? join(cmdDir, "git.exe") : null, proxyUrl: runningEgressProxyUrl(),
           sweepGate: async (command, cwd) => { const d = await checkouts.gate(gateTarget, cwd, command); return d.block ? d.reason ?? "refused by the checkout gate" : null; },
         });
         emitSecurityEvent({ category: "exec", type: "git_broker", decision: r.refused ? "block" : "allow", severity: r.refused ? "medium" : "info", tool: "git", reason: `${r.sub || "(none)"}${r.refused ? ` refused: ${r.refused}` : ` exit ${r.code}`}`.slice(0, 200) });
@@ -7474,7 +7475,9 @@ return Bun.serve({
           for (const m of page.messages) if ((m.role === "user" || m.role === "assistant") && m.text.trim()) transcript.push({ role: m.role, text: m.text });
           resume = { sessionId, transcript, turns: page.userTotal };
         }
-        const r = await fleet.spawn({ cwd, model: typeof b.model === "string" && b.model ? b.model : undefined, name: typeof b.name === "string" && b.name ? b.name : undefined, ...(resume ? { resume } : {}) });
+        // P-SANDBOX.21 (ADR-0826 amendment 3): the engine's record of the worktree it just made, for the git broker.
+        const worktree = lane?.ok ? laneWorktreeRecord(lane) : null;
+        const r = await fleet.spawn({ cwd, model: typeof b.model === "string" && b.model ? b.model : undefined, name: typeof b.name === "string" && b.name ? b.name : undefined, ...(resume ? { resume } : {}), ...(worktree ? { worktree } : {}) });
         if (lane?.ok && !r.ok) await removeLaneWorktree(lane);
         return json({ ok: true, data: lane?.ok && r.ok ? { ...r, worktree: { path: lane.path, branch: lane.branch } } : r });
       }

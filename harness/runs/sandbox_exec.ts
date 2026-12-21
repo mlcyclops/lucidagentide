@@ -379,17 +379,18 @@ function osReadable(p: string): boolean {
 }
 
 /** PURE (P-SANDBOX.21, ADR-0826): the part of an agent's environment the engine put there: its own namespaces
- *  (`LUCID_*`: the engine's URLs, tokens and lane channel; `PI_*` and `OMP_*`: omp's settings) and the vault
- *  credentials it applied or overlaid (named by LUCID_VAULT_REDACT_NAMES). An MXC container starts from the
- *  user's default environment, which has none of these, so they ride in its request; the rest is the user's
- *  own environment, which the container already has.
+ *  (`LUCID_*`: the engine's URLs, tokens and lane channel; `PI_*` and `OMP_*`: omp's settings; `ASKSAGE_*`: the AskSage
+ *  tenant, datasets, query model and persona Settings sets, amendment 3) and the vault credentials it applied or
+ *  overlaid (named by LUCID_VAULT_REDACT_NAMES). An MXC container starts from the user's default environment, which has
+ *  none of these, so they ride in its request; the rest is the user's own environment, which the container already has.
+ *  Without ASKSAGE_BASE_URL a contained session on a non-default tenant called the default endpoint.
  *  SCANNER_PYTHON (the bundled interpreter ensureRuntimes resolves) rides too: without it the contained
  *  security gate spawned a bare `python`, found none on the user's PATH, and blocked every tool call
  *  fail-closed ("security scanner unavailable"). */
 export function carriedAgentEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const vault = new Set((env.LUCID_VAULT_REDACT_NAMES ?? "").split(",").filter(Boolean));
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) if (v !== undefined && (/^(LUCID|PI|OMP)_/.test(k) || k === "SCANNER_PYTHON" || vault.has(k))) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && (/^(LUCID|PI|OMP|ASKSAGE)_/.test(k) || k === "SCANNER_PYTHON" || vault.has(k))) out[k] = v;
   return out;
 }
 
@@ -413,14 +414,27 @@ export function windowsCommandLineVerdict(argv: readonly string[]): { ok: true }
   return length > WINDOWS_COMMAND_LINE_MAX ? { ok: false, reason: `the contained command line would be ${length} characters, over the Windows limit of ${WINDOWS_COMMAND_LINE_MAX}` } : { ok: true };
 }
 
-/** PURE (P-SANDBOX.21, ADR-0826 amendment 2): why a fleet lane is refused when the sandbox resolved a container runtime
- *  but the lane's agent cannot start inside it (`reason`: the failed runtime check, the command-line limit included).
- *  A lane is never started outside the container in its place, so the Security panel's "isolated" stays true of
- *  every agent running; the refusal says what to do instead. */
+/** The main session's sandbox posture as sandbox_status records it (null: the main session has not resolved one yet). */
+export interface MainSandboxPosture { isolated: boolean; disclosed: boolean; execBlocked: string | null }
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendment 3): what a fleet lane does when the sandbox resolved an isolating runtime: it
+ *  follows the main session's actual posture. When the main session runs as the disclosed passthrough (its own runtime
+ *  check failed), the lane runs as that passthrough too; with no runtime or the Off switch both already do, before this
+ *  is asked. Otherwise (the main session is contained, its exec is blocked, or it has not started yet) the lane is
+ *  contained, and refused by name when its own check fails. Managed policy that requires isolation never lets a lane
+ *  run the passthrough. */
+export function lanePosture(main: MainSandboxPosture | null, requireIsolation: boolean): "contain" | "passthrough" {
+  return !requireIsolation && main !== null && !main.isolated && main.disclosed && main.execBlocked === null ? "passthrough" : "contain";
+}
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendments 2 and 3): why a fleet lane is refused when it must be contained (lanePosture)
+ *  but its agent cannot start inside the container (`reason`: the failed runtime check, the command-line limit
+ *  included). A lane runs outside the sandbox only when the main session itself does, so the Security panel's posture
+ *  stays true of every agent running; the refusal says what to do instead. */
 export function laneContainmentRefusal(laneId: string, runtime: "mxc" | "appcontainer", reason: string, requireIsolation: boolean): string {
   const where = runtime === "mxc" ? "the MXC container" : "the AppContainer";
   if (requireIsolation) return `agent "${laneId}" was not started: managed policy requires runtime isolation, but it could not start inside ${where}: ${reason}`;
-  return `agent "${laneId}" was not started: it could not start inside ${where} (${reason}), and LUCID does not run an agent outside the sandbox in its place. Fix that cause and start the agent again, or turn the Windows sandbox off in the Security panel to run agents uncontained, disclosed.`;
+  return `agent "${laneId}" was not started: it could not start inside ${where} (${reason}), and LUCID runs an agent outside the sandbox only when the main session itself runs outside it. Fix that cause and start the agent again, or turn the Windows sandbox off in the Security panel to run every agent uncontained, disclosed.`;
 }
 
 /** What the contained agent runtime is granted (P-SANDBOX.9, ADR-0386): see `SandboxCtx`. */

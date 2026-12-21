@@ -9,6 +9,9 @@
 // its nonce is new. Such a request opens CHANNEL_ROUTES only, and only where every name it gives for its speaker
 // (a `target`, a `from`, a `session`) is that lane. Its reply carries the proof the lane's side checks before it
 // trusts it. ADR-0544 as amended by the 2026-11-12 review.
+//
+// P-SANDBOX.21 (ADR-0826 amendment 3): a contained lane that is the engine's own child (no holder) gets a channel key
+// too, and no lane keeps the engine's agent token (withoutAgentToken), so every lane's call is known as that lane.
 
 import { CHANNEL_MAC_HEADER, CHANNEL_NONCE_HEADER, CHANNEL_PROOF_HEADER, CHANNEL_TIME_HEADER, CHANNEL_WINDOW_MS, channelProof, channelRequestMac, isChannelKey, isChannelNonce, isChannelTime } from "../harness/omp/engine_channel.ts";
 import { tokenValid } from "./origin_guard.ts";
@@ -22,7 +25,8 @@ export interface ChannelSpeaker { in: "query" | "body"; field: string; is: "lane
  *  lane-safe: they act for whoever calls and name no other session. The git broker is open to a lane for its own
  *  `target` only (P-SANDBOX.21, ADR-0826 amendment 1): a contained lane has the broker shim first on its PATH and
  *  no other git, and the target is who the checkout gate holds responsible. Amendment 2: such a call runs git in the
- *  lane's own folder only (git_broker.ts brokerScope), never in the main workspace. Left out on purpose:
+ *  lane's own folder only (git_broker.ts brokerScope), never in the main workspace; amendment 3: in the worktree the
+ *  engine created for it, when it runs in one. Left out on purpose:
  *  /api/sandbox/grant (it changes the master's sandbox). */
 export const CHANNEL_ROUTES: Readonly<Record<string, ChannelSpeaker | null>> = {
   "/api/git/exec": { in: "body", field: "target", is: "lane" },
@@ -124,6 +128,33 @@ export function channelAdmits(ch: ChannelRequest, url: URL, sessionOf: (laneId: 
   const named = speaker.in === "query" ? url.searchParams.get(speaker.field) : bodyField(ch.body, speaker.field);
   const expected = speaker.is === "lane" ? ch.laneId : sessionOf(ch.laneId);
   return named !== null && expected !== null && named === expected;
+}
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendment 3): a lane's environment without the engine's agent token. The `t` of every
+ *  LUCID_* URL is emptied (the parameter stays, so a caller that appends `&jobId=` still builds a valid URL) and any
+ *  other variable holding one of those tokens is dropped. A lane calls the engine on its channel, which engineFetch
+ *  MACs (dropping `t`), so it needs no token; with one, a call without the channel headers would act as the main
+ *  session: the git broker would run it in the main workspace. Every route a lane's tools call is a channel route;
+ *  the one agent route that is not, /api/sandbox/grant, is left out of the channel on purpose. */
+export function withoutAgentToken(env: Readonly<Record<string, string | undefined>>): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {};
+  const tokens = new Set<string>();
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || !k.startsWith("LUCID_") || !/^https?:\/\//i.test(v)) continue;
+    let url: URL;
+    try { url = new URL(v); } catch { continue; }
+    const t = url.searchParams.get("t");
+    if (!t) continue;
+    tokens.add(t);
+    url.searchParams.set("t", "");
+    out[k] = url.toString();
+  }
+  next: for (const [k, v] of Object.entries(env)) {
+    if (Object.hasOwn(out, k)) continue;
+    if (v !== undefined) for (const t of tokens) if (v.includes(t)) continue next;
+    out[k] = v;
+  }
+  return out;
 }
 
 /** `res` as the lane gets it: with the proof over the request's MAC, the status and the exact body bytes. */
