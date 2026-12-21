@@ -378,6 +378,65 @@ function osReadable(p: string): boolean {
   return /^[a-z]:\\windows(\\|$)/.test(n) || /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(n);
 }
 
+/** PURE (P-SANDBOX.21, ADR-0826): the part of an agent's environment the engine put there: its own namespaces
+ *  (`LUCID_*`: the engine's URLs, tokens and lane channel; `PI_*` and `OMP_*`: omp's settings; `ASKSAGE_*`: the AskSage
+ *  tenant, datasets, query model and persona Settings sets, amendment 3) and the vault credentials it applied or
+ *  overlaid (named by LUCID_VAULT_REDACT_NAMES). An MXC container starts from the user's default environment, which has
+ *  none of these, so they ride in its request; the rest is the user's own environment, which the container already has.
+ *  Without ASKSAGE_BASE_URL a contained session on a non-default tenant called the default endpoint.
+ *  SCANNER_PYTHON (the bundled interpreter ensureRuntimes resolves) rides too: without it the contained
+ *  security gate spawned a bare `python`, found none on the user's PATH, and blocked every tool call
+ *  fail-closed ("security scanner unavailable"). */
+export function carriedAgentEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const vault = new Set((env.LUCID_VAULT_REDACT_NAMES ?? "").split(",").filter(Boolean));
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && (/^(LUCID|PI|OMP|ASKSAGE)_/.test(k) || k === "SCANNER_PYTHON" || vault.has(k))) out[k] = v;
+  return out;
+}
+
+/** Windows refuses to start a process whose command line is longer than this many characters. */
+export const WINDOWS_COMMAND_LINE_MAX = 32_767;
+
+/** PURE (P-SANDBOX.21, ADR-0826): an upper bound on the Windows command line `argv` becomes (each argument
+ *  quoted and space-separated, each quote and backslash escaped). The agent's own argv (its extensions, overlays and
+ *  appended policy) can push a spawn whose probe passed (`--version`) past the limit; the MXC request no longer rides
+ *  argv (amendment 2). */
+export function windowsCommandLineLength(argv: readonly string[]): number {
+  let n = 0;
+  for (const a of argv) n += a.length + (a.match(/["\\]/g)?.length ?? 0) + 3;
+  return n;
+}
+
+/** PURE (P-SANDBOX.21, ADR-0826): the command-line half of the contained runtime check. The `--version` probe is
+ *  short, so it cannot show that the real spawn would not fit; a spawn over the limit fails the check by name. */
+export function windowsCommandLineVerdict(argv: readonly string[]): { ok: true } | { ok: false; reason: string } {
+  const length = windowsCommandLineLength(argv);
+  return length > WINDOWS_COMMAND_LINE_MAX ? { ok: false, reason: `the contained command line would be ${length} characters, over the Windows limit of ${WINDOWS_COMMAND_LINE_MAX}` } : { ok: true };
+}
+
+/** The main session's sandbox posture as sandbox_status records it (null: the main session has not resolved one yet). */
+export interface MainSandboxPosture { isolated: boolean; disclosed: boolean; execBlocked: string | null }
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendment 3): what a fleet lane does when the sandbox resolved an isolating runtime: it
+ *  follows the main session's actual posture. When the main session runs as the disclosed passthrough (its own runtime
+ *  check failed), the lane runs as that passthrough too; with no runtime or the Off switch both already do, before this
+ *  is asked. Otherwise (the main session is contained, its exec is blocked, or it has not started yet) the lane is
+ *  contained, and refused by name when its own check fails. Managed policy that requires isolation never lets a lane
+ *  run the passthrough. */
+export function lanePosture(main: MainSandboxPosture | null, requireIsolation: boolean): "contain" | "passthrough" {
+  return !requireIsolation && main !== null && !main.isolated && main.disclosed && main.execBlocked === null ? "passthrough" : "contain";
+}
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendments 2 and 3): why a fleet lane is refused when it must be contained (lanePosture)
+ *  but its agent cannot start inside the container (`reason`: the failed runtime check, the command-line limit
+ *  included). A lane runs outside the sandbox only when the main session itself does, so the Security panel's posture
+ *  stays true of every agent running; the refusal says what to do instead. */
+export function laneContainmentRefusal(laneId: string, runtime: "mxc" | "appcontainer", reason: string, requireIsolation: boolean): string {
+  const where = runtime === "mxc" ? "the MXC container" : "the AppContainer";
+  if (requireIsolation) return `agent "${laneId}" was not started: managed policy requires runtime isolation, but it could not start inside ${where}: ${reason}`;
+  return `agent "${laneId}" was not started: it could not start inside ${where} (${reason}), and LUCID runs an agent outside the sandbox only when the main session itself runs outside it. Fix that cause and start the agent again, or turn the Windows sandbox off in the Security panel to run every agent uncontained, disclosed.`;
+}
+
 /** What the contained agent runtime is granted (P-SANDBOX.9, ADR-0386): see `SandboxCtx`. */
 export interface AppContainerRuntimeGrants {
   grantRx: string[];

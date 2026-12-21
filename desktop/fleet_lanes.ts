@@ -26,7 +26,10 @@ import { basename, join } from "node:path";
 import { stat } from "node:fs/promises"; // P-FLEET.L16: async stat runs OFF the event loop (statSync wedged it)
 import { randomUUID } from "node:crypto";
 import { ACPClient } from "./acp.ts";
-import { endHolderProcess, HELD_BUSY_KEEP_MS, HELD_IDLE_KEEP_MS, HolderLink, holderIdentity, holderProcessAlive, type HeldLaneRecord, type HolderIdentity, type HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534)
+import { endHolderProcess, HELD_BUSY_KEEP_MS, HELD_IDLE_KEEP_MS, HolderLink, holderIdentity, holderProcessAlive, type HeldLaneRecord, type HeldSpawn, type HolderIdentity, type HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534)
+import { CHANNEL_ENV, mintChannelKey } from "../harness/omp/engine_channel.ts";
+import { LaneChannels, withoutAgentToken } from "./lane_channel.ts"; // LH-03; P-SANDBOX.21 (ADR-0826 amendment 3)
+import { isEngineWorktree, type EngineWorktree, type LaneGitScope } from "./git_broker.ts";
 // P-FLEET.L14 (ADR-0337): one definition of the interactive client's capabilities, shared with acp_backend.
 // Advertising `elicitation.form` is what lets omp reach this client for its OWN inner approval gate.
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
@@ -285,6 +288,11 @@ export interface LaneSessionRecord {
 export interface FleetLaneDeps {
   /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). */
   argv: (cwd: string) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
+  /** P-SANDBOX.21 (ADR-0826): puts a lane's spawn in the sandbox the main session uses (built by acp_backend).
+   *  `copy` is the lane runtime copy a held lane's spawn was mapped onto, else null. Throws to refuse the lane.
+   *  Amendment 3: `spawn.env` is the lane's whole environment, without the engine's agent token and with its channel
+   *  key. Absent (tests, tools): lanes run as spawned. */
+  contain?: (laneId: string, spawn: HeldSpawn, cwd: string, copy: string | null) => Promise<HeldSpawn>;
   /** The master session's current model - the lane default. */
   masterModel: () => string;
   /** P-SWITCH.2 (ADR-0404): the omp session Main holds right now, so a lane never loads it too. P-SWITCH.3
@@ -479,9 +487,16 @@ interface Lane {
   /** P-HOLDER.1: the holder that runs this lane's agent, and the turn it has in flight; null when the agent is
    *  this engine's own child. */
   held: (HolderIdentity & { holderId: string; endpoint: string; token: string; channel: string; inFlight: HeldLaneRecord["inFlight"]; runtime: string | null }) | null;
+  /** P-SANDBOX.21 (ADR-0826 amendment 3): the worktree the engine created for this lane (P-FLEET.WT1), as it recorded
+   *  it; the git broker accepts that worktree's gitfile and no other. Null for a lane in a folder of its own. */
+  worktree: EngineWorktree | null;
 }
 
 export class FleetLaneManager {
+  /** LH-03 + P-SANDBOX.21 (ADR-0826 amendment 3): the channel keys of every lane that calls the engine back on a
+   *  channel: the holders' (held lanes) or, with no holders, this manager's own (a contained lane that is this engine's
+   *  child). The engine authenticates every request against it. */
+  readonly channels: LaneChannels;
   readonly #lanes = new Map<string, Lane>();
   /** P-OWN.1: write/edit calls waiting for their terminal update, keyed lane id + NUL + toolCallId. */
   readonly #pendingWrites = new PendingWrites(1024);
@@ -498,7 +513,7 @@ export class FleetLaneManager {
   /** LH-04: lane ids whose holder is alive but did not answer a reattach, with why. Its agent may still run, so no
    *  lane is started under such an id until a reattach reaches the holder or finds it gone. */
   readonly #unreached = new Map<string, string>();
-  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
+  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
   /** The rolling pressure window admission reads. Fed by #sampler (and by any status poll that arrives
    *  between ticks), trimmed by pushSample - never a full session's history. */
   #history: PressureSample[] = [];
@@ -511,9 +526,10 @@ export class FleetLaneManager {
 
   constructor(deps: FleetLaneDeps) {
     this.#holders = deps.holders ?? null;
+    this.channels = this.#holders?.channels ?? new LaneChannels();
     this.#claims = deps.claims ?? new WriteClaims({ now: deps.now ?? Date.now });
     this.#durations = deps.history ?? new DurationHistory();
-    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
+    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
   }
 
   /** P-SWITCH.3 (ADR-0410): the hub right now. A throwing or absent dep is a nameless hub, never a crash. */
@@ -532,7 +548,7 @@ export class FleetLaneManager {
    *  ADR-0501/0502 `id`: the lane id, chosen by the caller. The controller names its lanes before they exist (a
    *  remote lane's review branch is `remote/<lane id>`) and brings a lane back after a restart under the id its
    *  controller holds. It must have the engine's own `lane-<8 hex>` shape and be free. */
-  async spawn(opts: { cwd: string; id?: string; model?: string; name?: string; supervised?: boolean; remote?: { approvalHours: number; offTask: boolean }; resume?: { sessionId: string; transcript: LaneTurnRecord[]; turns: number } }): Promise<{ ok: boolean; lane?: LaneView; reason?: string }> {
+  async spawn(opts: { cwd: string; id?: string; model?: string; name?: string; supervised?: boolean; remote?: { approvalHours: number; offTask: boolean }; resume?: { sessionId: string; transcript: LaneTurnRecord[]; turns: number }; worktree?: EngineWorktree | null }): Promise<{ ok: boolean; lane?: LaneView; reason?: string }> {
     const cwd = (opts.cwd ?? "").trim();
     if (!cwd) return { ok: false, reason: `not a directory: ""` };
     if (opts.id !== undefined && (!LANE_ID_RE.test(opts.id) || this.#lanes.has(opts.id))) return { ok: false, reason: `agent id "${opts.id}" is malformed or in use` };
@@ -613,6 +629,7 @@ export class FleetLaneManager {
       queue: [],
       stageIds: [],
       held: null,
+      worktree: opts.worktree ?? null,
     };
     // The recorded conversation, clamped like anything #record keeps: oldest turns fall off first.
     if (opts.resume) for (const turn of opts.resume.transcript.slice(-TRANSCRIPT_MAX_TURNS)) this.#record(lane, turn);
@@ -693,6 +710,7 @@ export class FleetLaneManager {
         // LH-07: sampled while the connection the holder just answered (and proved itself on) is open.
         ...holderIdentity(link.hello.pid, link.hello.childPid),
       },
+      worktree: isEngineWorktree(rec.worktree) ? rec.worktree : null, // ADR-0826 amendment 3: only a record the engine makes
     };
     // LH-03: this engine now answers the agent's calls back, which still carry the channel the first engine gave it.
     pool.channels.register(rec.laneId, rec.channel);
@@ -1337,6 +1355,13 @@ export class FleetLaneManager {
     return out;
   }
 
+  /** P-SANDBOX.21 (ADR-0826 amendments 2 and 3): where a lane's brokered git may run: its folder and the worktree the
+   *  engine created for it, if any. Null for a lane this manager does not run, or one the user stopped. */
+  laneGitScope(laneId: string): LaneGitScope | null {
+    const lane = this.#lanes.get(laneId);
+    return lane && lane.status !== "stopped" ? { folder: lane.cwd, worktree: lane.worktree } : null;
+  }
+
   /** P-AOS.1 (ADR-0452): what the fleet goal's heartbeat observes of every lane. Synchronous: a tick
    *  never awaits. `cost` is omp's cumulative session cost from the last usage_update. */
   goalLanes(): AosLaneInput[] {
@@ -1515,20 +1540,32 @@ export class FleetLaneManager {
    *  by trial is unsafe because a permissive agent acks unknown methods with an empty result. */
   async #handshake(lane: Lane, resume = false): Promise<void> {
     const pool = this.#holders;
+    // P-SANDBOX.21 (ADR-0826): a lane runs in the same sandbox as the main session (or is refused when managed
+    // policy requires one it cannot get). A held lane is contained after its spawn is mapped onto the runtime copy.
+    const contain = this.#deps.contain;
     if (pool) {
       // P-HOLDER.1: the same command, cwd and environment, owned by a holder instead of this process.
       await lane.client.startHeld(async (cmd, args, cwd, env) => {
-        const h = await pool.launch(lane.id, cmd, args, cwd, env);
+        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined);
         if (lane.status === "stopped") {
           await h.link.kill();
           throw new Error("Agent stopped during launch.");
         }
         lane.held = { holderId: h.holderId, endpoint: h.endpoint, token: h.token, channel: h.channel, pid: h.pid, childPid: h.childPid, start: h.start, childStart: h.childStart, inFlight: null, runtime: h.runtime };
+        lane.client.releaseAfterStart(h.release); // ADR-0826 amendment 2: the MXC request file goes once the agent speaks
         return h.link;
       });
     } else {
       lane.held = null;
-      lane.client.start();
+      if (contain) {
+        // ADR-0826 amendment 3: a contained lane that is this engine's own child calls back on a channel too, so the
+        // engine knows it as this lane (its git runs in its own folder); the engine's agent token is taken out of its
+        // environment (the ?t= of every LUCID_* URL), so no call of its reaches the main session's scope. Its spawn
+        // carries the whole environment, since the child gets what it says on top of the engine's own.
+        const key = mintChannelKey();
+        this.channels.register(lane.id, key);
+        await lane.client.startContained((spawn) => contain(lane.id, { ...spawn, env: { ...withoutAgentToken({ ...process.env, ...spawn.env }), [CHANNEL_ENV]: key } }, lane.cwd, null));
+      } else lane.client.start();
     }
     const init = await lane.client.request<{ agentCapabilities?: { loadSession?: boolean } }>("initialize", {
       protocolVersion: 1,
@@ -1863,6 +1900,7 @@ export class FleetLaneManager {
         sessionId: lane.sessionId, canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
         supervised: lane.supervised, autoApprove: lane.autoApprove, remote: lane.remote, hubSessionId: lane.hubSessionId, createdAt: lane.createdAt,
         consumed: lane.client.consumedOffset, lastRequestId: lane.client.lastRequestId, inFlight: lane.held.inFlight, runtime: lane.held.runtime,
+        worktree: lane.worktree,
       });
     } catch (e) {
       console.warn(`[fleet] lane ${lane.id}: its holder record was not written (${e instanceof Error ? e.message : String(e)})`);
@@ -1873,7 +1911,10 @@ export class FleetLaneManager {
    *  back. Settles once the end is confirmed and the record handled. */
   #forgetHeld(lane: Lane, stopped: Promise<boolean> = Promise.resolve(true)): Promise<void> {
     const held = lane.held;
-    if (!held) return stopped.then(() => {});
+    if (!held) {
+      if (!this.#holders) this.channels.forget(lane.id); // ADR-0826 amendment 3: a contained child's channel ends with it
+      return stopped.then(() => {});
+    }
     lane.held = null;
     const pool = this.#holders;
     // LH-05: the record goes only once the holder confirmed the end. A holder that did not is ended by its pid

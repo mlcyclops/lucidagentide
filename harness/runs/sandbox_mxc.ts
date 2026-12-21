@@ -8,8 +8,13 @@
 // HERE (presence is not capability, the bwrap doctrine).
 //
 // Facts this mapping rests on, measured on 2026-10-08 (Windows 10 19045, DACL tier, ADR-0441 spike):
-//   - `--config-base64` carries the whole request on argv, so no request file ever touches a disk the
-//     container can read, and `-- <argv>` passes the command as a vector, no re-quoting.
+//   - `-- <argv>` passes the command as a vector, no re-quoting.
+//   - P-SANDBOX.21 (ADR-0826 amendment 2): an agent's request carries the engine's tokens and vault
+//     credentials (carriedAgentEnv), and a command line is readable by any process lister and by
+//     process-creation logging. So the backend's request goes in a file (`--config <path>`, which the pinned
+//     1.0.0 executor reads once at start) that the engine writes into a folder of its own the container is never
+//     granted, and deletes once the child has read it (MxcHost.stageRequest). Only the stdio probe's request,
+//     which carries no environment, still rides argv (`--config-base64`).
 //   - the container does NOT inherit the executor's environment: proxy steering goes in `process.env`
 //     (`KEY=VALUE` strings) with `inheritDefaultEnv: true`; MXC pins TEMP to the package's own AC\Temp.
 //   - P-SANDBOX.20 (ADR-0825), measured 2026-12-18 on the base-container tier: that default environment's
@@ -111,9 +116,22 @@ export function mxcRequest(caps: ProfileCaps, ctx: SandboxCtx, tier: MxcTier): M
   };
 }
 
-/** PURE: the executor argv for a request and the command to run inside it. */
+/** PURE: the executor argv for a request carried ON the command line, and the command to run inside it. Only for
+ *  a request with no agent environment (the stdio probe, the demo's fixtures): anything an agent's environment
+ *  reaches goes through `mxcConfigFileArgs`. */
 export function mxcArgs(request: MxcRequest, argv: readonly string[]): string[] {
   return ["--config-base64", Buffer.from(JSON.stringify(request), "utf8").toString("base64"), "--", ...argv];
+}
+
+/** PURE (P-SANDBOX.21, ADR-0826 amendment 2): the executor argv for a request in the file `requestPath`. */
+export function mxcConfigFileArgs(requestPath: string, argv: readonly string[]): string[] {
+  return ["--config", requestPath, "--", ...argv];
+}
+
+/** PURE: the request file an executor argv names (`--config <path>` before the `--`), or null. */
+export function mxcRequestFileOf(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length - 1 && args[i] !== "--"; i++) if (args[i] === "--config") return args[i + 1]!;
+  return null;
 }
 
 /** The round-trip probe (ADR-0386's rule, through MXC): the smallest real container must ECHO a marker
@@ -154,6 +172,9 @@ export interface MxcHost {
   probe: (exe: string) => boolean;
   /** P-SANDBOX.WIN1: what the failed round trip measured (exit code, stderr head), for the fallback reason. */
   probeDetail?: (exe: string) => string | undefined;
+  /** P-SANDBOX.21 (ADR-0826 amendment 2): writes a request (JSON) where only the engine's account can read it and
+   *  no container is granted, and returns its path. The caller deletes it once the child has read it. */
+  stageRequest: (requestJson: string) => string;
 }
 
 /** Windows ProcessContainer via MXC. `isolates` is true: an AppContainer SID (DACL tier) or a kernel
@@ -169,6 +190,8 @@ export class MxcBackend implements SandboxBackend {
   wrap(argv: string[], caps: ProfileCaps, ctx: SandboxCtx): SandboxPlan {
     // Proxy steering rides INSIDE the request (the container does not inherit our env); the plan's env
     // stays empty so a caller that merges it into the executor's environment changes nothing.
-    return { cmd: this.host.exe, args: mxcArgs(mxcRequest(caps, ctx, this.host.tier), argv), env: {} };
+    // P-SANDBOX.21 (ADR-0826 amendment 2): the request (the agent's environment, tokens included) is a staged
+    // file, never argv.
+    return { cmd: this.host.exe, args: mxcConfigFileArgs(this.host.stageRequest(JSON.stringify(mxcRequest(caps, ctx, this.host.tier))), argv), env: {} };
   }
 }

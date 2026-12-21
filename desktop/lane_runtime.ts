@@ -8,7 +8,8 @@
 // scanner runs) used to run from the install folder, so while any held lane was alive an update could not replace
 // those files: the install-on-close watcher waited forever and an NSIS install would fail on the locked files. Now
 // the engine copies what a held lane executes into `<data root>/lane-runtime/<key>/` (same layout as `resources/`:
-// `repo/` without the big binaries in `repo/bin` except the holder, `runtimes/bun`, `runtimes/python-<os>-<arch>`),
+// `repo/` without the big binaries in `repo/bin` except the holder and the AppContainer helper, `runtimes/bun`,
+// `runtimes/python-<os>-<arch>`, and on Windows `mxc/<os>-<arch>/wxc-exec.exe` for contained lanes, P-SANDBOX.21),
 // and a held lane's command, arguments and environment are pointed at that copy. An update then replaces the install
 // folder while those lanes keep running on the copy they started from; a lane picks up the new version when it is
 // started again.
@@ -33,6 +34,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs
 import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { resolvedRepo } from "./repo_root.ts";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833): System32 tools by absolute path
 
 const COMPLETE = ".complete";
 /** P-HOLDER.3 (ADR-0606): the omp settings overlay in a copy that names the copy's Python as omp's interpreter. */
@@ -102,7 +104,8 @@ export class LaneRuntime {
   #plan(): { dirs: string[]; files: string[] } {
     return {
       dirs: ["repo", this.#pythonDir],
-      files: [join("runtimes", `bun${this.#exe}`)],
+      // P-SANDBOX.21 (ADR-0826): a contained held lane runs under the MXC executor, so the copy carries it too.
+      files: [join("runtimes", `bun${this.#exe}`), ...(this.#platform === "win32" ? [join("mxc", `${this.#platform}-${this.#arch}`, "wxc-exec.exe")] : [])],
     };
   }
 
@@ -116,10 +119,11 @@ export class LaneRuntime {
       : ["python3", "python3.12", "python"].map((n) => join(this.#pythonDir, "bin", n));
   }
 
-  /** Under `repo/bin` only the holder is copied: the rest are the IDE's own binaries (hundreds of MB). */
+  /** Under `repo/bin` only the holder and the AppContainer helper (P-SANDBOX.21, a contained held lane runs under
+   *  it) are copied: the rest are the IDE's own binaries (hundreds of MB). */
   #skip(rel: string): boolean {
     const bin = `repo${sep}bin${sep}`;
-    return rel.startsWith(bin) && rel !== `${bin}lucid-holder${this.#exe}`;
+    return rel.startsWith(bin) && rel !== `${bin}lucid-holder${this.#exe}` && rel !== `${bin}lucid-appcontainer${this.#exe}`;
   }
 
   #computeKey(): string {
@@ -131,7 +135,8 @@ export class LaneRuntime {
         if (pkg && typeof pkg === "object" && "version" in pkg && typeof pkg.version === "string") { version = pkg.version; break; }
       } catch { /* not this one */ }
     }
-    const h = createHash("sha256").update(this.resources.toLowerCase());
+    // `layout:2` (P-SANDBOX.21): copies made before the container grant and the sandbox runtimes are made again.
+    const h = createHash("sha256").update(this.resources.toLowerCase()).update("layout:2\n");
     for (const rel of [join("repo", "package.json"), join("repo", "bin", `lucid-holder${this.#exe}`), join("repo", "node_modules", ".bin", `omp${this.#exe}`), join("runtimes", `bun${this.#exe}`), join("repo", "harness", "omp", "security_extension.ts")]) {
       try { const s = statSync(join(this.resources, rel)); h.update(`${rel}:${s.size}:${Math.round(s.mtimeMs)}\n`); } catch { h.update(`${rel}:-\n`); }
     }
@@ -155,6 +160,8 @@ export class LaneRuntime {
     await mkdir(this.root, { recursive: true });
     const partial = `${dest}.partial-${process.pid}`;
     await rm(partial, { recursive: true, force: true });
+    await mkdir(partial, { recursive: true });
+    await this.#grantContainers(partial);
     const started = Date.now();
     const files: string[] = [];
     const { dirs, files: single } = this.#plan();
@@ -186,6 +193,22 @@ export class LaneRuntime {
     }
     this.#log(`[fleet] lane runtime ${this.key}: ${files.length} files, ${Math.round(bytes / 1048576)} MB copied in ${Math.round((Date.now() - started) / 1000)} s`);
     return dest;
+  }
+
+  /** P-SANDBOX.21 (ADR-0826): on Windows, the copy's root gets the read-and-execute entry for ALL APPLICATION
+   *  PACKAGES (S-1-15-2-1) that the installer puts on the install folder, inherited by every file copied in after.
+   *  A container can then list the copy's folders: an MXC read-only grant opens files but cannot list folders,
+   *  and bun lists folders to resolve modules, so a held lane could not start contained without it. A failure
+   *  is logged and the copy is still made: that lane then fails its runtime probe and follows the main session's posture (lanePosture). */
+  async #grantContainers(dir: string): Promise<void> {
+    if (this.#platform !== "win32" || process.platform !== "win32") return;
+    try {
+      const p = Bun.spawn([system32Exe("icacls.exe"), dir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)"], { stdin: "ignore", stdout: "ignore", stderr: "pipe", windowsHide: true });
+      const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+      if (code !== 0) this.#log(`[fleet] lane runtime copy: the container read grant failed (icacls exit ${code}: ${err.trim().slice(0, 200)})`);
+    } catch (e) {
+      this.#log(`[fleet] lane runtime copy: the container read grant failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   /** Every file under `rel` the copy carries (links are followed: a linked file is copied as a file). */

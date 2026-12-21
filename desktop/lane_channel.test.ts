@@ -9,7 +9,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { apiAuthorized } from "./origin_guard.ts";
-import { answerChannel, CHANNEL_ROUTES, channelAdmits, LaneChannels } from "./lane_channel.ts";
+import { answerChannel, CHANNEL_ROUTES, channelAdmits, LaneChannels, withoutAgentToken } from "./lane_channel.ts";
 import { CHANNEL_ENV, CHANNEL_MAC_HEADER, CHANNEL_NONCE_HEADER, CHANNEL_PROOF_HEADER, CHANNEL_TIME_HEADER, CHANNEL_WINDOW_MS, ChannelProofError, engineFetch, mintChannelKey } from "../harness/omp/engine_channel.ts";
 import knowledgeExtension from "../harness/omp/knowledge_extension.ts";
 
@@ -75,7 +75,7 @@ describe("the engine side", () => {
     });
     expect(auth("/api/interject/pending", true)).toBe(true);
     expect(auth("/api/kg/recall", true)).toBe(true); // listed as lane-safe
-    expect(auth("/api/git/exec", true)).toBe(false); // an agent route, but not a lane's
+    expect(auth("/api/git/exec", true)).toBe(true); // a contained lane's only git (ADR-0826 amendment 1)
     expect(auth("/api/sandbox/grant", true)).toBe(false);
     expect(auth("/api/security/approve", true)).toBe(false);
     expect(auth("/api/interject/pending", false)).toBe(false);
@@ -131,9 +131,10 @@ describe("the engine side", () => {
     expect(await status("/api/checkin", post({ from: "lane-b", to: "master", text: "hi" }))).toBe(403);
     expect(await status("/api/agent/beat", post({ session: "session-a" }))).toBe(200);
     expect(await status("/api/agent/beat", post({ session: "session-b" }))).toBe(403);
-    // The git broker is no lane's route: refused for another lane's target, and for its own.
+    // The git broker runs for the lane as itself (the checkout gate's target), never as another lane or as nobody.
+    expect(await status("/api/git/exec", post({ args: ["status"], cwd: "C:/work", target: "lane-a" }))).toBe(200);
     expect(await status("/api/git/exec", post({ args: ["add", "-A"], cwd: "C:/work", target: "lane-b" }))).toBe(403);
-    expect(await status("/api/git/exec", post({ args: ["status"], cwd: "C:/work", target: "lane-a" }))).toBe(403);
+    expect(await status("/api/git/exec", post({ args: ["add", "-A"], cwd: "C:/work" }))).toBe(403);
     expect(await status("/api/kg/recall?target=lane-b", post({ query: "x" }))).toBe(403); // a query target always names the lane
   });
 
@@ -236,5 +237,37 @@ describe("the lane side", () => {
     // An engine that never held this lane (it does not know the key) refuses, and its refusal does not verify either.
     engineAt(new LaneChannels(), ok);
     await expect(engineFetch(url, {}, env)).rejects.toBeInstanceOf(ChannelProofError);
+  });
+});
+
+// P-SANDBOX.21 (ADR-0826 amendment 3): with the engine's agent token in its environment, a lane could call the git
+// broker without its channel headers, and the engine would take the call as the main session's (the main workspace).
+describe("a lane's environment carries no agent token", () => {
+  const env = {
+    LUCID_GIT_URL: `${BASE}/api/git/exec?t=${AGENT}`, LUCID_OPENFILM_JOB_URL: `${BASE}/api/creator/openfilm/job?t=${AGENT}`,
+    LUCID_INTERJECT_URL: `${BASE}/api/interject/pending?t=${AGENT}`, LUCID_DEV_URL: BASE, LUCID_INTERJECT_TARGET: "lane-a",
+    LUCID_STASHED: AGENT, OTHER: `Bearer ${AGENT}`, Path: "C:\\x", HOME: undefined,
+  };
+
+  test("every ?t= is emptied and any other copy of the token dropped; the rest is kept", () => {
+    const out = withoutAgentToken(env);
+    expect(out).toEqual({
+      LUCID_GIT_URL: `${BASE}/api/git/exec?t=`, LUCID_OPENFILM_JOB_URL: `${BASE}/api/creator/openfilm/job?t=`,
+      LUCID_INTERJECT_URL: `${BASE}/api/interject/pending?t=`, LUCID_DEV_URL: BASE, LUCID_INTERJECT_TARGET: "lane-a", Path: "C:\\x", HOME: undefined,
+    });
+    // A caller that appends to the URL still builds a valid one.
+    expect(new URL(`${out.LUCID_OPENFILM_JOB_URL}&jobId=j1`).searchParams.get("jobId")).toBe("j1");
+  });
+
+  test("so the lane's git call without its channel is refused, and with its channel it still reaches the engine", async () => {
+    const key = mintChannelKey();
+    const channels = new LaneChannels();
+    channels.register("lane-a", key);
+    const url = withoutAgentToken(env).LUCID_GIT_URL!;
+    const body = JSON.stringify({ args: ["status"], cwd: "C:\\lane", target: "lane-a" });
+    const seen = engineAt(channels, ok);
+    expect((await fetch(url, { method: "POST", body })).status).toBe(403); // no channel headers, no token
+    expect((await engineFetch(url, { method: "POST", body }, { [CHANNEL_ENV]: key })).status).toBe(200);
+    expect(seen.every((r) => !r.url.includes(AGENT))).toBe(true);
   });
 });
