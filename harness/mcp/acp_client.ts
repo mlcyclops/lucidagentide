@@ -14,6 +14,7 @@
 // rejects, so the firewall returns an error result rather than hanging.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { absoluteProgram } from "../../desktop/exe_path.ts";
 
 /** The remote-connection spec the client spawns (a subset of RemoteAgentEntry). */
 export interface RemoteAgentConn {
@@ -161,8 +162,13 @@ export class AcpAgentClient implements RemoteAgent {
   // ── lifecycle ─────────────────────────────────────────────────────────────────────────────────────
   #ensureSession(): Promise<void> {
     if (this.#ready) return this.#ready;
+    // P-SEC.SPAWNPATH1 (ADR-0833): the remote's command by a fully qualified path. A bare name is taken from PATH's
+    // absolute entries (Windows would look in `cwd` first, a folder the remote's agent may write); a relative path
+    // or an uninstalled name rejects before anything runs, and is retried on the next call (#ready stays unset).
+    let command: string;
+    try { command = absoluteProgram(this.conn.command); } catch (e) { return Promise.reject(e); }
     this.#ready = (async () => {
-      this.#start();
+      this.#start(command);
       await this.#request("initialize", {
         protocolVersion: 1,
         // Least privilege: never offer the remote our client-side filesystem.
@@ -180,9 +186,9 @@ export class AcpAgentClient implements RemoteAgent {
     return this.#ready;
   }
 
-  #start(): void {
+  #start(command: string): void {
     if (this.#proc) return;
-    const proc = spawn(this.conn.command, this.conn.args, {
+    const proc = spawn(command, this.conn.args, {
       cwd: this.conn.cwd ?? process.cwd(),
       env: { ...process.env, ...(this.conn.env ?? {}) },
       stdio: ["pipe", "pipe", "pipe"],

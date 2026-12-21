@@ -46,7 +46,7 @@ import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
 import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { gatePath, gateRefusal, repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
-import { addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
+import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
@@ -69,14 +69,18 @@ import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withS
 import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
 import { resolveStartupModel } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
 import { isLocalModel, providerAllowedOnPlatform, providerPrefixOf } from "./renderer/model_families.ts"; // P-MODEL.6: platform-bound providers
-import { providerAuth, typesafeKeySet, type ProviderAuth } from "./auth_status.ts";
+import { GATEWAY, MAJORS, OTHERS, providerAuth, typesafeKeySet, type ProviderAuth } from "./auth_status.ts";
+import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831): one active account per provider at every spawn
+// P-ACCT.2 (ADR-0831): omp's own usage-limit matcher (the one its account rotation uses). Static on purpose: a
+// rename in omp fails the build and acp_backend_recovery.test.ts, instead of silently never offering the switch.
+import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
 import { parseGoalVerdict } from "./goal_verdict.ts";
 import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
-import { HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
+import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
 import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
 import { PulseTracker, oldestCallStart, pulseVerdict, stoppedCallNote, type SubagentSignal } from "./call_pulse.ts"; // P-LIVENESS.1 (ADR-0418)
@@ -265,6 +269,10 @@ const IMG2THREEJS_EXT = repoAsset("harness", "omp", "img2threejs_extension.ts");
 // LUCID_STREAM_BEAT_URL is absent.
 const STREAM_BEAT_EXT = repoAsset("harness", "omp", "stream_beat_extension.ts");
 const STREAM_BEAT_ARGS: readonly string[] = existsSync(STREAM_BEAT_EXT) ? ["-e", STREAM_BEAT_EXT] : [];
+// P-USAGE.1 (ADR-0790): forwards each provider response's rate-limit headers (only those) to the status-bar usage
+// meter. Master AND lanes. Fail-soft, self-skips when LUCID_USAGE_REPORT_URL is absent.
+const USAGE_CAPTURE_EXT = repoAsset("harness", "omp", "usage_capture_extension.ts");
+const USAGE_CAPTURE_ARGS: readonly string[] = existsSync(USAGE_CAPTURE_EXT) ? ["-e", USAGE_CAPTURE_EXT] : [];
 // P-TASK.3/4 (ADR-0028): config overlay that turns ON task isolation (mode: auto) so subagents
 // can run isolated and return a reviewable patch — containing the blast radius of a bad tool call.
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
@@ -277,6 +285,7 @@ const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
  *  saved TYPESAFE_API_KEY, omp's default `auto` would route judgments to api.typesafe.ai, which under
  *  lockdown is CUI backflow, so "could not pin" must never degrade to "unpinned". */
 async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<string[]> {
+  enforceOneActiveAccounts();
   const args = existsSync(ACP_CONFIG) ? ["--config", ACP_CONFIG] : [];
   const overlay = judgmentOverlayFile();
   const plan = judgePlan();
@@ -300,6 +309,16 @@ async function ompConfigArgs(workspace: string = currentWorkspace()): Promise<st
   const perCallFile = perCallModelOverlayFile();
   writePerCallModelOverlay(perCallFile, perCallModelView().effective);
   return [...args, "--config", overlay, "--config", roles, "--config", windowFile, "--config", perCallFile, "--config", await writeShoppingSkillsOverlay(workspace)];
+}
+
+/** P-ACCT.2 (ADR-0831): before any omp child starts (master, util, fleet lane; and at engine start, dev.ts),
+ *  leave each provider ONE active OAuth account: the one LUCID has on record, the rest parked, losslessly.
+ *  Otherwise a login that landed outside the broker's exit handler would let omp rotate accounts on its own. */
+export function enforceOneActiveAccounts(): void {
+  const providers = [...GATEWAY, ...MAJORS, ...OTHERS];
+  for (const r of enforceOneActiveOauth((vaultId) => { const prov = providers.find((x) => x.oauthId === vaultId); return prov ? activeAccountId(prov.id) : undefined; })) {
+    console.log(`[accounts] ${r.provider}: ${r.parked} extra active account(s) parked; one active account kept`);
+  }
 }
 
 /** P-MODEL.11 (ADR-0602): the stored per-call model choice under the LIVE lock and managed model policy. One
@@ -442,7 +461,7 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
 
@@ -605,12 +624,13 @@ export type ChatEvent =
   | { type: "goal-report"; path: string; summary: string; markdown: string }
   // P-NORESP.1: the model produced NOTHING (no token/thinking/tool) without erroring — a silent failure,
   // typically an overloaded/oversubscribed gov model. The UI surfaces it + recommends a fallback model.
-  | { type: "no-response"; model: string; stopReason?: string; reason?: string }
+  // P-ACCT.2 (ADR-0831): `usageLimit` - the error is a provider usage limit (omp's matcher, on the FULL error).
+  | { type: "no-response"; model: string; stopReason?: string; reason?: string; usageLimit?: boolean }
   // P-HEALTH.1: the harness acted on this session BY ITSELF - it probed a silent turn with the canned
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
-  | { type: "done"; text?: string }; // text = the authoritative full assistant reply (reconciles lossy streaming)
+  | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
 // "Open in editor" need an ABSOLUTE path, so resolve any relative path against the workspace (a path that
@@ -766,7 +786,7 @@ class Backend {
   progressView(now = Date.now()): ProgressView {
     return progressView({
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt,
+      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt, compacting: this.compaction.active,
       stepsDone: this.stepsDone, stepsOpen: pendingSnapshot(this.openCalls, now), lastHealth: this.lastHealth,
       model: this.activeModel(), scope: this.sessionId ?? "", history: this.durations, now, // P-PROGRESS.4: the session keys its own history
       toolNameOf: (label) => { for (const [id, c] of this.openCalls) if (c.label === label) return this.toolNames.get(id); return undefined; },
@@ -1014,9 +1034,13 @@ class Backend {
         else mxcFallback = o.fallback;
       }
     }
+    // P-SEC.SPAWNPATH1 (ADR-0833): with no usable bundled helper, resolveBackend locates `lucid-appcontainer` on
+    // PATH's absolute entries (the dev loop) and spawns that absolute path, never the bare name in the workspace.
+    // A bundled helper held back (Off switch, loopback missing) is not swapped for a PATH copy: locate finds none.
     const res = resolveBackend({
       requireIsolation: managedRequireIsolation(managedConfig().config),
       appContainerHelper: acUsable ? acHelper! : undefined,
+      locate: acBundled && !acUsable ? () => null : undefined,
       mxc,
       mxcFallback,
       helperFallback,
@@ -1148,7 +1172,7 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
         const spawnPlan = await this.resolveSandboxPlan(ompArgv);
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
@@ -1162,7 +1186,13 @@ class Backend {
         const wsSecrets = workspaceSecretEnv(wsCwd);
         const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) }, spawnPlan.contained ? { windowsHide: true } : {});
         acp.onNotify = (method, params) => {
-          if (method !== "session/update") return;
+          if (method !== "session/update") {
+            if (this.acp === acp && !this.replaying && this.streamArm && this.compaction.observe(method, params?.sessionId, this.sessionId)) {
+              this.streamArm();
+              this.progressTick?.();
+            }
+            return;
+          }
           const u = params?.update ?? params;
           // P-LOC.5: exclude history and shared utility sessions, whose model is not Main's.
           const notificationSessionId = typeof params?.sessionId === "string" ? params.sessionId : this.sessionId;
@@ -1869,6 +1899,8 @@ class Backend {
     if (cancelId && this.acp && !this.acp.isDead) { try { this.acp.notify("session/cancel", { sessionId: cancelId }); } catch { /* best-effort */ } }
     if (this.turnSink && this.listener === this.turnSink) { this.listener = null; this.turnStartedAtMs = null; }
     this.turnSink = null;
+    this.streamArm = null;
+    this.compaction.reset();
     this.askActive = false;
     this.openCalls.clear();
     this.aiLoc.clear();
@@ -1928,6 +1960,7 @@ class Backend {
     for (const [, fn] of this.permPending) fn(null);
     this.permPending.clear(); this.pendingPerms = 0; this.askActive = false;
     this.openCalls.clear();
+    this.compaction.reset();
     this.aiLoc.clear(); // P-STALL.2: a respawn orphans any tracked calls
   }
 
@@ -1978,7 +2011,7 @@ class Backend {
       // session is alive.
       this.healthActivityAt = silentSince;
       this.healthEpisode = onActivity(this.healthEpisode, silentSince);
-      if (this.pendingPerms > 0) return;
+      if (this.pendingPerms > 0 || this.compaction.active) return;
       const notify = () => {
         try { onEvent({ type: "slow", waitedMs: Date.now() - silentSince, pending: pendingSnapshot(this.openCalls, Date.now()) }); } catch { /* stream gone, the turn continues server-side */ }
         slow = setTimeout(notify, Backend.SLOW_NOTICE_MS);
@@ -2139,7 +2172,10 @@ class Backend {
       }
       if (this.listener === sink) { this.listener = null; this.turnStartedAtMs = null; }
       if (this.turnSink === sink) this.turnSink = null;
-      if (this.streamArm === arm) this.streamArm = null;
+      if (this.streamArm === arm) {
+        this.streamArm = null;
+        this.compaction.reset();
+      }
     }
     if (this.recoveryTurn !== turn) return;
     // P-NORESP.1: the turn produced NO content at all (no token/thinking/tool) — either a silent empty
@@ -2147,13 +2183,19 @@ class Backend {
     // returning HTTP 429/5xx, or Claude Fable 5 erroring). Both leave the user with nothing, so surface a
     // notice that names the provider + recommends a fallback model. `reason` carries the error when it threw.
     // (A deliberate lockdown block already printed its reason above and is excluded.)
+    // P-ACCT.2 (ADR-0831): classified HERE, on the full error (the renderer only ever sees 200 characters).
+    const usageLimit = errored && !lockBlocked && !!failMsg && matchesUsageLimitText(failMsg);
     if (!sawOutput && !lockBlocked) {
       this.turnDiag(`prompt.no-response session=${this.sessionId} model=${this.activeModel()} stopReason=${lastStopReason ?? "?"} errored=${errored}`);
-      onEvent({ type: "no-response", model: this.activeModel(), stopReason: lastStopReason, reason: errored ? failMsg?.slice(0, 200) : undefined });
+      onEvent({ type: "no-response", model: this.activeModel(), stopReason: lastStopReason, reason: errored ? failMsg?.slice(0, 200) : undefined, ...(usageLimit ? { usageLimit } : {}) });
     }
     // Carry the FULL accumulated reply on `done` so the UI can reconcile a lossy live stream (if some
     // token chunks didn't reach the browser, the turn still renders the complete final answer on settle).
-    turn.finish();
+    // P-ACCT.2 (ADR-0831): `done` also names the model the turn ran on, and a turn that died of a usage limit
+    // AFTER output (mid-run, after some tool calls) says so, so the renderer can offer the provider's other
+    // account under the partial answer.
+    const model = this.activeModel();
+    turn.finish({ ...(model ? { model } : {}), ...(usageLimit && sawOutput ? { usageLimit } : {}) });
     void learnFromTurn(text, turn.text, (sys, usr) => this.complete(sys, usr)); // best-effort
     // ADR-0009 Phase B (issue #12): capture the turn for traceability. Sanitized + sha only,
     // GUI-side (can't co-write DuckDB); fully guarded so it never affects the chat.
@@ -2707,6 +2749,7 @@ class Backend {
   // genuinely running a long build is never probed (a note interleaved into a running call is noise) and
   // never canceled (ADR-0263 removed the wall-clock kill precisely because it destroyed that work).
   // Only a DEAD child overrides, and that is evidence rather than a guess about how long work may take.
+  private readonly compaction = new CompactionWatch();
   private healthEpisode: HealthEpisode = newEpisode(Date.now());
   private healthActivityAt = Date.now();
   /** P-HEALTH.3: the running turn's activity clock (its `arm`), so a streaming beat can reset it. */
@@ -2733,7 +2776,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     return { action: v.action, silentMs: v.silentMs, reason: v.reason, pending: pendingSnapshot(this.openCalls, now), last: this.lastHealth, exhausted: this.ladderExhausted(v, input), dead: input.dead };
@@ -2747,7 +2790,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     if (v.action !== "probe" && v.action !== "recover") {
@@ -2914,7 +2957,7 @@ class Backend {
    *  child, or a turn silent past recoverMs with no tool call open). */
   private ladderExhausted(v: HealthVerdict, i: HealthInput): boolean {
     if (v.action !== "quiet" || i.episode.recovers < HEALTH_DEFAULTS.maxRecovers) return false;
-    return i.dead || (i.busy && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
+    return i.dead || (i.busy && !i.compacting && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
   }
 
   /** Configure where recovery bookkeeping goes. dev.ts wires the last-session persister (it owns PORT);

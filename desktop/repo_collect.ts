@@ -19,6 +19,7 @@ import { cloneRepo, currentWorkspace, isGitRepo, wsName } from "./workspace.ts";
 import { buildRepoActivity, parseRemoteUrl, type PrStatus, type RemoteRef, type RepoActivity, type RepoRaw } from "../harness/brief/repo_activity.ts";
 import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
+import { requireProgram } from "./exe_path.ts";
 
 export interface ReportRepo { path: string; name: string; isGit: boolean; remoteUrl: string; host: string; isGitHub: boolean; lastActive: number }
 /** `sinceDays` (P-REPORTS.FIT1, ADR-0701): the report period; commits, the diff totals and merged PRs all
@@ -112,7 +113,7 @@ export async function ghAvailable(): Promise<boolean> {
   if (ghCache && now - ghCache.at < 60_000) return ghCache.ok;
   let ok = false;
   try {
-    const p = Bun.spawn(["gh", "auth", "status"], { stdout: "ignore", stderr: "ignore" });
+    const p = Bun.spawn([requireProgram("gh"), "auth", "status"], { stdout: "ignore", stderr: "ignore" });
     const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, 6_000);
     ok = (await p.exited) === 0;
     clearTimeout(timer);
@@ -182,10 +183,11 @@ async function windowDiff(repo: string, since: string): Promise<{ numstat: strin
   return { numstat: ns.out, nameStatus: nst.out };
 }
 
-/** Run `gh` non-blocking (async), timeout-bounded like gitOut. */
-async function ghOut(repo: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+/** Run `gh` non-blocking (async), timeout-bounded like gitOut. `repo` is the user's repo, a folder anything may
+ *  have written to, so gh is named by its absolute PATH location (P-SEC.SPAWNPATH1, ADR-0833), never bare. */
+export async function ghOut(repo: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   try {
-    const p = Bun.spawn(["gh", ...args], { cwd: repo, stdout: "pipe", stderr: "ignore" });
+    const p = Bun.spawn([requireProgram("gh"), ...args], { cwd: repo, stdout: "pipe", stderr: "ignore" });
     const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, FETCH_TIMEOUT_MS);
     const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     clearTimeout(timer);

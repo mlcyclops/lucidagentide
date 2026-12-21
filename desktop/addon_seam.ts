@@ -19,6 +19,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { requireProgram } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833): bun from PATH, never the connector's folder
 import { repoAsset } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): never import.meta.dir
 
 /** The add-on checkout root: env override first, else the documented sibling folder.
@@ -60,7 +61,7 @@ export function runConnector(name: string, verb: string, artifactFile: string, t
   const st = connectorStatus(name);
   if (!st.installed || !st.dir) return { ok: false, detail: st.note };
   try {
-    const proc = Bun.spawnSync(["bun", join(st.dir, "src", "cli.ts"), verb, "--file", artifactFile], {
+    const proc = Bun.spawnSync([requireProgram("bun"), join(st.dir, "src", "cli.ts"), verb, "--file", artifactFile], {
       cwd: st.dir,
       stdout: "pipe",
       stderr: "pipe",
@@ -105,7 +106,7 @@ export async function runConnectorReply(name: string, verb: string, artifactFile
   if (!st.installed || !st.dir) return { ok: false, detail: st.note, reply: null };
   const dir = resolve(st.dir); // a relative LUCID_ADDON_DIR must not be re-resolved against the child's cwd
   try {
-    const proc = Bun.spawn(["bun", join(dir, "src", "cli.ts"), verb, "--file", artifactFile], {
+    const proc = Bun.spawn([requireProgram("bun"), join(dir, "src", "cli.ts"), verb, "--file", artifactFile], {
       cwd: dir,
       stdout: "pipe",
       stderr: "pipe",
