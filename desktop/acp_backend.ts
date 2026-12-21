@@ -1034,9 +1034,13 @@ class Backend {
         else mxcFallback = o.fallback;
       }
     }
+    // P-SEC.SPAWNPATH1 (ADR-0833): with no usable bundled helper, resolveBackend locates `lucid-appcontainer` on
+    // PATH's absolute entries (the dev loop) and spawns that absolute path, never the bare name in the workspace.
+    // A bundled helper held back (Off switch, loopback missing) is not swapped for a PATH copy: locate finds none.
     const res = resolveBackend({
       requireIsolation: managedRequireIsolation(managedConfig().config),
       appContainerHelper: acUsable ? acHelper! : undefined,
+      locate: acBundled && !acUsable ? () => null : undefined,
       mxc,
       mxcFallback,
       helperFallback,

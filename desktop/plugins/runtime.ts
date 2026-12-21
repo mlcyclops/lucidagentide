@@ -32,6 +32,7 @@ import { createServer } from "node:net";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { payloadHashProblem, safeRelPath, type DaemonEntry, type PluginManifest, type ServerEntry, type WebEntry } from "../../harness/plugins/package.ts";
 import { formatSquatter, ownerProbeSpec, parseOwnerProbe } from "../port_guard.ts";
+import { system32Exe } from "../exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { recordBlock } from "../security_log.ts";
 import { uninstallPlugin } from "./install.ts";
 import { listInstalled, pluginDataDir, pluginsRoot, readInstalled, type InstalledPlugin } from "./installed.ts";
@@ -221,7 +222,7 @@ function killTree(proc: ChildProcess, platform: string, sync: boolean): void {
   const pid = proc.pid;
   if (pid === undefined || proc.exitCode !== null || proc.signalCode !== null) return;
   if (platform === "win32") {
-    const tk = join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
+    const tk = system32Exe("taskkill.exe");
     const args = ["/PID", String(pid), "/T", "/F"];
     if (sync) spawnSync(tk, args, { windowsHide: true, stdio: "ignore", timeout: 10_000 });
     else spawn(tk, args, { windowsHide: true, stdio: "ignore" }).on("error", () => { try { proc.kill(); } catch { /* gone */ } });

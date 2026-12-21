@@ -24,6 +24,8 @@
 // Title/label text rides ENV VARS (win32) or a single argv element (darwin/linux): caller text is
 // never spliced into a shell-parsed string, so a hostile title cannot break out of the script.
 
+import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+
 export interface NativePickOpts {
   title?: string;
   buttonLabel?: string;
@@ -207,7 +209,7 @@ export async function runToText(argv: string[], opts: { stdinText?: string; env?
 async function winPick(opts: NativePickOpts): Promise<NativePickResult> {
   // -Sta: IFileOpenDialog needs a single-threaded apartment (5.1's console default, pinned anyway).
   const r = await runToText(
-    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Sta", "-ExecutionPolicy", "Bypass", "-Command", "-"],
+    [powershellExe(), "-NoProfile", "-NonInteractive", "-Sta", "-ExecutionPolicy", "Bypass", "-Command", "-"],
     { stdinText: winPickScript(), env: { LUCID_PICK_TITLE: opts.title ?? "Choose a folder", LUCID_PICK_OK: opts.buttonLabel ?? "" } },
   );
   const parsed = parseWinPick(r.stdout);
