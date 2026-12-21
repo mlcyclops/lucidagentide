@@ -1,5 +1,7 @@
 //! MCP servers of running plugins (registry replaces the TS module-global Map).
 
+use std::collections::BTreeMap;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvVar {
     pub name: String,
@@ -15,20 +17,22 @@ pub struct PluginMcpServer {
 }
 
 #[derive(Debug, Default)]
-pub struct PluginMcpRegistry {}
+pub struct PluginMcpRegistry {
+    registered: BTreeMap<String, PluginMcpServer>,
+}
 
 impl PluginMcpRegistry {
-    pub fn set(&mut self, _id: &str, _server: PluginMcpServer) {
-        todo!()
+    pub fn set(&mut self, id: &str, server: PluginMcpServer) {
+        self.registered.insert(id.to_string(), server);
     }
 
     /// Whether anything was registered under `id`.
-    pub fn remove(&mut self, _id: &str) -> bool {
-        todo!()
+    pub fn remove(&mut self, id: &str) -> bool {
+        self.registered.remove(id).is_some()
     }
 
     /// Servers in id order (byte order; TS used localeCompare).
     pub fn servers(&self) -> Vec<PluginMcpServer> {
-        todo!()
+        self.registered.values().cloned().collect()
     }
 }
