@@ -7063,6 +7063,14 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 
 - ADR-0821: pin Bun for CI. Check the observed heartbeat generation and age against the clock interval of the status read, not a same-second assumption. No change to the relay runtime. Require fresh CI results.
 - ADR-0822: preserve the actual relay profile and provider selection on both Cargo layouts. Rebuild the paired revision before qualifying media.
+
+## 2026-12-21: Meet #874 review fixes (ADR-0810 revision)
+
+- A certificate server refusal no longer strands a protected enrollment in `signing`. A lost answer is listed for admins (`reconcile` in `/v1/admin/pending`, the Console's enrollments page) and resolved with `POST /v1/admin/enrollment/resolve`.
+- Stop wakes event-feed long polls and saves state after a drain timeout too. The start gate (`current --start`) and `activate` no longer read host loader bytes; `stage` still does. Installs from before signed releases are adopted (Linux program file, Docker `lucid-relay-local:<version>`). Runbook: `native/lucid-relay/docs/meet-release-runbook.md`.
+- Legacy receipt-less enrollment is replaced by a newer request again; a concurrent legacy enroll answers 503. The relay unit test job runs every test target and the release tool's offline tests.
+- Next: rebuild both profiles and re-sign any inventory after rebasing on #884's lockfile; a patched-host upgrade drill and an existing-install migration on an isolated host. No deployment.
+
 ## P-MODEL.12 (ADR-0828): omp 19.6.0 and GPT-6.3 Astra
 - **shipped (2026-12-13):** omp 19.6.0 (GPT-6.3 Astra on openai, openai-codex, opencode-zen, openrouter, vercel-ai-gateway); the MCP and artifact gates take omp's audio and video blocks and pass neither; R-07 at 104 ids; $8/$40 price row for GPT-6.2/6.3 Astra, a picker card, 6.3 Astra the GPT default when listed; `make demo-P-MODEL.12`.
 - **shipped (2026-12-16):** Main and fleet wait for compaction to finish instead of restarting after seven quiet minutes; a fleet restart preserves partial output and offers Retry once the agent is ready (ADR-0828 item 7).

@@ -393,7 +393,7 @@ impl Host {
         s("curl", "while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then out=$2; fi; shift; done\ncp \"$STUB_DIR/fake-relay\" \"$out\"");
         s(
             "docker",
-            "case \"$1\" in\nbuild) if [ -f \"${@: -1}/lucid-relay-run\" ]; then cp -R \"${@: -1}\" \"$STUB_DIR/built\"; fi; exit 0 ;;\nversion|image) exit 0 ;;\nvolume) [ \"$2\" = inspect ] && exit 1; exit 0 ;;\ncompose) [[ \"$*\" == *fleet\\ status* ]] && { echo 'Relay fingerprint: 0a1b'; exit 0; }; [[ \"$*\" == *exec* ]] && exit 1; exit 0 ;;\nrun)\n  if [[ \"$*\" == *\" test -e \"* ]]; then exit 1; fi\n  if [[ \"$*\" == *\"cat > \"* ]]; then cat >\"$STUB_DIR/vol/$(basename \"${@: -1}\")\"; exit 0; fi\n  if [[ \"$*\" == *deploy.env ]]; then printf 'HOST=relay.example.org\\nTURN_HOST=turn.example.org\\nCLIENTS=\\nPKI=console\\n'; exit 0; fi\n  if [[ \"$*\" == *turn.secret ]]; then echo 00ff; exit 0; fi\n  exit 0 ;;\nesac\nexit 0",
+            "case \"$1\" in\nbuild) if [ -f \"${@: -1}/lucid-relay-run\" ]; then cp -R \"${@: -1}\" \"$STUB_DIR/built\"; fi; exit 0 ;;\nversion) exit 0 ;;\nimage) [ \"$2\" = inspect ] && echo sha256:1111; exit 0 ;;\nvolume) [ \"$2\" = inspect ] && exit 1; exit 0 ;;\ncompose) [[ \"$*\" == *fleet\\ status* ]] && { echo 'Relay fingerprint: 0a1b'; exit 0; }; [[ \"$*\" == *exec* ]] && exit 1; exit 0 ;;\nrun)\n  if [[ \"$*\" == *\" test -e \"* ]]; then exit 1; fi\n  if [[ \"$*\" == *\"cat > \"* ]]; then cat >\"$STUB_DIR/vol/$(basename \"${@: -1}\")\"; exit 0; fi\n  if [[ \"$*\" == *deploy.env ]]; then printf 'HOST=relay.example.org\\nTURN_HOST=turn.example.org\\nCLIENTS=\\nPKI=console\\n'; exit 0; fi\n  if [[ \"$*\" == *turn.secret ]]; then echo 00ff; exit 0; fi\n  exit 0 ;;\nesac\nexit 0",
         );
         // The stub host does not have a native executable. Exercise installer sequencing
         // here; deploy/test_meet_release.py checks real binaries and signatures separately.
@@ -414,6 +414,19 @@ if sys.argv[1] == 'verify-image':
     sys.exit(0 if (Path(os.environ['STUB_DIR']) / 'built' / option('--pin') / 'lucid-relay').is_file() else 1)
 store = Path(option('--out'))
 link = store.parent / 'lucid-relay'
+if sys.argv[1] == 'adopt':
+    import hashlib
+    sha = hashlib.sha256(link.read_bytes()).hexdigest()
+    keep = store.parent / 'legacy' / sha / 'lucid-relay'
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(link, keep)
+    print(sha)
+    sys.exit(0)
+if sys.argv[1] == 'restore':
+    link.unlink()
+    shutil.copyfile(store.parent / 'legacy' / option('--legacy') / 'lucid-relay', link)
+    link.chmod(0o755)
+    sys.exit(0)
 if sys.argv[1] == 'current':
     print(link.resolve(strict=True).parent.name)
 else:
@@ -598,6 +611,56 @@ fn meet_linux_failed_switch_restores_the_entire_previous_release_without_restart
     assert_eq!(link.canonicalize().unwrap(), old);
     assert!(log.contains("systemctl stop lucid-meet-relay"), "{log}");
     assert_eq!(log.matches("systemctl restart coturn lucid-meet-turn-cert.path lucid-meet-relay").count(), 1);
+}
+
+/// A program installed before signed releases (a regular file) is adopted: its verified copy is the restore point,
+/// it serves as the program when it is the expected one (no download), and the signed release link replaces it.
+#[test]
+fn meet_linux_adopts_a_program_installed_before_signed_releases() {
+    let Some(h) = Host::new(true) else { return };
+    let prog = h.root.join("opt/lucid-meet/lucid-relay");
+    std::fs::create_dir_all(prog.parent().unwrap()).unwrap();
+    std::fs::copy(h.dir.join("fake-relay"), &prog).unwrap();
+    let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), MEET_LINUX, &["--code-file", &h.code_file()]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains(&format!("Adopting the relay program installed before signed releases (SHA-256 {})", h.prog_sha)), "{out}");
+    assert!(prog.is_symlink() && !log.contains("curl -"), "{log}");
+    assert!(h.root.join(format!("opt/lucid-meet/legacy/{}/lucid-relay", h.prog_sha)).is_file());
+    assert!(h.file("/etc/systemd/system/lucid-meet-relay.service").contains("lucid-relay-release.py current --start "));
+}
+
+/// A failed first signed start puts the adopted program back in place of the release link.
+#[test]
+fn meet_linux_failed_first_signed_start_restores_the_adopted_program() {
+    let Some(h) = Host::new(true) else { return };
+    let prog = h.root.join("opt/lucid-meet/lucid-relay");
+    std::fs::create_dir_all(prog.parent().unwrap()).unwrap();
+    std::fs::copy(h.dir.join("fake-relay"), &prog).unwrap();
+    std::fs::write(h.dir.join("start-fail"), "").unwrap();
+    let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), MEET_LINUX, &["--code-file", &h.code_file()]);
+    assert_ne!(rc, 0, "{out}");
+    assert!(log.contains("systemctl stop lucid-meet-relay"), "{log}");
+    assert!(!prog.is_symlink() && std::fs::read(&prog).unwrap() == std::fs::read(h.dir.join("fake-relay")).unwrap(), "{log}");
+}
+
+/// A Docker install from before signed releases (`lucid-relay-local:<version>`) is adopted, not refused; any other
+/// recorded image still is.
+#[test]
+fn docker_adopts_an_image_installed_before_signed_releases() {
+    let Some(h) = Host::new(true) else { return };
+    let body = MEET_DOCKER.replace("@DEBIAN_DIGEST@", &format!("sha256:{}", "0".repeat(64)));
+    let d = h.root.join("opt/lucid-relay-docker/meet");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("image"), "lucid-relay-local:0.99.7.9\n").unwrap();
+    std::fs::write(d.join("deployed-by"), "installed\n").unwrap();
+    let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &h.code_file()]);
+    assert_eq!(rc, 0, "{out}\n{log}");
+    assert!(out.contains("Adopting the relay image installed before signed releases (lucid-relay-local:0.99.7.9)."), "{out}");
+    assert_eq!(h.file("/opt/lucid-relay-docker/meet/image"), format!("lucid-relay-local:{}\n", "a".repeat(64)));
+    std::fs::write(d.join("image"), "someone/else:latest\n").unwrap();
+    let (rc, out, _) = h.run(&h.served(CONSOLE, "0.2.0"), &body, &["--code-file", &h.code_file()]);
+    assert_eq!(rc, 1);
+    assert!(out.contains("Unmanaged image: validate a restore point first."), "{out}");
 }
 
 // Run just the input gate, including on Git Bash where there is no util-linux stub host.

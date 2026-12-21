@@ -160,6 +160,7 @@ pub static GATE: &[(&str, &str, Class)] = &[
     ("POST", "/v1/enroll", S),
     ("POST", "/v1/admin/approve", S),
     ("POST", "/v1/admin/enrolled", S),
+    ("POST", "/v1/admin/enrollment/resolve", S),
     ("POST", "/v1/admin/seeded", S),
     ("POST", "/v1/admin/invite", S),
     ("POST", "/v1/admin/organizations", S),

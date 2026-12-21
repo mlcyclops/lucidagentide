@@ -65,14 +65,58 @@ class PageTests(ReleaseTest):
         with self.assertRaises(ValueError):
             release.page_digest(self.pages)
 
+    def signed_release(self, root, signing_key, loader="0" * 64):
+        """A well-formed signed release of stand-in files (no native program), its inventory SHA-256."""
+        for name in release.payload_names([]):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode() if name in release.ASSETS else b"stand-in " + name.encode())
+        raw = release.canonical({"format": "lucid-meet-release-v1", "profile": "standard", "build": {"revision": "0" * 40},
+                                 "dlls": [], "system": {"/usr/lib/stand-in-loader.so": loader},
+                                 "files": {name: release.digest(root / name) for name in release.payload_names([])}})
+        (root / release.INVENTORY).write_bytes(raw)
+        subprocess.run(["openssl", "dgst", "-sha256", "-sign", signing_key, "-out", root / release.SIGNATURE],
+                       input=raw, check=True)
+        return hashlib.sha256(raw).hexdigest()
+
     def test_bad_signature_fails_even_if_digest_matches(self):
         _, key = self.keys("trusted")
-        raw = b"{}\n"
-        (self.base / release.INVENTORY).write_bytes(raw)
-        (self.base / release.SIGNATURE).write_bytes(b"invalid")
-        self.cli("verify", "--media", self.base, "--key", key, "--pin", hashlib.sha256(raw).hexdigest(),
-                 "--profile", "standard", refused="release refused")
+        other, _ = self.keys("other")
+        media = self.base / "media"
+        pin = self.signed_release(media, other)
+        self.cli("verify", "--media", media, "--key", key, "--pin", pin, "--profile", "standard",
+                 refused="inventory signature does not verify with the trusted key")
 
+    @unittest.skipUnless(os.name == "posix", "release links and adoption are Linux installation steps")
+    def test_start_gate_ignores_host_loader_bytes_and_adoption_keeps_a_restore_point(self):
+        private, key = self.keys("trusted")
+        trust = ["--key", key, "--profile", "standard"]
+        store = self.base / "opt" / "releases"
+        store.mkdir(parents=True)
+        pin = self.signed_release(store / "pending", private)
+        (store / "pending").rename(store / pin)
+        program = self.base / "opt" / release.PROGRAM
+        # A program installed before signed releases: refused by activation until adopted.
+        program.write_bytes(b"pre-release program")
+        program.chmod(0o755)
+        self.cli("activate", *trust, "--out", store, "--pin", pin, refused="adopt")
+        legacy = self.cli("adopt", *trust, "--out", store)
+        self.assertEqual(legacy, hashlib.sha256(b"pre-release program").hexdigest())
+        self.cli("activate", *trust, "--out", store, "--pin", pin)
+        self.assertTrue(program.is_symlink())
+        # The stand-in loader digest matches nothing on this host: only the start gate passes.
+        self.assertEqual(self.cli("current", *trust, "--out", store, "--start"), pin)
+        self.cli("current", *trust, "--out", store, refused="release refused")
+        pin_file = self.base / "meet.sha256"
+        pin_file.write_text("f" * 64 + "\n")
+        self.cli("current", *trust, "--out", store, "--start", "--pin-file", pin_file, refused="installed release not approved")
+        (store / pin / "web/web.js").write_bytes(b"tampered")
+        self.cli("current", *trust, "--out", store, "--start", refused="digest mismatch")
+        self.cli("restore", *trust, "--out", store, "--legacy", legacy)
+        self.assertFalse(program.is_symlink())
+        self.assertEqual(program.read_bytes(), b"pre-release program")
+        program.chmod(0o777)
+        self.cli("adopt", *trust, "--out", store, refused="not a protected program file")
 
     def test_https_both_ports_must_serve_the_approved_worker(self):
         private, _ = self.keys("server")

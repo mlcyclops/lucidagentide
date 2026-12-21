@@ -581,6 +581,8 @@ pub struct EventLog {
     /// Bumped after every append or ingest; long polls wait on it.
     generation: Mutex<u64>,
     changed: Condvar,
+    /// Set at stop (`stop_polls`): a long poll answers at once rather than hold its `wait`.
+    stopped: std::sync::atomic::AtomicBool,
     /// On the console: what its watched events last reported (`api_event_watch`, `watch.json` beside the chains).
     watch: crate::api_event_watch::Watch,
 }
@@ -596,7 +598,18 @@ impl EventLog {
         let console = chains.source() == "console";
         let root = state_dir.map(|d| d.join(EVENTS_DIR));
         let watch = crate::api_event_watch::Watch::load(root.as_ref().map(|r| r.join(crate::api_event_watch::WATCH_FILE)));
-        EventLog { chains, root, console, feeds: Mutex::new(HashMap::new()), generation: Mutex::new(0), changed: Condvar::new(), watch }
+        EventLog { chains, root, console, feeds: Mutex::new(HashMap::new()), generation: Mutex::new(0), changed: Condvar::new(), stopped: std::sync::atomic::AtomicBool::new(false), watch }
+    }
+
+    /// The service is stopping: every long poll held now or later answers at once with what it has, so a stop's
+    /// request drain never waits out a `wait` (up to `WAIT_MAX`).
+    pub fn stop_polls(&self) {
+        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+        self.bump();
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The console's record of its watched events (`api_event_watch`).
@@ -731,12 +744,12 @@ impl EventLog {
         loop {
             let seen = *self.generation.lock();
             let (events, next) = self.page_once(org, q, viewer)?;
-            if !events.is_empty() || q.wait == 0 || Instant::now() >= deadline {
+            if !events.is_empty() || q.wait == 0 || Instant::now() >= deadline || self.stopping() {
                 let scope = if self.console { "console" } else { self.chains.source() };
                 return Ok(json!({"events": events, "next": cursor(org, scope, next), "repr": viewer.repr.as_str()}));
             }
             let mut g = self.generation.lock();
-            while *g == seen {
+            while *g == seen && !self.stopping() {
                 if self.changed.wait_until(&mut g, deadline).timed_out() {
                     break;
                 }
@@ -1254,6 +1267,32 @@ mod tests {
         drop(held);
         assert!(holds.hold("acme c_1".into()).is_some());
         assert!(FeedQuery::parse("wait=26").is_err() && FeedQuery::parse("limit=0").is_err() && FeedQuery::parse("types=nothing").is_err());
+    }
+
+    /// A stop answers a held long poll at once (it never waits out `wait`), and a poll that arrives after the stop
+    /// is not held at all.
+    #[test]
+    fn a_stop_answers_held_long_polls_at_once() {
+        let dir = tests_dir("api-events-stop");
+        let log = Arc::new(console(&dir));
+        log.emit("acme", "test.ping", json!({"destination": "d_1"}), NOW).unwrap();
+        let scopes = vec!["events.subscribe".to_string()];
+        let any = |_: &str| true;
+        let v = Viewer { scopes: &scopes, reaches: &any, ceiling: Ceiling::Internal, repr: Repr::Pseudonymized, types: None };
+        let next = log.page("acme", &query(""), &v).unwrap()["next"].as_str().unwrap().to_owned();
+        let other = log.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            other.stop_polls();
+        });
+        let start = Instant::now();
+        let page = log.page("acme", &query(&format!("wait=25&after={next}")), &v).unwrap();
+        t.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        assert!(page["events"].as_array().unwrap().is_empty() && page["next"] == json!(next));
+        let start = Instant::now();
+        log.page("acme", &query(&format!("wait=25&after={next}")), &v).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
     }
 
     #[test]

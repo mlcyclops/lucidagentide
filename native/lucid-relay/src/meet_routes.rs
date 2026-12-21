@@ -606,6 +606,11 @@ fn post_route(path: &str) -> Option<Route> {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.admin_enrolled(&pj::s(&b, "session"), &who, &pj::s(&b, "seed_serial"), b.get("cert_pem"), b.get("ca_pem"), b.get("refused"))
         },
+        // a protected enrollment whose certificate server answer was lost (`reconcile` in /v1/admin/pending)
+        "/v1/admin/enrollment/resolve" => |c: &mut Ctx| {
+            let (who, b) = (c.who(false)?, c.body()?);
+            c.relay.hub.admin_resolve_enrollment(&pj::s(&b, "session"), &who, &pj::s(&b, "seed_serial"), &pj::s(&b, "outcome"), b.get("cert_pem"), b.get("ca_pem"), b.get("reason"))
+        },
         "/v1/devices/add" => |c: &mut Ctx| {
             let (who, b) = (c.who(false)?, c.body()?);
             c.relay.hub.devices_add(&pj::s(&b, "session"), &who, b.get("csr_pem"), b.get("label"), b.get("chain"), b.get("proof"), b.get("ts"))

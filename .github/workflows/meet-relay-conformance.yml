@@ -71,7 +71,7 @@ jobs:
           python -B deploy/test_meet_release.py --binary "$binary" --profile "$PROFILE" --revision "$GITHUB_SHA" "${deps[@]}"
       - name: Exercise disposable Meet installer hosts
         if: matrix.os == 'ubuntu-latest' && matrix.profile == 'standard'
-        run: cargo test --locked --test deploy_scripts -- meet_linux_ meet_install_ high_from_release_media docker_install_marker bash_parses_every_served_script
+        run: cargo test --locked --test deploy_scripts -- meet_linux_ meet_install_ meet_release_ high_from_release_media docker_install_marker docker_adopts_ bash_parses_every_served_script
       - name: Check that each production guard fails for the expected reason
         if: matrix.profile == 'standard'
         run: cargo test --locked --test release_artifact_scan -- --ignored
@@ -87,5 +87,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo test --locked --bin lucid-relay
+      # Every test target: the binary's unit tests, tests/ (console assets, deploy scripts, release scans).
+      - run: cargo test --locked
+      # The release tool's offline checks (the native drill needs a release build and runs in release-check).
+      - run: python3 -B -m unittest discover -s deploy -p 'test_meet_release.py'
       - run: cargo build --locked --bin lucid-relay --features dev-license

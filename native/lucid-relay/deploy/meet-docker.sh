@@ -744,11 +744,29 @@ EOF
 		[[ $1 =~ ^lucid-relay-local:[0-9a-f]{64}$ ]] || die "Unmanaged image: validate a restore point first."
 		python3 -I "$verifier" verify-image --key "$key" --pin "${1#*:}"
 	}
+	# An install from before signed releases runs lucid-relay-local:<version>. Adopt it once: it must be the
+	# image this installer recorded, present on this host, and the image the relay container runs (when one
+	# runs). It is kept, untouched, as the restore point; the new image replaces it only after a good start.
+	adopt_image() {
+		local id running
+		[[ $1 =~ ^lucid-relay-local:[0-9][0-9A-Za-z.+~-]*$ ]] || die "Unmanaged image: validate a restore point first."
+		id=$(docker image inspect --format '{{.Id}}' "$1" 2>/dev/null) && [ -n "$id" ] ||
+			die "The recorded relay image $1 is not on this host. Validate a restore point first."
+		running=$(docker compose -p "$PROJECT" ps -q relay 2>/dev/null | head -n 1) || running=""
+		if [ -n "$running" ] && [ "$(docker inspect --format '{{.Image}}' "$running")" != "$id" ]; then
+			die "The relay container does not run the recorded image $1. Validate a restore point first."
+		fi
+		say "Adopting the relay image installed before signed releases ($1). It stays on this host as the restore point."
+	}
 	# Reruns (5.7), with the image of the earlier run.
 	local mode=full old_image=""
 	if [ -f "$P$D/image" ]; then
 		old_image=$(cat "$P$D/image")
-		verify_image "$old_image"
+		if [[ $old_image =~ ^lucid-relay-local:[0-9a-f]{64}$ ]]; then
+			verify_image "$old_image"
+		else
+			adopt_image "$old_image"
+		fi
 	fi
 	if [ -f "$P$D/deployed-by" ] && [ -n "$old_image" ] && vhas "$old_image" "$STATE/fleet.json"; then
 		local url inst

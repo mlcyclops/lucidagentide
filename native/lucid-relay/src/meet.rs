@@ -2137,6 +2137,21 @@ impl Relay {
         fleet.events(self)
     }
 
+    /// At stop: every `RR/v1/events` long poll answers at once instead of holding its `wait`, so none outlasts the
+    /// drain. Chains that were never opened stay closed.
+    pub(crate) fn stop_event_polls(&self) {
+        if self.settings.state_dir.is_empty() {
+            return;
+        }
+        let dir = PathBuf::from(&self.settings.state_dir);
+        let fleet = MEET_FLEETS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| *d == dir).map(|(_, f)| f.clone());
+        let Some(fleet) = fleet else { return };
+        let events = fleet.events.lock().clone();
+        if let Some(events) = events {
+            events.stop_polls();
+        }
+    }
+
     /// API-1 revision 4 7.1: one event of this relay (`kind` a registry name a relay emits, `data` its fields) for
     /// `org`, durable in the relay's event chains before Some(seq). Events never refuse what the relay does: a failure
     /// (or no chains yet) is the security line `api.events.failed` and None.
@@ -2459,25 +2474,37 @@ pub(crate) fn request_restart() {
 
 // Stay inside the service manager's 30 s limit, including a stuck filesystem.
 // The supervisor remains free to report failure even if fsync never returns.
+const STOP_DEADLINE: Duration = Duration::from_secs(25);
+// The part of the stop kept for the final writes, whatever the requests do.
+const STOP_SAVE: Duration = Duration::from_secs(8);
+
 fn stop_service(relay: Arc<Relay>, mesh: Option<Arc<crate::meet_mesh::Mesh>>) -> Result<(), String> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+    let deadline = std::time::Instant::now() + STOP_DEADLINE;
     workers::REQUESTS.close();
     let (done, result) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new().name("relay-stop".into()).spawn(move || {
         if let Some(cluster) = relay.hub.cluster() { cluster.stop_polls(); }
         if let Some(mesh) = mesh { mesh.stop_polls(); }
         relay.hub.quiesce();
-        let saved = workers::REQUESTS.drain(deadline).and_then(|()| {
-            // Try both independent writes. Failure of one must not skip the other.
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-            let events = relay.stop_call_events(remaining.min(Duration::from_secs(5)));
-            let state = relay.hub.close();
-            state.and(events)
-        });
-        let _ = done.send(saved);
+        relay.stop_event_polls();
+        let _ = done.send(drain_and_save(&relay, &workers::REQUESTS, deadline - STOP_SAVE, deadline));
     }).map_err(|e| format!("cannot start shutdown worker: {e}"))?;
     result.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
         .map_err(|e| format!("shutdown worker: {e}"))?
+}
+
+// A request still running at `drain_until` (a long upload, a stuck client) must not cost the
+// final save: the writes run after a drain timeout too, and the stop still reports the timeout.
+fn drain_and_save(relay: &Relay, requests: &workers::Requests, drain_until: std::time::Instant, deadline: std::time::Instant) -> Result<(), String> {
+    let drained = requests.drain(drain_until);
+    if let Err(e) = &drained {
+        log_warn(&format!("{e}; saving the relay's state anyway"));
+    }
+    // Try both independent writes. Failure of one must not skip the other.
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    let events = relay.stop_call_events(remaining.min(Duration::from_secs(5)));
+    let state = relay.hub.close();
+    state.and(events).and(drained)
 }
 
 #[cfg(unix)]
@@ -3336,6 +3363,27 @@ mod tests {
         assert_eq!(fleet_start_checks(&s).err().as_deref(), Some(crate::server::CLI_WITH_CONSOLE_HIGH));
         let (config, rest) = split_config(&["https://c.example".to_string(), "--config".into(), "relay.json".into(), "--yes".into()]);
         assert_eq!((config.as_deref(), rest), (Some("relay.json"), vec!["https://c.example".to_string(), "--yes".to_string()]));
+    }
+
+    /// A request still running when the drain ends (a held poll, a long upload) does not cost the final save: the
+    /// state is written, and the stop still reports the timeout.
+    #[test]
+    fn a_stop_saves_even_when_a_request_outlasts_the_drain() {
+        let dir = std::env::temp_dir().join(format!("meet-stop-{}", pj::token_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let relay = test_relay(Settings { state_dir: dir.to_string_lossy().into_owned(), ..Settings::default() });
+        let _ = std::fs::remove_file(dir.join("state.json"));
+        relay.hub.st.lock().dirty = true;
+        let requests = workers::Requests::new();
+        let held = requests.enter().unwrap();
+        requests.close();
+        let now = std::time::Instant::now();
+        let stopped = drain_and_save(&relay, &requests, now + Duration::from_millis(200), now + Duration::from_secs(5));
+        assert!(stopped.unwrap_err().contains("did not drain"));
+        assert!(dir.join("state.json").is_file(), "the final save ran after the drain timeout");
+        drop(held);
+        drop(relay);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// AI-1 revision 6 R6.5: a refusal with its exact body goes out unchanged, with its status, and the connection

@@ -29,12 +29,23 @@ main() {
 		if [ -n "${LUCID_RM_MARKER:-}" ]; then rm -f "$LUCID_RM_MARKER"; fi
 		if [ -n "${LUCID_TMP:-}" ]; then rm -rf "$LUCID_TMP"; fi
 		if [ "${#LUCID_ROLLBACK[@]}" != 0 ]; then
-			systemctl stop lucid-meet-relay
+			systemctl stop lucid-meet-relay || true
 			"${LUCID_ROLLBACK[@]}"
 			printf '%s\n' 'Relay stopped. Check the approved inventory and restore point before starting any reader.' >&2
 		fi
 	}
 	trap cleanup EXIT
+	# The rollback of a first signed install over a program installed before signed releases: the adopted
+	# program and the unit file it ran under. Called from the exit trap with every value as an argument.
+	restore_legacy() {
+		local unit=$1
+		shift
+		"$@"
+		if [ -f "$unit.legacy" ]; then
+			mv -f "$unit.legacy" "$unit"
+			systemctl daemon-reload || true
+		fi
+	}
 
 	say() { printf '%s\n' "$*"; }
 	die() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
@@ -968,9 +979,28 @@ EOF
 		python3 -I "$verifier" preflight "${inputs[@]}" || die "Release preflight failed. Use the matching trusted verifier with preflight support and check the public key, approved digest and signed media."
 	}
 	release_inputs
+	# Every start runs the release check as $U, so it must read these too, not only root.
+	local readable
+	for readable in "$verifier" "$key" "$pin_file"; do
+		if [ $((0$(stat -c %a "$readable") & 4)) = 0 ]; then
+			say "Warning: the relay service user ($U) cannot read ${readable#"$P"}, which every relay start checks. Make it readable by all (0644)."
+		fi
+	done
 	local -a trust=(--key "$key" --profile "$profile" --out "$P$OPT/releases")
-	if [ -e "$P$PROG" ] || [ -L "$P$PROG" ]; then
-		previous=$(python3 -I "$verifier" current "${trust[@]}")
+	local legacy="" old_link=""
+	if [ -L "$P$PROG" ]; then
+		old_link=$(readlink "$P$PROG")
+		# The start gate's check (signature, approval and files, not the host loader bytes), so a host
+		# library update never blocks the repair this run makes.
+		if ! previous=$(python3 -I "$verifier" current "${trust[@]}" --start); then
+			say "The active release does not verify. This run replaces it; a failed start puts the old link back."
+			previous=""
+		fi
+	elif [ -e "$P$PROG" ]; then
+		# Installed before signed releases: keep a verified copy of that program as the restore point.
+		legacy=$(python3 -I "$verifier" adopt "${trust[@]}") ||
+			die "The relay program at $PROG is not a protected program file (root-owned, writable by no one else). Validate a restore point first."
+		say "Adopting the relay program installed before signed releases (SHA-256 $legacy). Its copy in $OPT/legacy is the restore point."
 	fi
 	# Reruns (5.7).
 	local mode=full
@@ -1035,6 +1065,8 @@ EOF
 	if [ -z "$new" ]; then
 		if [ -n "$previous" ] && [ "$(sha256sum "$P$PROG" | awk '{ print $1 }')" = "$sha" ]; then
 			new="$P$OPT/releases/$previous/lucid-relay"
+		elif [ -n "$legacy" ] && [ "$legacy" = "$sha" ]; then
+			new="$P$OPT/legacy/$legacy/lucid-relay"
 		else
 			new="$LUCID_TMP/lucid-relay"
 			curl -fsS --proto =https -k --pinnedpubkey "$pins" -o "$new" "$console/fleet/v1/install/lucid-relay?e=$enrollment"
@@ -1178,6 +1210,11 @@ ExecStart=/usr/bin/systemctl try-restart coturn
 EOF
 
 	# ---- step 10: the relay unit ----
+	# The start gate checks the release's signature, approval and files, never the host loader bytes,
+	# so a host library update (glibc) never stops the relay from starting (docs/meet-release-runbook.md).
+	if [ -n "$legacy" ] && [ -f "$P/etc/systemd/system/$UNIT.service" ] && [ ! -e "$P/etc/systemd/system/$UNIT.service.legacy" ]; then
+		cp -p "$P/etc/systemd/system/$UNIT.service" "$P/etc/systemd/system/$UNIT.service.legacy"
+	fi
 	put "/etc/systemd/system/$UNIT.service" 0644 root:root <<EOF
 [Unit]
 Description=Lucid Meeting Hub relay
@@ -1186,7 +1223,7 @@ Wants=network-online.target
 
 [Service]
 User=lucid-meet
-ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/lucid-relay-release.py current --key /etc/lucid-release/trusted.pem --profile $profile --out /opt/lucid-meet/releases --pin-file /etc/lucid-release/meet.sha256
+ExecStartPre=/usr/bin/python3 -I /usr/local/libexec/lucid-relay-release.py current --start --key /etc/lucid-release/trusted.pem --profile $profile --out /opt/lucid-meet/releases --pin-file /etc/lucid-release/meet.sha256
 ExecStart=/opt/lucid-meet/lucid-relay meet --config /etc/lucid-meet/relay.json
 TimeoutStopSec=30
 Restart=on-failure
@@ -1280,6 +1317,10 @@ EOF
 	python3 -I "$verifier" activate "${trust[@]}" --pin "$pin"
 	if [ -n "$previous" ]; then
 		LUCID_ROLLBACK=(python3 -I "$verifier" activate "${trust[@]}" --pin "$previous")
+	elif [ -n "$legacy" ]; then
+		LUCID_ROLLBACK=(restore_legacy "$P/etc/systemd/system/$UNIT.service" python3 -I "$verifier" restore "${trust[@]}" --legacy "$legacy")
+	elif [ -n "$old_link" ]; then
+		LUCID_ROLLBACK=(ln -sfn "$old_link" "$P$PROG")
 	else
 		LUCID_ROLLBACK=(rm -f "$P$PROG")
 	fi
@@ -1293,6 +1334,7 @@ EOF
 			python3 -I "$verifier" current "${trust[@]}" --pin-file "$P/etc/lucid-release/meet.sha256" >/dev/null
 			say installed | put "$ETC/deployed-by" 0640 "root:$U"
 			LUCID_ROLLBACK=()
+			rm -f "$P/etc/systemd/system/$UNIT.service.legacy"
 			if [ "$mode" = update ]; then
 				say "This relay already belongs to this Admin Console. Updated the program to ${version:-$(installed_version)} and restarted it."
 			else

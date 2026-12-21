@@ -4209,7 +4209,8 @@ impl Hub {
         for s in st.sessions.values() { s.mailbox.interrupt(); }
     }
 
-    /// The caller has closed admission, woken polls and drained all writers.
+    /// The caller has closed admission, woken polls and drained all writers (or stopped waiting for a slow one;
+    /// what it changes after this save is lost, the rest is not).
     /// A clean stop leaves a whole state.json, including deferred seen stamps.
     pub fn close(&self) -> Result<(), String> {
         let unsaved = {
@@ -6878,11 +6879,14 @@ impl Hub {
         let conflict = || E::Conflict("this invite was already used on another device".into());
         if st.consumed_seeds.contains_key(serial) { return Err(conflict()); }
         let Some(row) = as_obj(st.enrollments.get(serial)) else { return Ok(None) };
-        if row.get("csr_pem").and_then(Value::as_str) != Some(pem) { return Err(conflict()); }
         if !row.contains_key("delivery_hash") {
+            // A request without a receipt is replaced by a newer one from the same invite, as before receipts
+            // (the paired legacy client retries with a new key); a signed one never is, and a client with a
+            // receipt never takes over a legacy row.
             if digest.is_some() || pj::text_of(row, "state") == "signed" { return Err(conflict()); }
             return Ok(None);
         }
+        if row.get("csr_pem").and_then(Value::as_str) != Some(pem) { return Err(conflict()); }
         // Earlier protected rows without a proof kept the seed token but not its PEM.
         if digest.is_none() || row.get("delivery_hash").and_then(Value::as_str) != digest
             || row.get("principal").and_then(Value::as_str) != Some(who.principal.as_str())
@@ -6894,8 +6898,11 @@ impl Hub {
     }
 
     fn reconcile_enrollment() -> E {
-        E::Status(503, "the certificate server's decision needs reconciliation by the issuer".into(), false)
+        E::Status(503, "the certificate server's decision needs reconciliation by an admin".into(), false)
     }
+
+    /// How long a `signing` claim may still have its certificate server call in flight (seconds).
+    const SIGNING_SETTLE: f64 = crate::meet_tls::SIGNER_TIMEOUT + 5.0;
 
     fn bound_answer(row: &Obj) -> R<Obj> {
         let state = row.get("state").and_then(Value::as_str).unwrap_or_default();
@@ -6924,9 +6931,16 @@ impl Hub {
     // The signer need not support an idempotency key. Record the exclusive claim BEFORE
     // sending either an automatic request or an approval. A lost reply (including a crash
     // before local commit) must never turn into another signing job or an issuer-PC job.
-    fn sign_bound_enrollment(&self, serial: &str, mut row: Obj, body: &Obj, admin: Option<(&str, &Identity)>) -> R<Obj> {
+    fn sign_bound_enrollment(&self, serial: &str, row: Obj, body: &Obj, admin: Option<(&str, &Identity)>) -> R<Obj> {
         self.delivery_storage()?;
         let Some(signer) = &self.signer else { return Err(E::Unavailable(SIGNER_DOWN.into())) };
+        let previous = self.claim_signing(serial, row, admin)?;
+        let result = signer.call("sign_enrollment", body);
+        self.finish_signing(serial, body, admin.is_some(), previous, result)
+    }
+
+    /// Record the `signing` claim durably before any request leaves this process; the waiting row it replaced.
+    fn claim_signing(&self, serial: &str, mut row: Obj, admin: Option<(&str, &Identity)>) -> R<Option<Value>> {
         let previous = {
             let mut st = self.st.lock();
             if let Some((session, who)) = admin {
@@ -6954,12 +6968,35 @@ impl Hub {
             st.dirty = true;
             return Err(e);
         }
-        let answer = match signer.call("sign_enrollment", body) {
+        Ok(previous)
+    }
+
+    /// Apply the certificate server's answer to a claimed enrollment. A refusal (4xx) is a definitive "not
+    /// signed", so it never leaves the row in `signing`: the device's own request becomes `refused` (403, 409)
+    /// or waits for an admin (any other refusal), and a refused admin approval puts the waiting row back. Only a
+    /// lost or unreadable answer keeps `signing`, which an admin resolves with `admin_resolve_enrollment`.
+    fn finish_signing(&self, serial: &str, body: &Obj, by_admin: bool, previous: Option<Value>, result: Result<Obj, SignerErr>) -> R<Obj> {
+        let answer = match result {
             Ok(a) => a,
-            Err(SignerErr::Refused(e @ (E::Forbidden(_) | E::Conflict(_)))) if admin.is_none() => {
+            Err(SignerErr::Refused(e @ (E::Forbidden(_) | E::Conflict(_)))) if !by_admin => {
                 obj([("state", Value::from("refused")), ("reason", Value::from(e.message()))])
             }
-            Err(SignerErr::Refused(e)) => return Err(e),
+            Err(SignerErr::Refused(e)) if !by_admin => obj([("state", Value::from("waiting")), ("reason", Value::from(e.message()))]),
+            Err(SignerErr::Refused(e)) => {
+                let mut st = self.st.lock();
+                let claimed = as_obj(st.enrollments.get(serial)).is_some_and(|r| r.get("state").and_then(Value::as_str) == Some("signing") && r.get("csr_pem") == body.get("csr_pem"));
+                if !claimed { return Err(Self::reconcile_enrollment()); }
+                match previous {
+                    Some(waiting) => { st.enrollments.insert(serial.to_string(), waiting); }
+                    None => { st.enrollments.shift_remove(serial); }
+                }
+                st.delivery_revision += 1;
+                st.dirty = true;
+                drop(st);
+                self.wake();
+                self.sync_delivery()?;
+                return Err(e);
+            }
             Err(SignerErr::Down(_)) => return Err(Self::reconcile_enrollment()),
         };
         let state = pj::text_of(&answer, "state");
@@ -6983,7 +7020,7 @@ impl Hub {
             current.insert("needs_admin".into(), Value::Bool(true));
         }
         let reply = Self::bound_answer(current)?;
-        if state == "waiting" && admin.is_none() {
+        if state == "waiting" && !by_admin {
             let event = Self::enroll_request(current);
             st.tell_admins(&event);
         }
@@ -7040,7 +7077,7 @@ impl Hub {
                 self.sync_delivery()?;
                 return Ok(answer);
             }
-            if !st.enrolling.insert(serial.clone()) { return Err(E::Gone("enrollment is in progress; retry shortly".into())); }
+            if !st.enrolling.insert(serial.clone()) { return Err(E::Status(503, "enrollment is in progress; retry shortly".into(), false)); }
         }
         let now = pj::now();
         let mut row = obj([
@@ -7163,16 +7200,7 @@ impl Hub {
             (row.get("csr_pem").cloned().unwrap_or(Value::Null), pj::text_of(row, "principal"), row.get("device").cloned().unwrap_or(Value::Null))
         };
         if reason.is_empty() {
-            let (cert, _) = load_issued(cert_pem, ca_pem)?;
-            if !cert_emails(&cert).contains(&principal) {
-                return bad("the certificate is for a different email");
-            }
-            if m::uri_value(&cert.names.uris, m::DEVICE_URI_PREFIX) != device {
-                return bad("the certificate is not for the device that asked");
-            }
-            if cert.spki != load_csr(Some(&csr_pem))?.spki {
-                return bad("the certificate is not for the key that device made");
-            }
+            Self::check_enrollment_cert(cert_pem, ca_pem, &principal, &device, &csr_pem)?;
         }
         let mut st = self.st.lock();
         st.check_admin(session, who)?;
@@ -7198,6 +7226,79 @@ impl Hub {
         if bound { self.sync_delivery()?; }
         log_info(&format!("enrollment {} principal={principal} seed={serial} by={}", if reason.is_empty() { "signed" } else { "refused" }, who.principal));
         Ok(obj([("ok", Value::Bool(true))]))
+    }
+
+    /// The certificate an issuer posted is for this enrollment: its email, its device and its key.
+    fn check_enrollment_cert(cert_pem: Body, ca_pem: Body, principal: &str, device: &Value, csr_pem: &Value) -> R<()> {
+        let (cert, _) = load_issued(cert_pem, ca_pem)?;
+        if !cert_emails(&cert).iter().any(|e| e == principal) {
+            return bad("the certificate is for a different email");
+        }
+        if m::uri_value(&cert.names.uris, m::DEVICE_URI_PREFIX) != *device {
+            return bad("the certificate is not for the device that asked");
+        }
+        if cert.spki != load_csr(Some(csr_pem))?.spki {
+            return bad("the certificate is not for the key that device made");
+        }
+        Ok(())
+    }
+
+    /// Resolve a protected enrollment left in `signing`: its certificate server answer was lost (the call failed
+    /// after it was sent, the relay stopped during the call, or the answer was no decision). Signing again could
+    /// issue twice, so only an admin who checked the certificate server's own record decides, with `outcome`:
+    /// `signed` (the certificate it issued, checked against the request), `refused` (with a reason), or `waiting`
+    /// (it issued nothing; the request goes back to the approval list). Refused while a call may be in flight.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admin_resolve_enrollment(&self, session: &str, who: &Identity, seed_serial: &str, outcome: &str, cert_pem: Body, ca_pem: Body, reason: Body) -> R<Obj> {
+        let serial = m::serial(seed_serial);
+        self.check_admin(session, who)?;
+        if !matches!(outcome, "signed" | "refused" | "waiting") {
+            return bad("outcome must be signed, refused or waiting");
+        }
+        self.delivery_storage()?;
+        let stuck = |st: &State| -> R<Obj> {
+            let row = as_obj(st.enrollments.get(&serial)).filter(|r| r.contains_key("delivery_hash") && pj::text_of(r, "state") == "signing");
+            let Some(row) = row else { return Err(E::NotFound("no enrollment for that invite needs reconciliation".into())) };
+            if st.enrolling.contains(&serial) || pj::now() - pj::num(row, "ts") < Self::SIGNING_SETTLE {
+                return Err(E::Conflict("the certificate server may still be answering; try again in a minute".into()));
+            }
+            Ok(row.clone())
+        };
+        let row = stuck(&self.st.lock())?;
+        let csr_pem = row.get("csr_pem").cloned().unwrap_or(Value::Null);
+        if outcome == "signed" {
+            Self::check_enrollment_cert(cert_pem, ca_pem, &pj::text_of(&row, "principal"), row.get("device").unwrap_or(&Value::Null), &csr_pem)?;
+        }
+        let reason = m::reason(reason);
+        let mut st = self.st.lock();
+        st.check_admin(session, who)?;
+        if stuck(&st)?.get("csr_pem") != Some(&csr_pem) {
+            return Err(E::Conflict("that enrollment changed; read it again".into()));
+        }
+        let Some(current) = st.enrollments.get_mut(&serial).and_then(Value::as_object_mut) else { return Err(E::NotFound("no enrollment for that invite needs reconciliation".into())) };
+        current.insert("state".into(), Value::from(outcome));
+        match outcome {
+            "signed" => {
+                update(current, obj([("cert_pem", Value::from(str_value(cert_pem))), ("ca_pem", Value::from(str_value(ca_pem))), ("chain_pem", Value::from(""))]));
+                current.shift_remove("reason");
+            }
+            "refused" => {
+                current.insert("reason".into(), Value::from(if reason.is_empty() { "refused by an admin".to_string() } else { reason }));
+            }
+            _ => {
+                current.insert("needs_admin".into(), Value::Bool(true));
+                current.insert("reason".into(), Value::from(if reason.is_empty() { "returned for approval after the certificate server's answer was lost".to_string() } else { reason }));
+                current.insert("ts".into(), f(pj::now()));
+            }
+        }
+        st.delivery_revision += 1;
+        st.dirty = true;
+        drop(st);
+        self.wake();
+        self.sync_delivery()?;
+        self.pending_changed("enroll", &serial, outcome);
+        log_info(&format!("enrollment reconciled as {outcome} principal={} seed={serial} by={}", pj::text_of(&row, "principal"), who.principal));
+        Ok(obj([("ok", Value::Bool(true)), ("state", Value::from(outcome))]))
     }
 
     // ── add a device ─────────────────────────────────────────────────────────────────────────────────────────
@@ -7364,14 +7465,37 @@ impl Hub {
     // ── admin approvals ──────────────────────────────────────────────────────────────────────────────────────
 
     pub fn admin_pending(&self, session: &str, who: &Identity) -> R<Obj> {
-        let (enrolls, seeds, renews, admins) = {
+        let (enrolls, stuck, seeds, renews, admins) = {
             let st = self.st.lock();
             st.check_admin(session, who)?;
             let pick = |rows: &Obj, keep: &dyn Fn(&Obj) -> bool| -> Vec<Obj> { rows.values().filter_map(Value::as_object).filter(|r| keep(r)).cloned().collect() };
             let protected = self.delivery_storage().is_ok();
             let enrollments = pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting" && (protected || !r.contains_key("delivery_hash")));
-            (enrollments, pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
+            let stuck = pick(&st.enrollments, &|r| pj::text_of(r, "state") == "signing" && r.contains_key("delivery_hash"));
+            (enrollments, stuck, pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
         };
+        // Protected enrollments whose certificate server answer was lost: `admin_resolve_enrollment` decides them
+        // once `settled` (no call can still be in flight).
+        let now = pj::now();
+        let reconcile: Vec<Value> = stuck
+            .iter()
+            .map(|r| {
+                let pem = pj::s(r, "csr_pem");
+                Value::Object(obj([
+                    ("kind", Value::from("enroll")),
+                    ("id", Value::from(pj::s(r, "seed_serial"))),
+                    ("principal", r.get("principal").cloned().unwrap_or(Value::from(""))),
+                    ("name", r.get("name").cloned().unwrap_or(Value::from(""))),
+                    ("device", r.get("device").cloned().unwrap_or(Value::from(""))),
+                    ("device_label", r.get("device_label").cloned().unwrap_or(Value::from(""))),
+                    ("check_code", Value::from(check_code(&pem))),
+                    ("csr_sha256", Value::from(csr_hash(&pem))),
+                    ("state", Value::from("signing")),
+                    ("settled", Value::Bool(now - pj::num(r, "ts") >= Self::SIGNING_SETTLE)),
+                    ("ts", r.get("ts").cloned().unwrap_or(Value::from(0))),
+                ]))
+            })
+            .collect();
         let get = |r: &Obj, k: &str| r.get(k).cloned().unwrap_or(Value::from(""));
         // RC-1: whether the principal is a relay admin, so the console's auto approval leaves it to a person
         let admin = |r: &Obj| Value::Bool(admins.contains(&pj::s(r, "principal")));
@@ -7440,7 +7564,7 @@ impl Hub {
             let t = |o: &Obj| if pj::truthy(o.get("ts")) { pj::num(o, "ts") } else { 0.0 };
             t(a).partial_cmp(&t(b)).unwrap_or(std::cmp::Ordering::Equal)
         });
-        Ok(obj([("items", Value::Array(items.into_iter().map(Value::Object).collect()))]))
+        Ok(obj([("items", Value::Array(items.into_iter().map(Value::Object).collect())), ("reconcile", Value::Array(reconcile))]))
     }
 
     fn pending_row(st: &State, kind: &str, id: &str) -> R<Obj> {
@@ -10082,6 +10206,22 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A legacy (receipt-less) request that is waiting or refused is replaced by a new request from the same invite,
+    /// so `admin_enrolled` can still see "a new request meanwhile"; a signed one, or a client with a receipt, is not.
+    #[test]
+    fn legacy_enrollment_is_replaced_until_signed() {
+        let h = hub();
+        let seed = Identity { seed: true, serial: "abcd".into(), seed_token: "seed".into(), ..who("eve@x", "") };
+        for state in ["waiting", "refused"] {
+            h.st.lock().enrollments.insert("abcd".into(), json!({"state":state, "csr_pem":"old", "principal":"eve@x", "token":"seed"}));
+            let st = h.st.lock();
+            assert!(Hub::previous_enrollment(&st, &seed, "abcd", "new", None).unwrap().is_none(), "{state}");
+            assert!(matches!(Hub::previous_enrollment(&st, &seed, "abcd", "new", Some("digest")), Err(E::Conflict(_))), "{state}");
+        }
+        h.st.lock().enrollments.insert("abcd".into(), json!({"state":"signed", "csr_pem":"old", "principal":"eve@x", "token":"seed"}));
+        assert!(matches!(Hub::previous_enrollment(&h.st.lock(), &seed, "abcd", "new", None), Err(E::Conflict(_))));
+    }
+
     #[test]
     fn bound_delivery_failed_retirement_never_opens_a_session_and_retries_through_fold() {
         use crate::meet_tls::testpki::{pem, Ca, Key};
@@ -10163,6 +10303,101 @@ mod tests {
             drop(h);
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    fn bound_row(csr: &str, state: &str, ts: f64) -> Value {
+        json!({"seed_serial":"abcd", "delivery_hash":"digest", "state":state, "principal":"eve@x", "name":"Eve",
+            "device":"aaaaaaaaaaaaaaaa", "device_label":"Laptop", "csr_pem":csr, "ts":ts, "origin":""})
+    }
+
+    fn bound_hub(tag: &str) -> (Hub, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("meet-{tag}-{}", pj::token_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        (Hub::new(Some(dir.clone()), &["ann@x".into()], 168.0, 30.0, 365.0, None, Arc::new(LinkStats::new())), dir)
+    }
+
+    /// A certificate server refusal (4xx) is a decision, so no exit leaves a protected enrollment in `signing`: a
+    /// refused admin approval puts the waiting row back, and the device's own request is refused (403, 409) or waits
+    /// for an admin (any other refusal). Only a lost answer keeps `signing`.
+    #[test]
+    fn bound_enrollment_signer_refusal_never_strands_signing() {
+        let (h, dir) = bound_hub("refused");
+        let admin = Identity::console_admin("ann@x");
+        let body = obj([("csr_pem", Value::from("csr"))]);
+        let state = |h: &Hub| pj::text_of(as_obj(h.st.lock().enrollments.get("abcd")).unwrap(), "state");
+        let waiting = bound_row("csr", "waiting", pj::now() - 5.0);
+        h.st.lock().enrollments.insert("abcd".into(), waiting.clone());
+        let previous = h.claim_signing("abcd", waiting.as_object().unwrap().clone(), Some(("", &admin))).unwrap();
+        assert_eq!(state(&h), "signing");
+        let refused = h.finish_signing("abcd", &body, true, previous, Err(SignerErr::Refused(E::Forbidden("policy".into()))));
+        assert!(matches!(&refused, Err(E::Forbidden(m)) if m == "policy"));
+        assert_eq!(h.st.lock().enrollments["abcd"], waiting, "the admin sees the same waiting request again");
+        assert_eq!(h.admin_pending("", &admin).unwrap()["items"].as_array().unwrap().len(), 1);
+
+        for (err, want) in [(E::Bad("malformed".into()), "waiting"), (E::NotFound("unknown op".into()), "waiting"), (E::Conflict("used".into()), "refused")] {
+            h.st.lock().enrollments.shift_remove("abcd");
+            let previous = h.claim_signing("abcd", bound_row("csr", "waiting", pj::now()).as_object().unwrap().clone(), None).unwrap();
+            let reply = h.finish_signing("abcd", &body, false, previous, Err(SignerErr::Refused(err))).unwrap();
+            assert_eq!(reply["state"], want);
+            assert_eq!(state(&h), want);
+            assert_eq!(h.st.lock().enrollments["abcd"]["needs_admin"], true);
+        }
+
+        h.st.lock().enrollments.shift_remove("abcd");
+        let previous = h.claim_signing("abcd", bound_row("csr", "waiting", pj::now()).as_object().unwrap().clone(), None).unwrap();
+        assert!(matches!(h.finish_signing("abcd", &body, false, previous.clone(), Err(SignerErr::Down("timed out".into()))), Err(E::Status(503, _, _))));
+        assert_eq!(state(&h), "signing", "a lost answer may have signed, so it waits for an admin");
+        assert!(matches!(h.finish_signing("abcd", &body, false, previous, Ok(obj([("state", Value::from("maybe"))]))), Err(E::Status(503, _, _))));
+        assert_eq!(state(&h), "signing");
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A protected enrollment stranded in `signing` is listed for admins and resolved only after any call in flight
+    /// has ended: back to waiting, refused, or signed with a certificate that matches the request.
+    #[test]
+    fn stranded_signing_enrollment_is_listed_and_resolved_by_an_admin() {
+        use crate::meet_tls::testpki::{pem, Ca, Key};
+        let (h, dir) = bound_hub("resolve");
+        let admin = Identity::console_admin("ann@x");
+        let key = Key::new();
+        let csr = pem("CERTIFICATE REQUEST", &key.csr("Eve"));
+        let strand = |ts: f64| h.st.lock().enrollments.insert("abcd".into(), bound_row(&csr, "signing", ts));
+        let resolve = |outcome: &str, cert: Option<&Value>, ca: Option<&Value>, reason: Option<&Value>| h.admin_resolve_enrollment("", &admin, "abcd", outcome, cert, ca, reason);
+
+        strand(pj::now());
+        let pending = h.admin_pending("", &admin).unwrap();
+        assert_eq!(pending["items"], json!([]));
+        assert_eq!((pending["reconcile"][0]["id"].as_str(), pending["reconcile"][0]["settled"].as_bool()), (Some("abcd"), Some(false)));
+        assert!(matches!(resolve("waiting", None, None, None), Err(E::Conflict(_))), "a call may still be in flight");
+        assert!(h.admin_resolve_enrollment("", &who("bob@x", "bbbbbbbbbbbbbbbb"), "abcd", "waiting", None, None, None).is_err());
+
+        strand(pj::now() - 60.0);
+        assert_eq!(h.admin_pending("", &admin).unwrap()["reconcile"][0]["settled"], true);
+        assert!(matches!(resolve("again", None, None, None), Err(E::Bad(_))));
+        assert_eq!(resolve("waiting", None, None, None).unwrap()["state"], "waiting");
+        let pending = h.admin_pending("", &admin).unwrap();
+        assert_eq!((pending["items"].as_array().unwrap().len(), pending["reconcile"].as_array().unwrap().len()), (1, 0));
+        assert!(matches!(resolve("refused", None, None, None), Err(E::NotFound(_))), "only a stranded row resolves");
+
+        strand(pj::now() - 60.0);
+        resolve("refused", None, None, Some(&json!("not issued"))).unwrap();
+        let row = h.st.lock().enrollments["abcd"].clone();
+        assert_eq!((row["state"].as_str(), row["reason"].as_str()), (Some("refused"), Some("not issued")));
+
+        strand(pj::now() - 60.0);
+        let ca = Ca::new("Issuer");
+        let uri = format!("{}aaaaaaaaaaaaaaaa", m::DEVICE_URI_PREFIX);
+        let other = Value::from(pem("CERTIFICATE", &ca.leaf(&[7], "Eve", Some("mallory@x"), &[&uri], &key, true)));
+        let cert = Value::from(pem("CERTIFICATE", &ca.leaf(&[8], "Eve", Some("eve@x"), &[&uri], &key, true)));
+        let ca_pem = Value::from(ca.pem());
+        assert!(matches!(resolve("signed", Some(&other), Some(&ca_pem), None), Err(E::Bad(_))));
+        assert_eq!(h.st.lock().enrollments["abcd"]["state"], "signing");
+        assert_eq!(resolve("signed", Some(&cert), Some(&ca_pem), None).unwrap()["state"], "signed");
+        let answer = Hub::bound_answer(as_obj(h.st.lock().enrollments.get("abcd")).unwrap()).unwrap();
+        assert_eq!((answer["state"].as_str(), answer["cert_pem"].as_str()), (Some("signed"), cert.as_str()));
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// A save makes state.json's text after releasing the lock: byte for byte what the serialization under the lock

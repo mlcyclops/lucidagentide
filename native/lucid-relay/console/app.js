@@ -263,6 +263,8 @@
     "empty.people": "No one has a device on this relay yet.",
     "empty.seats-meet": "No one holds a Meeting Hub seat yet.",
     "empty.enrollments": "No devices are waiting for approval.",
+    "meet.reconcile": "Needs reconciliation",
+    "help.meet-reconcile": "The certificate server's answer to these requests was lost, so the relay cannot tell whether it signed them, and the device cannot finish. Check the certificate server's own record first. Then a relay admin resolves each request on the relay (POST /v1/admin/enrollment/resolve) as signed, refused or waiting. Resolving opens once Ready says Yes.",
     "empty.organizations": "No organizations yet. People are put into one from People and devices.",
     "empty.holds": "No legal holds.",
     "empty.support": "No support tickets.",
@@ -5115,7 +5117,15 @@
         { kind: w.kind, id: w.id, csr_sha256: w.csr_sha256, decision },
         { params: [["Kind", w.kind], ["Check code", code(w.check)], ["CSR SHA-256", code(w.csr_sha256)]] });
     };
-    return [head(PAGE_LABEL.meet.enrollments), banner("warn", MSG.sev.info, W["help.meet-signing"]), panel(null, dataTable({
+    const stuck = d.reconcile || [];
+    const reconcile = stuck.length ? panel(W["meet.reconcile"], banner("warn", MSG.sev.warn, W["help.meet-reconcile"]), dataTable({
+      caption: W["meet.reconcile"], rows: stuck, empty: MSG.noneYet, text: (w) => [w.name, w.principal, w.device, w.check].join(" "),
+      name: (w) => (w.name || w.principal) + " " + (w.device || ""),
+      cols: [{ key: "name", label: "Person", cell: (w) => u(w.name || w.principal) }, { key: "device", label: "Device" },
+        { key: "id", label: "Invite serial", cell: (w) => code(w.id) }, { key: "check", label: "Check code", cell: (w) => code(w.check) },
+        { key: "at", label: "Sent", cell: (w) => when(w.at) }, { key: "settled", label: "Ready", cell: (w) => (w.settled ? "Yes" : "Not yet") }],
+    })) : null;
+    return [head(PAGE_LABEL.meet.enrollments), banner("warn", MSG.sev.info, W["help.meet-signing"]), reconcile, panel(null, dataTable({
       caption: PAGE_LABEL.meet.enrollments, rows, empty: W["empty.enrollments"], text: (w) => [w.name, w.principal, w.device, w.check].join(" "),
       name: (w) => (w.name || w.principal) + " " + (w.device || ""),
       cols: [{ key: "name", label: "Person", cell: (w) => u(w.name || w.principal) }, { key: "device", label: "Device" }, { key: "kind", label: "Kind", cell: (w) => stateWord(w.kind) },

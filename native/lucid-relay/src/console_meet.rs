@@ -936,7 +936,23 @@ impl MeetSection {
                 })
             })
             .collect();
-        Ok(json!({"ok": true, "waiting": rows}))
+        // protected enrollments whose certificate server answer was lost; an admin resolves them on the relay
+        let reconcile: Vec<Value> = pending
+            .get("reconcile")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .map(|w| {
+                json!({
+                    "id": pj::s(w, "id"), "principal": pj::s(w, "principal"), "name": pj::s(w, "name"),
+                    "device": w.get("device_label").or_else(|| w.get("device")).cloned().unwrap_or(Value::Null),
+                    "check": pj::s(w, "check_code"), "csr_sha256": pj::s(w, "csr_sha256"), "settled": pj::truthy(w.get("settled")),
+                    "at": pj::as_num(w.get("ts")).map(|s| (s * 1000.0) as i64),
+                })
+            })
+            .collect();
+        Ok(json!({"ok": true, "waiting": rows, "reconcile": reconcile}))
     }
 
     fn org_facts(relay: &Relay, who: &Identity, org: &str) -> Result<(bool, usize), ApiError> {
@@ -4012,7 +4028,7 @@ mod tests {
             _ => panic!("a read"),
         };
         assert_eq!((v["orgs"].clone(), v["bundle_id"].as_str(), v["script"].as_str()), (json!([]), Some("com.lucid.LucidMeet"), Some(console_intune::REGISTER_SCRIPT)));
-        assert_eq!(v["redirect_uris"], json!(["msauth.com.lucid.LucidMeet://auth"]));
+        assert_eq!(v["redirect_uris"], json!([console_intune::IOS_REDIRECT, console_intune::ANDROID_REDIRECT]));
         assert_eq!(v["needs"].as_str(), Some(crate::meet_org_policy::INTUNE_NEEDS));
         for (m, p) in [("GET", "meet/intune"), ("GET", "meet/intune/tenant"), ("POST", "meet/intune/policy")] {
             assert_eq!(spec(m, p).role, Role::Admin, "{p}");

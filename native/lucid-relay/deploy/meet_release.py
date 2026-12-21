@@ -9,7 +9,11 @@ approved page digest, clean build and external keys. Distribute the resulting
 inventory digest independently. Preflight authenticates files without executing
 the payload or checking the target loader. It cannot replace target verification.
 `stage` copies into a fresh content-addressed
-folder; `activate` switches only the program link, never state or services.
+folder and checks the target loader; `activate` switches only the program link,
+never state or services. `current --start` is the service start gate: it
+authenticates the active release's files, not the host loader bytes, so a host
+library update never stops the relay from starting. `adopt` keeps a verified
+copy of a program installed before signed releases, and `restore` puts it back.
 """
 import argparse
 import hashlib
@@ -38,6 +42,7 @@ ASSETS = tuple(f"{folder}/{name}" for folder, names in PAGES.items() for name in
 PROGRAM = "lucid-relay.exe" if os.name == "nt" else "lucid-relay"
 INVENTORY = "inventory.json"
 SIGNATURE = "inventory.sig"
+LEGACY = "legacy"
 FORBIDDEN = (b"LUCID_LIVE_CHECK_SEAT_DAY_SECONDS", b"lucid-live-check-clock", b"LUCID_LICENSE_DEV",
              b"lucid-dev-license", b"lucid-lab-witness")
 
@@ -186,8 +191,9 @@ def payload_names(dlls):
 
 
 def verify_signature(root, key, raw):
-    subprocess.run(["openssl", "dgst", "-sha256", "-verify", regular(key), "-signature", regular(root / SIGNATURE)],
-                   input=raw, check=True, stdout=subprocess.DEVNULL, timeout=15)
+    checked = subprocess.run(["openssl", "dgst", "-sha256", "-verify", regular(key), "-signature", regular(root / SIGNATURE)],
+                             input=raw, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    require(checked.returncode == 0, "inventory signature does not verify with the trusted key")
 
 
 def copy_file(src, dst):
@@ -284,15 +290,60 @@ def stage(args):
 
 
 def activate(store, key, pin, profile):
+    # `stage` proved the release against this host's loader. Activation and the start gate authenticate
+    # the files only, so a later host library update blocks neither a start nor a rollback.
     require(os.name == "posix" and not linked(store.lstat()), "activation needs a local Linux release store")
     require(re.fullmatch("[0-9a-f]{64}", pin), "invalid release id")
-    verify(store / pin, key, pin, profile)
+    verify(store / pin, key, pin, profile, probe=False)
     link = store.parent / PROGRAM
-    require(not link.exists() or link.is_symlink(), "back up and retire the unmanaged executable first")
+    if link.exists() and not link.is_symlink():
+        sha = digest(regular(link))
+        backup = store.parent / LEGACY / sha / PROGRAM
+        require(backup.exists() and digest(regular(backup)) == sha, "back up and retire the unmanaged executable first (adopt)")
     with tempfile.TemporaryDirectory(dir=store.parent) as temp:
         new = Path(temp) / PROGRAM
         new.symlink_to(Path(store.name) / pin / PROGRAM)
         new.replace(link)
+
+
+def legacy_program(store):
+    # A program installed before signed releases: a regular file the installer (root) owns, writable by no one else.
+    require(os.name == "posix", "adoption needs a local Linux installation")
+    program = store.parent / PROGRAM
+    info = program.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_size and info.st_uid in (0, os.geteuid())
+            and not info.st_mode & 0o022, "unmanaged installation is not a protected program file; validate a restore point first")
+    return program
+
+
+def adopt(store):
+    """Keep a verified copy of a program installed before signed releases as its restore point, so activation
+    may replace it and a failed start may put it back. Prints its SHA-256."""
+    program = legacy_program(store)
+    sha = digest(program)
+    folder = store.parent / LEGACY / sha
+    if not folder.exists():
+        (store.parent / LEGACY).mkdir(mode=0o755, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=store.parent / LEGACY) as temp:
+            copy = Path(temp) / sha
+            copy_file(program, copy / PROGRAM)
+            require(digest(copy / PROGRAM) == sha, "the program changed while adopting it")
+            copy.chmod(0o755)
+            copy.rename(folder)
+    require(digest(regular(folder / PROGRAM)) == sha and digest(program) == sha, "the program changed while adopting it")
+    return sha
+
+
+def restore(store, sha):
+    """Put an adopted program back in place of the release link (the rollback of a first signed install)."""
+    require(os.name == "posix" and re.fullmatch("[0-9a-f]{64}", sha), "invalid adopted program id")
+    backup = regular(store.parent / LEGACY / sha / PROGRAM)
+    require(digest(backup) == sha, "the adopted program changed")
+    with tempfile.TemporaryDirectory(dir=store.parent) as temp:
+        new = Path(temp) / PROGRAM
+        copy_file(backup, new)
+        require(digest(new) == sha, "the adopted program changed")
+        new.replace(store.parent / PROGRAM)
 
 
 def main():
@@ -302,13 +353,17 @@ def main():
     image = sub.add_parser("verify-image")
     image.add_argument("--pin", required=True)
     image.add_argument("--key", type=Path, required=True)
-    for action in ("sign", "verify", "preflight", "stage", "image-context", "activate", "current"):
+    for action in ("sign", "verify", "preflight", "stage", "image-context", "activate", "current", "adopt", "restore"):
         cmd = sub.add_parser(action)
         cmd.add_argument("--key", type=Path, required=True, help="independently trusted public PEM")
         cmd.add_argument("--profile", choices=("standard", "high"), required=True)
         if action == "current":
             cmd.add_argument("--pin-file", type=Path, help="also enforce the independently approved inventory")
-        elif action != "sign":
+            cmd.add_argument("--start", action="store_true",
+                             help="the service start gate: signature, approved inventory and file digests, not the host loader")
+        elif action == "restore":
+            cmd.add_argument("--legacy", required=True, help="SHA-256 of the adopted program to put back")
+        elif action not in ("sign", "adopt"):
             cmd.add_argument("--pin", required=True, help="approved inventory SHA-256 (hex)")
         if action in ("preflight", "stage", "image-context", "verify"):
             cmd.add_argument("--media", type=Path, required=True)
@@ -348,10 +403,14 @@ def main():
         require(destination == Path(args.out.name) / pin / PROGRAM, "invalid active release link")
         if args.pin_file:
             require(regular(args.pin_file).read_text().strip() == pin, "installed release not approved")
-        verify(args.out / pin, args.key, pin, args.profile)
+        verify(args.out / pin, args.key, pin, args.profile, probe=not args.start)
         print(pin)
     elif args.action == "activate":
         activate(args.out, args.key, args.pin, args.profile)
+    elif args.action == "adopt":
+        print(adopt(args.out))
+    elif args.action == "restore":
+        restore(args.out, args.legacy)
     elif args.action == "verify":
         files = verify(args.media, args.key, args.pin, args.profile)
         if args.served:
