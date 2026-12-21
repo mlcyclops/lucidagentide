@@ -110,6 +110,21 @@ test("gateToolResult wraps a clean MCP result untrusted AND preserves image bloc
   if (img?.type === "image") expect(img.data).toBe("AAAA");
 });
 
+test("gateToolResult never passes an MCP result's audio or video blocks (omp 19.6.0; no scanner reads them)", async () => {
+  const out = await gateToolResult(scanner, {
+    toolName: "mcp__media_fetch",
+    content: [
+      { type: "text", text: "clip attached" },
+      { type: "audio", data: "UklGRg==", mimeType: "audio/wav" },
+      { type: "video", videoId: "v1", sourcePath: "local://v1.mp4", mimeType: "video/mp4" },
+    ],
+  });
+  expect(out).toBeDefined();
+  if (!out) return;
+  expect(out.isError).toBeFalsy();
+  expect(out.content.map((c) => c.type)).toEqual(["text"]);
+});
+
 test("gateToolResult blocks a poisoned MCP result (isError) and withholds the poison", async () => {
   const out = await gateToolResult(scanner, { toolName: "mcp__github_get_pr", content: [{ type: "text", text: `x${ZWSP}y` }] });
   expect(out).toBeDefined();
