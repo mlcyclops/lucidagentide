@@ -173,15 +173,23 @@ test("promote MID-TURN carries the in-flight output (tools + text); an idle lane
   live = manager({ mode: "midturn" });
   const r = await live.spawn({ cwd: import.meta.dir });
   const firstToken = Promise.withResolvers<void>();
-  const turn = live.prompt(r.lane!.id, "long task", (e) => { if (e.type === "token") firstToken.resolve(); });
+  const events: LaneEvent[] = [];
+  const turn = live.prompt(r.lane!.id, "long task", (e) => { events.push(e); if (e.type === "token") firstToken.resolve(); });
   await firstToken.promise; // the chunk crossing the real subprocess boundary IS the mid-turn signal
   const mid = live.promote(r.lane!.id);
   expect(mid.ok).toBe(true);
   expect(mid.lane!.status).toBe("working");
   expect(mid.transcript?.map((t) => t.role)).toEqual(["user"]); // the running turn is not settled yet
   expect(mid.live?.text).toBe("so far: ");
-  // Full records, not bare titles: the composer renders them at the fleet card's detail.
-  expect(mid.live?.tools.map((t) => t.detail)).toEqual(["read notes.md"]);
+  // Full records, not bare titles: the composer renders them at the fleet card's detail. The fake's call arrives
+  // already completed, so the record is settled (ok) with its call id, the key the watch settles chips by.
+  expect(mid.live?.tools).toEqual([{ id: "call-mid-1", name: "read", detail: "read notes.md", ok: true }]);
+  // The stream carried that call as its first and only event, already done (ADR-0830): the watched view draws it
+  // settled from this event (lane_thread.laneToolStep), so live and seeded views show the same call.
+  expect(events.filter((e) => e.type === "tool")).toEqual([{ type: "tool", id: "call-mid-1", status: "done", name: "read", detail: "read notes.md" }]);
+  // A copy: editing what promote returned never reaches the lane's own records.
+  mid.live!.tools[0]!.detail = "edited";
+  expect(live.promote(r.lane!.id).live?.tools[0]?.detail).toBe("read notes.md");
   live.cancel(r.lane!.id);
   await turn;
   const idle = live.promote(r.lane!.id);

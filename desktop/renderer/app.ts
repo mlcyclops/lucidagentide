@@ -170,7 +170,8 @@ import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock st
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, minimizeFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { forgetLaneReviewNotes, initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
-import { fleetButtonAction, seedText, type SeedRecord, type SeedTool } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
+import { fleetButtonAction, type SeedRecord, type SeedTool } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
+import { chipToolLine, laneRecordView, laneToolStep } from "./lane_thread.ts"; // P-FLEET.PROMOTE1 (ADR-0830): a promoted lane's thread (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
 import { hideRemoteView, initRemoteView, isRemoteViewOpen, REMOTE_SPOKES_PLUGIN, remoteViewHtml, showRemoteView, type RemoteViewTarget } from "./remote_spokes_view.ts"; // P-RS-VIEW.1 (ADR-0539)
 import { launchRemoteAdmin } from "./remote_admin_launch.ts"; // P-RS-WINDOW.1 (ADR-0543)
@@ -2118,7 +2119,7 @@ function createChipRow(chip: ToolChip, data: ChipData): HTMLElement {
       // code-less call) or the code/diff. Never interpolated: every string lands through textContent.
       const head = el(`<div class="tinline-head"><div class="tinline-doing"></div><div class="tinline-tool"></div></div>`);
       ($(".tinline-doing", head) as HTMLElement).textContent = describeTool({ name: chip.k, kind: data.kind, title: data.detail, intent: data.intent, input: data.input, path: data.code?.path }).doing;
-      ($(".tinline-tool", head) as HTMLElement).textContent = `Tool: ${chip.k}${data.elapsedMs !== undefined ? ` · ${chip.failed ? "failed after" : "took"} ${humanMs(data.elapsedMs)}` : ""}`;
+      ($(".tinline-tool", head) as HTMLElement).textContent = chipToolLine(chip.k, chip.failed, data.elapsedMs);
       // P-CTX.2b (ADR-0579): how much of the result the model was shown, and where the rest is stored.
       if (data.window) { const win = el(`<div class="tinline-window"></div>`); win.textContent = resultWindowLine(data.window); head.appendChild(win); }
       panel.appendChild(head);
@@ -4202,8 +4203,8 @@ function demoteLane(): void {
 function onLaneWatchEvent(e: LaneEvent): void {
   if (e.type === "watch-seed") {
     // A promote that landed mid-turn already rendered the transcript the promote call returned; re-seeding
-    // would duplicate it. Only a still-EMPTY thread is seeded from the watch.
-    if ($("#thread .msg")) return;
+    // would duplicate it. Only a still-EMPTY thread is seeded from the watch (restored step groups count).
+    if ($("#thread .msg, #thread .restored-steps")) return;
     renderLaneThread(e.turns);
     return;
   }
@@ -4269,16 +4270,15 @@ function onLaneWatchEvent(e: LaneEvent): void {
     // segment below it, so the transcript reads in the order things happened. It used to be appended
     // to the thread under a bubble that kept growing, so the text after a tool call read above it.
     // P-PROGRESS.1: a lane settles a call by re-emitting it with `status` done/failed. That closes the chip
-    // its call opened (failed look, run length in the drilldown); it is never a second chip.
-    if (e.id && (e.status === "done" || e.status === "failed")) {
-      const open = laneWatchNode?.chips.get(e.id);
-      if (open) settleLaneChip(open, e.status === "done", e.elapsedMs);
-      return;
-    }
+    // its call opened (failed look, run length in the drilldown); it is never a second chip. A call this
+    // view never saw open (it arrived terminal, or opened before the watch attached) is drawn already
+    // settled (lane_thread.laneToolStep), so the watched view shows every call a re-promote would.
+    const step = laneToolStep(e, (id) => !!laneWatchNode?.chips.has(id));
+    if (step.kind === "settle") { settleLaneChip(laneWatchNode!.chips.get(step.id)!, step.ok, step.elapsedMs); return; }
     const live = laneWatchNode ?? openLaneWatchNode();
     if (live.reasoning) { live.reasoning.finish(Date.now() - live.t0); live.reasoning = null; }
     cutLaneWatchSegment(live);
-    live.stream.before(laneWatchChip(live, { id: e.id, name: e.name, detail: e.detail, code: e.code, input: e.input, intent: e.intent }));
+    live.stream.before(laneWatchChip(live, step.tool));
     scrollChat();
     return;
   }
@@ -4319,9 +4319,13 @@ function laneWatchChip(live: LaneWatchBubble, t: SeedTool): HTMLElement {
   if (t.id) live.chips.set(t.id, c);
   return c.row;
 }
+/** Settle a drawn chip: failed look, run length. A drilldown already opened wrote its tool line on first open,
+ *  so that line is rewritten here; an unopened one writes it from `data` when it opens. */
 function settleLaneChip(c: LaneChip, ok: boolean, elapsedMs?: number): void {
   if (!ok) { c.chip.failed = true; ($(".tchip", c.row) as HTMLElement | null)?.classList.add("fail"); }
   if (elapsedMs !== undefined) c.data.elapsedMs = elapsedMs;
+  const line = $(".tinline .tinline-tool", c.row) as HTMLElement | null;
+  if (line) line.textContent = chipToolLine(c.chip.k, c.chip.failed, c.data.elapsedMs);
 }
 
 /** Paint a lane's bounded transcript into the thread at the fleet card's detail: each assistant record keeps
@@ -4331,19 +4335,20 @@ function renderLaneThread(records: readonly SeedRecord[]): number {
   $("#thread")!.innerHTML = "";
   let n = 0;
   for (const r of records) {
-    const text = seedText(r);
+    // An older record without tool records folds its `[ran ...]` lines into one chip (lane_thread.laneRecordView).
+    const { text, tools } = laneRecordView(r);
     if (r.role === "user") {
       if (!text.trim()) continue;
       addMessage("user", text);
       n++;
       continue;
     }
-    if (!text && !r.thinking && !r.tools?.length && !r.error) continue;
+    if (!text && !r.thinking && !tools.length && !r.error) continue;
     const node = addMessage("assistant", "");
     const body = $(".text", node) as HTMLElement;
     body.textContent = "";
     if (r.thinking) { const rw = createReasoning(); rw.push(r.thinking); rw.finish(null); body.appendChild(rw.el); }
-    for (const t of r.tools ?? []) body.appendChild(laneChip(t).row);
+    for (const t of tools) body.appendChild(laneChip(t).row);
     if (text) { const stream = el(`<div class="stream"></div>`); body.appendChild(stream); renderAnswerBody(stream, text); }
     if (r.error) { // the fleet card's own error line (lane_view.ts), full text on hover
       const err = el(`<div class="fleet-errline">${icon("info", 11)}<span></span></div>`);

@@ -13,22 +13,37 @@
 //   2. the seeded thread draws one expandable tool chip (.tchip) per recorded tool call and no "[ran" text;
 //   3. opening a chip shows the drilldown: the plain-words doing line and the command or the code;
 //   4. a turn started from outside the composer while attached (the lane's queue) streams into the composer as
-//      the same chips, one per call (a call's settle update never adds a second chip), with no bare title notes;
-//   5. the attached bubble passes the spacing audit (auditBoxes, ADR-0633).
+//      the same chips, one per call (a call's settle update never adds a second chip), with no bare title notes.
+//      ADR-0830 (review of #866): the turn opens with two calls that arrive ALREADY finished (one done, one failed,
+//      the fake agent's "[terminal ...]" marker), and both are drawn, the failed one with the failed look; a
+//      drilldown opened while its call runs rewrites its "Tool: ..." line to "took N s" when the call settles;
+//   5. the attached bubble passes the spacing audit (auditBoxes, ADR-0633);
+//   6. the served /app.js carries this change (ADR-0260): laneToolStep, laneRecordView, chipToolLine present,
+//      seedTurns absent.
+// Stills of each layout are written to LUCID_DEMO_SHOTS (default: <tmp>/lucid-demo-p-fleet-promote-1).
 //
 // Run: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811, open the URL in a browser with remote debugging, then
 //   LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_fleet_promote_1.mjs
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditBoxes, MIN_GAP } from "./demo_p_spacing_1.mjs";
 
 const SIZES = [{ name: "wide", width: 1440, height: 840 }, { name: "narrow", width: 1000, height: 720 }];
 const PROMPT = "[script release-notes] Write the release notes and changelog";
+/** The watched turn: the same script, opened by two shell calls the agent reports already finished. */
+const DONE_CMD = "git tag --list";
+const FAILED_CMD = "git push --dry-run origin";
+const WATCH_PROMPT = `${PROMPT} [terminal done ${DONE_CMD}] [terminal failed ${FAILED_CMD}]`;
+/** The first scripted call of the watched turn: open for 2.2 s, long enough to open its drilldown before it settles. */
+const OPEN_CMD = "git log --oneline v2.3.0..HEAD";
 const HOME_KEY = "lucid.fleetHome.v1";
+const SERVED_PRESENT = ["laneToolStep", "laneRecordView", "chipToolLine"];
+const SERVED_ABSENT = ["seedTurns"];
 
-export async function verifyFleetPromote(page, workspace) {
+export async function verifyFleetPromote(page, workspace, shots = join(tmpdir(), "lucid-demo-p-fleet-promote-1")) {
+  mkdirSync(shots, { recursive: true });
   const assert = (condition, message) => { if (!condition) throw new Error(message); };
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const errors = [];
@@ -52,14 +67,18 @@ export async function verifyFleetPromote(page, workspace) {
   const laneView = async (id) => ((await api("/api/fleet/status")).data?.lanes ?? []).find((l) => l.id === id);
   /** Run one scripted turn on the lane from OUTSIDE the composer (its own prompt stream, read to its end in the page
    *  the way the fleet card reads it, never through the composer), answering its one approval ask. */
-  const runTurn = async (id) => {
+  const startTurn = async (id, text) => {
     const before = (await api(`/api/fleet/transcript?laneId=${encodeURIComponent(id)}`)).data?.turns?.length ?? 0;
     const t = await token();
-    await page.evaluate((laneId, text, tk) => {
-      void fetch("/api/fleet/prompt", { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": tk }, body: JSON.stringify({ laneId, text }) })
+    await page.evaluate((laneId, prompt, tk) => {
+      void fetch("/api/fleet/prompt", { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": tk }, body: JSON.stringify({ laneId, text: prompt }) })
         .then(async (r) => { const rd = r.body.getReader(); for (;;) { const { done } = await rd.read(); if (done) break; } })
         .catch(() => {});
-    }, id, PROMPT, t);
+    }, id, text, t);
+    return () => settleTurn(id, before);
+  };
+  const runTurn = async (id, text = PROMPT) => (await startTurn(id, text))();
+  const settleTurn = async (id, before) => {
     await until(async () => {
       const l = await laneView(id);
       if (l?.status === "needs-approval") await api("/api/fleet/answer", { laneId: id, allow: true, scope: "session" });
@@ -106,10 +125,16 @@ export async function verifyFleetPromote(page, workspace) {
       bareNotes: thread.querySelectorAll(".msg.assistant .note-chip").length,
     };
   });
+  /** The chips drawn after the first `from` (the watched turn's), with their text and failed look. */
+  const chipsFrom = (from) => page.evaluate((n) => [...document.querySelectorAll("#thread .msg.assistant .tchip")].slice(n).map((b) => ({ text: b.textContent ?? "", fail: b.classList.contains("fail") })), from);
 
   // a page left open across an engine restart holds a dead token: start from this engine's page
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector('meta[name="lucid-token"]', { timeout: 20000 });
+  // 6. served bytes: the bundle this engine serves is the one built from this change
+  const served = await page.evaluate(async () => (await fetch("/app.js")).text());
+  for (const m of SERVED_PRESENT) assert(served.includes(m), `the served /app.js lacks "${m}": rebuild the renderer (cd desktop && bun run build-renderer)`);
+  for (const m of SERVED_ABSENT) assert(!served.includes(m), `the served /app.js still carries the retired "${m}"`);
   const spawned = await api("/api/fleet/spawn", { cwd: workspace, name: "Promote QA" });
   assert(spawned.ok && spawned.data?.ok && spawned.data.lane, `could not spawn the QA lane: ${JSON.stringify(spawned)}`);
   const laneId = spawned.data.lane.id;
@@ -122,7 +147,18 @@ export async function verifyFleetPromote(page, workspace) {
   const homeBefore = await page.evaluate((k) => localStorage.getItem(k), HOME_KEY);
   try {
     await page.evaluate((k) => localStorage.setItem(k, "grid"), HOME_KEY); // the Fleet button opens the card grid
-    for (const size of SIZES) {
+    /** 5. spacing on the newest assistant bubble that holds chips */
+    const auditBubble = async (label) => {
+      await page.evaluate(() => {
+        document.getElementById("demoPromoteMsg")?.removeAttribute("id");
+        const m = [...document.querySelectorAll("#thread .msg.assistant")].filter((x) => x.querySelector(".tchip")).pop();
+        if (m) { m.id = "demoPromoteMsg"; m.scrollIntoView({ block: "start" }); }
+      });
+      const spacing = await page.evaluate(auditBoxes, "#demoPromoteMsg", MIN_GAP);
+      assert(!spacing.length, `${label}: spacing audit failed: ${spacing.slice(0, 4).join("; ")}`);
+    };
+    /** Steps 1 to 3 and 5 at one window size: promote from the card with a real click, then check the seeded thread. */
+    const promoteAndCheck = async (size) => {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: size.width, height: size.height, deviceScaleFactor: 1, mobile: false });
       await api("/api/fleet/demote", {});
       await page.reload({ waitUntil: "domcontentloaded" });
@@ -165,24 +201,75 @@ export async function verifyFleetPromote(page, workspace) {
         return { doing: p.querySelector(".tinline-doing")?.textContent?.trim() ?? "", tool: p.querySelector(".tinline-tool")?.textContent?.trim() ?? "", body: (p.querySelector("pre, .code, table, .diff")?.textContent ?? "").trim() };
       }), `${size.name}: clicking a chip did not open its drilldown`);
       assert(drill.doing && drill.tool.startsWith("Tool:") && drill.body, `${size.name}: the drilldown is missing its detail (${JSON.stringify(drill)})`);
-      // 5. spacing on the attached bubble
-      await page.evaluate(() => {
-        document.getElementById("demoPromoteMsg")?.removeAttribute("id");
-        const m = [...document.querySelectorAll("#thread .msg.assistant")].filter((x) => x.querySelector(".tchip")).pop();
-        if (m) { m.id = "demoPromoteMsg"; m.scrollIntoView({ block: "start" }); }
+      await auditBubble(size.name);
+      return { seeded, drill };
+    };
+    for (const size of SIZES) {
+      const { seeded, drill } = await promoteAndCheck(size);
+      // 4. a turn started outside the composer streams in as the same chips, one per call; it opens with two calls
+      // that arrive already finished, which are drawn settled (ADR-0830)
+      const before = (await threadReport()).chips;
+      const settle = await startTurn(laneId, WATCH_PROMPT);
+      const arrived = await until(async () => {
+        const c = await chipsFrom(before);
+        const done = c.find((x) => x.text.includes(DONE_CMD));
+        const failed = c.find((x) => x.text.includes(FAILED_CMD));
+        return done && failed ? { done, failed } : null;
+      }, `${size.name}: a tool call that arrived already finished was not drawn in the watched turn`, 20_000);
+      assert(!arrived.done.fail && arrived.failed.fail, `${size.name}: the arrive-terminal chips have the wrong look (${JSON.stringify(arrived)})`);
+      // a drilldown opened while its call runs shows the bare tool line, then "took N s" once the call settles
+      const running = await until(() => page.evaluate((n, cmd) => {
+        const b = [...document.querySelectorAll("#thread .msg.assistant .tchip")].slice(n).find((x) => (x.textContent ?? "").includes(cmd));
+        if (!b) return null;
+        b.setAttribute("data-demo-running", "1");
+        b.scrollIntoView({ block: "center" });
+        const r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2, y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, onTop: !!hit && b.contains(hit) };
+      }, before, OPEN_CMD), `${size.name}: the watched turn never drew its "${OPEN_CMD}" call`, 20_000);
+      assert(running.onTop, `${size.name}: the running chip is covered at its center`);
+      await page.mouse.click(running.x, running.y);
+      const toolLine = () => page.evaluate(() => {
+        const b = document.querySelector("[data-demo-running]");
+        return b?.closest(".answer-chip")?.querySelector(".tinline.open .tinline-tool")?.textContent?.trim() ?? null;
       });
-      const spacing = await page.evaluate(auditBoxes, "#demoPromoteMsg", MIN_GAP);
-      assert(!spacing.length, `${size.name}: spacing audit failed: ${spacing.slice(0, 4).join("; ")}`);
-      results.push({ size: size.name, chips: seeded.chips, drill: { doing: drill.doing, tool: drill.tool } });
+      const openLine = await until(toolLine, `${size.name}: clicking the running chip did not open its drilldown`);
+      assert(!/took|failed after/.test(openLine), `${size.name}: the call settled before its drilldown opened, so the settle rewrite is unproven (${openLine})`);
+      const settledLine = await until(async () => { const l = await toolLine(); return l && /took \d/.test(l) ? l : null; }, `${size.name}: the open drilldown kept "${openLine}" after its call settled`, 15_000);
+      const second = await settle();
+      const want = second.tools?.length ?? 0;
+      const live = await until(async () => { const r = await threadReport(); return r.chips >= before + want ? r : null; }, `${size.name}: the watched turn did not stream its ${want} tool calls into the composer as chips`, 20_000);
+      assert(live.chips === before + want, `${size.name}: the watched turn drew ${live.chips - before} chips for ${want} calls (a settle update added a second chip, or a call was dropped)`);
+      assert(!live.bareNotes && !live.ranText, `${size.name}: the watched turn drew a bare title note or [ran text`);
+      await auditBubble(`${size.name} (watched turn)`);
+      await page.evaluate(() => document.querySelector("[data-demo-running]")?.scrollIntoView({ block: "center" }));
+      const still = join(shots, `promote-${size.name}-${size.width}x${size.height}.png`);
+      await page.screenshot({ path: still });
+      await page.evaluate(() => document.querySelector("[data-demo-running]")?.removeAttribute("data-demo-running"));
+      results.push({
+        size: size.name, chips: seeded.chips, drill: { doing: drill.doing, tool: drill.tool },
+        watched: { calls: want, chips: live.chips - before, arriveDone: !arrived.done.fail, arriveFailed: arrived.failed.fail, openLine, settledLine }, still,
+      });
     }
-    // 4. a turn started outside the composer streams in as the same chips, one per call
-    const before = (await threadReport()).chips;
-    const second = await runTurn(laneId);
-    const want = second.tools?.length ?? 0;
-    const live = await until(async () => { const r = await threadReport(); return r.chips >= before + want ? r : null; }, `the watched turn did not stream its ${want} tool calls into the composer as chips`, 20_000);
-    assert(live.chips === before + want, `the watched turn drew ${live.chips - before} chips for ${want} calls (a settle update added a second chip)`);
-    assert(!live.bareNotes && !live.ranText, "the watched turn drew a bare title note or [ran text");
-    results.push({ watched: { calls: want, chips: live.chips - before } });
+    // Light and dark: a re-promote (wide) after the theme is set the way Settings sets it. The seeded thread now holds
+    // the watched turns' calls, the failed arrive-terminal one included, so it shows the failed look in each theme.
+    for (const theme of ["lucid-light", "lucid-dark"]) {
+      await api("/api/settings", { theme });
+      await page.evaluate((t) => localStorage.setItem("lucid.theme", t), theme);
+      const size = { name: `wide-${theme}`, width: 1440, height: 840 };
+      const { seeded } = await promoteAndCheck(size);
+      await until(async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === theme, `the ${theme} theme did not apply`, 15_000);
+      const failed = await page.evaluate((cmd) => {
+        const b = [...document.querySelectorAll("#thread .msg.assistant .tchip.fail")].find((x) => (x.textContent ?? "").includes(cmd));
+        b?.scrollIntoView({ block: "center" });
+        return !!b;
+      }, FAILED_CMD);
+      assert(failed, `${size.name}: the re-promoted thread lost the failed look of the call that arrived failed`);
+      const still = join(shots, `promote-theme-${theme}-1440x840.png`);
+      await page.screenshot({ path: still });
+      results.push({ theme, chips: seeded.chips, still });
+    }
     assert(!errors.length, `page errors: ${errors.join(" | ")}`);
   } finally {
     page.off("pageerror", onError);
@@ -207,7 +294,7 @@ if (import.meta.main || (typeof process !== "undefined" && process.argv[1]?.ends
   try {
     const page = (await browser.pages()).find((p) => p.url().startsWith(url));
     if (!page) throw new Error(`No page at ${url}`);
-    console.log(JSON.stringify(await verifyFleetPromote(page, workspace), null, 2));
-    console.log("P-FLEET.PROMOTE1 passed: promoting a Fleet card minimizes the dock and focuses the composer; the composer shows every tool call as an expandable chip with its detail, seeded and live, one chip per call.");
+    console.log(JSON.stringify(await verifyFleetPromote(page, workspace, process.env.LUCID_DEMO_SHOTS || undefined), null, 2));
+    console.log("P-FLEET.PROMOTE1 passed: promoting a Fleet card minimizes the dock and focuses the composer; the composer shows every tool call as an expandable chip with its detail, seeded and live, one chip per call, including calls that arrive already finished; an open drilldown updates when its call settles.");
   } finally { await browser.disconnect(); }
 }

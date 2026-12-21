@@ -2304,8 +2304,8 @@ demo-P-FLEET.MIN1: ## P-FLEET.MIN1 (ADR-0751): no dock covers the titlebar (the 
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_min_1.mjs; else echo "demo-P-FLEET.MIN1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-FLEET.PROMOTE1
-demo-P-FLEET.PROMOTE1: ## P-FLEET.PROMOTE1 (ADR-0809): "Talk to this agent from the main chat" minimizes the Fleet dock and focuses the composer; the composer shows every tool call, seeded and live, as an expandable chip with its detail, one chip per call. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_fleet_promote_1.mjs
-	$(BUN) test $(TEST_IGNORES) desktop/renderer/composer_target.test.ts desktop/fleet_lanes.test.ts desktop/interject_delivery.test.ts harness/adr_numbering.test.ts
+demo-P-FLEET.PROMOTE1: ## P-FLEET.PROMOTE1 (ADR-0830): "Talk to this agent from the main chat" minimizes the Fleet dock and focuses the composer; the composer shows every tool call, seeded and live, as an expandable chip with its detail, one chip per call. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_fleet_promote_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_thread.test.ts desktop/renderer/composer_target.test.ts desktop/renderer/fleet_dock_model.test.ts desktop/fleet_lanes.test.ts desktop/interject_delivery.test.ts harness/adr_numbering.test.ts
 	$(BUN) run harness/scripts/demo_pfleetl8.ts
 	node --check desktop/scripts/demo_p_fleet_promote_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_promote_1.mjs; else echo "demo-P-FLEET.PROMOTE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi

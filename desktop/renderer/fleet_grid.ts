@@ -2036,8 +2036,8 @@ function onLaneEvent(id: string, e: LaneEvent): void {
   switch (e.type) {
     case "token": case "thinking": foldLaneStream(run, e); run.waiting = null; paintOutput(run); break;
     case "tool":
-      // P-PROGRESS.1: a settle event closes the row its call opened (lane_view.foldLaneStream); a settle for a
-      // call this card never saw paints nothing. Only an OPEN event appends a row.
+      // P-PROGRESS.1: a settle event closes the row its call opened (lane_view.foldLaneStream); a terminal event
+      // for a call this card never saw open appends it already settled (ADR-0830).
       if (e.id && (e.status === "done" || e.status === "failed")) {
         if (foldLaneStream(run, e)) paintOutput(run);
         break;
