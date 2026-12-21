@@ -440,8 +440,8 @@ export interface FleetStatusView {
 }
 // P-ACCT.1 (ADR-0375): the account list per provider. AccountView is single-sourced from the pure
 // policy module (never a secret in it - keys are last4-masked server-side).
-import type { AccountView } from "../account_policy.ts";
-export type { AccountView } from "../account_policy.ts";
+import type { AccountView, SwitchOffer } from "../account_policy.ts";
+export type { AccountView, SwitchOffer } from "../account_policy.ts";
 export type AccountsSnapshot = Record<string, AccountView[]>;
 /** P-JEV.1 (ADR-0374): mirrors judgment_policy.ResolvedJudgmentProvider. `stored` is the user's choice;
  *  `effective` is what omp is told (lockdown pins "llm"); `clamped` says they differ because of the lock. */
@@ -1116,6 +1116,9 @@ export interface LucidBridge {
   accountRemove(providerId: string, accountId: string): Promise<AccountsSnapshot | null>;
   /** Make this account the one omp uses; the server parks/unparks OAuth rows, swaps the env key, and restarts omp. */
   accountSwitch(providerId: string, accountId: string): Promise<AccountsSnapshot | null>;
+  /** P-ACCT.2 (ADR-0831): after a turn the engine flagged as a usage limit, the provider's other account to offer
+   *  the user; null when it has none. Read-only: nothing switches until the user clicks. */
+  accountAfterLimit(providerId: string): Promise<SwitchOffer | null>;
   /** Voices for `provider`, or for the engine currently selected in settings when omitted. */
   voices(provider?: string): Promise<VoiceListView | null>;
   transcribe(audioB64: string, mime: string, language?: string): Promise<{ text: string; note: string } | null>;
@@ -2319,6 +2322,7 @@ export const bridge: LucidBridge = {
   accountRename: (providerId, accountId, name) => post("/api/accounts/rename", { providerId, accountId, name }),
   accountRemove: (providerId, accountId) => post("/api/accounts/remove", { providerId, accountId }),
   accountSwitch: (providerId, accountId) => post("/api/accounts/switch", { providerId, accountId }),
+  accountAfterLimit: (providerId) => post("/api/accounts/after-limit", { providerId }),
   voices: (provider) => getData(provider ? `/api/voices?provider=${encodeURIComponent(provider)}` : "/api/voices"),
   transcribe: (audioB64, mime, language) => post("/api/transcribe", { audioB64, mime, language }),
   voiceDigest: (text) => post("/api/voice/digest", { text }), // P-VOICE.6: slow-engine spoken digest
