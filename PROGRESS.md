@@ -7182,3 +7182,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
 - **stubbed:** none.
 - **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
+## P-ATTACH.2 follow-up (ADR-0836 amendment 1): the offered copy never carries the removed characters
+- **shipped (2026-12-21):** a text attachment whose hidden characters were removed keeps the sanitized text as its copy; a PDF or Office attachment with characters removed is no longer offered as a copy (the header names only `text.txt`).
+- **stubbed:** the P3 items from the #900 review (U+200B joins words, the block message names non-blocking findings, the calendar switch toast, in-page image drags, `FINDING_WORDS` own-key lookup) are not in this change.
+- **next:** those P3 items.
