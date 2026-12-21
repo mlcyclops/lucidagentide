@@ -23,6 +23,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { CheckoutOwners, briefing, normalizeCheckoutPath, peersView, type PeersViewResult } from "./checkout_owners.ts";
 import { gitSweeps, sweepDecision, type GitSweep } from "./git_sweep.ts";
+import { hostGit } from "./host_git.ts";
 
 /** One live agent session, as the registry needs to know it. */
 export interface CheckoutSession { id: string; name: string; cwd: string; task: string; running: boolean }
@@ -223,19 +224,13 @@ export function parsePorcelainZ(out: string): string[] {
   return paths;
 }
 
-/** Run git status for `root` with the given executable; null on any failure (no git, not a repo,
- *  timeout). Null is deliberately not [], which would read as "clean" and prune every owner. */
-export async function gitDirtyPaths(gitExe: string, root: string, timeoutMs = 8_000): Promise<string[] | null> {
-  try {
-    const proc = Bun.spawn([gitExe, "-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all"], {
-      cwd: root, stdout: "pipe", stderr: "ignore", stdin: "ignore",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
-    });
-    const timer = setTimeout(() => { try { proc.kill(); } catch { /* already gone */ } }, timeoutMs);
-    timer.unref?.();
-    const out = await new Response(proc.stdout).text();
-    const code = await proc.exited;
-    clearTimeout(timer);
-    return code === 0 ? parsePorcelainZ(out) : null;
-  } catch { return null; }
+/** Run git status for `root`; null on any failure (no git, not a repo, timeout, a refused config, output past
+ *  the cap). Null is deliberately not [], which would read as "clean" and prune every owner. `root` is a
+ *  session's checkout, which its agent can write: a plain `git status` there runs a `core.fsmonitor` command or
+ *  a clean filter the agent put in .git/config, as the user and outside the sandbox. So it goes through
+ *  host_git.ts like every other host git on an agent-writable repository (ADR-0804), and never enters a
+ *  submodule, whose own config host_git does not check. */
+export async function gitDirtyPaths(root: string, timeoutMs = 8_000): Promise<string[] | null> {
+  const r = await hostGit(root, ["-c", "core.quotepath=off", "status", "--porcelain", "-z", "--untracked-files=all", "--ignore-submodules=dirty"], { timeoutMs, env: { GIT_OPTIONAL_LOCKS: "0" } });
+  return r.ok && !r.capped ? parsePorcelainZ(r.out) : null;
 }

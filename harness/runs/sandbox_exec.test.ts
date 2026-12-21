@@ -12,11 +12,13 @@ import { expect, test } from "bun:test";
 import {
   appContainerArgs,
   AppContainerBackend,
+  appContainerHelperPath,
   appContainerProbeArgv,
   appContainerProbePassed,
   appContainerRuntimeGrants,
   APPCONTAINER_PROBE_MARKER,
   discoverGitRoot,
+  hostGitPath,
   parseOmpShellPath,
   prependPathOverlay,
   proxyChildEnv,
@@ -58,6 +60,11 @@ const seatbeltBlocked = () => false;
 // helper and these stop being hermetic.
 const acWorks = () => true;
 const acBroken = () => false;
+// P-SEC.SPAWNPATH1 (ADR-0833): a bare helper name is located on PATH's absolute entries (injected here, so the
+// host's PATH never decides), and that absolute path is what the probe runs and the plan spawns.
+const AC_EXE = "C:\\tools\\lucid-appcontainer.exe";
+const acOnPath = (b: string) => (b === "lucid-appcontainer" ? AC_EXE : null);
+const acNowhere = () => null;
 const ARGV = ["/opt/omp", "acp", "-e", "/repo/gate.ts"];
 const CTX = { workspace: "/work/ws", home: "/home/u" };
 const PROXY = { host: "127.0.0.1", httpPort: 8888, httpProxyUrl: "http://127.0.0.1:8888" };
@@ -125,17 +132,18 @@ test("darwin with sandbox-exec resolves the Seatbelt ISOLATING backend (P-SANDBO
 });
 
 test("win32 WITH the lucid-appcontainer helper resolves the ISOLATING AppContainer backend (P-SANDBOX.6)", () => {
-  const r = resolveBackend({ platform: "win32", which: has("lucid-appcontainer"), probe: acWorks });
+  const r = resolveBackend({ platform: "win32", which: has(AC_EXE), probe: acWorks, locate: acOnPath });
   expect(r.ok).toBe(true);
   if (r.ok) {
     expect(r.backend.name).toBe("appcontainer");
     expect(r.backend.isolates).toBe(true);
     expect(r.disclosed).toBe(false);
+    expect(r.backend.wrap(ARGV, caps("container-local"), CTX).cmd).toBe(AC_EXE); // never the bare name
   }
 });
 
 test("win32 WITHOUT the helper still discloses (helper ships in P-SANDBOX.7); darwin without sandbox-exec too", () => {
-  const win = resolveBackend({ platform: "win32", which: has("bwrap") }); // bwrap "present" but not the win helper
+  const win = resolveBackend({ platform: "win32", which: has("bwrap"), locate: acOnPath }); // bwrap "present" but not the win helper
   expect(win.ok && win.backend.name === "noop" && win.disclosed).toBe(true);
   const macNoSb = resolveBackend({ platform: "darwin", which: none });
   expect(macNoSb.ok && macNoSb.backend.name === "noop" && macNoSb.disclosed).toBe(true);
@@ -148,7 +156,7 @@ test("managed require-isolation with NO isolating backend REFUSES (fail-closed, 
   const mac = resolveBackend({ platform: "darwin", requireIsolation: true, which: none });
   expect(mac.ok).toBe(false);
   if (!mac.ok) expect(mac.reason).toMatch(/Seatbelt/);
-  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: none }); // helper absent
+  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: none, locate: acOnPath }); // helper absent
   expect(win.ok).toBe(false);
   if (!win.ok) expect(win.reason).toMatch(/lucid-appcontainer/);
 });
@@ -157,7 +165,7 @@ test("managed require-isolation is SATISFIED by an available sandbox-exec on mac
   const mac = resolveBackend({ platform: "darwin", requireIsolation: true, which: has("sandbox-exec"), probe: seatbeltWorks });
   expect(mac.ok).toBe(true);
   if (mac.ok) expect(mac.backend.name).toBe("seatbelt");
-  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: has("lucid-appcontainer"), probe: acWorks });
+  const win = resolveBackend({ platform: "win32", requireIsolation: true, which: has(AC_EXE), probe: acWorks, locate: acOnPath });
   expect(win.ok).toBe(true);
   if (win.ok) expect(win.backend.name).toBe("appcontainer");
 });
@@ -278,7 +286,7 @@ test("seatbelt through wrapForProfile: a network-off downgrade profile yields a 
 
 // ── Windows AppContainer (P-SANDBOX.6) ────────────────────────────────────────
 
-const AC = new AppContainerBackend(has("lucid-appcontainer"), "lucid-appcontainer", acWorks);
+const AC = new AppContainerBackend(has(AC_EXE), "lucid-appcontainer", acWorks, acOnPath);
 
 test("appContainerArgs canNetwork:false → --deny-network (total deny), binds the workspace", () => {
   const a = appContainerArgs(caps("container-local"), CTX);
@@ -295,7 +303,7 @@ test("appContainerArgs canNetwork:true WITHOUT a proxy fails closed to --deny-ne
 
 test("appContainer canNetwork:true WITH a proxy → --loopback-only + HTTP(S)_PROXY (raw-IP sockets WFP-denied)", () => {
   const plan = AC.wrap(ARGV, caps("trusted-local"), { ...CTX, proxy: PROXY });
-  expect(plan.cmd).toBe("lucid-appcontainer");
+  expect(plan.cmd).toBe(AC_EXE);
   expect(plan.args).toContain("--loopback-only");
   expect(plan.args).not.toContain("--deny-network");
   expect(plan.env.HTTPS_PROXY).toBe("http://127.0.0.1:8888");
@@ -316,20 +324,56 @@ test("appContainer preserves the wrapped argv verbatim after the -- separator", 
 });
 
 test("appContainer available() needs presence AND a passing containment probe (P-SANDBOX.7)", () => {
-  expect(new AppContainerBackend(has("lucid-appcontainer"), "lucid-appcontainer", acWorks).available()).toBe(true);
-  expect(new AppContainerBackend(none, "lucid-appcontainer", acWorks).available()).toBe(false);
-  expect(new AppContainerBackend(has("bwrap"), "lucid-appcontainer", acWorks).available()).toBe(false); // a different tool doesn't count
+  expect(new AppContainerBackend(has(AC_EXE), "lucid-appcontainer", acWorks, acOnPath).available()).toBe(true);
+  expect(new AppContainerBackend(none, "lucid-appcontainer", acWorks, acOnPath).available()).toBe(false);
+  expect(new AppContainerBackend(has("bwrap"), "lucid-appcontainer", acWorks, acOnPath).available()).toBe(false); // a different tool doesn't count
   // present but INCAPABLE (profile creation / ACL grant refused) ⇒ unavailable, same bwrap doctrine
-  expect(new AppContainerBackend(has("lucid-appcontainer"), "lucid-appcontainer", acBroken).available()).toBe(false);
+  expect(new AppContainerBackend(has(AC_EXE), "lucid-appcontainer", acBroken, acOnPath).available()).toBe(false);
+});
+
+test("P-SEC.SPAWNPATH1: a bare helper is probed and spawned by its PATH location; unresolved = unavailable, never the bare name", () => {
+  const probed: string[] = [];
+  const ac = new AppContainerBackend(() => true, "lucid-appcontainer", (b) => { probed.push(b); return true; }, acOnPath);
+  expect(ac.available()).toBe(true);
+  expect(probed).toEqual([AC_EXE]); // the probe ran the located path, not a working-folder lookup
+  expect(ac.wrap(ARGV, caps("container-local"), CTX).cmd).toBe(AC_EXE);
+  // Not on PATH: every check passes except location, and that alone makes it unavailable; wrap refuses.
+  const missing = new AppContainerBackend(() => true, "lucid-appcontainer", () => true, acNowhere);
+  expect(missing.exe).toBeNull();
+  expect(missing.available()).toBe(false);
+  expect(() => missing.wrap(ARGV, caps("container-local"), CTX)).toThrow(/not installed/);
+  const r = resolveBackend({ platform: "win32", which: () => true, probe: () => true, locate: acNowhere });
+  expect(r.ok && r.backend.name === "noop" && r.disclosed).toBe(true);
+  if (r.ok) expect(r.fallback?.[0]?.kind).toBe("helper-missing");
+  expect(resolveBackend({ platform: "win32", requireIsolation: true, which: () => true, probe: () => true, locate: acNowhere }).ok).toBe(false);
+});
+
+test("P-SEC.SPAWNPATH1: gitExe's lookup takes a PATH git with no Git for Windows layout (msys2, cygwin) by absolute path", () => {
+  const msys = "C:\\msys64\\usr\\bin\\git.exe";
+  const cyg = "C:\\cygwin64\\bin\\git.exe";
+  expect(hostGitPath({ PATH: "C:\\msys64\\usr\\bin", PATHEXT: ".EXE" }, "win32", (p) => p === msys)).toBe(msys);
+  expect(hostGitPath({ Path: ".;bin;\\cygwin64\\bin;C:\\cygwin64\\bin", PATHEXT: ".EXE" }, "win32", (p) => p === cyg)).toBe(cyg);
+  // Relative and drive-less entries are the working folder: never searched, so nothing is found (gitExe throws).
+  expect(hostGitPath({ PATH: ".;bin;\\tools", PATHEXT: ".EXE" }, "win32", () => true)).toBeNull();
+  expect(hostGitPath({ PATH: "/usr/bin" }, "linux", (p) => p === "/usr/bin/git")).toBe("/usr/bin/git");
+});
+
+test("appContainerHelperPath: fully qualified kept; bare located; relative, drive-less or a relative locate answer refused", () => {
+  expect(appContainerHelperPath("D:\\app\\bin\\lucid-appcontainer.exe", acNowhere)).toBe("D:\\app\\bin\\lucid-appcontainer.exe");
+  expect(appContainerHelperPath("lucid-appcontainer", acOnPath)).toBe(AC_EXE);
+  expect(appContainerHelperPath("lucid-appcontainer", acNowhere)).toBeNull();
+  expect(appContainerHelperPath("bin\\lucid-appcontainer.exe", () => AC_EXE)).toBeNull();
+  expect(appContainerHelperPath("\\bin\\lucid-appcontainer.exe", () => AC_EXE)).toBeNull();
+  expect(appContainerHelperPath("lucid-appcontainer", () => "lucid-appcontainer.exe")).toBeNull();
 });
 
 test("win32 with a present-but-incapable helper DISCLOSES rather than committing to a dead backend", () => {
-  const r = resolveBackend({ platform: "win32", which: has("lucid-appcontainer"), probe: acBroken });
+  const r = resolveBackend({ platform: "win32", which: has(AC_EXE), probe: acBroken, locate: acOnPath });
   expect(r.ok && r.backend.name === "noop" && r.disclosed).toBe(true);
 });
 
 test("win32 require-isolation with a present-but-incapable helper REFUSES and names the probe failure", () => {
-  const r = resolveBackend({ platform: "win32", requireIsolation: true, which: has("lucid-appcontainer"), probe: acBroken });
+  const r = resolveBackend({ platform: "win32", requireIsolation: true, which: has(AC_EXE), probe: acBroken, locate: acOnPath });
   expect(r.ok).toBe(false);
   if (!r.ok) expect(r.reason).toMatch(/containment probe/);
 });
@@ -358,7 +402,7 @@ test("appContainer through wrapForProfile: a network-off downgrade yields a --de
   expect(d.action).toBe("spawn");
   if (d.action === "spawn") {
     expect(d.isolated).toBe(true);
-    expect(d.plan.cmd).toBe("lucid-appcontainer");
+    expect(d.plan.cmd).toBe(AC_EXE);
     expect(d.plan.args).toContain("--deny-network");
   }
 });

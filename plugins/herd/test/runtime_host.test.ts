@@ -136,7 +136,8 @@ describe("the worker", () => {
     const win = "C:/Program Files/LucidAgentIDE/LucidAgentIDE.exe";
     const bundled = join("C:/Program Files/LucidAgentIDE", "resources", "runtimes", "bun.exe");
     expect(ideBun(win, "win32", false, (p) => p === bundled)).toBe(bundled);
-    expect(ideBun(win, "win32", false, () => false)).toBe("bun.exe");
+    expect(ideBun(win, "win32", false, () => false, () => "C:\\bun\\bun.exe")).toBe("C:\\bun\\bun.exe"); // PATH, absolute
+    expect(ideBun(win, "win32", false, () => false, () => null)).toBeNull(); // never the bare name (ADR-0833)
     expect(ideBun("/usr/local/bin/bun", "linux", true, () => false)).toBe("/usr/local/bin/bun");
     const mac = "/Applications/LucidAgentIDE.app/Contents/MacOS/LucidAgentIDE";
     expect(ideBun(mac, "darwin", false, (p) => p === join("/Applications/LucidAgentIDE.app/Contents/MacOS", "..", "Resources", "runtimes", "bun"))).toContain("Resources");

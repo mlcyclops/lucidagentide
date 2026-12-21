@@ -21,6 +21,7 @@
 // Pure: no Electron, no I/O. main.ts owns the wiring (TCP probe, owner probe, dialog, kill, re-probe).
 
 import type { SquatterInfo } from "./port_guard.ts";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 /** `live` (P-PORTGUARD.4, ADR-0458): a LUCID engine whose parent app is still running, i.e. another live
  *  LUCID (the other flavor launched with the wrong identity, or a second dev run). It is never an orphan
@@ -63,7 +64,7 @@ export function classifyPortHolder(observed: SquatterInfo | null, selfPid: numbe
 /** The command that ends an orphan AND its children (the omp session, whisper) on Windows. POSIX has
  *  no tree-kill primitive in one argv; main.ts signals there through process.kill. */
 export function reapSpec(platform: string, pid: number): { cmd: string; args: string[] } | null {
-  if (platform === "win32") return { cmd: "taskkill.exe", args: ["/PID", String(pid), "/T", "/F"] };
+  if (platform === "win32") return { cmd: system32Exe("taskkill.exe"), args: ["/PID", String(pid), "/T", "/F"] };
   return null;
 }
 

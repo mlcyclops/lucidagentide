@@ -41,7 +41,7 @@ mkdirSync(join(HOME, ".omp"), { recursive: true });
 mkdirSync(WS, { recursive: true });
 // bun test runs every file in ONE process, so the overrides below must be undone in afterAll or later
 // files would read a deleted temp HOME.
-const ENV_KEYS = ["HOME", "USERPROFILE", "LUCID_GUI_SETTINGS_FILE", "FAKE_TRACE_FILE", "FAKE_PID_FILE", "LUCID_OMP_BIN", "FAKE_ACP_MODE", "FAKE_LOAD_FAIL", "FAKE_TOOL_CHILD"] as const;
+const ENV_KEYS = ["HOME", "USERPROFILE", "LUCID_GUI_SETTINGS_FILE", "FAKE_TRACE_FILE", "FAKE_PID_FILE", "LUCID_OMP_BIN", "FAKE_ACP_MODE", "FAKE_ACP_MODEL", "FAKE_LOAD_FAIL", "FAKE_TOOL_CHILD"] as const;
 const ENV_BEFORE = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 process.env.HOME = HOME;
 process.env.USERPROFILE = HOME;
@@ -133,6 +133,7 @@ function trace(): Trace[] {
 // read HOME-derived paths at module load, which must never resolve to this machine's real ones.
 const { backend } = await import("./acp_backend.ts");
 const { ACPClient } = await import("./acp.ts");
+const { flushPendingSettings } = await import("./settings_store.ts");
 
 function incidents(): { kind: string; outcome: string }[] {
   return listIncidents(INCIDENTS).map((m) => ({ kind: m.kind, outcome: m.outcome }));
@@ -159,9 +160,26 @@ afterEach(() => {
 afterAll(() => {
   backend.restart();
   resetSandboxStatus(); // spawning the real Backend publishes a sandbox posture into this shared store
+  // A reported model (FAKE_ACP_MODEL) schedules a debounced lastModel write. Land it in THIS temp settings file
+  // now: after the env is restored it would fire later against the machine's real ~/.omp.
+  flushPendingSettings();
   for (const k of ENV_KEYS) { if (ENV_BEFORE[k] === undefined) delete process.env[k]; else process.env[k] = ENV_BEFORE[k]; }
   try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* a child may still hold a file on Windows */ }
 });
+
+test("Main recognizes omp compaction and releases it on cancel even without an end notification", async () => {
+  process.env.FAKE_ACP_MODE = "compact";
+  const first = backend.prompt("summarize history", () => {});
+  await until(() => backend.progressView().liveness.label.includes("compacting"));
+  expect(backend.progressView(Date.now() + 490_000).liveness.state).toBe("working");
+  backend.cancel();
+  await first;
+  const next = backend.prompt("next question", () => {});
+  await until(() => trace().filter((t) => t.method === "session/prompt").length === 2);
+  expect(backend.progressView(Date.now() + 490_000).liveness.state).toBe("quiet");
+  backend.cancel();
+  await next;
+}, 30_000);
 
 describe("session-switch wedge: a cleared turn releases the session", () => {
   for (const [label, switchSession] of [
@@ -395,6 +413,38 @@ describe("a recovery never starts a replacement beside an agent it could not sto
     // Once the old tree's end is confirmed, the next start proceeds.
     expect((await backend.recoverMaster()).ok).toBe(true);
     expect(incidents().map((i) => i.outcome).sort()).toEqual(["not-recovered", "not-recovered", "recovered"]);
+  }, 30_000);
+});
+
+// P-ACCT.2 (ADR-0831): the engine classifies a usage limit on the FULL error with omp's own matcher and flags the
+// events, so the renderer never classifies a 200-character cut. Driven by the fake agent's Anthropic 429 body: if
+// omp renames or changes `matchesUsageLimitText`, this fails instead of the offer silently never appearing.
+describe("usage limit flag (P-ACCT.2)", () => {
+  const MODEL = "anthropic/claude-sonnet-4-5";
+  type Ev = { type: string; usageLimit?: boolean; model?: string };
+  async function turn(text: string): Promise<Ev[]> {
+    const events: Ev[] = [];
+    await backend.prompt(text, (e) => { events.push(e as Ev); });
+    return events;
+  }
+  afterEach(() => { delete process.env.FAKE_ACP_MODEL; });
+
+  test("a limit before any output flags no-response; a limit mid-run flags done and names the model", async () => {
+    process.env.FAKE_ACP_MODE = "clean";
+    process.env.FAKE_ACP_MODEL = MODEL; // the next spawn reports this as its active model
+    backend.restart();
+    const before = await turn("[usage-limit] continue the refactor");
+    expect(before.find((e) => e.type === "no-response")).toMatchObject({ usageLimit: true, model: MODEL });
+    const mid = await turn("[usage-limit-after] continue the refactor");
+    expect(mid.some((e) => e.type === "no-response")).toBe(false);
+    expect(mid.find((e) => e.type === "done")).toMatchObject({ usageLimit: true, model: MODEL });
+  }, 30_000);
+
+  test("an ordinary answer is never flagged", async () => {
+    process.env.FAKE_ACP_MODE = "clean";
+    const events = await turn("hello");
+    expect(events.some((e) => e.usageLimit)).toBe(false);
+    expect(events.find((e) => e.type === "done")).toBeDefined();
   }, 30_000);
 });
 

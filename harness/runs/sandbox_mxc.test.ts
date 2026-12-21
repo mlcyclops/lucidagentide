@@ -71,7 +71,7 @@ describe("mxcRequest + mxcArgs", () => {
     expect(r.process.cwd).toBe("C:\\work\\repo");
     expect(r.containerId).toBe(MXC_CONTAINER_ID);
     expect(r.version).toBe(MXC_SCHEMA_VERSION);
-    // P-SANDBOX.20 (ADR-0810): Win32k stays on (omp's native addon imports user32); clipboard and input injection stay off.
+    // P-SANDBOX.20 (ADR-0825): Win32k stays on (omp's native addon imports user32); clipboard and input injection stay off.
     expect(r.ui).toEqual({ disable: false, clipboard: "none", injection: false });
     expect(decode(mxcProbeArgv("C:\\mxc\\wxc-exec.exe", "C:\\tmp\\probe").slice(1)).ui).toEqual(r.ui);
   });

@@ -1,0 +1,17 @@
+{
+  "id": "commit-draft",
+  "title": "Draft with AI commit message (P-GITAI.1 side completion)",
+  "prompt": "You write git commit messages for LUCID Agent IDE.",
+  "keywords": [
+    "You write git commit messages for LUCID Agent IDE",
+    "Draft the commit message for these staged changes"
+  ],
+  "side": true,
+  "steps": [
+    {
+      "type": "say",
+      "ms": 600,
+      "text": "Add greeting helper with a trimmed name\n\nThe helper trims the name before greeting, so stray spaces from the\nform no longer reach the page."
+    }
+  ]
+}

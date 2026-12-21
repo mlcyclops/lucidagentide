@@ -72,6 +72,15 @@ describe("listPrice tiers", () => {
       expect(listPrice(id)).toEqual({ inPerM: 0.80, outPerM: 4.00 });
     }
   });
+  test("GPT-6.3 and 6.2 Astra (P-MODEL.12) carry their cataloged $8/$40 on every route; GPT-6 Astra keeps $10/$50", () => {
+    for (const id of ["openai-codex/gpt-6.3-astra", "openai/gpt-6.3-astra", "openrouter/openai/gpt-6.3-astra",
+                      "vercel-ai-gateway/openai/gpt-6.3-astra", "opencode-zen/gpt-6.3-astra", "openai-codex/gpt-6.2-astra"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 8, outPerM: 40 });
+    }
+    for (const id of ["openai-codex/gpt-6-astra", "openai/gpt-6-astra"]) {
+      expect(listPrice(id)).toEqual({ inPerM: 10, outPerM: 50 });
+    }
+  });
   test("Sonnet 5.5 (P-MODEL.6) carries its cataloged $2/$10 on every route spelling; other Sonnets keep $3/$15", () => {
     for (const id of ["anthropic/claude-sonnet-5-5", "amazon-bedrock/global.anthropic.claude-sonnet-5-5",
                       "google-vertex/claude-sonnet-5-5@default", "openrouter/anthropic/claude-sonnet-5.5",

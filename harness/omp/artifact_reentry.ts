@@ -30,13 +30,13 @@ import { DEFAULT_POLICY } from "../security/gate.ts";
 import { scanAndDecideLarge } from "../security/large_scan.ts";
 import type { ScannerClient } from "../security/scanner_client.ts";
 import { artifactRefs, worseLabel, type SpillAccess, type SpillRecord } from "../security/spill_provenance.ts";
-import type { GatedResult, McpContent } from "./mcp_result_gate.ts";
+import type { GatedResult, ToolResultInput } from "./mcp_result_gate.ts";
 
 /** The slice of a tool_result event this gate reads. */
 export interface ReentryInput {
   toolName?: string;
   input?: unknown;
-  content: McpContent[];
+  content: ToolResultInput["content"];
 }
 
 /** The replacement text when a read of an external artifact is withheld. */

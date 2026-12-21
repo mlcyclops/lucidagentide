@@ -15,7 +15,7 @@
 //       request refuses in --dry-run;
 //   (g) the posture carries the backend and its tier;
 //   (i) no request file: the plan carries the request on argv and names no path on disk;
-//   (j) P-SANDBOX.20 (ADR-0810): omp's bin shim finds bun only with the engine's PATH in the request, and
+//   (j) P-SANDBOX.20 (ADR-0825): omp's bin shim finds bun only with the engine's PATH in the request, and
 //       omp's native addon loads only with Win32k on (clipboard and input injection still off).
 // (h), every prior demo staying green, is `make test`.
 //
@@ -125,7 +125,7 @@ const profileTarget = join(homedir(), `lucid-mxc-escape-${Date.now()}.txt`);
 await run([live.host.exe, ...mxcArgs(reqOff, ["cmd.exe", "/c", `echo out > `])]);
 ok(!existsSync(profileTarget), "a write into the user profile was refused");
 
-console.log("\n[j] P-SANDBOX.20 (ADR-0810): what the agent runtime needs to start inside the container");
+console.log("\n[j] P-SANDBOX.20 (ADR-0825): what the agent runtime needs to start inside the container");
 // omp.exe is bun's bin shim: it finds bun.exe by PATH, and the container starts from the user's default PATH.
 const shim = join(import.meta.dir, "..", "..", "node_modules", ".bin", "omp.exe");
 const bunDir = join(bun, "..");
