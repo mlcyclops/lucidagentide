@@ -43,7 +43,7 @@ const g = appContainerRuntimeGrants({
 ok(g.grantRx.includes("C:\\Users\\u\\AppData\\Local\\Programs\\LucidAgentIDE\\resources\\repo"), "rx: the repo tree (the @oh-my-pi package + our -e extensions)");
 ok(g.grantRx.includes("C:\\Users\\u\\AppData\\Local\\Programs\\LucidAgentIDE\\resources\\runtimes"), "rx: the bun runtime the omp shim execs");
 ok(g.grantRw.length === 1 && g.grantRw[0] === "C:\\Users\\u\\.omp", "rw: ~/.omp only (sessions, agent.db, audit), never the whole profile");
-const plan = new AppContainerBackend(() => true, "lucid-appcontainer.exe", () => true).wrap(["omp.exe", "acp"], caps("trusted-local"), {
+const plan = new AppContainerBackend(() => true, "C:\\Users\\u\\AppData\\Local\\Programs\\LucidAgentIDE\\resources\\repo\\bin\\lucid-appcontainer.exe", () => true).wrap(["omp.exe", "acp"], caps("trusted-local"), {
   workspace: "C:\\ws",
   proxy: { host: "127.0.0.1", httpPort: 8888, httpProxyUrl: "http://127.0.0.1:8888" },
   ...g,

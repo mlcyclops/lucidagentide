@@ -20,6 +20,7 @@ import { readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { emitSecurityEvent, type SecurityEventInput } from "./audit_export.ts";
+import { requireProgram } from "./exe_path.ts";
 import type { GitProvider } from "./git_url.ts";
 import { findRepoRoot, keyOf, readRepoView } from "./repo_fs.ts";
 import { pushSlug, toolCallTouches, type RepoContext, type RepoView } from "./repo_identity.ts";
@@ -275,7 +276,7 @@ export interface GithubRepoList { repos: RemoteRepoChoice[]; via: "gh" | "token"
 
 async function ghRepos(): Promise<{ ok: boolean; out: string }> {
   try {
-    const p = Bun.spawn(["gh", "api", GITHUB_PATH], { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const p = Bun.spawn([requireProgram("gh"), "api", GITHUB_PATH], { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
     const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, 15_000);
     const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     clearTimeout(timer);
@@ -288,7 +289,7 @@ async function ghRepos(): Promise<{ ok: boolean; out: string }> {
  *  .git/config), never cached, never logged. "" when gh has none. */
 export async function ghToken(): Promise<string> {
   try {
-    const p = Bun.spawn(["gh", "auth", "token", "--hostname", "github.com"], { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
+    const p = Bun.spawn([requireProgram("gh"), "auth", "token", "--hostname", "github.com"], { cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true });
     const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, 8_000);
     const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     clearTimeout(timer);

@@ -32,6 +32,7 @@ import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, createHash, createHmac, pbkdf2Sync, randomBytes as nodeRandomBytes } from "node:crypto";
 import { release } from "node:os";
 import { managedRequireFipsBy } from "../../desktop/managed_config.ts";
+import { system32Exe } from "../../desktop/exe_path.ts";
 
 export type CryptoModule = "windows-cng" | "macos-corecrypto" | "openssl-fips" | "bun-boringssl";
 export interface CryptoProviderInfo {
@@ -289,7 +290,7 @@ function cngProvider(ffi: BunFfi, claim: { fips: boolean; basis: string }): Prov
  *  null when reg.exe could not be asked or answered something unexpected. */
 function regDword(key: string, name: string): number | "absent" | null {
   try {
-    const r = spawnSync("reg", ["query", key, "/v", name], {
+    const r = spawnSync(system32Exe("reg.exe"), ["query", key, "/v", name], {
       encoding: "utf8", windowsHide: true, timeout: 4000, stdio: ["ignore", "pipe", "ignore"],
     });
     if (r.error) return null;

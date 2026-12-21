@@ -20,6 +20,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { isAbsolute, join } from "node:path";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { ATTACH_LIMITS, type AttachPolicyView } from "./attach_kinds.ts"; // P-ATTACH.1 (ADR-0598)
 import { normalizeOrgCatalog, type McpCatalogEntry } from "./renderer/mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): pure, DOM-free
 
@@ -547,7 +548,7 @@ function registryConfig(): { config: ManagedConfig | null; path: string | null; 
     // was unable to find the specified registry key or value." and, inherited, that line leaked onto every
     // caller's stderr (the `lucid` CLI's JSON error stream included). The catch below already maps the
     // non-zero exit to "unmanaged".
-    const out = execFileSync("reg", ["query", GPO_KEY, "/s"], { encoding: "utf8", windowsHide: true, timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
+    const out = execFileSync(system32Exe("reg.exe"), ["query", GPO_KEY, "/s"], { encoding: "utf8", windowsHide: true, timeout: 4000, stdio: ["ignore", "pipe", "ignore"] });
     const cfg = parseRegistryPolicy(out);
     const damaged = registryJsonDamaged(out) ? `${GPO_KEY}\\Json` : undefined;
     return { ...(cfg ? { config: cfg, path: GPO_KEY } : { config: null, path: null }), ...(damaged ? { damaged } : {}) };

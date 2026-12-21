@@ -374,6 +374,12 @@ demo-P-MODEL.10: ## P-MODEL.10 (ADR-0526): omp 18.18.6 with Claude Fable 5.2 / M
 	$(BUN) test $(TEST_IGNORES) harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts harness/omp/judgment_extension.test.ts desktop/model_pricing.test.ts desktop/renderer/model_families.test.ts desktop/packaged_boot.test.ts
 	$(BUN) run harness/scripts/demo02_prefix_hash.ts
 
+.PHONY: demo-P-MODEL.12
+demo-P-MODEL.12: ## P-MODEL.12 (ADR-0828): omp 19.6.0 with GPT-6.3 Astra - every omp package pinned together, R-07 at 104 ids, the MCP and artifact gates take omp's audio and video blocks and pass neither, 8/40 USD per Mtok row for GPT-6.2 and 6.3 Astra, a picker card, 6.3 Astra the GPT default when listed, its 922K Codex window opened for that model only, frozen prefix still byte-stable
+	$(BUN) test $(TEST_IGNORES) harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts harness/omp/mcp_result_gate.test.ts desktop/model_pricing.test.ts desktop/renderer/model_families.test.ts desktop/renderer/agent_flow.test.ts
+	$(BUN) run desktop/scripts/demo_p_model_12_window.ts
+	$(BUN) run harness/scripts/demo02_prefix_hash.ts
+
 .PHONY: demo-P-OMP.1821
 demo-P-OMP.1821: ## P-OMP.1821 (ADR-0608, issue #634): omp 18.18.6 to 18.21.0 - six packages pinned together, the prompt-audit counts skills from omp's own prompt source claims (estimateSkillsTokens is gone), R-07 at 97 ids after the sovereignty review, frozen prefix still byte-stable
 	$(BUN) test $(TEST_IGNORES) harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prompt_audit.test.ts
@@ -751,6 +757,11 @@ demo-P-ASKLUCID.EDGE1: ## P-ASKLUCID.EDGE1 (ADR-0807): Ask Lucid docked right fl
 	$(BUN) test $(TEST_IGNORES) desktop/ask_lucid.test.ts tools/ux_pr_gate.test.ts
 	node --check desktop/scripts/demo_p_asklucid_edge_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_asklucid_edge_1.mjs; else echo "demo-P-ASKLUCID.EDGE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-FLEET.BANNER1
+demo-P-FLEET.BANNER1: ## P-FLEET.BANNER1 (ADR-0823): the On agent banner (the composer drives a fleet agent) floats in the chat column (bounded to it, long name ellipsized, below a wrapped CUI notice), so a side panel beside the chat (Knowledge) is never under it, and docks into the Fleet Orbit, Visualize and Knowledge World headers, which wrap around it, so no header button sits under it; its Switch menu and repo card close when it moves. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811, then seed_fleet.mjs --lanes 3 --no-main): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_spoke_banner_dock_1.mjs
+	node --check desktop/scripts/demo_p_spoke_banner_dock_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_spoke_banner_dock_1.mjs; else echo "demo-P-FLEET.BANNER1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-ASKLUCID.2
 demo-P-ASKLUCID.2: ## P-ASKLUCID.2 (ADR-0582): Lucid proposes, the user confirms - the real service with the real scanner: a valid proposal becomes an action with a risk label and the block leaves the reply; the card's rows are exactly what Confirm sends; an unknown kind, a lane Lucid was not shown and unnamed fields are dropped; a proposed prompt with a hidden payload is dropped by the scanner; a model talked into forty lanes yields three cards; a dead scanner offers none (fail-closed); and the route, service and validator hold no call that runs an action
@@ -2152,6 +2163,10 @@ demo-P-SANDBOX.WIN1: ## P-SANDBOX.WIN1 (ADR-0658): the Windows sandbox names the
 .PHONY: demo-P-SANDBOX.GRANT1
 demo-P-SANDBOX.GRANT1: ## P-SANDBOX.GRANT1 (ADR-0824): a sandbox folder approval lives in engine memory - a forged pending row in the agent-writable grants file claims nothing, and too-broad or redirected folders are refused before the ACL helper runs
 	$(BUN) test $(TEST_IGNORES) desktop/sandbox_grants.test.ts harness/adr_numbering.test.ts
+
+.PHONY: demo-P-SEC.SPAWNPATH1
+demo-P-SEC.SPAWNPATH1: ## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder - git, gh, omp and every Windows system tool are named by absolute path (System32 or PATH's absolute entries), a git.exe/gh.exe planted in the spawn folder never runs (Windows real-process proof), the sandbox helper and a remote agent command are located by absolute path, the Azure CLI runs from a Program Files (x86) path, and no desktop/, harness/, tools/ or plugins/ source spawns a deny-listed bare name
+	$(BUN) test $(TEST_IGNORES) desktop/exe_path.test.ts desktop/spawn_plant.test.ts desktop/spawn_bare_name.test.ts desktop/omp_bin.test.ts harness/runs/sandbox_exec.test.ts harness/omp/azure_entra.test.ts harness/mcp/acp_client.test.ts harness/launcher/lucid_acp.test.ts tools/appcontainer/lucid_appcontainer.test.ts harness/adr_numbering.test.ts
 
 .PHONY: demo-P-AUTH.RELOGIN1
 demo-P-AUTH.RELOGIN1: ## P-AUTH.RELOGIN1 (ADR-0640): a sign-in omp dropped (or that vanished) gets a callout under the model pill and a Login row under the picker's model name; logging back in restores the displaced model. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_auth_relogin_1.mjs against a seeded QA engine (ADR-0640)

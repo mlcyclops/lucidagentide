@@ -19,11 +19,11 @@ and proof of which model wrote every line. It works with the models your teams a
 
 <br/>
 
-<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.1">v2.8.2-beta.1</a></b><br/>
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.1/LucidAgent-Setup.exe">Windows installer</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.1/LucidAgent-portable.exe">Windows portable</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.1">macOS Apple Silicon / Intel</a> ·
-<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.1">Linux x64 / arm64</a><br/>
+<b>Current prerelease: <a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.2">v2.8.2-beta.2</a></b><br/>
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.2/LucidAgent-Setup.exe">Windows installer</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/download/v2.8.2-beta.2/LucidAgent-portable.exe">Windows portable</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.2">macOS Apple Silicon / Intel</a> ·
+<a href="https://github.com/mlcyclops/lucidagentide/releases/tag/v2.8.2-beta.2">Linux x64 / arm64</a><br/>
 <sub>Beta builds are prereleases. The stable downloads below remain separate.</sub><br/><br/>
 
 <b>Download v2.8.1, the current stable release</b><br/>

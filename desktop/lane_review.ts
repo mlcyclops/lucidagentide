@@ -120,7 +120,10 @@ export async function readLaneReview(cwd: string): Promise<LaneReviewResult> {
 
   // The user's own diff settings must not change the shape the parser reads (prefixes, blank context lines).
   const shape = ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "diff.suppressBlankEmpty=false", "-c", "diff.relative=false"];
-  const diff = await git(top, [...shape, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U3", base, "--"], DIFF_MAX_BYTES);
+  // `--ignore-submodules=dirty`: a submodule's own config is not host_git's to check, and a `.gitmodules` entry
+  // with `ignore = none` overrides the forced `diff.ignoreSubmodules=all`, so without the flag git would run the
+  // submodule's own status (its filters included) to mark it dirty. A moved submodule commit still shows.
+  const diff = await git(top, [...shape, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=dirty", "-U3", base, "--"], DIFF_MAX_BYTES);
   if (!diff.ok) return { ok: false, reason: `git could not read the changes: ${diff.err.split("\n").pop() || "unknown error"}` };
   const files = parseUnifiedDiff(diff.out);
   if (diff.capped && files.length) files.pop(); // the last file was cut mid-hunk: leave it out rather than show half

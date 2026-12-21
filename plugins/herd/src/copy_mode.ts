@@ -17,6 +17,7 @@
 // screen already, so copy mode cannot reach one. Pure state: no I/O, no clock.
 
 import { matchesKey } from "@oh-my-pi/pi-tui-classic";
+import { system32Exe } from "../../../desktop/exe_path.ts";
 
 export interface CopyPoint { row: number; col: number }
 export type CopyOutcome = { kind: "none" } | { kind: "exit" } | { kind: "yank"; text: string };
@@ -189,7 +190,7 @@ export function osc52(text: string): string {
 export function clipboardCommand(platform: string, env: Readonly<Record<string, string | undefined>>): string[] | null {
   if (env.SSH_CONNECTION || env.SSH_TTY) return null;
   if (platform === "darwin") return ["pbcopy"];
-  if (platform === "win32") return ["clip.exe"];
+  if (platform === "win32") return [system32Exe("clip.exe", env)]; // P-SEC.SPAWNPATH1 (ADR-0833): never a bare name
   if (env.WAYLAND_DISPLAY) return ["wl-copy"];
   if (env.DISPLAY) return ["xclip", "-selection", "clipboard"];
   return null;

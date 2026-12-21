@@ -26,6 +26,7 @@ import { chmodSync, closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdt
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { isSyncedPath, type SyncedPathEnv } from "./synced_path.ts";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 /** A secret file larger than this is not a secret someone pasted; it is refused (and wiped). */
 export const MAX_SECRET_FILE_BYTES = 64 * 1024;
@@ -330,7 +331,7 @@ export function wipeAndDelete(file: string, hooks: { afterOverwrite?: (file: str
 
 /** The OS editor argv for a file: fixed programs, the path as its own argv element (no shell). */
 export function editorCommand(file: string, platform: NodeJS.Platform = process.platform): string[] {
-  if (platform === "win32") return ["notepad.exe", file];
+  if (platform === "win32") return [system32Exe("notepad.exe"), file];
   if (platform === "darwin") return ["open", "-e", file];
   return ["xdg-open", file];
 }

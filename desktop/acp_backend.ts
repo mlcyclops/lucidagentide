@@ -55,6 +55,7 @@ import { judgeChain, resolveJudgmentProvider, writeJudgmentOverlay, type Resolve
 import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416): local judges that failed more than once
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
+import { hostGit } from "./host_git.ts";
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type SandboxDecision, type SandboxFallback, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
 import type { MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
 import { mxcHost, mxcOffer } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
@@ -80,7 +81,7 @@ import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, r
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
-import { HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
+import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
 import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
 import { PulseTracker, oldestCallStart, pulseVerdict, stoppedCallNote, type SubagentSignal } from "./call_pulse.ts"; // P-LIVENESS.1 (ADR-0418)
@@ -786,7 +787,7 @@ class Backend {
   progressView(now = Date.now()): ProgressView {
     return progressView({
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt,
+      startedAt: this.turnStartedAtMs, lastActivityAt: this.healthActivityAt, compacting: this.compaction.active,
       stepsDone: this.stepsDone, stepsOpen: pendingSnapshot(this.openCalls, now), lastHealth: this.lastHealth,
       model: this.activeModel(), scope: this.sessionId ?? "", history: this.durations, now, // P-PROGRESS.4: the session keys its own history
       toolNameOf: (label) => { for (const [id, c] of this.openCalls) if (c.label === label) return this.toolNames.get(id); return undefined; },
@@ -1034,9 +1035,13 @@ class Backend {
         else mxcFallback = o.fallback;
       }
     }
+    // P-SEC.SPAWNPATH1 (ADR-0833): with no usable bundled helper, resolveBackend locates `lucid-appcontainer` on
+    // PATH's absolute entries (the dev loop) and spawns that absolute path, never the bare name in the workspace.
+    // A bundled helper held back (Off switch, loopback missing) is not swapped for a PATH copy: locate finds none.
     const res = resolveBackend({
       requireIsolation: managedRequireIsolation(managedConfig().config),
       appContainerHelper: acUsable ? acHelper! : undefined,
+      locate: acBundled && !acUsable ? () => null : undefined,
       mxc,
       mxcFallback,
       helperFallback,
@@ -1182,7 +1187,13 @@ class Backend {
         const wsSecrets = workspaceSecretEnv(wsCwd);
         const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) }, spawnPlan.contained ? { windowsHide: true } : {});
         acp.onNotify = (method, params) => {
-          if (method !== "session/update") return;
+          if (method !== "session/update") {
+            if (this.acp === acp && !this.replaying && this.streamArm && this.compaction.observe(method, params?.sessionId, this.sessionId)) {
+              this.streamArm();
+              this.progressTick?.();
+            }
+            return;
+          }
           const u = params?.update ?? params;
           // P-LOC.5: exclude history and shared utility sessions, whose model is not Main's.
           const notificationSessionId = typeof params?.sessionId === "string" ? params.sessionId : this.sessionId;
@@ -1889,6 +1900,8 @@ class Backend {
     if (cancelId && this.acp && !this.acp.isDead) { try { this.acp.notify("session/cancel", { sessionId: cancelId }); } catch { /* best-effort */ } }
     if (this.turnSink && this.listener === this.turnSink) { this.listener = null; this.turnStartedAtMs = null; }
     this.turnSink = null;
+    this.streamArm = null;
+    this.compaction.reset();
     this.askActive = false;
     this.openCalls.clear();
     this.aiLoc.clear();
@@ -1948,6 +1961,7 @@ class Backend {
     for (const [, fn] of this.permPending) fn(null);
     this.permPending.clear(); this.pendingPerms = 0; this.askActive = false;
     this.openCalls.clear();
+    this.compaction.reset();
     this.aiLoc.clear(); // P-STALL.2: a respawn orphans any tracked calls
   }
 
@@ -1998,7 +2012,7 @@ class Backend {
       // session is alive.
       this.healthActivityAt = silentSince;
       this.healthEpisode = onActivity(this.healthEpisode, silentSince);
-      if (this.pendingPerms > 0) return;
+      if (this.pendingPerms > 0 || this.compaction.active) return;
       const notify = () => {
         try { onEvent({ type: "slow", waitedMs: Date.now() - silentSince, pending: pendingSnapshot(this.openCalls, Date.now()) }); } catch { /* stream gone, the turn continues server-side */ }
         slow = setTimeout(notify, Backend.SLOW_NOTICE_MS);
@@ -2159,7 +2173,10 @@ class Backend {
       }
       if (this.listener === sink) { this.listener = null; this.turnStartedAtMs = null; }
       if (this.turnSink === sink) this.turnSink = null;
-      if (this.streamArm === arm) this.streamArm = null;
+      if (this.streamArm === arm) {
+        this.streamArm = null;
+        this.compaction.reset();
+      }
     }
     if (this.recoveryTurn !== turn) return;
     // P-NORESP.1: the turn produced NO content at all (no token/thinking/tool) — either a silent empty
@@ -2269,7 +2286,7 @@ class Backend {
     // LOC: pin a baseline COMMIT now; at the end, diff the tree against it (captures committed-since +
     // uncommitted) and subtract any changes that were already present at start. Best-effort, git-only.
     const startRef = this.gitHead();
-    const startDiff = startRef ? this.gitDiffVs(startRef) : null;
+    const startDiff = startRef ? await this.gitDiffVs(startRef) : null;
     let terminalOutcome: LoopOutcome = "stopped";
     let terminalReason = `stopped: hit the ${maxIters}-iteration cap without meeting the condition`;
 
@@ -2368,7 +2385,7 @@ class Backend {
       try {
         let loc: LocStat | null = null;
         if (startRef) {
-          const end = this.gitDiffVs(startRef);
+          const end = await this.gitDiffVs(startRef);
           if (end) loc = { added: Math.max(0, end.added - (startDiff?.added ?? 0)), removed: Math.max(0, end.removed - (startDiff?.removed ?? 0)), files: end.files };
         }
         const metrics: LoopMetrics = {
@@ -2407,10 +2424,12 @@ class Backend {
     catch { return null; }
   }
   /** P-GOAL.9: parsed `git diff --numstat <ref>` for the working tree vs `ref` (tracked changes,
-   *  staged + unstaged + committed-since). Null on any git failure — LOC tracking is best-effort. */
-  private gitDiffVs(ref: string): LocStat | null {
-    try { return parseNumstat(execFileSync(gitExe(), ["diff", "--numstat", ref], { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] })); }
-    catch { return null; }
+   *  staged + unstaged + committed-since). Null on any git failure or refusal: LOC tracking is best-effort.
+   *  A working-tree diff in the agent's workspace would run a `core.fsmonitor` command or a clean filter the
+   *  agent put in .git/config, so it goes through host_git.ts (ADR-0804) and never enters a submodule. */
+  private async gitDiffVs(ref: string): Promise<LocStat | null> {
+    const r = await hostGit(currentWorkspace(), ["diff", "--numstat", "--no-textconv", "--no-ext-diff", "--ignore-submodules=dirty", ref], { timeoutMs: 5_000, cap: 4 * 1024 * 1024 });
+    return r.ok && !r.capped ? parseNumstat(r.out) : null;
   }
 
   /** P-GOAL.2: stop a running /goal loop — aborts the current maker turn and halts further iterations.
@@ -2733,6 +2752,7 @@ class Backend {
   // genuinely running a long build is never probed (a note interleaved into a running call is noise) and
   // never canceled (ADR-0263 removed the wall-clock kill precisely because it destroyed that work).
   // Only a DEAD child overrides, and that is evidence rather than a guess about how long work may take.
+  private readonly compaction = new CompactionWatch();
   private healthEpisode: HealthEpisode = newEpisode(Date.now());
   private healthActivityAt = Date.now();
   /** P-HEALTH.3: the running turn's activity clock (its `arm`), so a streaming beat can reset it. */
@@ -2759,7 +2779,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     return { action: v.action, silentMs: v.silentMs, reason: v.reason, pending: pendingSnapshot(this.openCalls, now), last: this.lastHealth, exhausted: this.ladderExhausted(v, input), dead: input.dead };
@@ -2773,7 +2793,7 @@ class Backend {
     const now = Date.now();
     const input: HealthInput = {
       busy: this.listener !== null, dead: this.acp?.isDead ?? false,
-      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, episode: this.healthEpisode,
+      lastActivityAt: this.healthActivityAt, now, openCalls: this.openCalls.size, compacting: this.compaction.active, episode: this.healthEpisode,
     };
     const v = healthVerdict(input);
     if (v.action !== "probe" && v.action !== "recover") {
@@ -2940,7 +2960,7 @@ class Backend {
    *  child, or a turn silent past recoverMs with no tool call open). */
   private ladderExhausted(v: HealthVerdict, i: HealthInput): boolean {
     if (v.action !== "quiet" || i.episode.recovers < HEALTH_DEFAULTS.maxRecovers) return false;
-    return i.dead || (i.busy && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
+    return i.dead || (i.busy && !i.compacting && i.openCalls === 0 && v.silentMs >= HEALTH_DEFAULTS.recoverMs);
   }
 
   /** Configure where recovery bookkeeping goes. dev.ts wires the last-session persister (it owns PORT);

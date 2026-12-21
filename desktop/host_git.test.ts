@@ -108,7 +108,7 @@ describe("hostRefusedConfigKey", () => {
   const plain = { repoHooks: false }, hooks = { repoHooks: true };
   test("overridden and inert keys pass; core.hooksPath passes only when no repository hook runs", () => {
     const ok = ["core.repositoryformatversion", "core.fsmonitor", "core.hookspath", "branch.main.vscode-merge-base", "branch.feat/x.github-pr-owner-number",
-      "remote.origin.gh-resolved", "remote.origin.url", "submodule.lib.url", "submodule.lib.active", "submodule.recurse", "diff.ignoresubmodules"];
+      "remote.origin.gh-resolved", "remote.origin.url", "submodule.lib.url", "submodule.lib.active", "submodule.active", "submodule.recurse", "diff.ignoresubmodules"];
     expect(hostRefusedConfigKey(ok, plain)).toBeNull();
     expect(hostRefusedConfigKey(ok, hooks)).toBe("core.hookspath");
     expect(hostRefusedConfigKey(ok.filter((k) => k !== "core.hookspath"), hooks)).toBeNull();

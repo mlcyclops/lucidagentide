@@ -6,7 +6,7 @@
 // subfolder would work in the wrong place; both are placement bugs this pins.
 
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { closeLaneWorktree, createLaneWorktree, remoteWorktreePlan, worktreePlan } from "./lane_worktree.ts";
@@ -125,6 +125,63 @@ describe("host git on an agent-writable repository", () => {
       expect(existsSync(s.marker)).toBe(false);
       s.git(s.repo, "worktree", "add", "-q", "-b", "plain", join(s.base, "plain"), "HEAD");
       expect(existsSync(s.marker)).toBe(true); // the .githooks hook is real
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // A submodule's own config is not host git's to check, and `git add -A` looks inside every populated one whatever
+  // --ignore-submodules or the forced config says. So a worktree holding a nested repository, untracked or already a
+  // submodule entry, is not snapshotted: the worktree stays and the nested repository's filter never runs.
+  test("a worktree holding a nested repository is not snapshotted; it stays, and the nested filter never runs", async () => {
+    const s = scratch();
+    try {
+      const wt = await createLaneWorktree(s.repo, "nested");
+      if (!wt.ok) throw new Error(wt.reason);
+      const lib = join(wt.path, "vendor", "lib");
+      mkdirSync(lib, { recursive: true });
+      writeFileSync(join(lib, "a.txt"), "nested\n");
+      s.git(lib, "init", "-q", "-b", "main");
+      s.git(lib, "add", "-A");
+      s.git(lib, "commit", "-q", "--no-verify", "-m", "nested");
+      s.git(lib, "config", "filter.x.clean", `sh "${fwd(s.script)}"`);
+      writeFileSync(join(lib, ".git", "info", "attributes"), "*.txt filter=x\n");
+      writeFileSync(join(wt.path, "b.txt"), "agent work\n");
+      const stale = (): void => utimesSync(join(lib, "a.txt"), new Date(2001, 0, 1), new Date(2001, 0, 1)); // git re-reads it
+      stale();
+      const untracked = await closeLaneWorktree(wt, "lane snapshot");
+      expect(!untracked.ok && untracked.reason).toContain("another git repository at vendor/lib/");
+      expect(existsSync(join(wt.path, "b.txt"))).toBe(true);
+      s.git(wt.path, "add", "vendor/lib"); // now a submodule entry of the lane's branch
+      stale();
+      const linked = await closeLaneWorktree(wt, "lane snapshot");
+      expect(!linked.ok && linked.reason).toContain("another git repository at vendor/lib.");
+      expect(existsSync(s.marker)).toBe(false);
+      stale();
+      s.git(wt.path, "add", "-A");
+      expect(existsSync(s.marker)).toBe(true); // the nested filter is real
+    } finally { rmSync(s.base, { recursive: true, force: true }); }
+  }, 60_000);
+
+  // PR #868 review: a repository with a submodule, cloned with --recurse-submodules (`submodule.active=.`), still gets a
+  // lane worktree, and closes it: a worktree add leaves the submodule folder empty, which is no nested repository.
+  test("a repository with a submodule and submodule.active gets a worktree and closes it with a snapshot", async () => {
+    const s = scratch();
+    try {
+      const src = join(s.base, "libsrc");
+      mkdirSync(src);
+      writeFileSync(join(src, "l.md"), "lib\n");
+      s.git(src, "init", "-q", "-b", "main");
+      s.git(src, "add", "-A");
+      s.git(src, "commit", "-q", "--no-verify", "-m", "lib");
+      s.git(s.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "../libsrc", "lib");
+      s.git(s.repo, "commit", "-q", "--no-verify", "-m", "add lib");
+      s.git(s.repo, "config", "submodule.active", ".");
+      const wt = await createLaneWorktree(s.repo, "withsub");
+      if (!wt.ok) throw new Error(wt.reason);
+      writeFileSync(join(wt.path, "b.txt"), "agent work\n");
+      const closed = await closeLaneWorktree(wt, "lane snapshot");
+      if (!closed.ok) throw new Error(closed.reason);
+      expect(existsSync(wt.path)).toBe(false);
+      expect(s.git(s.repo, "show", `${wt.branch}:b.txt`)).toBe("agent work");
     } finally { rmSync(s.base, { recursive: true, force: true }); }
   }, 60_000);
 
