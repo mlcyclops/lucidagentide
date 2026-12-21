@@ -7178,3 +7178,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the boot import of the old `~/.omp` grant list no longer drops rows `refuseGrantPath` refuses (for example a folder that holds the data root, which an older build allowed); they are imported unconfirmed and `revokeOnly`, never launched, with their own panel sentence and Revoke. At most 256 rows are imported (the rest logged by path). Revoke checks the folder first (`--check-acl`) and rewrites no DACL when the folder is gone or carries no ACE.
 - **stubbed:** not run on an installed build; the demo (`demo_p_sandbox_22.mjs`) is updated for three imported rows.
 - **next:** verify an upgrade over a real old list with a granted `%APPDATA%` row on a packaged build, and revoke it.
+## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
+- **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
+- **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
+- **next:** none for themes.
+## P-ATTACH.2: drop documents anywhere on the chat; invisible formatting characters are removed before the scan (ADR-0836)
+- **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
+- **stubbed:** none.
+- **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
