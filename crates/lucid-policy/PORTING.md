@@ -1,0 +1,57 @@
+# lucid-policy porting notes
+
+Rust port of eight pure policy modules from `desktop/*.ts`. Library only, no async.
+
+| Rust module | TS source | blob sha |
+| --- | --- | --- |
+| account_policy | desktop/account_policy.ts | e088ef97273592e7f98702a76ba6b2a101dd68af |
+| gate_audit | desktop/gate_audit.ts | 9bae2d3dc0e19acae5e217fb96bf24a4cd76d953 |
+| incident_report | desktop/incident_report.ts | 883276a7e0bb2f8627e88ebb8700742ea2a84aa9 |
+| judgment_policy | desktop/judgment_policy.ts | bf455d343fd81b31afc1aca9420d13452d55f1ce |
+| lockdown_route | desktop/lockdown_route.ts | 81751c9cef35ca0d374413be096f840a65d361ea |
+| network_whitelist | desktop/network_whitelist.ts | 6dce3e5cbb6c3b060ff1da88f6cc58c840cc5977 |
+| sandbox_control | desktop/sandbox_control.ts | 973fe5e52b723187e23f87935dd2e0710cb08ce9 |
+| incident_store | desktop/incident_store.ts | d8e5ac66a09fd279b03a761bfd212687ecb34f73 |
+
+Extra non-TS modules: `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
+
+## Naming and types
+
+TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; string unions are enums with `as_str()` and `FromStr`. Inline unions got names: `AccountKind`, `IncidentProcessAction`, `IncidentLog`, `SwitchTarget`, `ActiveRow`, `KeepIdentity`, `MxcView`, `SkippedEntry`. TS `number` is `f64` except incident times and pids (`i64`) and the whitelist `version` (`u32`). Defaulted TS parameters (`Date.now`, `Math.random`, `homedir()`, env) are explicit, except `HomeArg` homes in incident_store (None means the OS home). `unknown` inputs become `&str`/`Option<&str>`, or `json::Value` for the sanitizers.
+
+## Dependencies
+
+- `regex`: the 12 redaction rules and a few JS regexes; keeps the rules as patterns instead of hand-written scanners.
+- No other crate. JSON, URL host parsing, punycode, IPv4/IPv6 and ISO dates are std-only code.
+
+## Kept quirks (TS behavior reproduced)
+
+- account_policy: an OAuth identity literally named `unknown` collapses to the null identity. `""` is falsy for `legacyKey`, `activeId`, `identityKey`. `keyLast4` slices UTF-16 units. `validAccountName` counts UTF-16 units and uses the JS whitespace set (U+FEFF yes, U+0085 no).
+- gate_audit: `Some("")` option id means "turn ended".
+- judgment_policy: any non-string or unknown value parses to `none` (`parse_judgment_provider(Some("none"))` is also `none`).
+- lockdown_route: `http_host` follows `new URL()` (userinfo, ports, `\`, IPv4 number forms, IPv6 compression, punycode).
+- network_whitelist: bare `host:port` parses as a URL with an empty hostname so `normalize_host` returns None (not the regex fallback); the fallback can return `Some("")` (input `[`) and `http://` yields `http`. `match_ip` takes the CIDR bits through JS `Number()`, so `10.0.0.0/` means /0 and `/ 8 ` means /8. `whitelist_match` does not sanitize entries; `upsert_entry` does.
+- incident_report: `incident_id` for an unrepresentable date is `unknown time-xxxx`. Log tails and the issue body clip by UTF-16 units. `issue_url` uses URLSearchParams encoding.
+- incident_store: ids must match `^[0-9TZ]+-[0-9a-z]{4}$`; every field is validated on read and the report is rebuilt, never read from the `.md`.
+
+## Deliberate divergences
+
+- Lone surrogates cannot exist in Rust strings: a clip that cuts a surrogate pair gives U+FFFD (TS gives a lone surrogate); a `\ud800` JSON escape reads as U+FFFD (TS keeps it).
+- Dates past +-8.64e15 ms: TS `toISOString` throws RangeError; Rust returns `unknown time`.
+- `set_posture`: a `None` patch field means "key absent"; TS `{allowAll: undefined}` would reset to the default.
+- `SandboxControlView.folders_locked` is `bool` (TS `!!`); the input keeps `Option<bool>`.
+- Case-insensitive redaction uses ASCII folding for the keyword rules (as JS `/i` without `u`); the home-path rule uses Unicode folding (regex crate).
+- `list_incidents` reads names sorted (node uses OS order) before the stable newest-first sort.
+- URL hosts: lowercase + punycode only; no full UTS46 mapping or NFC.
+- incident_store paths use `std::path` lexical resolve; Windows-specific `path.resolve` rules are not reproduced.
+- `default_whitelist_path()` replaces the `~/.omp` constant; `load_whitelist`/`save_whitelist` take the path.
+
+## Not ported
+
+- `parseRegistryPolicy`, `managedSandbox*`, `mergeManaged` (managed_config, outside this module list).
+- `auth_vault` appliers tested next to account_policy (bun:sqlite).
+- `LUCID_DATA_ROOT`/`homedir()` argument defaults (see above).
+
+## Test map
+
+Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, sandbox 14, incident_store 16 characterization, plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun crates/lucid-policy/diff/gen.ts`).

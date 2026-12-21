@@ -1,0 +1,265 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Minimal JSON.parse-compatible reader (std only), used for untrusted JSON input.
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(String),
+    Array(Vec<Value>),
+    /// Insertion-ordered; on duplicate keys the last one wins in `get`.
+    Object(Vec<(String, Value)>),
+}
+
+impl Value {
+    pub fn parse(s: &str) -> Result<Value, String> {
+        let mut p = P {
+            c: s.chars().collect(),
+            i: 0,
+        };
+        p.ws();
+        let v = p.value(0)?;
+        p.ws();
+        if p.i < p.c.len() {
+            return Err(format!("unexpected character at {}", p.i));
+        }
+        Ok(v)
+    }
+    pub fn get(&self, k: &str) -> Option<&Value> {
+        match self {
+            Value::Object(m) => m.iter().rev().find(|(kk, _)| kk == k).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    pub fn as_str(&self) -> Option<&str> {
+        if let Value::String(s) = self {
+            Some(s)
+        } else {
+            None
+        }
+    }
+    pub fn as_f64(&self) -> Option<f64> {
+        if let Value::Number(n) = self {
+            Some(*n)
+        } else {
+            None
+        }
+    }
+    pub fn as_bool(&self) -> Option<bool> {
+        if let Value::Bool(b) = self {
+            Some(*b)
+        } else {
+            None
+        }
+    }
+    pub fn as_array(&self) -> Option<&Vec<Value>> {
+        if let Value::Array(a) = self {
+            Some(a)
+        } else {
+            None
+        }
+    }
+    pub fn is_object(&self) -> bool {
+        matches!(self, Value::Object(_))
+    }
+}
+
+struct P {
+    c: Vec<char>,
+    i: usize,
+}
+
+impl P {
+    fn ws(&mut self) {
+        while matches!(self.c.get(self.i), Some(' ' | '\t' | '\n' | '\r')) {
+            self.i += 1;
+        }
+    }
+    fn lit(&mut self, w: &str, v: Value) -> Result<Value, String> {
+        for ch in w.chars() {
+            if self.c.get(self.i) != Some(&ch) {
+                return Err("bad literal".into());
+            }
+            self.i += 1;
+        }
+        Ok(v)
+    }
+    fn value(&mut self, depth: usize) -> Result<Value, String> {
+        if depth > 512 {
+            return Err("too deep".into());
+        }
+        match self.c.get(self.i).copied() {
+            Some('n') => self.lit("null", Value::Null),
+            Some('t') => self.lit("true", Value::Bool(true)),
+            Some('f') => self.lit("false", Value::Bool(false)),
+            Some('"') => Ok(Value::String(self.string()?)),
+            Some('[') => {
+                self.i += 1;
+                let mut a = Vec::new();
+                self.ws();
+                if self.c.get(self.i) == Some(&']') {
+                    self.i += 1;
+                    return Ok(Value::Array(a));
+                }
+                loop {
+                    self.ws();
+                    a.push(self.value(depth + 1)?);
+                    self.ws();
+                    match self.c.get(self.i) {
+                        Some(',') => self.i += 1,
+                        Some(']') => {
+                            self.i += 1;
+                            return Ok(Value::Array(a));
+                        }
+                        _ => return Err("expected , or ]".into()),
+                    }
+                }
+            }
+            Some('{') => {
+                self.i += 1;
+                let mut m: Vec<(String, Value)> = Vec::new();
+                self.ws();
+                if self.c.get(self.i) == Some(&'}') {
+                    self.i += 1;
+                    return Ok(Value::Object(m));
+                }
+                loop {
+                    self.ws();
+                    if self.c.get(self.i) != Some(&'"') {
+                        return Err("expected key".into());
+                    }
+                    let k = self.string()?;
+                    self.ws();
+                    if self.c.get(self.i) != Some(&':') {
+                        return Err("expected :".into());
+                    }
+                    self.i += 1;
+                    self.ws();
+                    let v = self.value(depth + 1)?;
+                    // JS: a repeated key keeps its first position with the last value.
+                    match m.iter_mut().find(|(kk, _)| *kk == k) {
+                        Some(e) => e.1 = v,
+                        None => m.push((k, v)),
+                    }
+                    self.ws();
+                    match self.c.get(self.i) {
+                        Some(',') => self.i += 1,
+                        Some('}') => {
+                            self.i += 1;
+                            return Ok(Value::Object(m));
+                        }
+                        _ => return Err("expected , or }".into()),
+                    }
+                }
+            }
+            Some(c) if c == '-' || c.is_ascii_digit() => self.number(),
+            _ => Err("unexpected token".into()),
+        }
+    }
+    fn number(&mut self) -> Result<Value, String> {
+        let st = self.i;
+        if self.c[self.i] == '-' {
+            self.i += 1;
+        }
+        let digits = |p: &mut P| {
+            let s = p.i;
+            while p.c.get(p.i).is_some_and(|c| c.is_ascii_digit()) {
+                p.i += 1;
+            }
+            p.i - s
+        };
+        match self.c.get(self.i) {
+            Some('0') => self.i += 1,
+            Some(c) if c.is_ascii_digit() => {
+                digits(self);
+            }
+            _ => return Err("bad number".into()),
+        }
+        if self.c.get(self.i) == Some(&'.') {
+            self.i += 1;
+            if digits(self) == 0 {
+                return Err("bad number".into());
+            }
+        }
+        if matches!(self.c.get(self.i), Some('e' | 'E')) {
+            self.i += 1;
+            if matches!(self.c.get(self.i), Some('+' | '-')) {
+                self.i += 1;
+            }
+            if digits(self) == 0 {
+                return Err("bad number".into());
+            }
+        }
+        let t: String = self.c[st..self.i].iter().collect();
+        t.parse()
+            .map(Value::Number)
+            .map_err(|_| "bad number".into())
+    }
+    fn hex4(&mut self) -> Result<u32, String> {
+        let mut v = 0;
+        for _ in 0..4 {
+            v = v * 16
+                + self
+                    .c
+                    .get(self.i)
+                    .and_then(|c| c.to_digit(16))
+                    .ok_or("bad escape")?;
+            self.i += 1;
+        }
+        Ok(v)
+    }
+    fn string(&mut self) -> Result<String, String> {
+        self.i += 1;
+        let mut o = String::new();
+        loop {
+            let c = *self.c.get(self.i).ok_or("unterminated string")?;
+            self.i += 1;
+            match c {
+                '"' => return Ok(o),
+                '\\' => {
+                    let e = *self.c.get(self.i).ok_or("bad escape")?;
+                    self.i += 1;
+                    match e {
+                        '"' => o.push('"'),
+                        '\\' => o.push('\\'),
+                        '/' => o.push('/'),
+                        'b' => o.push('\u{8}'),
+                        'f' => o.push('\u{c}'),
+                        'n' => o.push('\n'),
+                        'r' => o.push('\r'),
+                        't' => o.push('\t'),
+                        'u' => {
+                            let hi = self.hex4()?;
+                            if (0xD800..0xDC00).contains(&hi)
+                                && self.c.get(self.i) == Some(&'\\')
+                                && self.c.get(self.i + 1) == Some(&'u')
+                            {
+                                let save = self.i;
+                                self.i += 2;
+                                let lo = self.hex4()?;
+                                if (0xDC00..0xE000).contains(&lo) {
+                                    o.push(
+                                        char::from_u32(
+                                            0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00),
+                                        )
+                                        .unwrap(),
+                                    );
+                                    continue;
+                                }
+                                self.i = save;
+                            }
+                            // A lone surrogate cannot live in a Rust string.
+                            o.push(char::from_u32(hi).unwrap_or('\u{fffd}'));
+                        }
+                        _ => return Err("bad escape".into()),
+                    }
+                }
+                c if (c as u32) < 0x20 => return Err("control char in string".into()),
+                c => o.push(c),
+            }
+        }
+    }
+}
