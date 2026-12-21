@@ -23,7 +23,10 @@ fn action(v: &str) -> IncidentProcessAction {
 fn input_of(v: &Value) -> IncidentInput {
     let events = arr(get(v, "events"))
         .iter()
-        .map(|e| IncidentEvent { at: n(get(e, "at")).unwrap() as i64, what: txt(get(e, "what")) })
+        .map(|e| IncidentEvent {
+            at: n(get(e, "at")).unwrap() as i64,
+            what: txt(get(e, "what")),
+        })
         .collect();
     let processes = match get(v, "processes") {
         Value::Array(ps) => Some(
@@ -40,14 +43,25 @@ fn input_of(v: &Value) -> IncidentInput {
         _ => None,
     };
     let logs = match get(v, "logs") {
-        Value::Array(ls) => {
-            Some(ls.iter().map(|l| IncidentLog { name: txt(get(l, "name")), text: txt(get(l, "text")) }).collect())
-        }
+        Value::Array(ls) => Some(
+            ls.iter()
+                .map(|l| IncidentLog {
+                    name: txt(get(l, "name")),
+                    text: txt(get(l, "text")),
+                })
+                .collect(),
+        ),
         _ => None,
     };
     IncidentInput {
-        kind: s(get(v, "kind")).unwrap().parse::<IncidentKind>().ok().expect("kind"),
-        outcome: s(get(v, "outcome")).unwrap().parse::<IncidentOutcome>().ok().expect("outcome"),
+        kind: s(get(v, "kind"))
+            .unwrap()
+            .parse::<IncidentKind>()
+            .unwrap_or_else(|_| panic!("kind")),
+        outcome: s(get(v, "outcome"))
+            .unwrap()
+            .parse::<IncidentOutcome>()
+            .unwrap_or_else(|_| panic!("outcome")),
         product: txt(get(v, "product")),
         version: txt(get(v, "version")),
         platform: txt(get(v, "platform")),
@@ -61,7 +75,9 @@ fn input_of(v: &Value) -> IncidentInput {
 }
 
 pub fn run(m: &Value) {
-    let Value::Object(fns) = m else { panic!("incident_report fixture missing") };
+    let Value::Object(fns) = m else {
+        panic!("incident_report fixture missing")
+    };
     for (func, cases) in fns {
         for (idx, c) in arr(cases).iter().enumerate() {
             let i = get(c, "input");
@@ -77,7 +93,12 @@ pub fn run(m: &Value) {
                 "isIncidentOutcome" => vb(is_incident_outcome(&txt(get(i, "v")))),
                 "buildIncident" => {
                     let r = n(get(i, "r")).unwrap();
-                    let inc = build_incident(&input_of(get(i, "input")), n(get(i, "now")).unwrap() as i64, || r, s(get(i, "fixedId")));
+                    let inc = build_incident(
+                        &input_of(get(i, "input")),
+                        n(get(i, "now")).unwrap() as i64,
+                        || r,
+                        s(get(i, "fixedId")),
+                    );
                     vobj(vec![
                         ("id", vs(&inc.id)),
                         ("createdAt", vn(inc.created_at as f64)),
@@ -88,7 +109,11 @@ pub fn run(m: &Value) {
                         ("issueBody", vs(&inc.issue_body)),
                     ])
                 }
-                "issueUrl" => vs(&issue_url(&txt(get(i, "issueTitle")), &txt(get(i, "issueBody")), s(get(i, "repo")))),
+                "issueUrl" => vs(&issue_url(
+                    &txt(get(i, "issueTitle")),
+                    &txt(get(i, "issueBody")),
+                    s(get(i, "repo")),
+                )),
                 o => panic!("incident_report: unknown fn {o}"),
             };
             check(M, func, idx, i, &got, want);

@@ -33,7 +33,10 @@ fn entry_v(e: &WhitelistEntry) -> Value {
 }
 
 fn posture_v(p: &EgressPosture) -> Value {
-    vobj(vec![("allowAll", vb(p.allow_all)), ("allowWebSearch", vb(p.allow_web_search))])
+    vobj(vec![
+        ("allowAll", vb(p.allow_all)),
+        ("allowWebSearch", vb(p.allow_web_search)),
+    ])
 }
 
 fn store_v(st: &WhitelistStore) -> Value {
@@ -52,16 +55,50 @@ fn store_of(v: &Value) -> Option<WhitelistStore> {
 }
 
 fn entry_of(v: &Value) -> WhitelistEntry {
-    let wrapped = vobj(vec![("version", vn(1.0)), ("entries", varr(vec![v.clone()]))]);
-    sanitize_store(&wrapped).entries.into_iter().next().expect("fixture entry sanitizes")
+    let pick = |k: &str| s(get(v, k)).unwrap_or("");
+    let auth = match get(v, "auth") {
+        Value::Null => None,
+        a => Some(AuthRef {
+            kind: pick_auth(a),
+            vault_ref: opt_s(get(a, "vaultRef")).unwrap_or_default(),
+            username: opt_s(get(a, "username")),
+            header: opt_s(get(a, "header")),
+            note: opt_s(get(a, "note")),
+        }),
+    };
+    WhitelistEntry {
+        id: pick("id").to_string(),
+        kind: pick("kind").parse().expect("kind"),
+        pattern: pick("pattern").to_string(),
+        zone: pick("zone").parse().expect("zone"),
+        scope: pick("scope").parse().expect("scope"),
+        project: opt_s(get(v, "project")),
+        call_budget: get(v, "callBudget").as_f64(),
+        auth,
+        added_at: get(v, "addedAt").as_f64(),
+    }
+}
+
+fn pick_auth(a: &Value) -> AuthKind {
+    s(get(a, "kind")).unwrap_or("").parse().expect("auth kind")
 }
 
 fn ctx_of(v: &Value) -> WhitelistContext {
-    WhitelistContext { project: opt_s(get(v, "project")), r#loop: match get(v, "loop") { Value::Bool(x) => Some(*x), _ => None } }
+    WhitelistContext {
+        project: opt_s(get(v, "project")),
+        r#loop: match get(v, "loop") {
+            Value::Bool(x) => Some(*x),
+            _ => None,
+        },
+    }
 }
 
 fn opt_bool(v: &Value) -> Option<bool> {
-    if let Value::Bool(x) = v { Some(*x) } else { None }
+    if let Value::Bool(x) = v {
+        Some(*x)
+    } else {
+        None
+    }
 }
 
 fn str_of(v: &Value) -> &str {
@@ -69,7 +106,9 @@ fn str_of(v: &Value) -> &str {
 }
 
 pub fn run(m: &Value) {
-    let Value::Object(fns) = m else { panic!("network_whitelist fixture missing") };
+    let Value::Object(fns) = m else {
+        panic!("network_whitelist fixture missing")
+    };
     for (func, cases) in fns {
         for (idx, c) in arr(cases).iter().enumerate() {
             let i = get(c, "input");
@@ -84,7 +123,8 @@ pub fn run(m: &Value) {
                 "normProject" => vs(&norm_project(str_of(i))),
                 "whitelistMatch" => {
                     let st = store_of(&a[0]);
-                    whitelist_match(st.as_ref(), str_of(&a[1]), &ctx_of(&a[2])).map_or(Value::Null, entry_v)
+                    whitelist_match(st.as_ref(), str_of(&a[1]), &ctx_of(&a[2]))
+                        .map_or(Value::Null, entry_v)
                 }
                 "whitelistVerdict" => {
                     let st = store_of(&a[0]);

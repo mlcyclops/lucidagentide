@@ -45,7 +45,9 @@ fn view_out(a: &AccountView) -> Value {
 }
 
 pub fn run(m: &Value) {
-    let Value::Object(fns) = m else { panic!("account_policy: module is not an object") };
+    let Value::Object(fns) = m else {
+        panic!("account_policy: module is not an object")
+    };
     for (f, cases) in fns {
         for (i, c) in arr(cases).iter().enumerate() {
             let (input, want) = (get(c, "input"), get(c, "output"));
@@ -78,7 +80,8 @@ pub fn run(m: &Value) {
                     varr(derive_accounts(&args).iter().map(view_out).collect())
                 }
                 "switchOffer" => {
-                    let accts: Vec<AccountView> = arr(get(input, "accounts")).iter().map(view_in).collect();
+                    let accts: Vec<AccountView> =
+                        arr(get(input, "accounts")).iter().map(view_in).collect();
                     match switch_offer(s(get(input, "providerId")).expect("providerId"), &accts) {
                         None => Value::Null,
                         Some(o) => vobj(vec![

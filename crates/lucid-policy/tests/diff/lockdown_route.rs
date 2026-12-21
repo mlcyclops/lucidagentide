@@ -38,7 +38,9 @@ fn sorted(mut v: Vec<String>) -> Value {
 }
 
 pub fn run(m: &Value) {
-    let Value::Object(fns) = m else { panic!("{M}: not an object") };
+    let Value::Object(fns) = m else {
+        panic!("{M}: not an object")
+    };
     let proto = enclave_provider_set(None, false);
     for (f, cases) in fns {
         for (i, c) in arr(cases).iter().enumerate() {
@@ -57,7 +59,13 @@ pub fn run(m: &Value) {
                 }
                 "isLockdownRoutable" => {
                     let set = like(&proto, get(inp, "enclaveProviders"));
-                    (vb(is_lockdown_routable(s(get(inp, "value")).unwrap_or(""), &set)), want.clone())
+                    (
+                        vb(is_lockdown_routable(
+                            s(get(inp, "value")).unwrap_or(""),
+                            &set,
+                        )),
+                        want.clone(),
+                    )
                 }
                 "lockdownToggleDecision" => {
                     let d = lockdown_toggle_decision(LockdownToggleInput {
@@ -66,13 +74,22 @@ pub fn run(m: &Value) {
                         providers: providers(get(inp, "providers")),
                         managed_locked: b(get(inp, "managedLocked")),
                     });
-                    (vobj(vec![("ok", vb(d.ok)), ("reason", vopt(d.reason.as_deref()))]), want.clone())
+                    (
+                        vobj(vec![
+                            ("ok", vb(d.ok)),
+                            ("reason", vopt(d.reason.as_deref())),
+                        ]),
+                        want.clone(),
+                    )
                 }
                 "httpHost" => (vopt(http_host(s(inp)).as_deref()), want.clone()),
                 "isLoopbackHost" => (vb(is_loopback_host(s(inp).unwrap_or(""))), want.clone()),
                 "lockdownEgressExempt" => {
                     let set = like(&proto, get(inp, "enclaveHosts"));
-                    (vb(lockdown_egress_exempt(s(get(inp, "target")), &set)), want.clone())
+                    (
+                        vb(lockdown_egress_exempt(s(get(inp, "target")), &set)),
+                        want.clone(),
+                    )
                 }
                 "lockdownVoiceVerdict" => {
                     let set = like(&proto, get(inp, "enclaveHosts"));
@@ -89,7 +106,10 @@ pub fn run(m: &Value) {
                         s(get(inp, "url")),
                         &set,
                     );
-                    (vobj(vec![("allowed", vb(v.allowed)), ("reason", vs(&v.reason))]), want.clone())
+                    (
+                        vobj(vec![("allowed", vb(v.allowed)), ("reason", vs(&v.reason))]),
+                        want.clone(),
+                    )
                 }
                 other => panic!("{M}: unknown fn {other}"),
             };

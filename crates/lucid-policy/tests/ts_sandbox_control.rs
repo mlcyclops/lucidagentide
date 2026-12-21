@@ -58,7 +58,8 @@ fn ts_sandbox_control_the_switch_exists_only_on_windows_with_the_helper_bundled(
 }
 
 #[test]
-fn ts_sandbox_control_managed_require_isolation_wins_over_the_user_s_off_in_the_view_and_at_spawn() {
+fn ts_sandbox_control_managed_require_isolation_wins_over_the_user_s_off_in_the_view_and_at_spawn()
+{
     assert!(win(off).user_off);
     assert!(
         !win(|i| {
@@ -67,16 +68,28 @@ fn ts_sandbox_control_managed_require_isolation_wins_over_the_user_s_off_in_the_
         })
         .user_off
     );
-    assert!(user_turned_sandbox_off(Some(SandboxWindowsMode::Off), false));
-    assert!(!user_turned_sandbox_off(Some(SandboxWindowsMode::Off), true));
+    assert!(user_turned_sandbox_off(
+        Some(SandboxWindowsMode::Off),
+        false
+    ));
+    assert!(!user_turned_sandbox_off(
+        Some(SandboxWindowsMode::Off),
+        true
+    ));
     assert!(!user_turned_sandbox_off(None, false));
-    assert!(!user_turned_sandbox_off(Some(SandboxWindowsMode::Auto), false));
+    assert!(!user_turned_sandbox_off(
+        Some(SandboxWindowsMode::Auto),
+        false
+    ));
 }
 
 #[test]
 fn ts_sandbox_control_off_never_needs_admin_policy_refuses_it_with_a_sentence_the_panel_can_show() {
     assert_eq!(plan_mode_change(ModeRequest::Off, &d()), ModeAction::SetOff);
-    let locked = plan_mode_change(ModeRequest::Off, &win(|i| i.policy_requires_isolation = true));
+    let locked = plan_mode_change(
+        ModeRequest::Off,
+        &win(|i| i.policy_requires_isolation = true),
+    );
     match locked {
         ModeAction::Refuse { reason } => assert!(reason.contains("policy")),
         other => panic!("expected refuse, got {other:?}"),
@@ -87,7 +100,9 @@ fn ts_sandbox_control_off_never_needs_admin_policy_refuses_it_with_a_sentence_th
 fn ts_sandbox_control_on_registers_the_loopback_exemption_first_only_when_it_is_missing() {
     assert_eq!(
         plan_mode_change(ModeRequest::Auto, &win(off)),
-        ModeAction::SetOn { register_first: false }
+        ModeAction::SetOn {
+            register_first: false
+        }
     );
     assert_eq!(
         plan_mode_change(
@@ -97,13 +112,18 @@ fn ts_sandbox_control_on_registers_the_loopback_exemption_first_only_when_it_is_
                 i.registered = false;
             })
         ),
-        ModeAction::SetOn { register_first: true }
+        ModeAction::SetOn {
+            register_first: true
+        }
     );
 }
 
 #[test]
 fn ts_sandbox_control_remove_from_windows_only_once_the_user_turned_it_off_never_against_policy() {
-    assert_eq!(plan_mode_change(ModeRequest::Unregister, &win(off)), ModeAction::Unregister);
+    assert_eq!(
+        plan_mode_change(ModeRequest::Unregister, &win(off)),
+        ModeAction::Unregister
+    );
     assert!(is_refuse(&plan_mode_change(ModeRequest::Unregister, &d())));
     assert!(is_refuse(&plan_mode_change(
         ModeRequest::Unregister,
@@ -112,7 +132,10 @@ fn ts_sandbox_control_remove_from_windows_only_once_the_user_turned_it_off_never
             i.policy_requires_isolation = true;
         })
     )));
-    assert!(is_refuse(&plan_mode_change(ModeRequest::Off, &win(|i| i.helper_bundled = false))));
+    assert!(is_refuse(&plan_mode_change(
+        ModeRequest::Off,
+        &win(|i| i.helper_bundled = false)
+    )));
 }
 
 const HOME: &str = "C:\\Users\\User";
@@ -126,7 +149,8 @@ fn has(r: Option<String>, needle: &str) -> bool {
 }
 
 #[test]
-fn ts_sandbox_control_refusegrantpath_allows_a_normal_folder_and_refuses_the_too_broad_or_pointless_picks() {
+fn ts_sandbox_control_refusegrantpath_allows_a_normal_folder_and_refuses_the_too_broad_or_pointless_picks()
+ {
     assert_eq!(rgp("C:\\Users\\User\\Pictures\\Screenshots"), None);
     assert_eq!(rgp("D:\\data\\"), None);
     assert!(has(rgp("C:\\"), "whole drive"));
@@ -135,27 +159,52 @@ fn ts_sandbox_control_refusegrantpath_allows_a_normal_folder_and_refuses_the_too
     assert!(has(rgp("C:\\Users"), "holds your whole user folder"));
     assert_eq!(rgp("C:\\Users\\UserData"), None);
     assert!(has(rgp("C:\\Windows\\System32"), "already readable"));
-    assert!(has(rgp("C:\\Program Files (x86)\\Tool"), "already readable"));
+    assert!(has(
+        rgp("C:\\Program Files (x86)\\Tool"),
+        "already readable"
+    ));
     assert!(has(rgp("\\\\server\\share\\x"), "network"));
     assert!(has(rgp("relative\\dir"), "local drive"));
 }
 
 #[test]
-fn ts_sandbox_control_refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine() {
-    assert!(has(rgp("c:/users/user/appdata/roaming/lucid/"), "holds LUCID's own data folder"));
-    assert!(has(rgp("C:\\Users\\User\\AppData"), "holds LUCID's own data folder"));
-    assert!(has(rgp("C:\\Users\\User\\AppData\\Roaming\\LUCID\\incidents"), "inside LUCID's own data folder"));
+fn ts_sandbox_control_refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine()
+ {
+    assert!(has(
+        rgp("c:/users/user/appdata/roaming/lucid/"),
+        "holds LUCID's own data folder"
+    ));
+    assert!(has(
+        rgp("C:\\Users\\User\\AppData"),
+        "holds LUCID's own data folder"
+    ));
+    assert!(has(
+        rgp("C:\\Users\\User\\AppData\\Roaming\\LUCID\\incidents"),
+        "inside LUCID's own data folder"
+    ));
     assert_eq!(rgp("C:\\Users\\User\\AppData\\Roaming\\LUCID-other"), None);
-    assert_eq!(refuse_grant_path("C:\\Users\\User\\AppData", HOME, None), None);
+    assert_eq!(
+        refuse_grant_path("C:\\Users\\User\\AppData", HOME, None),
+        None
+    );
 }
 
 #[test]
-fn ts_sandbox_control_a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root() {
+fn ts_sandbox_control_a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root()
+ {
     let dr = Some(DATA);
     assert!(has(data_root_refusal(DATA, &[], &[], dr), "the workspace"));
-    assert!(has(data_root_refusal("C:\\Users\\User", &[], &[], dr), "holds LUCID's own data folder"));
     assert!(has(
-        data_root_refusal("C:\\Users\\User\\AppData\\Roaming\\LUCID\\notes", &[], &[], dr),
+        data_root_refusal("C:\\Users\\User", &[], &[], dr),
+        "holds LUCID's own data folder"
+    ));
+    assert!(has(
+        data_root_refusal(
+            "C:\\Users\\User\\AppData\\Roaming\\LUCID\\notes",
+            &[],
+            &[],
+            dr
+        ),
         "is inside LUCID's own data folder"
     ));
     assert!(has(
@@ -163,7 +212,12 @@ fn ts_sandbox_control_a_contained_start_is_refused_when_its_workspace_or_another
         "C:\\Users\\User\\AppData"
     ));
     assert!(has(
-        data_root_refusal("D:\\repo", &[], &s(&["C:\\Users\\User\\AppData\\Roaming"]), dr),
+        data_root_refusal(
+            "D:\\repo",
+            &[],
+            &s(&["C:\\Users\\User\\AppData\\Roaming"]),
+            dr
+        ),
         "C:\\Users\\User\\AppData\\Roaming"
     ));
     assert_eq!(
@@ -179,14 +233,20 @@ fn ts_sandbox_control_a_contained_start_is_refused_when_its_workspace_or_another
 }
 
 fn mode_paths(v: &[RuntimeFolderView]) -> Vec<String> {
-    v.iter().map(|f| format!("{} {}", f.mode.as_str(), f.path)).collect()
+    v.iter()
+        .map(|f| format!("{} {}", f.mode.as_str(), f.path))
+        .collect()
 }
 
 #[test]
-fn ts_sandbox_control_runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir() {
+fn ts_sandbox_control_runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir()
+ {
     let v = runtime_folder_view(RuntimeFolderViewInput {
         workspace: "C:\\ws".to_string(),
-        grant_rx: s(&["C:\\app\\repo", "C:\\Users\\U\\AppData\\Local\\Programs\\MinGit"]),
+        grant_rx: s(&[
+            "C:\\app\\repo",
+            "C:\\Users\\U\\AppData\\Local\\Programs\\MinGit",
+        ]),
         grant_rw: s(&["C:\\Users\\U\\.omp"]),
         tmp_dir: "C:\\Users\\U\\.omp\\lucid-sandbox-tmp".to_string(),
         policy: None,
@@ -204,7 +264,8 @@ fn ts_sandbox_control_runtimefolderview_lists_the_workspace_the_agent_s_state_an
 }
 
 #[test]
-fn ts_sandbox_control_allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored() {
+fn ts_sandbox_control_allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored()
+ {
     // TS computes policyRequiresIsolation via managedSandboxLocksOn({allowUserOff:false}) === true.
     let v = win(|i| {
         off(i);
@@ -213,36 +274,57 @@ fn ts_sandbox_control_allowuseroff_false_locks_the_switch_like_require_isolation
     assert!(v.policy_locked);
     assert!(!v.user_off);
     assert!(is_refuse(&plan_mode_change(ModeRequest::Off, &v)));
-    assert!(!user_turned_sandbox_off(Some(SandboxWindowsMode::Off), true));
+    assert!(!user_turned_sandbox_off(
+        Some(SandboxWindowsMode::Off),
+        true
+    ));
 }
 
 #[test]
-fn ts_sandbox_control_lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them() {
+fn ts_sandbox_control_lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them()
+{
     assert_eq!(refuse_user_folder_add(&d()), None);
-    assert!(has(refuse_user_folder_add(&win(|i| i.folders_locked = Some(true))), "organization"));
-    assert!(has(refuse_user_folder_add(&win(|i| i.helper_bundled = false)), "not available"));
+    assert!(has(
+        refuse_user_folder_add(&win(|i| i.folders_locked = Some(true))),
+        "organization"
+    ));
+    assert!(has(
+        refuse_user_folder_add(&win(|i| i.helper_bundled = false)),
+        "not available"
+    ));
 }
 
 fn env(pairs: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
-    pairs.iter().map(|(k, v)| (k.to_string(), Some(v.to_string()))).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), Some(v.to_string())))
+        .collect()
 }
 
 #[test]
-fn ts_sandbox_control_expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable() {
+fn ts_sandbox_control_expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable()
+ {
     let e = env(&[("USERPROFILE", "C:\\Users\\U"), ("Share", "D:\\s")]);
     let h = "C:\\Users\\U";
     assert_eq!(
         expand_policy_path("%userprofile%\\Documents\\Specs\\", &e, h).as_deref(),
         Some("C:\\Users\\U\\Documents\\Specs")
     );
-    assert_eq!(expand_policy_path("%SHARE%/ref", &e, h).as_deref(), Some("D:\\s\\ref"));
-    assert_eq!(expand_policy_path("~\\Pictures", &e, h).as_deref(), Some("C:\\Users\\U\\Pictures"));
+    assert_eq!(
+        expand_policy_path("%SHARE%/ref", &e, h).as_deref(),
+        Some("D:\\s\\ref")
+    );
+    assert_eq!(
+        expand_policy_path("~\\Pictures", &e, h).as_deref(),
+        Some("C:\\Users\\U\\Pictures")
+    );
     assert_eq!(expand_policy_path("%NOPE%\\x", &e, h), None);
     assert_eq!(expand_policy_path("  ", &e, h), None);
 }
 
 #[test]
-fn ts_sandbox_control_policyfolderplan_bounded_like_user_picks_missing_folders_skipped_rw_wins_over_rx_every_skip_explained() {
+fn ts_sandbox_control_policyfolderplan_bounded_like_user_picks_missing_folders_skipped_rw_wins_over_rx_every_skip_explained()
+ {
     let exists = ["c:\\users\\u\\documents\\specs", "d:\\scratch", "d:\\both"];
     let is_dir = |p: &str| exists.contains(&p.to_lowercase().as_str());
     let plan = policy_folder_plan(PolicyFolderPlanInput {
@@ -264,8 +346,17 @@ fn ts_sandbox_control_policyfolderplan_bounded_like_user_picks_missing_folders_s
     assert_eq!(plan.grant_rw, s(&["D:\\scratch", "d:\\both"]));
     assert_eq!(plan.grant_rx, s(&["C:\\Users\\U\\Documents\\Specs"]));
     assert_eq!(
-        plan.skipped.iter().map(|x| x.entry.as_str()).collect::<Vec<_>>(),
-        vec!["C:\\", "%USERPROFILE%", "C:\\Windows", "D:\\gone", "%UNSET%\\x"]
+        plan.skipped
+            .iter()
+            .map(|x| x.entry.as_str())
+            .collect::<Vec<_>>(),
+        vec![
+            "C:\\",
+            "%USERPROFILE%",
+            "C:\\Windows",
+            "D:\\gone",
+            "%UNSET%\\x"
+        ]
     );
     assert!(plan.skipped.iter().all(|x| !x.why.is_empty()));
 }
@@ -283,6 +374,9 @@ fn ts_sandbox_control_runtimefolderview_labels_the_policy_folders_as_your_organi
             skipped: vec![],
         }),
     });
-    assert_eq!(mode_paths(&v), s(&["rw C:\\ws", "rw D:\\scratch", "rx D:\\ref"]));
+    assert_eq!(
+        mode_paths(&v),
+        s(&["rw C:\\ws", "rw D:\\scratch", "rx D:\\ref"])
+    );
     assert!(v[1].why.contains("organization"));
 }

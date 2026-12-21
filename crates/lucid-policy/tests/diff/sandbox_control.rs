@@ -15,7 +15,11 @@ fn mode(v: &Value) -> Option<SandboxWindowsMode> {
 }
 
 fn opt_b(v: &Value) -> Option<bool> {
-    if let Value::Bool(x) = v { Some(*x) } else { None }
+    if let Value::Bool(x) = v {
+        Some(*x)
+    } else {
+        None
+    }
 }
 
 fn mxc_in(v: &Value) -> Option<MxcView> {
@@ -37,7 +41,10 @@ fn mxc_out(x: &MxcView) -> Value {
     vobj(vec![
         ("staged", vb(x.staged)),
         ("tier", vopt(x.tier.as_deref())),
-        ("prepNeeded", varr(x.prep_needed.iter().map(|p| vs(p)).collect())),
+        (
+            "prepNeeded",
+            varr(x.prep_needed.iter().map(|p| vs(p)).collect()),
+        ),
         ("loopbackNeeded", vb(x.loopback_needed)),
         ("source", vopt(x.source.as_deref())),
         ("reason", vopt(x.reason.as_deref())),
@@ -68,7 +75,15 @@ fn view_out(x: &SandboxControlView) -> Value {
 }
 
 fn env_in(v: &Value) -> Vec<(String, Option<String>)> {
-    arr(v).iter().map(|p| (opt_s(&arr(p)[0]).unwrap_or_default(), arr(p).get(1).and_then(opt_s))).collect()
+    arr(v)
+        .iter()
+        .map(|p| {
+            (
+                opt_s(&arr(p)[0]).unwrap_or_default(),
+                arr(p).get(1).and_then(opt_s),
+            )
+        })
+        .collect()
 }
 
 fn str_arr(xs: &[String]) -> Value {
@@ -81,7 +96,12 @@ fn plan_out(p: &PolicyFolderPlan) -> Value {
         ("grantRw", str_arr(&p.grant_rw)),
         (
             "skipped",
-            varr(p.skipped.iter().map(|k| vobj(vec![("entry", vs(&k.entry)), ("why", vs(&k.why))])).collect()),
+            varr(
+                p.skipped
+                    .iter()
+                    .map(|k| vobj(vec![("entry", vs(&k.entry)), ("why", vs(&k.why))]))
+                    .collect(),
+            ),
         ),
     ])
 }
@@ -103,12 +123,14 @@ fn plan_in(v: &Value) -> Option<PolicyFolderPlan> {
     })
 }
 
-fn str_or<'a>(v: &'a Value) -> &'a str {
+fn str_or(v: &Value) -> &str {
     s(v).unwrap_or("")
 }
 
 pub fn run(m: &Value) {
-    let Value::Object(fns) = m else { panic!("{M}: not an object") };
+    let Value::Object(fns) = m else {
+        panic!("{M}: not an object")
+    };
     for (f, cases) in fns {
         for (i, c) in arr(cases).iter().enumerate() {
             let (inp, want) = (get(c, "input"), get(c, "output"));
@@ -131,9 +153,10 @@ pub fn run(m: &Value) {
                         ("bootTask", vb(p.boot_task)),
                     ]),
                 },
-                "userTurnedSandboxOff" => {
-                    vb(user_turned_sandbox_off(mode(get(inp, "mode")), b(get(inp, "policyRequiresIsolation"))))
-                }
+                "userTurnedSandboxOff" => vb(user_turned_sandbox_off(
+                    mode(get(inp, "mode")),
+                    b(get(inp, "policyRequiresIsolation")),
+                )),
                 "planModeChange" => {
                     let req = match s(get(get(inp, "req"), "mode")) {
                         Some("off") => ModeRequest::Off,
@@ -143,15 +166,23 @@ pub fn run(m: &Value) {
                     };
                     match plan_mode_change(req, &view_in(get(inp, "view"))) {
                         ModeAction::SetOff => vobj(vec![("action", vs("set-off"))]),
-                        ModeAction::SetOn { register_first } => {
-                            vobj(vec![("action", vs("set-on")), ("registerFirst", vb(register_first))])
-                        }
+                        ModeAction::SetOn { register_first } => vobj(vec![
+                            ("action", vs("set-on")),
+                            ("registerFirst", vb(register_first)),
+                        ]),
                         ModeAction::Unregister => vobj(vec![("action", vs("unregister"))]),
-                        ModeAction::Refuse { reason } => vobj(vec![("action", vs("refuse")), ("reason", vs(&reason))]),
+                        ModeAction::Refuse { reason } => {
+                            vobj(vec![("action", vs("refuse")), ("reason", vs(&reason))])
+                        }
                     }
                 }
                 "refuseGrantPath" => vopt(
-                    refuse_grant_path(str_or(get(inp, "path")), str_or(get(inp, "home")), s(get(inp, "dataRoot"))).as_deref(),
+                    refuse_grant_path(
+                        str_or(get(inp, "path")),
+                        str_or(get(inp, "home")),
+                        s(get(inp, "dataRoot")),
+                    )
+                    .as_deref(),
                 ),
                 "dataRootRefusal" => vopt(
                     data_root_refusal(
@@ -164,7 +195,12 @@ pub fn run(m: &Value) {
                 ),
                 "refuseUserFolderAdd" => vopt(refuse_user_folder_add(&view_in(inp)).as_deref()),
                 "expandPolicyPath" => vopt(
-                    expand_policy_path(str_or(get(inp, "raw")), &env_in(get(inp, "env")), str_or(get(inp, "home"))).as_deref(),
+                    expand_policy_path(
+                        str_or(get(inp, "raw")),
+                        &env_in(get(inp, "env")),
+                        str_or(get(inp, "home")),
+                    )
+                    .as_deref(),
                 ),
                 "policyFolderPlan" => {
                     let existing = strs(get(inp, "existing"));
@@ -187,7 +223,13 @@ pub fn run(m: &Value) {
                         policy: plan_in(get(inp, "policy")),
                     })
                     .iter()
-                    .map(|r| vobj(vec![("path", vs(&r.path)), ("mode", vs(r.mode.as_str())), ("why", vs(&r.why))]))
+                    .map(|r| {
+                        vobj(vec![
+                            ("path", vs(&r.path)),
+                            ("mode", vs(r.mode.as_str())),
+                            ("why", vs(&r.why)),
+                        ])
+                    })
                     .collect(),
                 ),
                 other => panic!("{M}: unknown fn {other}"),

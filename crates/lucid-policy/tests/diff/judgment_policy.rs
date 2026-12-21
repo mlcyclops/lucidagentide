@@ -7,19 +7,26 @@ use lucid_policy::judgment_policy::*;
 fn prov(v: &Value) -> JudgmentProvider {
     let t = s(v).expect("provider string");
     let p = parse_judgment_provider(Some(t));
-    assert_eq!(p.as_str(), t, "fixture provider {t:?} is not a known provider");
+    assert_eq!(
+        p.as_str(),
+        t,
+        "fixture provider {t:?} is not a known provider"
+    );
     p
 }
 
 pub fn run(m: &Value) {
-    let Value::Object(fns) = m else { panic!("judgment_policy: module is not an object") };
+    let Value::Object(fns) = m else {
+        panic!("judgment_policy: module is not an object")
+    };
     for (f, cases) in fns {
         for (i, c) in arr(cases).iter().enumerate() {
             let (input, want) = (get(c, "input"), get(c, "output"));
             let got = match f.as_str() {
                 "parseJudgmentProvider" => vs(parse_judgment_provider(s(get(input, "v"))).as_str()),
                 "resolveJudgmentProvider" => {
-                    let r = resolve_judgment_provider(s(get(input, "stored")), b(get(input, "locked")));
+                    let r =
+                        resolve_judgment_provider(s(get(input, "stored")), b(get(input, "locked")));
                     vobj(vec![
                         ("stored", vs(r.stored.as_str())),
                         ("effective", vs(r.effective.as_str())),
@@ -27,7 +34,10 @@ pub fn run(m: &Value) {
                         ("locked", vb(r.locked)),
                     ])
                 }
-                "jevActive" => vb(jev_active(prov(get(input, "effective")), b(get(input, "keySet")))),
+                "jevActive" => vb(jev_active(
+                    prov(get(input, "effective")),
+                    b(get(input, "keySet")),
+                )),
                 "judgeChain" => {
                     let ci = JudgeChainInput {
                         effective: prov(get(input, "effective")),

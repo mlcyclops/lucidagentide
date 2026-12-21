@@ -19,11 +19,18 @@ fn entry(id: &str, pattern: &str) -> WhitelistEntry {
 }
 
 fn store(es: Vec<WhitelistEntry>) -> WhitelistStore {
-    WhitelistStore { version: 1, entries: es, posture: DEFAULT_POSTURE }
+    WhitelistStore {
+        version: 1,
+        entries: es,
+        posture: DEFAULT_POSTURE,
+    }
 }
 
 fn ctx(project: Option<&str>, lp: Option<bool>) -> WhitelistContext {
-    WhitelistContext { project: project.map(String::from), r#loop: lp }
+    WhitelistContext {
+        project: project.map(String::from),
+        r#loop: lp,
+    }
 }
 
 fn none_ctx() -> WhitelistContext {
@@ -35,35 +42,66 @@ fn v(s: &str) -> Value {
 }
 
 fn posture(all: bool, web: bool) -> EgressPosture {
-    EgressPosture { allow_all: all, allow_web_search: web }
+    EgressPosture {
+        allow_all: all,
+        allow_web_search: web,
+    }
 }
 
 #[test]
 fn ts_network_whitelist_missing_partial_non_bool_posture_defaults_to_both_on_pre_checked() {
     assert_eq!(sanitize_posture(&Value::Null), posture(true, true));
-    assert_eq!(sanitize_posture(&v(r#"{"allowAll":false}"#)), posture(false, true));
-    assert_eq!(sanitize_posture(&v(r#"{"allowWebSearch":false,"junk":1}"#)), posture(true, false));
-    assert_eq!(sanitize_posture(&v(r#"{"allowAll":"yes"}"#)), posture(true, true));
+    assert_eq!(
+        sanitize_posture(&v(r#"{"allowAll":false}"#)),
+        posture(false, true)
+    );
+    assert_eq!(
+        sanitize_posture(&v(r#"{"allowWebSearch":false,"junk":1}"#)),
+        posture(true, false)
+    );
+    assert_eq!(
+        sanitize_posture(&v(r#"{"allowAll":"yes"}"#)),
+        posture(true, true)
+    );
 }
 
 #[test]
 fn ts_network_whitelist_a_posture_less_store_loads_with_the_permissive_default_upgrade_path() {
-    assert_eq!(sanitize_store(&v(r#"{"entries":[]}"#)).posture, posture(true, true));
+    assert_eq!(
+        sanitize_store(&v(r#"{"entries":[]}"#)).posture,
+        posture(true, true)
+    );
 }
 
 #[test]
 fn ts_network_whitelist_setposture_patches_preserves_entries() {
     let s = upsert_entry(&empty_store(), &entry("1", "x.com"));
-    let s = set_posture(&s, &PartialEgressPosture { allow_all: Some(false), allow_web_search: None });
+    let s = set_posture(
+        &s,
+        &PartialEgressPosture {
+            allow_all: Some(false),
+            allow_web_search: None,
+        },
+    );
     assert_eq!(s.posture, posture(false, true));
     assert_eq!(s.entries.len(), 1);
 }
 
 #[test]
-fn ts_network_whitelist_pulls_the_host_from_a_url_a_bare_host_and_a_scheme_less_url_strips_port_case() {
-    assert_eq!(normalize_host("https://API.Example.com:8443/x?y=1").as_deref(), Some("api.example.com"));
-    assert_eq!(normalize_host("example.com/path").as_deref(), Some("example.com"));
-    assert_eq!(normalize_host("HTTP://10.0.0.5").as_deref(), Some("10.0.0.5"));
+fn ts_network_whitelist_pulls_the_host_from_a_url_a_bare_host_and_a_scheme_less_url_strips_port_case()
+ {
+    assert_eq!(
+        normalize_host("https://API.Example.com:8443/x?y=1").as_deref(),
+        Some("api.example.com")
+    );
+    assert_eq!(
+        normalize_host("example.com/path").as_deref(),
+        Some("example.com")
+    );
+    assert_eq!(
+        normalize_host("HTTP://10.0.0.5").as_deref(),
+        Some("10.0.0.5")
+    );
     assert_eq!(normalize_host("bing.com").as_deref(), Some("bing.com"));
 }
 
@@ -140,12 +178,25 @@ fn ts_network_whitelist_malformed_cidr_non_ip_host_false_fail_closed() {
 }
 
 #[test]
-fn ts_network_whitelist_an_always_scoped_domain_wildcard_grants_an_otherwise_unknown_host_in_any_context() {
+fn ts_network_whitelist_an_always_scoped_domain_wildcard_grants_an_otherwise_unknown_host_in_any_context()
+ {
     let s = store(vec![entry("1", "*.example.com")]);
-    assert_eq!(whitelist_match(Some(&s), "https://api.example.com/x", &none_ctx()).map(|e| e.id.clone()).as_deref(), Some("1"));
-    assert_eq!(whitelist_verdict(Some(&s), "https://api.example.com/x", &none_ctx()), WhitelistVerdict::Allow);
     assert_eq!(
-        whitelist_verdict(Some(&s), "https://api.example.com/x", &ctx(Some("/anything"), Some(true))),
+        whitelist_match(Some(&s), "https://api.example.com/x", &none_ctx())
+            .map(|e| e.id.clone())
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&s), "https://api.example.com/x", &none_ctx()),
+        WhitelistVerdict::Allow
+    );
+    assert_eq!(
+        whitelist_verdict(
+            Some(&s),
+            "https://api.example.com/x",
+            &ctx(Some("/anything"), Some(true))
+        ),
         WhitelistVerdict::Allow
     );
 }
@@ -156,21 +207,40 @@ fn ts_network_whitelist_an_always_scoped_ip_cidr_grants_a_literal_ip_host() {
     e.kind = EntryKind::Ip;
     e.zone = NetZone::Internal;
     let s = store(vec![e]);
-    assert_eq!(whitelist_verdict(Some(&s), "http://10.1.2.3:9000", &none_ctx()), WhitelistVerdict::Allow);
-    assert_eq!(whitelist_verdict(Some(&s), "http://11.1.2.3", &none_ctx()), WhitelistVerdict::None);
+    assert_eq!(
+        whitelist_verdict(Some(&s), "http://10.1.2.3:9000", &none_ctx()),
+        WhitelistVerdict::Allow
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&s), "http://11.1.2.3", &none_ctx()),
+        WhitelistVerdict::None
+    );
 }
 
 #[test]
-fn ts_network_whitelist_a_project_scoped_entry_grants_only_within_its_own_workspace_path_normalized() {
+fn ts_network_whitelist_a_project_scoped_entry_grants_only_within_its_own_workspace_path_normalized()
+ {
     let mut e = entry("p", "*.example.com");
     e.scope = TrustScope::Project;
     e.project = Some("C:/work/app".into());
     let s = store(vec![e]);
     let u = "https://api.example.com";
-    assert_eq!(whitelist_verdict(Some(&s), u, &ctx(Some("C:/work/app"), None)), WhitelistVerdict::Allow);
-    assert_eq!(whitelist_verdict(Some(&s), u, &ctx(Some("C:/WORK/app/"), None)), WhitelistVerdict::Allow);
-    assert_eq!(whitelist_verdict(Some(&s), u, &ctx(Some("C:/work/other"), None)), WhitelistVerdict::None);
-    assert_eq!(whitelist_verdict(Some(&s), u, &none_ctx()), WhitelistVerdict::None);
+    assert_eq!(
+        whitelist_verdict(Some(&s), u, &ctx(Some("C:/work/app"), None)),
+        WhitelistVerdict::Allow
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&s), u, &ctx(Some("C:/WORK/app/"), None)),
+        WhitelistVerdict::Allow
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&s), u, &ctx(Some("C:/work/other"), None)),
+        WhitelistVerdict::None
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&s), u, &none_ctx()),
+        WhitelistVerdict::None
+    );
 }
 
 #[test]
@@ -179,17 +249,35 @@ fn ts_network_whitelist_a_loop_scoped_entry_grants_only_inside_a_goal_loop() {
     e.scope = TrustScope::Loop;
     let s = store(vec![e]);
     let u = "https://api.example.com";
-    assert_eq!(whitelist_verdict(Some(&s), u, &ctx(None, Some(true))), WhitelistVerdict::Allow);
-    assert_eq!(whitelist_verdict(Some(&s), u, &ctx(None, Some(false))), WhitelistVerdict::None);
-    assert_eq!(whitelist_verdict(Some(&s), u, &none_ctx()), WhitelistVerdict::None);
+    assert_eq!(
+        whitelist_verdict(Some(&s), u, &ctx(None, Some(true))),
+        WhitelistVerdict::Allow
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&s), u, &ctx(None, Some(false))),
+        WhitelistVerdict::None
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&s), u, &none_ctx()),
+        WhitelistVerdict::None
+    );
 }
 
 #[test]
 fn ts_network_whitelist_no_match_empty_store_null_store_none_fail_closed() {
     let s = store(vec![entry("1", "example.com")]);
-    assert_eq!(whitelist_verdict(Some(&s), "https://other.com", &none_ctx()), WhitelistVerdict::None);
-    assert_eq!(whitelist_verdict(Some(&empty_store()), "https://example.com", &none_ctx()), WhitelistVerdict::None);
-    assert_eq!(whitelist_verdict(None, "https://example.com", &none_ctx()), WhitelistVerdict::None);
+    assert_eq!(
+        whitelist_verdict(Some(&s), "https://other.com", &none_ctx()),
+        WhitelistVerdict::None
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&empty_store()), "https://example.com", &none_ctx()),
+        WhitelistVerdict::None
+    );
+    assert_eq!(
+        whitelist_verdict(None, "https://example.com", &none_ctx()),
+        WhitelistVerdict::None
+    );
 }
 
 #[test]
@@ -197,8 +285,14 @@ fn ts_network_whitelist_a_malformed_entry_is_skipped_never_granted() {
     // TS: entry with no pattern. Rust: pattern is a String, the literal equivalent is an empty pattern.
     let bad = entry("x", "");
     let s = store(vec![bad.clone(), entry("ok", "example.com")]);
-    assert_eq!(whitelist_verdict(Some(&s), "https://example.com", &none_ctx()), WhitelistVerdict::Allow);
-    assert_eq!(whitelist_verdict(Some(&store(vec![bad])), "https://example.com", &none_ctx()), WhitelistVerdict::None);
+    assert_eq!(
+        whitelist_verdict(Some(&s), "https://example.com", &none_ctx()),
+        WhitelistVerdict::Allow
+    );
+    assert_eq!(
+        whitelist_verdict(Some(&store(vec![bad])), "https://example.com", &none_ctx()),
+        WhitelistVerdict::None
+    );
 }
 
 #[test]
@@ -265,5 +359,8 @@ fn ts_network_whitelist_upsert_replaces_by_id_remove_deletes_by_id_both_pure() {
     let s = upsert_entry(&s, &entry("2", "c.com"));
     assert_eq!(s.entries.len(), 2);
     let s = remove_entry(&s, "1");
-    assert_eq!(s.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["2"]);
+    assert_eq!(
+        s.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        vec!["2"]
+    );
 }

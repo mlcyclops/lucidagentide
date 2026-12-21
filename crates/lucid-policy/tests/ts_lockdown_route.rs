@@ -15,13 +15,28 @@ fn p(omp: &str, enabled: bool, enclave: Option<bool>, base: Option<&str>) -> Enc
 }
 
 fn dgx() -> EnclaveProviderRef {
-    p("dgx-spark", true, Some(true), Some("http://192.0.2.21:8000/v1"))
+    p(
+        "dgx-spark",
+        true,
+        Some(true),
+        Some("http://192.0.2.21:8000/v1"),
+    )
 }
 fn ollama() -> EnclaveProviderRef {
-    p("ollama-local", true, None, Some("http://localhost:11434/v1"))
+    p(
+        "ollama-local",
+        true,
+        None,
+        Some("http://localhost:11434/v1"),
+    )
 }
 fn dgx_off() -> EnclaveProviderRef {
-    p("dgx-off", false, Some(true), Some("http://10.0.0.99:8000/v1"))
+    p(
+        "dgx-off",
+        false,
+        Some(true),
+        Some("http://10.0.0.99:8000/v1"),
+    )
 }
 fn providers() -> Vec<EnclaveProviderRef> {
     vec![dgx(), ollama(), dgx_off()]
@@ -38,22 +53,33 @@ fn routable(model: &str) -> bool {
 }
 
 #[test]
-fn ts_lockdown_route_only_enabled_and_enclave_attested_providers_count_a_garbled_attestation_never_does() {
+fn ts_lockdown_route_only_enabled_and_enclave_attested_providers_count_a_garbled_attestation_never_does()
+ {
     // TS garbled = enclave: "true" (a string). Rust types cannot hold that; closest = not literally Some(true).
     let mut ps = providers();
     ps.push(p("dgx-str", true, None, None));
     let set = enclave_provider_set(Some(&ps), false);
-    assert_eq!(set.iter().map(|s| s.as_str()).collect::<Vec<_>>(), vec!["dgx-spark"]);
+    assert_eq!(
+        set.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        vec!["dgx-spark"]
+    );
     assert_eq!(enclave_provider_set(None, false).len(), 0);
 }
 
 #[test]
-fn ts_lockdown_route_under_the_org_managed_lock_a_user_attestation_never_widens_it_no_enclave_providers_no_enclave_hosts() {
+fn ts_lockdown_route_under_the_org_managed_lock_a_user_attestation_never_widens_it_no_enclave_providers_no_enclave_hosts()
+ {
     let ps = providers();
     assert_eq!(enclave_provider_set(Some(&ps), true).len(), 0);
     assert_eq!(enclave_host_set(Some(&ps), true).len(), 0);
-    assert!(!is_lockdown_routable("dgx-spark/glm-5.3-flash", &enclave_provider_set(Some(&ps), true)));
-    assert!(is_lockdown_routable("asksage-openai/gpt-5.6-luna", &enclave_provider_set(Some(&ps), true)));
+    assert!(!is_lockdown_routable(
+        "dgx-spark/glm-5.3-flash",
+        &enclave_provider_set(Some(&ps), true)
+    ));
+    assert!(is_lockdown_routable(
+        "asksage-openai/gpt-5.6-luna",
+        &enclave_provider_set(Some(&ps), true)
+    ));
 }
 
 #[test]
@@ -99,11 +125,22 @@ fn ts_lockdown_route_empty_refused() {
 
 #[test]
 fn ts_lockdown_route_with_no_enclave_providers_declared_only_asksage_passes() {
-    assert!(!is_lockdown_routable("dgx-spark/glm-5.3-flash", &Default::default()));
-    assert!(is_lockdown_routable("asksage-openai/gpt-5.6-luna", &Default::default()));
+    assert!(!is_lockdown_routable(
+        "dgx-spark/glm-5.3-flash",
+        &Default::default()
+    ));
+    assert!(is_lockdown_routable(
+        "asksage-openai/gpt-5.6-luna",
+        &Default::default()
+    ));
 }
 
-fn toggle(enable: bool, asksage: bool, ps: Vec<EnclaveProviderRef>, managed: bool) -> LockdownToggleDecision {
+fn toggle(
+    enable: bool,
+    asksage: bool,
+    ps: Vec<EnclaveProviderRef>,
+    managed: bool,
+) -> LockdownToggleDecision {
     lockdown_toggle_decision(LockdownToggleInput {
         enable,
         asksage_configured: asksage,
@@ -114,7 +151,13 @@ fn toggle(enable: bool, asksage: bool, ps: Vec<EnclaveProviderRef>, managed: boo
 
 #[test]
 fn ts_lockdown_route_turning_lockdown_off_is_always_allowed() {
-    assert_eq!(toggle(false, false, vec![], false), LockdownToggleDecision { ok: true, reason: None });
+    assert_eq!(
+        toggle(false, false, vec![], false),
+        LockdownToggleDecision {
+            ok: true,
+            reason: None
+        }
+    );
 }
 #[test]
 fn ts_lockdown_route_on_with_asksage_configured_is_allowed() {
@@ -125,7 +168,8 @@ fn ts_lockdown_route_on_with_no_asksage_but_an_enabled_enclave_provider_is_allow
     assert!(toggle(true, false, vec![dgx()], false).ok);
 }
 #[test]
-fn ts_lockdown_route_on_with_neither_only_a_plain_local_box_or_a_disabled_enclave_box_is_refused_naming_both_options() {
+fn ts_lockdown_route_on_with_neither_only_a_plain_local_box_or_a_disabled_enclave_box_is_refused_naming_both_options()
+ {
     let d = toggle(true, false, vec![ollama(), dgx_off()], false);
     assert!(!d.ok);
     let r = d.reason.unwrap();
@@ -133,7 +177,8 @@ fn ts_lockdown_route_on_with_neither_only_a_plain_local_box_or_a_disabled_enclav
     assert!(r.contains("DGX enclave"));
 }
 #[test]
-fn ts_lockdown_route_under_the_org_managed_lock_an_enclave_provider_does_not_satisfy_the_guard_only_asksage_does() {
+fn ts_lockdown_route_under_the_org_managed_lock_an_enclave_provider_does_not_satisfy_the_guard_only_asksage_does()
+ {
     let d = toggle(true, false, vec![dgx()], true);
     assert!(!d.ok);
     assert!(d.reason.unwrap().contains("organization"));
@@ -152,12 +197,19 @@ fn ts_lockdown_route_lock_off_every_engine_passes_cloud_included() {
     assert!(lockdown_voice_verdict(false, VoiceKind::Tts, "elevenlabs", None, &h).allowed);
 }
 #[test]
-fn ts_lockdown_route_lock_on_elevenlabs_tts_openai_tts_and_elevenlabs_stt_are_refused_with_a_specific_reason() {
+fn ts_lockdown_route_lock_on_elevenlabs_tts_openai_tts_and_elevenlabs_stt_are_refused_with_a_specific_reason()
+ {
     let h = hosts!();
     let el = lockdown_voice_verdict(true, VoiceKind::Tts, "elevenlabs", None, &h);
     assert!(!el.allowed);
     assert!(ordered(&el.reason, "ElevenLabs", "not CUI-authorized"));
-    let oa = lockdown_voice_verdict(true, VoiceKind::Tts, "openai-tts", Some("https://api.openai.com"), &h);
+    let oa = lockdown_voice_verdict(
+        true,
+        VoiceKind::Tts,
+        "openai-tts",
+        Some("https://api.openai.com"),
+        &h,
+    );
     assert!(!oa.allowed);
     assert!(oa.reason.contains("OpenAI TTS"));
     let scribe = lockdown_voice_verdict(true, VoiceKind::Stt, "elevenlabs", None, &h);
@@ -166,7 +218,8 @@ fn ts_lockdown_route_lock_on_elevenlabs_tts_openai_tts_and_elevenlabs_stt_are_re
     assert!(scribe.reason.contains("Whisper"));
 }
 #[test]
-fn ts_lockdown_route_lock_on_elevenlabs_music_is_refused_and_names_the_prompt_lock_off_it_passes_kg7() {
+fn ts_lockdown_route_lock_on_elevenlabs_music_is_refused_and_names_the_prompt_lock_off_it_passes_kg7()
+ {
     let h = hosts!();
     let m = lockdown_voice_verdict(true, VoiceKind::Music, "elevenlabs", None, &h);
     assert!(!m.allowed);
@@ -177,42 +230,116 @@ fn ts_lockdown_route_lock_on_elevenlabs_music_is_refused_and_names_the_prompt_lo
 #[test]
 fn ts_lockdown_route_lock_on_loopback_whisper_kokoro_and_an_enclave_host_dots_tts_still_work() {
     let h = hosts!();
-    assert!(lockdown_voice_verdict(true, VoiceKind::Stt, "whisper", Some("http://localhost:9000"), &h).allowed);
-    assert!(lockdown_voice_verdict(true, VoiceKind::Tts, "local-tts", Some("http://127.0.0.1:8880"), &h).allowed);
-    assert!(lockdown_voice_verdict(true, VoiceKind::Tts, "dots-tts", Some("http://192.0.2.21:8084"), &h).allowed);
-    assert!(lockdown_voice_verdict(true, VoiceKind::Tts, "dots-tts", Some("http://[::1]:8084"), &h).allowed);
-}
-#[test]
-fn ts_lockdown_route_lock_on_whistle_runs_in_process_with_no_url_at_all_so_it_is_allowed_by_construction_adr_0432() {
-    let h = hosts!();
-    assert_eq!(
-        lockdown_voice_verdict(true, VoiceKind::Stt, "whistle", None, &h),
-        VoiceVerdict { allowed: true, reason: String::new() }
+    assert!(
+        lockdown_voice_verdict(
+            true,
+            VoiceKind::Stt,
+            "whisper",
+            Some("http://localhost:9000"),
+            &h
+        )
+        .allowed
+    );
+    assert!(
+        lockdown_voice_verdict(
+            true,
+            VoiceKind::Tts,
+            "local-tts",
+            Some("http://127.0.0.1:8880"),
+            &h
+        )
+        .allowed
+    );
+    assert!(
+        lockdown_voice_verdict(
+            true,
+            VoiceKind::Tts,
+            "dots-tts",
+            Some("http://192.0.2.21:8084"),
+            &h
+        )
+        .allowed
+    );
+    assert!(
+        lockdown_voice_verdict(
+            true,
+            VoiceKind::Tts,
+            "dots-tts",
+            Some("http://[::1]:8084"),
+            &h
+        )
+        .allowed
     );
 }
 #[test]
-fn ts_lockdown_route_lock_on_a_local_engine_pointed_at_a_public_host_or_an_unknown_engine_is_refused_fail_closed() {
+fn ts_lockdown_route_lock_on_whistle_runs_in_process_with_no_url_at_all_so_it_is_allowed_by_construction_adr_0432()
+ {
     let h = hosts!();
-    assert!(!lockdown_voice_verdict(true, VoiceKind::Stt, "whisper", Some("https://stt.example.com"), &h).allowed);
-    assert!(!lockdown_voice_verdict(true, VoiceKind::Stt, "whisper", Some("not a url"), &h).allowed);
-    assert!(!lockdown_voice_verdict(true, VoiceKind::Tts, "mystery-tts", Some("http://localhost:1"), &h).allowed);
+    assert_eq!(
+        lockdown_voice_verdict(true, VoiceKind::Stt, "whistle", None, &h),
+        VoiceVerdict {
+            allowed: true,
+            reason: String::new()
+        }
+    );
+}
+#[test]
+fn ts_lockdown_route_lock_on_a_local_engine_pointed_at_a_public_host_or_an_unknown_engine_is_refused_fail_closed()
+ {
+    let h = hosts!();
+    assert!(
+        !lockdown_voice_verdict(
+            true,
+            VoiceKind::Stt,
+            "whisper",
+            Some("https://stt.example.com"),
+            &h
+        )
+        .allowed
+    );
+    assert!(
+        !lockdown_voice_verdict(true, VoiceKind::Stt, "whisper", Some("not a url"), &h).allowed
+    );
+    assert!(
+        !lockdown_voice_verdict(
+            true,
+            VoiceKind::Tts,
+            "mystery-tts",
+            Some("http://localhost:1"),
+            &h
+        )
+        .allowed
+    );
 }
 
 #[test]
 fn ts_lockdown_route_under_the_org_managed_lock_only_loopback_is_exempt_the_enclave_host_is_not() {
     let managed = enclave_host_set(Some(&providers()), true);
-    assert!(lockdown_egress_exempt(Some("http://127.0.0.1:8088/health"), &managed));
-    assert!(!lockdown_egress_exempt(Some("http://192.0.2.21:8000/v1/models"), &managed));
+    assert!(lockdown_egress_exempt(
+        Some("http://127.0.0.1:8088/health"),
+        &managed
+    ));
+    assert!(!lockdown_egress_exempt(
+        Some("http://192.0.2.21:8000/v1/models"),
+        &managed
+    ));
 }
 #[test]
 fn ts_lockdown_route_loopback_and_enabled_enclave_hosts_are_not_public_egress() {
     let h = hosts!();
     assert!(lockdown_egress_exempt(Some("http://localhost:5173/"), &h));
-    assert!(lockdown_egress_exempt(Some("http://127.0.0.1:8088/health"), &h));
-    assert!(lockdown_egress_exempt(Some("http://192.0.2.21:8000/v1/models"), &h));
+    assert!(lockdown_egress_exempt(
+        Some("http://127.0.0.1:8088/health"),
+        &h
+    ));
+    assert!(lockdown_egress_exempt(
+        Some("http://192.0.2.21:8000/v1/models"),
+        &h
+    ));
 }
 #[test]
-fn ts_lockdown_route_public_hosts_a_disabled_enclave_host_a_non_enclave_lan_host_and_non_url_targets_stay_blocked() {
+fn ts_lockdown_route_public_hosts_a_disabled_enclave_host_a_non_enclave_lan_host_and_non_url_targets_stay_blocked()
+ {
     let h = hosts!();
     assert!(!lockdown_egress_exempt(Some("https://example.com/"), &h));
     assert!(!lockdown_egress_exempt(Some("http://10.0.0.99:8000/"), &h));

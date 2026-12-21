@@ -145,7 +145,13 @@ fn set_value(json: &str, key: &str, within: Option<&str>, raw_value: &str) -> St
 }
 fn add_top_keys(json: &str, raw_pairs: &str) -> String {
     let open = json.find('{').unwrap();
-    format!("{}{}{},{}", &json[..open], "{", raw_pairs, &json[open + 1..])
+    format!(
+        "{}{}{},{}",
+        &json[..open],
+        "{",
+        raw_pairs,
+        &json[open + 1..]
+    )
 }
 
 #[test]
@@ -205,7 +211,10 @@ fn ts_incident_report_the_public_issue_body_carries_the_summary_but_never_log_te
     assert!(!inc.markdown.contains("alice"));
     let url = issue_url(&inc.issue_title, &inc.issue_body, None);
     assert!(url.starts_with("https://github.com/"));
-    assert_eq!(query_param(&url, "body").as_deref(), Some(inc.issue_body.as_str()));
+    assert_eq!(
+        query_param(&url, "body").as_deref(),
+        Some(inc.issue_body.as_str())
+    );
 }
 
 #[test]
@@ -217,7 +226,8 @@ fn ts_incident_report_log_tails_are_clipped_to_the_newest_text() {
 }
 
 #[test]
-fn ts_incident_report_an_incident_is_written_redacted_listed_unseen_then_settled_under_the_same_id() {
+fn ts_incident_report_an_incident_is_written_redacted_listed_unseen_then_settled_under_the_same_id()
+{
     let dir = Scratch::new();
     let meta = record_incident(
         &with_log("omp.log", "Bearer qqqqqqqqqqqq"),
@@ -228,7 +238,10 @@ fn ts_incident_report_an_incident_is_written_redacted_listed_unseen_then_settled
     assert!(!meta.seen);
     let json = std::fs::read_to_string(dir.0.join(format!("{}.json", meta.id))).unwrap();
     assert!(!json.contains("qqqqqqqqqqqq"));
-    let ids: Vec<String> = list_incidents(Some(&dir.0)).into_iter().map(|m| m.id).collect();
+    let ids: Vec<String> = list_incidents(Some(&dir.0))
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
     assert_eq!(ids, vec![meta.id.clone()]);
 
     assert!(mark_incident_seen(&meta.id, Some(&dir.0)));
@@ -270,11 +283,15 @@ fn ts_incident_report_the_home_folder_is_used_for_redaction_and_never_written_to
         assert!(!text.contains(HOME));
     }
     let json = std::fs::read_to_string(dir.0.join(format!("{}.json", meta.id))).unwrap();
-    assert!(!json.contains("\"home\""), "input.home must be absent: {json}");
+    assert!(
+        !json.contains("\"home\""),
+        "input.home must be absent: {json}"
+    );
 }
 
 #[test]
-fn ts_incident_report_asksage_developer_diagnostics_never_reach_a_report_or_the_disk_whole_or_split() {
+fn ts_incident_report_asksage_developer_diagnostics_never_reach_a_report_or_the_disk_whole_or_split()
+ {
     let log = [
         "engine up",
         "[ASKSAGE_DIAG] {\"route\":\"anthropic\",\"ok\":true,\"anomaly\":\"empty-response\",\"raw\":\"{\\\"content\\\":\\\"MODEL-SAID-THIS\\\"}\"}",
@@ -291,7 +308,11 @@ fn ts_incident_report_asksage_developer_diagnostics_never_reach_a_report_or_the_
     let dir = Scratch::new();
     record_incident(&with_log("lucid-acp.log", &log), Some(&dir.0), T0);
     for f in dir.files() {
-        assert!(!std::fs::read_to_string(&f).unwrap().contains("MODEL-SAID-THIS"));
+        assert!(
+            !std::fs::read_to_string(&f)
+                .unwrap()
+                .contains("MODEL-SAID-THIS")
+        );
     }
 }
 
@@ -355,14 +376,17 @@ fn ts_incident_report_incidents_are_kept_only_under_a_data_root_outside_the_agen
     let home = std::env::temp_dir().join("lucid-home");
     let s = |p: &Path| p.to_str().unwrap().to_string();
     let hs = s(&home);
-    let data = home.join("AppData").join("Roaming").join("lucidagentide-desktop");
+    let data = home
+        .join("AppData")
+        .join("Roaming")
+        .join("lucidagentide-desktop");
     assert_eq!(
-        incident_dir(Some(&s(&data)), Some(&hs)).map(PathBuf::from),
+        incident_dir(Some(&s(&data)), Some(&hs)),
         Some(data.join("incidents"))
     );
     let other = home.join(".omp-other");
     assert_eq!(
-        incident_dir(Some(&s(&other)), Some(&hs)).map(PathBuf::from),
+        incident_dir(Some(&s(&other)), Some(&hs)),
         Some(other.join("incidents"))
     );
     for refused in [

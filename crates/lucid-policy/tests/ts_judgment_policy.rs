@@ -78,7 +78,10 @@ fn ts_judgment_policy_none_sends_nothing_anywhere_so_lockdown_keeps_it() {
 #[test]
 fn ts_judgment_policy_an_unknown_or_absent_stored_value_is_the_default_none() {
     assert_eq!(parse_judgment_provider(None), JudgmentProvider::None);
-    assert_eq!(parse_judgment_provider(Some("TYPESAFE")), JudgmentProvider::None);
+    assert_eq!(
+        parse_judgment_provider(Some("TYPESAFE")),
+        JudgmentProvider::None
+    );
     // TS passes the object { mode: "typesafe" }: a non-string is modelled as None.
     assert_eq!(parse_judgment_provider(None), JudgmentProvider::None);
     assert_eq!(parse_judgment_provider(Some("")), JudgmentProvider::None);
@@ -89,7 +92,12 @@ fn locals() -> Vec<String> {
 }
 const CHAT: &str = "anthropic/claude-fable-5-1";
 
-fn chain(effective: JudgmentProvider, key_set: bool, locals: Vec<String>, chat: &str) -> Vec<String> {
+fn chain(
+    effective: JudgmentProvider,
+    key_set: bool,
+    locals: Vec<String>,
+    chat: &str,
+) -> Vec<String> {
     judge_chain(&JudgeChainInput {
         effective,
         key_set,
@@ -121,9 +129,18 @@ fn ts_judgment_policy_typesafe_jev_first_then_the_same_auto_jev_only_with_a_save
     with_jev.push(CHAT.into());
     let mut without = locals();
     without.push(CHAT.into());
-    assert_eq!(chain(JudgmentProvider::Typesafe, false, locals(), CHAT), with_jev);
-    assert_eq!(chain(JudgmentProvider::Auto, true, locals(), CHAT), with_jev);
-    assert_eq!(chain(JudgmentProvider::Auto, false, locals(), CHAT), without);
+    assert_eq!(
+        chain(JudgmentProvider::Typesafe, false, locals(), CHAT),
+        with_jev
+    );
+    assert_eq!(
+        chain(JudgmentProvider::Auto, true, locals(), CHAT),
+        with_jev
+    );
+    assert_eq!(
+        chain(JudgmentProvider::Auto, false, locals(), CHAT),
+        without
+    );
 }
 
 #[test]
