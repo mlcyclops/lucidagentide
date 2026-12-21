@@ -226,7 +226,7 @@ import { applyEditorTheme, closeIde, colorizeCode, guessLanguage, openIde, setId
 // P-THEME.1: the theme registry (ids, labels, swatches, light/dark grouping). Pure + unit-tested.
 import { DEFAULT_THEME_ID, SYSTEM_THEME_ID, resolveTheme, themeAttr, themeGroups, THEMES, type ThemeDef } from "./theme.ts";
 // P-SEASON.1 (ADR-0525): special themes for U.S. holidays and event months, and their animated backdrops.
-import { nextWindow, rangeLabel, resolveSeason, SEASONS, seasonById, type SceneId, type SeasonDef, type SeasonPrefs } from "./seasons.ts";
+import { nextWindow, rangeLabel, resolveSeason, SEASONS, seasonById, seasonPrefsAfterThemePick, type SceneId, type SeasonDef, type SeasonPrefs } from "./seasons.ts";
 import { mountSeasonBackdrop, type BackdropHandle, type BackdropMotion } from "./season_backdrop.ts";
 import { SCENES, SCENE_ORDER } from "./season_scenes.ts";
 // P-FLEET.L13: the catch-up scroll math, shared with every fleet lane transcript.
@@ -7127,9 +7127,18 @@ function secTheme(): string {
  *  server write fails (a cosmetic setting must never block on the network). */
 async function pickTheme(pref: string): Promise<void> {
   try { if (pref) localStorage.setItem(THEME_KEY, pref); else localStorage.removeItem(THEME_KEY); } catch { /* storage off: this session still applies */ }
+  // P-SEASON.2 (ADR-0835): an explicit theme pick wins over a special theme. Before, a pinned holiday (or the
+  // calendar's) kept painting over the new pick while its tile showed as active, until the user found the
+  // Special themes dropdown and set it back to None.
+  const after = seasonPrefsAfterThemePick(seasonPrefs(), new Date());
+  if (after.turnedOff) {
+    if (!after.prefs.pick) uiPrefs.removeItem(SEASON_PICK_KEY);
+    if (!after.prefs.auto) uiPrefs.removeItem(SEASON_AUTO_KEY);
+  }
   applyTheme(pref);
   if (state.settingsOpen) fillSec("theme", secTheme());
   seasonChanged();
+  if (after.turnedOff) showToast({ title: `${after.turnedOff.label} theme turned off`, desc: "Your theme pick replaces the special theme. Turn it back on under Special themes.", timeout: 5000 });
   await bridge.setTheme(pref).catch(() => null);
 }
 
@@ -21230,7 +21239,9 @@ function wire(): void {
     if (btn) void copyCodeBlock(btn);
   });
   // Drag-and-drop files onto the composer (P-ATTACH.1: any file; images still become thumbnails).
-  const cw = $(".composer-wrap") as HTMLElement | null;
+  // P-ATTACH.2 (ADR-0836): the whole chat column takes the drop, not only the prompt bar's strip at the bottom.
+  // A file let go over the conversation used to do nothing at all, which read as "attaching does not work".
+  const cw = $("main.center") as HTMLElement | null;
   if (cw) bindFileDrop(cw, (files, folders) => {
     const note = folderDropNote(folders);
     if (note) showToast({ tone: "info", title: "Folder not added", desc: note, timeout: 6000 });
