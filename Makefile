@@ -2303,6 +2303,19 @@ demo-P-FLEET.MIN1: ## P-FLEET.MIN1 (ADR-0751): no dock covers the titlebar (the 
 	node --check desktop/scripts/demo_p_fleet_min_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_min_1.mjs; else echo "demo-P-FLEET.MIN1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-ACCT.2
+demo-P-ACCT.2: ## P-ACCT.2 (ADR-0831): "Add another account" on a signed-in provider; a login lands as the one active account and parks the others; a usage limit offers one click onto the other account, never automatic. Real-UI proof (QA engine: QA_AGENT_MODEL=anthropic/claude-sonnet-4-5 bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_acct_2.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/auth_vault.test.ts desktop/account_policy.test.ts desktop/turn_recovery.test.ts desktop/acp_backend_recovery.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_acct_2.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_acct_2.mjs; else echo "demo-P-ACCT.2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-FLEET.PROMOTE1
+demo-P-FLEET.PROMOTE1: ## P-FLEET.PROMOTE1 (ADR-0830): "Talk to this agent from the main chat" minimizes the Fleet dock and focuses the composer; the composer shows every tool call, seeded and live, as an expandable chip with its detail, one chip per call. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_fleet_promote_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_thread.test.ts desktop/renderer/composer_target.test.ts desktop/renderer/fleet_dock_model.test.ts desktop/fleet_lanes.test.ts desktop/interject_delivery.test.ts harness/adr_numbering.test.ts
+	$(BUN) run harness/scripts/demo_pfleetl8.ts
+	node --check desktop/scripts/demo_p_fleet_promote_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_promote_1.mjs; else echo "demo-P-FLEET.PROMOTE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-CRASHDUMP.1
 demo-P-CRASHDUMP.1: ## P-CRASHDUMP.1 (ADR-0748, issue #764): local crash dumps under <userData>/crash-dumps (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps; crashReporter, uploadToServer false), pruned at startup to the newest 5 within 14 days plus the newest main-process dump, WER LocalDumps from the per-machine installer, folder shown in Settings > Developer. Forces a dev-build main-process crash and asserts a minidump. Real-UI note check (isolated QA engine with LUCID_CRASH_DUMP_DIR set): LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_crashdump_note.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/crash_dumps.test.ts desktop/crash_dumps_installer.test.ts desktop/local_agent_manifest.test.ts

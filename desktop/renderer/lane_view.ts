@@ -350,15 +350,17 @@ export function foldPending(log: LaneLog, error?: string): void {
 
 /** Fold one streamed piece of the live turn (prose, thinking, a tool call or its settle, an auto-approval) into
  *  `log`. True when the transcript changed. P-PROGRESS.1: a settle event closes the row its call opened (done /
- *  failed, with its length); a settle for a call this surface never saw changes nothing. Only an OPEN event appends
- *  a row. P-FLEET.L7: `input` is the bounded, code-stripped command the engine carries, the chevron's body for a
+ *  failed, with its length); a terminal event for a call this surface never saw open appends it already settled
+ *  (P-FLEET.PROMOTE1, ADR-0830). P-FLEET.L7: `input` is the bounded, code-stripped command the engine carries, the chevron's body for a
  *  bash/read/search chip. */
 export function foldLaneStream(log: LaneLog, e: LaneEvent): boolean {
   switch (e.type) {
     case "token": log.pending += e.text; return true;
     case "thinking": log.pendingThinking += e.text; return true;
     case "tool":
-      if (e.id && (e.status === "done" || e.status === "failed")) return settleToolRow(log.pendingTools, e.id, e.status, e.elapsedMs);
+      // A terminal event with no open row (the call arrived finished, or opened before this surface watched) falls
+      // through and appends the row already settled, as lane_thread.laneToolStep decides for the composer.
+      if (e.id && (e.status === "done" || e.status === "failed") && settleToolRow(log.pendingTools, e.id, e.status, e.elapsedMs)) return true;
       log.pendingTools.push({
         id: nextId(log, "c"), name: e.name, detail: e.detail,
         ...(e.code ? { code: e.code } : {}), ...(e.input ? { input: e.input } : {}),
