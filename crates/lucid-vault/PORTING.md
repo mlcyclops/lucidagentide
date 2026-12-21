@@ -30,17 +30,49 @@ No `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/
 
 ## Known divergences (documented, not fixed)
 
+- `is_show_code_login` uses own-key semantics. TS `oauthId in DEVICE_LOGIN_ALIASES` also answers true for inherited names (`toString`, `constructor`, `__proto__`); that quirk is deliberately not copied.
+- `Number(expires_in)`: arrays (`[5]` gives 5 in JS), hex/octal/binary strings (`"0x10"` gives 16) are NaN here, so the default 3600 s applies.
+- `seed_instance_from_canonical`: an integer above 2^53 in the instance text keeps exact digits here; TS prints the rounded double (`12345678901234567000`).
+- `renew_record` takes `&TokenRecord` (TS took and returned records by value); `DeviceCodeScanner::code()` returns `Option<String>`.
+- `device_url_allowed` percent-decodes the host like WHATWG (`auth%2eopenai.com` is allowed); IDNA mapping is still absent.
+- `vault_hint` counts use a port of JS `Number::toString` (`1e+21`, `1e-7`).
+
 - Lengths and caps count `char`s, not UTF-16 units (`keep`, `cap`, `MAX_TOKEN`, `max=320` use UTF-16 count in `market_token`; `cap` and `keep` use chars).
 - `market_token` times are `i64`; JS floats are truncated (fractional ms lost). `Number(expires_in)` handles JSON numbers, numeric strings and `Infinity`; hex/octal strings give NaN.
-- `device_url_allowed`: no IDNA, no percent-decoding of the host, so exotic spellings that WHATWG folds to `auth.openai.com` are rejected here (fail closed).
+- `device_url_allowed`: no IDNA, so IDNA spellings that WHATWG folds to `auth.openai.com` are rejected here (fail closed).
 - `serde_json` has a recursion limit of 128 nesting levels; `JSON.parse` has none. Integers above 2^53 keep exact digits where JS rounds.
-- `vault_hint` prints counts with Rust `f64` Display (`Infinity` special-cased); JS switches to exponent form at 1e21.
 - The U+2014 in the hint text is kept byte-identical via a `\u{2014}` escape.
 
 ## Not differentially checkable
 
 `OauthFailures::{record,clear,get}` (stateful; covered by ported tests with an injected clock) and `DeviceCodeScanner` timing-free behaviour is checked as chunk sequences.
 
-## Test mapping
+## Test mapping (TS test to Rust test)
 
-See `tests/` (`ts_<file>_<test>` for ported tests, `char_<module>_<behavior>` for characterization, `tests/differential.rs` against `tests/fixtures/differential.json`). The Test agent's mapping table was not yet available at handoff.
+Rust tests live in `tests/<module>.rs` and call only the public API. Name rule: `ts_<file>_<describe>_<test>` in snake_case,
+`char_<module>_<behavior>` for modules with no TS tests, `diff_<function>` for the differential replay.
+
+| TS file | TS tests | Rust file | Rust tests |
+| --- | --- | --- | --- |
+| device_code.test.ts | 9 | tests/device_code.rs | 9 `ts_device_code_*` |
+| oauth_failure.test.ts | 11 | tests/oauth_failure.rs | 11 `ts_oauth_failure_*` (card names from `MAJORS` pinned as constants: auth_status.ts is outside the crate) |
+| oscrypt_seed.test.ts | 11 | tests/oscrypt_seed.rs | 11 `ts_oscrypt_seed_*` |
+| vault_hint.test.ts | 10 | tests/vault_hint.rs | 10 `ts_vault_hint_*` |
+| (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
+| (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
+| gen.ts fixtures | n/a | tests/differential.rs | 18 `diff_*`, one per public function, >= 10 cases each |
+
+Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map),
+`RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
+(pure types; covered by `char_secret_intake_view_*`).
+
+Known deliberate divergences the fixtures avoid: `DeviceCodeScanner` keep and `extract_oauth_failure` cap count chars, TS counts UTF-16
+units (fixtures use BMP text only); `parse_token_record` times are i64 (fractional or > i64 JS numbers are not in the fixtures).
+Fixtures that pin JS-specific behavior the Rust port must reproduce: JS `\s`, `\b`, `.` and case-folding in the regexes (NBSP, FEFF, NEL, U+2028,
+U+017F, Kelvin sign), `new URL` host normalisation, `JSON.stringify` number formatting (`1.0`, `1e3`, 20-digit ints), JS number to string in
+`locked_vault_hint` (`1e21`, `1e-7`), `Number(expires_in)` coercion (strings, booleans, arrays), `in` on a plain object not being used for aliases.
+
+Accepted divergences (owner decision, round 2), no fixtures for them:
+- oscrypt_seed: JSON integers above 2^53 (e.g. 12345678901234567890) in Local State. TS JSON.parse/stringify rounds them (prints 12345678901234567000); the Rust port keeps the digits. Local State holds no such numbers in practice.
+- `isShowCodeLogin` in TS uses `in`, so inherited names ("constructor", "__proto__") read true; Rust answers false. Those ids are excluded from the is_show_code_login fixtures.
+- `Number(expires_in)` coercion of arrays and hex strings in renew_record; Google sends a decimal string or number.

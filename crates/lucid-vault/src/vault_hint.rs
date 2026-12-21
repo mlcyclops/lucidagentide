@@ -33,11 +33,31 @@ pub struct VaultLockState {
     pub count: Option<f64>,
 }
 
+/// JS `Number.prototype.toString` (radix 10) for a finite or infinite positive number.
 fn js_num(n: f64) -> String {
     if n.is_infinite() {
-        "Infinity".into()
+        return "Infinity".into();
+    }
+    let e = format!("{n:e}");
+    let (mant, exp) = e.split_once('e').expect("exponent form");
+    let exp: i32 = exp.parse().expect("exponent");
+    let digits: String = mant.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i32;
+    let p = exp + 1;
+    if k <= p && p <= 21 {
+        format!("{digits}{}", "0".repeat((p - k) as usize))
+    } else if 0 < p && p <= 21 {
+        format!("{}.{}", &digits[..p as usize], &digits[p as usize..])
+    } else if -6 < p && p <= 0 {
+        format!("0.{}{digits}", "0".repeat((-p) as usize))
     } else {
-        n.to_string()
+        let sign = if p - 1 < 0 { '-' } else { '+' };
+        let m = if k == 1 {
+            digits.clone()
+        } else {
+            format!("{}.{}", &digits[..1], &digits[1..])
+        };
+        format!("{m}e{sign}{}", (p - 1).abs())
     }
 }
 

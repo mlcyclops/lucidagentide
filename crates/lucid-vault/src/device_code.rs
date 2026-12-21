@@ -76,12 +76,38 @@ pub fn device_url_allowed(oauth_id: &str, url: &str) -> bool {
         }
         None => hostport,
     };
+    let Some(host) = percent_decode_host(host) else {
+        return false;
+    };
     let host = host.to_ascii_lowercase();
     alias.hosts.contains(&host.as_str())
 }
 
+/// WHATWG host percent-decoding; `None` when the bytes are not UTF-8.
+fn percent_decode_host(h: &str) -> Option<String> {
+    let b = h.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |x: u8| char::from(x).to_digit(16);
+        if b[i] == b'%'
+            && let (Some(hi), Some(lo)) = (
+                b.get(i + 1).and_then(|x| hex(*x)),
+                b.get(i + 2).and_then(|x| hex(*x)),
+            )
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 // JS `[^\S\r\n]`: horizontal whitespace of JS's `\s` set.
-const HS: &str = r"[\t\x0B\x0C \u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]";
+const HS: &str = r"[\t\x0B\x0C \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]";
 
 static ANSI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
