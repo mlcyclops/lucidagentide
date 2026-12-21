@@ -30,7 +30,7 @@ import { validAccountName, type StoredAccount } from "./account_policy.ts"; // P
 import { remoteAgentMcpServers } from "../harness/mcp/registry.ts";
 import { pluginMcpServers } from "./plugins/mcp.ts"; // P-PLUGINS.2 (ADR-0462)
 import { DEFAULT_RELAY_URL } from "@oh-my-pi/pi-wire"; // P-COLLAB.3: the public-relay fallback origin
-import { sanitizeModelCompat, validateLocalProvider, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
+import { baseUrlOrigin, HostConfirmRequired, sanitizeModelCompat, validateLocalProvider, vaultBindingReasons, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
 import { isLocalModel } from "./renderer/model_families.ts"; // cloud-only default: explicit-choice migration
 import { sanitizeAnnounced } from "./renderer/world_update_keys.ts"; // P-WORLDS.UPDATE1 (ADR-0685); import-free (ADR-0695)
 import { isUiPrefKey, isUiPrefValue, sanitizeUiPrefs, type UiPrefKey } from "./renderer/ui_pref_keys.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698); import-free
@@ -618,9 +618,17 @@ export function setPersonalScope(scope: GuiSettings["personalScope"]): GuiSettin
 // secret itself never reaches this file (fail-closed: a def failing validateLocalProvider throws,
 // and any stray secret-ish field is stripped before write).
 export function listLocalProviders(): LocalProviderDef[] { return load().localProviders ?? []; }
+/** Whether the engine vault holds `ref`; null when it cannot be read (callers treat that as held). */
+export function vaultHoldsRef(ref: string): boolean | null {
+  const v = readVault(keyVaultDir());
+  return v.problem ? null : Object.hasOwn(v.secrets, ref);
+}
 /** Add or update (by id) a Local Provider. Validates first (invalid → throws, never persisted) and
- *  writes a CLEAN copy carrying only known fields (no inline secret can ride along). */
-export function upsertLocalProvider(def: LocalProviderDef): LocalProviderDef {
+ *  writes a CLEAN copy carrying only known fields (no inline secret can ride along). A save that would
+ *  send an existing vault entry to a new host, or rebind a keyed provider (vaultBindingReasons), throws
+ *  HostConfirmRequired unless `confirmOrigin` names that exact origin AND `confirmVaultRef` that exact vault
+ *  entry ("" for none): the user saw both and said yes. A confirm for anything else is no confirm. */
+export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin?: string; confirmVaultRef?: string } = {}): LocalProviderDef {
   const clean: LocalProviderDef = {
     id: def.id, name: def.name?.trim() ?? "", ompProvider: def.ompProvider, baseUrl: def.baseUrl?.trim() ?? "",
     api: def.api, authKind: def.authKind, vaultRef: def.vaultRef || undefined, headerName: def.headerName?.trim() || undefined,
@@ -647,6 +655,10 @@ export function upsertLocalProvider(def: LocalProviderDef): LocalProviderDef {
   if (errs.length) throw new Error("invalid local provider: " + errs.join("; "));
   if (clean.enclave !== true) delete clean.enclave;
   const s = load(); s.localProviders = s.localProviders ?? [];
+  const reasons = vaultBindingReasons(clean, s.localProviders, vaultHoldsRef);
+  const origin = baseUrlOrigin(clean.baseUrl) ?? clean.baseUrl;
+  const vaultRef = clean.vaultRef ?? "";
+  if (reasons.length && (opts.confirmOrigin !== origin || opts.confirmVaultRef !== vaultRef)) throw new HostConfirmRequired(origin, vaultRef, reasons);
   const i = s.localProviders.findIndex((x) => x.id === clean.id);
   if (i >= 0) s.localProviders[i] = clean; else s.localProviders.push(clean);
   save(s); return clean;

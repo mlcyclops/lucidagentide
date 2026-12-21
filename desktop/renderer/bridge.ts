@@ -144,6 +144,7 @@ export interface AgentTemplateInfo {
   tools: string[];
 }
 import type { LocalModelDef, LocalProviderDef } from "../local_providers.ts"; // P-LOCAL.3/.6: self-hosted/custom LLM providers
+import type { ModelEndpointListing, ModelEndpointReview } from "../model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import type { ResultWindow, ResultWindowSetting } from "../result_window.ts"; // P-CTX.2b (ADR-0579): pure, types only
 import type { PerCallModelSetting, PerCallModelView } from "../per_call_model.ts"; // P-MODEL.11 (ADR-0602): types only
 /** P-CTX.2b (ADR-0579): the stored tool-result window choice and what it resolves to for the chat model. */
@@ -1081,6 +1082,17 @@ export interface LucidBridge {
   localProviderDiscover(input: { baseUrl?: string; id?: string }): Promise<{
     reachable: boolean; status?: number; authRequired?: boolean;
     models?: LocalModelDef[]; dropped?: number; error?: string;
+  } | null>;
+  /** The lucid-model-endpoint files the Private AI Platform left in ~/.omp/model_endpoints, validated
+   *  fail-closed, the files that were skipped and why, and the engine's review of what Add would do. */
+  modelEndpoints(): Promise<ModelEndpointListing | null>;
+  /** Add (or update) the provider an endpoint file describes. The ENGINE builds it from the file; this
+   *  sends only the id and, once the user confirmed, the origin AND vault entry ("" for none) they saw.
+   *  `status: "confirm"` means nothing was saved: the review lists why, and names the origin and vault
+   *  entry the engine now sees (a file rewritten since the row was drawn asks again). */
+  modelEndpointAdd(id: string, confirm?: { origin: string; vaultRef: string }): Promise<{
+    status?: "saved" | "updated" | "added" | "confirm"; review?: ModelEndpointReview;
+    provider?: { id: string; name: string; vaultRef: string | null }; errors?: string[];
   } | null>;
   /** Restart the desktop app so a spawned omp picks up new local providers (Electron only; no-op in browser). */
   relaunch(): Promise<void>;
@@ -2305,6 +2317,8 @@ export const bridge: LucidBridge = {
   localProviderEnable: (id, enabled) => post("/api/local-providers/enable", { id, enabled }), // P-LOCAL.3
   localProviderTest: (baseUrl) => post("/api/local-providers/test", { baseUrl }), // P-LOCAL.3 polish
   localProviderDiscover: (input) => post("/api/local-providers/discover", input), // P-LOCAL.6 (no key in the body)
+  modelEndpoints: () => getData("/api/model-endpoints"), // the Private AI Platform's handoff mailbox
+  modelEndpointAdd: (id, confirm) => post("/api/model-endpoints/add", { id, ...(confirm ? { confirmOrigin: confirm.origin, confirmVaultRef: confirm.vaultRef } : {}) }), // engine builds the provider
   relaunch: () => (shell?.relaunch ? shell.relaunch() : Promise.resolve()), // P-LOCAL.3 polish (Electron only)
   figmaImport: (fileUrl, pat) => post("/api/figma/import", { fileUrl, ...(pat ? { pat } : {}) }), // P-FIGMA.1
   designDoc: () => getData("/api/design"), // P-FIGMA.2

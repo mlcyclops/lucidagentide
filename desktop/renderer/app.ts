@@ -113,7 +113,8 @@ import { meetingsPanelHtml, meetingDetailHtml, meetingsSig, type MeetingsPanelVi
 import type { MeetingTodoView } from "./bridge.ts";
 import { agentBuilderPanelHtml, specToGraphData, nodeEditorHtml, saveErrors, newCanvasSpec, runPanelHtml, secretsPanelHtml, agentInterviewPrompt, toolChipsHtml, trustBannerHtml, runApprovalHtml, runsPanelHtml, traceDetailHtml, schedulePanelHtml, historyPanelHtml, templatesPanelHtml, wireAbToolbarOverflow } from "./agent_builder.ts"; // P-AGENT.2b/.4-live/.8/.9/.11a/.13/.14/.17
 import type { TrustLabel } from "../../harness/contracts.ts"; // P-AGENT.9: imported-agent trust banner
-import { localProvidersCardBody, draftFromForm, modelsFieldValue, providerWithDiscovered } from "./local_providers_ui.ts"; // P-LOCAL.3 (ADR-0135) / P-LOCAL.6: Settings → Local Providers
+import { localProvidersCardBody, draftFromForm, modelsFieldValue, contextFieldValue, providerWithDiscovered, MIN_CONTEXT_WINDOW } from "./local_providers_ui.ts"; // P-LOCAL.3 (ADR-0135) / P-LOCAL.6: Settings → Local Providers
+import { localProviderOwnVaultRef } from "../local_providers.ts"; // the per-provider vault ref the engine never asks to confirm
 import { parseResultWindowSetting, type ResultSpill } from "../result_window.ts"; // P-CTX.2b (ADR-0579): pure (no Node imports)
 import { resultWindowLine } from "./result_window_view.ts"; // P-CTX.2b (ADR-0579)
 import { installTitlebarFit } from "./titlebar_fit.ts"; // P-TITLEBAR.1 (ADR-0603)
@@ -5675,7 +5676,8 @@ function askLucid(): AskLucidHandle {
     clear: ".composer-wrap > *", // #781: it may grow to the composer's first visible part (queue, takeover, target, thumbs, row), never over one
     // P-ASKLUCID.EDGE1: while Knowledge (or another right-edge surface) hides the rail, or the Fleet Orbit,
     // Visualize or the Knowledge World covers it, he takes the edge and the view shrinks beside him.
-    overlays: "#orbitView:not([hidden]), .viz-view:not([hidden])",
+    // P-LOCAL.8: Settings too, so a docked Ask Lucid never sits on a card's controls (styles.css gives it the room).
+    overlays: "#orbitView:not([hidden]), .viz-view:not([hidden]), #settings:not([hidden])",
     runAction: runAskAction,
     // P-ASKLUCID.9 (ADR-0600): the Edit image card's models (remembered choice in localStorage), the Providers
     // jump, and where an edited image opens.
@@ -7756,10 +7758,11 @@ const LP_CARD_TITLE = "Local Providers";
 const LP_CARD_SUB = "self-hosted · Ollama · vLLM · VPN";
 /** Re-render the Local Providers card from the current list + which credential refs are in the vault. */
 async function hydrateLocalProviders(): Promise<void> {
-  const [providers, creds, windowView] = await Promise.all([
+  const [providers, creds, windowView, endpoints] = await Promise.all([
     bridge.localProvidersList().catch(() => [] as import("../local_providers.ts").LocalProviderDef[]),
     bridge.credList().catch(() => [] as import("./bridge.ts").CredMetaView[]),
     bridge.resultWindow().catch(() => null), // P-CTX.2b (ADR-0579): the tool-output window choice
+    bridge.modelEndpoints().catch(() => null), // the Private AI Platform's handoff mailbox
   ]);
   state.localProviders = providers ?? [];
   setLoaded.add("local");
@@ -7767,7 +7770,7 @@ async function hydrateLocalProviders(): Promise<void> {
   // The fill must be the WHOLE card. fillSec swaps the element's outerHTML, so passing the bare body (as
   // this did before ADR-0579) dropped the card's title and its data-sec, and every later refresh of the
   // list found nothing to fill.
-  fillSec("localProviders", setCard("localProviders", LP_CARD_TITLE, LP_CARD_SUB, localProvidersCardBody(state.localProviders, vaultRefs, bridge.isElectron, windowView), true));
+  fillSec("localProviders", setCard("localProviders", LP_CARD_TITLE, LP_CARD_SUB, localProvidersCardBody(state.localProviders, vaultRefs, bridge.isElectron, windowView, endpoints), true));
   // P-CTX.2b: the select is rebuilt with the card, so its listener is attached here each time.
   document.getElementById("lpResultWindow")?.addEventListener("change", (ev) => {
     const raw = (ev.target as HTMLSelectElement).value;
@@ -7806,14 +7809,14 @@ async function addLocalProviderFromForm(): Promise<void> {
   const val = (id: string): string => (($(`#${id}`, $("#setBody")!) as HTMLInputElement | HTMLSelectElement | null)?.value ?? "");
   const external = ($("#lpExternal", $("#setBody")!) as HTMLInputElement | null)?.checked ?? false;
   const enclave = ($("#lpEnclave", $("#setBody")!) as HTMLInputElement | null)?.checked ?? false; // CUI lockdown attestation
-  const draft = draftFromForm({ name: val("lpName"), baseUrl: val("lpBaseUrl"), auth: val("lpAuth"), models: val("lpModels"), external, enclave }, Date.now());
+  const draft = draftFromForm({ name: val("lpName"), baseUrl: val("lpBaseUrl"), auth: val("lpAuth"), models: val("lpModels"), contextWindow: val("lpCtx"), external, enclave }, Date.now());
   if (draft.errors.length || !draft.def) { showToast({ tone: "warn", title: "Check the provider details", desc: draft.errors[0] ?? "invalid" }); return; }
   const def = draft.def;
   if (draft.needsKey) {
     const key = val("lpKey").trim();
     if (!key) { showToast({ tone: "warn", title: "Paste the API key", desc: "It goes straight to the OS-encrypted vault." }); return; }
     if (!bridge.isElectron || !bridge.credStore) { showToast({ tone: "danger", title: "Vault is desktop-only", desc: "Open the LUCID desktop app to store the key securely." }); return; }
-    const ref = `lpkey_${def.id}`;
+    const ref = localProviderOwnVaultRef(def.id);
     const r = await bridge.credStore({ ref, kind: def.authKind === "basic" ? "basic" : "apikey", secret: key, label: `Local Provider · ${def.name}` });
     if (!r || "error" in r) { showToast({ tone: "danger", title: "Couldn't store the key", desc: (r as { error?: string })?.error ?? "vault error" }); return; }
     def.vaultRef = ref;
@@ -7825,6 +7828,42 @@ async function addLocalProviderFromForm(): Promise<void> {
   } else {
     showToast({ tone: "danger", title: "Couldn't save the provider", desc: (saved as { errors?: string[] })?.errors?.[0] ?? "save error" });
   }
+}
+
+/** Add (or update) the provider a model endpoint file describes. The mailbox is untrusted, so the ENGINE
+ *  re-reads the file and builds the provider; this sends only the endpoint id. When the engine's review
+ *  wants the host confirmed, Add opens the row's confirm (which names the origin and vault entry) instead,
+ *  and only that confirm's button sends both back; the engine asks again if the file changed meanwhile.
+ *  Never touches the vault: the provider's Key button stores a key under the name the file gave. */
+async function addLocalProviderFromEndpoint(wrap: HTMLElement, confirm?: { origin: string; vaultRef: string }): Promise<void> {
+  const id = wrap.dataset.meId ?? "";
+  const openConfirm = (root: ParentNode): boolean => {
+    const box = root.querySelector(".lp-me-confirm") as HTMLElement | null;
+    if (box) box.hidden = false;
+    return !!box;
+  };
+  if (!confirm && openConfirm(wrap)) return;
+  const buttons = [...wrap.querySelectorAll("button")];
+  for (const b of buttons) b.disabled = true; // one request per click: a double click cannot race a second save
+  const r = await bridge.modelEndpointAdd(id, confirm).catch(() => null);
+  for (const b of buttons) b.disabled = false;
+  if (r?.status === "confirm") {
+    // The file, the vault or the provider list changed since the card was drawn: redraw it with the engine's
+    // new review, whose confirm names what the engine sees now.
+    await hydrateLocalProviders();
+    const fresh = document.querySelector(`#setBody [data-me-id="${CSS.escape(id)}"]`);
+    if (!fresh || !openConfirm(fresh)) showToast({ tone: "warn", title: "Confirm the host first", desc: r.review?.confirm.join("; ") ?? "" });
+    return;
+  }
+  if (r?.status === "added") {
+    showToast({ title: "Already added", desc: `${r.review?.provider?.name ?? "This endpoint"} is already a local provider with these settings. Nothing changed.` });
+    void hydrateLocalProviders();
+    return;
+  }
+  if (!r?.provider) { showToast({ tone: "danger", title: "Couldn't add the endpoint", desc: r?.errors?.[0] ?? "save error" }); return; }
+  const keyNote = r.provider.vaultRef ? ` It sends the key in vault entry ${r.provider.vaultRef} to ${r.review?.host ?? "its host"}; if the provider row says it needs a key, press Key to store it.` : "";
+  showToast({ tone: "ok", title: r.status === "updated" ? "Local provider updated" : "Local provider added", desc: `${r.provider.name}.${keyNote} Takes effect on the next app restart.` });
+  void hydrateLocalProviders();
 }
 
 /** Remove a provider (its vault key is left in the vault; the user can delete it from the whitelist/vault UI). */
@@ -7874,16 +7913,20 @@ async function discoverLocalProviderModels(): Promise<void> {
   }
   const field = $("#lpModels", body) as HTMLInputElement | null;
   if (field) field.value = modelsFieldValue(models);
+  const ctxField = $("#lpCtx", body) as HTMLInputElement | null;
+  const ctx = contextFieldValue(models);
+  if (ctxField && ctx) ctxField.value = ctx; // the server's own max_model_len / context_length; left alone when it reported none
   const sized = models.filter((m) => m.contextWindow).length;
   const extra = [
     sized ? `${sized} with a real context window` : "no context windows reported",
+    sized && !ctx ? `the smallest is under ${MIN_CONTEXT_WINDOW.toLocaleString("en-US")} tokens, so Context window was left for you to fill` : "",
     r.dropped ? `${r.dropped} entr${r.dropped === 1 ? "y" : "ies"} skipped as unusable` : "",
   ].filter(Boolean).join(" \u00b7 ");
   showToast({ tone: "ok", title: `Found ${models.length} model${models.length === 1 ? "" : "s"}`, desc: `${extra}. Edit the list if you only want some of them.` });
 }
 
-/** P-LOCAL.6: refresh a SAVED provider's model list from its endpoint. Authenticates from the vault
- *  (main injected the secret into the engine's env at spawn), so a credentialed box works here. */
+/** P-LOCAL.6: refresh a SAVED provider's model list from its endpoint. The engine authenticates with the
+ *  engine-vault entry the provider names now (ADR-0832), so a credentialed box works here. */
 async function rediscoverLocalProvider(id: string): Promise<void> {
   const def = state.localProviders.find((p) => p.id === id);
   if (!def) return;
@@ -7891,7 +7934,7 @@ async function rediscoverLocalProvider(id: string): Promise<void> {
   const r = await bridge.localProviderDiscover({ id }).catch(() => null);
   if (!r?.reachable) { showToast({ tone: "danger", title: "Not reachable", desc: r?.error ?? "no response." }); return; }
   if (r.authRequired) {
-    showToast({ tone: "warn", title: "The endpoint refused the key", desc: "Add or update the key with the Key button, then restart LUCID so the engine picks it up." });
+    showToast({ tone: "warn", title: "The endpoint refused the key", desc: "Add or update the key with the Key button, then try again." });
     return;
   }
   const { def: next, added, removed } = providerWithDiscovered(def, r.models ?? [], Date.now());
@@ -7911,7 +7954,7 @@ async function saveLocalProviderKey(wrap: HTMLElement): Promise<void> {
   const key = (($(".lp-rekey-input", wrap) as HTMLInputElement | null)?.value ?? "").trim();
   if (!key) { showToast({ tone: "warn", title: "Paste the key first", desc: "It goes straight to the OS-encrypted vault." }); return; }
   if (!bridge.isElectron || !bridge.credStore) { showToast({ tone: "danger", title: "Vault is desktop-only", desc: "Open the LUCID desktop app." }); return; }
-  const ref = def.vaultRef || `lpkey_${def.id}`;
+  const ref = def.vaultRef || localProviderOwnVaultRef(def.id);
   const r = await bridge.credStore({ ref, kind: def.authKind === "basic" ? "basic" : "apikey", secret: key, label: `Local Provider · ${def.name}` });
   if (!r || "error" in r) { showToast({ tone: "danger", title: "Couldn't store the key", desc: (r as { error?: string })?.error ?? "vault error" }); return; }
   if (def.vaultRef !== ref) { def.vaultRef = ref; await bridge.localProviderUpsert(def).catch(() => null); }
@@ -20425,6 +20468,10 @@ function wire(): void {
     const lpPreset = t.closest("[data-lp-preset]") as HTMLElement | null;
     if (lpPreset) { applyLocalPreset(lpPreset.dataset.lpPreset!); return; }
     if (t.closest("[data-lp-add]")) { await addLocalProviderFromForm(); return; }
+    if (t.closest("[data-me-add]")) { const w = t.closest("[data-me-id]") as HTMLElement | null; if (w) await addLocalProviderFromEndpoint(w); return; }
+    const meConfirm = t.closest("[data-me-confirm]") as HTMLElement | null;
+    if (meConfirm) { const w = meConfirm.closest("[data-me-id]") as HTMLElement | null; if (w && meConfirm.dataset.origin) await addLocalProviderFromEndpoint(w, { origin: meConfirm.dataset.origin, vaultRef: meConfirm.dataset.vaultRef ?? "" }); return; }
+    if (t.closest("[data-me-cancel]")) { const box = t.closest(".lp-me-confirm") as HTMLElement | null; if (box) box.hidden = true; return; }
     // P-STT.2b: managed offline Whisper - one button downloads (if needed) + starts the local server + wires STT.
     if (t.closest("[data-whisper-start]")) {
       const startBtn = t.closest("[data-whisper-start]") as HTMLButtonElement | null;

@@ -12,6 +12,10 @@
 //     container can read, and `-- <argv>` passes the command as a vector, no re-quoting.
 //   - the container does NOT inherit the executor's environment: proxy steering goes in `process.env`
 //     (`KEY=VALUE` strings) with `inheritDefaultEnv: true`; MXC pins TEMP to the package's own AC\Temp.
+//   - P-SANDBOX.20 (ADR-0825), measured 2026-12-18 on the base-container tier: that default environment's
+//     PATH holds no bun the container can read, so the engine's PATH rides in the request too (with
+//     `OMP_DAEMON_DIR`: the host's omp daemon pipe refuses the container); and
+//     `ui.disable: true` cuts Win32k, which fails every DLL that imports user32 (omp's native addon does).
 //   - `containerId` names the AppContainer profile. Using the helper's moniker (ADR-0174's
 //     `LucidAgentIDE.Sandbox.v1`) makes the ONE-TIME loopback exemption the user already registered
 //     cover MXC too: with that moniker a container under egress/ingress deny reached a loopback listener,
@@ -47,8 +51,17 @@ export interface MxcRequest {
   process: { cwd: string; env: string[]; inheritDefaultEnv: true; commandLine?: string };
   filesystem: { readwritePaths: string[]; readonlyPaths: string[] };
   network: MxcNetwork;
-  ui: { disable: true };
+  ui: MxcUi;
 }
+
+/** The container's UI posture. */
+export interface MxcUi { disable: false; clipboard: "none"; injection: false }
+
+/** P-SANDBOX.20 (ADR-0825): windows and GDI on, clipboard and input injection off. `disable: true` also
+ *  cuts Win32k, so any DLL that imports user32 fails its initialization (STATUS_DLL_INIT_FAILED), and omp
+ *  cannot start: its native addon (pi_natives) imports user32 and gdi32. Clipboard reads and writes and
+ *  synthesized input stay blocked, which is what the old posture was there for. */
+export const MXC_UI: MxcUi = { disable: false, clipboard: "none", injection: false };
 
 /** PURE: the three network states of ADR-0172, in MXC terms, by tier. Mediated egress on the DACL tier
  *  relies on the moniker's loopback exemption (the caller checks `loopbackExempted()` before offering
@@ -79,6 +92,7 @@ function dedupe(paths: readonly (string | undefined)[]): string[] {
  *  the same `proxyChildEnv` every backend uses, layered over MXC's default environment. */
 export function mxcRequest(caps: ProfileCaps, ctx: SandboxCtx, tier: MxcTier): MxcRequest {
   const env: Record<string, string> = {};
+  if (ctx.env) Object.assign(env, ctx.env); // P-SANDBOX.20 (ADR-0825): the default PATH has no bun the container can read
   if (caps.canNetwork && ctx.proxy) Object.assign(env, proxyChildEnv(ctx.proxy.httpProxyUrl));
   const readwritePaths = dedupe([ctx.workspace, ...(ctx.grantRw ?? []), ctx.tmpDir]);
   const rwKeys = new Set(readwritePaths.map((p) => p.toLowerCase()));
@@ -93,7 +107,7 @@ export function mxcRequest(caps: ProfileCaps, ctx: SandboxCtx, tier: MxcTier): M
       readonlyPaths: dedupe(ctx.grantRx ?? []).filter((p) => !rwKeys.has(p.toLowerCase())),
     },
     network: mxcNetwork(caps, ctx, tier),
-    ui: { disable: true },
+    ui: MXC_UI,
   };
 }
 
@@ -114,7 +128,7 @@ export function mxcProbeArgv(exe: string, workspace: string): string[] {
     process: { cwd: workspace, env: [], inheritDefaultEnv: true },
     filesystem: { readwritePaths: [workspace], readonlyPaths: [] },
     network: { egress: { default: "deny" }, ingress: { default: "deny", hostLoopback: "deny" } },
-    ui: { disable: true },
+    ui: MXC_UI,
   };
   return [exe, ...mxcArgs(req, ["cmd.exe", "/c", `echo ${MXC_PROBE_MARKER}`])];
 }
