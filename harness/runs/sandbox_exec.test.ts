@@ -310,6 +310,12 @@ test("appContainer canNetwork:true WITH a proxy → --loopback-only + HTTP(S)_PR
   expect(plan.env.NO_PROXY).toContain("127.0.0.1");
 });
 
+test("appContainer sets the ctx env (P-SANDBOX.20: PATH with the git broker first, omp's own daemon dir) on top of the inherited env", () => {
+  const env = { Path: "C:\\r\\tools\\git-broker;C:\\WINDOWS\\system32", OMP_DAEMON_DIR: "C:\\Users\\me\\.omp\\run\\daemon-contained" };
+  const plan = AC.wrap(ARGV, caps("trusted-local"), { ...CTX, proxy: PROXY, env });
+  expect(plan.env).toMatchObject({ ...env, HTTPS_PROXY: "http://127.0.0.1:8888" });
+});
+
 test("appContainer preserves the wrapped argv verbatim after the -- separator", () => {
   const plan = AC.wrap(ARGV, caps("trusted-local"), { ...CTX, proxy: PROXY });
   const sep = plan.args.indexOf("--");
