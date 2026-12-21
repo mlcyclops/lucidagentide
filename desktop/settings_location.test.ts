@@ -82,7 +82,7 @@ describe("the one-time copy from ~/.omp", () => {
     expect(quiet(() => migrateLegacySettings(file, old))).toBe(true);
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ username: "operator", workspace: "D:\\work" });
     expect(JSON.parse(readFileSync(`${file}.bak`, "utf8")).gen).toBe("bak");
-    expect(existsSync(old)).toBe(true); // an older build still reads its own copy
+    expect(JSON.parse(readFileSync(old, "utf8")).username).toBe("operator"); // an older build still reads its own copy
     // Later edits to the old file (the contained agent can write ~/.omp) never reach the data-root file.
     writeFileSync(old, JSON.stringify({ sandboxWindowsMode: "off", workspace: "C:\\" }));
     expect(migrateLegacySettings(file, old)).toBe(false);
