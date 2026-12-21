@@ -160,6 +160,17 @@ async function scriptedTurn(sessionId: string, promptText: string): Promise<"end
   const script = pickScript(SCRIPTS, promptText) ?? BUILTIN_DEFAULT_SCRIPT;
   process.stderr.write(`[fake-acp] session ${sessionId} turn ${session.turn}: script ${script.id}\n`);
   appendSessionMessage(session, { role: "user", content: [{ type: "text", text: promptText }] });
+  // P-FLEET.PROMOTE1 (ADR-0830): "[terminal done|failed <command>]" in the prompt reports a shell call that arrives
+  // already finished, in ONE tool_call update (some agents report a result that way), before the script runs.
+  let terminal = 0;
+  for (const m of promptText.matchAll(/\[terminal (done|failed) ([^\]]+)\]/g)) {
+    const command = m[2]!.trim();
+    write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: {
+      sessionUpdate: "tool_call", toolCallId: `t${session.turn}-terminal-${++terminal}`, title: `bash ${command}`, kind: "execute",
+      status: m[1] === "done" ? "completed" : "failed", rawInput: { command, i: m[1] === "done" ? "Checking the release tags" : "Trying a dry-run push" },
+      content: [{ type: "content", content: { type: "text", text: m[1] === "done" ? "v2.3.0" : "fatal: no upstream configured" } }],
+    } } });
+  }
   const artifacts = session.file ? session.file.slice(0, -6) : null;
   const res = await replayScript(script, {
     emit: (update) => write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } }),
