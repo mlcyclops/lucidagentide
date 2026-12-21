@@ -86,8 +86,9 @@ export type ChatEvent =
   | { type: "goal-report"; path: string; summary: string; markdown: string }
   // P-NORESP.1: the model returned NOTHING (no token, thinking, or tool) without erroring — a silent
   // failure, typically an overloaded/oversubscribed gov model. `model` is the id that produced nothing.
-  | { type: "no-response"; model: string; stopReason?: string; reason?: string }
-  | { type: "done"; text?: string; failure?: string } // text = the authoritative full assistant reply (reconciles lossy streaming); failure = the error a turn died of after output (P-ACCT.2)
+  // P-ACCT.2 (ADR-0831): `usageLimit` - the engine classified the FULL error as a provider usage limit.
+  | { type: "no-response"; model: string; stopReason?: string; reason?: string; usageLimit?: boolean }
+  | { type: "done"; text?: string; model?: string; usageLimit?: boolean } // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
   // P-PWA-FLEET.1: fleet + process mirroring for phone guests. Broadcast-only: these are tapped straight
   // into the collab share by the engine's fleet-status broadcaster, never emitted into the local chat
   // stream, so the desktop renderer never receives them.

@@ -131,7 +131,7 @@ import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; 
 import { probeRateLimits } from "./ratelimit_probe.ts";
 import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
-import { backend, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
+import { backend, enforceOneActiveAccounts, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
@@ -2747,13 +2747,15 @@ function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; na
   return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
-/** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto inactive rows,
- *  so the Settings poller can STOP spinning and tell the user why the sign-in died. An active login
- *  never carries an error (success clears the slot; a stale record must not shadow a good credential). */
+/** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto the rows, so the
+ *  Settings poller can STOP spinning and tell the user why the sign-in died. A connected row carries it too
+ *  (P-ACCT.2, ADR-0831): "Add another account" signs in while the provider is already active, and its failure
+ *  must still reach the poller. The slot is cleared when an attempt starts and when one lands, so a record is
+ *  always the latest attempt's; the card shows the failure note only on a row that is not connected. */
 function authWithOauthErrors(): ProviderAuthSnapshot {
   const a = providerAuth();
   for (const row of [...a.gateway, ...a.majors, ...a.others]) {
-    if (!row.oauthId || row.oauthActive) continue;
+    if (!row.oauthId) continue;
     const f = getOauthFailure(row.oauthId);
     if (f) row.oauthError = f;
   }
@@ -2829,15 +2831,16 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   // persist that reason (oauth_failure.ts) so /api/auth can show it instead of a forever-"not set" badge.
   const dec = new TextDecoder();
   let out = "", err = "";
-  proc.exited.then(() => {
-    const landed = landedIdentity(beforeCred, credentialSnapshot(vaultId));
+  proc.exited.then((code) => {
+    // P-ACCT.2 (ADR-0831): the exit code only gates a rewrite of a row that was already active (see landedIdentity).
+    const landed = landedIdentity(beforeCred, credentialSnapshot(vaultId), code === 0);
     if (!landed) {
       const f = recordOauthFailure(vaultId, extractOauthFailure(out, err));
       console.error(`[oauth] ${oauthId} login left no new credential - not respawning omp: ${f.message}`);
       return;
     }
     clearOauthFailure(vaultId);
-    // P-ACCT.2 (ADR-0810): the account just signed in to becomes the provider's one active account. Its rows
+    // P-ACCT.2 (ADR-0831): the account just signed in to becomes the provider's one active account. Its rows
     // lose any stale `disabled_cause` (omp's login does not clear a prior logout's flag, so the fresh token
     // would stay ignored), and the provider's OTHER accounts are parked, switchable back without re-auth.
     // A second Anthropic account is therefore ADDED beside the first, never a replacement, and never two
@@ -2921,6 +2924,10 @@ if (BUILD.creatorBuild) {
     if (r.imported.length || r.rejected.length) console.log(`[creator] mailbox: imported ${r.imported.join(", ") || "nothing"}; rejected ${r.rejected.map((x) => `${x.file} (${x.reason})`).join("; ") || "nothing"}`);
   } catch (e) { console.warn("[creator] mailbox scan failed:", e); }
 }
+
+// P-ACCT.2 (ADR-0831): engine start leaves each provider ONE active OAuth account (a login that landed while LUCID
+// was closed, or under a broker that never exited, can leave two). acp_backend repeats this before every spawn.
+enforceOneActiveAccounts();
 
 // P-PORTGUARD.2: the bind is the engine's first load-bearing act, and it CAN fail - something else may
 // already hold the port (in the field: this app's own orphaned engine). Unguarded, Bun's throw escaped
@@ -6072,17 +6079,13 @@ return Bun.serve({
       // route that touches omp state: it parks/unparks oauth rows in agent.db (omp's own soft-disable
       // column, LUCID's cause only) and swaps the single env-key slot, then restarts the omp child.
       if (p === "/api/accounts") return json({ ok: true, data: accountsSnapshot() });
-      // P-ACCT.2 (ADR-0810): a turn stopped with this error. When omp's own usage-limit classifier (the one
-      // its rotation decision uses) says it is a usage limit, offer the provider's other account. Read-only:
-      // the switch itself is the user's click on /api/accounts/switch.
+      // P-ACCT.2 (ADR-0831): a turn stopped on a usage limit (acp_backend classified the full error with omp's own
+      // matcher and flagged the event): offer the provider's other account. Read-only: the switch itself is the
+      // user's click on /api/accounts/switch.
       if (p === "/api/accounts/after-limit" && req.method === "POST") {
-        const b = await readBody<{ providerId?: unknown; reason?: unknown }>(req);
-        const reason = typeof b.reason === "string" ? b.reason : "";
+        const b = await readBody<{ providerId?: unknown }>(req);
         const prov = providerById(String(b.providerId ?? ""));
-        if (!reason || !prov) return json({ ok: true, data: null });
-        // Lazy, like readOmpLoginWarning: a failed import must never stop the engine from booting.
-        const limited = await import("@oh-my-pi/pi-ai/error").then((m) => m.matchesUsageLimitText(reason)).catch(() => false);
-        return json({ ok: true, data: limited ? switchOffer(prov.id, accountsSnapshot()[prov.id] ?? []) : null });
+        return json({ ok: true, data: prov ? switchOffer(prov.id, accountsSnapshot()[prov.id] ?? []) : null });
       }
       if (p === "/api/accounts/add" && req.method === "POST") {
         const b = await readBody<{ providerId?: unknown; name?: unknown; key?: unknown }>(req);

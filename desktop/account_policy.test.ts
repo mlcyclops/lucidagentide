@@ -10,7 +10,7 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
-import { deriveAccounts, identityLabel, LEGACY_KEY_ACCOUNT_ID, LUCID_INACTIVE_CAUSE, oauthAccountId, switchOffer, validAccountName, type StoredAccount } from "./account_policy.ts";
+import { deriveAccounts, identityLabel, LEGACY_KEY_ACCOUNT_ID, LUCID_INACTIVE_CAUSE, oauthAccountId, oneActiveKeep, switchOffer, validAccountName, type StoredAccount } from "./account_policy.ts";
 import { activateOauthIdentity, disconnectOauthIdentity, listOauthRows, parkAllOauth } from "./auth_vault.ts";
 
 const KEY_WORK: StoredAccount = { id: "key:w", name: "Work key", kind: "key", key: "sk-work-1234", createdAt: 1 };
@@ -157,5 +157,32 @@ describe("switchOffer (P-ACCT.2)", () => {
     const one = deriveAccounts({ oauthRows: [{ identityKey: "email:a@work.com", disabledCause: null }], stored: [] });
     expect(switchOffer("anthropic", one)).toBeNull();
     expect(switchOffer("anthropic", [])).toBeNull();
+  });
+});
+
+// P-ACCT.2 (ADR-0831): which identity survives when a provider has more than one active OAuth identity.
+describe("oneActiveKeep (P-ACCT.2)", () => {
+  const a = { identityKey: "email:a@work.com", updatedAt: 100 };
+  const b = { identityKey: "email:b@home.com", updatedAt: 200 };
+
+  test("the account on record as active wins, even when it is the older login", () => {
+    expect(oneActiveKeep([a, b], oauthAccountId("email:a@work.com"))).toEqual({ identityKey: "email:a@work.com" });
+  });
+
+  test("no account on record, a key account on record, or one that is gone: the newest login wins", () => {
+    expect(oneActiveKeep([a, b], undefined)).toEqual({ identityKey: "email:b@home.com" });
+    expect(oneActiveKeep([a, b], "key:w")).toEqual({ identityKey: "email:b@home.com" });
+    expect(oneActiveKeep([b, a], oauthAccountId("email:gone@x.com"))).toEqual({ identityKey: "email:b@home.com" });
+  });
+
+  test("the legacy no-identity row is an identity of its own", () => {
+    const legacy = { identityKey: null, updatedAt: 50 };
+    expect(oneActiveKeep([legacy, a], oauthAccountId(null))).toEqual({ identityKey: null });
+  });
+
+  test("one active identity (even over several rows) or none needs nothing", () => {
+    expect(oneActiveKeep([a, { ...a, updatedAt: 300 }], undefined)).toBeNull();
+    expect(oneActiveKeep([a], undefined)).toBeNull();
+    expect(oneActiveKeep([], undefined)).toBeNull();
   });
 });

@@ -1116,9 +1116,9 @@ export interface LucidBridge {
   accountRemove(providerId: string, accountId: string): Promise<AccountsSnapshot | null>;
   /** Make this account the one omp uses; the server parks/unparks OAuth rows, swaps the env key, and restarts omp. */
   accountSwitch(providerId: string, accountId: string): Promise<AccountsSnapshot | null>;
-  /** P-ACCT.2 (ADR-0810): when `reason` is a usage limit (omp's own classifier), the provider's other account
-   *  to offer the user; null otherwise. Read-only: nothing switches until the user clicks. */
-  accountAfterLimit(providerId: string, reason: string): Promise<SwitchOffer | null>;
+  /** P-ACCT.2 (ADR-0831): after a turn the engine flagged as a usage limit, the provider's other account to offer
+   *  the user; null when it has none. Read-only: nothing switches until the user clicks. */
+  accountAfterLimit(providerId: string): Promise<SwitchOffer | null>;
   /** Voices for `provider`, or for the engine currently selected in settings when omitted. */
   voices(provider?: string): Promise<VoiceListView | null>;
   transcribe(audioB64: string, mime: string, language?: string): Promise<{ text: string; note: string } | null>;
@@ -2322,7 +2322,7 @@ export const bridge: LucidBridge = {
   accountRename: (providerId, accountId, name) => post("/api/accounts/rename", { providerId, accountId, name }),
   accountRemove: (providerId, accountId) => post("/api/accounts/remove", { providerId, accountId }),
   accountSwitch: (providerId, accountId) => post("/api/accounts/switch", { providerId, accountId }),
-  accountAfterLimit: (providerId, reason) => post("/api/accounts/after-limit", { providerId, reason }),
+  accountAfterLimit: (providerId) => post("/api/accounts/after-limit", { providerId }),
   voices: (provider) => getData(provider ? `/api/voices?provider=${encodeURIComponent(provider)}` : "/api/voices"),
   transcribe: (audioB64, mime, language) => post("/api/transcribe", { audioB64, mime, language }),
   voiceDigest: (text) => post("/api/voice/digest", { text }), // P-VOICE.6: slow-engine spoken digest

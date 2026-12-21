@@ -4,10 +4,11 @@
 // desktop/auth_vault.test.ts - clearDisabledCredential only ever nulls a stale `disabled_cause`,
 // never touches the token blob, and is a safe no-op on the active / missing / absent cases.
 //
-// The second half of the file covers credentialSnapshot / landedIdentity (ADR-0316, ADR-0810): deciding
-// which identity an `auth-broker login` actually wrote, WITHOUT trusting the broker's exit code, so a
-// login that succeeded always respawns omp and a login that failed never resurrects a logged-out row;
-// and activateLandedIdentity, which makes that identity the provider's one active account.
+// The second half of the file covers credentialSnapshot / landedIdentity (ADR-0316, ADR-0831): deciding
+// which identity an `auth-broker login` actually wrote, trusting the broker's exit code only for a rewrite of
+// the already-active account (which omp's own token refresh also produces), so a login that succeeded always
+// respawns omp and a login that failed never resurrects a logged-out row; activateLandedIdentity, which makes
+// that identity the provider's one active account; and enforceOneActiveOauth, which keeps it that way.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
@@ -20,6 +21,7 @@ import {
   clearDisabledCredential,
   credentialSnapshot,
   disconnectCredential,
+  enforceOneActiveOauth,
   landedIdentity,
 } from "./auth_vault.ts";
 
@@ -210,7 +212,7 @@ describe("landedIdentity", () => {
     const p = snapVault();
     const before = credentialSnapshot(SNAP_PROVIDER, p);
     snapLogin(p, "tok-1");
-    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p))).toEqual({ identityKey: "email:a@example.com" });
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toEqual({ identityKey: "email:a@example.com" });
   });
 
   // P-ACCT.2: the case this increment exists for. A second account lands BESIDE the first.
@@ -219,7 +221,7 @@ describe("landedIdentity", () => {
     snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
     const before = credentialSnapshot(SNAP_PROVIDER, p);
     snapLogin(p, "tok-b", 1_700_000_005, null, "email:b@example.com");
-    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p))).toEqual({ identityKey: "email:b@example.com" });
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toEqual({ identityKey: "email:b@example.com" });
   });
 
   // The running omp refreshes the signed-in account's token while the browser sign-in is open; the new row
@@ -230,7 +232,7 @@ describe("landedIdentity", () => {
     const before = credentialSnapshot(SNAP_PROVIDER, p);
     snapLogin(p, "tok-b", 1_700_000_005, null, "email:b@example.com");
     snapRun(p, "update auth_credentials set data = ?, updated_at = ? where identity_key = ?", "tok-a-refreshed", 1_700_000_009, "email:a@example.com");
-    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p))).toEqual({ identityKey: "email:b@example.com" });
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toEqual({ identityKey: "email:b@example.com" });
   });
 
   // omp upserts by identity: signing in to the same account again rewrites its row.
@@ -239,7 +241,7 @@ describe("landedIdentity", () => {
     snapLogin(p, "tok-1", 1_700_000_000);
     const before = credentialSnapshot(SNAP_PROVIDER, p);
     snapRun(p, "update auth_credentials set data = ? where provider = ?", "tok-2-fresh", SNAP_PROVIDER);
-    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p))).toEqual({ identityKey: "email:a@example.com" });
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toEqual({ identityKey: "email:a@example.com" });
   });
 
   test("a bumped updated_at alone is detected", () => {
@@ -247,7 +249,7 @@ describe("landedIdentity", () => {
     snapLogin(p, "tok-1", 1_700_000_000);
     const before = credentialSnapshot(SNAP_PROVIDER, p);
     snapRun(p, "update auth_credentials set updated_at = ? where provider = ?", 1_700_000_099, SNAP_PROVIDER);
-    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p))).toEqual({ identityKey: "email:a@example.com" });
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toEqual({ identityKey: "email:a@example.com" });
   });
 
   // The anti-resurrection guarantee: a failed login must not read as success, or the caller would re-arm a
@@ -256,14 +258,53 @@ describe("landedIdentity", () => {
     const p = snapVault();
     snapLogin(p, "tok-1", 1_700_000_000, "logged out by user");
     const before = credentialSnapshot(SNAP_PROVIDER, p);
-    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p))).toBeUndefined();
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toBeUndefined();
   });
 
   test("a login that left no row, or an unreadable vault after it, lands nothing", () => {
     const p = snapVault();
-    expect(landedIdentity(credentialSnapshot(SNAP_PROVIDER, p), credentialSnapshot(SNAP_PROVIDER, p))).toBeUndefined();
+    expect(landedIdentity(credentialSnapshot(SNAP_PROVIDER, p), credentialSnapshot(SNAP_PROVIDER, p), true)).toBeUndefined();
     snapLogin(p, "tok-1");
-    expect(landedIdentity(credentialSnapshot(SNAP_PROVIDER, p), [])).toBeUndefined();
+    expect(landedIdentity(credentialSnapshot(SNAP_PROVIDER, p), [], true)).toBeUndefined();
+  });
+
+  // P-ACCT.2 (ADR-0831), review item 5: the user clicks "Add another account", closes the browser without
+  // signing in, and the broker exits non-zero; meanwhile the running omp refreshed the signed-in account's
+  // token. That rewrite is NOT a login: accepting it would activate the account and respawn omp for nothing.
+  test("an abandoned add during a token refresh of the signed-in account lands nothing", () => {
+    const p = snapVault();
+    snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
+    snapLogin(p, "tok-b", 1_700_000_001, "lucid:inactive-account", "email:b@example.com");
+    const before = credentialSnapshot(SNAP_PROVIDER, p);
+    snapRun(p, "update auth_credentials set data = ?, updated_at = ? where identity_key = ?", "tok-a-refreshed", 1_700_000_050, "email:a@example.com");
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), false)).toBeUndefined();
+  });
+
+  test("a re-login to the signed-in account counts when the broker exited 0", () => {
+    const p = snapVault();
+    snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
+    const before = credentialSnapshot(SNAP_PROVIDER, p);
+    snapRun(p, "update auth_credentials set data = ?, updated_at = ? where identity_key = ?", "tok-a-fresh", 1_700_000_050, "email:a@example.com");
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toEqual({ identityKey: "email:a@example.com" });
+  });
+
+  // ADR-0316 still holds where omp cannot have written on its own: it never refreshes a parked or logged-out
+  // row, so a rewrite there is a login even when the broker exits non-zero after writing a good token.
+  test("a rewritten PARKED or logged-out row lands even on a non-zero broker exit", () => {
+    const p = snapVault();
+    snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
+    snapLogin(p, "tok-b", 1_700_000_001, "logged out by user", "email:b@example.com");
+    const before = credentialSnapshot(SNAP_PROVIDER, p);
+    snapRun(p, "update auth_credentials set data = ?, updated_at = ? where identity_key = ?", "tok-b-fresh", 1_700_000_050, "email:b@example.com");
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), false)).toEqual({ identityKey: "email:b@example.com" });
+  });
+
+  test("a NEW row lands on a non-zero broker exit too", () => {
+    const p = snapVault();
+    snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
+    const before = credentialSnapshot(SNAP_PROVIDER, p);
+    snapLogin(p, "tok-b", 1_700_000_005, null, "email:b@example.com");
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), false)).toEqual({ identityKey: "email:b@example.com" });
   });
 
   test("an OLDER updated_at with an identical blob lands nothing (clock skew)", () => {
@@ -271,7 +312,7 @@ describe("landedIdentity", () => {
     snapLogin(p, "tok-1", 1_700_000_000);
     const before = credentialSnapshot(SNAP_PROVIDER, p);
     snapRun(p, "update auth_credentials set updated_at = ? where provider = ?", 1_699_999_000, SNAP_PROVIDER);
-    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p))).toBeUndefined();
+    expect(landedIdentity(before, credentialSnapshot(SNAP_PROVIDER, p), true)).toBeUndefined();
   });
 });
 
@@ -311,5 +352,52 @@ describe("activateLandedIdentity (P-ACCT.2)", () => {
     try { expect((db.query("select data from auth_credentials order by id").all() as { data: string }[]).map((r) => r.data)).toEqual(["TOKEN-A", "TOKEN-B"]); }
     finally { db.close(); }
     expect(activateLandedIdentity(SNAP_PROVIDER, "email:b@example.com", join(tmpdir(), "nope.db"))).toMatchObject({ parked: 0, unparked: 0 });
+  });
+});
+
+// P-ACCT.2 (ADR-0831), review item 2: two active identities left behind by a lingering broker (or LUCID quitting
+// mid-login) are reduced to one at engine start and before each omp spawn, or omp rotates between them.
+describe("enforceOneActiveOauth (P-ACCT.2)", () => {
+  const OTHER = "anthropic";
+  function blobs(p: string): string[] {
+    const db = new Database(p, { readonly: true });
+    try { return (db.query("select data from auth_credentials order by id").all() as { data: string }[]).map((r) => r.data); }
+    finally { db.close(); }
+  }
+
+  test("keeps the account LUCID has on record as active and parks the other, token intact", () => {
+    const p = snapVault();
+    snapLogin(p, "TOKEN-A", 1_700_000_000, null, "email:a@example.com");
+    snapLogin(p, "TOKEN-B", 1_700_000_005, null, "email:b@example.com"); // landed, but the broker never exited
+    const r = enforceOneActiveOauth((provider) => (provider === SNAP_PROVIDER ? "oauth:email:a@example.com" : undefined), p);
+    expect(r).toEqual([{ provider: SNAP_PROVIDER, kept: "email:a@example.com", parked: 1 }]);
+    expect(causes(p)).toEqual({ "email:a@example.com": null, "email:b@example.com": "lucid:inactive-account" });
+    expect(blobs(p)).toEqual(["TOKEN-A", "TOKEN-B"]);
+  });
+
+  test("with no account on record (or one that is gone), the newest login stays active", () => {
+    const p = snapVault();
+    snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
+    snapLogin(p, "tok-b", 1_700_000_005, null, "email:b@example.com");
+    enforceOneActiveOauth(() => "oauth:email:removed@example.com", p);
+    expect(causes(p)).toEqual({ "email:a@example.com": "lucid:inactive-account", "email:b@example.com": null });
+  });
+
+  test("one active account, parked accounts and omp-disabled rows are left exactly as they are", () => {
+    const p = snapVault();
+    snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
+    snapLogin(p, "tok-b", 1_700_000_005, "lucid:inactive-account", "email:b@example.com");
+    snapLogin(p, "tok-c", 1_700_000_006, "logged out by user", "email:c@example.com");
+    expect(enforceOneActiveOauth(() => "oauth:email:b@example.com", p)).toEqual([]);
+    expect(causes(p)).toEqual({ "email:a@example.com": null, "email:b@example.com": "lucid:inactive-account", "email:c@example.com": "logged out by user" });
+  });
+
+  test("each provider is judged on its own; a missing vault is a no-op", () => {
+    const p = snapVault();
+    snapLogin(p, "tok-a", 1_700_000_000, null, "email:a@example.com");
+    snapRun(p, "insert into auth_credentials (provider, credential_type, data, identity_key) values (?,?,?,?)", OTHER, "oauth", "tok-x", "email:x@example.com");
+    expect(enforceOneActiveOauth(() => undefined, p)).toEqual([]);
+    expect(Object.values(causes(p))).toEqual([null, null]);
+    expect(enforceOneActiveOauth(() => undefined, join(tmpdir(), "lucid-no-such-dir", "agent.db"))).toEqual([]);
   });
 });

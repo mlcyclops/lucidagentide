@@ -2336,15 +2336,17 @@ function createSubagentCard(e: Extract<ChatEvent, { type: "subagent" }>, isSoleC
 
 /** P-NORESP.1: a model returned nothing (overloaded/oversubscribed). Render a notice into the (empty)
  *  assistant bubble that names the provider and offers concrete fallbacks — a lower model in the same
- *  family and/or an equivalent from another provider — each one-click to switch + re-send the same prompt. */
-function renderNoResponseNotice(container: HTMLElement, model: string, stopReason?: string, reason?: string, forceModel = false): void {
+ *  family and/or an equivalent from another provider, each one-click to switch + re-send the same prompt.
+ *  `limitPrompt`: P-ACCT.2 (ADR-0831), set only when the engine flagged the error as a usage limit; the prompt
+ *  that hit it, which the account offer re-sends (never `state.lastPrompt`, which may be a later prompt). */
+function renderNoResponseNotice(container: HTMLElement, model: string, stopReason?: string, reason?: string, forceModel = false, limitPrompt?: string): void {
   // P-NETSTAT.1 (ADR-0423): a turn that died on the WIRE (offline, unstable link, DNS/socket error, or
   // omp's startup handshake timing out on a fresh update) is not the model's fault, and switching models
   // cannot fix it. Those get the stand-by card; only a healthy-link failure blames the provider.
   if (!forceModel) {
     const ns = netSnapshot();
     const cause = classifyTurnFailure({ reason, view: ns.view, browserOnline: ns.browserOnline });
-    if (cause !== "model") { showNetStandby(container, cause, { model, stopReason, reason }); return; }
+    if (cause !== "model") { showNetStandby(container, cause, { model, stopReason, reason, limitPrompt }); return; }
   }
   const opts = ((state.config.find((c) => c.id === "model")?.options ?? []) as { value: string; name?: string }[])
     .map((o) => ({ value: String(o.value), name: String(o.name ?? o.value) }));
@@ -2394,15 +2396,16 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
   (container.querySelector("[data-noresp-pick]") as HTMLElement | null)?.addEventListener("click", () => {
     ($("#modelBadge") as HTMLElement | null)?.click(); // open the full model picker
   });
-  const prov = reason ? providerForModel(state.auth, model) : undefined;
-  if (prov && reason) void offerAccountSwitch(container, prov.id, reason);
+  const prov = limitPrompt !== undefined ? providerForModel(state.auth, model) : undefined;
+  if (prov) void offerAccountSwitch(container, prov.id, limitPrompt!);
 }
 
-/** P-ACCT.2 (ADR-0810): the turn stopped on a usage limit and the provider holds another account. The card gains
- *  ONE button onto it, which switches the account and re-sends the same prompt. LUCID never switches on its own:
- *  rotating accounts past a usage limit without the user is what Anthropic's Usage Policy forbids. */
-async function offerAccountSwitch(container: HTMLElement, providerId: string, reason: string): Promise<void> {
-  const offer = await bridge.accountAfterLimit(providerId, reason).catch(() => null);
+/** P-ACCT.2 (ADR-0831): the turn stopped on a usage limit (the engine flagged it) and the provider holds another
+ *  account. The card gains ONE button onto it, which switches the account and re-sends `prompt`, the prompt that
+ *  hit the limit, captured when the card rendered. LUCID never switches on its own: rotating accounts past a
+ *  usage limit without the user is what Anthropic's Usage Policy forbids. */
+async function offerAccountSwitch(container: HTMLElement, providerId: string, prompt: string): Promise<void> {
+  const offer = await bridge.accountAfterLimit(providerId).catch(() => null);
   if (!offer || !container.isConnected) return;
   // Under the no-response card when the turn produced nothing; else (it died mid-run, after output) a card of
   // the same look under the partial answer.
@@ -2422,6 +2425,12 @@ async function offerAccountSwitch(container: HTMLElement, providerId: string, re
   setTip(btn, "Switch account and retry", `Makes ${offer.to.name} the account in use and re-sends your last message. Switch back any time in Settings > Providers.`);
   head.after(row);
   btn.addEventListener("click", async () => {
+    // The switch restarts omp: never under a running turn or an agent-tier change (the guard showNetStandby's
+    // resend uses). Nothing changes; the button stays for when the composer is free.
+    if (state.streaming || turnInFlight() || agentTierApplying) {
+      showToast({ tone: "warn", title: "A turn is still running", desc: `Wait for it to finish, or stop it, then continue on ${offer.to.name}. The account was not switched.`, timeout: 6000 });
+      return;
+    }
     btn.disabled = true;
     const snap = await bridge.accountSwitch(offer.providerId, offer.to.id).catch(() => null);
     if (!snap) {
@@ -2431,9 +2440,8 @@ async function offerAccountSwitch(container: HTMLElement, providerId: string, re
     }
     state.accounts = snap;
     const a = await bridge.auth().catch(() => null); if (a) state.auth = a; // the card's identity follows the switch
-    const last = state.lastPrompt;
     const ta = $("#input") as HTMLTextAreaElement | null;
-    if (last && ta && !ta.value.trim()) { ta.value = last; autosize(ta); setSendEnabled(); void send(); } // re-send the same prompt, as the model switch does
+    if (prompt && ta && !ta.value.trim()) { ta.value = prompt; autosize(ta); setSendEnabled(); void send(); } // re-send the prompt that hit the limit, as the model switch does
   });
 }
 
@@ -2450,7 +2458,7 @@ let judgeBackend: JudgmentView["effective"] | null = null;
 /** Render the stand-by card into `container` for a turn that failed (or, with `held`, was never sent) on
  *  the network. The resend reuses the composer path (same as the switch-and-retry buttons), and only
  *  fires when the composer is free: text the user is typing is never overwritten. */
-function showNetStandby(container: HTMLElement, cause: Exclude<FailureCause, "model">, failed: { model: string; stopReason?: string; reason?: string }, held?: { prompt: string; nodes: HTMLElement[]; atts: Attachment[]; files: StagedAttachment[] }): void {
+function showNetStandby(container: HTMLElement, cause: Exclude<FailureCause, "model">, failed: { model: string; stopReason?: string; reason?: string; limitPrompt?: string }, held?: { prompt: string; nodes: HTMLElement[]; atts: Attachment[]; files: StagedAttachment[] }): void {
   const prompt = held?.prompt ?? state.lastPrompt ?? "";
   // A held prompt never reached the engine, so it starts a fresh budget whatever the last outage spent.
   const attempts = !held && netResend?.prompt === prompt ? netResend.attempts : 0;
@@ -2465,7 +2473,7 @@ function showNetStandby(container: HTMLElement, cause: Exclude<FailureCause, "mo
       return true;
     },
     // A startup failure that outlived the resends is still not the model's fault: it gets the engine card.
-    giveUp: () => cause === "starting" ? renderStartupFailed(container, failed.reason) : renderNoResponseNotice(container, failed.model, failed.stopReason, failed.reason, true),
+    giveUp: () => cause === "starting" ? renderStartupFailed(container, failed.reason) : renderNoResponseNotice(container, failed.model, failed.stopReason, failed.reason, true, failed.limitPrompt),
   });
 }
 
@@ -3316,7 +3324,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     else if (e.type === "health") { setPhase(e.action === "recover" ? "Recovering the session" : "Checking on the session"); paintHud(); noteHealth(e); }
     // P-NORESP.1: the model produced nothing (overloaded/oversubscribed). Replace the empty bubble with a
     // clear notice + a recommended fallback the user can switch to and retry.
-    else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason); scrollChat(); }
+    else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason, false, e.usageLimit && !opts.laneId ? text : undefined); scrollChat(); }
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);
@@ -3324,9 +3332,10 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       // Don't clobber the no-response notice with an empty answer body.
       if (!(noResponse && !buf.trim())) { const chipped = renderAnswerBody(streamEl, buf, marks); /* P-CHAT.A sections / P-CHAT.B chips */ if (chipped) dropThoughtsWindow(); }
       (node as MsgNode)._md = buf; stopThinkingCues(); speechFeed(buf, true); /* P-VOICE.2: speak the tail the sentence gate withheld */ finishHud(); maybeAppendReport(); /* P-CHAT.C: settled-turn report CTA */ state.streaming = false; setSendEnabled(); clearPreviewTesting();
-      // P-ACCT.2 (ADR-0810): the turn died mid-run (after output). A usage limit there offers the other account too.
-      const failedOn = e.failure && !opts.laneId ? providerForModel(state.auth, state.model) : undefined;
-      if (failedOn && e.failure) void offerAccountSwitch(textEl, failedOn.id, e.failure);
+      // P-ACCT.2 (ADR-0831): the turn died of a usage limit mid-run (after output; the engine flagged it). The offer
+      // names the provider of the model the turn RAN on (the engine's `e.model`, not the picker's), re-sending `text`.
+      const failedOn = e.usageLimit && e.model && !opts.laneId ? providerForModel(state.auth, e.model) : undefined;
+      if (failedOn) void offerAccountSwitch(textEl, failedOn.id, text);
       // P-JEV.2 (ADR-0377): a finished turn with NO judgment while Jev is set up gets the quiet idle note.
       // The extension awaits the desktop's ack per judgment, so by `done` every report of this turn has
       // arrived: "none" here is a fact, not a race. Asked of the server so the gate is the live config
@@ -4971,7 +4980,7 @@ function provCard(p: ProviderAuth): string {
   // flex items in the flex `.prov-hint` (that squished multi-tag hints into clipped narrow columns).
   const hint = PROV_HINTS[p.id] ? `<div class="prov-hint">${icon("info", 11)}<span>${PROV_HINTS[p.id]}</span></div>` : "";
   const quota = p.canOauth ? `<div data-provider-quota="${esc(p.id)}">${providerQuotaBody(p)}</div>` : "";
-  // P-ACCT.2 (ADR-0810): signed in is not the end of the row. "Add another account" runs the same sign-in and the
+  // P-ACCT.2 (ADR-0831): signed in is not the end of the row. "Add another account" runs the same sign-in and the
   // new account lands BESIDE this one (the server parks the old one, switchable back above), so a second
   // subscription never needs a sign-out. Disconnect signs out every account of the provider, and says so.
   const oauthAccts = (state.accounts?.[p.id] ?? []).filter((a) => a.kind === "oauth").length;
@@ -21592,24 +21601,46 @@ function authUrlActions(url: string): { label: string; kind?: "ok" | "danger"; r
   ];
 }
 
-/** After an OAuth login is kicked off, watch the provider's status until it flips to connected
- *  (the user finishes in the browser/OTP), then refresh the model list. The server already
- *  respawned omp when the broker exited, so a plain loadConfig() surfaces the new models. */
-async function pollOauthThenRefresh(oauthId: string): Promise<void> {
+/** The provider card a login id belongs to. P-PROV.3: a device alias (`openai-codex-device`) lands on the card
+ *  whose `deviceOauthId` it is. */
+function oauthCardFor(a: AuthStatus | null, oauthId: string): ProviderAuth | undefined {
+  return [...(a?.gateway ?? []), ...(a?.majors ?? []), ...(a?.others ?? [])].find((x) => x.oauthId === oauthId || x.deviceOauthId === oauthId);
+}
+
+/** P-ACCT.2 (ADR-0831): what a sign-in attempt is judged against, taken BEFORE `oauthLogin`: when it started
+ *  (a failure recorded since is this attempt's), the provider's OAuth accounts (ids, and which one is active),
+ *  and whether the provider was already connected ("Add another account"). */
+interface OauthBaseline { at: number; accounts: string; wasActive: boolean }
+function oauthAccountsKey(views: AccountsSnapshot[string] | undefined): string {
+  return (views ?? []).filter((v) => v.kind === "oauth").map((v) => (v.active ? `*${v.id}` : v.id)).sort().join("\n");
+}
+async function oauthBaseline(oauthId: string): Promise<OauthBaseline> {
+  const at = Date.now();
+  const [a, accts] = await Promise.all([bridge.auth().catch(() => null), bridge.accounts().catch(() => null)]);
+  const prov = oauthCardFor(a, oauthId);
+  return { at, accounts: prov ? oauthAccountsKey(accts?.[prov.id]) : "", wasActive: !!prov?.oauthActive };
+}
+
+/** After an OAuth login is kicked off, watch the provider until the login LANDS (the user finishes in the
+ *  browser/OTP) or fails, then refresh the model list and the account list. Landed means the provider's OAuth
+ *  accounts changed against `base` (a new identity, or another one became the active one), or a provider that
+ *  had no sign-in became connected. P-ACCT.2 (ADR-0831): "connected" alone is not landed: while adding a second
+ *  account the provider is connected from the first poll, which used to report success seconds after the click.
+ *  The server respawns omp when the broker exits with a credential, so a plain loadConfig() surfaces the models. */
+async function pollOauthThenRefresh(oauthId: string, base: OauthBaseline): Promise<void> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const startedAt = Date.now();
   let resolved = false;
   const check = async (): Promise<boolean> => {
     if (resolved) return true;
-    const a = await bridge.auth();
-    // P-PROV.3: a device alias (`openai-codex-device`) lands on the card whose `deviceOauthId` it is.
-    const prov = [...(a?.gateway ?? []), ...(a?.majors ?? []), ...(a?.others ?? [])].find((x) => x.oauthId === oauthId || x.deviceOauthId === oauthId);
+    const [a, accts] = await Promise.all([bridge.auth(), bridge.accounts().catch(() => null)]);
+    const prov = oauthCardFor(a, oauthId);
     // The broker exited WITHOUT a credential: stop spinning and say why. The browser's "Authentication
     // Successful" page renders before the token exchange + provider onboarding run, so this toast is
     // the user's ONLY evidence of what actually failed (e.g. Google's "requires GOOGLE_CLOUD_PROJECT"
-    // abort for Workspace accounts). Only a failure from THIS attempt counts - a minute of slack covers
-    // the server/renderer clock being the same machine but the record predating our first poll.
-    if (!prov?.oauthActive && prov?.oauthError && prov.oauthError.at >= startedAt - 60_000) {
+    // abort for Workspace accounts). Only a failure from THIS attempt counts (the engine clears the slot when
+    // an attempt starts); it counts whether or not the provider is connected, so a failed "Add another
+    // account" is reported too.
+    if (prov?.oauthError && prov.oauthError.at >= base.at) {
       resolved = true;
       const nextStep = oauthFailureHint(prov.oauthError.message); // issue #722: personal -> Antigravity card, Workspace -> Gemini Enterprise
       if (a) state.auth = a; // let renderSettings paint the card's failure note without a second fetch
@@ -21617,27 +21648,33 @@ async function pollOauthThenRefresh(oauthId: string): Promise<void> {
       showToast({ tone: "danger", title: `${prov.name}: sign-in failed`, desc: nextStep ? `${prov.oauthError.message} ${nextStep}` : prov.oauthError.message, actions: [{ label: "OK" }], timeout: 0 });
       return true;
     }
-    if (prov?.oauthActive) {
+    const landed = !!prov && ((!!accts && oauthAccountsKey(accts[prov.id]) !== base.accounts) || (!base.wasActive && prov.oauthActive));
+    if (prov && landed) {
       resolved = true;
-      // Force the omp respawn before re-reading the model list. The badge reads the credential vault
-      // directly, so it flips green the moment the token lands - but omp still holds the model list it
-      // built at spawn, and a broker that lingers instead of exiting never triggers the server-side
-      // respawn. A plain loadConfig() would then show a stale picker underneath a toast claiming the
-      // models updated. refreshConfig() respawns first; loadConfig() then applies the fresh state.
       // P-AUTH.RELOGIN1 (ADR-0640): the respawned session lands on the sticky pick (startup_model.ts), so the
-      // model this sign-in's loss displaced goes there BEFORE the respawn; the pick made during the outage is kept
+      // model this sign-in's loss displaced goes there before the respawn; the pick made during the outage is kept
       // for the toast's "Keep" and put back if the displaced model is not offered.
       const restoring = prov.restoreModel && state.userRole !== "lucid-agent" ? prov.restoreModel : "";
       const kept = restoring ? await bridge.chosenModel().catch(() => "") : "";
       if (restoring) await bridge.setChosenModel(restoring).catch(() => null);
-      try { await bridge.refreshConfig(); } catch { /* fall through: loadConfig still refreshes what it can */ }
+      // ADR-0316's second net: a FIRST sign-in under a broker that lingers instead of exiting never triggers the
+      // server-side respawn, so omp would keep a picker without this provider's models. Respawn from here only
+      // then, and never under a running turn (P-ACCT.2, ADR-0831: the respawn killed it). An added account needs
+      // none: its provider's models are already listed, and the server respawns when the broker exits.
+      if (!base.wasActive && !(state.streaming || turnInFlight() || agentTierApplying)) {
+        try { await bridge.refreshConfig(); } catch { /* fall through: loadConfig still refreshes what it can */ }
+      }
       // P-AUTH.RELOGIN1 (ADR-0640): adopt THIS snapshot. Before, the success path left state.auth stale, so
       // claudeAuthed() kept the API-only Claude rows greyed and the re-login notice stayed up after a good login.
       if (a) state.auth = a;
+      if (accts) state.accounts = accts; // P-ACCT.2: the account list shows the account that just landed
       await loadConfig();
       if (state.settingsOpen) renderSettings();
       renderReloginNotice();
-      if (!(restoring && (await restoreDisplacedModel(prov.oauthId, providerShortName(prov.name), restoring, kept)))) showToast({ title: "Connected - models updated", desc: `${prov.name} is ready in the model picker.`, actions: [{ label: "OK" }], timeout: 6000 });
+      const added = base.wasActive
+        ? { title: "Account added", desc: `${accts?.[prov.id]?.find((x) => x.active)?.name ?? "The new account"} is now the ${prov.name} account in use; the others are parked, one click away in Settings > Providers.` }
+        : { title: "Connected - models updated", desc: `${prov.name} is ready in the model picker.` };
+      if (!(restoring && (await restoreDisplacedModel(prov.oauthId, providerShortName(prov.name), restoring, kept)))) showToast({ ...added, actions: [{ label: "OK" }], timeout: 6000 });
       return true;
     }
     return false;
@@ -22309,6 +22346,7 @@ async function startRiskGatedOauth(oauthId: string, cardEl: HTMLElement, refresh
   go.addEventListener("click", () => void (async () => {
     if (!accept.checked) return; // the button is disabled until the box is ticked; this keeps a forced click from starting anything
     say(`${icon("info", 12)} <span>${esc(copy.starting)}</span>`);
+    const base = await oauthBaseline(oauthId);
     const r = await bridge.oauthLoginAccepted(oauthId);
     if (!r.ok) { fail("Sign-in did not start.", r.error); return; }
     if (!r.data.started || !r.data.url) {
@@ -22339,7 +22377,7 @@ async function startRiskGatedOauth(oauthId: string, cardEl: HTMLElement, refresh
     showToast({ title: "Finish signing in in your browser", desc: "Then paste the authorization code into the card. The model list updates automatically once you are connected.", actions: authUrlActions(url), timeout: 0 });
     // No early re-render: it would rebuild the card and take the paste box away. The poll ends on success,
     // failure or timeout; the callback then repaints the surface that opened the card.
-    void pollOauthThenRefresh(oauthId).then(refresh);
+    void pollOauthThenRefresh(oauthId, base).then(refresh);
   })());
 }
 async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, refresh: () => void): Promise<void> {
@@ -22354,6 +22392,7 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
     const box = cardEl ? ((cardEl.querySelector(".oauth-showcode-box") as HTMLElement | null) ?? el(`<div class="oauth-showcode-box set-note"></div>`)) : null;
     if (box && cardEl && !box.isConnected) cardEl.appendChild(box);
     if (box) box.innerHTML = `${icon("info", 12)} <span>Starting the ${esc(showCode.name)} device sign-in\u2026</span>`;
+    const base = await oauthBaseline(oauthId);
     const r = await bridge.oauthLogin(oauthId);
     if (!r?.started || (!r.url && !r.code)) {
       const why = r?.output?.trim().slice(0, 240) || "the login helper printed no sign-in page";
@@ -22379,7 +22418,7 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
     });
     // No early re-render here: it would rebuild the card and take the code off the screen while the user
     // is still typing it. The poll re-renders once the credential lands (or the broker fails).
-    void pollOauthThenRefresh(oauthId);
+    void pollOauthThenRefresh(oauthId, base);
     return;
   }
   if (oauthId === "github-copilot") {
@@ -22396,19 +22435,22 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
         const domain = ($("#ghDomain", cardEl) as HTMLInputElement | null)?.value.trim() ?? "";
         const out = $("#ghCopilotOut", cardEl) as HTMLElement | null;
         if (out) out.textContent = "Starting sign-in\u2026";
+        const base = await oauthBaseline("github-copilot");
         const rr = await bridge.oauthLogin("github-copilot", domain);
         if (rr?.url) void openAuthUrl(rr.url);
         if (out) out.textContent = (rr?.output?.trim() || "Follow the sign-in in your browser.") + "\n\nEnter the code above on the opened GitHub page. This card updates automatically once Copilot is connected.";
         showToast({ title: "Finish in your browser", desc: "Enter the one-time code on the GitHub device page, then authorize Copilot.", actions: [{ label: "OK" }], timeout: 0 });
         setTimeout(refresh, 4000);
-        void pollOauthThenRefresh("github-copilot");
+        void pollOauthThenRefresh("github-copilot", base);
       });
       ($("#ghDomain", cardEl) as HTMLInputElement | null)?.focus();
     }
     return;
   }
+  const base = await oauthBaseline(oauthId);
   const r = await bridge.oauthLogin(oauthId);
   if (r?.url) void openAuthUrl(r.url);
+  let dismissFinish: (() => void) | undefined;
   if (DEVICE_FLOW_IDS[oauthId]) {
     showToast({
       title: "Paste the code from the sign-in page",
@@ -22435,7 +22477,7 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
       ($(`#deviceCode_${oauthId}`, cardEl) as HTMLInputElement)?.focus();
     }
   } else {
-    showToast({
+    dismissFinish = showToast({
       title: "Finish signing in in your browser",
       desc: r?.url
         ? "A sign-in page should have opened. If it didn't, click \u201cOpen sign-in page\u201d (or Copy URL and paste it into your browser). The model list updates automatically once you finish."
@@ -22445,7 +22487,8 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
     });
   }
   setTimeout(refresh, 4000);
-  void pollOauthThenRefresh(oauthId);
+  // P-ACCT.2 (ADR-0831): the poll ends on landed, failed or timed out; the "Finish signing in" prompt is stale then.
+  void pollOauthThenRefresh(oauthId, base).then(() => dismissFinish?.());
 }
 
 // ── P-PROV.2: the Provider Hub - a dedicated, discoverable popup listing every provider omp offers as

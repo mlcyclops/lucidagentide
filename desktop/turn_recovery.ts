@@ -18,7 +18,11 @@ export interface TurnSnapshot extends TurnStatus {
 
 export type TurnRecoveryEvent =
   | { type: "turn-snapshot"; snapshot: TurnSnapshot }
-  | { type: "done"; text: string; failure?: string };
+  | ({ type: "done"; text: string } & TurnEnd);
+
+/** P-ACCT.2 (ADR-0831): how a turn ended. `model`: the model it ran on (the engine's, not the picker's).
+ *  `usageLimit`: it died of a provider usage limit after streaming output. */
+export interface TurnEnd { model?: string; usageLimit?: boolean }
 
 export interface TurnAttachment {
   attached: boolean;
@@ -38,6 +42,7 @@ export class LiveTurn<E extends { type: string; id?: string }> {
   private readonly permissions = new Map<string, E>();
   private readonly completion = Promise.withResolvers<void>();
   private pending: (() => TurnSnapshot["pending"]) | null;
+  private end: TurnEnd = {};
   readonly ended = this.completion.promise;
 
   constructor(readonly prompt: string, public sessionId: string | null, pending: () => TurnSnapshot["pending"], readonly requestId?: string) {
@@ -79,7 +84,7 @@ export class LiveTurn<E extends { type: string; id?: string }> {
       if (running) {
         for (const event of this.permissions.values()) deliver(event);
       } else {
-        deliver({ type: "done", text: this.text });
+        deliver({ type: "done", text: this.text, ...this.end });
         detach();
       }
     }
@@ -94,15 +99,17 @@ export class LiveTurn<E extends { type: string; id?: string }> {
 
   resolvePermission(id: string): void { this.permissions.delete(id); }
 
-  /** `failure`: P-ACCT.2 (ADR-0810), the error a turn died of AFTER it streamed output, so the renderer can
-   *  offer a remedy (another account after a usage limit) under the partial answer. */
-  finish(failure?: string): void {
+  /** `end`: P-ACCT.2 (ADR-0831), how the turn ended, carried on `done` (and on a late attach's `done`): the model
+   *  it ran on and whether it died of a usage limit AFTER it streamed output, so the renderer can offer another
+   *  account under the partial answer without re-classifying a truncated error itself. */
+  finish(end?: TurnEnd): void {
     if (!this.running) return;
     this.running = false;
     this.permissions.clear();
     this.pending = null;
+    this.end = end ?? {};
     try {
-      for (const observer of this.observers) observer({ type: "done", text: this.text, ...(failure ? { failure } : {}) });
+      for (const observer of this.observers) observer({ type: "done", text: this.text, ...this.end });
     } finally {
       for (const detach of this.detachments) detach();
       this.completion.resolve();
