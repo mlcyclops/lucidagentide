@@ -171,7 +171,7 @@ pub fn view_of(rec: &TokenRecord) -> AuthView {
 }
 
 /// Options for [`renew_record`].
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct RenewOptions {
     /// Firebase API key; empty means "unavailable".
     pub api_key: String,
@@ -184,7 +184,7 @@ pub struct RenewOptions {
 }
 
 /// The POST the transport must send (`content-type: application/x-www-form-urlencoded`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FetchRequest {
     /// Full URL including the key.
     pub url: String,
@@ -283,7 +283,7 @@ pub fn renew_record(
         rec: rec.clone(),
         changed: false,
     };
-    if !o.force && rec.expires_at - skew > o.now {
+    if !o.force && rec.expires_at.saturating_sub(skew) > o.now {
         return keep();
     }
     let Some(refresh) = rec.refresh_token.as_deref().filter(|t| !t.is_empty()) else {
@@ -335,5 +335,22 @@ pub fn renew_record(
     RenewResult::Ok {
         rec: next,
         changed: true,
+    }
+}
+
+impl std::fmt::Debug for RenewOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RenewOptions")
+            .field("has_api_key", &!self.api_key.is_empty())
+            .field("now", &self.now)
+            .field("skew_ms", &self.skew_ms)
+            .field("force", &self.force)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for FetchRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FetchRequest").finish_non_exhaustive()
     }
 }

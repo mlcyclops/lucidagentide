@@ -33,19 +33,14 @@ No `url` crate: `device_url_allowed` uses a 20-line WHATWG-style parse (trim C0/
 - `is_show_code_login` uses own-key semantics. TS `oauthId in DEVICE_LOGIN_ALIASES` also answers true for inherited names (`toString`, `constructor`, `__proto__`); that quirk is deliberately not copied.
 - `Number(expires_in)`: arrays (`[5]` gives 5 in JS), hex/octal/binary strings (`"0x10"` gives 16) are NaN here, so the default 3600 s applies.
 - `seed_instance_from_canonical`: an integer above 2^53 in the instance text keeps exact digits here; TS prints the rounded double (`12345678901234567000`).
-- `renew_record` takes `&TokenRecord` (TS took and returned records by value); `DeviceCodeScanner::code()` returns `Option<String>`.
+- `renew_record` takes `&TokenRecord` (TS took and returned records by value).
 - `device_url_allowed` percent-decodes the host like WHATWG (`auth%2eopenai.com` is allowed); IDNA mapping is still absent.
 - `vault_hint` counts use a port of JS `Number::toString` (`1e+21`, `1e-7`).
-
-- Lengths and caps count `char`s, not UTF-16 units (`keep`, `cap`, `MAX_TOKEN`, `max=320` use UTF-16 count in `market_token`; `cap` and `keep` use chars).
+- `DeviceCodeScanner` `keep` and `extract_oauth_failure` `cap` count `char`s, not UTF-16 units. `market_token` string limits (`MAX_TOKEN`, 320) do count UTF-16 units, as TS does.
 - `market_token` times are `i64`; JS floats are truncated (fractional ms lost). `Number(expires_in)` handles JSON numbers, numeric strings and `Infinity`; hex/octal strings give NaN.
 - `device_url_allowed`: no IDNA, so IDNA spellings that WHATWG folds to `auth.openai.com` are rejected here (fail closed).
 - `serde_json` has a recursion limit of 128 nesting levels; `JSON.parse` has none. Integers above 2^53 keep exact digits where JS rounds.
 - The U+2014 in the hint text is kept byte-identical via a `\u{2014}` escape.
-
-## Not differentially checkable
-
-`OauthFailures::{record,clear,get}` (stateful; covered by ported tests with an injected clock) and `DeviceCodeScanner` timing-free behaviour is checked as chunk sequences.
 
 ## Test mapping (TS test to Rust test)
 
@@ -62,7 +57,7 @@ Rust tests live in `tests/<module>.rs` and call only the public API. Name rule: 
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
 | gen.ts fixtures | n/a | tests/differential.rs | 18 `diff_*`, one per public function, >= 10 cases each |
 
-Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map),
+Not differentially checkable (covered by the ported tests): `OauthFailures::record/clear/get` (Date.now and module-level Map; the scanner is checked as chunk sequences),
 `RENEW_TIMEOUT_MS` (AbortSignal.timeout, the transport's job), `secret_intake_view` serde wire shapes and `SecretManagerOutcome`
 (pure types; covered by `char_secret_intake_view_*`).
 
@@ -76,3 +71,9 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - oscrypt_seed: JSON integers above 2^53 (e.g. 12345678901234567890) in Local State. TS JSON.parse/stringify rounds them (prints 12345678901234567000); the Rust port keeps the digits. Local State holds no such numbers in practice.
 - `isShowCodeLogin` in TS uses `in`, so inherited names ("constructor", "__proto__") read true; Rust answers false. Those ids are excluded from the is_show_code_login fixtures.
 - `Number(expires_in)` coercion of arrays and hex strings in renew_record; Google sends a decimal string or number.
+
+`secret_manager_label` has only 6 possible inputs, so its differential test covers all 6 instead of the >= 10 cases rule.
+
+## Gitignore trap
+
+The repo root `.gitignore` has `*secret*`, which silently untracks `secret_intake_view.rs` (src and tests) while local `cargo test` stays green. `crates/lucid-vault/.gitignore` re-includes them with `!secret_intake_view.rs`. Verify a port with `git ls-files` or a clean-clone build, not only a local test run.

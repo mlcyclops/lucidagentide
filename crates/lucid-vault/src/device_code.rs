@@ -45,7 +45,7 @@ pub fn is_show_code_login(oauth_id: &str) -> bool {
 /// Whether `url` is one the alias may open: https only, exact host match on the allowlist.
 ///
 /// Small WHATWG-style parse: trims C0/space, drops tab/CR/LF, case-folds scheme and host, ignores userinfo
-/// and a valid port. No IDNA or percent-decoding of the host (see PORTING.md).
+/// and a valid port, percent-decodes the host. No IDNA (see PORTING.md).
 pub fn device_url_allowed(oauth_id: &str, url: &str) -> bool {
     let Some(alias) = device_login_alias(oauth_id) else {
         return false;
