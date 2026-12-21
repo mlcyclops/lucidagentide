@@ -124,3 +124,12 @@ frame doc 15 inputs.
 
 Known divergences kept out of the fixtures, covered by their own `diff_*` test: lone-surrogate truncation
 (cut before the pair) and a BOM-only artifact (JS `trim` strips U+FEFF, Rust does not).
+
+## Review notes (round 1, no blocking findings)
+
+- win32 `resolve` of a rooted path without a drive (`\Users`) stays `\Users`; Node on a real Windows host prefixes the cwd drive. Only matters when the crate runs natively on Windows with such input; with `allowed_roots` it fails safe (snaps back to the first root).
+- Host home: when neither HOME nor USERPROFILE is set, home is empty and resolves to the cwd; Node `os.homedir()` falls back to the passwd entry.
+- Differential fixtures are split per module under `tests/fixtures/*.json` (plus `viz_samples.json`) instead of one `differential.json`; `tests/differential.rs` reads all of them.
+- `VizArtifactStore::new` accepts an injected id minter (tests); production callers use `with_system_clock`, which draws a UUID v4 from the OS CSPRNG.
+- A panic inside the scan closure of `gate_viz_artifact` propagates; the TS catches a throw. Callers must map a panic to `Err(())` to keep the gate fail-closed.
+- Lexical root containment only (no realpath), identical to the TS: a symlink inside an allowed root can escape it, and root `/` or `C:\` never "contains" children because of the `root + sep` prefix test. Both kept on purpose.
