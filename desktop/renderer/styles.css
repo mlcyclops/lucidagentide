@@ -8171,22 +8171,36 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
   color:var(--txt-3);font-size:12.5px;animation:rise var(--t-slow) var(--ease-out)}
 .orbit-empty p{margin:0}
 /* ── P-FLEET.L17: the spoke takeover banner ── */
-/* Fixed at the top of the SCREEN (not the composer) so "which spoke am I on" survives any scroll. Sits
-   under .popover (95) so its own switch menu opens above it. */
-.spoke-banner{position:fixed;top:48px;left:50%;z-index:94;display:flex;align-items:center;gap:9px;
+/* Floats at the top of the chat COLUMN (main.center, which never scrolls; the thread scrolls inside it), so
+   "which spoke am I on" survives any scroll and a side panel or the right rail beside the chat is never under
+   it. Sits under .popover (95) so its own switch menu opens above it. */
+/* Centered with left/right 0 + auto margins (not left:50% + translate, which caps a shrink-to-fit box at half
+   the column): it is never wider than the column less 8px a side, and the name and repo chip ellipsize. */
+.spoke-banner{position:absolute;top:8px;left:0;right:0;margin:0 auto;width:fit-content;z-index:94;display:flex;align-items:center;gap:9px;
+  max-width:calc(100% - 16px);box-sizing:border-box;min-width:0;
   padding:6px 8px 6px 14px;border-radius:999px;
   border:1px solid color-mix(in srgb,var(--accent) 55%,var(--line));
   background:color-mix(in srgb,var(--accent) 12%,var(--bg-1));
   box-shadow:0 8px 30px -8px rgb(var(--accent-rgb) / .5),var(--shadow-md);
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-  opacity:0;transform:translate(-50%,-16px);
+  opacity:0;transform:translateY(-16px);
   transition:opacity 240ms var(--ease-out),transform 240ms var(--spring)}
-.spoke-banner.show{opacity:1;transform:translate(-50%,0)}
+.spoke-banner.show{opacity:1;transform:none}
+/* The CUI notice is the column's first row and wraps at narrow widths: the banner floats 8px under its
+   measured height (--cui-h, set by fleet_orbit.ts from a ResizeObserver), never over its second line. */
+.center:has(> .cui-banner:not([hidden])) > .spoke-banner{top:calc(var(--cui-h,33px) + 8px)}
+/* Docked into the header of a full-screen view (Orbit, Visualize, Knowledge World): one more item in that
+   header's row, which wraps around it, so it never covers the view's own buttons. */
+.spoke-banner.docked,.spoke-banner.docked.show{position:relative;top:auto;left:auto;right:auto;margin:0;z-index:auto;flex:0 1 auto;min-width:0;max-width:100%;
+  transform:none;transition:opacity 240ms var(--ease-out);backdrop-filter:none;-webkit-backdrop-filter:none;
+  box-shadow:0 4px 18px -8px rgb(var(--accent-rgb) / .5)}
+/* In a header the beacon and name already say it, and the row is crowded: the kicker is the first thing to go. */
+.spoke-banner.docked .spoke-kicker{display:none}
 .spoke-beacon{position:relative;flex:none;width:9px;height:9px;border-radius:50%;background:var(--accent)}
 .spoke-beacon::after{content:"";position:absolute;inset:-3px;border-radius:50%;
   border:1px solid rgb(var(--accent-rgb) / .7);animation:orbitPing 2.2s var(--ease-out) infinite}
 .spoke-kicker{font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--txt-3);white-space:nowrap}
-.spoke-name{font-size:13px;color:var(--txt);max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.spoke-name{font-size:13px;color:var(--txt);flex:0 1 auto;min-width:4ch;max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .spoke-menu-btn{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none;
   border:1px solid var(--line);border-radius:999px;background:var(--bg-1);color:var(--txt-2);
   font-size:11px;padding:3px 10px;cursor:pointer;transition:color var(--t),border-color var(--t)}
@@ -8226,7 +8240,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 }
 
 /* ── P-FLEET.L17: spoke vitals - THIS lane's security + memory, on the takeover banner ────────────── */
-.spoke-vitals{display:inline-flex;align-items:center;gap:5px;flex:none}
+.spoke-vitals{display:inline-flex;align-items:center;gap:6px;flex:none}
 .spoke-chip{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;flex:none;
   border:1px solid var(--line);border-radius:999px;background:var(--bg-1);color:var(--txt-3);
   font-size:10px;padding:2px 8px;cursor:pointer;transition:color var(--t),border-color var(--t)}
@@ -8886,7 +8900,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* orbit spoke card, hub, spoke banner */
 .orbit-repo{display:flex;font-size:10px}
 .orbit-hub-repo{display:inline-flex;max-width:124px;font-size:9.5px}
-.spoke-repo{flex:0 1 auto;max-width:360px;border:1px solid var(--line);border-radius:999px;background:var(--bg-1);
+.spoke-repo{flex:0 1 auto;min-width:0;max-width:360px;border:1px solid var(--line);border-radius:999px;background:var(--bg-1);
   padding:2px 9px;font:inherit;font-size:11px;cursor:pointer}
 .spoke-repo:hover{border-color:var(--accent-2)}
 /* the details card (inside .popover) */
