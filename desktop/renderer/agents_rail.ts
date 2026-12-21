@@ -24,7 +24,7 @@ import { addArt, agentArt, agrIcon, paletteOf, paletteStyle, PRESETS, THEME_HUES
 import { esc } from "./format.ts";
 import { baseTier, pollDelay, type PerfTier } from "./perf_tier.ts";
 import type { AgentFolderView, FleetStatusView } from "./bridge.ts";
-import type { FolderChangeRequest, FolderMode } from "../agent_folder.ts"; // P-AGENT.FOLDER1: types only
+import type { FolderChangeRequest, FolderMode, FolderProgress } from "../agent_folder.ts"; // P-AGENT.FOLDER1: types only
 import type { KgwReply } from "../kgw_draft.ts";
 import type { ToastOpts } from "./ui.ts";
 import type { JobsData, JobView } from "./jobs_view.ts";
@@ -49,6 +49,23 @@ export type ActivateKind = "takeover" | "fleet" | "world";
 export type Eyes = "up" | "down" | "around";
 
 export const readView = (raw: string | null | undefined): RailView => (raw === "agents" ? "agents" : "metrics");
+
+/** P-AGENT.FOLDER1: how often the Change folder form asks the engine how far a change has got. */
+const FOLD_POLL_MS = 400;
+/** PURE: the Change folder form's progress line for one running change (single sentence, block paragraph). */
+export function foldProgressText(p: FolderProgress): string {
+  const size = (n: number): string => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
+  switch (p.phase) {
+    case "waiting": return "Getting ready: checking that no agent is working in this folder...";
+    case "moving": return "Moving the folder...";
+    case "counting": return "Counting the files to copy...";
+    case "copying": return `Copying ${p.files.toLocaleString()} of ${p.totalFiles.toLocaleString()} files (${size(p.bytes)} of ${size(p.totalBytes)})...`;
+    case "verifying": return `Checking all ${p.totalFiles.toLocaleString()} files against the original...`;
+    case "saving": return "Saving where the Agent lives now...";
+    case "repointing": return "Updating the folder's path in its instruction files...";
+    case "removing": return "Removing the old folder...";
+  }
+}
 
 // ── pure geometry ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -158,6 +175,10 @@ export interface AgentsRailDeps {
   activate(kind: ActivateKind, folder: string, name: string): Promise<{ ok: boolean; message?: string }>;
   /** P-AGENT.FOLDER1 (ADR-0806): the engine points, copies or moves the Agent's folder (bridge.agentFolderChange). */
   changeFolder(req: FolderChangeRequest): Promise<KgwReply<AgentFolderView>>;
+  /** The engine's running folder changes (bridge.agentFolderProgress), polled while one runs. */
+  folderProgress(): Promise<FolderProgress[] | null>;
+  /** Stop the change of `from` while its copy is still being made or checked; true when the engine stopped it. */
+  cancelFolder(from: string): Promise<boolean>;
   /** After a change: the app re-reads the workspace (Main may have moved) and repaints the Jobs tile. */
   folderChanged(view: AgentFolderView): void;
   /** P-SCHED.AGENT1: the engine's scheduled jobs (desktop/scheduled_jobs.ts); `changed` repaints the Jobs tile. */
@@ -1139,10 +1160,24 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     const to = fold.to.trim();
     if (!to) { showMsg("Choose the new folder first."); pop.querySelector<HTMLElement>("[data-fold-to]")?.focus(); return; }
     const { mode, rewrite } = fold;
-    const btn = pop.querySelector<HTMLButtonElement>('[data-act="fold-go"], [data-act="fold-yes"]');
-    if (btn) btn.disabled = true;
+    // While it runs the go row is a Stop button, shown only while the engine can still stop it (a copy not yet checked),
+    // and the message line follows the engine's progress.
+    const box = pop.querySelector("[data-fold-go]");
+    if (box) box.innerHTML = `<div class="agr-add-row"><button class="btn-mini" type="button" data-act="fold-stop" data-fold-from="${esc(a.path)}" hidden>Stop</button></div>`;
     showMsg(mode === "point" ? "Pointing the Agent at that folder..." : mode === "copy" ? "Copying the folder..." : "Moving the folder...", true);
+    let running = true;
+    const poll = window.setInterval(() => {
+      void d.folderProgress().then((ps) => {
+        const p = ps?.find((x) => normFolder(x.from) === normFolder(a.path));
+        if (!running || !p || !fold || cur?.id !== a.id) return;
+        showMsg(foldProgressText(p), true);
+        const stop = pop.querySelector<HTMLButtonElement>('[data-act="fold-stop"]');
+        if (stop) stop.hidden = !p.cancellable;
+      }).catch(() => {});
+    }, FOLD_POLL_MS);
     const r = await d.changeFolder({ from: a.path, to, mode, rewrite }).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
+    running = false;
+    window.clearInterval(poll);
     if (!r.ok) {
       if (fold && cur) { foldGoRow(); showMsg(r.error); } else d.toast({ tone: "warn", title: "The Agent's folder did not change", desc: r.error, timeout: 8000 });
       return;
@@ -1156,12 +1191,14 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     const t = tileOf(normFolder(v.path));
     const done = mode === "point" ? "The Agent now uses this folder." : mode === "copy" ? "Copied. The copy is this new Agent; the old folder is unchanged." : "Moved.";
     const files = v.files.length ? ` Updated its path in ${v.files.length} file${v.files.length > 1 ? "s" : ""}: ${v.files.slice(0, 4).join(", ")}${v.files.length > 4 ? ", and more" : ""}.` : rewrite ? " No instruction file named the old folder." : "";
-    const extra = `${v.mainMoved ? " Main moved with it." : ""}${v.jobsMoved ? ` ${v.jobsMoved} schedule${v.jobsMoved > 1 ? "s" : ""} now run${v.jobsMoved > 1 ? "" : "s"} there.` : ""}${v.worktrees === "repaired" ? " Git's worktrees now find it." : ""}`;
+    const extra = `${v.mainMoved ? " Main moved with it." : ""}${v.jobsMoved ? ` ${v.jobsMoved} schedule${v.jobsMoved > 1 ? "s" : ""} now run${v.jobsMoved > 1 ? "" : "s"} there.` : ""}`
+      + `${v.sessionsMoved ? ` ${v.sessionsMoved} chat${v.sessionsMoved > 1 ? "s" : ""} moved with it.` : ""}${v.worktrees === "repaired" ? " Git's worktrees now find it." : ""}`;
+    if (v.unchanged.length) d.toast({ tone: "warn", title: "Some files still name the old folder", desc: `LUCID could not write ${v.unchanged.slice(0, 4).join(", ")}${v.unchanged.length > 4 ? ", and more" : ""}. Update them by hand.`, timeout: 12000 });
+    if (v.leftover) d.toast({ tone: "warn", title: "Part of the old folder is still there", desc: v.leftover, timeout: 12000 });
     if (!t) { d.toast({ tone: "info", title: done, desc: `${files}${extra}`.trim(), timeout: 8000 }); closeModule(false); return; }
     closeModule(false);
     openModule(t, false);
     showMsg(`${done}${files}${extra}`, true);
-    if (v.leftover) d.toast({ tone: "warn", title: "Part of the old folder is still there", desc: v.leftover, timeout: 12000 });
   }
 
   function confirmRemove(): void {
@@ -1251,6 +1288,13 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       case "fold-go": if (fold?.mode === "move" && fold.to.trim()) foldGoRow(true); else void runFold(); return;
       case "fold-yes": void runFold(); return;
       case "fold-no": foldGoRow(); return;
+      case "fold-stop": {
+        const from = b.dataset.foldFrom;
+        if (!from) return;
+        b.disabled = true; // the change's own answer ("Stopped. Nothing changed...") redraws the row
+        void d.cancelFolder(from).then((ok) => { if (!ok && b.isConnected) b.disabled = false; });
+        return;
+      }
       case "schedule": openSchedule(); return;
       case "sched-back": closeSchedule(); return;
       case "sched-save": void saveSchedule(); return;

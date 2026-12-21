@@ -54,7 +54,7 @@ export function readLaneLedger(path: string = LANE_LEDGER_PATH()): LaneSessionRe
         // P-FLEET.L8 / P-HEALTH.1 widened this closed set. It stays a WHITELIST rather than a
         // string check so a junk or future event name is dropped instead of silently labeling a
         // session, and so the timeline's "is this a lane session" answer cannot drift.
-        "event" in o && (o.event === "spawn" || o.event === "respawn" || o.event === "promote" || o.event === "demote" || o.event === "probe" || o.event === "recover" || o.event === "reattach")
+        "event" in o && (o.event === "spawn" || o.event === "respawn" || o.event === "promote" || o.event === "demote" || o.event === "probe" || o.event === "recover" || o.event === "reattach" || o.event === "relocate")
       ) {
         out.push({
           at: o.at, laneId: o.laneId, name: o.name, cwd: o.cwd, sessionId: o.sessionId, event: o.event,
@@ -65,6 +65,29 @@ export function readLaneLedger(path: string = LANE_LEDGER_PATH()): LaneSessionRe
     } catch { /* torn line - skip, never throw */ }
   }
   return out;
+}
+
+/** P-AGENT.FOLDER1 (ADR-0806): an Agent's folder moved. Every session whose LATEST ledger line names a folder `map`
+ *  moves gets one `relocate` line naming the new folder (append-only: the old lines stay as the lane's history), so a
+ *  scheduled job's recovery (dev.ts ledgerLookup, by name and folder) and the orbit find the lane in its new folder.
+ *  One append for all lines; fail-quiet like appendLaneLedger. Returns the lines written. */
+export function relocateLaneLedger(map: (cwd: string) => string | null, path: string = LANE_LEDGER_PATH(), now = Date.now()): number {
+  const latest = new Map<string, LaneSessionRecord>();
+  const models = new Map<string, string>(); // the session's newest known model: a respawn line may not carry one
+  for (const r of readLaneLedger(path)) {
+    const cur = latest.get(r.sessionId);
+    if (!cur || r.at >= cur.at) latest.set(r.sessionId, r);
+    if (r.model) models.set(r.sessionId, r.model);
+  }
+  const lines: string[] = [];
+  for (const r of latest.values()) {
+    const cwd = map(r.cwd);
+    const model = r.model ?? models.get(r.sessionId);
+    if (cwd) lines.push(JSON.stringify({ at: now, laneId: r.laneId, name: r.name, cwd, sessionId: r.sessionId, event: "relocate", ...(model ? { model } : {}) } satisfies LaneSessionRecord));
+  }
+  if (!lines.length) return 0;
+  try { appendFileSync(path, `${lines.join("\n")}\n`); } catch { return 0; }
+  return lines.length;
 }
 
 /** P-SESS-SEARCH.1 (ADR-0515): session id -> the name of the lane that ran it, for the sidebar's spoke

@@ -19835,6 +19835,8 @@ function wire(): void {
     activate: (kind, folder, name) => activateAgentFolder(kind, folder, name),
     // P-AGENT.FOLDER1 (ADR-0806): Change folder. A move that took Main's folder restarted Main there; every view follows.
     changeFolder: (req) => bridge.agentFolderChange(req),
+    folderProgress: () => bridge.agentFolderProgress(),
+    cancelFolder: async (from) => (await bridge.agentFolderCancel(from))?.cancelled === true,
     folderChanged: (v) => {
       void refreshJobs();
       if (v.mainMoved) void bridge.workspace().then((info) => adoptWorkspace(info)).catch(() => {});

@@ -269,8 +269,9 @@ const SAMPLER_IDLE_MS = 20_000;
  *  is the strongest reason of all to have a durable line naming what it did and why. */
 export interface LaneSessionRecord {
   at: number; laneId: string; name: string; cwd: string; sessionId: string;
-  /** `reattach` (P-HOLDER.1): a later engine took the lane back from the holder that kept its agent running. */
-  event: "spawn" | "respawn" | "promote" | "demote" | "probe" | "recover" | "reattach";
+  /** `reattach` (P-HOLDER.1): a later engine took the lane back from the holder that kept its agent running.
+   *  `relocate` (P-AGENT.FOLDER1, ADR-0806): the lane's folder moved; `cwd` is the new folder (timeline.relocateLaneLedger). */
+  event: "spawn" | "respawn" | "promote" | "demote" | "probe" | "recover" | "reattach" | "relocate";
   /** The model in force at the moment of the event. A promoted lane keeps ITS model, not the master's,
    *  so an audit of "which model wrote this" needs the model recorded per event, not per lane. */
   model?: string;

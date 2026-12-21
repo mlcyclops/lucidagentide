@@ -4315,6 +4315,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .agr-fold .agr-add-row{margin-top:0;padding:0}
 .agr-fold .agr-fold-pick{justify-content:flex-start}
 .agr-fold .btn-mini svg{flex:none}
+.agr-fold .btn-mini[hidden]{display:none} /* P-AGENT.FOLDER1: Stop shows only while the copy can still be stopped */
 .agr-nub{position:fixed;z-index:96;width:12px;height:12px;background:var(--bg-1);border:1px solid var(--line-strong);transform:rotate(45deg);pointer-events:none;opacity:0;transition:opacity var(--t-fast)}
 .agr-nub.show{opacity:1}
 .agr-nub.l{border-left-color:transparent;border-bottom-color:transparent}

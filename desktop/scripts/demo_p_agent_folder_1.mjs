@@ -12,7 +12,8 @@
 //   3. (wide) Copy: the copy lands next to the original, its AGENTS.md and skill name the copy while the original's
 //      still name the original, README.md is untouched, and the rail shows both Agents;
 //      then Move on the copy: the confirm replaces the go row, Move removes the old folder, the files are repointed
-//      to the new folder, the Agent's box now holds the new path, and its schedule follows it in the engine;
+//      to the new folder, the Agent's box now holds the new path, its schedule follows it in the engine without the old
+//      folder's lane id, and the engine lists no change still running;
 //   4. (narrow) Point at a folder made by hand: its CLAUDE.md is repointed, the original folder is left as it is, and
 //      the Agent's box now holds the chosen folder.
 // Every folder, Agent and job it makes is removed at the end.
@@ -135,7 +136,7 @@ export async function verifyAgentFolder(page) {
         assert(await page.$(tileSel(alpha)), `${label}: the original Agent left the rail after a copy`);
         entry.copy = copied.text;
         // 3b. Move the copy (with a schedule that must follow it)
-        const job = await api("/api/jobs", { name: "fold demo", prompt: "noop", target: { name: "Fold Alpha copy", cwd: copy }, cron: "0 9 * * 1", armed: false });
+        const job = await api("/api/jobs", { name: "fold demo", prompt: "noop", target: { name: "Fold Alpha copy", cwd: copy, laneId: "lane-in-old-folder" }, cron: "0 9 * * 1", armed: false });
         jobs.push(job.id);
         const moved = join(agents, "moved", "fold-alpha");
         made.push(join(agents, "moved"));
@@ -155,6 +156,9 @@ export async function verifyAgentFolder(page) {
         assert(norm(pathShown) === norm(moved), `${label}: the module shows ${pathShown}, not the new folder`);
         const after = ((await api("/api/jobs"))?.jobs ?? []).find((j) => j.id === job.id);
         assert(after && norm(after.target.cwd) === norm(moved), `${label}: the schedule did not follow the move (${after?.target?.cwd})`);
+        assert(!after.target.laneId, `${label}: the schedule still names the old folder's lane (${after.target.laneId})`);
+        const running = await api("/api/agents/folder/progress");
+        assert(Array.isArray(running) && running.length === 0, `${label}: a finished change is still listed as running`);
         entry.move = movedMsg.text;
       } else {
         // 4. Point at a folder made by hand
