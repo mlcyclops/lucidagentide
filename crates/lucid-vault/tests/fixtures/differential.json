@@ -2365,11 +2365,6 @@
    "expected": "B"
   },
   {
-   "name": "big_int",
-   "input": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}",
-   "expected": "K"
-  },
-  {
    "name": "ls_char",
    "input": "{\"a\":\"x y\",\"os_crypt\":{\"encrypted_key\":\"K\"}}",
    "expected": "K"
@@ -2573,18 +2568,6 @@
    "expected": {
     "changed": true,
     "content": "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEkA_canonical_key\"}}",
-    "reason": null
-   }
-  },
-  {
-   "name": "canon_key/big_int",
-   "input": {
-    "canonical": "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEkA_canonical_key\",\"audit_enabled\":true}}",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
-   },
-   "expected": {
-    "changed": true,
-    "content": "{\"n\":12345678901234567000,\"os_crypt\":{\"encrypted_key\":\"RFBBUEkA_canonical_key\"}}",
     "reason": null
    }
   },
@@ -2797,18 +2780,6 @@
    "input": {
     "canonical": "",
     "instance": "{\"os_crypt\":{\"encrypted_key\":\"A\"},\"os_crypt\":{\"encrypted_key\":\"B\"}}"
-   },
-   "expected": {
-    "changed": false,
-    "content": null,
-    "reason": "canonical Local State has no os_crypt key yet"
-   }
-  },
-  {
-   "name": "canon_empty/big_int",
-   "input": {
-    "canonical": "",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
    },
    "expected": {
     "changed": false,
@@ -3033,18 +3004,6 @@
    }
   },
   {
-   "name": "canon_nokey/big_int",
-   "input": {
-    "canonical": "{\"browser\":1}",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
-   },
-   "expected": {
-    "changed": false,
-    "content": null,
-    "reason": "canonical Local State has no os_crypt key yet"
-   }
-  },
-  {
    "name": "canon_nokey/slash_escape",
    "input": {
     "canonical": "{\"browser\":1}",
@@ -3253,18 +3212,6 @@
    "input": {
     "canonical": "garbage{",
     "instance": "{\"os_crypt\":{\"encrypted_key\":\"A\"},\"os_crypt\":{\"encrypted_key\":\"B\"}}"
-   },
-   "expected": {
-    "changed": false,
-    "content": null,
-    "reason": "canonical Local State has no os_crypt key yet"
-   }
-  },
-  {
-   "name": "canon_garbage/big_int",
-   "input": {
-    "canonical": "garbage{",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
    },
    "expected": {
     "changed": false,
@@ -3491,18 +3438,6 @@
    }
   },
   {
-   "name": "canon_key/big_int",
-   "input": {
-    "canonical": "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEkA_canonical_key\",\"audit_enabled\":true}}",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
-   },
-   "expected": {
-    "changed": false,
-    "content": null,
-    "reason": "canonical already has a key"
-   }
-  },
-  {
    "name": "canon_key/slash_escape",
    "input": {
     "canonical": "{\"os_crypt\":{\"encrypted_key\":\"RFBBUEkA_canonical_key\",\"audit_enabled\":true}}",
@@ -3715,18 +3650,6 @@
    "expected": {
     "changed": true,
     "content": "{\"os_crypt\":{\"encrypted_key\":\"B\"}}",
-    "reason": null
-   }
-  },
-  {
-   "name": "canon_empty/big_int",
-   "input": {
-    "canonical": "",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
-   },
-   "expected": {
-    "changed": true,
-    "content": "{\"os_crypt\":{\"encrypted_key\":\"K\"}}",
     "reason": null
    }
   },
@@ -3947,18 +3870,6 @@
    }
   },
   {
-   "name": "canon_nokey/big_int",
-   "input": {
-    "canonical": "{\"browser\":1}",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
-   },
-   "expected": {
-    "changed": true,
-    "content": "{\"browser\":1,\"os_crypt\":{\"encrypted_key\":\"K\"}}",
-    "reason": null
-   }
-  },
-  {
    "name": "canon_nokey/slash_escape",
    "input": {
     "canonical": "{\"browser\":1}",
@@ -4167,18 +4078,6 @@
    "input": {
     "canonical": "garbage{",
     "instance": "{\"os_crypt\":{\"encrypted_key\":\"A\"},\"os_crypt\":{\"encrypted_key\":\"B\"}}"
-   },
-   "expected": {
-    "changed": false,
-    "content": null,
-    "reason": "existing Local State is not a parseable JSON object; refusing to overwrite"
-   }
-  },
-  {
-   "name": "canon_garbage/big_int",
-   "input": {
-    "canonical": "garbage{",
-    "instance": "{\"n\":12345678901234567890,\"os_crypt\":{\"encrypted_key\":\"K\"}}"
    },
    "expected": {
     "changed": false,

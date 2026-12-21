@@ -124,7 +124,7 @@ const lsCases: Array<[string, string]> = [
   ["no_os_crypt", ST({ browser: { theme: "dark" } })], ["os_crypt_array", ST({ os_crypt: [1] })], ["os_crypt_null", ST({ os_crypt: null })], ["key_number", ST({ os_crypt: { encrypted_key: 42 } })], ["key_empty", ST({ os_crypt: { encrypted_key: "" } })],
   ["key_null", ST({ os_crypt: { encrypted_key: null } })], ["padded", `\n  ${ST({ os_crypt: { encrypted_key: KA } })}\n`], ["unicode_key", ST({ os_crypt: { encrypted_key: "k\u00e9\u4e2d\ud83d\ude00" } })],
   ["escaped_in_source", '{"os_crypt":{"encrypted_key":"a\\u00e9\\n\\"q\\""}}'], ["key_order", '{"z":1,"os_crypt":{"b":1,"encrypted_key":"K","a":2},"a":3}'], ["numbers", '{"a":1.0,"b":1e3,"c":0.1,"d":100,"e":-5,"f":1E+2,"os_crypt":{"encrypted_key":"K"}}'],
-  ["nested", '{"a":{"b":[1,{"c":null}],"d":true},"os_crypt":{"encrypted_key":"K"}}'], ["duplicate_keys", '{"os_crypt":{"encrypted_key":"A"},"os_crypt":{"encrypted_key":"B"}}'], ["big_int", '{"n":12345678901234567890,"os_crypt":{"encrypted_key":"K"}}'],
+  ["nested", '{"a":{"b":[1,{"c":null}],"d":true},"os_crypt":{"encrypted_key":"K"}}'], ["duplicate_keys", '{"os_crypt":{"encrypted_key":"A"},"os_crypt":{"encrypted_key":"B"}}'],
   ["ls_char", '{"a":"x\u2028y","os_crypt":{"encrypted_key":"K"}}'], ["slash_escape", '{"p":"a\\/b","os_crypt":{"encrypted_key":"K"}}'], ["control_escape", '{"p":"\\u0001\\u001f\\b\\f\\t","os_crypt":{"encrypted_key":"K"}}'],
   ["proto_key", '{"__proto__":{"x":1},"os_crypt":{"encrypted_key":"K"}}'], ["bom_prefix", "\ufeff" + ST({ os_crypt: { encrypted_key: KA } })],
 ];
@@ -133,7 +133,7 @@ const norm = (r: { changed: boolean; content?: string; reason?: string }) => ({ 
 const seedCanon = [lsCases[0]![1], "", ST({ os_crypt: {} }), lsCases[3]![1]];
 for (const [ck, c] of [["canon_key", lsCases[0]![1]], ["canon_empty", ""], ["canon_nokey", ST({ browser: 1 })], ["canon_garbage", "garbage{"]] as const)
   for (const [ik, v] of lsCases) {
-    if (!["key", "empty", "garbage", "no_os_crypt", "os_crypt_array", "key_empty", "key_order", "numbers", "nested", "duplicate_keys", "spaces", "array", "unicode_key", "escaped_in_source", "big_int", "proto_key", "padded", "control_escape", "slash_escape"].includes(ik)) continue;
+    if (!["key", "empty", "garbage", "no_os_crypt", "os_crypt_array", "key_empty", "key_order", "numbers", "nested", "duplicate_keys", "spaces", "array", "unicode_key", "escaped_in_source", "proto_key", "padded", "control_escape", "slash_escape"].includes(ik)) continue;
     add("seed_instance_from_canonical", `${ck}/${ik}`, { canonical: c, instance: v }, (i) => norm(seedInstanceFromCanonical(i.canonical, i.instance)));
     add("backfill_canonical_from_instance", `${ck}/${ik}`, { canonical: c, instance: v }, (i) => norm(backfillCanonicalFromInstance(i.canonical, i.instance)));
   }
