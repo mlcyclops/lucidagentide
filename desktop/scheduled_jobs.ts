@@ -71,8 +71,12 @@ export interface ScheduledJob {
   wakeNonce?: string;
   /** P-WAKE.1: armSnapshot() when armed; a wake is refused once the job was edited after arming. */
   armedSnapshot?: string;
-  /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. */
-  osTask?: { platform: string; registered: boolean; reason?: string };
+  /** P-WAKE.1: the one-way id of the key that signed `armedSnapshot` (job_wake.ts armKeyId), so a job signed under
+   *  another LUCID's key is skipped rather than suspended as edited. */
+  armKeyId?: string;
+  /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. `launcher`: the
+   *  command line the task was registered with (job_os_task.ts launcherKey), so engine start re-registers a moved one. */
+  osTask?: { platform: string; registered: boolean; reason?: string; launcher?: string };
   history: JobRun[];
 }
 
@@ -188,17 +192,10 @@ function storeFile(): string {
   return process.env.LUCID_SCHEDULED_JOBS_FILE || join(homedir(), ".omp", "lucid-scheduled-jobs.json");
 }
 
-/** P-WAKE.1: the store version saveJobs writes. A store below it predates arm-time nonces and snapshots. */
+/** P-WAKE.1: the store version saveJobs writes. Informational only: nothing trusts it, since any store writer can
+ *  set it. An armed job without its arm-time nonce and snapshot is disarmed at engine start whatever the version
+ *  says (job_os_task.ts reconcileJobOsTasks); only the user re-arming signs a job. */
 export const WAKE_STORE_VERSION = 1;
-
-/** P-WAKE.1: true until the one-time wake migration (job_os_task.ts reconcileJobOsTasks) has been saved INTO the
- *  store. Recorded in the store itself, never in a side file a tamperer could delete to re-bless an edited job. */
-export function wakeMigrationDue(): boolean {
-  try {
-    const raw: unknown = JSON.parse(readFileSync(storeFile(), "utf8"));
-    return !(raw && typeof raw === "object" && "wakeVersion" in raw && Number(raw.wakeVersion) >= WAKE_STORE_VERSION);
-  } catch { return true; }
-}
 
 function isJob(v: unknown): v is ScheduledJob {
   if (!v || typeof v !== "object") return false;

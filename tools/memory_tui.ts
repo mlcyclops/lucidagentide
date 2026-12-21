@@ -15,7 +15,7 @@ import { C, banner, table, gauge, sparkline, fmtNum, fmtUSD } from "./_tui.ts";
 import {
   ageStr,
   compactionPolicy,
-  ctxWindow,
+  sessionCtxWindow,
   findSession,
   harnessMemory,
   parseSession,
@@ -33,7 +33,7 @@ async function main(): Promise<void> {
     console.log(`${C.dim}  Launch omp (LucidAgentIDE.bat -> 1), send a message, then re-run this.${C.reset}\n`);
   } else {
     const s = parseSession(sessionPath);
-    const win = ctxWindow(s.model);
+    const win = sessionCtxWindow(s);
     const prompts = s.turns.map((t) => t.prompt);
     const current = prompts.at(-1) ?? 0;
     const peak = prompts.length ? Math.max(...prompts) : 0;

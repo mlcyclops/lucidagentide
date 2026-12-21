@@ -885,4 +885,18 @@
 //            personal-only, for Gemini 4 Neon, Carbon, Hydrogen and 3.5 Flash-Lite (ADR-0808); Ask Lucid docked
 //            right no longer hides the right end of Knowledge or the Fleet Orbit header (ADR-0807). Quiet in
 //            What's new. PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.8.1.
-export const APP_VERSION = "2.8.2-beta.1";
+// v2.8.2-beta.2 = 2.8.2-beta.1 plus master through #867: a second subscription account without signing out and a
+//            one-click switch after a usage limit, never automatic (ADR-0831); Fleet promote lands on the composer
+//            with every tool call as a chip (ADR-0830); the Orca parity local-only split (ADR-0829); a contained
+//            agent can no longer approve its own folder grant (ADR-0824); the title bar search pill and / key;
+//            update checks every 4 hours with an in-app card; local crash dumps; floating Ask Lucid opens clear
+//            of the rail and composer; Knowledge Envelope 1.1; patched relay and holder locks. Quiet in What's
+//            new. PRERELEASE: never marked Latest; the Homebrew cask and stable installs stay on 2.8.1.
+// v2.8.2-beta.3 = 2.8.2-beta.2 plus a Windows build fix (the runtime fetch extracts zips with System32 tar.exe;
+//            beta.2 shipped without a Windows installer because the runner had no `unzip`), omp 19.6.0 and GPT-6.3
+//            Astra (ADR-0828), host spawns never run an exe from the child's working folder (ADR-0833), host git
+//            never enters a submodule and the registry and goal diff go through hostGit (ADR-0804), and the On
+//            agent banner stays inside the chat column and docks into the Orbit, Visualize and Knowledge World
+//            headers (ADR-0823), and shipped Bun binaries never load .env or bunfig.toml from their working folder
+//            (ADR-0834). Quiet in What's new. PRERELEASE: never marked Latest; stable stays on 2.8.1.
+export const APP_VERSION = "2.8.2-beta.3";

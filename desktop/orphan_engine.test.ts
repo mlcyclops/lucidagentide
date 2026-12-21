@@ -7,6 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { classifyPortHolder, orphanDialog, reapSpec } from "./orphan_engine.ts";
+import { system32Exe } from "./exe_path.ts";
 
 const SELF = 4242;
 const sq = (o: Partial<{ pid: number | null; name: string | null; startedAt: string | null; command: string | null }>) =>
@@ -55,7 +56,7 @@ describe("classifyPortHolder", () => {
 
 describe("reapSpec", () => {
   test("Windows kills the TREE (the orphan's omp session and whisper die with it), by pid, forced", () => {
-    expect(reapSpec("win32", 1234)).toEqual({ cmd: "taskkill.exe", args: ["/PID", "1234", "/T", "/F"] });
+    expect(reapSpec("win32", 1234)).toEqual({ cmd: system32Exe("taskkill.exe"), args: ["/PID", "1234", "/T", "/F"] });
   });
   test("POSIX has no one-argv tree kill; main signals through process.kill", () => {
     expect(reapSpec("darwin", 1)).toBeNull();

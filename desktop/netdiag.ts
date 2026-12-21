@@ -18,6 +18,7 @@
 // in netdiag.test.ts; the OS calls and the timer are the only impure parts.
 
 import { Socket } from "node:net";
+import { powershellExe, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 export interface NetSocket {
   proto: string; local: string; foreign: string; state: string;
@@ -117,7 +118,7 @@ function procFor(pid: string): string { return pidNames.get(pid) ?? (pid === "0"
 function capture(): Map<string, NetSocket> {
   const map = new Map<string, NetSocket>();
   if (WIN) {
-    for (const raw of sh(["netstat", "-ano"]).split(/\r?\n/)) {
+    for (const raw of sh([system32Exe("NETSTAT.EXE"), "-ano"]).split(/\r?\n/)) {
       const s = parseNetstatLine(raw, procFor);
       if (s && relevant(s)) map.set(socketKey(s), s);
     }
@@ -162,7 +163,7 @@ async function runTick(): Promise<void> {
   ticking = true;
   try {
     const at = Date.now();
-    if (WIN && tick % 3 === 0) pidNames = parseTasklistCsv(sh(["tasklist", "/fo", "csv", "/nh"]));
+    if (WIN && tick % 3 === 0) pidNames = parseTasklistCsv(sh([system32Exe("tasklist.exe"), "/fo", "csv", "/nh"]));
 
     // 1) probe each callback port; record state TRANSITIONS as events
     const ps: NetProbe[] = [];
@@ -181,7 +182,7 @@ async function runTick(): Promise<void> {
 
     // 3) DNS resolver cache (Windows; new names only), kept gentle - every ~6s
     if (WIN && tick % 3 === 0) {
-      for (const n of sh(["powershell", "-NoProfile", "-Command", "Get-DnsClientCache | Select-Object -ExpandProperty Entry -Unique"]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+      for (const n of sh([powershellExe(), "-NoProfile", "-Command", "Get-DnsClientCache | Select-Object -ExpandProperty Entry -Unique"]).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
         if (!dnsSeen.has(n)) { dnsSeen.add(n); dns.push(n); }
       }
       if (dns.length > 100) dns = dns.slice(-100);

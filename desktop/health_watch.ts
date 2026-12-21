@@ -58,7 +58,35 @@ export interface HealthInput {
   now: number;
   /** Tool calls awaiting a result. Non-zero caps the verdict at `quiet`. */
   openCalls: number;
+  /** omp is rewriting this turn's context, without streaming the summary to chat. */
+  compacting?: boolean;
   episode: HealthEpisode;
+}
+
+/** P-MODEL.12 (ADR-0828): how long one compaction may hold the watchdog off. Summarizing a 922K context takes
+ *  minutes, not half an hour; past this an unmatched `_omp/compaction/start` or a hung summarization falls back to
+ *  the normal ladder (slow notice, probe, recover) instead of showing "compacting conversation" forever. */
+export const COMPACTION_CEILING_MS = 30 * 60_000;
+
+/** ACP sends these outside session/update. A replacement pass can start before the
+ *  canceled pass ends. Count pairs on the live turn only, including aborted ends.
+ *  Active for at most COMPACTION_CEILING_MS from the first start of a run of passes. */
+export class CompactionWatch {
+  private depth = 0;
+  private since = 0;
+
+  constructor(private readonly clock: () => number = Date.now) {}
+
+  get active(): boolean { return this.depth > 0 && this.clock() - this.since < COMPACTION_CEILING_MS; }
+  reset(): void { this.depth = 0; }
+
+  observe(method: string, session: unknown, owner: string | null): boolean {
+    if (!owner || session !== owner) return false;
+    if (method === "_omp/compaction/start") { if (this.depth++ === 0) this.since = this.clock(); }
+    else if (method === "_omp/compaction/end" && this.depth) this.depth--;
+    else return false;
+    return true;
+  }
 }
 
 export interface HealthVerdict {
@@ -303,6 +331,8 @@ function ladder(i: HealthInput, cfg: HealthConfig, silentMs: number): HealthVerd
     const calls = open === 1 ? "1 tool call is" : `${open} tool calls are`;
     return at("quiet", `No output for ${humanMs(silentMs)}, but ${calls} still running, so the harness is only watching.`);
   }
+
+  if (i.compacting) return at("quiet", "The agent is compacting the conversation. The watchdog is waiting for compaction to finish.");
 
   if (silentMs >= threshold(cfg.recoverMs)) {
     return recoverOrStop(i.episode, cfg, at, `No output for ${humanMs(silentMs)} with no tool call running`);

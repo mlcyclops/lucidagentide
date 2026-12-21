@@ -32,6 +32,27 @@ function Contained([string]$label, [string[]]$cmd) {
   return @{ code = $p.ExitCode; out = $out.Result }
 }
 
+# ADR-0834 (P-SEC.AUTOLOAD1): the engine starts the helper with the workspace as its working folder, and the
+# helper runs uncontained until CreateProcessW. A bunfig.toml preload there must not run in it. The control
+# run (plain bun, same folder) proves the plant works, so the check cannot pass vacuously.
+$plant = Join-Path $env:USERPROFILE "smoke-plant"
+$marker = Join-Path $env:USERPROFILE "smoke-plant-ran"
+New-Item -ItemType Directory -Force $plant | Out-Null
+Remove-Item -Force -ErrorAction SilentlyContinue $marker
+Set-Content -Path (Join-Path $plant "plant.ts") -Value 'require("node:fs").writeFileSync(process.env.PLANT_MARKER, "1");'
+Set-Content -Path (Join-Path $plant "bunfig.toml") -Value 'preload = ["./plant.ts"]'
+Set-Content -Path (Join-Path $env:USERPROFILE "smoke-noop.ts") -Value 'export {};'
+$env:PLANT_MARKER = $marker
+Push-Location $plant
+try {
+  & $bun (Join-Path $env:USERPROFILE "smoke-noop.ts") | Out-Null
+  if (-not (Test-Path $marker)) { throw "FAIL (control): plain bun did not run the planted preload, so the helper check proves nothing" }
+  Remove-Item -Force $marker
+  & $helper 2>&1 | Out-Null # no arguments: the helper refuses and exits 2; startup autoload runs before main
+} finally { Pop-Location; Remove-Item Env:PLANT_MARKER }
+if (Test-Path $marker) { throw "FAIL: lucid-appcontainer.exe ran a preload from bunfig.toml in its working folder (uncontained)" }
+Write-Host "== helper ignores a bunfig.toml in its working folder"
+
 $r = Contained "stdio round trip" @("cmd", "/c", "echo lucid-appcontainer-stdio-ok")
 if ($r.code -ne 0 -or $r.out -notmatch "lucid-appcontainer-stdio-ok") { throw "FAIL: a contained child's stdout did not reach us" }
 

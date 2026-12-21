@@ -36,7 +36,7 @@ import { elicitationAnswer, execFloor, execManagedDeny, execStore } from "./exec
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
 import { sampleSystem, type SystemSnapshot } from "./system_profile.ts";
-import { HEALTH_PROBE_NOTE, healthVerdict, newEpisode, onActivity, onProbe, onRecover, type HealthEpisode } from "./health_watch.ts";
+import { CompactionWatch, HEALTH_PROBE_NOTE, healthVerdict, newEpisode, onActivity, onProbe, onRecover, type HealthEpisode } from "./health_watch.ts";
 import { parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall, type PendingCall, type PendingView } from "./turn_pending.ts";
 import { PendingWrites } from "./checkout_owners.ts"; // P-OWN.1: ownership only for writes that completed
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
@@ -381,10 +381,11 @@ function copyRecord(t: LaneTurnRecord): LaneTurnRecord {
   return out;
 }
 
-/** P-FLEET.L8: what a lane's IN-FLIGHT turn has produced so far - the answer text streamed to date and
- *  the compact titles of the tool calls it has made. Returned by promote() so a mid-turn attach shows
- *  the work in progress; the watch then continues the same bubble from the next event. */
-export interface LaneLiveTurn { text: string; tools: string[] }
+/** P-FLEET.L8: what a lane's IN-FLIGHT turn has produced so far - the answer text streamed to date, its
+ *  reasoning, and the tool calls it has made as full records (the fields the fleet card renders: code,
+ *  command, intent, outcome). Returned by promote() so a mid-turn attach shows the work in progress at the
+ *  card's detail; the watch then continues the same bubble from the next event. Copies only. */
+export interface LaneLiveTurn { text: string; thinking?: string; tools: CollabToolRecord[] }
 
 /** P-PWA-FOCUS.1: one registered cross-lane observer. `sinks` holds the per-lane wrapper that was
  *  actually added to that lane's sink set, keyed by lane id, so dispose removes exactly what this
@@ -429,6 +430,9 @@ interface Lane {
    *  a session gets a fresh budget each time, and a permanently wedged provider still stops being
    *  retried instead of becoming a respawn loop. */
   health: HealthEpisode;
+  compaction: CompactionWatch;
+  /** Shared by the watchdog, explicit respawn and any prompt arriving during replacement. */
+  recovering?: Promise<{ ok: boolean; reason?: string }>;
   /** The harness's last self-action on this lane, surfaced in status so the user can see it worked. */
   lastHealth: { action: "probe" | "recover"; reason: string; at: number } | null;
   /** P-FLEET.L19: the last usage_update omp reported for this lane, surfaced as LaneView.usage. */
@@ -594,7 +598,7 @@ export class FleetLaneManager {
       sessionAllow: new Set(),
       busy: false,
       openCalls: new Map(),
-      health: newEpisode(t),
+      health: newEpisode(t), compaction: new CompactionWatch(),
       lastHealth: null,
       lastUsage: null,
       promoted: false,
@@ -687,7 +691,7 @@ export class FleetLaneManager {
       // Auto only when the lane had it on AND this engine's fleet default is on: the open ask a replay brings back
       // reaches a human unless both said otherwise (a record without the field counts as off).
       autoApprove: !rec.supervised && rec.autoApprove === true && this.#autoDefault, supervised: rec.supervised, remote: rec.remote,
-      sessionAllow: new Set(), busy: false, openCalls: new Map(), health: newEpisode(t), lastHealth: null, lastUsage: null,
+      sessionAllow: new Set(), busy: false, openCalls: new Map(), health: newEpisode(t), compaction: new CompactionWatch(), lastHealth: null, lastUsage: null,
       promoted: false, transcript: [], liveText: "", stepText: new StepTextJoiner(), liveTools: [], liveThinking: "",
       liveToolRecords: [], lastPrompt: null, lastImages: [], turnStartedAt: null, stepsDone: 0, waiting: null,
       pulse: new PulseTracker(), canLoadSession: rec.canLoadSession, resumeContext: null, respawns: 0, queue: [], stageIds: [],
@@ -746,10 +750,12 @@ export class FleetLaneManager {
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
     if (lane.busy) { sink({ type: "error", message: "agent is busy - one turn at a time per agent" }); return; }
     if (lane.status === "stopped") { sink({ type: "error", message: "agent is stopped - respawn it to continue" }); return; }
-    if (lane.status === "error" || lane.client.isDead || !lane.sessionId) {
+    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId) {
       const r = await this.#recover(lane);
       if (!r.ok) { sink({ type: "error", message: r.reason ?? "agent recovery failed" }); return; }
-      this.#emit(lane, { type: "status", status: lane.status });
+      // Other prompts can be waiting on the same recovery. Only one may take the new connection.
+      if (lane.busy) { sink({ type: "error", message: "agent is busy - one turn at a time per agent" }); return; }
+      if (lane.client.isDead) { sink({ type: "error", message: "The agent stopped before the message could be sent." }); return; }
     }
     this.#openTurn(lane, text, images, sink, true);
     await this.#runTurn(lane, sink, async () => {
@@ -823,6 +829,21 @@ export class FleetLaneManager {
       }
       this.#emit(lane, { type: "done" });
     } catch (e) {
+      // A watchdog restart deliberately rejects the pending ACP request. Preserve partial work,
+      // but report the outcome of the replacement, not the old transport's teardown error.
+      if (lane.recovering || lane.status === "stopped") {
+        this.#foldLiveTurn(lane);
+        const result = await lane.recovering;
+        if (result && lane.status !== "stopped") {
+          if (!result.ok) {
+            this.#emit(lane, { type: "error", message: result.reason ?? "Agent recovery failed." });
+            return;
+          }
+          this.#emit(lane, { type: "health", action: "recover", needsUser: true, reason: "The previous turn stopped. Send a message or press Retry to continue." });
+        }
+        this.#emit(lane, { type: "done" });
+        return;
+      }
       const why = e instanceof Error ? e.message : String(e);
       this.#foldLiveTurn(lane, why);
       // A canceled turn settles as done-with-nothing rather than a scary error card.
@@ -835,6 +856,7 @@ export class FleetLaneManager {
       lane.busy = false;
       lane.turnStartedAt = null;
       lane.openCalls.clear();
+      lane.compaction.reset();
       lane.pulse.reset(); // P-LIVENESS.1: the next turn starts a fresh watch
       lane.sinks.delete(sink);
       // P-HOLDER.1: the turn is in the transcript; the holder may forget it and keeps an idle agent only briefly.
@@ -852,7 +874,7 @@ export class FleetLaneManager {
     const now = this.#deps.now();
     return progressView({
       busy: lane.busy, dead: lane.client.isDead, startedAt: lane.turnStartedAt, lastActivityAt: lane.lastActivityAt,
-      stepsDone: lane.stepsDone, stepsOpen: pendingSnapshot(lane.openCalls, now), lastHealth: lane.lastHealth,
+      stepsDone: lane.stepsDone, stepsOpen: pendingSnapshot(lane.openCalls, now), lastHealth: lane.lastHealth, compacting: lane.compaction.active,
       model: lane.model, scope: lane.sessionId ?? "", history: this.#durations, now, // P-PROGRESS.4
       pulse: lane.openCalls.size ? lane.pulse.evidence : null,
     });
@@ -1175,7 +1197,7 @@ export class FleetLaneManager {
     this.#lastStatusAt = this.#deps.now();
     const a = await this.#admission();
     return {
-      lanes: [...this.#lanes.values()].map((l) => this.#view(l)),
+      lanes: this.laneViews(),
       resources: {
         cpuPct: a.cpuPct,
         memPct: a.memPct,
@@ -1187,6 +1209,12 @@ export class FleetLaneManager {
       masterModel: this.#deps.masterModel(),
       hub: this.#hub(),
     };
+  }
+
+  /** P-ATTN.1 (ADR-0781): every lane's view, synchronously. The attention inbox looks every 1.5 s and must not sample
+   *  the machine (status() does) or keep the sampler awake. */
+  laneViews(): LaneView[] {
+    return [...this.#lanes.values()].map((l) => this.#view(l));
   }
 
   /** P-WAIT.1: one of `laneId`'s writes waits for another worker's file (null: the wait ended). The
@@ -1289,7 +1317,9 @@ export class FleetLaneManager {
     if (lane.status === "stopped") return { ok: false, reason: "agent is stopped - respawn it before promoting" };
     for (const other of this.#lanes.values()) if (other !== lane && other.promoted) this.#setPromoted(other, false);
     this.#setPromoted(lane, true);
-    const live: LaneLiveTurn | undefined = lane.busy ? { text: lane.liveText, tools: lane.liveTools.slice() } : undefined;
+    const live: LaneLiveTurn | undefined = lane.busy
+      ? { text: lane.liveText, ...(lane.liveThinking ? { thinking: lane.liveThinking } : {}), tools: lane.liveToolRecords.map(copyTool) }
+      : undefined;
     return { ok: true, lane: this.#view(lane), transcript: this.laneTranscript(laneId), ...(live ? { live } : {}) };
   }
 
@@ -1388,17 +1418,15 @@ export class FleetLaneManager {
     const now = this.#deps.now();
     const acted: { laneId: string; action: "probe" | "recover"; reason: string }[] = [];
     for (const lane of this.#lanes.values()) {
-      if (lane.status === "stopped") continue;
+      if (lane.status === "stopped" || lane.recovering) continue;
       const v = healthVerdict({
         busy: lane.busy && !lane.waiting, dead: lane.client.isDead, lastActivityAt: lane.lastActivityAt, now, // a folder wait is not a stall (as the master's)
-        openCalls: lane.openCalls.size, episode: lane.health,
+        openCalls: lane.openCalls.size, compacting: lane.compaction.active, episode: lane.health,
       });
       if (v.action !== "probe" && v.action !== "recover") continue;
       lane.lastHealth = { action: v.action, reason: v.reason, at: now };
-      // P-HEALTH.3: a lane recovery cancels the run and the lane waits for Retry, so that one needs the user.
-      this.#emit(lane, v.action === "recover"
-        ? { type: "health", action: v.action, reason: `${v.reason} The run was stopped: send it again or press Retry to continue.`, needsUser: true }
-        : { type: "health", action: v.action, reason: v.reason });
+      // The interrupted turn offers Retry only after the new session is ready.
+      this.#emit(lane, { type: "health", action: v.action, reason: v.reason });
       if (lane.sessionId) {
         try { this.#deps.recordLaneSession?.({ at: now, laneId: lane.id, name: lane.name, cwd: lane.cwd, sessionId: lane.sessionId, event: v.action, model: lane.model, note: v.reason }); }
         catch { /* a broken ledger never blocks recovery */ }
@@ -1410,8 +1438,8 @@ export class FleetLaneManager {
         try { this.#deps.interject?.(lane.id, HEALTH_PROBE_NOTE); } catch { /* a failed note is not fatal */ }
       } else {
         lane.health = onRecover(lane.health, now);
-        try { await this.cancel(lane.id); } catch { /* the cancel is best-effort; the respawn is the fix */ }
-        try { await this.#recover(lane); } catch { /* #recover reports through lane status */ }
+        try { this.cancel(lane.id); } catch { /* the cancel is best-effort; the respawn is the fix */ }
+        await this.#recover(lane);
       }
       acted.push({ laneId: lane.id, action: v.action, reason: v.reason });
     }
@@ -1433,7 +1461,7 @@ export class FleetLaneManager {
       }
       const v = healthVerdict({
         busy: lane.busy && !lane.waiting, dead: lane.client.isDead, lastActivityAt: lane.lastActivityAt, now,
-        openCalls: lane.openCalls.size, episode: lane.health,
+        openCalls: lane.openCalls.size, compacting: lane.compaction.active, episode: lane.health,
       });
       return { laneId: lane.id, action: v.action, silentMs: v.silentMs, reason: v.reason, openCalls: pendingSnapshot(lane.openCalls, now) };
     });
@@ -1498,6 +1526,10 @@ export class FleetLaneManager {
       // P-HOLDER.1: the same command, cwd and environment, owned by a holder instead of this process.
       await lane.client.startHeld(async (cmd, args, cwd, env) => {
         const h = await pool.launch(lane.id, cmd, args, cwd, env);
+        if (lane.status === "stopped") {
+          await h.link.kill();
+          throw new Error("Agent stopped during launch.");
+        }
         lane.held = { holderId: h.holderId, endpoint: h.endpoint, token: h.token, channel: h.channel, pid: h.pid, childPid: h.childPid, start: h.start, childStart: h.childStart, inFlight: null, runtime: h.runtime };
         return h.link;
       });
@@ -1553,29 +1585,40 @@ export class FleetLaneManager {
   /** Revive a dead/errored lane IN PLACE: same lane id (invariant 9 - one logical entity, one id), same
    *  cwd/model/name, memory carried. The old ask (if any) died as a DENY on exit; nothing gated is ever
    *  auto-replayed - a re-attempted action re-asks the human through the normal permission path. */
-  async #recover(lane: Lane): Promise<{ ok: boolean; reason?: string }> {
+  #recover(lane: Lane): Promise<{ ok: boolean; reason?: string }> {
+    return lane.recovering ??= this.#replace(lane).finally(() => { lane.recovering = undefined; });
+  }
+
+  async #replace(lane: Lane): Promise<{ ok: boolean; reason?: string }> {
     // P-SWITCH.2: a stopped or crashed lane let go of its session, so Main (or a Recover) may have opened
     // it since. Reviving it here would load it a second time.
     const claim = this.#claimRefusal(lane.sessionId, lane.id);
     if (claim) return { ok: false, reason: `this agent cannot come back: ${claim}` };
     lane.pending?.resolve(false);
-    try { lane.client.stop(); } catch { /* already dead */ }
-    // P-GATE-PATH.1 (ADR-0356): a revive is a fresh spawn, so it re-asks for the gated argv and refuses
-    // the same way. A lane must never come back to life ungated.
-    let plan: { cmd: string; args: string[] };
-    try { plan = await this.#deps.argv(lane.cwd); } catch (e) { return { ok: false, reason: e instanceof Error ? e.message : String(e) }; }
-    lane.client = new ACPClient(plan.cmd, plan.args, lane.cwd, this.#deps.env?.(lane.id, lane.cwd) ?? {});
-    this.#wire(lane);
     this.#setStatus(lane, "starting");
+    const old = lane.client;
+    const stopped = () => lane.status === "stopped";
     try {
+      // A session has one writer. Do not load it while its previous process may still run.
+      if (!await old.stop() && !(lane.held && endHolderProcess(lane.held))) {
+        throw new Error("The previous agent process could not be confirmed stopped.");
+      }
+      await this.#forgetHeld(lane);
+      if (stopped()) return { ok: false, reason: "Agent stopped during recovery." };
+      // A replacement must pass the same launch gate as the original.
+      const plan = await this.#deps.argv(lane.cwd);
+      if (stopped()) return { ok: false, reason: "Agent stopped during recovery." };
+      lane.client = new ACPClient(plan.cmd, plan.args, lane.cwd, this.#deps.env?.(lane.id, lane.cwd) ?? {});
+      this.#wire(lane);
       await this.#handshake(lane, true);
+      if (stopped()) return { ok: false, reason: "Agent stopped during recovery." };
       lane.respawns++;
       this.#setStatus(lane, "awaiting-input");
       return { ok: true };
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      void this.#forgetHeld(lane, this.#stopClient(lane));
-      this.#setStatus(lane, "error");
+      if (lane.client !== old) await this.#forgetHeld(lane, this.#stopClient(lane));
+      if (!stopped()) this.#setStatus(lane, "error");
       return { ok: false, reason: `agent recovery failed: ${why}` };
     }
   }
@@ -1630,8 +1673,18 @@ export class FleetLaneManager {
   }
 
   #wire(lane: Lane): void {
-    lane.client.onNotify = (method, params) => {
-      if (method !== "session/update") return;
+    const client = lane.client;
+    client.onNotify = (method, params) => {
+      // session/load replays old messages. Never stream them into the interrupted turn.
+      if (lane.client !== client || client.isDead || lane.recovering) return;
+      if (method !== "session/update") {
+        if (lane.busy && lane.compaction.observe(method, params?.sessionId, lane.sessionId)) {
+          lane.lastActivityAt = this.#deps.now();
+          lane.health = onActivity(lane.health, lane.lastActivityAt);
+          this.#emit(lane, { type: "progress", progress: this.#progress(lane) });
+        }
+        return;
+      }
       const u = params?.update ?? params;
       lane.lastActivityAt = this.#deps.now();
       // P-HEALTH.1: real traffic ends the stall episode and restores the probe/recover budget. Doing this
@@ -1793,6 +1846,7 @@ export class FleetLaneManager {
       return {};
     };
     lane.client.onExit = () => {
+      if (client !== lane.client || lane.status === "starting") return;
       lane.pending?.resolve(false);
       if (lane.status !== "stopped") this.#setStatus(lane, lane.busy ? "error" : "stopped");
     };

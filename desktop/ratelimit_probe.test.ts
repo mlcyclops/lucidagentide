@@ -4,7 +4,8 @@
 // desktop/ratelimit_probe.test.ts — P10.3 pure header-parser coverage. The live fetch needs a real
 // key to exercise; these lock the parsing/math that turns provider headers into the budget shape.
 import { expect, test } from "bun:test";
-import { parseAnthropic, parseDuration, parseOpenAI } from "./ratelimit_probe.ts";
+import { parseAnthropic, parseOpenAI } from "./ratelimit_probe.ts";
+import { parseDuration } from "./usage_meter.ts";
 
 test("parseAnthropic: token limit/remaining + RFC3339 reset → used fraction", () => {
   const h = new Headers({

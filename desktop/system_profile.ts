@@ -17,6 +17,7 @@
 // stays with the perf tiers (ADR-0129); this verdict is about load, not power.
 
 import { execFileSync } from "node:child_process";
+import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { cpus as osCpus, freemem as osFreemem, totalmem as osTotalmem } from "node:os";
 
 // ── snapshot ─────────────────────────────────────────────────────────────────
@@ -213,7 +214,7 @@ const realExec: ExecIo = (argv) =>
 export function topProcesses(platform: NodeJS.Platform = process.platform, exec: ExecIo = realExec, top = 10): ProcGroup[] {
   try {
     if (platform === "win32") {
-      const out = exec(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+      const out = exec([powershellExe(), "-NoProfile", "-NonInteractive", "-Command",
         "Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 40 ProcessName,CPU,WorkingSet64 | ConvertTo-Json -Compress"]);
       return aggregateProcs(parsePsProcesses(out), top);
     }

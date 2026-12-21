@@ -1,7 +1,7 @@
 {
   "name": "lucidagentide-desktop",
   "private": true,
-  "version": "2.8.2-beta.1",
+  "version": "2.8.2-beta.3",
   "trustedDependencies": [
     "electron",
     "@resvg/resvg-js"
@@ -21,12 +21,12 @@
     "whistle": "bun run build/fetch-whistle.ts",
     "mxc": "bun run build/fetch-mxc.ts",
     "addons": "bun run ../tools/build_addons.ts",
-    "compile-lucid": "bun build --compile ../harness/launcher/lucid_acp.ts --outfile ../bin/lucid && bun run natives",
-    "compile-engine": "bun build --compile dev.ts --outfile ../bin/lucid-engine --external '*.node' --external 'omp-legacy-pi-modules'",
+    "compile-lucid": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig ../harness/launcher/lucid_acp.ts --outfile ../bin/lucid && bun run natives",
+    "compile-engine": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig dev.ts --outfile ../bin/lucid-engine --external '*.node' --external 'omp-legacy-pi-modules'",
     "build-holder": "bun run build/build-holder.ts",
     "compile-sep": "bun run build/compile-sep.ts",
     "stage-mac": "bun run build/stage-mac-arch.ts",
-    "compile-appcontainer": "bun build --compile ../tools/appcontainer/lucid_appcontainer.ts --target=bun-windows-x64 --outfile ../bin/lucid-appcontainer.exe",
+    "compile-appcontainer": "bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig ../tools/appcontainer/lucid_appcontainer.ts --target=bun-windows-x64 --outfile ../bin/lucid-appcontainer.exe",
     "build-renderer": "bun build renderer/app.ts --target=browser --outfile renderer/app.bundle.js --sourcemap=inline && bun build renderer/design_worker.ts --target=browser --outfile renderer/design_worker.bundle.js --sourcemap=inline",
     "natives": "bun run build/copy-natives.ts",
     "start": "bun run build && electron .",

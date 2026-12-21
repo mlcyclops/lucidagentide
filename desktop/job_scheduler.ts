@@ -19,7 +19,7 @@
 
 import { existsSync } from "node:fs";
 import { claimFire, dueVerdict, loadJobs, saveJobs, withRun, type JobRun, type RunOutcome, type ScheduledJob } from "./scheduled_jobs.ts";
-import { armSnapshot } from "./job_wake.ts";
+import { snapshotState, type SnapshotState } from "./job_wake.ts";
 
 export interface SchedulerLaneView { id: string; name: string; cwd: string; model: string; status: string; autoApprove: boolean }
 export interface LedgerHit { laneId: string; name: string; cwd: string; model?: string; sessionId?: string }
@@ -103,7 +103,7 @@ export class JobScheduler {
         const why = this.deps.enabled?.() === false || this.deps.wakeAllowed?.() === false ? "managed policy turned external wake off"
           : !current ? "the job was deleted"
           : !current.armed || current.suspended ? "the job was disarmed or suspended"
-          : current.wakeNonce !== job.wakeNonce || !current.armedSnapshot || current.armedSnapshot !== armSnapshot(current) ? "the job changed after the wake was accepted"
+          : current.wakeNonce !== job.wakeNonce || snapshotState(current) !== "ok" ? "the job changed after the wake was accepted"
           : null;
         if (why) this.deps.audit({ jobId: job.id, name: job.name, outcome: "cancelled", note: `wake dropped at fire time: ${why}` });
         else if (current) go = this.fire(current, fireAt, this.#now()).catch(() => { /* fire records its own errors */ });
@@ -125,8 +125,18 @@ export class JobScheduler {
       for (const job of jobs) {
         if (this.#inFlight.has(job.id) || this.#woken.has(job.id) || this.#firing.has(job.id)) continue;
         // A store edit that bypassed the routes (which re-arm and re-snapshot) leaves the arm-time snapshot stale, and
-        // a missing snapshot counts as edited, as the wake does: the job is suspended, not run, until re-armed.
-        if (job.armed && !job.suspended && (!job.armedSnapshot || job.armedSnapshot !== armSnapshot(job))) {
+        // a missing snapshot counts as edited, as the wake does: the job is suspended, not run, until re-armed. A job
+        // signed under another key (another LUCID flavor sharing the store, or a key switch) is skipped, not suspended.
+        // A key that cannot be read right now skips every job this tick (fail-closed) instead of throwing out of it.
+        let signed: SnapshotState = "ok";
+        if (job.armed && !job.suspended) {
+          try { signed = snapshotState(job); } catch (err) {
+            console.error(`[jobs] ${job.id} not checked: ${err instanceof Error ? err.message : String(err)}`);
+            continue;
+          }
+        }
+        if (signed === "other-key") continue;
+        if (signed === "edited") {
           const note = "the job changed outside LUCID after it was armed; re-arm it to run it";
           this.#patch(job.id, (j) => ({ ...j, armed: false, suspended: note }));
           this.deps.audit({ jobId: job.id, name: job.name, outcome: "suspended", note });

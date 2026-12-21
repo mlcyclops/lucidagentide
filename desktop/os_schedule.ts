@@ -311,7 +311,7 @@ export function wakeTaskPlan(o: { platform: Platform; job: ScheduledJob; exe: st
  *  break the template. */
 export function cloudWakeTemplate(provider: CloudProvider, o: { jobId: string; exe?: string }): string {
   const exe = o.exe ?? "lucid";
-  const cmd = `job wake ${o.jobId} --trigger ${provider}`;
+  const cmd = `job wake ${checkJobId(o.jobId)} --trigger ${provider}`; // the id lands in a shell or PowerShell line
   if (provider === "azure") {
     return `# Azure Automation runbook (PowerShell) for a Hybrid Runbook Worker on the machine running LUCID.\n` +
       `# Run it as the LUCID user (worker run-as). Link it to an Automation schedule two minutes before the job's time.\n` +

@@ -14,7 +14,7 @@ import { _setVaultBackendForTest, readVault, type OsKeyStore } from "./engine_va
 import { JOB_ARM_KEY_FILE, loadJobArmKey } from "./job_arm_key.ts";
 import { externalWakeState, reconcileJobOsTasks } from "./job_os_task.ts";
 import { JobScheduler } from "./job_scheduler.ts";
-import { armJob, armSnapshot, injectTokenMeta, wakeVerdict } from "./job_wake.ts";
+import { armJob, armSnapshot, injectTokenMeta, setArmKey, snapshotState, wakeVerdict } from "./job_wake.ts";
 import { claimFire, createJob, loadJobs, saveJobs, type ScheduledJob } from "./scheduled_jobs.ts";
 
 const T0 = new Date(2026, 11, 6, 12, 0).getTime();
@@ -65,6 +65,22 @@ describe("finding 2: the arm snapshot is keyed", () => {
     const a = loadJobArmKey(dir);
     expect(a.sealed).toBe(false);
     expect(loadJobArmKey(dir).key.equals(a.key)).toBe(true);
+  });
+  test("a job signed under another key (Creator's vault, or a key switch) is not reported as edited", () => {
+    const keyA = Buffer.alloc(32, 1), keyB = Buffer.alloc(32, 2);
+    const prev = setArmKey(() => keyA);
+    try {
+      const a = armJob(job());
+      expect(snapshotState(a)).toBe("ok");
+      setArmKey(() => keyB);
+      expect(snapshotState(a)).toBe("other-key");
+      expect(wakeVerdict(a, { nonce: a.wakeNonce, now: AT_0300, running: [] })).toEqual({ ok: false, reason: "signed-elsewhere" });
+      // An edit is still an edit under the key that signed it, and a stripped key id falls back to the snapshot check.
+      setArmKey(() => keyA);
+      expect(snapshotState({ ...a, prompt: "edited" })).toBe("edited");
+      setArmKey(() => keyB);
+      expect(snapshotState({ ...a, armKeyId: undefined })).toBe("edited");
+    } finally { setArmKey(prev); }
   });
 });
 
@@ -135,7 +151,7 @@ describe("finding 4 and 5: external wake is off by default", () => {
     const registered = { ...armJob(job()), osTask: { platform: "darwin", registered: true } };
     const calls: string[] = [];
     const wake = externalWakeState(base);
-    const r = reconcileJobOsTasks([registered], { migrate: false, platform: "darwin", arm: (j) => j, sync: (j, a) => { calls.push(`${j.id}:${a}`); return { platform: "darwin", registered: false }; }, wake });
+    const r = reconcileJobOsTasks([registered], { sync: (j, a) => { calls.push(`${j.id}:${a}`); return { platform: "darwin", registered: false }; }, wake });
     expect(calls).toEqual(["job_rev:disable"]);
     expect(r.jobs[0]!.osTask).toMatchObject({ registered: false, reason: expect.stringContaining(wake.offReason!) });
     expect(armSnapshot(r.jobs[0]!)).toBe(registered.armedSnapshot!); // still armed, still runs in-app

@@ -180,26 +180,30 @@ function trustedOnPosix(path: string, mask: number = 0o022): boolean {
   } catch { return false; }
 }
 
-/** Parseable entries of `dir` whose names match `re`, newest launch first. Junk and torn files drop out. */
-function listNewestFirst<T extends EngineNonceRecord>(dir: string, re: RegExp, read: (p: string) => T | null): { path: string; record: T }[] {
+/** Parseable entries of `dir` whose names match `re`, newest launch first. Junk and torn files drop out.
+ *  `ownerOnly`: the dir and every file must pass trustedOnPosix (the token-bearing files). */
+function listNewestFirst<T extends EngineNonceRecord>(dir: string, re: RegExp, read: (p: string) => T | null, ownerOnly: boolean): { path: string; record: T }[] {
   let names: string[];
   try { names = readdirSync(dir); } catch { return []; }
-  if (!trustedOnPosix(dir, 0o002)) return [];
+  if (ownerOnly && !trustedOnPosix(dir, 0o002)) return [];
   return names
-    .filter((n) => re.test(n) && trustedOnPosix(join(dir, n)))
+    .filter((n) => re.test(n) && (!ownerOnly || trustedOnPosix(join(dir, n))))
     .map((n) => ({ path: join(dir, n), record: read(join(dir, n)) }))
     .filter((e): e is { path: string; record: T } => e.record !== null)
     .sort((a, b) => b.record.startedAt.localeCompare(a.record.startedAt));
 }
 
-/** Every parseable discovery file in `dir`, newest launch first. Human/UI clients only: it carries the token. */
+/** Every parseable discovery file in `dir`, newest launch first. Human/UI clients only: it carries the token, and
+ *  a client hands that token (or a job's wake nonce) to the port it names, so only owner-held files count. */
 export function listDiscoveries(dir: string): { path: string; discovery: EngineDiscovery }[] {
-  return listNewestFirst(dir, FILE_RE, readDiscovery).map((e) => ({ path: e.path, discovery: e.record }));
+  return listNewestFirst(dir, FILE_RE, readDiscovery, true).map((e) => ({ path: e.path, discovery: e.record }));
 }
 
-/** Every parseable nonce record in `dir`, newest launch first. What a controller client reads. */
+/** Every parseable nonce record in `dir`, newest launch first. What a controller client reads. No owner check:
+ *  ADR-0503's controller client may run as another OS user and read a group-shared 0640 record; a record carries
+ *  no secret, and the client still proves the engine with the nonce handshake (verifyDiscovery). */
 export function listNonceRecords(dir: string): { path: string; record: EngineNonceRecord }[] {
-  return listNewestFirst(dir, NONCE_FILE_RE, readNonceRecord);
+  return listNewestFirst(dir, NONCE_FILE_RE, readNonceRecord, false);
 }
 
 /** Prove the engine behind a discovery file or nonce record is alive AND ours: fetch /api/health and demand

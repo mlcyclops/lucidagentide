@@ -113,6 +113,8 @@ test("shipped cloud template files are the generated templates, with no secret i
     expect(t).toBe(cloudWakeTemplate(p as keyof typeof files, { jobId: "REPLACE_JOB_ID" }));
     expect(t).not.toMatch(/nonce/i);
   }
+  // The id lands in a shell or PowerShell line: one that could break out of it is refused, as for an OS task.
+  for (const p of Object.keys(files) as (keyof typeof files)[]) expect(() => cloudWakeTemplate(p, { jobId: "x; rm -rf ~" })).toThrow(/not safe/);
 });
 
 test("managed jobs policy: unset is today's behavior except external wake (off), every junk value fails closed", () => {

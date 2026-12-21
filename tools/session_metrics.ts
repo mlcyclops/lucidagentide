@@ -38,11 +38,18 @@ export const CTX_WINDOW: Record<string, number> = {
   // Gemini 4 Neon / Hydrogen / Carbon (omp 19.4.1 google catalog): 1,048,576 context, 262,144 max output.
   // Amazon Ergo 1.0 (OpenRouter `amazon/ergo-1.0`, its own Local Provider): 1,048,576 context, 131,072 max output.
   "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576, "amazon/ergo-1.0": 1_048_576,
+  // P-MODEL.12 (ADR-0828): GPT-6.3 Astra's window depends on the route, so only route-qualified keys: 922K on Codex
+  // (acp_config.yml opens it), 272K on the OpenAI API without extended context. Other routes take omp's own value.
+  "openai-codex/gpt-6.3-astra": 922_000, "openai/gpt-6.3-astra": 272_000,
   "rag": 256_000,
 };
 export const shortModelId = (m: string): string => m.replace(/^anthropic\//, "").replace(/^asksage-[a-z]+\//, "");
 // The bare-id fallback matches app.ts modelCtx: `google/gemini-4-argon` otherwise never hit its row.
 export const ctxWindow = (model: string): number => CTX_WINDOW[shortModelId(model)] ?? CTX_WINDOW[model] ?? CTX_WINDOW[model.replace(/^[^/]*\//, "")] ?? 200_000;
+/** P-MODEL.12 (ADR-0828): a parsed session's window. The route-qualified id first, so a window that depends on the
+ *  route (GPT-6.3 Astra) is read for the route the session ran on; ctxWindow falls back to the bare id otherwise. */
+export const sessionCtxWindow = (s: { model: string; provider?: string }): number =>
+  ctxWindow(s.provider && !s.model.includes("/") ? `${s.provider}/${s.model}` : s.model);
 
 // ── omp session transcript ────────────────────────────────────────────────────
 export interface Turn {
@@ -58,6 +65,8 @@ export interface Session {
   cwd: string;
   started: string;
   model: string;
+  /** The provider of the last assistant message (omp's `message.provider`), when it named one. */
+  provider?: string;
   turns: Turn[];
 }
 
@@ -126,9 +135,10 @@ export function parseSession(path: string): Session {
       s.started = o.timestamp ?? s.started;
     } else if (o.type === "model_change" && o.model) {
       s.model = o.model;
+      s.provider = undefined;
     } else if (o.type === "message" && o.message?.usage) {
       const u = o.message.usage;
-      if (o.message.model) s.model = o.message.model;
+      if (o.message.model) { s.model = o.message.model; s.provider = typeof o.message.provider === "string" ? o.message.provider : undefined; }
       const input = u.input ?? 0,
         cacheRead = u.cacheRead ?? 0,
         cacheWrite = u.cacheWrite ?? 0;
@@ -226,7 +236,7 @@ export function sessionStats(sessionArg?: string): SessionStats | null {
   const sp = findSession(sessionArg);
   if (!sp) return null;
   const s = parseSession(sp);
-  const win = ctxWindow(s.model);
+  const win = sessionCtxWindow(s);
   const prompts = s.turns.map((t) => t.prompt);
   const read = s.turns.reduce((a, t) => a + t.cacheRead, 0);
   const write = s.turns.reduce((a, t) => a + t.cacheWrite, 0);

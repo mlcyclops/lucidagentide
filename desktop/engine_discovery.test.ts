@@ -7,7 +7,7 @@
 // fail-closed - only a live engine echoing THIS file's nonce counts as ours.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -194,8 +194,7 @@ describe("nonce-only discovery record (ADR-0503)", () => {
 });
 
 describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.1)", () => {
-  test("a group- or world-writable discovery file, or a world-writable dir, is never listed; a umask-002 dir is", async () => {
-    const { chmodSync } = await import("node:fs");
+  test("a group- or world-writable discovery file, or a world-writable dir, is never listed; a umask-002 dir is", () => {
     const p = discoveryPath(dir, 5319);
     writeDiscovery(p, d());
     expect(listDiscoveries(dir)).toHaveLength(1);
@@ -209,5 +208,14 @@ describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.
     chmodSync(dir, 0o775);
     expect(listDiscoveries(dir)).toHaveLength(1);
     chmodSync(dir, 0o700);
+  });
+  test("the trust check is for token files only: a group-writable nonce dir still lists its records (ADR-0503)", () => {
+    writeNonceRecord(noncePath(dir, 5319), d(), null);
+    chmodSync(noncePath(dir, 5319), 0o660);
+    chmodSync(dir, 0o777);
+    try {
+      expect(listNonceRecords(dir).map((e) => e.record.port)).toEqual([5319]);
+      expect(listDiscoveries(dir)).toEqual([]);
+    } finally { chmodSync(dir, 0o700); }
   });
 });

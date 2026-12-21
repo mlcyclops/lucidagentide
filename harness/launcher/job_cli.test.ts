@@ -6,7 +6,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { runJobCli, shutdownEngine, wakeDiscoveryDirs, wakeEngineSpawn } from "./job_cli.ts";
+import { publishTokenDiscovery } from "../../desktop/job_wake.ts";
+import { runJobCli, shutdownEngine, wakeDataRoot, wakeDiscoveryDirs, wakeEngineSpawn, wakeSpawnEnv } from "./job_cli.ts";
 
 describe("engine spawn", () => {
   const repo = join("/Applications/LUCID.app/Contents/Resources", "repo");
@@ -32,6 +33,12 @@ describe("discovery roots", () => {
   test("LUCID_DATA_ROOT comes first; no app installed leaves ~/.omp alone", () => {
     expect(wakeDiscoveryDirs({ LUCID_DATA_ROOT: "/d" }, "linux", home, () => false)).toEqual(["/d", join(home, ".omp")]);
     expect(wakeDiscoveryDirs({}, "linux", home, () => false)).toEqual([join(home, ".omp")]);
+  });
+  test("a non-default LUCID_PORT instance and the Creator flavor are found too", () => {
+    const base = join(home, ".config");
+    const present = new Set(["lucidagentide-desktop", "lucidagentide-desktop-5400", "LucidCreator", "LucidCreator-5401"].map((n) => join(base, n)));
+    const dirs = wakeDiscoveryDirs({}, "linux", home, (p) => present.has(p), () => ["lucidagentide-desktop", "lucidagentide-desktop-5400", "lucidagentide-desktop-old", "LucidCreator", "LucidCreator-5401", "other"]);
+    expect(dirs).toEqual([...present, join(home, ".omp")]);
   });
 });
 
@@ -82,7 +89,22 @@ describe("stopping a started engine", () => {
   });
 });
 
-test("the engine a wake spawns is marked, so only it accepts the wake's shutdown", async () => {
-  const { wakeSpawnEnv } = await import("./job_cli.ts");
-  expect(wakeSpawnEnv({ HOME: "/h", LUCID_ENGINE_WAKE_SPAWNED: "0" })).toEqual({ HOME: "/h", LUCID_ENGINE_WAKE_SPAWNED: "1" });
+describe("P1: the engine a wake spawns never publishes its UI token in ~/.omp", () => {
+  const home = "/home/u";
+  const app = join(home, ".config", "lucidagentide-desktop");
+  test("it is marked (only it accepts the wake's shutdown) and rooted at the desktop app's data root", () => {
+    expect(wakeSpawnEnv({ HOME: "/h", LUCID_ENGINE_WAKE_SPAWNED: "0", LUCID_DATA_ROOT: join(home, ".omp") }, app)).toEqual({ HOME: "/h", LUCID_DATA_ROOT: app, LUCID_ENGINE_WAKE_SPAWNED: "1" });
+  });
+  test("the data root is the app's userData, never ~/.omp; no app data means no engine is started", () => {
+    expect(wakeDataRoot({}, "linux", home, (p) => p === app)).toBe(app);
+    expect(wakeDataRoot({}, "linux", home, () => false)).toBeNull();
+    expect(wakeDataRoot({ LUCID_DATA_ROOT: join(home, ".omp") }, "linux", home, () => true)).toBeNull();
+    expect(wakeDataRoot({ LUCID_DATA_ROOT: "C:\\Users\\U\\.OMP\\" }, "win32", "C:\\Users\\u", () => true)).toBeNull();
+  });
+  test("the engine side refuses too: a wake-spawned engine writes no token file into ~/.omp or with no data root", () => {
+    expect(publishTokenDiscovery({ wakeSpawned: true, dataRoot: join(home, ".omp"), home, platform: "linux" })).toBe(false);
+    expect(publishTokenDiscovery({ wakeSpawned: true, dataRoot: undefined, home, platform: "linux" })).toBe(false);
+    expect(publishTokenDiscovery({ wakeSpawned: true, dataRoot: app, home, platform: "linux" })).toBe(true);
+    expect(publishTokenDiscovery({ wakeSpawned: false, dataRoot: undefined, home, platform: "linux" })).toBe(true); // a standalone dev run, as before
+  });
 });

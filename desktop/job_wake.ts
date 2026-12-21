@@ -16,7 +16,7 @@
 // boundary, ADR-0022, ADR-0483 build addendum 9). A replayed wake is bounded by the window: once a fire has been
 // acted on, the job's cursor moves past it, so the same nonce outside the next fire's window is `stale`.
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { dueVerdict, nextFireAt, type ScheduledJob } from "./scheduled_jobs.ts";
 export { cloudWakeTemplate, wakeTaskPlan } from "./os_schedule.ts";
 
@@ -25,9 +25,9 @@ export const WAKE_LEAD_MS = 2 * 60_000;
 /** Slack after the lead for a slow OS scheduler or a slow machine wake. */
 export const WAKE_SLACK_MS = 60_000;
 
-/** `unarmed-legacy`: armed before P-WAKE.1 and never stamped with a nonce (the engine-start migration stamps them;
- *  this is what a wake gets if that never ran). Not `forged`: nothing was presented wrongly. */
-export type WakeRefusal = "unknown" | "disarmed" | "suspended" | "edited" | "stale" | "forged" | "unarmed-legacy" | "already-running" | "external-wake-disabled";
+/** `unarmed-legacy`: armed with no nonce (before P-WAKE.1, or stripped outside LUCID; engine start disarms such a job
+ *  for the user to re-arm, and this is what a wake gets before that ran). Not `forged`: nothing was presented wrongly. */
+export type WakeRefusal = "unknown" | "disarmed" | "suspended" | "edited" | "signed-elsewhere" | "stale" | "forged" | "unarmed-legacy" | "already-running" | "external-wake-disabled";
 
 /** 192 random bits, base64url (no quotes or shell metacharacters, safe in every OS task argv). */
 export function mintWakeNonce(): string {
@@ -37,14 +37,33 @@ export function mintWakeNonce(): string {
 /** Until dev.ts installs the engine's arm key (job_arm_key.ts, held in the OS vault), a per-process random key:
  *  a snapshot then verifies only inside the process that took it, never against a hash a store writer computed. */
 let armKey: () => Buffer = (() => { const k = randomBytes(32); return () => k; })();
-/** Install the key armSnapshot signs with. A getter that throws makes armSnapshot throw (nothing arms or verifies). */
-export function setArmKey(get: () => Buffer): void { armKey = get; }
+/** Install the key armSnapshot signs with; returns the previous getter. A getter that throws makes armSnapshot throw
+ *  (nothing arms or verifies). */
+export function setArmKey(get: () => Buffer): () => Buffer { const prev = armKey; armKey = get; return prev; }
+
+/** A one-way id of the current arm key, stored beside each snapshot (armJob), so a job signed under another key (the
+ *  Creator flavor's vault, which shares the job store, or a vault that read differently at another start) is told
+ *  apart from a job edited outside LUCID: it is not this engine's to run, and not an edit to suspend. */
+export function armKeyId(): string {
+  return createHash("sha256").update("lucid-job-arm-key-id\0").update(armKey()).digest("hex").slice(0, 16);
+}
+
+/** Whether a job's stored snapshot is the one this engine's key signs for what the job says now. `other-key`: signed
+ *  under another key (armKeyId differs); `edited`: no snapshot, or it does not match. Throws when the key is
+ *  unavailable (the caller fires nothing). A store writer who changes `armKeyId` only stops the job from running here. */
+export type SnapshotState = "ok" | "edited" | "other-key";
+export function snapshotState(job: ScheduledJob): SnapshotState {
+  if (!job.armedSnapshot) return "edited";
+  if (job.armKeyId && job.armKeyId !== armKeyId()) return "other-key";
+  return job.armedSnapshot === armSnapshot(job) ? "ok" : "edited";
+}
 
 /** An HMAC-SHA-256, under the engine's arm key (kept outside the job store), of everything that decides what an
  *  unattended run does. A writer of the job store cannot recompute it after editing the job. */
 export function armSnapshot(job: ScheduledJob): string {
   const t = job.target;
-  const canon = JSON.stringify([job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true]);
+  // The id is signed too, so a snapshot (and nonce) copied onto another job entry does not verify there.
+  const canon = JSON.stringify([job.id, job.name, [t.laneId ?? null, t.name, t.cwd, t.model ?? null, t.repo ?? null], job.prompt, job.cron, job.autoApprove, job.maxMinutes, job.missed, job.once === true]);
   return createHmac("sha256", armKey()).update(canon).digest("hex");
 }
 
@@ -55,10 +74,21 @@ export function injectTokenMeta(o: { hasMain: boolean; wakeSpawned: boolean }): 
   return !o.hasMain && !o.wakeSpawned;
 }
 
+/** Whether this engine may write its token-bearing discovery file (ADR-0419) into `dataRoot`. An engine `lucid job
+ *  wake` spawned runs unattended, so it publishes only into the desktop app's data root (job_cli.ts wakeDataRoot sets
+ *  LUCID_DATA_ROOT), never ~/.omp, which a contained lane can read (and on Windows AppContainer, write). Unset or
+ *  ~/.omp under a wake: no token file; the wake that started it then finds no engine and runs nothing. */
+export function publishTokenDiscovery(o: { wakeSpawned: boolean; dataRoot: string | undefined; home: string; platform: string }): boolean {
+  if (!o.wakeSpawned) return true;
+  if (!o.dataRoot) return false;
+  const n = (p: string) => { const s = p.replace(/\\/g, "/").replace(/\/+$/, ""); return o.platform === "win32" || o.platform === "darwin" ? s.toLowerCase() : s; };
+  return n(o.dataRoot) !== n(`${o.home}/.omp`);
+}
+
 /** Arm (or re-arm) a job: a fresh nonce every time, so a nonce read before the re-arm stops working. */
 export function armJob(job: ScheduledJob): ScheduledJob {
   const j = { ...job, armed: true };
-  return { ...j, wakeNonce: mintWakeNonce(), armedSnapshot: armSnapshot(j) };
+  return { ...j, wakeNonce: mintWakeNonce(), armedSnapshot: armSnapshot(j), armKeyId: armKeyId() };
 }
 
 function nonceMatches(stored: string | undefined, presented: string | undefined): boolean {
@@ -77,7 +107,8 @@ export function wakeVerdict(job: ScheduledJob | undefined, req: WakeRequest): { 
   if (job.suspended) return { ok: false, reason: "suspended" };
   if (!job.wakeNonce) return { ok: false, reason: "unarmed-legacy" };
   if (!nonceMatches(job.wakeNonce, req.nonce)) return { ok: false, reason: "forged" };
-  if (!job.armedSnapshot || job.armedSnapshot !== armSnapshot(job)) return { ok: false, reason: "edited" };
+  const signed = snapshotState(job);
+  if (signed !== "ok") return { ok: false, reason: signed === "other-key" ? "signed-elsewhere" : "edited" };
   if (req.running.includes(job.id)) return { ok: false, reason: "already-running" };
   // A fire still owed (inside the minute, or a run-once catch-up within grace), else the next fire if it is
   // inside the lead window and after the last fire already acted on.
