@@ -1,0 +1,69 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// Acceptance tests for bench_parity/proc.mjs, written from the spec definitions (process tree via /proc/*/stat ppid,
+// smaps_rollup Rss/Pss sums, cpu percent from utime+stime, GPU process by --type=gpu-process).
+// Export names are ASSUMED (the spec leaves them open): parseStat, parseSmapsRollup, descendants, cpuPercent,
+// isGpuProcess, plus liveTree(pid) reading the real /proc.
+import { expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+// @ts-ignore untyped .mjs
+import * as proc from "./proc.mjs";
+
+test("parseStat handles a comm with spaces and parens", () => {
+  // pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime ...
+  const line = "4242 (my (weird) app) S 100 4242 4242 0 -1 4194304 10 0 0 0 150 50 0 0 20 0 7 0 12345 1000 100";
+  const s = proc.parseStat(line);
+  expect(s.pid).toBe(4242);
+  expect(s.ppid).toBe(100);
+  expect(s.utime + s.stime).toBe(200);
+});
+
+test("parseSmapsRollup sums Rss and Pss in kB", () => {
+  const txt = [
+    "55d0-7ffc [rollup]",
+    "Rss:               12345 kB",
+    "Pss:                 678 kB",
+    "Pss_Anon:            100 kB",
+    "Shared_Clean:          4 kB",
+  ].join("\n");
+  const r = proc.parseSmapsRollup(txt);
+  expect(r.rssKb).toBe(12345);
+  expect(r.pssKb).toBe(678);
+});
+
+test("descendants walks the ppid table and excludes unrelated pids", () => {
+  const table = [
+    { pid: 10, ppid: 1 }, { pid: 11, ppid: 10 }, { pid: 12, ppid: 11 },
+    { pid: 13, ppid: 10 }, { pid: 20, ppid: 1 }, { pid: 21, ppid: 20 },
+  ];
+  const got = [...proc.descendants(table, 10)].sort((a: number, b: number) => a - b);
+  expect(got).toEqual([10, 11, 12, 13]);
+});
+
+test("cpuPercent: 100 is one core", () => {
+  // 200 ticks at 100 Hz = 2 s of cpu over 4 s wall = 50 percent; use ticks/hz explicit
+  expect(proc.cpuPercent({ cpuSeconds: 2, wallSeconds: 4 })).toBeCloseTo(50, 5);
+  expect(proc.cpuPercent({ cpuSeconds: 8, wallSeconds: 4 })).toBeCloseTo(200, 5);
+});
+
+test("isGpuProcess matches --type=gpu-process only", () => {
+  expect(proc.isGpuProcess(["/app/x", "--type=gpu-process", "--gpu-preferences=abc"])).toBe(true);
+  expect(proc.isGpuProcess(["/app/x", "--type=renderer"])).toBe(false);
+  expect(proc.isGpuProcess(["/app/x"])).toBe(false);
+});
+
+test("liveTree finds a real child and grandchild of a spawned shell", async () => {
+  const p = spawn("sh", ["-c", "sleep 30 & sleep 30; wait"], { stdio: "ignore" });
+  try {
+    await Bun.sleep(300);
+    const tree = await proc.liveTree(p.pid!);
+    const pids: number[] = [...tree].map((t: any) => (typeof t === "number" ? t : t.pid));
+    expect(pids).toContain(p.pid!);
+    expect(pids.length).toBeGreaterThanOrEqual(3);
+  } finally {
+    try { process.kill(-p.pid!); } catch {}
+    p.kill("SIGKILL");
+    Bun.spawnSync(["pkill", "-P", String(p.pid)]);
+  }
+});

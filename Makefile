@@ -744,6 +744,16 @@ demo-P-BENCH.2a: ## P-BENCH.2a (ADR-0591): the long-context dev set - 24 generat
 bench-devset: ## P-BENCH.2a (ADR-0591): score a local model on the long-context dev set. Usage: make bench-devset ARGS="--base-url http://localhost:11434/v1 --model <id> --context <tokens> [--label <name>] [--lengths 8000,64000] [--mode both] [--out results.json]"
 	$(BUN) run desktop/scripts/bench_devset.ts $(ARGS)
 
+.PHONY: demo-P-PARITY.BENCH1
+demo-P-PARITY.BENCH1: ## P-PARITY.BENCH1: one-iteration smoke of the parity bench against the real Electron release build (PARITY_APP_CMD overrides desktop/release/linux-unpacked/lucidagentide-desktop; ports 7950/9350): exits 0 and the result JSON has every required metric, host fields, a verified 1440x900 window, and nothing left running. Not part of make test.
+	node --check desktop/scripts/demo_parity_bench_1.mjs
+	$(BUN) run desktop/scripts/demo_parity_bench_1.mjs
+
+.PHONY: bench-parity
+bench-parity: ## Parity bench (Electron now, Rust later, same command). Usage: make bench-parity ARGS="--app-cmd <binary> --driver electron|none --label <name> --install-dir <dir> [--runs 10] [--out result.json]"
+	$(BUN) run desktop/scripts/bench_parity.mjs $(ARGS)
+
+
 .PHONY: demo-P-MINI.1
 demo-P-MINI.1: ## P-MINI.1 (ADR-0580): mini Lucid visits and sits down to type - the seated typing scene (hands alternating, lit keys), his seat on the prompt bar top and never over the prompt, the Developer's first new session of a launch always visited, another role visited at most three times a day and never within thirty minutes, and the Off / Sometimes / Always preference with the LUCID Agent role keeping him
 	$(BUN) run desktop/scripts/demo_p_mini_1.ts
