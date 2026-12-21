@@ -897,5 +897,6 @@
 //            Astra (ADR-0828), host spawns never run an exe from the child's working folder (ADR-0833), host git
 //            never enters a submodule and the registry and goal diff go through hostGit (ADR-0804), and the On
 //            agent banner stays inside the chat column and docks into the Orbit, Visualize and Knowledge World
-//            headers (ADR-0823). Quiet in What's new. PRERELEASE: never marked Latest; stable stays on 2.8.1.
+//            headers (ADR-0823), and shipped Bun binaries never load .env or bunfig.toml from their working folder
+//            (ADR-0834). Quiet in What's new. PRERELEASE: never marked Latest; stable stays on 2.8.1.
 export const APP_VERSION = "2.8.2-beta.3";
