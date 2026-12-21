@@ -139,6 +139,8 @@ export interface ChipView {
   chars?: number;
   truncated?: boolean;
   pages?: number;
+  /** P-ATTACH.2 (ADR-0836): invisible characters the engine removed before the scan. */
+  hiddenRemoved?: number;
   state: ChipState;
   reason?: string;
 }
@@ -159,6 +161,7 @@ export function chipTip(v: ChipView, retentionDays: number = ATTACH_LIMITS.reten
   else if (v.chars !== undefined) {
     if (v.pages) lines.push(`Pages: ${v.pages.toLocaleString("en-US")}`);
     lines.push(`Text: ${plural(v.chars, "character", "characters")}${v.truncated ? " (the prompt carries the first part; the agent can read the rest from the copy)" : ""}`);
+    if (v.hiddenRemoved) lines.push(`Cleaned: ${plural(v.hiddenRemoved, "invisible character", "invisible characters")} (zero-width or text-direction marks) removed before the scan`);
   }
   return tipValue(v.display || v.name, lines.join("\n"));
 }
@@ -174,6 +177,7 @@ export function viewOfStaged(a: StagedAttachment, state: ChipState = "ready"): C
   return {
     name: a.name, ext: a.ext, kind: a.kind, label: a.label, bytes: a.bytes, stagedPath: a.stagedPath, chars: a.chars, truncated: a.truncated, state,
     ...(a.sourcePath ? { sourcePath: a.sourcePath } : {}), ...(a.pages ? { pages: a.pages } : {}),
+    ...(a.hiddenRemoved ? { hiddenRemoved: a.hiddenRemoved } : {}),
   };
 }
 
@@ -678,8 +682,12 @@ export function clipboardFiles(e: ClipboardEvent): File[] {
 export function bindFileDrop(zone: HTMLElement, onFiles: (files: File[], folders: number) => void, label = "Drop files to attach"): void {
   const hasFiles = (e: DragEvent): boolean => !!e.dataTransfer?.types?.includes("Files");
   zone.dataset.dropLabel = label;
+  // P-ATTACH.2 (ADR-0836): zones nest (the chat column holds panels with their own drop). The innermost zone
+  // claims a drag by preventing its default first, and an outer zone then stands down, so one drop never
+  // lands twice and only one highlight shows.
   const on = (e: DragEvent): void => {
     if (!hasFiles(e)) return;
+    if (e.defaultPrevented) { zone.classList.remove("att-drop"); return; }
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
     zone.classList.add("att-drop");
@@ -689,7 +697,7 @@ export function bindFileDrop(zone: HTMLElement, onFiles: (files: File[], folders
   zone.addEventListener("dragleave", (e) => { if (!zone.contains(e.relatedTarget as Node | null)) zone.classList.remove("att-drop"); });
   zone.addEventListener("drop", (e) => {
     zone.classList.remove("att-drop");
-    if (!hasFiles(e) || !e.dataTransfer) return;
+    if (!hasFiles(e) || !e.dataTransfer || e.defaultPrevented) return;
     e.preventDefault();
     const items = [...e.dataTransfer.items];
     const files: File[] = [];

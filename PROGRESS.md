@@ -7178,3 +7178,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** Disarm no longer reads the arm key (it failed, leaving the job armed, while the vault could not be read); an edit that keeps a job armed is refused with the reason until the key reads. A key that cannot be read at engine start leaves registered OS tasks as they are instead of disabling them for good.
 - **stubbed:** not run on a packaged build with a really locked keyring.
 - **next:** the owed Windows wake run (`.pr771_manual_test.md`), with one start while the vault is locked.
+## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
+- **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
+- **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
+- **next:** none for themes.
+## P-ATTACH.2: drop documents anywhere on the chat; invisible formatting characters are removed before the scan (ADR-0836)
+- **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
+- **stubbed:** none.
+- **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
