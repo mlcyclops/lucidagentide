@@ -64,7 +64,7 @@ Waves run in order; everything inside a wave runs at once.
 
 | Unit | Source in `desktop/` | Lines | Target (owned) | Host |
 | --- | --- | --- | --- | --- |
-| API client | `renderer/bridge.ts`, `ndjson_stream.ts`, `swr.ts`, `stream_end.ts` | 3,600 | `lucid-api/` | r630 |
+| API client | `renderer/bridge.ts`, `ndjson_stream.ts`, `swr.ts`, `stream_end.ts` | 3,490 | `lucid-api/` | r630 |
 | Theme and kit | `renderer/styles.css` (tokens, 10 palettes), `theme.ts`, `ui.ts`, `ui_*.ts`, `popover.ts`, `tip.ts`, `toast_stack.ts`, `ctxmenu.ts`, `icons.ts`, `dom.ts`, `format.ts`, `scroll*.ts`, `palette.ts` | 13,900 with CSS | `lucid-ui-kit/src/{theme,widgets,audit}/` | r630 |
 | Markdown and math | `renderer/markdown.ts`, `md_*.ts`, `linediff.ts`, `svg_sanitize.ts`, KaTeX use | 320 plus the libraries it wraps | `lucid-ui-kit/src/markdown/` | r630 |
 | Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
@@ -82,14 +82,14 @@ rows belong to.
 
 | Area module | Source in `desktop/renderer/` (prefix globs) | Lines | Host |
 | --- | --- | --- | --- |
-| `shell` | `titlebar`, `boot_*`, `status*`, `overlays`, `settings_nav`, `platform`, `first_*`, `enter_*`, app chrome in `app.ts` | 900 plus `app.ts` share | r630 |
-| `chat` | `composer_*`, `chat_*`, `answer_*`, `queue`, `timeline`, `steps`, `tool_*`, `toolfail`, `turn_*`, `stall`, `stop_guard`, `subagent_*`, `judgment`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 3,300 plus `app.ts` share | r630 |
-| `settings` | `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*`, settings cards in `app.ts` | 2,400 plus `app.ts` share | r630 |
+| `shell` | `titlebar`, `boot_*`, `status*`, `overlays`, `settings_nav`, `platform`, `first_*`, `enter_*`, app chrome in `app.ts` | 720 plus `app.ts` share | r630 |
+| `chat` | `composer_*`, `chat_*`, `answer_*`, `queue`, `timeline`, `steps`, `tool_*`, `toolfail`, `turn_*`, `stall`, `stop_guard`, `subagent_*`, `judgment`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 2,750 plus `app.ts` share | r630 |
+| `settings` | `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*`, settings cards in `app.ts` | 2,320 plus `app.ts` share | r630 |
 | `providers` | `provider_*`, `model_*`, `local_*`, `role_*`, `relogin`, `mcp_*` | 1,640 | r630 |
 | `vault` | `vault_*`, `secret_*` | 1,330 | r630 |
-| `fleet` | `fleet_*`, `lane_*`, `agents_*`, `agent_*`, `review_*`, `mini_*` | 12,300 | r630 |
+| `fleet` | `fleet_*` (not `fleet_orbit`), `lane_*`, `agents_*`, `agent_*`, `review_*`, `mini_*` | 10,700 | r630 |
 | `ask_lucid` | `ask_*`, `dock*`, `screen_*`, `capture_*` | 2,370 | r630 |
-| `jobs` | `jobs_*`, `attention_*`, `incident_*`, `recovery_*`, `update_*`, `release_*`, `whats_*`, `about` | 1,700 | r630 |
+| `jobs` | `jobs_*`, `attention_*`, `incident_*`, `recovery_*`, `update_*`, `release_*`, `whats_*`, `about` | 1,900 | r630 |
 | `skills_plugins` | `skills_*`, `plugin_*`, `plugins_*`, `market_*`, `pack_*`, `import_*` | 3,960 | r630 |
 | `knowledge_flat` | `kg_*`, `kb_*`, `graph_*` (the flat views; the World is `lucid-scene`) | 1,920 | r630 |
 | `repo_git` | `repo_*`, `git_*`, `session_*`, `share_*` | 1,160 | r630 |
