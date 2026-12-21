@@ -133,6 +133,7 @@ function trace(): Trace[] {
 // read HOME-derived paths at module load, which must never resolve to this machine's real ones.
 const { backend } = await import("./acp_backend.ts");
 const { ACPClient } = await import("./acp.ts");
+const { flushPendingSettings } = await import("./settings_store.ts");
 
 function incidents(): { kind: string; outcome: string }[] {
   return listIncidents(INCIDENTS).map((m) => ({ kind: m.kind, outcome: m.outcome }));
@@ -159,6 +160,9 @@ afterEach(() => {
 afterAll(() => {
   backend.restart();
   resetSandboxStatus(); // spawning the real Backend publishes a sandbox posture into this shared store
+  // A reported model (FAKE_ACP_MODEL) schedules a debounced lastModel write. Land it in THIS temp settings file
+  // now: after the env is restored it would fire later against the machine's real ~/.omp.
+  flushPendingSettings();
   for (const k of ENV_KEYS) { if (ENV_BEFORE[k] === undefined) delete process.env[k]; else process.env[k] = ENV_BEFORE[k]; }
   try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* a child may still hold a file on Windows */ }
 });
