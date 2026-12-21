@@ -532,7 +532,7 @@ let starting: Promise<unknown> = Promise.resolve();
  *  endpoint, or null if it could not come up — in which case the sandbox wiring FALLS BACK to network-off
  *  (`--unshare-net`), never to raw unmediated network (fail-closed, invariant #3). Callers gate this on an
  *  ISOLATING backend + `canNetwork:true`; on a passthrough there is nothing to steer, so they skip it.
- *  P-SANDBOX.21 (ADR-0811 amendment 2): calls are serialized, so lanes starting together get the one proxy (two
+ *  P-SANDBOX.21 (ADR-0826 amendment 2): calls are serialized, so lanes starting together get the one proxy (two
  *  overlapping starts bound two sets of listeners and kept the second), and a start that fails half way (the DNS
  *  listener bound, the HTTP port taken) closes what it bound before the next caller tries. */
 export function ensureEgressProxy(o: { host?: string; dnsPort?: number; httpPort?: number; onEvent?: (e: ProxyEvent) => void } = {}): Promise<EgressProxyEndpoint | null> {

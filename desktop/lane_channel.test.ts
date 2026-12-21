@@ -75,7 +75,7 @@ describe("the engine side", () => {
     });
     expect(auth("/api/interject/pending", true)).toBe(true);
     expect(auth("/api/kg/recall", true)).toBe(true); // listed as lane-safe
-    expect(auth("/api/git/exec", true)).toBe(true); // a contained lane's only git (ADR-0811 amendment 1)
+    expect(auth("/api/git/exec", true)).toBe(true); // a contained lane's only git (ADR-0826 amendment 1)
     expect(auth("/api/sandbox/grant", true)).toBe(false);
     expect(auth("/api/security/approve", true)).toBe(false);
     expect(auth("/api/interject/pending", false)).toBe(false);

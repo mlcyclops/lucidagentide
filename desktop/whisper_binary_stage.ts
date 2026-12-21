@@ -20,6 +20,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keepWhisperMember, whisperBinarySpec } from "./whisper_binaries.ts";
+import { systemTool } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { readZipEntriesMatching } from "../harness/personal/unzip.ts";
 import { ensureDir } from "../harness/fs_dirs.ts";
 
@@ -71,7 +72,7 @@ export async function stageWhisperBinary(destDir: string, io: StageIO = {}): Pro
       try {
         const tmpArchive = join(scratch, spec.asset);
         writeFileSync(tmpArchive, archive);
-        const tar = Bun.spawnSync(["tar", "-xzf", tmpArchive, "-C", scratch]);
+        const tar = Bun.spawnSync([systemTool("tar"), "-xzf", tmpArchive, "-C", scratch]);
         if (tar.exitCode !== 0) return { ok: false, reason: `tar extract failed: ${tar.stderr.toString().slice(0, 200)}` };
         const walk = (d: string): void => {
           for (const f of readdirSync(d)) {

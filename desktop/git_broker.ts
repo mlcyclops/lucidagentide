@@ -32,7 +32,7 @@
 import { dlopen, FFIType, ptr, type Library } from "bun:ffi";
 import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { win32 as w } from "node:path";
+import { join, win32 as w } from "node:path";
 
 // ── pure policy ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -278,7 +278,7 @@ export function findRepo(cwd: string, workspace: string, io: { kind(p: string): 
   }
 }
 
-/** PURE (P-SANDBOX.21, ADR-0811 amendment 2): the folder a brokered call is confined to. A call that authenticated as a
+/** PURE (P-SANDBOX.21, ADR-0826 amendment 2): the folder a brokered call is confined to. A call that authenticated as a
  *  held lane on its channel (`laneId`) works in that lane's own folder, the only one its sandbox grants it, wherever
  *  the main workspace is; a lane this engine does not run (`laneFolder` null) has none and is refused. Any other caller
  *  (the main session, with the agent token) works in the main workspace. The cwd is checked here lexically, so the
@@ -382,9 +382,10 @@ async function run(gitExe: string, argv: string[], o: { cwd: string; env: Record
 }
 
 let hooksDir: string | null = null;
-/** An empty hooks dir in the ENGINE's temp dir, which the AppContainer cannot reach, so no hook exists. */
-function emptyHooksDir(): string {
-  if (!hooksDir) { hooksDir = w.join(tmpdir(), "lucid-git-nohooks"); mkdirSync(hooksDir, { recursive: true }); }
+/** An empty hooks dir in the ENGINE's temp dir, which the AppContainer cannot reach, so no hook exists. Exported
+ *  for host_git.ts, LUCID's own host git on agent-writable repositories. */
+export function emptyHooksDir(): string {
+  if (!hooksDir) { hooksDir = join(tmpdir(), "lucid-git-nohooks"); mkdirSync(hooksDir, { recursive: true }); }
   return hooksDir;
 }
 

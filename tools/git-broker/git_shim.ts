@@ -32,7 +32,7 @@ if (!res.ok || !body?.ok || !body.data) {
   process.exit(128);
 }
 // process.stdout/stderr, not Bun.write(Bun.stdout, ...): Bun.write truncates its target first, and on a pipe that
-// fails (EINVAL ftruncate), so every brokered call whose output was piped crashed with exit 1 (ADR-0810 amendment 1).
+// fails (EINVAL ftruncate), so every brokered call whose output was piped crashed with exit 1 (ADR-0825 amendment 1).
 const replay = (stream: NodeJS.WriteStream, b64: string | undefined): Promise<void> => {
   const bytes = Buffer.from(b64 ?? "", "base64");
   if (!bytes.length) return Promise.resolve();

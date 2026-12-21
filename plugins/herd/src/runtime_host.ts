@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { programPath } from "../../../desktop/exe_path.ts";
 import { guardRequest, MIRROR_ASSETS, MIRROR_HEADERS, MirrorFeed, readMirror, type MirrorSink } from "./gui_server.ts";
 import { connectInstance, DEFAULT_INSTANCE, STOP_WAIT_MS, stopAllInstances } from "./instance.ts";
 
@@ -29,12 +30,13 @@ type Env = Readonly<Record<string, string | undefined>>;
 
 /** The bun that runs the worker: this process when it already is Bun, else the IDE's bundled runtime
  *  (`<resources>/runtimes/bun[.exe]`, beside the Electron executable that runs this file), else the
- *  user's ~/.bun, else `bun` on PATH. */
-export function ideBun(execPath: string, platform: string, isBun: boolean, exists: (p: string) => boolean = existsSync): string {
+ *  user's ~/.bun, else `bun` on PATH by its absolute path, else null: never the bare name, which Windows
+ *  looks up in the working folder first (P-SEC.SPAWNPATH1, ADR-0833). */
+export function ideBun(execPath: string, platform: string, isBun: boolean, exists: (p: string) => boolean = existsSync, onPath: () => string | null = () => programPath("bun", process.env, platform)): string | null {
   if (isBun) return execPath;
   const exe = platform === "win32" ? "bun.exe" : "bun";
   const resources = platform === "darwin" ? join(dirname(execPath), "..", "Resources") : join(dirname(execPath), "resources");
-  return [join(resources, "runtimes", exe), join(homedir(), ".bun", "bin", exe)].find(exists) ?? exe;
+  return [join(resources, "runtimes", exe), join(homedir(), ".bun", "bin", exe)].find(exists) ?? onPath();
 }
 
 /** The IDE checkout whose node_modules client.js loads its npm packages from (the packaged
@@ -122,6 +124,11 @@ export async function runRuntimeHost(env: Env): Promise<number> {
     return closed.promise;
   }
   const bun = ideBun(process.execPath, process.platform, process.versions.bun !== undefined);
+  if (!bun) {
+    process.stderr.write("[herd] could not start the Herd server: bun is not installed (looked beside the IDE, in ~/.bun and on PATH)\n");
+    health.close();
+    return 1;
+  }
   const repo = ideRepo(process.execPath, process.platform);
   const worker: ChildProcess = spawn(bun, [join(root, "client.js"), "server", "start"], { env: workerEnv(env, data, repo), stdio: ["ignore", "inherit", "inherit"], windowsHide: true });
   const ended = Promise.withResolvers<number>();

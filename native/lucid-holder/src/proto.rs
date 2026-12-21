@@ -18,7 +18,7 @@
 //! offset (u64 LE), `P` how long to keep the agent with no client attached (u64 LE milliseconds), `K` end the
 //! agent and everything it started, then the holder.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::io::{self, Read, Write};
 
@@ -94,7 +94,7 @@ pub fn proof(token: &[u8], role: &str, nonce: &str) -> String {
 /// `n` bytes from the OS random source, in lowercase hex.
 pub fn random_hex(n: usize) -> io::Result<String> {
     let mut buf = vec![0u8; n];
-    getrandom::getrandom(&mut buf).map_err(|e| io::Error::other(e.to_string()))?;
+    getrandom::fill(&mut buf).map_err(|e| io::Error::other(e.to_string()))?;
     Ok(hex(&buf))
 }
 

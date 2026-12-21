@@ -16,17 +16,19 @@
 // uncommitted edits in the original folder are NOT in it; the spawn result says so.
 //
 // FIRST-PARTY control-plane git, like workspace.ts cloneRepo and repo_probe.ts: the engine runs host git
-// behind the loopback + token gate, never through the agent's tool gate. Every call names the repo with -C
-// and runs from the temp dir (the repo_probe rule), never prompts, and times out.
+// behind the loopback + token gate, never through the agent's tool gate. But an agent can write the repository,
+// so every call goes through host_git.ts (ADR-0804, a tightening): a repository whose config the agent's git broker
+// would refuse is refused here with the key named, and git runs with the broker's forced config, so no hook,
+// fsmonitor or config-set program runs. A worktree add runs no post-checkout hook and no smudge filter. A submodule
+// carries its own config, which host_git does not check, so status never enters one (`--ignore-submodules=dirty`)
+// and a worktree holding a populated one is not staged (see nestedRepository).
 
 import { randomBytes } from "node:crypto";
 import { existsSync, rmdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { gitExe } from "../harness/runs/sandbox_exec.ts";
+import { hostGit, hostRepoPaths } from "./host_git.ts";
 
 const GIT_TIMEOUT_MS = 60_000;
-const FORCED = ["-c", "safe.directory=*", "-c", "core.fsmonitor=false"];
 
 export interface WorktreePlan {
   /** Where the worktree is created: a sibling folder of the repo, `<repo>.lucid-worktrees/<slug>`. */
@@ -61,19 +63,11 @@ function placed(root: string, cwd: string, slug: string, branch: string): Worktr
   return { path, branch, laneCwd: inside ? join(path, sub) : path };
 }
 
-async function git(dir: string, args: string[]): Promise<{ ok: boolean; out: string; err: string }> {
-  try {
-    const p = Bun.spawn([gitExe(), ...FORCED, "-C", dir, ...args], {
-      cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    });
-    const timer = setTimeout(() => { try { p.kill(); } catch { /* already exited */ } }, GIT_TIMEOUT_MS);
-    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    clearTimeout(timer);
-    return { ok: code === 0, out: out.trim(), err: err.trim() };
-  } catch (e) {
-    return { ok: false, out: "", err: e instanceof Error ? e.message : String(e) };
-  }
+/** One host git call through host_git.ts. A refusal (the repository's config, see the header) is in `refused` and in
+ *  `err`, so every message built from `err` names the key. `writesConfig`: the call rewrites .git/config (`branch -D`). */
+async function git(dir: string, args: string[], o: { writesConfig?: boolean } = {}): Promise<{ ok: boolean; out: string; err: string; refused: string | null }> {
+  const r = await hostGit(dir, args, { timeoutMs: GIT_TIMEOUT_MS, ...o });
+  return { ok: r.ok, out: r.out.trim(), err: r.err, refused: r.refused };
 }
 
 export type WorktreeResult =
@@ -97,16 +91,16 @@ export async function createRemoteLaneWorktree(workspace: string, laneId: string
   return root ? addWorktree(root, remoteWorktreePlan(root, workspace, laneId)) : null;
 }
 
-/** The repository top level holding `cwd`, or null when it is not inside one. */
+/** The repository top level holding `cwd`, or null when it is not inside one. Only paths are read here (host_git's
+ *  rev-parse runs nothing); the config check comes with the first call that works on the repository. */
 async function repoRoot(cwd: string): Promise<string | null> {
-  const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (!top.ok || !top.out) return null;
-  // git prints forward slashes on Windows; normalize so the plan's path math matches the picked folder.
-  return process.platform === "win32" ? top.out.replace(/\//g, "\\") : top.out;
+  const found = await hostRepoPaths(cwd);
+  return "err" in found ? null : found.top;
 }
 
 async function addWorktree(root: string, plan: WorktreePlan): Promise<WorktreeResult> {
   const head = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (head.refused) return { ok: false, reason: head.refused };
   if (!head.ok) return { ok: false, code: "no-repo", reason: `the repository at "${root}" has no commits yet, so there is nothing to start a worktree from. Commit once, then spawn again.` };
   const add = await git(root, ["worktree", "add", "-b", plan.branch, plan.path, "HEAD"]);
   if (!add.ok) return { ok: false, reason: `git could not create the worktree: ${add.err.split(/\r?\n/).pop() || "unknown error"}` };
@@ -117,6 +111,22 @@ async function addWorktree(root: string, plan: WorktreePlan): Promise<WorktreeRe
  *  engine's name; the user's own identity never claims an agent's work, and no signing prompt can stall it. */
 const SNAPSHOT_IDENTITY = ["-c", "user.name=LUCID remote lane", "-c", "user.email=remote-lane@lucid.invalid", "-c", "commit.gpgsign=false"];
 
+/** A submodule or nested repository `git add -A` would look inside, relative to `dir`, or null when there is none.
+ *  `git add` runs that repository's own `git status`, which reads that repository's own config, so a filter an agent
+ *  defined there would run on this computer; unlike status and diff, add has no --ignore-submodules and honors no
+ *  forced setting that stops it, and host_git checks only the outer repository's config. A submodule counts only
+ *  when its folder holds a repository (a worktree add leaves submodules empty, and git never enters an empty one). */
+async function nestedRepository(dir: string): Promise<{ path: string | null } | { err: string }> {
+  const staged = await git(dir, ["ls-files", "--stage", "-z"]);
+  if (!staged.ok) return { err: staged.err };
+  const link = staged.out.split("\0").filter((e) => e.startsWith("160000 ")).map((e) => e.slice(e.indexOf("\t") + 1)).find((p) => existsSync(join(dir, p, ".git")));
+  if (link) return { path: link };
+  // An untracked nested repository is listed as its folder, with a trailing slash; `add -A` would make it a submodule.
+  const others = await git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (!others.ok) return { err: others.err };
+  return { path: others.out.split("\0").find((p) => p.endsWith("/")) ?? null };
+}
+
 /** ADR-0502: end a lane's worktree and KEEP its branch. Uncommitted work in the worktree (tracked changes and
  *  new files; ignored files are not work) is first committed onto the branch as one snapshot commit, so
  *  removing the folder loses nothing; only then is the worktree removed. A snapshot git refuses leaves the
@@ -125,9 +135,12 @@ const SNAPSHOT_IDENTITY = ["-c", "user.name=LUCID remote lane", "-c", "user.emai
 export async function closeLaneWorktree(wt: { root: string; path: string; branch: string }, message: string): Promise<{ ok: true; commit: string | null } | { ok: false; reason: string }> {
   let commit: string | null = null;
   if (existsSync(wt.path)) {
-    const status = await git(wt.path, ["status", "--porcelain"]);
+    const status = await git(wt.path, ["status", "--porcelain", "--ignore-submodules=dirty"]);
     if (!status.ok) return { ok: false, reason: `git could not read the worktree: ${status.err.split(/\r?\n/).pop() || "unknown error"}` };
     if (status.out) {
+      const nested = await nestedRepository(wt.path);
+      if ("err" in nested) return { ok: false, reason: `git could not list the worktree's files, so its worktree stays at ${wt.path}: ${nested.err.split(/\r?\n/).pop() || "unknown error"}` };
+      if (nested.path) return { ok: false, reason: `the worktree holds another git repository at ${nested.path}. Staging it would run that repository's own git settings on this computer, outside the sandbox, so LUCID did not snapshot the agent's work and its worktree stays at ${wt.path}. Commit or move that work from a terminal, then close the lane again.` };
       const add = await git(wt.path, ["add", "-A"]);
       const made = add.ok ? await git(wt.path, [...SNAPSHOT_IDENTITY, "commit", "--no-verify", "-q", "-m", message]) : add;
       if (!made.ok) return { ok: false, reason: `git could not commit the agent's work to ${wt.branch}, so its worktree stays at ${wt.path}: ${made.err.split(/\r?\n/).pop() || "unknown error"}` };
@@ -146,7 +159,7 @@ export async function closeLaneWorktree(wt: { root: string; path: string; branch
  *  a worktree created in the same request, which has no work in it yet; best-effort. */
 export async function removeLaneWorktree(wt: { root: string; path: string; branch: string }): Promise<void> {
   await git(wt.root, ["worktree", "remove", "--force", wt.path]);
-  await git(wt.root, ["branch", "-D", wt.branch]);
+  await git(wt.root, ["branch", "-D", wt.branch], { writesConfig: true });
   // On Windows the refused lane's child can still hold the folder as its cwd while git runs, so git drops the
   // files and the registration but leaves the empty directory. Retry the delete past that handle, then drop
   // the `.lucid-worktrees` parent if this was its last worktree (rmdir refuses a non-empty one).

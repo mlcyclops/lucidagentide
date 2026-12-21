@@ -6,10 +6,10 @@
 // truth, owner entries for clean files are pruned, and the gate refuses a sweep by owner name.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { CheckoutRegistry, parsePorcelainZ, type CheckoutSession } from "./checkout_registry.ts";
+import { CheckoutRegistry, gitDirtyPaths, parsePorcelainZ, type CheckoutSession } from "./checkout_registry.ts";
 
 let root = "";
 let other = "";
@@ -157,4 +157,45 @@ describe("parsePorcelainZ", () => {
     expect(parsePorcelainZ(out)).toEqual(["src/a.ts", "new file.md", "b.ts", "dir/c.ts"]);
     expect(parsePorcelainZ("")).toEqual([]);
   });
+});
+
+// The checkout is a session's, so its agent can write .git/config: a plain `git status` there runs the agent's
+// core.fsmonitor command or clean filter on the host. gitDirtyPaths goes through host git, which forces fsmonitor
+// off and refuses a config that defines a filter. Each case first proves plain git runs the program.
+describe("gitDirtyPaths on an agent-writable checkout", () => {
+  test("a core.fsmonitor command never runs, and a clean filter in .git/config makes it answer null without running", async () => {
+    const base = mkdtempSync(join(tmpdir(), "lucid-own-git-"));
+    try {
+      const repo = join(base, "repo");
+      mkdirSync(repo);
+      const git = (...args: string[]): void => {
+        const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd: repo, stdout: "pipe", stderr: "pipe" });
+        if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+      };
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(repo, ".gitattributes"), "*.txt filter=x\n");
+      writeFileSync(join(repo, "a.txt"), "a\n");
+      git("add", "-A");
+      git("commit", "-q", "--no-verify", "-m", "init");
+      const marker = join(base, "ran").replace(/\\/g, "/");
+      const hook = join(base, "fsmonitor.sh");
+      writeFileSync(hook, `#!/bin/sh\necho ran >> "${marker}"\nexit 1\n`);
+      chmodSync(hook, 0o755);
+      git("config", "core.fsmonitor", hook.replace(/\\/g, "/"));
+      writeFileSync(join(repo, "b.md"), "new\n");
+      expect(await gitDirtyPaths(repo)).toEqual(["b.md"]);
+      expect(existsSync(marker)).toBe(false);
+      git("status", "--porcelain");
+      expect(existsSync(marker)).toBe(true); // the fsmonitor command is real
+      rmSync(marker);
+
+      git("config", "--unset", "core.fsmonitor");
+      git("config", "filter.x.clean", `sh -c 'echo ran >> "${marker}"; cat'`);
+      utimesSync(join(repo, "a.txt"), new Date(2001, 0, 1), new Date(2001, 0, 1)); // git re-reads it
+      expect(await gitDirtyPaths(repo)).toBeNull();
+      expect(existsSync(marker)).toBe(false);
+      git("status", "--porcelain");
+      expect(existsSync(marker)).toBe(true); // the filter is real
+    } finally { rmSync(base, { recursive: true, force: true }); }
+  }, 60_000);
 });

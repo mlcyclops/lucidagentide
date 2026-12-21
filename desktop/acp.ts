@@ -14,6 +14,7 @@ import { closeSync, constants, fstatSync, ftruncateSync, mkdtempSync, openSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 // P-BROWSER.4 (ADR-0415): the `windowsHide` a spawn uses when its caller does not pass one. This module is
 // also bundled into the Node-hosted VS Code extension, so it must not import console_host.ts (bun:ffi):
@@ -182,7 +183,7 @@ export class ACPClient {
     });
   }
 
-  /** P-SANDBOX.21 (ADR-0811): start what `contain` makes of this client's spawn (a fleet lane put in the sandbox).
+  /** P-SANDBOX.21 (ADR-0826): start what `contain` makes of this client's spawn (a fleet lane put in the sandbox).
    *  A contained spawn stays console-less, like the main session's (P-BROWSER.4). */
   async startContained(contain: (spawn: { cmd: string; args: string[]; env: Record<string, string> }) => Promise<{ cmd: string; args: string[]; env: Record<string, string | undefined>; release?: () => void }>): Promise<void> {
     const s = await contain({ cmd: this.cmd, args: this.args, env: this.env });
@@ -319,7 +320,7 @@ export class ACPClient {
     this.onExit(code);
   }
 
-  /** P-SANDBOX.21 (ADR-0811 amendment 2): what to run once the agent has started, which its first stdout (or its
+  /** P-SANDBOX.21 (ADR-0826 amendment 2): what to run once the agent has started, which its first stdout (or its
    *  end) proves. A contained spawn's container runtime has read its staged request file by then, so it is deleted. */
   private afterStart: (() => void) | null = null;
   releaseAfterStart(release: (() => void) | undefined): void { this.afterStart = release ?? null; }
@@ -489,7 +490,7 @@ function taskkillTree(pid: number): Promise<boolean> {
   return new Promise((resolve) => {
     let tk: ChildProcess;
     try {
-      tk = spawn(join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      tk = spawn(system32Exe("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
     } catch {
       resolve(false);
       return;

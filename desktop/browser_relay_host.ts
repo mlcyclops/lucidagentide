@@ -27,6 +27,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path, { type PlatformPath } from "node:path";
 import type { BrowserRelayPolicy } from "./managed_config.ts";
+import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 /** The native messaging host name omp registers with Chrome and the extension connects to. */
 export const RELAY_HOST_NAME = "sh.omp.browser";
@@ -287,7 +288,7 @@ async function liveEndpoints(d: RelayHostDeps): Promise<string[]> {
 /** The manifest files that exist, in lookup order. Windows: the one the registry names. */
 async function registeredManifests(d: RelayHostDeps): Promise<{ registered: boolean; files: string[] }> {
   if (d.platform === "win32") {
-    const r = await d.run(["reg.exe", "query", RELAY_REG_KEY, "/ve"], REG_TIMEOUT_MS);
+    const r = await d.run([system32Exe("reg.exe"), "query", RELAY_REG_KEY, "/ve"], REG_TIMEOUT_MS);
     const file = r.exitCode === 0 ? parseRegDefault(r.stdout) : null;
     return { registered: !!file, files: file ? [file] : [] };
   }
@@ -387,7 +388,7 @@ async function writeHostOnly(d: RelayHostDeps, ids: readonly string[], command: 
   // then reports the host as needing repair.
   await d.removeFile(P.join(hostDir(d), launcherName(d.platform)));
   if (d.platform === "win32") {
-    const r = await d.run(["reg.exe", "add", RELAY_REG_KEY, "/ve", "/t", "REG_SZ", "/d", targets[0]!, "/f"], REG_TIMEOUT_MS);
+    const r = await d.run([system32Exe("reg.exe"), "add", RELAY_REG_KEY, "/ve", "/t", "REG_SZ", "/d", targets[0]!, "/f"], REG_TIMEOUT_MS);
     if (r.exitCode !== 0) throw new Error(`Could not register the native messaging host: ${(r.stderr || r.stdout).trim() || `reg.exe exited ${r.exitCode}`}`);
   }
 }
