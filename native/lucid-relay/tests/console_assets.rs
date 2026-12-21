@@ -1831,7 +1831,7 @@ async function intuneMain() {
   boot(Object.assign({}, base, { "GET meet/intune": intune({ tenant, client_id: app, cloud: "usgov" }) }), { hash: "#/meet/organizations" });
   for (let i = 0; i < 4; i++) await settle();
   const t2 = view();
-  for (const w of [tenant, "GCC High or DoD", app, "bundle ID com.lucid.LucidMeet", "it asks them to sign in with Microsoft", "Change the setup", "Turn off Microsoft Intune"]) {
+  for (const w of [tenant, "GCC High or DoD", app, "bundle ID com.lucid.LucidMeet", "Android package com.lucid.LucidMeet", "it asks them to sign in with Microsoft", "Intune Company Portal", "Change the setup", "Turn off Microsoft Intune"]) {
     if (!t2.includes(w)) fail("the Intune card with a tenant does not show " + JSON.stringify(w) + ":\n" + t2);
   }
   find("button", "Turn off Microsoft Intune").click();

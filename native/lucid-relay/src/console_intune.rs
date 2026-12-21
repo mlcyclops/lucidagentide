@@ -11,10 +11,12 @@ use super::console_protect::{checks, next_policy_with};
 use super::*;
 use crate::meet_org_policy as op;
 
-/// IN-1 2: the iPhone app's bundle ID the organization's Intune admin targets, and the redirect URI its app
-/// registration lists.
+/// IN-1 2: the app's bundle ID (iPhone) and package name (Android) the organization's Intune admin targets, and the
+/// redirect URIs its app registration lists: the iPhone app's, and the Android app's (MSAL's form, with the URL-encoded
+/// Base64 SHA-1 of the release signing certificate, the upload key `lucid-meet-upload`).
 pub const BUNDLE_ID: &str = "com.lucid.LucidMeet";
 pub const IOS_REDIRECT: &str = "msauth.com.lucid.LucidMeet://auth";
+pub const ANDROID_REDIRECT: &str = "msauth://com.lucid.LucidMeet/p5h%2FvWG9fFQNVJlUax7th0QmOVU%3D";
 /// IN-1 2: the registration script, run in Azure Cloud Shell (Bash) signed in to the organization's own tenant (Azure
 /// Government's for GCC High and DoD). It registers Lucid Meet as a public client of that tenant only, with the
 /// delegated "Microsoft Mobile Application Management" permission, grants the admin consent, and prints the
@@ -22,6 +24,7 @@ pub const IOS_REDIRECT: &str = "msauth.com.lucid.LucidMeet://auth";
 pub const REGISTER_SCRIPT: &str = concat!(
     "APP=$(az ad app create --display-name \"Lucid Meet (Intune)\" --sign-in-audience AzureADMyOrg ",
     "--is-fallback-public-client true --public-client-redirect-uris \"msauth.com.lucid.LucidMeet://auth\" ",
+    "\"msauth://com.lucid.LucidMeet/p5h%2FvWG9fFQNVJlUax7th0QmOVU%3D\" ",
     "--required-resource-accesses '[{\"resourceAppId\":\"0a5f63c0-b750-4f38-a71c-4fc0d58b89e2\",",
     "\"resourceAccess\":[{\"id\":\"3c7192af-9629-4473-9276-d35e4e4b36c5\",\"type\":\"Scope\"}]}]' ",
     "--query appId -o tsv) && az ad sp create --id \"$APP\" -o none && az ad app permission admin-consent --id \"$APP\" && echo \"$APP\"",
@@ -120,7 +123,7 @@ impl MeetSection {
                 })
             })
             .collect();
-        Ok(json!({"ok": true, "orgs": list, "needs": needs, "bundle_id": BUNDLE_ID, "redirect_uris": [IOS_REDIRECT], "script": REGISTER_SCRIPT}))
+        Ok(json!({"ok": true, "orgs": list, "needs": needs, "bundle_id": BUNDLE_ID, "redirect_uris": [IOS_REDIRECT, ANDROID_REDIRECT], "script": REGISTER_SCRIPT}))
     }
 
     /// GET meet/intune/tenant?name=: the Entra tenant and cloud of a Microsoft domain or tenant ID, from Microsoft's
@@ -249,6 +252,7 @@ mod tests {
             assert!(REGISTER_SCRIPT.contains(part), "{part}");
         }
         assert!(REGISTER_SCRIPT.contains(IOS_REDIRECT));
+        assert!(REGISTER_SCRIPT.contains(&format!("\"{IOS_REDIRECT}\" \"{ANDROID_REDIRECT}\" --required-resource-accesses")));
     }
 
     #[test]

@@ -5348,7 +5348,7 @@
   // requester's Meeting Hub. Turning it off removes `intune`. ----
   const INTW = {
     title: "Microsoft Intune",
-    note: "Organizations that run their phones under Microsoft Intune, including GCC, GCC High and DoD tenants, can apply their Intune app protection policies to the Lucid Meet iPhone app. People sign in with their work Microsoft account once in the app; then Intune's rules and selective wipe apply. Without this the app ignores Intune.",
+    note: "Organizations that run their phones under Microsoft Intune, including GCC, GCC High and DoD tenants, can apply their Intune app protection policies to the Lucid Meet iPhone and Android apps. People sign in with their work Microsoft account once in the app; then Intune's rules and selective wipe apply. Without this the app ignores Intune.",
     tenant: "Microsoft tenant",
     cloud: "Microsoft cloud",
     app: "App registration",
@@ -5358,8 +5358,8 @@
     published: "Published as policy version <seq>.",
     noPolicy: "This organization has no signed policy on this relay yet.",
     steps: [
-      "In the Microsoft Intune admin center, add the iOS store app with bundle ID <bundle> to an app protection policy and assign the policy to your people.",
-      "The next time Lucid Meet opens on their iPhones, it asks them to sign in with Microsoft.",
+      "In the Microsoft Intune admin center, add Lucid Meet as a custom app (iOS bundle ID <bundle>, Android package <bundle>) to an app protection policy for each platform and assign the policies to your people.",
+      "The next time Lucid Meet opens on their iPhones and Android phones, it asks them to sign in with Microsoft. Android phones also need the Intune Company Portal app from Google Play.",
     ],
     register: "Register Lucid Meet in your own tenant first. In Azure Cloud Shell (Bash), signed in to your organization's tenant (in the Azure Government portal for GCC High and DoD) as an administrator who can grant consent for the whole organization, run the command below. It registers Lucid Meet for your tenant only, grants the consent and prints the application (client) ID.",
     setUp: "Set up Microsoft Intune",
