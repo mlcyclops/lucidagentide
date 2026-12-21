@@ -37,6 +37,9 @@ mod console_protect;
 // Microsoft Intune (IN-1 9): a child module, so the policy change shares the AI save's signing.
 #[path = "console_intune.rs"]
 mod console_intune;
+// Work emails (PE-1 5): a child module, so the policy change shares the AI save's signing.
+#[path = "console_people.rs"]
+mod console_people;
 
 pub const BLOCKS_FILE: &str = "console-blocks.json";
 pub const LICENSE_FILE: &str = "license.lic";
@@ -68,7 +71,7 @@ const PEOPLE_STATES: [&str; 6] = ["online", "joined", "waiting", "approved", "in
 /// The 4.9 routes, each with its role (L1). GETs check the license themselves: the section reads in every state but
 /// none; CRL uploads, blocks, unblocks and hold placement are security actions that work in every state (2.4); bridge
 /// changes check the product themselves (turning a bridge off works in every state).
-pub static ROUTES: [RouteSpec; 82] = [
+pub static ROUTES: [RouteSpec; 84] = [
     // SC-1d (contract SC-1 2.4, 3, 7): the Capacity page (pools, nodes, the controller's decisions and recommendations,
     // the capacity policy); a signed policy is stored after a step-up (refused above the license's relays), a policy
     // the console cannot sign is saved after a step-up and signed from the admin's device (`meet.capacity.sign`, as
@@ -96,6 +99,10 @@ pub static ROUTES: [RouteSpec; 82] = [
     RouteSpec { method: "GET", path: "meet/intune", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "GET", path: "meet/intune/tenant", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
     RouteSpec { method: "POST", path: "meet/intune/policy", role: Role::Admin, action: "meet.intune.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "tenant", "client_id", "cloud", "reason"], body_max: 4096 },
+    // PE-1 5 (console_people.rs): the Work emails card; the work emails are an org policy change signed from the
+    // admin's device, as `intune` is (the whole signed policy fits in 64 KiB, so its `people` does too)
+    RouteSpec { method: "GET", path: "meet/people/emails", role: Role::Admin, action: "", target: "-", stepup: false, need: Need::Any, security: false, keys: &[], body_max: 0 },
+    RouteSpec { method: "POST", path: "meet/people/policy", role: Role::Admin, action: "meet.people.policy", target: "org", stepup: true, need: Need::Product, security: false, keys: &["org", "people", "reason"], body_max: crate::console::BODY_MAX },
     // TH-1 6: the organization's brand for the guest portal and the web sign-in (meet_brand.rs); setting it needs the
     // product license, going back to the standard theme works in every state. The logo comes as JSON {type, data
     // (base64), remove}: console POSTs are JSON.
@@ -1636,6 +1643,7 @@ impl MeetSection {
             "meet.ownnet.policy" => Self::ownnet_policy_run(&relay, &p, &who.principal, t),
             "meet.protect.policy" => Self::protect_policy_run(&relay, &p, &who.principal, t),
             "meet.intune.policy" => Self::intune_policy_run(&relay, &p, &who.principal, t),
+            "meet.people.policy" => Self::people_policy_run(&relay, &p, &who.principal, t),
             "meet.files.start" => {
                 relay.console.start_files_now().map_err(|why| stale(&why))?;
                 let f = relay.console.files();
@@ -2042,6 +2050,8 @@ impl ProductSection for MeetSection {
             ("GET", "meet/intune") => read(Self::intune_view(&relay, call)),
             ("GET", "meet/intune/tenant") => read(Self::intune_tenant(call)),
             ("POST", "meet/intune/policy") => Self::intune_policy(&relay, call),
+            ("GET", "meet/people/emails") => read(Self::people_view(&relay, call)),
+            ("POST", "meet/people/policy") => Self::people_policy(&relay, call),
             _ => Err(not_found("page")),
         }
     }
@@ -2167,7 +2177,8 @@ struct AiSave {
     step: ai::SignStep,
     request: String,
     /// Which page's save it is: `ai` (map, then policy), or the policy alone (`policy_save_start`): `ownnet`
-    /// (console_ownnet.rs), `protect` (console_protect.rs) or `intune` (console_intune.rs).
+    /// (console_ownnet.rs), `protect` (console_protect.rs), `intune` (console_intune.rs) or `people`
+    /// (console_people.rs).
     what: &'static str,
 }
 
@@ -4048,6 +4059,33 @@ mod tests {
         assert_eq!((refused.code, refused.message), ("stale", stale(console_ownnet::NO_POLICY).message));
         let params = json!({"org": "acme", "intune": intune, "reason": "phones", "base": 4});
         let run = Approved { action: "meet.intune.policy", target: "acme", params: &params, requested_by: "ann@x.org", approved_by: Some("bob@x.org"), t: T0 };
+        assert_eq!(section.execute(&run).err().unwrap().message, stale(console_ownnet::MOVED).message);
+        assert!(ai_state(&relay).lock().saves.is_empty());
+    }
+
+    /// PE-1 5: the Work emails card reads for an admin; a change needs the step-up, `people` (null removes it) and a
+    /// signed policy, and an approved change whose policy moved is refused.
+    #[test]
+    fn people_reads_and_changes_the_work_emails_through_a_second_admin() {
+        let (relay, section) = fixture(&["ann@x.org", "bob@x.org"]);
+        let v = match call(&section, "GET", "meet/people/emails", "", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).unwrap() {
+            SectionAnswer::Read(v) => v,
+            _ => panic!("a read"),
+        };
+        assert_eq!((v["ok"].as_bool(), v["orgs"].clone()), (Some(true), json!([])));
+        assert_eq!(v["needs"].as_str(), Some(crate::meet_org_policy::PEOPLE_NEEDS), "no minimum app versions yet: the gate sentence");
+        assert_eq!(call(&section, "GET", "meet/people/emails", "org=acme", Value::Null, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap().code, "invalid");
+        assert_eq!((spec("GET", "meet/people/emails").role, spec("POST", "meet/people/policy").role), (Role::Admin, Role::Admin));
+        assert!(spec("POST", "meet/people/policy").stepup && matches!(spec("POST", "meet/people/policy").need, Need::Product));
+        assert_eq!(spec("POST", "meet/people/policy").action, "meet.people.policy");
+        let missing = call(&section, "POST", "meet/people/policy", "", json!({"org": "acme", "reason": "work emails"}), "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((missing.code, missing.message), ("invalid", console_people::PEOPLE_FIELD.to_string()));
+        let people = json!({"emails": {"ann@gmail.com": "ann@x.org"}, "hide_principal": true});
+        let change = json!({"org": "acme", "people": people.clone(), "reason": "work emails"});
+        let refused = call(&section, "POST", "meet/people/policy", "", change, "ann@x.org", true, LicenseState::Valid, T0).err().unwrap();
+        assert_eq!((refused.code, refused.message), ("stale", stale(console_ownnet::NO_POLICY).message));
+        let params = json!({"org": "acme", "people": people, "reason": "work emails", "base": 4});
+        let run = Approved { action: "meet.people.policy", target: "acme", params: &params, requested_by: "ann@x.org", approved_by: Some("bob@x.org"), t: T0 };
         assert_eq!(section.execute(&run).err().unwrap().message, stale(console_ownnet::MOVED).message);
         assert!(ai_state(&relay).lock().saves.is_empty());
     }

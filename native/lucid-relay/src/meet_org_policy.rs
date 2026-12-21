@@ -52,8 +52,31 @@ const TOP_KEYS: &[&str] = &[
     "v", "org", "label", "domains", "seq", "issued", "expires", "admins", "archive", "archive_reviewers", "apps",
     "workflows", "external_archives", "external_apps", "retention", "identity", "notify", "video", "ai", "storage", "sharing",
     "lan_scope", "watch", "guests", "web_devices", "own_network_chat", "identity_cutover", "gifs", "protect", "backup",
-    "backup_passkey", "intune",
+    "backup_passkey", "intune", "people",
 ];
+/// PE-1 1 and 2 (MeetingHubaddon docs/people/contract.md): admin-set work emails shown on profiles,
+/// `{"emails": {"<principal>": "<work email>"}, "hide_principal": true}`. Devices act on it.
+pub const PEOPLE_MAX: usize = 200;
+const PEOPLE_KEYS: &[&str] = &["emails", "hide_principal"];
+const PEOPLE_EMAIL_MAX: usize = 254;
+const PEOPLE_GUEST: &str = "guest.invalid";
+pub const PEOPLE_SHAPE: &str = "people must be an object with emails and an optional hide_principal";
+pub const PEOPLE_HIDE: &str = "people.hide_principal must be true or false";
+pub const PEOPLE_COUNT: &str = "people.emails must list 1 to 200 people";
+pub const PEOPLE_PRINCIPAL: &str = "people.emails keys must be lower-case person addresses";
+/// `{principal}` and `{org}` (the org the root assigned the principal's domain to).
+pub const PEOPLE_FOREIGN: &str = "{principal} belongs to {org}";
+pub const PEOPLE_EMAIL: &str = "a work email must be a lower-case address at one of this policy's domains";
+pub const PEOPLE_SAME: &str = "a work email must differ from its person's address";
+pub const PEOPLE_DUPLICATE: &str = "each work email may be listed once";
+/// PE-1 2, signer and relay only: `{principal}` and `{org}` (the other org whose current policy lists it).
+pub const PEOPLE_CLAIMED: &str = "{principal} already has a work email in {org}'s policy";
+/// PE-1 5, the Admin Console only: `{email}` is a principal the relay knows.
+pub const PEOPLE_COLLIDES: &str = "{email} is the sign-in address of another person";
+/// PE-1 3: the release of each app that first reads `people` (older apps refuse the whole policy).
+pub const PEOPLE_CLIENTS: &[(&str, &str)] = &[("hub", "0.99.8"), ("ios", "0.99.8"), ("android", "0.99.8")];
+pub const PEOPLE_NEEDS: &str =
+    "Work emails can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
 /// IN-1 3 (MeetingHubaddon docs/protect/contract-in1.md): the organization's own Entra tenant, its own app
 /// registration and its Microsoft cloud, for Microsoft Intune app protection on the phones:
 /// `{"tenant": "<lowercase GUID>", "client_id": "<lowercase GUID>", "cloud": "public" | "usgov"}`. Devices act on it.
@@ -1816,6 +1839,70 @@ fn protect_version_ok(s: &str) -> bool {
     parts.len() <= 3 && parts.iter().all(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// PE-1 2: rules 1 to 8 in order over `domains` (this policy's) and the root's `org_domains`; rule 5 is a refusal,
+/// the others are shape errors. Keys are checked in sorted order.
+fn check_people(v: &Value, domains: &[&str], terms: &SignerTerms) -> Result<(), PolicyError> {
+    // 1
+    let p = v.as_object().filter(|p| p.keys().all(|k| PEOPLE_KEYS.contains(&k.as_str()))).ok_or_else(|| bad(PEOPLE_SHAPE))?;
+    let emails = p.get("emails").and_then(Value::as_object).ok_or_else(|| bad(PEOPLE_SHAPE))?;
+    // 2
+    if p.get("hide_principal").is_some_and(|h| !h.is_boolean()) {
+        return Err(bad(PEOPLE_HIDE));
+    }
+    // 3
+    if !(1..=PEOPLE_MAX).contains(&emails.len()) {
+        return Err(bad(PEOPLE_COUNT));
+    }
+    let mut people: Vec<(&str, &Value)> = emails.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    people.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    // 4 (no newline anywhere: re_core accepts one trailing newline like Python's `$`, Swift and Kotlin do not)
+    for (principal, _) in &people {
+        if principal.contains('\n') || !split_principal(principal).is_ok_and(|(_, d)| !d.starts_with(APPS_PREFIX) && d != PEOPLE_GUEST) {
+            return Err(bad(PEOPLE_PRINCIPAL));
+        }
+    }
+    // 5
+    for (principal, _) in &people {
+        let domain = principal.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+        let holder = terms.org_of(domain);
+        if !domains.contains(&domain) && !holder.is_empty() {
+            return Err(refused(&PEOPLE_FOREIGN.replace("{principal}", principal).replace("{org}", &holder)));
+        }
+    }
+    // 6
+    for (_, email) in &people {
+        let ok = email.as_str().is_some_and(|e| {
+            !e.contains('\n') && e.chars().count() <= PEOPLE_EMAIL_MAX && split_principal(e).is_ok_and(|(_, d)| !d.starts_with(APPS_PREFIX) && domains.contains(&d))
+        });
+        if !ok {
+            return Err(bad(PEOPLE_EMAIL));
+        }
+    }
+    // 7
+    if people.iter().any(|(principal, email)| email.as_str() == Some(*principal)) {
+        return Err(bad(PEOPLE_SAME));
+    }
+    // 8
+    let mut seen: HashSet<&str> = HashSet::new();
+    if !people.iter().filter_map(|(_, e)| e.as_str()).all(|e| seen.insert(e)) {
+        return Err(bad(PEOPLE_DUPLICATE));
+    }
+    Ok(())
+}
+
+/// PE-1 2, signer and relay only: the PEOPLE_CLAIMED words for the first principal (sorted) of this policy's
+/// `people.emails` that another org's current (unexpired) policy already lists; None when there is none.
+pub fn people_claimed<'a>(policy: &Obj, others: impl Iterator<Item = &'a Obj>, now: f64) -> Option<String> {
+    let mine = policy.get("people").and_then(|x| x.get("emails")).and_then(Value::as_object)?;
+    let others: Vec<&Obj> = others.filter(|o| o.get("org") != policy.get("org") && !expired(o, now)).collect();
+    let mut principals: Vec<&String> = mine.keys().collect();
+    principals.sort_unstable();
+    principals.into_iter().find_map(|principal| {
+        let holder = others.iter().find(|o| o.get("people").and_then(|x| x.get("emails")).and_then(Value::as_object).is_some_and(|e| e.contains_key(principal.as_str())))?;
+        Some(PEOPLE_CLAIMED.replace("{principal}", principal).replace("{org}", &pj::s(holder, "org")))
+    })
+}
+
 /// AP-1 section 2.1: the shape first, then the fields in table order; the first failure is the sentence.
 fn check_protect(v: &Value) -> Res<()> {
     let p = v.as_object().filter(|p| !p.is_empty() && p.keys().all(|k| PROTECT_KEYS.contains(&k.as_str()))).ok_or(PROTECT_SHAPE)?;
@@ -2081,6 +2168,9 @@ pub fn check_policy_fields(policy: &Value, terms: &SignerTerms, sharing_fields: 
         if !ok {
             return Err(bad(INTUNE_SHAPE));
         }
+    }
+    if let Some(x) = p.get("people") {
+        check_people(x, &domains, terms)?;
     }
     if let Some(a) = p.get("ai") {
         check_ai(a, terms)?;
@@ -3639,9 +3729,9 @@ pub const BACKUP_CLIENTS: &[(&str, &str)] = &[("hub", "0.99.8"), ("ios", "0.99.8
 pub const BACKUP_NEEDS: &str =
     "Message backup can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
 /// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1, GF-1 section 3,
-/// FE-1p 3.4, AP-1 section 2.2, MV-2d section 4, MV-2 contract 10 and IN-1 3: each gated key, the app releases that
-/// first read it (older devices refuse unknown keys), and the refusal. Each row names its own apps.
-const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 12] = [
+/// FE-1p 3.4, AP-1 section 2.2, MV-2d section 4, MV-2 contract 10, IN-1 3 and PE-1 3: each gated key, the app
+/// releases that first read it (older devices refuse unknown keys), and the refusal. Each row names its own apps.
+const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 13] = [
     ("notify", &[("hub", "0.97.0"), ("ios", "0.97.0")], NOTIFY_TOO_SOON),
     ("video", &[("hub", "0.98.0"), ("ios", "0.98.0")], VIDEO_TOO_SOON),
     ("lan_scope", &[("hub", "0.98.0"), ("ios", "0.98.0")], LAN_SCOPE_TOO_SOON),
@@ -3654,6 +3744,7 @@ const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 12] = [
     ("backup", BACKUP_CLIENTS, BACKUP_NEEDS),
     ("backup_passkey", BACKUP_CLIENTS, BACKUP_NEEDS),
     ("intune", BACKUP_CLIENTS, INTUNE_NEEDS),
+    ("people", PEOPLE_CLIENTS, PEOPLE_NEEDS),
 ];
 
 /// client_gate: a policy with a key in CLIENT_GATES is signed only once the relay's minimums (`min_client` and the
@@ -4569,6 +4660,11 @@ impl Store {
         if domain_claimed(&v.policy, others, now) {
             return Err(refused(DOMAIN_REFUSED));
         }
+        // PE-1 2: a principal another org's current policy already lists in `people.emails`
+        let others = self.newest.iter().filter(|(o, _)| **o != v.org).map(|(_, n)| &n.policy);
+        if let Some(words) = people_claimed(&v.policy, others, now) {
+            return Err(PolicyError::Refused(words));
+        }
         self.newest.insert(v.org.clone(), v.clone());
         self.by_hash.insert(v.hash.clone(), v.wire.clone());
         self.book.supersede(&v.org, v.seq);
@@ -5230,6 +5326,70 @@ mod tests {
         ] {
             assert_eq!(check(json!({ "intune": wrong })), INTUNE_SHAPE);
         }
+        // PE-1 2: people, rules 1 to 8 in order, gated at 0.99.8 on every app
+        let ok = json!({"emails": {"enrique.mertins@gmail.com": "enrique@acme.com", "nick@acme.com": "nicholas@acme.com"}});
+        assert_eq!(check(json!({ "people": ok })), "");
+        assert_eq!(check(json!({"people": {"emails": {"ann@icloud.com": "ann@acme.com"}, "hide_principal": true}})), "");
+        assert_eq!(check(json!({"people": {"emails": {"ann@icloud.com": "ann@acme.com"}, "hide_principal": false}})), "");
+        let mut p = base.clone();
+        p.insert("people".into(), ok.clone());
+        assert_eq!(check_policy(&Value::Object(p.clone()), &high), Ok(()));
+        let gated = Value::Object(p);
+        assert_eq!(client_gate(Some(&gated), &mins(json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.8"}))), Ok(()));
+        for early in [json!({}), json!({"hub": "0.99.8", "ios": "0.99.8"}), json!({"hub": "0.99.8", "ios": "0.99.7.5", "android": "0.99.8"})] {
+            assert_eq!(client_gate(Some(&gated), &mins(early)).unwrap_err(), PEOPLE_NEEDS);
+        }
+        let one = |principal: &str, email: Value| json!({"emails": { principal: email }});
+        let many: Obj = (0..=PEOPLE_MAX).map(|i| (format!("p{i}@gmail.com"), json!(format!("p{i}@acme.com")))).collect();
+        for (people, words) in [
+            (json!("x"), PEOPLE_SHAPE),
+            (json!({}), PEOPLE_SHAPE),
+            (json!({"emails": []}), PEOPLE_SHAPE),
+            (json!({"emails": {"a@gmail.com": "a@acme.com"}, "extra": 1}), PEOPLE_SHAPE),
+            (json!({"emails": {"a@gmail.com": "a@acme.com"}, "hide_principal": "yes"}), PEOPLE_HIDE),
+            (json!({"emails": {}, "hide_principal": 1}), PEOPLE_HIDE),
+            (json!({"emails": {}}), PEOPLE_COUNT),
+            (json!({ "emails": many }), PEOPLE_COUNT),
+            (one("Ann@gmail.com", json!("ann@acme.com")), PEOPLE_PRINCIPAL),
+            (one("ann", json!("ann@acme.com")), PEOPLE_PRINCIPAL),
+            (one("bot@apps.acme.com", json!("bot@acme.com")), PEOPLE_PRINCIPAL),
+            (one("guest-0123456789abcdef@guest.invalid", json!("g@acme.com")), PEOPLE_PRINCIPAL),
+            // a trailing newline (which re_core lets through, as Python's `$` does) is refused on every platform
+            (one("ann@gmail.com\n", json!("ann@acme.com")), PEOPLE_PRINCIPAL),
+            (one("ann\n@gmail.com", json!("ann@acme.com")), PEOPLE_PRINCIPAL),
+            (one("ann@gmail.com", json!("ann@acme.com\n")), PEOPLE_EMAIL),
+            (one("ann@gmail.com", json!("ann@beta.com")), PEOPLE_EMAIL),
+            (one("ann@gmail.com", json!("Ann@acme.com")), PEOPLE_EMAIL),
+            (one("ann@gmail.com", json!("ann@apps.acme.com")), PEOPLE_EMAIL),
+            (one("ann@gmail.com", json!(format!("{}@acme.com", "a".repeat(250)))), PEOPLE_EMAIL),
+            (one("ann@gmail.com", json!(1)), PEOPLE_EMAIL),
+            (one("ann@acme.com", json!("ann@acme.com")), PEOPLE_SAME),
+            (json!({"emails": {"a@gmail.com": "x@acme.com", "b@gmail.com": "x@acme.com"}}), PEOPLE_DUPLICATE),
+        ] {
+            assert_eq!(check(json!({ "people": people })), words, "{people}");
+        }
+        // rule 5 is a refusal naming the org that holds the principal's domain; the first failing key in sorted order
+        let foreign = |people: Value| {
+            let mut p = base.clone();
+            p.insert("people".into(), people);
+            check_policy(&Value::Object(p), &terms).unwrap_err()
+        };
+        assert_eq!(foreign(one("bob@beta.com", json!("bob@acme.com"))), PolicyError::Refused("bob@beta.com belongs to beta".into()));
+        assert_eq!(
+            foreign(json!({"emails": {"zed@beta.com": "z@acme.com", "amy@beta.com": "Bad"}})),
+            PolicyError::Refused("amy@beta.com belongs to beta".into())
+        );
+        // PEOPLE_CLAIMED: another org's current policy already lists the principal; an expired one or the same org's does not count
+        let now = 1_796_000_000.0;
+        let mine = json!({"org": "acme", "people": {"emails": {"zed@gmail.com": "z@acme.com", "ann@gmail.com": "a@acme.com"}}});
+        let theirs = json!({"org": "beta", "expires": 1_796_000_100, "people": {"emails": {"zed@gmail.com": "z@beta.com", "ann@gmail.com": "a@beta.com"}}});
+        let old = json!({"org": "gamma", "expires": 1_795_000_000, "people": {"emails": {"ann@gmail.com": "a@gamma.com"}}});
+        let same = json!({"org": "acme", "expires": 1_796_000_100, "people": {"emails": {"ann@gmail.com": "a@acme.com"}}});
+        let mine = mine.as_object().unwrap();
+        let claimed = |others: &[&Value]| people_claimed(mine, others.iter().map(|o| o.as_object().unwrap()), now);
+        assert_eq!(claimed(&[&theirs]).as_deref(), Some("ann@gmail.com already has a work email in beta's policy"));
+        assert_eq!(claimed(&[&old, &same]), None);
+        assert_eq!(people_claimed(&Obj::new(), [theirs.as_object().unwrap()].into_iter(), now), None);
         // GF-1 sections 2, 3 and 6: gifs
         for ok in [
             json!({"giphy": "off"}),

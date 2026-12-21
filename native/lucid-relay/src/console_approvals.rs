@@ -184,6 +184,9 @@ fn summary(action: &str, target: &str, params: &Value) -> String {
         "meet.ai.save" => format!("Save the AI settings of {target}"),
         "meet.ai.approve" => format!("Approve the AI model card {target}"),
         "meet.api.save" => format!("Save the API settings of {target}"),
+        // PE-1 5: the Work emails card
+        "meet.people.policy" if params.get("people").is_some_and(Value::is_null) => format!("Remove the work emails of {target}"),
+        "meet.people.policy" => format!("Change the work emails of {target}"),
         _ => format!("{action} {target}"),
     }
 }

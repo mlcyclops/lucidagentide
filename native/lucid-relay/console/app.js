@@ -5437,11 +5437,83 @@
     return [panel(INTW.title, el("p", null, INTW.note), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
       ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
   }
+  // ---- Work emails (PE-1 5): each organization's admins show people's work emails on their profiles in place of
+  // their sign-in addresses (personal accounts many people keep for TestFlight). The rows and the switch are the
+  // organization's next policy (`people`), approved by a second admin and signed on the requester's Meeting Hub.
+  // Removing the last row removes `people`. ----
+  const PEOW = {
+    title: "Work emails",
+    note: "Show a work email on the profiles of people who sign in with another address, such as a personal account. Every device checks the organization's signed policy before it shows a work email. The work email must be at one of the organization's domains.",
+    principal: "Sign-in address",
+    email: "Work email",
+    hide: "Hide personal sign-in addresses",
+    hideNote: "Profiles, lists and search show only the work email. People still see their own sign-in address, and the Admin Console always shows it.",
+    on: "On",
+    off: "Off",
+    none: "No work emails yet.",
+    waiting: "Waiting for an admin to approve on their Meeting Hub",
+    published: "Published as policy version <seq>.",
+    noPolicy: "This organization has no signed policy on this relay yet.",
+    add: "Add a work email",
+    remove: "Remove",
+    change: "Change hiding",
+    principalHint: "The address the person signs in with, like name@gmail.com.",
+    emailHint: "Their address at one of the organization's domains.",
+    addDlg: { title: "Add a work email for <org>?", body: ["The organization's policy shows the work email once your Meeting Hub signs it."], button: ["Ask for approval"] },
+    removeDlg: { title: "Remove the work email of <person>?", body: ["Their profile shows their sign-in address again once your Meeting Hub signs the policy."], button: ["Ask for approval"] },
+    changeDlg: { title: "Change the work emails of <org>?", body: ["The organization's policy has the new setting once your Meeting Hub signs it."], button: ["Ask for approval"] },
+  };
+  // The `people` value of `emails` (principal to work email) and the switch: null once no row is left.
+  function peopleOf(emails, hide) {
+    if (!Object.keys(emails).length) return null;
+    return hide ? { emails, hide_principal: true } : { emails };
+  }
+  // One change of the rows or the switch: `kind` is add, remove (of `principal`) or change.
+  function peopleChange(o, kind, principal) {
+    const org = o.label || o.id;
+    const now = o.people || {};
+    const spec = kind === "add" ? PEOW.addDlg : kind === "remove" ? PEOW.removeDlg : PEOW.changeDlg;
+    confirmDialog({
+      spec, vals: { org, person: principal || "" }, name: org, id: o.id, two: true, danger: kind === "remove",
+      fields: (kind === "add" ? [{ key: "principal", label: PEOW.principal, note: PEOW.principalHint }, { key: "email", label: PEOW.email, note: PEOW.emailHint }] : [])
+        .concat([{ kind: "switch", key: "hide", label: PEOW.hide, value: !!now.hide_principal, notes: () => [PEOW.hideNote] }, { kind: "reason" }]),
+      run: (v) => {
+        const rows = Object.assign({}, now.emails || {});
+        if (kind === "add") rows[String(v.principal || "").trim().toLowerCase()] = String(v.email || "").trim().toLowerCase();
+        if (kind === "remove") delete rows[principal];
+        return post("meet/people/policy", { org: o.id, people: peopleOf(rows, v.hide), reason: v.reason }, { action: "meet.people.policy", target: o.id });
+      },
+    });
+  }
+  function peopleCards(d) {
+    if (!d) return [];
+    const cards = (d.orgs || []).map((o) => {
+      const saving = o.saving || [];
+      const last = (o.results || []).slice(-1)[0];
+      const now = o.people || {};
+      const rows = Object.keys(now.emails || {}).sort().map((p) => ({ principal: p, email: now.emails[p] }));
+      const admin = isAdmin() && o.policy;
+      return sub(o.label || o.id,
+        o.policy ? null : banner("warn", MSG.sev.warn, PEOW.noPolicy),
+        saving.length ? banner("info", MSG.sev.info, PEOW.waiting) : last ? el("p", null, fillText(PEOW.published, { seq: last.seq })) : null,
+        dataTable({
+          caption: PEOW.title, rows, empty: PEOW.none, text: (r) => [r.principal, r.email].join(" "), name: (r) => r.principal,
+          cols: [{ key: "principal", label: PEOW.principal, cell: (r) => code(r.principal) }, { key: "email", label: PEOW.email, cell: (r) => code(r.email) }],
+          actions: (r) => (admin ? [{ label: PEOW.remove, run: () => peopleChange(o, "remove", r.principal) }] : []),
+        }),
+        pairs([[PEOW.hide, now.hide_principal ? PEOW.on : PEOW.off]]),
+        admin ? btn(PEOW.add, () => peopleChange(o, "add"), "primary") : null,
+        admin && rows.length ? btn(PEOW.change, () => peopleChange(o, "change")) : null);
+    });
+    return [panel(PEOW.title, el("p", null, PEOW.note), d.needs ? banner("warn", MSG.sev.warn, u(d.needs)) : null,
+      ...(cards.length ? cards : [emptyLine(MSG.noneYet)]))];
+  }
   pages.meet_organizations = async () => {
-    const [d, inv, protect, intune] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
-      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null, isAdmin() ? api("GET", "meet/intune").catch(() => null) : null]);
+    const [d, inv, protect, intune, people] = await Promise.all([api("GET", "meet/organizations"), isAdmin() ? orgInventory().catch((e) => (String(e && e.message).includes("already retired") ? { retired: true } : { error: e })) : { error: null },
+      isAdmin() ? api("GET", "meet/protect").catch(() => null) : null, isAdmin() ? api("GET", "meet/intune").catch(() => null) : null,
+      isAdmin() ? api("GET", "meet/people/emails").catch(() => null) : null]);
     const migration = inv.error !== undefined ? (inv.error ? [pageError(inv.error)] : []) : orgMigration(inv);
-    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), ...intuneCards(intune), panel(null, dataTable({
+    return [head(PAGE_LABEL.meet.organizations), help("help.meet-policies"), ...migration, ...protectCards(protect), ...intuneCards(intune), ...peopleCards(people), panel(null, dataTable({
       caption: PAGE_LABEL.meet.organizations, rows: d.organizations || [], empty: W["empty.organizations"], text: (o) => [o.id, o.label].join(" "), name: (o) => o.label || o.id,
       cols: [{ key: "label", label: "Organization", cell: (o) => u(o.label || o.id) }, { key: "id", label: W["dialog.id"], cell: (o) => code(o.id) }, { key: "members", label: "Members" },
         { key: "bridgesOn", label: "Bridges", cell: (o) => onOff(o.bridgesOn) }, { key: "orgAdmins", label: "Org admins" },

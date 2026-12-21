@@ -811,6 +811,14 @@ fn intune_card_shows_the_registration_looks_up_the_tenant_and_posts_the_change()
 }
 
 #[test]
+fn people_card_lists_the_work_emails_and_posts_each_change() {
+    // PE-1 5 in the DOM double: the card with no rows and with two, Add with the hide switch (the typed sign-in
+    // address trimmed and lowercased), Remove keeping the other row and the switch, and the last row's removal
+    // posting a null `people`.
+    run_harness("people", "");
+}
+
+#[test]
 fn settings_api_and_exports_render_and_a_secret_is_shown_once() {
     // API-1 7.3 (API-1a6) in the DOM double, from the spec's answer shapes of GET settings/api and GET settings/exports:
     // the API access page (org chips, state, staged changes with the signing state, clients, scrape tokens, grace,
@@ -1938,6 +1946,89 @@ async function intuneMain() {
   if (posted() !== JSON.stringify({ org: "acme", tenant: null, reason: "phones" })) fail("Turn off posted " + posted());
   if (view().includes("\u2014") || view().includes("\u2013")) fail("a long dash on the Organizations page");
   console.log("intune: Microsoft Intune card ok");
+}
+
+// ---- PE-1 5: the Work emails card on the Organizations page ----
+async function peopleMain() {
+  const host = { host: "relay.acme.example", version: "0.99.8", uptimeSeconds: 100, fips: false };
+  const me = {
+    ok: true, product: "meet", profile: "standard", origin: "https://relay.acme.example", relay: host,
+    sections: ["overview", "meet", "approvals", "admins"], idle: { minutes: 15, maxHours: 12 },
+    user: { email: "ann@acme.example", role: "admin", rights: "admin", rightsWhy: null, state: "active", breakGlass: false,
+      methods: { webauthn: [], password: false, totp: false }, mustSetPassword: false, sessions: 1, mail: [] },
+  };
+  const org = (p) => ({ id: "acme", label: "Acme", policy: true, seq: 4, domains: ["acme.example"], people: p, saving: [], results: [] });
+  const people = (p) => ({ ok: true, orgs: [org(p)], needs: null });
+  const base = {
+    "GET me": me, "GET settings": { ok: true, twoPerson: "on", profile: "standard", links: [] }, "GET banner": { ok: true, banner: null },
+    "GET overview": { ok: true, product: "meet", relay: host, cards: [], attention: [], approvals: { waiting: 0, mine: 0 }, requests: { waiting: 0 }, links: [], banners: [] },
+    "GET meet/organizations": { ok: true, organizations: [{ id: "acme", label: "Acme", members: 3, bridgesOn: false, orgAdmins: 1, policy: { seq: 4, issued: 1763290000000 } }] },
+    "GET meet/organizations/inventory": { ok: true, rows: [], counts: {} },
+    "GET meet/protect": { ok: true, orgs: [], needs: null },
+    "GET meet/intune": { ok: true, orgs: [], needs: null, bundle_id: "com.lucid.LucidMeet", redirect_uris: [], script: "" },
+    "GET meet/people/emails": people(null),
+    "POST stepup/begin": { ok: true, ceremony: "c1", totp: true, publicKey: {} },
+  };
+  const submit = async () => {
+    doc.getElementById("confirm-fields").querySelectorAll("textarea").find((e) => e.getAttribute("data-key") === "reason").value = "work emails";
+    doc.getElementById("confirm-go").click();
+    for (let i = 0; i < 4; i++) await settle();
+    if (doc.getElementById("code-dlg").open) {
+      doc.getElementById("code-input").value = "123456";
+      doc.getElementById("code-go").click();
+      for (let i = 0; i < 6; i++) await settle();
+    }
+  };
+  const posted = () => {
+    const sent = calls.filter((x) => x.route === "POST meet/people/policy").slice(-1)[0];
+    if (!sent) fail("nothing was posted to meet/people/policy: " + calls.map((x) => x.route).join(", "));
+    if (!sent.body.stepup) fail("the change was posted without a step-up");
+    const body = Object.assign({}, sent.body);
+    delete body.stepup;
+    return JSON.stringify(body);
+  };
+  const field = (label) => {
+    const l = doc.getElementById("confirm-fields").querySelectorAll("label").find((x) => x.textContent === label);
+    if (!l) fail("the work email dialog has no field " + JSON.stringify(label));
+    return doc.getElementById(l.getAttribute("for"));
+  };
+  // none yet: the card says so and offers Add; the row, typed with spaces and capitals, and the switch are the change
+  boot(base, { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  const t1 = view();
+  for (const w of ["Work emails", "No work emails yet.", "Hide personal sign-in addresses", "Add a work email"]) {
+    if (!t1.includes(w)) fail("the Organizations page does not show " + JSON.stringify(w) + ":\n" + t1);
+  }
+  if (t1.includes("Change hiding")) fail("Change hiding is offered with no work emails");
+  find("button", "Add a work email").click();
+  await settle();
+  field("Sign-in address").value = " Enrique.Mertins@gmail.com ";
+  field("Work email").value = "enrique@acme.example";
+  const sw = doc.querySelectorAll('input[role="switch"]');
+  if (sw.length !== 1 || sw[0].checked) fail("the hide switch is missing or on while the policy does not hide");
+  sw[0].checked = true;
+  await submit();
+  if (posted() !== JSON.stringify({ org: "acme", people: { emails: { "enrique.mertins@gmail.com": "enrique@acme.example" }, hide_principal: true }, reason: "work emails" })) fail("Add posted " + posted());
+  // two rows, hidden: the table lists both; Remove keeps the other row and the switch; removing the last row removes `people`
+  const two = { emails: { "nick@gmail.com": "nick@acme.example", "enrique.mertins@gmail.com": "enrique@acme.example" }, hide_principal: true };
+  boot(Object.assign({}, base, { "GET meet/people/emails": people(two) }), { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  const t2 = view();
+  for (const w of ["enrique.mertins@gmail.com", "enrique@acme.example", "nick@gmail.com", "nick@acme.example", "Change hiding"]) {
+    if (!t2.includes(w)) fail("the Work emails card with two rows does not show " + JSON.stringify(w) + ":\n" + t2);
+  }
+  find("button", "Remove").click();
+  await settle();
+  await submit();
+  if (posted() !== JSON.stringify({ org: "acme", people: { emails: { "nick@gmail.com": "nick@acme.example" }, hide_principal: true }, reason: "work emails" })) fail("Remove posted " + posted());
+  boot(Object.assign({}, base, { "GET meet/people/emails": people({ emails: { "nick@gmail.com": "nick@acme.example" } }) }), { hash: "#/meet/organizations" });
+  for (let i = 0; i < 4; i++) await settle();
+  find("button", "Remove").click();
+  await settle();
+  await submit();
+  if (posted() !== JSON.stringify({ org: "acme", people: null, reason: "work emails" })) fail("removing the last row posted " + posted());
+  if (view().includes("\u2014") || view().includes("\u2013")) fail("a long dash on the Organizations page");
+  console.log("people: Work emails card ok");
 }
 
 // ---- SC-1c wire contract 8.10 (SC1c-7): the Own network page ----
@@ -3335,6 +3426,7 @@ else if (mode === "api-r6") apiR6Main(JSON.parse(fs.readFileSync(extra, "utf8"))
 else if (mode === "operator") operatorMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "capacity") capacityMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ownnet") ownnetMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
+else if (mode === "people") peopleMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "intune") intuneMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "ai") aiMain().then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
 else if (mode === "fleet") fleetMain(JSON.parse(fs.readFileSync(extra, "utf8"))).then(() => process.exit(0), (e) => fail(e && e.stack ? e.stack : String(e)));
