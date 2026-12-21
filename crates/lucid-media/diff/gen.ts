@@ -1,0 +1,20 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// Regenerate: bun crates/lucid-media/diff/gen.ts (from repo root). Deterministic: no clocks, randomness or absolute paths.
+import { writeFileSync } from "node:fs";
+import creator_jobs from "./cases/creator_jobs.ts";
+import creator_library from "./cases/creator_library.ts";
+import creator_preamble from "./cases/creator_preamble.ts";
+import figma_client from "./cases/figma_client.ts";
+import voice_flags from "./cases/voice_flags.ts";
+import whisper_binaries from "./cases/whisper_binaries.ts";
+import whisper_capability from "./cases/whisper_capability.ts";
+import whistle_assets from "./cases/whistle_assets.ts";
+import whisper_install from "./cases/whisper_install.ts";
+import whisper_runtime from "./cases/whisper_runtime.ts";
+import whisper_manager from "./cases/whisper_manager.ts";
+const mods: Record<string, () => Record<string, unknown[]>> = { creator_jobs, creator_library, creator_preamble, figma_client, voice_flags, whisper_binaries, whisper_capability, whistle_assets, whisper_install, whisper_runtime, whisper_manager, };
+const out: Record<string, Record<string, unknown[]>> = {};
+for (const k of Object.keys(mods).sort()) out[k] = mods[k]();
+writeFileSync(new URL("../tests/fixtures/differential.json", import.meta.url), JSON.stringify(out, null, 1) + "\n");
