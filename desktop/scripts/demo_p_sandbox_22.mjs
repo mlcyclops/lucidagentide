@@ -57,7 +57,13 @@ const norm = (p) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 
 /** The QA engine's folders (start_qa_fleet.mjs: HOME and USERPROFILE = <root>/home, LUCID_DATA_ROOT = <root>/data). */
 export function qaPaths(port) {
-  const root = join(tmpdir(), `lucid-qa-fleet-${port}`);
+  // The QA root as the launcher recorded it in fleet.json, not rebuilt from tmpdir() (CodeQL js/insecure-temporary-file).
+  const fleet = join(tmpdir(), `lucid-qa-fleet-${port}`, "fleet.json");
+  let root = process.env.LUCID_DEMO_QA_ROOT;
+  if (!root) {
+    try { root = JSON.parse(readFileSync(fleet, "utf8")).root; }
+    catch { throw new Error(`No QA engine folder for port ${port}. Start it once (bun desktop/scripts/fleet_demo/start_qa_fleet.mjs ${port}), stop it, then seed; a start without --keep wipes the folder.`); }
+  }
   const home = join(root, "home");
   const data = join(root, "data");
   return {
@@ -72,8 +78,7 @@ export function qaPaths(port) {
 /** Write the pre-ADR-0827 grant list into the QA HOME (the shape loadGrants accepts: path, mode, grantedAt, reason),
  *  and drop the engine store so the next boot imports afresh. Touches files only, never a process. */
 export function seedLegacyGrants(port) {
-  const q = qaPaths(port);
-  if (!existsSync(join(q.root, "fleet.json"))) throw new Error(`No QA engine folder at ${q.root}. Start it once (bun desktop/scripts/fleet_demo/start_qa_fleet.mjs ${port}), stop it, then seed; a start without --keep wipes the folder.`);
+  const q = qaPaths(port); // throws when the QA engine never started on this port
   mkdirSync(q.folder, { recursive: true });
   mkdirSync(dirname(q.legacy), { recursive: true });
   const row = (path, mode) => ({ path, mode, grantedAt: OLD_DATE, reason: OLD_REASON });
