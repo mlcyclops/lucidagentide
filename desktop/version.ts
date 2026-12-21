@@ -899,4 +899,13 @@
 //            agent banner stays inside the chat column and docks into the Orbit, Visualize and Knowledge World
 //            headers (ADR-0823), and shipped Bun binaries never load .env or bunfig.toml from their working folder
 //            (ADR-0834). Quiet in What's new. PRERELEASE: never marked Latest; stable stays on 2.8.1.
-export const APP_VERSION = "2.8.2-beta.3";
+// v2.8.2-beta.4 = 2.8.2-beta.3 plus: picking a theme turns off a pinned or live holiday theme painting over it
+//            (ADR-0835); a file dropped anywhere on the chat attaches, and document text is cleaned of zero-width
+//            and text-direction marks before the scan instead of being blocked, with blocks named in words
+//            (ADR-0836); the agent starts inside the MXC container again with Herd 0.2.2 (ADR-0825); fleet lanes
+//            run in the main session's sandbox (ADR-0826); approved folders verified on MXC launches (ADR-0827);
+//            an Agent can point at, copy or move to another folder (ADR-0806); armed scheduled jobs run while
+//            LUCID is closed through OS wake tasks; model endpoint files land in Local Providers (ADR-0832); Meet
+//            relay continuity and release checks. Quiet in What's new. PRERELEASE: never marked Latest; stable
+//            stays on 2.8.1.
+export const APP_VERSION = "2.8.2-beta.4";
