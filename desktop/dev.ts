@@ -152,9 +152,9 @@ import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsB
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
-import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
+import { armJob, armSnapshot, CLI_CLIENT_HEADER, editResigns, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, startupWake, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
 import { keyVaultDir } from "./settings_store.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
@@ -7341,7 +7341,12 @@ return Bun.serve({
         if (rearmed) { const refused = armRefusal(id); if (refused) return json({ ok: false, error: refused }); }
         // P-WAKE.1: an edit re-signs an armed job only when what is stored is what the user signed. A job changed
         // outside LUCID keeps its stale snapshot through an edit (the tick suspends it); only an explicit re-arm signs it.
-        const signed = current.armed && !current.suspended && snapshotState(current) === "ok";
+        // A disarm never reads the arm key, so it works while the vault cannot be read; an edit that keeps the job
+        // armed then waits for the key instead of saving an unsigned change the tick would suspend.
+        let signed: boolean;
+        try { signed = editResigns(current, merged.spec.armed); } catch (e) {
+          return json({ ok: false, error: `the scheduled jobs arm key cannot be read right now (${e instanceof Error ? e.message : String(e)}); disarm the job, or edit it once the vault can be read` });
+        }
         // P-JOBEDIT.1 (ADR-0798): a new schedule applies from its next fire; fires the old cursor would owe under it are not.
         const recron = merged.spec.cron !== current.cron;
         let job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined } : {}), ...(rearmed || recron ? { lastFireAt: Date.now() } : {}) }));
@@ -8619,7 +8624,10 @@ backend.startAutomationScheduler();
   if (jobs.length) {
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
-    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
+    // A key that cannot be read at this start leaves registered tasks alone (startupWake): disabling them here would
+    // be for good, since only the Jobs sheet's switch registers tasks again.
+    const wake = startupWake(jobArmKey, externalWake, (e) => console.error(`[jobs] the scheduled jobs arm key is unavailable at start, so OS tasks are left as they are: ${e instanceof Error ? e.message : String(e)}`));
+    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake, ...(wake ? { launcher } : {}) });
     if (r.changed.length) {
       saveJobs(r.jobs);
       for (const id of r.changed) {

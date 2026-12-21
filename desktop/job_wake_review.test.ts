@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _setVaultBackendForTest, readVault, type OsKeyStore } from "./engine_vault.ts";
 import { JOB_ARM_KEY_FILE, loadJobArmKey } from "./job_arm_key.ts";
-import { externalWakeState, reconcileJobOsTasks } from "./job_os_task.ts";
+import { externalWakeState, reconcileJobOsTasks, startupWake } from "./job_os_task.ts";
 import { JobScheduler } from "./job_scheduler.ts";
-import { armJob, armSnapshot, injectTokenMeta, setArmKey, snapshotState, wakeVerdict } from "./job_wake.ts";
+import { armJob, armSnapshot, editResigns, injectTokenMeta, setArmKey, snapshotState, wakeVerdict } from "./job_wake.ts";
 import { claimFire, createJob, loadJobs, saveJobs, type ScheduledJob } from "./scheduled_jobs.ts";
 
 const T0 = new Date(2026, 11, 6, 12, 0).getTime();
@@ -155,5 +155,34 @@ describe("finding 4 and 5: external wake is off by default", () => {
     expect(calls).toEqual(["job_rev:disable"]);
     expect(r.jobs[0]!.osTask).toMatchObject({ registered: false, reason: expect.stringContaining(wake.offReason!) });
     expect(armSnapshot(r.jobs[0]!)).toBe(registered.armedSnapshot!); // still armed, still runs in-app
+  });
+});
+
+describe("a vault that cannot be read right now", () => {
+  const locked = (): Buffer => { throw new Error("the vault cannot be read right now (locked)"); };
+  test("Disarm never reads the arm key; an edit that keeps the job armed waits for it", () => {
+    const armed = armJob(job());
+    const prev = setArmKey(locked);
+    try {
+      expect(editResigns(armed, false)).toBe(false); // the disarm goes through with the vault locked
+      expect(() => editResigns(armed, true)).toThrow(/cannot be read/);
+      expect(editResigns({ ...armed, suspended: "edited" }, true)).toBe(false); // a suspended job is never signed by an edit
+    } finally { setArmKey(prev); }
+    expect(editResigns(armed, true)).toBe(true);
+    expect(editResigns({ ...armed, prompt: "changed outside LUCID" }, true)).toBe(false);
+  });
+  test("a key that cannot be read at start leaves every registered OS task registered", () => {
+    const registered = { ...armJob(job()), osTask: { platform: "win32", registered: true, launcher: "old" } };
+    const errors: unknown[] = [];
+    const wake = startupWake(() => locked(), () => externalWakeState({ enabled: true, managedOn: false, managedOff: false, userOn: true, keySealed: false }), (e) => errors.push(e));
+    expect(wake).toBeUndefined();
+    expect(errors).toHaveLength(1);
+    const calls: string[] = [];
+    const r = reconcileJobOsTasks([registered], { sync: (j, a) => { calls.push(`${j.id}:${a}`); return { platform: "win32", registered: false }; }, wake });
+    expect(calls).toEqual([]);
+    expect(r.changed).toEqual([]);
+    // Once the key reads, the start reconciles against the real wake state again.
+    const on = externalWakeState({ enabled: true, managedOn: false, managedOff: false, userOn: true, keySealed: true });
+    expect(startupWake(() => Buffer.alloc(32), () => on)).toEqual(on);
   });
 });
