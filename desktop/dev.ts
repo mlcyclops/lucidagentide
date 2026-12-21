@@ -116,7 +116,7 @@ import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
 import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
-import { addGrant, applyGrantAce, claimFolder, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
+import { addGrant, applyGrantAce, claimFolder, grantAceState, grantsFile, loadGrants, managedPolicyFolderPlan, migrateLegacyGrants, NO_GRANT_STORE, revokeGrantAce, revokeSavedGrant, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
 import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
@@ -3361,7 +3361,7 @@ return Bun.serve({
         if (!dirPath) return json({ ok: true, data: { revoked: false, detail: "no path" } });
         const helper = process.platform === "win32" ? repoAsset("bin", "lucid-appcontainer.exe") : "";
         if (!helper || !existsSync(helper)) return json({ ok: true, data: { revoked: false, detail: "the bundled lucid-appcontainer helper is missing - cannot remove the ACE" } });
-        const r = revokeSavedGrant(dirPath, (path) => revokeGrantAce(helper, path));
+        const r = revokeSavedGrant(dirPath, (path) => revokeGrantAce(helper, path), grantsFile(), (path) => grantAceState(helper, path));
         emitSecurityEvent({ category: "approval", type: "sandbox_grant_revoke", decision: r.ok ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${r.ok ? "acl revoked" : `revoke failed: ${r.detail}`} · ${dirPath}`.slice(0, 200) });
         if (r.ok) console.log(`[sandbox-grant] revoked ${dirPath}`);
         else console.error(`[sandbox-grant] revoke failed for ${dirPath}: ${r.detail}`);

@@ -150,7 +150,9 @@ function grantsSection(grants: SandboxGrantView[]): string {
         <div class="sbx-grant-head">${g.unconfirmed ? `<span class="pill suspicious">not confirmed</span>` : ""}<span class="pill${g.mode === "rw" ? " dismissed" : ""}">${GRANT_MODE_LABEL[g.mode] ?? g.mode}</span><b class="sbx-host" data-tip="${esc(tipEsc(g.path))}">${esc(g.path)}</b>
           <button class="btn-mini dismiss" data-grant-revoke="${esc(g.path)}" data-tip="${g.unconfirmed ? "Revoke|Remove any Windows permission still on this folder and this row." : "Revoke|Remove the Windows permission and the saved grant. Restart affected MXC agents to clear their launch permissions."}">${icon("close", 13)} Revoke</button></div>
         <div class="sbx-blk-reason${g.unconfirmed ? " sbx-blk-note" : ""}">${g.unconfirmed
-          ? "Found in an old grant list the agent could edit, so the sandbox does not use it. To use this folder, add it again with Add folder; otherwise Revoke it."
+          ? g.revokeOnly
+            ? "Found in an old grant list the agent could edit. LUCID no longer grants this folder (it is too broad, or it holds or sits in LUCID's own data folder), so the sandbox does not use it. Revoke it to remove any Windows permission left on it."
+            : "Found in an old grant list the agent could edit, so the sandbox does not use it. To use this folder, add it again with Add folder; otherwise Revoke it."
           : `${esc(g.reason || "no reason given")} · ${esc(g.grantedAt.slice(0, 10))}`}</div></div>`,
     )
     .join("");

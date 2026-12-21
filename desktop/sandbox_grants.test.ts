@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  addGrant, applyGrantAce, approveFolder, claimFolder, consumePending, grantsFile, legacyGrantsFile, loadGrants, migrateLegacyGrants,
+  addGrant, applyGrantAce, approveFolder, claimFolder, consumePending, grantsFile, LEGACY_GRANT_IMPORT_MAX, legacyGrantsFile, loadGrants, migrateLegacyGrants,
   MXC_FOLDER_CHECKS_MAX, mxcFolderPlan, normalizeGrantPath, PENDING_MAX_AGE_MS, removeGrant, revokeSavedGrant, sandboxGrantsView, saveGrants,
   setPending, UNCONFIRMED_GRANT_REASON, type SandboxGrant, type SandboxGrantsStore,
 } from "./sandbox_grants.ts";
@@ -229,13 +229,41 @@ test("a forged row in the agent-writable ~/.omp is imported unconfirmed and neve
 
 test(`every legacy row is imported, past ${MXC_FOLDER_CHECKS_MAX} too, and the old file is deleted so it is not read again`, async () => {
   const rows = Array.from({ length: MXC_FOLDER_CHECKS_MAX + 4 }, (_, i) => grant(`D:\\F${i}`, i % 2 ? "rw" : "rx"));
-  const { file, legacy } = await legacyStore([...rows, grant("d:/f0/", "rw"), grant("C:\\"), grant("C:\\Users"), { path: "D:\\Bad", mode: "full" }]);
+  const { file, legacy } = await legacyStore([...rows, grant("d:/f0/", "rw"), { path: "D:\\Bad", mode: "full" }, grant("D:\\a\\..\\b"), grant("\\\\srv\\share")]);
   expect(migrateLegacyGrants(file, legacy, "C:\\Users\\dev", null, importedAt)).toBe(rows.length);
-  // One row per folder (the newest); too-broad and malformed rows are not listed.
+  // One row per folder (the newest); malformed and non-literal rows are not listed.
   expect(loadGrants(file).grants).toEqual(rows.map(r => unconfirmed(r.path, r.mode)));
   expect(existsSync(legacy)).toBe(false);
   expect(migrateLegacyGrants(file, legacy, "C:\\Users\\dev", null, importedAt)).toBe(0);
   expect(loadGrants(file).grants).toHaveLength(rows.length);
+});
+
+test("a folder LUCID no longer grants is imported revoke-only, never dropped: its old ACE stays revocable", async () => {
+  // An older build allowed granting a folder that holds the data root (%APPDATA%) or a whole drive. Dropping
+  // the row while the old file is deleted would leave that folder's ACE with nothing in Security to revoke.
+  const data = "C:\\Users\\dev\\AppData\\Roaming\\lucidagentide-desktop";
+  const { file, legacy } = await legacyStore([grant("C:\\Users\\dev\\AppData\\Roaming", "rw"), grant(data), grant(`${data}\\incidents`),
+    grant("C:\\"), grant("C:\\Users"), grant("C:\\Users\\dev"), grant("D:\\Fine", "rw")]);
+  expect(migrateLegacyGrants(file, legacy, "C:\\Users\\dev", data, importedAt)).toBe(7);
+  const rows = loadGrants(file).grants;
+  const revokeOnly = (path: string, mode: "rx" | "rw" = "rx"): SandboxGrant => ({ ...unconfirmed(path, mode), revokeOnly: true });
+  expect(rows).toEqual([revokeOnly("C:\\Users\\dev\\AppData\\Roaming", "rw"), revokeOnly(data), revokeOnly(`${data}\\incidents`),
+    revokeOnly("C:\\"), revokeOnly("C:\\Users"), revokeOnly("C:\\Users\\dev"), unconfirmed("D:\\Fine", "rw")]);
+  expect(existsSync(legacy)).toBe(false);
+  // None of them launches, and each is reported so the launch log says why.
+  const plan = mxcFolderPlan(noPolicy, rows, "C:\\Users\\dev", data, () => true);
+  expect([...plan.grantRx, ...plan.grantRw]).toEqual([]);
+  expect(plan.skipped.map(s => s.entry)).toEqual(rows.map(r => r.path));
+  expect(plan.skipped[0]!.why).toContain("revoke it");
+  expect(plan.skipped[6]!.why).toContain("add the folder again");
+});
+
+test(`the import stops at ${LEGACY_GRANT_IMPORT_MAX} rows and still deletes the old file`, async () => {
+  const rows = Array.from({ length: LEGACY_GRANT_IMPORT_MAX + 3 }, (_, i) => grant(`D:\\F${i}`));
+  const { file, legacy } = await legacyStore(rows);
+  expect(migrateLegacyGrants(file, legacy, "C:\\Users\\dev", null, importedAt)).toBe(LEGACY_GRANT_IMPORT_MAX);
+  expect(loadGrants(file).grants.map(r => r.path)).toEqual(rows.slice(0, LEGACY_GRANT_IMPORT_MAX).map(r => r.path));
+  expect(existsSync(legacy)).toBe(false);
 });
 
 test("the import keeps the engine store's rows and never demotes a folder the user approved", async () => {
@@ -266,6 +294,20 @@ test("Revoke of an unconfirmed row still runs the Windows revoke, and the row le
   expect(revokeSavedGrant("d:/planted", (p) => { asked.push(p); return { ok: true, detail: "acl revoked" }; }, file).ok).toBe(true);
   expect(asked).toEqual(["D:\\Planted", "d:/planted"]);
   expect(loadGrants(file).grants).toEqual([grant("D:\\Keep")]);
+});
+
+test("Revoke rewrites no DACL when the folder carries no ACE, and still revokes when the check fails or finds one", async () => {
+  tmp = mkdtempSync(join(tmpdir(), "lucid-grants-"));
+  const file = join(tmp, "grants.json");
+  saveGrants({ grants: [{ ...unconfirmed("C:\\", "rx"), revokeOnly: true }, unconfirmed("D:\\A"), unconfirmed("D:\\B")] }, file);
+  const asked: string[] = [];
+  const revoke = (p: string) => { asked.push(p); return { ok: true, detail: "acl revoked" }; };
+  // A planted whole-drive row with no ACE: the row goes, and no revoke walks the drive.
+  expect(revokeSavedGrant("C:\\", revoke, file, () => "absent")).toEqual({ ok: true, detail: "no Windows permission was left on this folder" });
+  expect(revokeSavedGrant("D:\\A", revoke, file, () => "unknown").ok).toBe(true);
+  expect(revokeSavedGrant("D:\\B", revoke, file, () => "present").ok).toBe(true);
+  expect(asked).toEqual(["D:\\A", "D:\\B"]);
+  expect(loadGrants(file).grants).toEqual([]);
 });
 
 test(`MXC verifies at most ${MXC_FOLDER_CHECKS_MAX} saved folders per launch`, () => {
