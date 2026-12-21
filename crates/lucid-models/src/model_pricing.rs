@@ -1,6 +1,65 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
+use regex::Regex;
+use std::sync::LazyLock;
+
+const BATCH_SUFFIX: &str = ":batch";
+const DEFAULT_PRICE: Price = Price {
+    in_per_m: 3.0,
+    out_per_m: 15.0,
+};
+
+const fn p(in_per_m: f64, out_per_m: f64) -> Price {
+    Price {
+        in_per_m,
+        out_per_m,
+    }
+}
+
+/// Order-sensitive (first match wins), as in the TS table. `(?-u:\b)` is JS's ASCII `\b`; `[0-9]` is JS's `\d`.
+const TABLE_SRC: &[(&str, Price)] = &[
+    (r"^apple/", p(0.0, 0.0)),
+    (r"nano", p(0.05, 0.40)),
+    (r"lite", p(0.10, 0.40)),
+    (r"(?-u:\b)mini(?-u:\b)", p(0.25, 2.00)),
+    (r"haiku-?5[-.]5((?-u:\b)|[-.])", p(0.10, 0.50)),
+    (r"haiku", p(0.80, 4.00)),
+    (r"flash", p(0.30, 2.50)),
+    (r"oss", p(0.10, 0.40)),
+    (r"spark", p(0.25, 2.00)),
+    (r"(?:fable|mythos)-?5[-.]2((?-u:\b)|[-.])", p(8.0, 40.0)),
+    (r"fable|mythos", p(10.0, 50.0)),
+    (r"opus-?5[-.]5((?-u:\b)|[-.])", p(4.0, 20.0)),
+    (r"opus-?5((?-u:\b)|[-.])", p(5.0, 25.0)),
+    (r"opus", p(15.0, 75.0)),
+    (r"sonnet-?5[-.]5((?-u:\b)|[-.])", p(2.0, 10.0)),
+    (r"sonnet", p(3.00, 15.0)),
+    (r"(?-u:\b)pro(?-u:\b)", p(1.25, 10.0)),
+    (r"(?-u:\b)o[34](?-u:\b)|o3|o4", p(2.00, 8.00)),
+    (r"gpt-?6\.[23]-astra", p(8.0, 40.0)),
+    (r"gpt-?6(?:\.[0-9]+)?-astra", p(10.0, 50.0)),
+    (r"gpt-?6(?:\.[0-9]+)?-sol", p(2.0, 10.0)),
+    (r"gpt-?6(?:\.[0-9]+)?-luna", p(0.10, 0.50)),
+    (r"gpt-?[0-9]|codex", p(1.25, 10.0)),
+    (r"grok-?4[.-][67]((?-u:\b)|[-.])", p(2.0, 6.0)),
+    (
+        r"gemini-?[0-9]+(?:\.[0-9]+)?-(?:argon|carbon)",
+        p(4.0, 20.0),
+    ),
+    (r"gemini-?[0-9]+(?:\.[0-9]+)?-neon", p(3.0, 15.0)),
+    (r"gemini-?[0-9]+(?:\.[0-9]+)?-hydrogen", p(1.5, 7.5)),
+    (r"(?-u:\b)ergo-1\.0", p(1.0, 3.0)),
+    (r"gemini", p(1.25, 10.0)),
+];
+
+static TABLE: LazyLock<Vec<(Regex, Price)>> = LazyLock::new(|| {
+    TABLE_SRC
+        .iter()
+        .map(|(re, pr)| (Regex::new(re).expect("static pattern"), *pr))
+        .collect()
+});
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Price {
     pub in_per_m: f64,
@@ -8,7 +67,18 @@ pub struct Price {
 }
 
 pub fn list_price(model: &str) -> Price {
-    todo!()
+    let n = model.to_lowercase();
+    if let Some(base) = n.strip_suffix(BATCH_SUFFIX) {
+        let p = list_price(base);
+        return Price {
+            in_per_m: p.in_per_m / 2.0,
+            out_per_m: p.out_per_m / 2.0,
+        };
+    }
+    TABLE
+        .iter()
+        .find(|(re, _)| re.is_match(&n))
+        .map_or(DEFAULT_PRICE, |(_, p)| *p)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -42,9 +112,35 @@ pub enum PriceSource {
 }
 
 pub fn price_for(model: &str, ledger: Option<&LedgerLike>) -> (Price, PriceSource) {
-    todo!()
+    let m = ledger
+        .and_then(|l| l.models.as_ref())
+        .and_then(|ms| ms.iter().find(|x| x.model == model));
+    let get =
+        |c: Option<&TokenCounts>, f: fn(&TokenCounts) -> Option<f64>| c.and_then(f).unwrap_or(0.0);
+    let (ti, to) = (
+        get(m.and_then(|m| m.tokens.as_ref()), |t| t.input),
+        get(m.and_then(|m| m.tokens.as_ref()), |t| t.output),
+    );
+    let (ci, co) = (
+        get(m.and_then(|m| m.cost.as_ref()), |t| t.input),
+        get(m.and_then(|m| m.cost.as_ref()), |t| t.output),
+    );
+    if ti > 0.0 && to > 0.0 && ci > 0.0 && co > 0.0 {
+        return (
+            Price {
+                in_per_m: (ci / ti) * 1e6,
+                out_per_m: (co / to) * 1e6,
+            },
+            PriceSource::Actual,
+        );
+    }
+    (list_price(model), PriceSource::List)
 }
 
 pub fn assumed_cache_rate(ledger: Option<&LedgerLike>) -> f64 {
-    todo!()
+    ledger
+        .and_then(|l| l.totals.as_ref())
+        .and_then(|t| t.cache_hit_rate)
+        .filter(|r| (0.0..=1.0).contains(r))
+        .unwrap_or(0.35)
 }
