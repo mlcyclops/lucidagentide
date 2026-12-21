@@ -1,0 +1,175 @@
+//! Port of desktop/collab/qr.test.ts.
+use lucid_relay_client::qr::{
+    FORMAT_M, QrMatrix, QrSvgOptions, encode_qr, gf_multiply, qr_svg, rs_encode, rs_generator,
+};
+
+fn hello() -> QrMatrix {
+    encode_qr("hello").unwrap()
+}
+
+#[test]
+fn ts_qr_produces_a_valid_codeword_the_syndrome_is_zero_at_a_0_a_eclen_1() {
+    let mut gf_exp = Vec::with_capacity(255);
+    let mut x: u32 = 1;
+    for _ in 0..255 {
+        gf_exp.push(x as u8);
+        x <<= 1;
+        if x & 0x100 != 0 {
+            x ^= 0x11d;
+        }
+    }
+    for ec_len in [10usize, 18, 22, 26] {
+        let data: Vec<u8> = (0..20u32).map(|i| ((i * 37 + 5) & 0xff) as u8).collect();
+        let mut codeword = data.clone();
+        codeword.extend(rs_encode(&data, ec_len));
+        for i in 0..ec_len {
+            let mut syndrome = 0u8;
+            for &coef in &codeword {
+                syndrome = gf_multiply(syndrome, gf_exp[i % 255]) ^ coef;
+            }
+            assert_eq!(syndrome, 0, "ecLen {ec_len}, i {i}");
+        }
+    }
+}
+
+#[test]
+fn ts_qr_generator_polynomial_has_degree_eclen_and_a_leading_coefficient_of_1() {
+    for n in [7usize, 10, 18, 26] {
+        let g = rs_generator(n);
+        assert_eq!(g.len(), n + 1);
+        assert_eq!(g[0], 1);
+    }
+}
+
+#[test]
+fn ts_qr_every_ec_level_m_format_string_is_the_bch_15_5_code_of_its_mask() {
+    let bch = |data5: u32| -> u32 {
+        let mut d = data5 << 10;
+        for i in (0..=4).rev() {
+            if (d >> (10 + i)) & 1 == 1 {
+                d ^= 0x537 << i;
+            }
+        }
+        ((data5 << 10) | (d & 0x3ff)) ^ 0x5412
+    };
+    for mask in 0..8u32 {
+        assert_eq!(FORMAT_M[mask as usize], bch(mask), "mask {mask}");
+    }
+}
+
+#[test]
+fn ts_qr_uses_the_smallest_fitting_version_and_the_right_module_count() {
+    let m = hello();
+    assert_eq!(m.version, 1);
+    assert_eq!(m.size, 21);
+    assert_eq!(m.modules.len(), 21);
+    assert!(m.modules.iter().all(|row| row.len() == 21));
+}
+
+#[test]
+fn ts_qr_has_three_7x7_finder_patterns_with_a_dark_border_and_a_3x3_dark_core() {
+    let m = hello();
+    let finder_ok = |r0: usize, c0: usize| -> bool {
+        for r in 0..7 {
+            for c in 0..7 {
+                let border = r == 0 || r == 6 || c == 0 || c == 6;
+                let core = (2..=4).contains(&r) && (2..=4).contains(&c);
+                let ring = !border && !core;
+                let want = border || core;
+                if m.modules[r0 + r][c0 + c] != (if ring { false } else { want }) {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    assert!(finder_ok(0, 0));
+    assert!(finder_ok(0, m.size - 7));
+    assert!(finder_ok(m.size - 7, 0));
+}
+
+#[test]
+fn ts_qr_has_alternating_timing_patterns_on_row_6_and_column_6() {
+    let m = hello();
+    for i in 8..m.size - 8 {
+        assert_eq!(m.modules[6][i], i % 2 == 0);
+        assert_eq!(m.modules[i][6], i % 2 == 0);
+    }
+}
+
+#[test]
+fn ts_qr_sets_the_always_dark_module() {
+    let m = hello();
+    assert!(m.modules[m.size - 8][8]);
+}
+
+#[test]
+fn ts_qr_bumps_the_version_as_the_payload_grows_and_rejects_an_over_capacity_payload() {
+    assert_eq!(encode_qr(&"x".repeat(14)).unwrap().version, 1);
+    assert_eq!(encode_qr(&"x".repeat(15)).unwrap().version, 2);
+    assert_eq!(encode_qr(&"x".repeat(152)).unwrap().version, 8);
+    assert_eq!(encode_qr(&"x".repeat(213)).unwrap().version, 10);
+    let e = encode_qr(&"x".repeat(214)).unwrap_err();
+    assert!(e.to_string().contains("exceeds"), "{e}");
+}
+
+#[test]
+fn ts_qr_encodes_a_realistic_invite_link_within_the_supported_range() {
+    let link = "https://lucid-agent.web.app/remote/#a1b2c3d4.dGhpcy1pcy1hLTMyLWJ5dGUtcm9vbS1rZXktYjY0dXJsLXg";
+    let q = encode_qr(link).unwrap();
+    assert!((1..=10).contains(&q.version));
+}
+
+#[test]
+fn ts_qr_emits_a_self_contained_correctly_sized_svg_with_a_quiet_zone() {
+    let svg = qr_svg(
+        "hello",
+        &QrSvgOptions {
+            margin: 4,
+            ..QrSvgOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(svg.starts_with("<svg"));
+    assert!(svg.contains("viewBox=\"0 0 29 29\""));
+    assert!(svg.contains("shape-rendering=\"crispEdges\""));
+    assert!(!svg.contains("<script"));
+    assert!(!svg.contains("<image"));
+    assert!(svg.contains("xmlns=\"http://www.w3.org/2000/svg\""));
+}
+
+#[test]
+fn ts_qr_honors_a_transparent_background() {
+    let transparent = qr_svg(
+        "hi",
+        &QrSvgOptions {
+            light: None,
+            ..QrSvgOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(!transparent.contains("<rect"));
+    assert!(
+        qr_svg("hi", &QrSvgOptions::default())
+            .unwrap()
+            .contains("<rect")
+    );
+}
+
+#[test]
+fn ts_qr_encodes_a_fixed_string_to_a_stable_matrix_fingerprint() {
+    let QrMatrix { modules, size, .. } = encode_qr("https://lucid-agent.web.app").unwrap();
+    let mut dark = 0u32;
+    let mut fp: u32 = 0;
+    for r in 0..size {
+        for c in 0..size {
+            if modules[r][c] {
+                dark += 1;
+                fp = fp.wrapping_mul(31).wrapping_add((r * size + c) as u32);
+            }
+        }
+    }
+    assert_eq!(size, 29);
+    assert_eq!(dark, 442);
+    assert_eq!(fp, 224_929_517);
+}
