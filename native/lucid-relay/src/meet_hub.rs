@@ -3462,6 +3462,30 @@ pub trait ConsoleHooks: Send + Sync {
 }
 
 type Body<'a> = Option<&'a Value>;
+
+/// A protected enrollment's serial held in `State::enrolling` while a certificate server call for it runs, released
+/// on every exit (an error, a panic unwinding, a normal return). `take` refuses when another call holds it.
+struct EnrollingHold<'a> {
+    hub: &'a Hub,
+    serial: String,
+}
+
+impl<'a> EnrollingHold<'a> {
+    fn take(hub: &'a Hub, serial: &str) -> R<EnrollingHold<'a>> {
+        if !hub.st.lock().enrolling.insert(serial.to_string()) {
+            return Err(E::Status(503, "enrollment is in progress; retry shortly".into(), false));
+        }
+        Ok(EnrollingHold { hub, serial: serial.to_string() })
+    }
+}
+
+impl Drop for EnrollingHold<'_> {
+    fn drop(&mut self) {
+        self.hub.st.lock().enrolling.remove(&self.serial);
+        self.hub.wake();
+    }
+}
+
 /// Parsed before taking the hub lock. The original request still passes the whole-batch encryption check.
 struct CaptionLine {
     text: String,
@@ -6934,6 +6958,13 @@ impl Hub {
     fn sign_bound_enrollment(&self, serial: &str, row: Obj, body: &Obj, admin: Option<(&str, &Identity)>) -> R<Obj> {
         self.delivery_storage()?;
         let Some(signer) = &self.signer else { return Err(E::Unavailable(SIGNER_DOWN.into())) };
+        // An admin approval holds the serial in `enrolling` for the whole call, as the device's own request does
+        // (`enroll`), so `admin_resolve_enrollment` and the `settled` flag see a call in flight however long the
+        // certificate server takes (SIGNER_TIMEOUT bounds each socket operation, not the call).
+        let _held = match admin {
+            Some(_) => Some(EnrollingHold::take(self, serial)?),
+            None => None,
+        };
         let previous = self.claim_signing(serial, row, admin)?;
         let result = signer.call("sign_enrollment", body);
         self.finish_signing(serial, body, admin.is_some(), previous, result)
@@ -7465,17 +7496,18 @@ impl Hub {
     // ── admin approvals ──────────────────────────────────────────────────────────────────────────────────────
 
     pub fn admin_pending(&self, session: &str, who: &Identity) -> R<Obj> {
-        let (enrolls, stuck, seeds, renews, admins) = {
+        let (enrolls, stuck, seeds, renews, admins, in_flight) = {
             let st = self.st.lock();
             st.check_admin(session, who)?;
             let pick = |rows: &Obj, keep: &dyn Fn(&Obj) -> bool| -> Vec<Obj> { rows.values().filter_map(Value::as_object).filter(|r| keep(r)).cloned().collect() };
             let protected = self.delivery_storage().is_ok();
             let enrollments = pick(&st.enrollments, &|r| pj::text_of(r, "state") == "waiting" && (protected || !r.contains_key("delivery_hash")));
             let stuck = pick(&st.enrollments, &|r| pj::text_of(r, "state") == "signing" && r.contains_key("delivery_hash"));
-            (enrollments, stuck, pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone())
+            (enrollments, stuck, pick(&st.seed_requests, &|_| true), pick(&st.renewals, &|r| pj::truthy(r.get("needs_admin"))), st.admins.clone(), st.enrolling.clone())
         };
         // Protected enrollments whose certificate server answer was lost: `admin_resolve_enrollment` decides them
-        // once `settled` (no call can still be in flight).
+        // once `settled` (no call can still be in flight: none holds the serial, and the claim is older than the
+        // longest call a relay that stopped mid-call could have left behind).
         let now = pj::now();
         let reconcile: Vec<Value> = stuck
             .iter()
@@ -7491,7 +7523,7 @@ impl Hub {
                     ("check_code", Value::from(check_code(&pem))),
                     ("csr_sha256", Value::from(csr_hash(&pem))),
                     ("state", Value::from("signing")),
-                    ("settled", Value::Bool(now - pj::num(r, "ts") >= Self::SIGNING_SETTLE)),
+                    ("settled", Value::Bool(!in_flight.contains(&pj::s(r, "seed_serial")) && now - pj::num(r, "ts") >= Self::SIGNING_SETTLE)),
                     ("ts", r.get("ts").cloned().unwrap_or(Value::from(0))),
                 ]))
             })
@@ -10396,6 +10428,27 @@ mod tests {
         assert_eq!(resolve("signed", Some(&cert), Some(&ca_pem), None).unwrap()["state"], "signed");
         let answer = Hub::bound_answer(as_obj(h.st.lock().enrollments.get("abcd")).unwrap()).unwrap();
         assert_eq!((answer["state"].as_str(), answer["cert_pem"].as_str()), (Some("signed"), cert.as_str()));
+        drop(h);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A certificate server call that outlasts SIGNING_SETTLE (each socket operation has its own timeout) is still in
+    /// flight: while an approval holds the serial, the stranded row is not `settled` and cannot be resolved, and a
+    /// second approval of the same request is refused. Releasing it (on any exit) makes the row resolvable.
+    #[test]
+    fn a_signing_call_longer_than_the_settle_time_keeps_the_row_unresolvable() {
+        let (h, dir) = bound_hub("inflight");
+        let admin = Identity::console_admin("ann@x");
+        h.st.lock().enrollments.insert("abcd".into(), bound_row("csr", "signing", pj::now() - 60.0));
+        {
+            let _held = EnrollingHold::take(&h, "abcd").unwrap();
+            assert!(matches!(EnrollingHold::take(&h, "abcd"), Err(E::Status(503, _, _))));
+            assert_eq!(h.admin_pending("", &admin).unwrap()["reconcile"][0]["settled"], false);
+            assert!(matches!(h.admin_resolve_enrollment("", &admin, "abcd", "waiting", None, None, None), Err(E::Conflict(_))));
+        }
+        assert!(!h.st.lock().enrolling.contains("abcd"));
+        assert_eq!(h.admin_pending("", &admin).unwrap()["reconcile"][0]["settled"], true);
+        assert_eq!(h.admin_resolve_enrollment("", &admin, "abcd", "waiting", None, None, None).unwrap()["state"], "waiting");
         drop(h);
         std::fs::remove_dir_all(dir).unwrap();
     }

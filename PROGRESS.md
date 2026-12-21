@@ -7182,3 +7182,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
 - **stubbed:** none.
 - **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
+## Meet relay follow-ups to #874 (ADR-0809 and ADR-0810 amendments)
+- **shipped (2026-12-21):** an admin approval of a protected enrollment holds the request's serial for the whole certificate server call, so a slow call can no longer read as settled, be resolved to waiting and lead to a second certificate; the Linux installer restores the adopted program's unit file (or removes the one it created) when it fails before the full rollback is armed.
+- **stubbed:** the installer test needs Linux and runs in CI (`deploy_scripts`); not run on a real host.
+- **next:** the P3 items from the #874 verification (adoption bound to one descriptor, resolve `signed` chain check, the unverified `--version` call on a failed rerun).

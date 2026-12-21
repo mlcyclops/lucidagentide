@@ -643,6 +643,32 @@ fn meet_linux_failed_first_signed_start_restores_the_adopted_program() {
     assert!(!prog.is_symlink() && std::fs::read(&prog).unwrap() == std::fs::read(h.dir.join("fake-relay")).unwrap(), "{log}");
 }
 
+/// A failure after the new unit file is written but before the full rollback is armed (the firewall step) puts the
+/// adopted program's unit file back, or removes the one this run created, and leaves the running relay alone.
+#[test]
+fn meet_linux_failure_before_the_switch_restores_the_adopted_programs_unit_file() {
+    for had_unit in [true, false] {
+        let Some(h) = Host::new(true) else { return };
+        let prog = h.root.join("opt/lucid-meet/lucid-relay");
+        std::fs::create_dir_all(prog.parent().unwrap()).unwrap();
+        std::fs::copy(h.dir.join("fake-relay"), &prog).unwrap();
+        let unit = h.root.join("etc/systemd/system/lucid-meet-relay.service");
+        std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
+        if had_unit { std::fs::write(&unit, "[Service]\nExecStart=/opt/lucid-meet/lucid-relay meet\n").unwrap(); }
+        std::fs::write(h.dir.join("nft-fail"), "").unwrap();
+        let (rc, out, log) = h.run(&h.served(CONSOLE, "0.2.0"), MEET_LINUX, &["--code-file", &h.code_file()]);
+        assert_ne!(rc, 0, "{out}");
+        if had_unit {
+            assert_eq!(std::fs::read_to_string(&unit).unwrap(), "[Service]\nExecStart=/opt/lucid-meet/lucid-relay meet\n", "{log}");
+        } else {
+            assert!(!unit.exists(), "{log}");
+        }
+        assert!(!h.has("/etc/systemd/system/lucid-meet-relay.service.legacy"), "{log}");
+        assert!(!log.contains("systemctl stop lucid-meet-relay"), "{log}");
+        assert!(!prog.is_symlink(), "{log}");
+    }
+}
+
 /// A Docker install from before signed releases (`lucid-relay-local:<version>`) is adopted, not refused; any other
 /// recorded image still is.
 #[test]
