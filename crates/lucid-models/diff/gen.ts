@@ -1,0 +1,30 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// Differential fixture generator: runs the ORIGINAL TS modules on fixed inputs and records outputs.
+// Regenerate from the repo root: bun crates/lucid-models/diff/gen.ts
+// Each diff/cases_<module>.ts exports `cases(): Record<string, { in: unknown; out: unknown }[]>` (deterministic: no clock, no randomness).
+import { writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+import { cases as acp_client_caps } from "./cases_acp_client_caps.ts";
+import { cases as engine_launch } from "./cases_engine_launch.ts";
+import { cases as lane_review_model } from "./cases_lane_review_model.ts";
+import { cases as local_providers } from "./cases_local_providers.ts";
+import { cases as market_config } from "./cases_market_config.ts";
+import { cases as model_pricing } from "./cases_model_pricing.ts";
+import { cases as model_roles } from "./cases_model_roles.ts";
+
+const fixture = {
+  acp_client_caps: acp_client_caps(),
+  engine_launch: engine_launch(),
+  lane_review_model: lane_review_model(),
+  local_providers: local_providers(),
+  market_config: market_config(),
+  model_pricing: model_pricing(),
+  model_roles: model_roles(),
+};
+const out = join(dirname(import.meta.dir), "tests", "fixtures", "differential.json");
+mkdirSync(dirname(out), { recursive: true });
+writeFileSync(out, JSON.stringify(fixture, null, 1) + "\n");
+

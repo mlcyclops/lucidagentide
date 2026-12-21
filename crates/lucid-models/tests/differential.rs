@@ -1,0 +1,67 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Differential check: every input recorded by diff/gen.ts from the TS modules must give the same output in Rust.
+//! Fixture shape: { <module>: { <fn>: [ { "in": ..., "out": ... } ] } }. Each module has `run(&Value)` in tests/differential/<module>.rs.
+use serde_json::Value;
+
+#[path = "differential/acp_client_caps.rs"]
+mod acp_client_caps;
+#[path = "differential/engine_launch.rs"]
+mod engine_launch;
+#[path = "differential/lane_review_model.rs"]
+mod lane_review_model;
+#[path = "differential/local_providers.rs"]
+mod local_providers;
+#[path = "differential/market_config.rs"]
+mod market_config;
+#[path = "differential/model_pricing.rs"]
+mod model_pricing;
+#[path = "differential/model_roles.rs"]
+mod model_roles;
+
+fn fixture() -> Value {
+    let p = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/differential.json"
+    );
+    serde_json::from_str(
+        &std::fs::read_to_string(p).expect("run: bun crates/lucid-models/diff/gen.ts"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn diff_acp_client_caps() {
+    acp_client_caps::run(&fixture()["acp_client_caps"]);
+}
+
+#[test]
+fn diff_engine_launch() {
+    engine_launch::run(&fixture()["engine_launch"]);
+}
+
+#[test]
+fn diff_lane_review_model() {
+    lane_review_model::run(&fixture()["lane_review_model"]);
+}
+
+#[test]
+fn diff_local_providers() {
+    local_providers::run(&fixture()["local_providers"]);
+}
+
+#[test]
+fn diff_market_config() {
+    market_config::run(&fixture()["market_config"]);
+}
+
+#[test]
+fn diff_model_pricing() {
+    model_pricing::run(&fixture()["model_pricing"]);
+}
+
+#[test]
+fn diff_model_roles() {
+    model_roles::run(&fixture()["model_roles"]);
+}
