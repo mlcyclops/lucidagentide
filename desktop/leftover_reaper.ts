@@ -35,6 +35,7 @@
 
 import { execFile } from "node:child_process";
 import type { EngineRecord } from "./run_ledger.ts";
+import { powershellExe, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 export interface ProcRow {
   pid: number;
@@ -198,7 +199,7 @@ export function processListSpec(platform: string, pid?: number): { cmd: string; 
       `p = $_.ProcessId; pp = $_.ParentProcessId; n = $_.Name; x = $_.ExecutablePath; ` +
       `t = [long](($_.KernelModeTime + $_.UserModeTime) / 10000); b = [long]($_.ReadTransferCount + $_.WriteTransferCount + $_.OtherTransferCount); ` +
       `c = $(if ($_.CreationDate) { ([DateTimeOffset]($_.CreationDate)).ToUnixTimeMilliseconds() } else { $null }) } } | ConvertTo-Json -Compress`;
-    return { cmd: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", script] };
+    return { cmd: powershellExe(), args: ["-NoProfile", "-NonInteractive", "-Command", script] };
   }
   const sel = pid !== undefined ? ["-p", String(pid)] : ["-e"];
   return { cmd: "ps", args: [...sel, "-o", "pid=,ppid=,lstart=,args="], env: { LC_ALL: "C" } };
@@ -314,7 +315,7 @@ export async function stopProcesses(
   if (targets.length === 0) return fate;
   if (platform === "win32") {
     // taskkill exits non-zero when any one pid was already gone; the survivor check is the truth.
-    try { await run("taskkill.exe", taskkillArgs(targets.map((t) => t.pid)), undefined, 15_000); } catch { /* see survivors */ }
+    try { await run(system32Exe("taskkill.exe"), taskkillArgs(targets.map((t) => t.pid)), undefined, 15_000); } catch { /* see survivors */ }
   } else {
     for (const t of targets) { try { process.kill(t.pid, "SIGTERM"); } catch { /* gone or not permitted */ } }
   }

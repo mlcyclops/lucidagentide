@@ -10,7 +10,7 @@
 // the user's machine beforehand.
 //
 // Resolution order for each tool: bundled (packaged) → app-managed (userData) →
-// the user's own install (~/.bun, ~/.local) → bare name on PATH. So a developer
+// the user's own install (~/.bun, ~/.local) → PATH, by absolute path (never the bare name). So a developer
 // box with bun/omp/uv already installed behaves exactly as before (no bootstrap,
 // no splash) - the bundle only kicks in for packaged end-user installs.
 //
@@ -24,6 +24,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { delimiter as PATH_SEP, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, resolveOmpBin, type OmpResolution } from "./omp_bin.ts"; // P-OMP-BOOT.1/.2: ONE probed omp resolver
+import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 const EXE = process.platform === "win32" ? ".exe" : "";
 
@@ -90,10 +91,14 @@ function systemBins(tool: string): string[] {
  *  happily confirms - so the PATH augmentation below prepended the CURRENT DIRECTORY and provided no bun
  *  at all. That is both a silent provisioning failure and a PATH-hijack surface. */
 export function resolveBun(): string | null {
-  return bundled("bun") ?? firstExisting([join(homedir(), ".bun", "bin", `bun${EXE}`), ...systemBins("bun")]);
+  // P-SEC.SPAWNPATH1 (ADR-0833): last, the bun on PATH by its absolute path (PATH's absolute entries only).
+  return bundled("bun") ?? firstExisting([join(homedir(), ".bun", "bin", `bun${EXE}`), ...systemBins("bun")]) ?? programPath("bun");
 }
+/** Something to spawn the engine with: the resolved bun, else the absolute `~/.bun/bin` path it would be at, so
+ *  a missing bun fails as ENOENT naming that path (main.ts reports it) and never as a working-folder lookup of
+ *  the bare name `bun` (P-SEC.SPAWNPATH1, ADR-0833; the omp resolver's all-fail rule). */
 export function findBun(): string {
-  return resolveBun() ?? "bun"; // callers that only need something to spawn keep the bare-name behavior
+  return resolveBun() ?? join(homedir(), ".bun", "bin", `bun${EXE}`);
 }
 export function findUv(): string | null {
   return (
@@ -188,12 +193,14 @@ function run(cmd: string, args: string[], extraEnv: Record<string, string> = {})
  *  missing. `onStatus` receives human-readable progress for the splash. */
 export async function ensureRuntimes(onStatus: (s: string) => void = () => {}): Promise<Record<string, string>> {
   const env: Record<string, string> = {};
-  const bun = findBun();
-  env.LUCID_BUN_BIN = bun;
+  // P-SEC.SPAWNPATH1 (ADR-0833): LUCID_BUN_BIN is exported only as a resolved absolute path, never a bare `bun`.
+  const bun = resolveBun();
+  if (bun) env.LUCID_BUN_BIN = bun;
 
   // 1) omp agent - install with bun into a managed global dir if absent.
   let omp = findOmp();
-  if (!omp) {
+  if (!omp && !bun) console.warn("[runtime] no bun available to install the omp agent");
+  if (!omp && bun) {
     try {
       mkdirSync(ompGlobalDir(), { recursive: true });
       onStatus("Installing the omp agent…");
@@ -237,8 +244,7 @@ export async function ensureRuntimes(onStatus: (s: string) => void = () => {}): 
   //    machine without bun this prepended the CURRENT WORKING DIRECTORY to the PATH of the agent and all
   //    its children. It provided no bun (the shim still failed) and it meant a `bun.exe` dropped in the
   //    open workspace would be preferred over a real one.
-  const bunPath = resolveBun();
-  const extra = [bunPath ? dirname(bunPath) : null, join(ompGlobalDir(), "bin")]
+  const extra = [bun ? dirname(bun) : null, join(ompGlobalDir(), "bin")]
     .filter((d): d is string => !!d && isAbsolute(d) && existsSync(d));
   // Issue #722: the Antigravity CLI's tool bridge needs `nc` and Windows has none. LUCID's own netcat
   // (bin/netcat/nc.exe, native/lucid-holder lucid-nc) is APPENDED, so a netcat the user installed still wins.

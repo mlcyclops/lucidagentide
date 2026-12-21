@@ -15,6 +15,7 @@ import {
   MAX_SECRET_FILE_BYTES, parseIcaclsTrustees, parseWhoamiUser, privateTempBase, restrictToUser, startFallback, sweepOrphanTempDirs, wipeAndDelete,
 } from "./secret_fallback.ts";
 import { isSyncedPath } from "./synced_path.ts";
+import { system32Exe } from "./exe_path.ts";
 
 const scratch: string[] = [];
 const dir = (): string => { const d = mkdtempSync(join(tmpdir(), "lucid-fallback-test-")); scratch.push(d); return d; };
@@ -209,7 +210,7 @@ describe("pure helpers", () => {
     expect(icaclsUserOnly("Successfully processed 0 files\r\n", path, who)).toBe(false);
   });
   test("the OS editor is a fixed program with the path as its own argument", () => {
-    expect(editorCommand("C:\\t\\a b.txt", "win32")).toEqual(["notepad.exe", "C:\\t\\a b.txt"]);
+    expect(editorCommand("C:\\t\\a b.txt", "win32")).toEqual([system32Exe("notepad.exe"), "C:\\t\\a b.txt"]);
     expect(editorCommand("/t/a.txt", "darwin")).toEqual(["open", "-e", "/t/a.txt"]);
     expect(editorCommand("/t/a.txt", "linux")).toEqual(["xdg-open", "/t/a.txt"]);
   });
