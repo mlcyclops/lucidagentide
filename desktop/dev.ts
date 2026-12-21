@@ -1897,7 +1897,7 @@ const checkouts: CheckoutRegistry = new CheckoutRegistry({
     { id: "master", name: "main composer", cwd: currentWorkspace(), task: backend.currentTask(), running: backend.midTurn().busy },
     ...fleet.sessionsView(),
   ],
-  gitStatus: async (root) => gitDirtyPaths(gitExe(), root), // async: no git installed (gitExe throws) reads as a rejection
+  gitStatus: async (root) => gitDirtyPaths(root), // async: no git installed (gitExe throws in hostGit) reads as a rejection
 });
 backend.onAuthoredPath = (path) => checkouts.recordWrite({ id: "master", name: "main composer" }, path, currentWorkspace());
 // P-WAIT.1: a write claim counts only while its holder's turn runs (the backstop behind endTurn).

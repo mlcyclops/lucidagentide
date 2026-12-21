@@ -143,9 +143,10 @@ const HOST_ALLOW: readonly RegExp[] = [
   /^push\.recursesubmodules$/i, /^branch\.autosetupmerge$/i, /^gc\.autodetach$/i, /^maintenance\.autodetach$/i,
   // Inert keys tools write: VS Code's merge base, the GitHub PR extension's PR link, gh's resolved remote.
   /^branch\..+\.(vscode-merge-base|github-pr-owner-number)$/i, /^remote\..+\.gh-resolved$/i,
-  // An initialized submodule's registration. With submodule.recurse forced off git never enters it; `update`
-  // (which may name a command) is not listed.
-  /^submodule\..+\.(url|active|branch|shallow)$/i,
+  // An initialized submodule's registration, and the pathspec `git clone --recurse-submodules` writes
+  // (`submodule.active=.`). With submodule.recurse forced off git never recurses into one, and LUCID's status and
+  // diff pass --ignore-submodules=dirty; `update` (which may name a command) is not listed.
+  /^submodule\..+\.(url|active|branch|shallow)$/i, /^submodule\.active$/i,
 ];
 
 /** PURE: the first repository config key host git must not read, or null. The broker's allowlist plus HOST_ALLOW;

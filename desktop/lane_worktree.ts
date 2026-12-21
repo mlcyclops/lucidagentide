@@ -19,7 +19,9 @@
 // behind the loopback + token gate, never through the agent's tool gate. But an agent can write the repository,
 // so every call goes through host_git.ts (ADR-0804, a tightening): a repository whose config the agent's git broker
 // would refuse is refused here with the key named, and git runs with the broker's forced config, so no hook,
-// fsmonitor or config-set program runs. A worktree add runs no post-checkout hook and no smudge filter.
+// fsmonitor or config-set program runs. A worktree add runs no post-checkout hook and no smudge filter. A submodule
+// carries its own config, which host_git does not check, so status never enters one (`--ignore-submodules=dirty`)
+// and a worktree holding a populated one is not staged (see nestedRepository).
 
 import { randomBytes } from "node:crypto";
 import { existsSync, rmdirSync, rmSync } from "node:fs";
@@ -109,6 +111,22 @@ async function addWorktree(root: string, plan: WorktreePlan): Promise<WorktreeRe
  *  engine's name; the user's own identity never claims an agent's work, and no signing prompt can stall it. */
 const SNAPSHOT_IDENTITY = ["-c", "user.name=LUCID remote lane", "-c", "user.email=remote-lane@lucid.invalid", "-c", "commit.gpgsign=false"];
 
+/** A submodule or nested repository `git add -A` would look inside, relative to `dir`, or null when there is none.
+ *  `git add` runs that repository's own `git status`, which reads that repository's own config, so a filter an agent
+ *  defined there would run on this computer; unlike status and diff, add has no --ignore-submodules and honors no
+ *  forced setting that stops it, and host_git checks only the outer repository's config. A submodule counts only
+ *  when its folder holds a repository (a worktree add leaves submodules empty, and git never enters an empty one). */
+async function nestedRepository(dir: string): Promise<{ path: string | null } | { err: string }> {
+  const staged = await git(dir, ["ls-files", "--stage", "-z"]);
+  if (!staged.ok) return { err: staged.err };
+  const link = staged.out.split("\0").filter((e) => e.startsWith("160000 ")).map((e) => e.slice(e.indexOf("\t") + 1)).find((p) => existsSync(join(dir, p, ".git")));
+  if (link) return { path: link };
+  // An untracked nested repository is listed as its folder, with a trailing slash; `add -A` would make it a submodule.
+  const others = await git(dir, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (!others.ok) return { err: others.err };
+  return { path: others.out.split("\0").find((p) => p.endsWith("/")) ?? null };
+}
+
 /** ADR-0502: end a lane's worktree and KEEP its branch. Uncommitted work in the worktree (tracked changes and
  *  new files; ignored files are not work) is first committed onto the branch as one snapshot commit, so
  *  removing the folder loses nothing; only then is the worktree removed. A snapshot git refuses leaves the
@@ -117,9 +135,12 @@ const SNAPSHOT_IDENTITY = ["-c", "user.name=LUCID remote lane", "-c", "user.emai
 export async function closeLaneWorktree(wt: { root: string; path: string; branch: string }, message: string): Promise<{ ok: true; commit: string | null } | { ok: false; reason: string }> {
   let commit: string | null = null;
   if (existsSync(wt.path)) {
-    const status = await git(wt.path, ["status", "--porcelain"]);
+    const status = await git(wt.path, ["status", "--porcelain", "--ignore-submodules=dirty"]);
     if (!status.ok) return { ok: false, reason: `git could not read the worktree: ${status.err.split(/\r?\n/).pop() || "unknown error"}` };
     if (status.out) {
+      const nested = await nestedRepository(wt.path);
+      if ("err" in nested) return { ok: false, reason: `git could not list the worktree's files, so its worktree stays at ${wt.path}: ${nested.err.split(/\r?\n/).pop() || "unknown error"}` };
+      if (nested.path) return { ok: false, reason: `the worktree holds another git repository at ${nested.path}. Staging it would run that repository's own git settings on this computer, outside the sandbox, so LUCID did not snapshot the agent's work and its worktree stays at ${wt.path}. Commit or move that work from a terminal, then close the lane again.` };
       const add = await git(wt.path, ["add", "-A"]);
       const made = add.ok ? await git(wt.path, [...SNAPSHOT_IDENTITY, "commit", "--no-verify", "-q", "-m", message]) : add;
       if (!made.ok) return { ok: false, reason: `git could not commit the agent's work to ${wt.branch}, so its worktree stays at ${wt.path}: ${made.err.split(/\r?\n/).pop() || "unknown error"}` };
