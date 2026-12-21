@@ -1,3 +1,4 @@
+pub mod ailoc_log;
 pub mod ailoc_read;
 pub mod chat_bg;
 pub mod chat_gate;
@@ -11,4 +12,4 @@ pub mod tool_failure;
 pub mod tool_input;
 pub mod turn_pending;
 pub mod turn_recovery;
-pub mod ailoc_log;
+pub mod util;
