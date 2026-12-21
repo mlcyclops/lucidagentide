@@ -1,4 +1,79 @@
-# lucid-models test mapping (fold into PORTING.md)
+# lucid-models porting notes
+
+Rust port of seven `desktop/*.ts` modules: acp_client_caps, engine_launch, lane_review_model, local_providers,
+market_config, model_pricing, model_roles. Library only, no async. Regenerate the differential fixture from the repo root
+with `bun crates/lucid-models/diff/gen.ts` (deterministic). Checks: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`, then regenerate and `git diff --exit-code tests/fixtures`.
+
+## Source modules
+
+| module | TS path | git hash-object |
+| --- | --- | --- |
+| acp_client_caps | desktop/acp_client_caps.ts | a60a041918731bb77622e484ddc8b0f6f1725900 |
+| engine_launch | desktop/engine_launch.ts | 3a1b80b4a90c66b7b2c8ed0ccf782ab7fd2a56b5 |
+| lane_review_model | desktop/lane_review_model.ts | ede07831f0dd6625ed2c2ae408b536fc1360064f |
+| local_providers | desktop/local_providers.ts | 1271580cd255df187969cc05b1ab5485d4a72dfc |
+| market_config | desktop/market_config.ts | 457fb82ae3f7b080039805259279da5b2135450e |
+| model_pricing | desktop/model_pricing.ts | 0487b09e18845332e4b2fe2b023ede751c058b8f |
+| model_roles | desktop/model_roles.ts | 120ca9607ba63b77e48d41ce25142f908ba669ff |
+
+## Dependencies
+
+- `serde_json` (feature `float_roundtrip`): acp_client_caps takes an untrusted wire object (TS `unknown`), local_providers parses an untrusted `/models` body, model_roles quotes ids with JSON.stringify rules. `float_roundtrip` keeps parsed numbers bit-exact, as JS parses them.
+- `url`: WHATWG URL parsing for hostFromBaseUrl, baseUrlOrigin, providerModelsUrl and egressProposal (IDNA, IPv4 shorthand and hex forms, default-port elision). Hand parsing would diverge from `new URL`.
+- `regex`: the model_pricing table, the inline-secret shapes, the hunk header and `\p{C}`. JS `\b` is ASCII, so patterns use `(?-u:\b)`; JS `\d` is written `[0-9]`; JS `\s` in the bearer pattern is spelled out.
+
+## src/js.rs (private)
+
+JS string semantics the TS relies on: `trim` (strips U+FEFF, not U+0085, unlike `str::trim`), `len16` (UTF-16 length) and `head16` (`slice(0, n)` by UTF-16 units). Used by market_config, local_providers and lane_review_model.
+
+## Kept bugs and quirks
+
+- local_providers: a provider with `ompProvider == "constructor"` is always skipped as "duplicate provider id" by toOmpConfigOverlay and toOmpRuntimeOverlay (TS tests `providers[id]` on a plain object, which hits Object.prototype). Rust: `is_taken`.
+- lane_review_model unquoteGitPath works on UTF-16 units: after `\` plus an octal digit it skips up to three units even if fewer are octal digits; a trailing `\` yields a NUL byte; a leading BOM is stripped as TextDecoder does.
+- lane_review_model selectInHunk: NaN maxRows means no cap (Math.max(1, NaN) is NaN).
+- firstLine sorts by `new ?? old` per row, so a removed row's base number can win over a larger worktree number the label shows.
+- providerModelsUrl uses the raw trimmed string, not the parsed URL (case and query kept).
+- discoveryHeaders sends `authorization: Bearer` for `basic` auth too.
+- model_roles: an empty-string heavy model behaves like none.
+- More per-module detail in the sections below.
+
+## Not exact (known divergences)
+
+- Lone UTF-16 surrogates cannot be represented in a Rust `String`. quoteRow's 400-unit clip that cuts a surrogate pair yields U+FFFD instead of a lone surrogate. None are in the fixtures.
+- `\p{C}` in parseDiscoveredModels: the unassigned (Cn) set depends on the Unicode version of regex-syntax versus Bun's ICU.
+- newLocalProviderId: `to_base36` is exact below 2^53; larger values are best effort (the fixture pins 1e21 against JS output only where it matches).
+- Hunk line numbers beyond u64 saturate; JS loses precision above 2^53 anyway.
+- engine_launch implements POSIX node:path only. On Windows the TS uses win32 join/dirname; platform "win32" only changes the `.exe` suffix here.
+- Dropped unrepresentable TS branches in validateLocalProvider: non-boolean `enclave`, api/authKind/zone values outside the enums, and a non-boolean `supportsReasoningEffort`.
+- JS toLowerCase/toUpperCase vs Rust to_lowercase/to_uppercase are assumed equal for the inputs covered (Kelvin sign, dotless and dotted i, sharp s are in the fixtures).
+- Objects: TS `Record` insertion order is not kept; Rust uses BTreeMap (sorted keys). Differential compares parsed JSON.
+
+## Not ported
+
+- local_providers_runtime.ts (mergeModelsYaml, materializeLocalProviders, localProviderEgressEntry, modelsYamlPath): out of scope, it needs file IO, env and model_endpoints. All its tests are skipped (listed in the local_providers section).
+- local_providers.test.ts "settings persistence" (5 tests): they go through settings_store.ts.
+- acp_client_caps tests that read acp_backend.ts and fleet_lanes.ts source text (5 cases).
+- model_roles tests needing omp `Settings.loadReadOnly` and `resolveRoleChain` (3 tests); the overlay YAML is pinned by characterization tests instead.
+- lane_review_model: nothing skipped.
+
+## Differential coverage
+
+Fixture: `tests/fixtures/differential.json`, cases in `diff/cases_<module>.ts` keyed by Rust fn name, runners in `tests/differential/<module>.rs`. Numbers compare as f64 within 4 EPSILON relative.
+
+| module | fn: cases |
+| --- | --- |
+| acp_client_caps | acp_interactive_client_caps 1, advertises_elicitation_form 39 |
+| engine_launch | engine_exe_name 11, engine_desktop_dir 16, resolve_engine_spawn 14 |
+| lane_review_model | unquote_git_path 25, parse_unified_diff 33, added_file_diff 12, select_in_hunk 29, range_label 13, note_location 13, first_line 13, find_rows 17, quote_row 18 |
+| local_providers | sanitizeModelCompat 13, slugify 15, newLocalProviderId 14, providerModelsUrl 54, parseDiscoveredModels 17, hostFromBaseUrl 54, scanForInlineSecret 20, validateLocalProvider 27, baseUrlOrigin 54, localProviderOwnVaultRef 10, vaultBindingReasons 17, HostConfirmRequired 10, providerRunnable 12, toOmpProviderEntry 13, toOmpConfigOverlay 23, providerEnvVar 11, discoveryHeaders 12, toOmpRuntimeOverlay 20, egressProposal 12 |
+| market_config | market_boot_config 33 |
+| model_pricing | list_price 176, price_for 20, assumed_cache_rate 13 |
+| model_roles | heavy_role_model 23, model_roles_overlay_yaml 14 |
+
+Not differentially checkable: `write_model_roles_overlay` (file write, covered by temp-dir tests), the constants and the `HostConfirmRequired` Display only via its fixture entry, `acp_interactive_client_caps` (nullary, one case), and anything with lone surrogates (JSON cannot carry them).
+
+# Per-module test mapping and behavior notes
+
 
 Fixture regen: `bun crates/lucid-models/diff/gen.ts` from the repo root (deterministic).
 
@@ -45,9 +120,9 @@ spawn_probe_path_is_normalized_join, spawn_unpackaged_never_probes. Differential
 
 | TS test | Rust test | note |
 | --- | --- | --- |
-| default → firebase mode at the official lucid-agent endpoints | ts_market_config_default_firebase_mode_at_the_official_lucid_agent_endpoints | regex /^AIza[0-9A-Za-z_-]{35}$/ checked by hand |
-| LUCID_MARKET_MODE=off → disabled (storefront-hint fallback) | ts_market_config_lucid_market_mode_off_disabled_storefront_hint_fallback | |
-| LUCID_MARKET_MODE=stub → the local dev stub | ts_market_config_lucid_market_mode_stub_the_local_dev_stub | |
+| default -> firebase mode at the official lucid-agent endpoints | ts_market_config_default_firebase_mode_at_the_official_lucid_agent_endpoints | regex /^AIza[0-9A-Za-z_-]{35}$/ checked by hand |
+| LUCID_MARKET_MODE=off -> disabled (storefront-hint fallback) | ts_market_config_lucid_market_mode_off_disabled_storefront_hint_fallback | |
+| LUCID_MARKET_MODE=stub -> the local dev stub | ts_market_config_lucid_market_mode_stub_the_local_dev_stub | |
 | URL overrides win, with a trailing slash trimmed off the functions base | ts_market_config_url_overrides_win_with_a_trailing_slash_trimmed_off_the | |
 
 Characterization: default_config_is_exact, mode_is_trimmed_with_js_trim_semantics, off_and_stub_ignore_url_overrides,
@@ -90,7 +165,7 @@ overlay_with_argon_is_exact, overlay_quotes_with_json_stringify_escapes, write_o
 | Fable / Mythos 5.2 (P-MODEL.10) carry their cataloged $8/$40 ... | ts_model_pricing_fable_mythos_5_2_p_model_10_carry_their_cataloged_8_40_on | |
 | the GPT-6 tiers carry their cataloged rates: Astra, Sol, Luna ... | ts_model_pricing_the_gpt_6_tiers_carry_their_cataloged_rates_astra_sol_luna | |
 | an unpriced GPT generation still falls into the GPT family estimate ... | ts_model_pricing_an_unpriced_gpt_generation_still_falls_into_the_gpt_family | |
-| unknown ⇒ a sane default | ts_model_pricing_unknown_a_sane_default | |
+| unknown -> a sane default | ts_model_pricing_unknown_a_sane_default | |
 | derives the ACTUAL per-million price from the user's usage when metered | ts_model_pricing_derives_the_actual_per_million_price_from_the_user_s_usage | toBeCloseTo(x,5) = abs diff < 0.5e-5 |
 | falls back to LIST price for a model not in the ledger ... | ts_model_pricing_falls_back_to_list_price_for_a_model_not_in_the_ledger_or | |
 | prefers the ledger's observed rate, else a modest default | ts_model_pricing_prefers_the_ledger_s_observed_rate_else_a_modest_default | |
@@ -103,7 +178,7 @@ empty_and_odd_ids_get_the_default, price_for_matches_the_ledger_id_exactly_and_t
 price_for_needs_all_four_counts_strictly_positive, price_for_actual_is_cost_over_tokens_times_a_million,
 assumed_cache_rate_bounds_are_inclusive. Differential list_price covers every TABLE row plus default.
 
-## Gotchas (all verified by running the TS)
+## Cross-module gotchas for the smaller modules (all verified by running the TS)
 
 - node:path is POSIX here: `join("C:\\repo\\desktop", "renderer")` is `C:\repo\desktop/renderer`. join normalizes
   (`//a//b/./c/..` -> `/a/b`, `""` + `renderer` -> `renderer`, `a/b/../../..` + `bin` -> `../bin`), dirname("/a/b/") is
@@ -135,6 +210,8 @@ assumed_cache_rate_bounds_are_inclusive. Differential list_price covers every TA
 - Differential number compare is f64 within 4 EPSILON relative (serde_json without float_roundtrip can be 1 ULP off).
 
 
+## lane_review_model (desktop/lane_review_model.ts ede07831f0dd6625ed2c2ae408b536fc1360064f)
+
 TS: desktop/lane_review_model.ts, desktop/lane_review_model.test.ts (14 tests). Rust: crates/lucid-models/tests/lane_review_model.rs (14 ported + 26 characterization = 40). Differential: diff/cases_lane_review_model.ts + tests/differential/lane_review_model.rs (178 cases).
 
 | TS test | Rust test | note |
@@ -158,14 +235,14 @@ Skipped TS tests: none.
 
 Characterization tests (values from running the TS under bun): characterization_unquote_needs_both_quotes_and_two_chars, _c_escapes_and_unknown_escapes, _octal_always_consumes_up_to_three_chars, _trailing_backslash_is_a_nul_byte, _invalid_utf8_decodes_lossy, _escaped_non_ascii_takes_one_utf16_unit_mod_256, _leading_bom_is_dropped_by_textdecoder; characterization_parse_empty_text_and_preamble, _header_path_length_counts_utf16_units, _header_path_fallbacks, _crlf_keeps_tab_suffix_and_header_cr, _strips_only_one_trailing_cr, _empty_plus_path_is_ignored, _dev_null_sides_set_status_without_mode_lines, _cap_reached_at_a_hunk_boundary_sets_no_note, _malformed_hunk_header_rows_join_the_previous_hunk, _header_lines_after_first_hunk_are_content_or_skipped, _drops_hunks_left_empty; characterization_added_file_edges; characterization_select_non_finite_and_fractional_inputs, _max_rows_edge_values; characterization_labels_with_no_numbers_and_mixed_rows; characterization_first_line_prefers_new_per_row_and_is_infinity_when_empty; characterization_find_rows_first_match_wins_across_duplicate_paths; characterization_quote_row_missing_numbers_and_exact_limit, _length_and_clip_count_utf16_units.
 
-## Differential encoding
+### lane_review_model differential encoding
 
 - ReviewFile absent `note` is null. Every maxRows is passed explicitly.
 - selectInHunk numbers JSON cannot hold are strings "NaN", "Infinity", "-Infinity".
 - firstLine Infinity is null; findRows no-match is null.
 - No lone surrogates anywhere (serde_json rejects them; Rust String cannot hold them).
 
-## Behavior gotchas (the Rust impl must match)
+### lane_review_model behavior gotchas
 
 1. unquoteGitPath walks UTF-16 code units. `\` + non-octal char: pushes `charCodeAt(0)` truncated to a byte by the Uint8Array (mod 256). So `\é` is byte 0xE9 (invalid, U+FFFD) and `\😀` is 0x3D "=" followed by the lone low surrogate, which TextEncoder writes as U+FFFD.
 2. A trailing `\` reads `undefined`, `"".charCodeAt(0)` is NaN, NaN in a Uint8Array is 0: output ends in NUL.
@@ -188,10 +265,12 @@ Characterization tests (values from running the TS under bun): characterization_
 19. quoteRow: `text.length > 400` and `slice(0, 400)` count UTF-16 units: 200 emoji are not clipped, 201 are clipped to 200; "😀"+400 x keeps 398 x. If the cut lands inside a surrogate pair JS emits a lone high surrogate; Rust cannot, so that case is not in the fixtures and the Rust choice there (drop the half, most likely) diverges by design. Number formatting: `n ?? "?"` (missing number is "?").
 
 
+## local_providers (desktop/local_providers.ts 1271580cd255df187969cc05b1ab5485d4a72dfc)
+
 TS: desktop/local_providers.ts, tests desktop/local_providers.test.ts (+ local_providers_runtime.test.ts).
 Rust: crates/lucid-models/tests/local_providers.rs (41 ts_ + 10 characterization_), differential tests/differential/local_providers.rs, cases diff/cases_local_providers.ts (387 cases over 19 fns).
 
-## Test mapping (local_providers.test.ts)
+### local_providers test mapping
 
 Every Rust name is `ts_local_providers_` + the snake-cased TS title.
 
@@ -239,7 +318,7 @@ Every Rust name is `ts_local_providers_` + the snake-cased TS title.
 | Ergo: runtime overlay references the key by env-var name | ..._the_runtime_overlay_references_the_key_by_env_var_name | same |
 | Ergo: same endpoint under `openrouter` is refused | ..._the_same_endpoint_filed_under_the_built_in_openrouter_id | same |
 
-## Skipped (out of scope)
+### local_providers skipped TS tests
 
 local_providers.test.ts, describe "settings persistence (secret never on disk)": all 5 go through settings_store.ts (file IO, env var LUCID_GUI_SETTINGS_FILE, upsert/confirm logic):
 - upsert round-trips the declaration; the file holds vaultRef but no secret
@@ -254,11 +333,11 @@ local_providers_runtime.test.ts: none ported. Every test calls a local_providers
 - materializeLocalProviders: authed secret to childEnv; fail-closed no secret; open provider; add form Context window; endpoint file reasoning/compat (5)
 - localProviderEgressEntry: stable ip entry; disabled/open (2)
 
-## Differential
+### local_providers differential
 
 Fixture key `local_providers`, one entry per exported fn plus `HostConfirmRequired` (message/origin/vaultRef/reasons). Inputs: def JSON in TS camelCase; undefined keys absent; `secretFor`/`vaultHas` via lookup tables (`secrets`, `vault`; missing ref = undefined / false, null = unreadable); runtime `refs` array; newLocalProviderId `now` may be "NaN"/"Infinity"/"-Infinity". Integral f64 outputs are compared as JSON integers. Verified: Impl as of this pass passes every case (run against a scratch copy of the crate; tests/fixtures untouched).
 
-## Gotchas for Impl
+### local_providers gotchas
 
 - WHATWG URL (new URL) is required for hostFromBaseUrl/baseUrlOrigin/providerModelsUrl/egressProposal; hand-roll or use a WHATWG-compliant parser. Cases recorded: userinfo dropped; default ports become "" (http:80, https:443; http:443 kept); port 0 ok, 65536 invalid; "host:" empty port ok; IPv6 hostname keeps brackets and is compressed+lowercased ("[::ffff:1.2.3.4]" -> "[::ffff:102:304]"); IPv4 shorthand/hex/octal/decimal normalized ("0x7f.1", "2130706433" -> 127.0.0.1, "1.2.3" -> 1.2.0.3, "01.02.03.04" -> 1.2.3.4); 999.1.1.1, 256.0.0.1, 1.2.3.4.5 invalid (ends-in-number rule); IDNA to punycode (münchen.de, 例え.テスト) and fullwidth NFKC fold; percent-decoded host ("exa%41mple" -> "exaample.com"); tab/newline stripped anywhere; backslashes act as slashes for special schemes; "http:example.com" and "https:///x" parse with host; trailing dot kept ("host.com."); space in host invalid; non-http(s) schemes (ws, ftp, file, javascript, mailto) give null; relative ("//x", "/v1") null.
 - providerModelsUrl uses the raw trimmed string, not the parsed URL: case preserved, query kept ("http://x.com?q=1/models").
