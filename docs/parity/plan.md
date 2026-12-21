@@ -1,0 +1,128 @@
+# Port plan: every area of `desktop/` to a crate, a host and a wave
+
+This is the contract between the teams porting the Electron desktop app to Rust (ADR-R001). It says which crate
+each part of `desktop/` goes to, which host's team ports it, in what order, and which paths a unit may write.
+Counts are from `staging/rust-integration` at 83896e85 (`wc -l`, tests excluded).
+
+## Ground rules
+
+- Nothing under `desktop/` is edited on `staging/rust-integration`. The TypeScript is the specification; it
+  changes only when `master` is merged in.
+- A unit owns target paths, listed below. Two units never write the same path. A path nobody owns belongs to the
+  integration lead: ask before creating it.
+- Every unit's pull request is based on `staging/rust-integration` (a chain uses `gh stack`), ports the tests of
+  its modules before the code (the `rust` skill's port reference), and updates the rows it moves in
+  `docs/parity/inventory.md` in the same pull request, with the after capture.
+- A crate not in ADR-R001 needs a row here first.
+- An ADR written during the port takes the next `ADR-R` number from the integration lead, who appends it to
+  `DECISIONS.md`. Units send the text; they do not edit `DECISIONS.md`.
+
+## Shared paths and their one owner
+
+| Path | Owner |
+| --- | --- |
+| `native/Cargo.toml`, `native/Cargo.lock`, `native/clippy.toml`, `native/deny.toml`, `native/xtask/`, `.github/workflows/rust-app.yml` | integration lead (r630). A unit that needs a workspace dependency adds it in its own pull request and nothing else in that file; the lead resolves `Cargo.lock` at merge |
+| `DECISIONS.md`, `docs/parity/README.md`, `docs/parity/plan.md` | integration lead |
+| `docs/parity/inventory.md` | parity lead (frmwrk) owns the structure and the Electron columns; a porting unit edits only the `Rust equivalent`, `Status` and OS cells of its own rows |
+| `docs/parity/evidence/<ID>-before.*` | parity lead |
+| `docs/parity/evidence/<ID>-after.*` | the unit that ports the row |
+| `docs/parity/modules.md` | core lead (3090 host) |
+| `native/fixtures/<crate>/` | the unit that owns the crate or area: golden files exported from the TypeScript |
+| `native/crates/lucid-ui/src/lib.rs`, `src/areas/mod.rs`, `native/crates/lucid-app/` | integration lead. Every area module below is declared there once, in the skeleton pull request, so area units never touch these files |
+
+## Engine modules (3090 host, core lead)
+
+The 297 engine modules that do not touch the UI are mapped module by module in `docs/parity/modules.md`. Crates,
+dependency order and waves are as written there and are adopted here unchanged:
+
+| Wave | Crates | Owns |
+| --- | --- | --- |
+| C1 | `lucid-base` | `native/crates/lucid-base/` |
+| C2 | `lucid-attach`, `lucid-media` | their crate folders |
+| C3 | `lucid-policy` | its crate folder |
+| C4 | `lucid-vault`, `lucid-models`, `lucid-workspace` | their crate folders |
+| C5 | `lucid-jobs`, `lucid-skills` | their crate folders |
+| C6 | `lucid-session`, `lucid-relay-client` | their crate folders |
+| C7 | `lucid-features` | its crate folder |
+
+These crates are libraries with tests. The engine keeps running the TypeScript until a later ADR switches an
+area over, so their rows in the inventory do not change status by themselves. `dev.ts` (8,703 lines, 461 route
+branches) and the modules that import `@oh-my-pi/*` or the harness are not ported.
+
+## App and UI (r630, frmwrk, the Mac)
+
+Waves run in order; everything inside a wave runs at once.
+
+### Wave U0: foundations (r630, integration lead)
+
+| Unit | Result | Owns |
+| --- | --- | --- |
+| Scaffold | the workspace, lints, `cargo xtask parity`, CI for pull requests into staging | the shared paths above |
+| Skeleton (after Scaffold) | `lucid-app` opens a window on `lucid-ui`'s shell with every area module declared and empty | `lucid-ui/src/lib.rs`, `src/areas/mod.rs`, `lucid-app/` |
+
+### Wave U1: leaves and spikes (all parallel, after Scaffold)
+
+| Unit | Source in `desktop/` | Lines | Target (owned) | Host |
+| --- | --- | --- | --- | --- |
+| API client | `renderer/bridge.ts`, `ndjson_stream.ts`, `swr.ts`, `stream_end.ts` | 3,600 | `lucid-api/` | r630 |
+| Theme and kit | `renderer/styles.css` (tokens, 10 palettes), `theme.ts`, `ui.ts`, `ui_*.ts`, `popover.ts`, `tip.ts`, `toast_stack.ts`, `ctxmenu.ts`, `icons.ts`, `dom.ts`, `format.ts`, `scroll*.ts`, `palette.ts` | 13,900 with CSS | `lucid-ui-kit/src/{theme,widgets,audit}/` | r630 |
+| Markdown and math | `renderer/markdown.ts`, `md_*.ts`, `linediff.ts`, `svg_sanitize.ts`, KaTeX use | 320 plus the libraries it wraps | `lucid-ui-kit/src/markdown/` | r630 |
+| Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
+| OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu), `preload.ts`, `attention_notifier.ts`, `navigation_policy.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
+| Spike: web content | preview iframe, plugin tab, agent browser window (`app.ts:826`, `:19069`, `main.ts:1172`) | | `lucid-webview/`; report becomes ADR-R002 | r630 (Linux, Windows runner), Mac (WKWebView) |
+| Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
+| Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | `lucid-scene/`; report becomes ADR-R004 | frmwrk (GPU) |
+| Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |
+
+### Wave U2: areas of `lucid-ui` (all parallel, after Skeleton, API client and Theme and kit)
+
+Each unit owns `native/crates/lucid-ui/src/areas/<module>/` and `native/fixtures/lucid-ui/<module>/`. The
+matching part of `renderer/app.ts` (23,285 lines, one file for many areas) goes with the area its inventory
+rows belong to.
+
+| Area module | Source in `desktop/renderer/` (prefix globs) | Lines | Host |
+| --- | --- | --- | --- |
+| `shell` | `titlebar`, `boot_*`, `status*`, `overlays`, `settings_nav`, `platform`, `first_*`, `enter_*`, app chrome in `app.ts` | 900 plus `app.ts` share | r630 |
+| `chat` | `composer_*`, `chat_*`, `answer_*`, `queue`, `timeline`, `steps`, `tool_*`, `toolfail`, `turn_*`, `stall`, `stop_guard`, `subagent_*`, `judgment`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 3,300 plus `app.ts` share | r630 |
+| `settings` | `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*`, settings cards in `app.ts` | 2,400 plus `app.ts` share | r630 |
+| `providers` | `provider_*`, `model_*`, `local_*`, `role_*`, `relogin`, `mcp_*` | 1,640 | r630 |
+| `vault` | `vault_*`, `secret_*` | 1,330 | r630 |
+| `fleet` | `fleet_*`, `lane_*`, `agents_*`, `agent_*`, `review_*`, `mini_*` | 12,300 | r630 |
+| `ask_lucid` | `ask_*`, `dock*`, `screen_*`, `capture_*` | 2,370 | r630 |
+| `jobs` | `jobs_*`, `attention_*`, `incident_*`, `recovery_*`, `update_*`, `release_*`, `whats_*`, `about` | 1,700 | r630 |
+| `skills_plugins` | `skills_*`, `plugin_*`, `plugins_*`, `market_*`, `pack_*`, `import_*` | 3,960 | r630 |
+| `knowledge_flat` | `kg_*`, `kb_*`, `graph_*` (the flat views; the World is `lucid-scene`) | 1,920 | r630 |
+| `repo_git` | `repo_*`, `git_*`, `session_*`, `share_*` | 1,160 | r630 |
+| `remote` | `remote_*`, `collab_*`, `spoke_*`, `meetings_*`, `phone_*`, `firebase_*` | 2,170 | r630 |
+| `preview` | `preview_*`, `browser_*`, `docs_*` (hosts `lucid-webview`) | 1,480 | r630, after ADR-R002 |
+| `ide` | `ide_panel` | 370 | r630, after ADR-R003 |
+| `onboarding` | `tour`, `trivia*`, `season*`, `seasons*`, `techlead_*` | 1,400 | frmwrk |
+| `mascot` | `mascot_*`, `lucid_*` | 5,960 | frmwrk |
+
+### Wave U3: canvas and 3D (after ADR-R004)
+
+| Unit | Source | Lines | Target (owned) | Host |
+| --- | --- | --- | --- | --- |
+| Fleet Orbit | `renderer/orbit_*`, `fleet_orbit.ts` | 3,600 | `lucid-ui/src/areas/orbit/` | frmwrk |
+| Design editor | `renderer/design_*` | 4,780 | `lucid-ui/src/areas/design/` | frmwrk |
+| Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | `lucid-ui/src/areas/creator/` | frmwrk |
+| Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | `lucid-scene/src/kgw/`, `lucid-ui/src/areas/kgw/` | frmwrk |
+| Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | `lucid-scene/src/viz/`, `lucid-ui/src/areas/viz/` | frmwrk |
+
+The two world units are each split further by their lead before they start; 45,000 lines is not one unit.
+
+### Wave U4: shipping (after U2)
+
+| Unit | Source | Target (owned) | Host |
+| --- | --- | --- | --- |
+| Updater | `desktop/updater.ts`, `update_*.ts`, electron-updater feed | `lucid-updater/` | r630 |
+| Packaging, Windows and Linux | `desktop/package.json` build block, `desktop/build/`, `.github/workflows/build-desktop.yml` | `native/packaging/{windows,linux}/`, `native/xtask/src/package.rs` | r630 |
+| Packaging, macOS | the same, macOS targets, signing and notarization | `native/packaging/macos/` | Mac |
+| Remove Electron | `desktop/main.ts`, `preload.ts`, `renderer/`, electron-builder config | a draft pull request into staging, merged last | r630 |
+
+## Not ported
+
+`desktop/scripts/` (335 QA drivers that puppeteer the Electron renderer; the Rust UI is checked with
+`egui_kittest` snapshots and the box audit in `lucid-ui-kit`), `desktop/build/` scripts that fetch runtimes
+(kept while the engine ships on Bun), `desktop/.mascot-qa/`, `desktop/dev.ts` and every module `modules.md`
+marks as bound to omp or the harness.
