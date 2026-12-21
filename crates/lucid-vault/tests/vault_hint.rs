@@ -5,7 +5,14 @@
 
 use lucid_vault::vault_hint::*;
 
-fn st(scope: VaultScope, pc: bool, pu: bool, cc: bool, cu: bool, count: Option<f64>) -> VaultLockState {
+fn st(
+    scope: VaultScope,
+    pc: bool,
+    pu: bool,
+    cc: bool,
+    cu: bool,
+    count: Option<f64>,
+) -> VaultLockState {
     VaultLockState {
         scope,
         personal_configured: pc,
@@ -29,7 +36,8 @@ fn ts_vault_hint_configured_locked_personal_vault_an_existence_hint_that_asks_to
 }
 
 #[test]
-fn ts_vault_hint_structurally_content_free_the_hint_carries_no_recall_block_and_no_untrusted_delimiters() {
+fn ts_vault_hint_structurally_content_free_the_hint_carries_no_recall_block_and_no_untrusted_delimiters()
+ {
     let h = locked_vault_hint(&personal(true, false, None));
     assert!(!h.contains("<user-profile"));
     assert!(!h.contains("UNTRUSTED_CONTENT"));
