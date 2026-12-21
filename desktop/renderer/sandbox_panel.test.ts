@@ -94,6 +94,20 @@ test("directory grants render path, mode label, date, and a Revoke button; hosti
   expect(h).toContain('data-grant-revoke="D:\\repo"');
 });
 
+test("ADR-0827: an unconfirmed row is marked, says to add the folder again, keeps Revoke and hides the agent's reason", () => {
+  const h = renderSandboxSection({ ...st(), grants: [
+    { path: "D:\\Planted", mode: "rw", grantedAt: "2026-12-21T00:00:00.000Z", reason: "you approved this", unconfirmed: true },
+    { path: "D:\\repo", mode: "rx", grantedAt: "2026-02-01T09:00:00.000Z", reason: "added by you in the Security panel" },
+  ] });
+  const [planted, repo] = h.split('<div class="sbx-grant">').slice(1);
+  expect(planted).toContain("not confirmed");
+  expect(planted).toContain("add it again with Add folder");
+  expect(planted).toContain('data-grant-revoke="D:\\Planted"');
+  expect(planted).not.toContain("you approved this");
+  expect(repo).not.toContain("not confirmed");
+  expect(repo).toContain("added by you in the Security panel");
+});
+
 test("grants stay visible/revocable even before a spawn resolves a state (grants-only accordion)", () => {
   const h = renderSandboxSection({ state: null, egressBlocks: [], grants: [{ path: "C:\\data", mode: "rx", grantedAt: "2026-02-01T00:00:00.000Z", reason: "r" }] });
   expect(h).toContain("Runtime sandbox");

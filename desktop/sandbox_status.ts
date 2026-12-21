@@ -78,6 +78,18 @@ export function folderGrantRefusal(folders: readonly string[], reason: string, p
   return { backend: null, isolated: false, disclosed: false, platform, execBlocked, proxied: false, at };
 }
 
+/** One runtime-probe verdict per `key`, run once and shared. ADR-0827: with `keepFailure` false (a start that
+ *  carries the user's folders, which a failed probe refuses) a failed verdict leaves the cache before any caller
+ *  sees it, so the next start probes again: a probe can fail once and pass on retry. */
+export function cachedProbeVerdict<V extends { ok: boolean }>(cache: Map<string, Promise<V>>, key: string, probe: () => Promise<V>, keepFailure: boolean): Promise<V> {
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const p = probe();
+  cache.set(key, p);
+  if (!keepFailure) void p.then((v) => { if (!v.ok && cache.get(key) === p) cache.delete(key); });
+  return p;
+}
+
 /** Append a blocked subprocess reach-out (newest first), bounded. Callers already host-dedupe upstream. */
 export function recordEgressBlockView(b: EgressBlockView): void {
   blocks.unshift(b);

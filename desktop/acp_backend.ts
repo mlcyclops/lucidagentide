@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { ACPClient, acpLogPath } from "./acp.ts";
 import { LiveTurn, type TurnAttachment, type TurnSnapshot, type TurnStatus } from "./turn_recovery.ts";
 import { engineIncident, logTail } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
-import { incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
+import { engineDataRoot, incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import type { IncidentEvent, IncidentKind, IncidentOutcome } from "./incident_report.ts";
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts"; // P-FLEET.L14 (ADR-0337): one shared definition
 import { AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, DELEGATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
@@ -62,9 +62,9 @@ import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0826)
 import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
 import { ensureEgressProxy } from "../harness/runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
-import { folderGrantRefusal, setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
+import { cachedProbeVerdict, folderGrantRefusal, setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
-import { userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
+import { dataRootRefusal, userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { caps, type ProfileCaps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
@@ -385,30 +385,27 @@ function logSandboxFallbackOnce(f: SandboxFallback): void {
  *  runtimeProbeVerdict. Cached per engine process: a runtime that could not boot is not re-probed on
  *  every respawn, and one that did is not paid for twice. Never throws.
  *  P-SANDBOX.21 (ADR-0826 amendment 2): keyed by what the plan is made of (`key`), and wrapped only on a miss: an MXC
- *  plan names a fresh request file each time it is wrapped, which is deleted once the probe has run. */
+ *  plan names a fresh request file each time it is wrapped, which is deleted once the probe has run.
+ *  ADR-0827: `keepFailure` is false for a spawn carrying the user's folders, whose failed probe refuses the start;
+ *  that verdict is not cached (cachedProbeVerdict), so one transient failure does not refuse every retry. */
 const runtimeProbeCache = new Map<string, Promise<ReturnType<typeof runtimeProbeVerdict>>>();
-function appContainerRuntimeProbe(key: string, wrap: () => SandboxPlan): Promise<ReturnType<typeof runtimeProbeVerdict>> {
-  let p = runtimeProbeCache.get(key);
-  if (!p) {
-    p = (async () => {
-      let plan: SandboxPlan | undefined;
-      try {
-        plan = wrap();
-        const child = Bun.spawn([plan.cmd, ...plan.args], { env: { ...process.env, ...plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
-        let timedOut = false;
-        const timer = setTimeout(() => { timedOut = true; child.kill(); }, 60_000);
-        const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-        clearTimeout(timer);
-        return runtimeProbeVerdict({ exitCode, stdout, stderr, timedOut });
-      } catch (e) {
-        return { ok: false as const, reason: `the contained agent runtime could not be probed (${String((e as Error).message ?? e)})` };
-      } finally {
-        if (plan) releaseMxcRequest(mxcRequestFileOf(plan.args));
-      }
-    })();
-    runtimeProbeCache.set(key, p);
-  }
-  return p;
+function appContainerRuntimeProbe(key: string, wrap: () => SandboxPlan, keepFailure: boolean): Promise<ReturnType<typeof runtimeProbeVerdict>> {
+  return cachedProbeVerdict(runtimeProbeCache, key, async () => {
+    let plan: SandboxPlan | undefined;
+    try {
+      plan = wrap();
+      const child = Bun.spawn([plan.cmd, ...plan.args], { env: { ...process.env, ...plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; child.kill(); }, 60_000);
+      const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      clearTimeout(timer);
+      return runtimeProbeVerdict({ exitCode, stdout, stderr, timedOut });
+    } catch (e) {
+      return { ok: false as const, reason: `the contained agent runtime could not be probed (${String((e as Error).message ?? e)})` };
+    } finally {
+      if (plan) releaseMxcRequest(mxcRequestFileOf(plan.args));
+    }
+  }, keepFailure);
 }
 
 /** P-SANDBOX.21 (ADR-0826): which runtime would contain an omp spawn right now. It touches nothing of the main
@@ -531,6 +528,8 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
     grantRx.push(...user.grantRx);
     grantRw.push(...user.grantRw);
   }
+  const dataRootRefused = dataRootRefusal(workspace, grantRw, grantRx, engineDataRoot()); // ADR-0827 decision 1
+  if (dataRootRefused) throw new Error(dataRootRefused);
   // P-SANDBOX.17 (ADR-0399): Git for Windows cannot start inside the AppContainer, so the contained agent's
   // `git` is the broker shim (tools/git-broker/git.cmd), which asks the engine to run the real git.
   // P-SANDBOX.20 (ADR-0825): the backend sets the contained child's PATH (the spawn's, broker shim first: an MXC
@@ -548,12 +547,12 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
 /** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0826): did the real runtime start through `plan`'s wrap? The
  *  probe runs `<omp> --version` through the same wrap; and on Windows the real spawn must also fit in a command
  *  line, which the short probe does not show. */
-async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompBin: string, profileCaps: ProfileCaps, ctx: SandboxCtx): Promise<ReturnType<typeof runtimeProbeVerdict>> {
+async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompBin: string, profileCaps: ProfileCaps, ctx: SandboxCtx & { userFolders?: string[] }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
   if (process.platform === "win32") {
     const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
     if (!fits.ok) return fits;
   }
-  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx));
+  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
 }
 
 /** P-SANDBOX.21 (ADR-0826): a fleet lane's omp spawn, contained the way the main session's is. `copy` is the lane
@@ -1186,7 +1185,15 @@ class Backend {
       return { cmd: argv[0]!, args: argv.slice(1), env: {}, contained: false };
     }
     const proxy = res.backend.isolates && profileCaps.canNetwork ? await agentEgressProxy() : undefined;
-    const ctx = agentSandboxCtx(res, argv[0]!, currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
+    let ctx: SandboxCtx & { userFolders?: string[] };
+    try {
+      ctx = agentSandboxCtx(res, argv[0]!, currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
+    } catch (e) {
+      // ADR-0827: the panel shows why the agent cannot start (the data root refusal), not the previous posture.
+      this.sandboxExecBlock = (e as Error).message;
+      setSandboxState({ backend: null, isolated: false, disclosed: false, platform: process.platform, execBlocked: this.sandboxExecBlock, proxied: false, at });
+      throw new Error(`The agent was not started: ${this.sandboxExecBlock}`);
+    }
     const d: SandboxDecision = wrapForProfile({ argv, caps: profileCaps, ctx, resolution: res });
     if (d.action === "refuse") { // unreachable for trusted-local caps, but never assume: fail closed
       this.sandboxExecBlock = d.reason;

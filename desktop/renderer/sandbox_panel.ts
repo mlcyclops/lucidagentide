@@ -139,15 +139,19 @@ function runtimeFoldersSection(folders: RuntimeFolderView[]): string {
 }
 
 /** P-SANDBOX.8: the user-approved standing directory grants (AppContainer ACEs), each with Revoke.
- *  Every row is a PERSISTENT host DACL change, so the list is always visible while any grant stands. Pure. */
+ *  Every row is a PERSISTENT host DACL change, so the list is always visible while any grant stands. Pure.
+ *  ADR-0827: an unconfirmed row (imported from the old list in ~/.omp) is marked, says how to use it, and keeps
+ *  Revoke, since its folder may still carry a Windows permission; its reason and date are not the user's. */
 function grantsSection(grants: SandboxGrantView[]): string {
   if (!grants.length) return "";
   const rows = grants
     .map(
       (g) => `<div class="sbx-grant">
-        <div class="sbx-grant-head"><span class="pill${g.mode === "rw" ? " dismissed" : ""}">${GRANT_MODE_LABEL[g.mode] ?? g.mode}</span><b class="sbx-host">${esc(g.path)}</b>
-          <button class="btn-mini dismiss" data-grant-revoke="${esc(g.path)}" data-tip="Revoke|Remove the Windows permission and the saved grant. Restart affected MXC agents to clear their launch permissions.">${icon("close", 13)} Revoke</button></div>
-        <div class="sbx-blk-reason">${esc(g.reason || "no reason given")} · ${esc(g.grantedAt.slice(0, 10))}</div></div>`,
+        <div class="sbx-grant-head">${g.unconfirmed ? `<span class="pill suspicious">not confirmed</span>` : ""}<span class="pill${g.mode === "rw" ? " dismissed" : ""}">${GRANT_MODE_LABEL[g.mode] ?? g.mode}</span><b class="sbx-host">${esc(g.path)}</b>
+          <button class="btn-mini dismiss" data-grant-revoke="${esc(g.path)}" data-tip="${g.unconfirmed ? "Revoke|Remove any Windows permission still on this folder and this row." : "Revoke|Remove the Windows permission and the saved grant. Restart affected MXC agents to clear their launch permissions."}">${icon("close", 13)} Revoke</button></div>
+        <div class="sbx-blk-reason">${g.unconfirmed
+          ? "Found in an old grant list the agent could edit, so the sandbox does not use it. To use this folder, add it again with Add folder; otherwise Revoke it."
+          : `${esc(g.reason || "no reason given")} · ${esc(g.grantedAt.slice(0, 10))}`}</div></div>`,
     )
     .join("");
   return `<div class="sbx-blocks"><div class="sbx-blocks-hd">${icon("shield", 13)} Directory grants (standing, until revoked)</div>${rows}</div>`;

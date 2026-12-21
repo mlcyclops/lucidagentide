@@ -89,8 +89,9 @@ export function planModeChange(req: ModeRequest, v: SandboxControlView): ModeAct
  *  dialog the ENGINE opened (never from the caller), so this only rejects picks that are too broad or
  *  pointless: a drive root, the whole user profile, the OS dirs (already readable by every AppContainer,
  *  and not a standard user's to re-ACL), and a relative / UNC path. Returns null when allowed, else the
- *  sentence the panel shows. Windows paths compared case-insensitively. */
-export function refuseGrantPath(path: string, home: string): string | null {
+ *  sentence the panel shows. Windows paths compared case-insensitively. ADR-0827: `dataRoot` is the engine data
+ *  root (engineDataRoot), null when there is none; see dataRootRelation. */
+export function refuseGrantPath(path: string, home: string, dataRoot: string | null): string | null {
   const n = path.replace(/\//g, "\\").replace(/\\+$/, "");
   const lower = n.toLowerCase();
   if (!/^[a-z]:\\/i.test(n + "\\")) return "pick a folder on a local drive (a network path cannot be granted)";
@@ -100,7 +101,32 @@ export function refuseGrantPath(path: string, home: string): string | null {
   if (lower === h) return "your whole user folder is too broad - pick a folder inside it";
   if (h.startsWith(lower + "\\")) return "this folder holds your whole user folder, which is too broad - pick a folder inside your user folder";
   if (/^[a-z]:\\windows(\\|$)/.test(lower) || /^[a-z]:\\program files( \(x86\))?(\\|$)/.test(lower)) return "Windows and Program Files are already readable by the sandbox and cannot be changed here";
+  const relation = dataRootRelation(n, dataRoot);
+  if (relation === "holds") return "this folder holds LUCID's own data folder (saved folder grants, reports), which the sandbox is never given; pick a folder that does not contain it";
+  if (relation === "inside") return "this folder is inside LUCID's own data folder (saved folder grants, reports), which the sandbox is never given; pick a folder outside it";
   return null;
+}
+
+/** ADR-0827 decision 1: the contained agent is never granted the engine data root, which holds the saved folder
+ *  grants (a writable copy would let it add its own) and the incident reports. "holds": `path` is the data root
+ *  or contains it; "inside": it sits inside it; null: neither, or no data root. Case-insensitive, as Windows. */
+function dataRootRelation(path: string, dataRoot: string | null): "holds" | "inside" | null {
+  if (!dataRoot) return null;
+  const n = path.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  const r = dataRoot.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  if (n === r || r.startsWith(n + "\\")) return "holds";
+  return n.startsWith(r + "\\") ? "inside" : null;
+}
+
+/** PURE, ADR-0827 decision 1 at a contained spawn: why the agent cannot start, or null. Refused when the workspace
+ *  is, holds or sits inside the data root, or when another folder the spawn is granted is or holds it. A runtime
+ *  folder inside the data root stays allowed: a held lane runs from its runtime copy in `<data root>\lane-runtime`,
+ *  which does not reach the grant store. */
+export function dataRootRefusal(workspace: string, grantRw: readonly string[], grantRx: readonly string[], dataRoot: string | null): string | null {
+  const ws = dataRootRelation(workspace, dataRoot);
+  if (ws) return `the workspace ${workspace} ${ws === "holds" ? "holds" : "is inside"} LUCID's own data folder (${dataRoot}), which the sandbox is never given. Open a different folder as the workspace.`;
+  const held = [...grantRw, ...grantRx].find((p) => dataRootRelation(p, dataRoot) === "holds");
+  return held ? `the sandbox would be given ${held}, which holds LUCID's own data folder (${dataRoot}). Remove it from the sandbox's folders to start.` : null;
 }
 
 /** P-SANDBOX.14 (ADR-0394): may a user-initiated folder grant (panel or agent tool) proceed? Null when
@@ -137,13 +163,13 @@ export interface PolicyFolderPlan {
  *  bounded by refuseGrantPath (policy may widen access, but never to a drive root, the whole profile or
  *  the OS dirs), and kept only when `isDir` says it exists (the helper fails the spawn on a missing path).
  *  A folder in both lists is granted read-write once. */
-export function policyFolderPlan(i: { read: string[]; readWrite: string[]; env: Record<string, string | undefined>; home: string; isDir: (p: string) => boolean }): PolicyFolderPlan {
+export function policyFolderPlan(i: { read: string[]; readWrite: string[]; env: Record<string, string | undefined>; home: string; dataRoot: string | null; isDir: (p: string) => boolean }): PolicyFolderPlan {
   const plan: PolicyFolderPlan = { grantRx: [], grantRw: [], skipped: [] };
   const seen = new Set<string>();
   const take = (entry: string, into: string[]) => {
     const path = expandPolicyPath(entry, i.env, i.home);
     if (!path) { plan.skipped.push({ entry, why: "an environment variable in it is not set" }); return; }
-    const refused = refuseGrantPath(path, i.home);
+    const refused = refuseGrantPath(path, i.home, i.dataRoot);
     if (refused) { plan.skipped.push({ entry, why: refused }); return; }
     const key = path.toLowerCase();
     if (seen.has(key)) return;

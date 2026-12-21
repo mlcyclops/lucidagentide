@@ -4,7 +4,7 @@
 // desktop/sandbox_control.test.ts - P-SANDBOX.12 (ADR-0390): the sandbox switch and the policy bounding it.
 
 import { expect, test } from "bun:test";
-import { expandPolicyPath, planModeChange, policyFolderPlan, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, userTurnedSandboxOff } from "./sandbox_control.ts";
+import { dataRootRefusal, expandPolicyPath, planModeChange, policyFolderPlan, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, userTurnedSandboxOff } from "./sandbox_control.ts";
 import { managedSandboxFolders, managedSandboxFoldersLocked, managedSandboxLocksOn, mergeManaged, parseRegistryPolicy } from "./managed_config.ts";
 
 const win = (o: Partial<Parameters<typeof sandboxControlView>[0]> = {}) =>
@@ -47,17 +47,41 @@ test("Remove from Windows: only once the user turned it off, never against polic
 // ── P-SANDBOX.13 (ADR-0391): user-added folders ──
 test("refuseGrantPath allows a normal folder and refuses the too-broad or pointless picks", () => {
   const home = "C:\\Users\\User";
-  expect(refuseGrantPath("C:\\Users\\User\\Pictures\\Screenshots", home)).toBeNull();
-  expect(refuseGrantPath("D:\\data\\", home)).toBeNull();
-  expect(refuseGrantPath("C:\\", home)).toContain("whole drive");
-  expect(refuseGrantPath("c:", home)).toContain("whole drive");
-  expect(refuseGrantPath("c:\\users\\user\\", home)).toContain("whole user folder");
-  expect(refuseGrantPath("C:\\Users", home)).toContain("holds your whole user folder"); // a parent grants all of home
-  expect(refuseGrantPath("C:\\Users\\UserData", home)).toBeNull(); // a sibling that only shares the prefix
-  expect(refuseGrantPath("C:\\Windows\\System32", home)).toContain("already readable");
-  expect(refuseGrantPath("C:\\Program Files (x86)\\Tool", home)).toContain("already readable");
-  expect(refuseGrantPath("\\\\server\\share\\x", home)).toContain("network");
-  expect(refuseGrantPath("relative\\dir", home)).toContain("local drive");
+  const data = "C:\\Users\\User\\AppData\\Roaming\\LUCID";
+  expect(refuseGrantPath("C:\\Users\\User\\Pictures\\Screenshots", home, data)).toBeNull();
+  expect(refuseGrantPath("D:\\data\\", home, data)).toBeNull();
+  expect(refuseGrantPath("C:\\", home, data)).toContain("whole drive");
+  expect(refuseGrantPath("c:", home, data)).toContain("whole drive");
+  expect(refuseGrantPath("c:\\users\\user\\", home, data)).toContain("whole user folder");
+  expect(refuseGrantPath("C:\\Users", home, data)).toContain("holds your whole user folder"); // a parent grants all of home
+  expect(refuseGrantPath("C:\\Users\\UserData", home, data)).toBeNull(); // a sibling that only shares the prefix
+  expect(refuseGrantPath("C:\\Windows\\System32", home, data)).toContain("already readable");
+  expect(refuseGrantPath("C:\\Program Files (x86)\\Tool", home, data)).toContain("already readable");
+  expect(refuseGrantPath("\\\\server\\share\\x", home, data)).toContain("network");
+  expect(refuseGrantPath("relative\\dir", home, data)).toContain("local drive");
+});
+
+// ── ADR-0827 decision 1: the contained agent is never granted the engine data root ──
+test("refuseGrantPath refuses the data root, a folder holding it and a folder inside it; a sibling is fine", () => {
+  const home = "C:\\Users\\User";
+  const data = "C:\\Users\\User\\AppData\\Roaming\\LUCID";
+  expect(refuseGrantPath("c:/users/user/appdata/roaming/lucid/", home, data)).toContain("holds LUCID's own data folder");
+  expect(refuseGrantPath("C:\\Users\\User\\AppData", home, data)).toContain("holds LUCID's own data folder");
+  expect(refuseGrantPath("C:\\Users\\User\\AppData\\Roaming\\LUCID\\incidents", home, data)).toContain("inside LUCID's own data folder");
+  expect(refuseGrantPath("C:\\Users\\User\\AppData\\Roaming\\LUCID-other", home, data)).toBeNull(); // shares the prefix only
+  expect(refuseGrantPath("C:\\Users\\User\\AppData", home, null)).toBeNull(); // no data root: nothing to protect
+});
+
+test("a contained start is refused when its workspace or another granted folder would reach the data root", () => {
+  const data = "C:\\Users\\User\\AppData\\Roaming\\LUCID";
+  expect(dataRootRefusal("C:\\Users\\User\\AppData\\Roaming\\LUCID", [], [], data)).toContain("the workspace");
+  expect(dataRootRefusal("C:\\Users\\User", [], [], data)).toContain("holds LUCID's own data folder");
+  expect(dataRootRefusal("C:\\Users\\User\\AppData\\Roaming\\LUCID\\notes", [], [], data)).toContain("is inside LUCID's own data folder");
+  expect(dataRootRefusal("D:\\repo", ["C:\\Users\\User\\AppData"], [], data)).toContain("C:\\Users\\User\\AppData");
+  expect(dataRootRefusal("D:\\repo", [], ["C:\\Users\\User\\AppData\\Roaming"], data)).toContain("C:\\Users\\User\\AppData\\Roaming");
+  // A held lane runs from its runtime copy inside the data root: that grant does not reach the grant store.
+  expect(dataRootRefusal("D:\\repo", ["C:\\Users\\User\\.omp"], ["C:\\Users\\User\\AppData\\Roaming\\LUCID\\lane-runtime\\v1\\repo"], data)).toBeNull();
+  expect(dataRootRefusal("C:\\Users\\User", [], [], null)).toBeNull();
 });
 
 test("runtimeFolderView lists the workspace, the agent's state and the runtime, without the temp dir", () => {
@@ -120,6 +144,7 @@ test("policyFolderPlan: bounded like user picks, missing folders skipped, rw win
     readWrite: ["D:\\scratch", "d:\\both\\"],
     env: { USERPROFILE: "C:\\Users\\U" },
     home: "C:\\Users\\U",
+    dataRoot: null,
     isDir: (p) => exists.has(p.toLowerCase()),
   });
   expect(plan.grantRw).toEqual(["D:\\scratch", "d:\\both"]);
