@@ -52,12 +52,17 @@ const TOP_KEYS: &[&str] = &[
     "v", "org", "label", "domains", "seq", "issued", "expires", "admins", "archive", "archive_reviewers", "apps",
     "workflows", "external_archives", "external_apps", "retention", "identity", "notify", "video", "ai", "storage", "sharing",
     "lan_scope", "watch", "guests", "web_devices", "own_network_chat", "identity_cutover", "gifs", "protect", "backup",
+    "backup_passkey",
 ];
 /// MV-2d section 4: `backup` is `person` (each person may turn on a sealed key backup) or `off`.
 const BACKUP_VALUES: &[&str] = &["person", "off"];
 pub const BACKUP_SHAPE: &str = "backup must be person or off";
 /// MV-2d section 4: the High (government) profile never allows a key backup.
 pub const BACKUP_HIGH: &str = "message key backup is never allowed in the High profile; backup must be off";
+/// MV-2 contract 10 (MeetingHubaddon docs/mv-2/contract.md): the host a phone may use for the backup passkey: `any`
+/// (absent: the organization's host where the phone can use it, else Lucid's), `own` or `off`. Devices act on it.
+const BACKUP_PASSKEY_VALUES: &[&str] = &["any", "own", "off"];
+pub const BACKUP_PASSKEY_SHAPE: &str = "backup_passkey must be any, own or off";
 /// AP-1 section 2.1 (docs/protect/contract.md in meet-mam): app protection on phones and tablets, fields in table order.
 const PROTECT_KEYS: &[&str] = &["save", "send", "copy", "capture", "lock", "offline", "rooted", "min_os"];
 const PROTECT_DATA_KEYS: &[&str] = &["save", "send", "copy", "capture"];
@@ -2048,6 +2053,11 @@ pub fn check_policy_fields(policy: &Value, terms: &SignerTerms, sharing_fields: 
             return Err(refused(BACKUP_HIGH));
         }
     }
+    if let Some(b) = p.get("backup_passkey") {
+        if !b.as_str().is_some_and(|b| BACKUP_PASSKEY_VALUES.contains(&b)) {
+            return Err(bad(BACKUP_PASSKEY_SHAPE));
+        }
+    }
     if let Some(a) = p.get("ai") {
         check_ai(a, terms)?;
     }
@@ -3602,9 +3612,9 @@ pub const BACKUP_CLIENTS: &[(&str, &str)] = &[("hub", "0.99.8"), ("ios", "0.99.8
 pub const BACKUP_NEEDS: &str =
     "Message backup can be set by policy once every Meeting Hub, iPhone and Android app runs 0.99.8 or later. Raise the relay's minimum app versions first.";
 /// NT-1 section 3.9, BG-1 section 2.2, LS-1 section 2, AW-1 section 2.2, WA-1 sections 3.5 and 7.1, GF-1 section 3,
-/// FE-1p 3.4, AP-1 section 2.2 and MV-2d section 4: each gated key, the app releases that first read it (older
-/// devices refuse unknown keys), and the refusal. Each row names its own apps.
-const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 10] = [
+/// FE-1p 3.4, AP-1 section 2.2, MV-2d section 4 and MV-2 contract 10: each gated key, the app releases that first
+/// read it (older devices refuse unknown keys), and the refusal. Each row names its own apps.
+const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 11] = [
     ("notify", &[("hub", "0.97.0"), ("ios", "0.97.0")], NOTIFY_TOO_SOON),
     ("video", &[("hub", "0.98.0"), ("ios", "0.98.0")], VIDEO_TOO_SOON),
     ("lan_scope", &[("hub", "0.98.0"), ("ios", "0.98.0")], LAN_SCOPE_TOO_SOON),
@@ -3615,6 +3625,7 @@ const CLIENT_GATES: [(&str, &[(&str, &str)], &str); 10] = [
     ("sharing", &ORG_SIGNED_CLIENTS, SHARING_NEEDS),
     ("protect", PROTECT_CLIENTS, PROTECT_NEEDS),
     ("backup", BACKUP_CLIENTS, BACKUP_NEEDS),
+    ("backup_passkey", BACKUP_CLIENTS, BACKUP_NEEDS),
 ];
 
 /// client_gate: a policy with a key in CLIENT_GATES is signed only once the relay's minimums (`min_client` and the
@@ -5145,6 +5156,19 @@ mod tests {
         };
         assert_eq!(with_backup("person").unwrap_err(), PolicyError::Refused(BACKUP_HIGH.into()));
         assert_eq!(with_backup("off"), Ok(()));
+        // MV-2 contract 10: backup_passkey, any profile, gated like backup
+        for ok in ["any", "own", "off"] {
+            assert_eq!(check(json!({ "backup_passkey": ok })), "");
+            let mut p = base.clone();
+            p.insert("backup_passkey".into(), json!(ok));
+            assert_eq!(check_policy(&Value::Object(p.clone()), &high), Ok(()));
+            let gated = Value::Object(p);
+            assert_eq!(client_gate(Some(&gated), &mins(json!({"hub": "0.99.8", "ios": "0.99.8", "android": "0.99.8"}))), Ok(()));
+            assert_eq!(client_gate(Some(&gated), &mins(json!({"hub": "0.99.8", "ios": "0.99.8"}))).unwrap_err(), BACKUP_NEEDS);
+        }
+        for wrong in [json!("lucid"), json!("Any"), json!(""), json!(true), json!(1), json!(["off"]), json!({"any": true})] {
+            assert_eq!(check(json!({ "backup_passkey": wrong })), BACKUP_PASSKEY_SHAPE);
+        }
         // GF-1 sections 2, 3 and 6: gifs
         for ok in [
             json!({"giphy": "off"}),
