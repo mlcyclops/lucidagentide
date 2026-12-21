@@ -295,7 +295,10 @@ for (const spec of specs) {
 
 	// Verified — safe to extract.
 	if (spec.kind === "zip") {
-		await $`unzip -oq ${archive} -d ${tmp}`;
+		// Windows: the System32 bsdtar reads zip; the runner image has no `unzip` on PATH for Bun's shell
+		// (the v2.8.2-beta.2 Windows build failed on it). Named by absolute path, never a PATH lookup.
+		if (process.platform === "win32") await $`${join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")} -xf ${archive} -C ${tmp}`;
+		else await $`unzip -oq ${archive} -d ${tmp}`;
 	} else {
 		// Run from inside tmp with a RELATIVE archive name: a `C:\…` absolute path makes GNU tar
 		// (Git Bash) read the drive letter as a remote `host:path` ("Cannot connect to C:"). A bare
