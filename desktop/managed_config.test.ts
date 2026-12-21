@@ -278,7 +278,7 @@ import { afterEach } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { __resetManagedCache, managedConfig, managedRequireFipsBy, requireFipsFrom } from "./managed_config.ts";
+import { __resetManagedCache, managedConfig, managedPolicyDamaged, managedRequireFipsBy, registryJsonDamaged, requireFipsFrom } from "./managed_config.ts";
 
 describe("requireFips is the OR of every policy source (no source can turn it off)", () => {
   const ON: ManagedConfig = { security: { crypto: { requireFips: true } } };
@@ -331,6 +331,44 @@ describe("requireFips is the OR of every policy source (no source can turn it of
     expect(managedConfig().config?.security?.crypto?.requireFips).toBe(false);
     // ... but the requirement is read per source, so the machine mandate stands.
     expect(managedRequireFipsBy().some((s) => s.includes("machine policy file"))).toBe(true);
+  });
+});
+
+// ── ADR-0783 amendment (review of #868, item 5): a damaged policy never reads as unmanaged for Commit ─────────────
+describe("managedPolicyDamaged", () => {
+  const saved = { cfg: process.env.LUCID_MANAGED_CONFIG, pd: process.env.ProgramData };
+  const roots: string[] = [];
+  afterEach(() => {
+    if (saved.cfg === undefined) delete process.env.LUCID_MANAGED_CONFIG; else process.env.LUCID_MANAGED_CONFIG = saved.cfg;
+    if (saved.pd === undefined) delete process.env.ProgramData; else process.env.ProgramData = saved.pd;
+    for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
+    __resetManagedCache();
+  });
+
+  test("live: an absent or valid policy file is not damaged; malformed, non-object and array files are, by path, read fresh each call", () => {
+    const root = mkdtempSync(join(tmpdir(), "lucid-damaged-policy-"));
+    roots.push(root);
+    process.env.ProgramData = join(root, "ProgramData"); // the Windows machine file lives under it: absent here
+    mkdirSync(join(root, "user"));
+    const p = join(root, "user", "managed-config.json");
+    process.env.LUCID_MANAGED_CONFIG = p;
+    __resetManagedCache();
+    expect(managedPolicyDamaged()).toBeNull();
+    for (const bad of ["{ not json", "null", "[1]", "\"text\"", ""]) {
+      writeFileSync(p, bad);
+      expect(managedPolicyDamaged()).toBe(p);
+    }
+    writeFileSync(p, JSON.stringify({ security: { exec: { requireIsolation: true } } }));
+    expect(managedPolicyDamaged()).toBeNull(); // the repair takes effect without a restart
+  });
+
+  test("pure: a GPO Json value that does not parse to an object is damaged; flat values alone are not", () => {
+    const reg = (json: string) => `HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\LucidAgentIDE\r\n    Json    REG_SZ    ${json}\r\n`;
+    expect(registryJsonDamaged(reg("{ bad"))).toBe(true);
+    expect(registryJsonDamaged(reg("[1]"))).toBe(true);
+    expect(registryJsonDamaged(reg(JSON.stringify({ security: {} })))).toBe(false);
+    expect(registryJsonDamaged("k\r\n    ExecRequireIsolation    REG_DWORD    0x1\r\n")).toBe(false);
+    expect(registryJsonDamaged("")).toBe(false);
   });
 });
 
@@ -445,5 +483,20 @@ describe("managedBrowserRelay", () => {
     expect(parsed?.browserRelay).toBe("auto");
     expect(parsed?.browserRelayExtensionDir).toBe(abs);
     expect(managedBrowserRelay(mergeManaged(parsed, { browserRelay: "off" }))).toEqual({ mode: "off", extensionDir: abs, managed: true });
+  });
+});
+
+describe("update feed URL scheme", () => {
+  test("a non-https feed fails closed to managed", () => {
+    expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "http://feed.acme.com/" })).toEqual({ channel: "managed" });
+    expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "ftp://feed.acme.com/" })).toEqual({ channel: "managed" });
+    expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "not a url" })).toEqual({ channel: "managed" });
+    // a loopback-looking name or userinfo does not make a remote host loopback
+    expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "http://localhost.evil/" })).toEqual({ channel: "managed" });
+    expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: "http://localhost@evil.com/" })).toEqual({ channel: "managed" });
+  });
+  test("loopback http is allowed", () => {
+    for (const u of ["http://127.0.0.1:8080/", "http://localhost/feed/", "http://[::1]:9/"])
+      expect(resolveUpdatePolicy({ updateChannel: "feed", updateFeedUrl: u })).toEqual({ channel: "feed", feedUrl: u });
   });
 });

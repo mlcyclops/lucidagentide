@@ -173,3 +173,5 @@ desktop/addons/
 bench-results-parts/
 # the Memory panel's lock-free DuckDB summary (obs_mirror.ts), rewritten at runtime
 *.duckdb.mirror.json
+# real-UI demo stills (desktop/scripts/demo_*.mjs write out/demo-*/); evidence goes to the pr-assets branch, not here
+/out/
