@@ -29852,6 +29852,35 @@ A dock over the titlebar also hid the handle that moves the window.
 
 **Consequences.** An approval does not survive an engine restart; the tool call runs seconds after the click, so nothing real is lost. #878 conflicts textually with this change and should rebase onto it (its versions of these hunks are a superset).
 
+## ADR-0834: P-SEC.AUTOLOAD1, shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder (2026-12-20)
+
+**Status.** Accepted.
+
+**Context.** #894 (Nick, from emertins' review of #890) asked whether Bun's `.env` autoload lets a project file steer `LUCID_OMP_BIN` or `SCANNER_PYTHON`. Measured on Bun 1.4.4 (Windows), a `bun build --compile` binary built with default flags does two things at startup, before any of our code runs:
+- It loads `.env` and `.env.local` from its working folder. A variable the parent already set wins, so only unset variables can be steered.
+- It loads `bunfig.toml` from its working folder, and a `preload = ["./x.ts"]` entry there runs that script inside the process. This is code execution, not a variable override, and it was not in the original lead.
+
+Three shipped binaries start with an agent-writable working folder:
+- `bin/lucid` (`lucid acp`, `lucid tui`): an IDE or a terminal starts it in the project.
+- `bin/lucid-appcontainer.exe`: `ACPClient` (`desktop/acp.ts`) starts it with the workspace as its working folder, and it runs uncontained until `CreateProcessW`. A contained agent can write the workspace, so a planted `bunfig.toml` would run its script outside the sandbox at the next session start. The binary built the way `compile-appcontainer` built it before this change ran the planted preload; the fixed build did not.
+- `bin/lucid-engine` is started from the install folder (`main.ts`, `cwd: REPO`), so it is not reachable today. It gets the same flags so a later change of working folder cannot open it.
+
+**Decision.**
+1. Every `bun build --compile` of a shipped binary passes `--no-compile-autoload-dotenv --no-compile-autoload-bunfig`: `compile-lucid`, `compile-engine` and `compile-appcontainer` in `desktop/package.json`, `make build-appcontainer`, the macOS staging in `desktop/build/stage-mac-arch.ts` (`NO_AUTOLOAD`), and the smoke workflow's own helper build. `tsconfig.json` and `package.json` autoload are already off by default for compiled binaries.
+2. Proof on the artifacts, with a control:
+   - `ci.yml` (harness job, after the compile step) plants `bunfig.toml` with a preload that writes a marker. Plain `bun` in that folder must write the marker (the control), and `bin/lucid --help` must not.
+   - `harness/scripts/appcontainer_smoke.ps1` does the same for the compiled helper on Windows.
+   - Both checks fail against a binary built without the flags (run locally on Windows before this change was committed).
+
+**Not covered (follow-ups).**
+- **omp itself.** The packaged omp is a Bun shim (`omp.bunx`: `bun` plus `cli.js`), and LUCID starts it with the workspace as its working folder. So a workspace `bunfig.toml` preload runs inside omp, in the same process as the LUCID gate extension:
+  - Contained (Windows sandbox on), it stays inside the container but can tamper with the gate.
+  - Uncontained (sandbox off, macOS, Linux), an agent's file write becomes code that runs at the next session start with no tool approval.
+
+  Fix direction: start omp as `bun --config=<a LUCID-owned empty bunfig> --no-env-file <cli.js>`. Both flags were measured to stop the load for plain `bun`.
+- **Dev mode.** `bun run desktop/dev.ts` starts in the repo folder. That matters only when an agent works on this repo in dev mode.
+
+**Consequences.** A user who relied on a project `.env` to set `LUCID_OMP_BIN`, `SCANNER_PYTHON` or any other variable for `lucid` must export it in the shell or the IDE's environment instead.
 ## ADR-0833: P-SEC.SPAWNPATH1, host spawns never run an exe from the child's working folder (2026-12-20)
 
 **Context.** On Windows, `Bun.spawn`/`Bun.spawnSync` and node's `child_process` resolve a BARE program name (`git`, `gh`, `omp`, `cmd.exe`, `taskkill`, `powershell`, `reg`) by searching the child's working folder before PATH. Proven live: `Bun.spawnSync(["git","--version"],{cwd})` ran a `git.exe` planted in `cwd` instead of the real git; the same call with another `cwd` ran the real one. A contained agent can write its workspace, a lane's worktree and the repos it works on, and LUCID's host-side code spawns git, gh and omp with exactly those folders as `cwd`. The agent's file therefore ran OUTSIDE the sandbox, as the user. `gitExe()` fell back to bare `git` when no Windows git was discovered; the omp resolver's last candidate (and its all-fail answer) was bare `omp`, and the ACP session spawns omp with the workspace as `cwd`.
