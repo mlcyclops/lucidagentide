@@ -47,6 +47,160 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 - chat_stream: `Response`/`ReadableStream`/`AbortController` plumbing (Bun runtime).
 - turn_recovery: `AbortSignal` wiring, `ended` promise.
 
-## Test issue for the lead
+## Test mapping (TS test name to Rust test name)
 
-`tests/ts_subagent_activity.rs::step_labels_clip_with_an_ellipsis_and_collapse_whitespace` builds text ending in 400 `z`. The TS `DEGENERATE_RUN` (`/(\S)\1{63,}/u`) matches it, so the label is the 49-char "model output degenerated (...)" line, not a 180-char clip. The test input is wrong, the port is right; use a varied tail (e.g. repeating "ab ").
+TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 files). Rust names are `ts_<file>_<title>`, in `tests/ts_<file>.rs` (`tests/ts_ailoc.rs` for ailoc_log and the ailoc_read characterization). Tests with no `ts_` prefix are extra characterization or edge cases. `ailoc_read`, `chat_bg` and `tool_code` have no TS tests: `tests/ts_ailoc.rs` (read cases), `tests/char_chat_bg.rs`, `tests/char_tool_code.rs`.
+
+### chat_gate
+
+| TS test | Rust test |
+|---|---|
+| idle gate: whenIdle() resolves immediately | `ts_chat_gate_idle_gate_when_idle_resolves_immediately` |
+| active gate: whenIdle() pends until the chat turn ends | `ts_chat_gate_active_gate_when_idle_pends_until_the_chat_turn_ends` |
+| end() releases ALL queued waiters (several pending extractions) | `ts_chat_gate_end_releases_all_queued_waiters` |
+| end() when already idle is a harmless no-op | `ts_chat_gate_end_when_already_idle_is_a_harmless_no_op` |
+| chat preempts a back-to-back extraction loop | `ts_chat_gate_chat_preempts_a_back_to_back_extraction_loop` |
+
+### chat_stream
+
+| TS test | Rust test |
+|---|---|
+| installs the observer synchronously and preserves two-argument callers | not ported (Bun Response/AbortSignal/Bun.serve; see Not ported) |
+| %s detaches immediately while execution still awaits work | not ported (Bun Response/AbortSignal/Bun.serve; see Not ported) |
+| disconnecting one of two viewers leaves the other attached to the authoritative answer | not ported (Bun Response/AbortSignal/Bun.serve; see Not ported) |
+| an already-aborted request still starts execution with a detached observer | not ported (Bun Response/AbortSignal/Bun.serve; see Not ported) |
+| callback %s emits an explicit error and done before clean EOF | `ts_chat_stream_callback_failure_emits_an_explicit_error_and_done` |
+| callback rejection after cancellation is handled without reopening the stream | not ported (Bun Response/AbortSignal/Bun.serve; see Not ported) |
+| normal completion closes the connection signal and removes its request listener | `ts_chat_stream_normal_completion_closes_and_later_emits_are_dropped` |
+| a quiet live connection sends a real heartbeat and can still be canceled | `ts_chat_stream_a_quiet_live_connection_sends_a_heartbeat` |
+| real HTTP %s disconnects only the subscriber | not ported (Bun Response/AbortSignal/Bun.serve; see Not ported) |
+
+### preamble
+
+| TS test | Rust test |
+|---|---|
+| empty state -> empty preamble | `ts_preamble_empty_state_empty_preamble` |
+| persona + skill + profile are all included on a turn | `ts_preamble_persona_skill_profile_are_all_included_on_a_turn` |
+| persona/skill/profile PERSIST across turns (re-delivered every turn) — issue #54 | `ts_preamble_persona_skill_profile_persist_across_turns_issue_54` |
+| cross-session memory recall is delivered exactly once and flips the flag | `ts_preamble_cross_session_memory_recall_is_delivered_exactly_once_and_flips_the_flag` |
+| the live profile reflects the latest value each turn (re-read, not cached) | `ts_preamble_the_live_profile_reflects_the_latest_value_each_turn` |
+| P-VOICE.5: the spoken-reply block is STANDING while conversation mode is on, and vanishes with it | `ts_preamble_p_voice_5_the_spoken_reply_block_is_standing_and_vanishes_with_the_mode` |
+| P-DESIGN.1: DESIGN.md invariants are STANDING guidance, re-delivered every turn | `ts_preamble_p_design_1_design_md_invariants_are_standing_guidance` |
+
+### session_owner
+
+| TS test | Rust test |
+|---|---|
+| a live spoke outranks Main for the same id | `ts_session_owner_a_live_spoke_outranks_main_for_the_same_id` |
+| a stopped or crashed spoke no longer holds its session; Main or nobody does | `ts_session_owner_a_stopped_or_crashed_spoke_no_longer_holds_its_session` |
+| a lane with no session yet holds nothing | `ts_session_owner_a_lane_with_no_session_yet_holds_nothing` |
+| stamps only live rows and keeps the rest byte-identical | `ts_session_owner_with_live_state_stamps_only_live_rows` |
+
+### session_steps
+
+| TS test | Rust test |
+|---|---|
+| empty / blank / corrupt lines → no groups, never a throw | `ts_session_steps_fold_empty_blank_corrupt_lines_no_groups_never_a_throw` |
+| groups by turn, sorted ascending, empty turns dropped | `ts_session_steps_fold_groups_by_turn_sorted_ascending_empty_turns_dropped` |
+| invalid turns (0 / negative / NaN / missing) are skipped, never misattached | `ts_session_steps_fold_invalid_turns_are_skipped_never_misattached` |
+| thinking caps per turn and flags truncation | `ts_session_steps_fold_thinking_caps_per_turn_and_flags_truncation` |
+| tool+fail records cap per turn at STEP_CAP | `ts_session_steps_fold_tool_and_fail_records_cap_per_turn_at_step_cap` |
+| fail rows keep command/detail; blank ones become undefined | `ts_session_steps_fold_fail_rows_keep_command_detail_blank_ones_become_none` |
+| record → endTurn → read: thinking + tools + failure land under the right turn | `ts_session_steps_record_end_turn_read_thinking_tools_failure_land_under_the_right_turn` |
+| a REAL quarantine (quarantined !== false) is NOT recorded here — it lives in the security ledger | `ts_session_steps_a_real_quarantine_is_not_recorded_here` |
+| token and other events are ignored (hot-path early return) | `ts_session_steps_token_and_other_events_are_ignored` |
+| turn ordinals survive a GUI restart (reseeded from the sidecar itself) | `ts_session_steps_turn_ordinals_survive_a_gui_restart` |
+| syncStepTurns only ever raises — turns run outside the GUI shift the NEXT anchor forward | `ts_session_steps_sync_step_turns_only_ever_raises` |
+| events before any known turn are dropped, never misattached | `ts_session_steps_events_before_any_known_turn_are_dropped` |
+| blank / hostile session ids can't write outside the steps dir | `ts_session_steps_blank_or_hostile_session_ids_cannot_write_outside_the_steps_dir` |
+| deleteSteps removes the sidecar with its session | `ts_session_steps_delete_steps_removes_the_sidecar_with_its_session` |
+
+### subagent_activity
+
+| TS test | Rust test |
+|---|---|
+| mirrors omp's rule and rejects non-jsonl | `ts_subagent_activity_artifacts_dir_mirrors_omps_rule_and_rejects_non_jsonl` |
+| assignment stripped of the executor preamble; model, steps and tool count extracted | `ts_subagent_activity_parse_assignment_model_steps_and_tool_count` |
+| keeps only the LAST maxSteps steps but counts every tool | `ts_subagent_activity_keeps_only_the_last_max_steps_but_counts_every_tool` |
+| corrupt lines contribute nothing and never throw | `ts_subagent_activity_corrupt_lines_contribute_nothing_and_never_throw` |
+| a tool step reads the agent's intent (omp's current `i`, and the older `_i`) before its path | `ts_subagent_activity_a_tool_step_reads_the_agents_intent_before_its_path` |
+| a scout's structured yield ({ data: {...} }) is still the run's last step | `ts_subagent_activity_a_structured_yield_is_still_the_runs_last_step` |
+| degenerate model output is named, not quoted (the AosGapMap '!!!!' row) | `ts_subagent_activity_degenerate_model_output_is_named_not_quoted` |
+| empty transcript → empty view | `ts_subagent_activity_empty_transcript_empty_view` |
+| lists runs with done-detection via the sibling .md | `ts_subagent_activity_lists_runs_with_done_detection_via_the_sibling_md` |
+| no artifacts dir → [] (a session that never delegated is not an error) | `ts_subagent_activity_no_artifacts_dir_is_empty` |
+| an unreadable transcript skips that run, never the list | `ts_subagent_activity_an_unreadable_transcript_skips_that_run_never_the_list` |
+| big transcripts are tail-read (assignment may be lost, steps survive) | `ts_subagent_activity_big_transcripts_are_tail_read` |
+| P-PROGRESS.2: a run starts at its session header, even when the tail cut drops the head; it ends at its .md | `ts_subagent_activity_p_progress_2_a_run_starts_at_its_session_header_and_ends_at_its_md` |
+
+### tool_failure
+
+| TS test | Rust test |
+|---|---|
+| "failed" status reports the tool RAN and errored | `ts_tool_failure_failed_status_reports_the_tool_ran_and_errored` |
+| "rejected" status reports the tool DID NOT run (no "rejected"/"denied" wording) | `ts_tool_failure_rejected_status_reports_the_tool_did_not_run` |
+| an unknown/absent status is treated as did-not-run (fail-safe wording) | `ts_tool_failure_an_unknown_or_absent_status_is_treated_as_did_not_run` |
+| content[] with direct text | `ts_tool_failure_message_content_with_direct_text` |
+| content[] with nested content.text (ACP ToolCallContent) | `ts_tool_failure_message_content_with_nested_content_text` |
+| rawOutput string and rawOutput.error | `ts_tool_failure_message_raw_output_string_and_raw_output_error` |
+| top-level message/error fields | `ts_tool_failure_message_top_level_message_and_error_fields` |
+| whitespace is collapsed and the message is length-capped at 160 | `ts_tool_failure_message_whitespace_is_collapsed_and_capped_at_160` |
+| nothing to show → empty string (caller falls back to the bare label) | `ts_tool_failure_message_nothing_to_show_is_empty` |
+| rawInput.command wins over the title | `ts_tool_failure_command_raw_input_command_wins_over_the_title` |
+| falls back through the exec key set (cmd/script/code/source/input) | `ts_tool_failure_command_falls_back_through_the_exec_key_set` |
+| omp\ | `ts_tool_failure_command_omp_dollar_title_is_used_bare` |
+| a non-exec title or nothing command-like → empty string | `ts_tool_failure_command_a_non_exec_title_or_nothing_is_empty` |
+| length-capped at 400 | `ts_tool_failure_command_length_capped_at_400` |
+| preserves line structure (CRLF normalized, trailing space trimmed) | `ts_tool_failure_detail_preserves_line_structure` |
+| joins multiple sources on newlines instead of flattening | `ts_tool_failure_detail_joins_multiple_sources_on_newlines` |
+| caps at 2000 and returns empty when nothing was attached | `ts_tool_failure_detail_caps_at_2000_and_returns_empty_when_nothing_attached` |
+| a failed tool with a message | `ts_tool_failure_reason_a_failed_tool_with_a_message` |
+| a did-not-run tool with an omp message (e.g. unavailable) | `ts_tool_failure_reason_a_did_not_run_tool_with_an_omp_message` |
+
+### tool_input
+
+| TS test | Rust test |
+|---|---|
+| a shell line reads as itself, a search carries its scope | `ts_tool_input_a_shell_line_reads_as_itself_a_search_carries_its_scope` |
+| code-bearing keys are stripped and an all-code call shows nothing | `ts_tool_input_code_bearing_keys_are_stripped_and_an_all_code_call_shows_nothing` |
+| a string input is trimmed and capped; a bigint serializes; a cycle is silently not shown | `ts_tool_input_a_string_input_is_trimmed_and_capped` (trim, cap), `ts_tool_input_a_large_integer_serializes_as_a_number` (numeric stand-in for bigint); the cycle case is not portable |
+| toolIntent: is the agent's `i` phrase, trimmed and bounded, or nothing | `ts_tool_input_tool_intent_is_the_agents_i_phrase_trimmed_and_bounded_or_nothing` |
+
+### turn_pending
+
+| TS test | Rust test |
+|---|---|
+| a task tool_call is labeled as a subagent, with its agents and the batch size | `ts_turn_pending_pending_label_a_task_tool_call_is_labeled_as_a_subagent` |
+| a plain tool uses kind + title, deduped and capped | `ts_turn_pending_pending_label_a_plain_tool_uses_kind_and_title_deduped_and_capped` |
+| a batch reads each item's own agent (default task), name and task | `ts_turn_pending_parse_task_call_a_batch_reads_each_items_own_agent_name_and_task` |
+| the single form is a task call with or without its agent, but a todo op never is | `ts_turn_pending_parse_task_call_the_single_form_and_the_todo_op` |
+| open on tool_call, still open on progress, closed on terminal - and only that call | `ts_turn_pending_track_settle_lifecycle` |
+| no id, or born-terminal, is never tracked; unknown-id settle is a no-op | `ts_turn_pending_no_id_or_born_terminal_is_never_tracked` |
+| longest-running first, elapsed computed, capped | `ts_turn_pending_pending_snapshot_longest_running_first_elapsed_computed_capped` |
+
+### turn_recovery
+
+| TS test | Rust test |
+|---|---|
+| pre-ack request identity cannot attach to the previous or next execution | `ts_turn_recovery_pre_ack_request_identity_cannot_attach_to_the_previous_or_next_execution` |
+| canonical turn identity takes precedence over request correlation | `ts_turn_recovery_canonical_turn_identity_takes_precedence_over_request_correlation` |
+| completed turns retain their identity while new executions reject the old expected id | `ts_turn_recovery_completed_turns_retain_their_identity_while_new_executions_reject_the_old_id` |
+| reattachment replaces partial delivery with the current full-text snapshot | `ts_turn_recovery_reattachment_replaces_partial_delivery_with_the_current_full_text_snapshot` |
+| the Snowflake turn identity remains stable across snapshots and differs for new executions | `ts_turn_recovery_the_turn_identity_remains_stable_and_differs_for_new_executions` |
+| reattachment replays only unresolved permissions and keeps the latest update per id | `ts_turn_recovery_reattachment_replays_only_unresolved_permissions_and_keeps_the_latest_per_id` |
+| pending tool snapshots consult the live provider only until finish | `ts_turn_recovery_pending_tool_snapshots_consult_the_live_provider_only_until_finish` |
+| late attachment receives a terminal snapshot and full answer with no surviving subscription | `ts_turn_recovery_late_attachment_receives_a_terminal_snapshot_and_full_answer` |
+| an observer throwing during %s is removed without disrupting another viewer | `ts_turn_recovery_an_observer_throwing_is_removed_without_disrupting_another_viewer` |
+| finish settles every attachment once and removes every request abort listener | `ts_turn_recovery_finish_settles_every_attachment_once` |
+
+### ailoc_log
+
+| TS test | Rust test |
+|---|---|
+| persists explicit successful mutation counts; zero counts append nothing | `ts_ailoc_log_persists_explicit_successful_mutation_counts_zero_counts_append_nothing` |
+| an xd:// device call records ZERO lines; a real edit still counts (#483) | `ts_ailoc_log_an_xd_device_call_records_zero_lines_a_real_edit_still_counts` |
+| empty logs and blank attribution remain honest | `ts_ailoc_log_empty_logs_and_blank_attribution_remain_honest` |
+| invalid counts cannot corrupt dashboard totals | `ts_ailoc_log_invalid_counts_cannot_corrupt_dashboard_totals` |
+| roll-up sums counts by model, repo, and identity | `ts_ailoc_log_roll_up_sums_counts_by_model_repo_and_identity` |
+
+Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Response`/`AbortSignal`, wall-clock `at` stamps and Snowflake ids (compared structurally instead).
