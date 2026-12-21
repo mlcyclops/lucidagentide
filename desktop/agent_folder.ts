@@ -34,7 +34,7 @@
 // drops the original's worktree records (they belong to the original).
 
 import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
@@ -279,9 +279,13 @@ export async function rewriteAgentFiles(root: string, from: string, to: string, 
     let text: string;
     let mode: number;
     try {
-      const st = await stat(abs);
-      mode = st.mode & 0o7777;
-      const bytes = await readFile(abs);
+      // One handle for the mode and the bytes, so both describe the same file.
+      const fh = await open(abs, "r");
+      let bytes: Buffer;
+      try {
+        mode = (await fh.stat()).mode & 0o7777;
+        bytes = await fh.readFile();
+      } finally { await fh.close(); }
       if (bytes.subarray(0, 8192).includes(0)) continue;
       text = decoder.decode(bytes);
     } catch { continue; }
