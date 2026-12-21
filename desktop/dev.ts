@@ -149,17 +149,19 @@ import { parseKeyCombo } from "./browser_keys.ts"; // P-BROWSER.2: shared combo 
 import { isBrowserAction, isBrowserPageShape } from "./browser_snapshot.ts"; // P-JEV.4 (ADR-0379): the policy's act/snapshot shapes
 import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing fleet goal + the AOS-1 heartbeat
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
-import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
+import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
-import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
+import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt, type ScheduledJob } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { firesBetween } from "./cron.ts"; // P-SCHED.1
 import { LIVE_HEARTBEAT_MS, otherEnginesSessions, publishLiveSessions, withdrawLiveSessions } from "./live_sessions.ts"; // P-SESS-ARCHIVE.1: sessions other engines hold
-import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
+import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskLucidSessions, clearIngestSessions, deleteSession, flushSessionIndex, listSessions, rekeySessions, restoreSession, searchSessions, sessionMessages, type ArchiveRun, type SpokeFilter } from "./sessions.ts";
 import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
+import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
+import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
@@ -229,7 +231,7 @@ import { discoveryHeaders, HostConfirmRequired, MAX_DISCOVERY_BYTES, parseDiscov
 import { vaultGet } from "./vault_store.ts"; // Discover reads a saved provider's key by its current vaultRef (ADR-0832)
 import { confirmCovers, modelEndpointFsIo, planModelEndpointAdd, scanModelEndpointDir } from "./model_endpoints.ts"; // the Private AI Platform's LLM handoff mailbox
 import { listRemoteAgents, upsertRemoteAgent, removeRemoteAgent, setRemoteAgentEnabled } from "../harness/mcp/registry.ts";
-import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type UserRole } from "./settings_store.ts";
+import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui, govconCuiChosen, listMcpServers, load as loadSettings, removeMcpServer, roleChosen, save as saveSettings, setAsksage, setChosenModel, setAttributionSkip, setChinaModelsAcknowledged, setCodeGraphAgent, setDeveloperMode, setGovconCui, setSandboxWindowsMode, setKey, setMcpServerEnabled, setPersonalAiExtract, setProfile, setRateLimitProbe, setThemeId, setThirdPartyProvidersAcknowledged, setTourSeen, setUserRole, setVoiceSettings, setWhatsNewSeen, themeId, thirdPartyProvidersAcknowledged, tourSeen, upsertMcpServer, whatsNewSeen, USER_ROLES, userRole, voiceSettings, type GuiSettings, type UserRole } from "./settings_store.ts";
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
 // route reports (both flavors resolve it through the same seam).
 import { listCreatorEndpoints, listCreatorTargets, personalBaseDir, removeCreatorEndpoint, removeCreatorTarget, upsertCreatorEndpoint, upsertCreatorTarget, type CreatorRemoteTargetDef } from "./settings_store.ts";
@@ -2001,6 +2003,27 @@ const jobScheduler = new JobScheduler({
     emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
   },
 });
+// P-AGENT.FOLDER1 (ADR-0806): what an Agent's folder change touches outside the folder: the lanes and Main that may
+// work in it, the settings and jobs that name it, its chats and the lane ledger, the journal an interrupted change is
+// finished or undone from, and the audit. The route and the start-up recovery share it. The jobs are written through
+// saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
+const folderChanges = new FolderChanges();
+const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
+  git: gitExe,
+  lanes: async () => (await fleet.status()).lanes,
+  main: {
+    folder: currentWorkspace,
+    busy: () => backend.folderBusy(),
+    hold: <T>(work: () => Promise<T>) => backend.holdForFolderChange(work),
+    restart: () => { backend.restart(); if (collabManager.active) collabManager.refreshOptions(); },
+  },
+  settings: { load: loadSettings, save: saveSettings },
+  jobs: { load: loadJobs, save: saveJobs },
+  sessions: (map) => rekeySessions(map, (cwd) => ompSessionDirName(cwd)),
+  ledger: (map) => relocateLaneLedger(map),
+  journal: { read: () => readFolderJournal(), write: (j) => writeFolderJournal(j) },
+  audit: (e) => emitSecurityEvent({ category: "exec", type: "agent_folder", decision: e.ok ? "allow" : "block", severity: e.mode === "move" ? "medium" : "info", tool: "agent_folder", reason: e.reason }),
+};
 /** P-SESS-ARCHIVE.1 (ADR-0517): sessions archiving must never move: Main's, and every spoke's (a stopped spoke
  *  resumes its session on respawn). Moving a file omp appends to would split the session in two. */
 function ownSessionIds(): Set<string> {
@@ -5866,6 +5889,24 @@ return Bun.serve({
       if (p === "/api/repo/github") {
         return json({ ok: true, data: await githubRepoChoices({ ghAuthed: ghAvailable, token: hostTokenForUrl("https://github.com/x/y"), refresh: url.searchParams.get("refresh") === "1" }) });
       }
+      // P-AGENT.FOLDER1 (ADR-0806): a right-rail Agent changes its folder: point at another one, copy it, or move it
+      // (copy + remove the old one). Its own instruction files are repointed and LUCID's state follows (agent_folder.ts):
+      // async off the event loop, one change per folder, transactional, journaled for a kill mid-change. Nothing runs
+      // while an agent works in the folder: a move needs every Fleet lane there stopped and Main idle, and a move of
+      // Main's own folder stops Main's agents first. `progress` feeds the module's progress line; `cancel` stops a copy
+      // until it has been checked. UI token only (never AGENT_ROUTES): an agent must not be able to move or delete a folder.
+      if (p === "/api/agents/folder" && req.method === "POST") {
+        srv.timeout(req, 0); // a cross-volume move of a large folder can outlast the 60 s idle limit
+        const b = await readBody<{ from?: unknown; to?: unknown; mode?: unknown; rewrite?: unknown }>(req);
+        const mode = FOLDER_MODES.find((m) => m === b.mode);
+        if (!mode) return json({ ok: false, error: "Choose point, copy or move." });
+        return json(await folderChanges.run({ from: String(b.from ?? "").trim(), to: String(b.to ?? "").trim(), mode, rewrite: b.rewrite !== false }, folderDeps));
+      }
+      if (p === "/api/agents/folder/progress") return json({ ok: true, data: folderChanges.progress() });
+      if (p === "/api/agents/folder/cancel" && req.method === "POST") {
+        const b = await readBody<{ from?: unknown }>(req);
+        return json({ ok: true, data: { cancelled: folderChanges.cancel(String(b.from ?? "")) } });
+      }
       // Drop a folder from the recents pills. Local list change only - the active workspace is untouched, so
       // NO backend restart (unlike setWorkspace/clone). Returns the refreshed workspace info.
       if (p === "/api/workspace/recent-remove" && req.method === "POST") {
@@ -8391,6 +8432,10 @@ if (HAS_MAIN) process.env.LUCID_BROWSER_URL = `http://127.0.0.1:${server.port}/a
 // via /api/newSession), so this is what carries prior-session facts into it. Best-effort; the omp
 // child isn't spawned yet here, so the read-only open is uncontended.
 await refreshRecall();
+
+// P-AGENT.FOLDER1 (ADR-0806): an Agent folder change the last engine was killed in is finished (its state written for
+// where the folder is) or undone (a half-made copy removed) before the schedulers start. Never deletes an old folder.
+await recoverFolderChange(folderDeps).catch((e) => { console.error(`[agent-folder] recovery: ${e instanceof Error ? e.message : String(e)}`); });
 
 // P-GOAL.5 (ADR-0047): arm the in-process automation scheduler. It only ticks while this dev server
 // (and thus the app) is running; nothing is registered with the OS, so closing the app stops it.

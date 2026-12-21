@@ -6962,6 +6962,11 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-07):** a Dictate button with the live waveform on every lane card, the Agent Worlds panel and Ask Lucid; one shared session module (dictation_mic.ts) behind them and the main composer; Ctrl+D dictates into the focused bar; demo_p_promptbars_1.mjs dictates into every bar with a stub engine and a fake mic (ADR-0754).
 - **stubbed:** none.
 - **next:** let Talk's one-question mic use dictation_mic's waveform so every mic in LUCID looks the same.
+## P-AGENT.FOLDER1: a right-rail Agent can point at another folder, be copied, or be moved, with its paths repointed
+- **shipped (2026-12-08):** Change folder in the Agent's module (Point at, Copy, Move with a confirm); agent_folder.ts behind /api/agents/folder copies or moves safely, repoints the folder's path in AGENTS.md, CLAUDE.md, skills and .mcp.json, repairs git worktrees, and moves Main, recents and schedules with it; demo_p_agent_folder_1.mjs proves it wide and narrow (ADR-0806).
+- **shipped (2026-12-21, review fixes):** the copy, check and delete run off the event loop with a progress line and a Stop button; a change is transactional and journaled (state written only after the disk change, undone if that write fails, finished or undone at the next start); moving Main's own folder stops Main's agents first; chats, the lane ledger and schedules (without their old lane id) follow; UNC paths, POSIX look-alikes, BOM and file mode are handled; a linked worktree is never copied (ADR-0806 fix round 1).
+- **stubbed:** none.
+- **next:** offer the same Change folder on a Fleet lane card's folder menu, so a lane's checkout can move without leaving the grid.
 ## P-ASKLUCID.EDGE1: Ask Lucid docked right no longer hides the Knowledge or Fleet Orbit header's right end
 - **shipped (2026-12-09):** the fly-out beside the rail holds only while the rail is there; over Knowledge, the Fleet Orbit, Visualize or the Knowledge World he takes the edge and the view shrinks beside him; full-window views give way by the dock's real width; the Fleet Orbit header wraps; demo_p_asklucid_edge_1.mjs proves it wide and narrow (ADR-0807).
 - **stubbed:** none.

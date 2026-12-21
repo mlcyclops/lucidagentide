@@ -9,7 +9,7 @@
 // New GUI chats write new files here, so they appear on the next poll.
 
 import { closeSync, constants, copyFileSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
@@ -530,6 +530,78 @@ export function restoreSession(id: string, root: string = sessionsRoot()): MoveR
   if (!from) return { ok: false, restored: false, error: "session not found" };
   const r = moveSession(from, join(root, relative(ar, from)));
   return { ...r, restored: r.ok };
+}
+
+// ── P-AGENT.FOLDER1 (ADR-0806): a folder that moved takes its chats with it ─────────────────────────────────────
+
+/** `text` with its `{ type: "session" }` record's cwd set to `cwd` (the record is found by scanning, see
+ *  sessionRecord). Every other line is kept byte for byte. Null: the file has no session record. */
+function withSessionCwd(text: string, cwd: string): string | null {
+  let at = 0;
+  for (const ln of text.split("\n")) {
+    let o: unknown = null;
+    if (ln) { try { o = JSON.parse(ln); } catch { /* not the record */ } }
+    if (o && typeof o === "object" && "type" in o && o.type === "session") {
+      const cr = ln.endsWith("\r") ? "\r" : "";
+      return `${text.slice(0, at)}${JSON.stringify({ ...o, cwd })}${cr}${text.slice(at + ln.length)}`;
+    }
+    at += ln.length + 1;
+  }
+  return null;
+}
+
+/** P-AGENT.FOLDER1 (ADR-0806): an Agent's folder moved, so the chats recorded in it move too. Every session (in the
+ *  sessions folder and the archive) whose recorded cwd `map` moves gets that cwd in its session record and goes to
+ *  the folder omp keeps the new cwd's sessions in (`dirName`, session_transfer.ompSessionDirName), keeping its file
+ *  name, its modified time and its artifact folder. Without this the sidebar, search and omp's own session/load would
+ *  no longer find them (they list a folder's chats by that cwd). Async, one file at a time; the new file is written
+ *  before the old one goes, and a file that cannot move stays where it was (`failed`). A name already taken in the
+ *  new folder is never replaced. */
+export async function rekeySessions(map: (cwd: string) => string | null, dirName: (cwd: string) => string, root: string = sessionsRoot()): Promise<{ moved: number; failed: number }> {
+  let moved = 0, failed = 0;
+  for (const r of [root, archiveRootFor(root)]) {
+    if (!existsSync(r)) continue;
+    loadIndexStore(r);
+    for (const f of await sessionFiles(r)) {
+      const hit = sessionIndex.get(f.p);
+      let text: string | null = null;
+      let scwd: string;
+      if (hit && hit.mtimeMs === f.mtimeMs && hit.size === f.size) scwd = hit.scwd;
+      else {
+        try { text = await readFile(f.p, "utf8"); } catch { continue; }
+        scwd = sessionRecord(text, f.name).cwd;
+      }
+      const next = scwd ? map(scwd) : null;
+      if (!next) continue;
+      const destDir = join(r, dirName(next));
+      const dest = join(destDir, f.name);
+      try {
+        text ??= await readFile(f.p, "utf8");
+        const out = withSessionCwd(text, next);
+        if (out === null) throw new Error("no session record");
+        const st = await stat(f.p);
+        await mkdir(destDir, { recursive: true });
+        if (dest === f.p) {
+          const tmp = `${f.p}.${process.pid}.tmp`;
+          await writeFile(tmp, out, "utf8");
+          await rename(tmp, f.p);
+        } else {
+          await writeFile(dest, out, { encoding: "utf8", flag: "wx" });
+          try { await rm(f.p); } catch (e) { await rm(dest, { force: true }); throw e; } // the source is still there: one copy only
+          const art = f.p.replace(/\.jsonl$/, ""), artDest = dest.replace(/\.jsonl$/, "");
+          if (existsSync(art) && !existsSync(artDest)) await rename(art, artDest).catch(() => { /* artifacts are a cache */ });
+        }
+        await utimes(dest, st.atimeMs / 1000, st.mtimeMs / 1000).catch(() => {});
+        noteSessionFileChanged(f.p);
+        noteSessionFileChanged(dest);
+        sessionIndex.delete(f.p);
+        markDirty(f.p);
+        moved++;
+      } catch { failed++; }
+    }
+  }
+  if (moved) allScans.clear();
+  return { moved, failed };
 }
 
 export interface ArchivePolicy {

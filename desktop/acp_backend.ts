@@ -854,6 +854,9 @@ class Backend {
   /** P-RECOVER.1: the master child restart() stopped, until its whole process tree is confirmed ended.
    *  start() spawns nothing while this is set. */
   private retired: ACPClient | null = null;
+  /** P-AGENT.FOLDER1 (ADR-0806): set while Main's own folder is being moved. start() and startUtil() spawn nothing
+   *  until it settles, so no agent is started in the folder mid-move or in the old path after it. */
+  private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
   private listener: ((e: ChatEvent) => void) | null = null;
@@ -1227,6 +1230,7 @@ class Backend {
         // be confirmed ended first (ACPClient.stop), or the old agent and its tools could still be working in
         // the workspace while the replacement resumes the same turn. If it cannot be confirmed, every start
         // refuses; each attempt asks the old client again, which retries while its root is still running.
+        while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: start in the folder the move leaves behind
         while (this.retired) {
           const old = this.retired;
           if (!(await old.stop())) throw new Error(AGENT_NOT_STOPPED);
@@ -1982,6 +1986,37 @@ class Backend {
    *  counts as busy too (it occupies the session either way). */
   midTurn(): { busy: boolean; startedAt: number | null } {
     return this.listener !== null ? { busy: true, startedAt: this.turnStartedAtMs } : { busy: false, startedAt: null };
+  }
+
+  /** P-AGENT.FOLDER1 (ADR-0806): why Main's folder must not change under it now, or null. A chat turn, a goal loop
+   *  or any automation (an agent-kind run works in Main's folder too) is still working there. */
+  folderBusy(): string | null {
+    if (this.midTurn().busy) return "a turn is running";
+    if (this.autoRunning) return "an automation is running";
+    return this.switchBlocker();
+  }
+
+  /** P-AGENT.FOLDER1 (ADR-0806): move Main's own folder safely. Both omp children (chat and util) run with the folder
+   *  as their working directory, and Windows will not rename a folder a live process works in. They are stopped and
+   *  their whole process trees confirmed ended, then `work` runs while nothing may start (start() and startUtil()
+   *  wait), and Main starts again on the next call, in the folder the settings name by then. When an exit cannot be
+   *  confirmed `work` never runs and the reason is thrown. */
+  async holdForFolderChange<T>(work: () => Promise<T>): Promise<T> {
+    if (this.folderHold) throw new Error("Another folder change is holding Main. Try again when it is done.");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.folderHold = promise;
+    try {
+      const util = this.utilAcp;
+      this.restart();
+      const main = this.retired;
+      const [mainEnded, utilEnded] = await Promise.all([main ? main.stop() : true, util ? util.stop() : true]);
+      if (mainEnded && this.retired === main) this.retired = null;
+      if (!mainEnded || !utilEnded) throw new Error("Main's agent could not be confirmed stopped, so its folder may still be open. Nothing changed. Try again in a moment.");
+      return await work();
+    } finally {
+      this.folderHold = null;
+      resolve();
+    }
   }
 
   private recoveryTurn: LiveTurn<ChatEvent> | null = null;
@@ -3233,6 +3268,7 @@ class Backend {
       this.utilStarting = (async () => {
         let spawned: ACPClient | null = null;
         try {
+          while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: same rule as start()
           this.applyAttributionEnv(); // same env threading as the chat spawn
           // P-GATE-PATH.1 (ADR-0356): the util connection is a real omp child running real tools, so it
           // gets the same refusal as the chat spawn. Returning null degrades to the shared (also gated)
