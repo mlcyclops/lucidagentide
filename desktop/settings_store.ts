@@ -3,11 +3,17 @@
 
 // desktop/settings_store.ts
 //
-// Local GUI settings: username + provider API keys. Stored under
-// ~/.omp/lucid-gui.json with user-only file perms, and injected into the
-// environment so a spawned `omp acp` inherits the keys (env vars are omp's
-// primary API-key mechanism). Keys never leave the machine; the HTTP API only
-// ever returns masked status (set? + last-4), never the raw key.
+// Local GUI settings: username + provider API keys. Stored in `<engine data root>/lucid-gui.json` (ADR-0837;
+// ~/.omp/lucid-gui.json before, and still for a standalone engine with no data root) with user-only file
+// perms, and injected into the environment so a spawned `omp acp` inherits the keys (env vars are omp's
+// primary API-key mechanism). Keys never leave the machine; the HTTP API only ever returns masked status
+// (set? + last-4), never the raw key.
+//
+// ADR-0837: the contained agent can write all of ~/.omp, and this file decides what the next spawn may do
+// (the sandbox switch, the workspace it is granted, local providers and the vault entry each sends, remote MCP
+// servers, the closed-app jobs switch). So it lives in the engine data root, which the sandbox is never given.
+// The omp `--config` overlays and the engine vault stay where they were (ompStateFile): omp reads the overlays
+// from inside the sandbox, and the vault's OS key-store account is tied to its folder.
 //
 // P-VAULT-KEYS.1 (ADR-0472): the secret fields (provider keys, named-account keys, MCP bearer tokens,
 // the TURN credential) live in the engine's OS vault (engine_vault.ts), not in lucid-gui.json. load()
@@ -17,12 +23,13 @@
 // (OAuth is handled separately via omp's own credential vault / auth-broker -
 //  that's the more secure path and omp owns the storage there.)
 
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { errCode, RETRYABLE, withRetry, writeAtomic as writeFileAtomic } from "./atomic_file.ts";
 import { engineVaultDir, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
+import { engineDataRoot } from "./incident_store.ts"; // ADR-0837: the settings file lives in the engine data root
 import { emailDomainAllowed, managedConfig, skipAllowed } from "./managed_config.ts";
 import { DEFAULT_JUDGMENT_PROVIDER, parseJudgmentProvider, type JudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5
 import { bannedJudges, noteJudgeOutcome, type JudgeFailureLedger } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416)
@@ -41,7 +48,49 @@ import { parsePerCallModelSetting, type PerCallModelSetting } from "./per_call_m
 // LUCID_GUI_SETTINGS_FILE is a supported instance-isolation seam. Creator and Fleet builds point it at
 // their own settings file; tests use the same seam for temporary stores. Read per call so environment
 // changes made before engine startup are honored without a module-cache dependency.
-const settingsFile = (): string => process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json");
+const legacySettingsFile = (): string => join(homedir(), ".omp", "lucid-gui.json");
+let mainDataRoot: string | null = null;
+/** ADR-0837: Electron main hands LUCID_DATA_ROOT to the engine but does not have it in its own environment; it
+ *  names its userData here so the settings it reads (local providers, embeddings) are the engine's file. */
+export function setSettingsDataRoot(root: string | null): void { mainDataRoot = root; }
+/** ADR-0837: the GUI settings file. LUCID_GUI_SETTINGS_FILE (the seam), else `<engine data root>/lucid-gui.json`
+ *  (Electron main's userData, also the root `lucid job wake` hands a wake engine), else ~/.omp/lucid-gui.json for
+ *  a standalone engine with no data root outside ~/.omp. */
+export function settingsFile(): string {
+  const explicit = process.env.LUCID_GUI_SETTINGS_FILE;
+  if (explicit) return explicit;
+  const root = mainDataRoot !== null ? engineDataRoot(mainDataRoot) : engineDataRoot();
+  return root ? join(root, "lucid-gui.json") : legacySettingsFile();
+}
+/** ADR-0837: the file whose folder holds the omp `--config` overlays and the engine vault: the seam's file, else
+ *  ~/.omp/lucid-gui.json. Neither moved with the settings: omp reads the overlays from inside the sandbox (LUCID
+ *  rewrites them before every spawn), and the vault's OS key-store account is derived from its folder. */
+export function ompStateFile(): string {
+  return process.env.LUCID_GUI_SETTINGS_FILE || legacySettingsFile();
+}
+
+/**
+ * ADR-0837: copy the settings file and its `.bak` from ~/.omp to the data-root location once, when that file does
+ * not exist yet (the first start of a build that keeps settings in the data root). Never overwrites, never deletes
+ * the old copy (an older build still reads it; this one never does again), never throws. Not for the seam, and
+ * not for the Creator build, whose settings never lived in ~/.omp. True when the data-root file now exists from
+ * this copy.
+ */
+export function migrateLegacySettings(file: string = settingsFile(), legacy: string = legacySettingsFile()): boolean {
+  if (process.env.LUCID_GUI_SETTINGS_FILE || file === legacy || existsSync(file) || !existsSync(legacy)) return false;
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    for (const [from, to] of [[legacy, file], [bakFile(legacy), bakFile(file)]] as const) {
+      try { copyFileSync(from, to, constants.COPYFILE_EXCL); } catch { /* no .bak, or another process copied first */ }
+    }
+  } catch (e) {
+    console.error(`[settings] could not copy ${legacy} to ${file}: ${String((e as Error)?.message ?? e).slice(0, 160)} (ADR-0837)`);
+    return false;
+  }
+  const ok = existsSync(file);
+  if (ok) console.error(`[settings] settings now live in ${file}; ${legacy} is no longer read (ADR-0837)`);
+  return ok;
+}
 
 // P-MCP.1 (ADR-0020): one configured MCP server. The token is a bearer credential sent as an
 // Authorization header to a remote (HTTP/SSE) MCP server.
@@ -883,7 +932,7 @@ function deltaFor(s: GuiSettings, current: Record<string, string>, source: Vault
  *  writes leaves the secrets in both places, which is safe: the file value wins on load and moves.
  *  `source` (P-VAULT-V2.1) is the provenance a ref NEW to the vault is recorded with. */
 function persist(file: string, s: GuiSettings, source: VaultSource = "typed"): boolean {
-  const dir = engineVaultDir(file);
+  const dir = keyVaultDir();
   const current = secretsOf(s);
   const status = vaultStatus(dir);
   let vaulted = false;
@@ -968,7 +1017,7 @@ let migrateRetryAt = 0;
  *  migrate on the first engine load, with no re-entry). Idempotent; a failure keeps the plaintext and
  *  retries a minute later. */
 function migratePlaintext(file: string, s: GuiSettings): void {
-  const dir = engineVaultDir(file);
+  const dir = keyVaultDir();
   if (Date.now() < migrateRetryAt || vaultStatus(dir).state !== "ok") return;
   try {
     if (persist(file, s, "migrated-settings")) {
@@ -987,7 +1036,7 @@ let unreadableNoted = "";
 export function load(): GuiSettings {
   const file = settingsFile();
   const s = loadFile(file, true);
-  const dir = engineVaultDir(file);
+  const dir = keyVaultDir();
   const vault = readVault(dir);
   if (vault.problem) {
     // Fail closed: serve the file as it is, never strip or rewrite anything secret-related.
@@ -1023,9 +1072,11 @@ export function keyVaultStatus(): VaultStatus {
 }
 
 /** P-VAULT-V2.1 (ADR-0474): the engine vault directory for this settings file (the one vault every
- *  engine-side secret lives in: settings keys, migrated safeStorage credentials, new credentials). */
+ *  engine-side secret lives in: settings keys, migrated safeStorage credentials, new credentials). ADR-0837: it
+ *  stays beside ompStateFile when the settings file moves to the data root (its OS key-store account is tied to
+ *  the folder, so moving it would lose the master key on macOS and Linux). */
 export function keyVaultDir(): string {
-  return engineVaultDir(settingsFile());
+  return engineVaultDir(ompStateFile());
 }
 
 /** Push stored keys + AskSage base URL into process.env so child `omp acp`
@@ -1311,18 +1362,19 @@ export function resetJudgeBans(): GuiSettings {
   save(s);
   return s;
 }
-/** P-JEV.1: the omp `--config` overlay LUCID rewrites at every spawn, beside the settings file so the
- *  LUCID_GUI_SETTINGS_FILE isolation seam isolates it too. */
-export function judgmentOverlayFile(): string { return join(dirname(settingsFile()), "lucid-judgment.yml"); }
+/** P-JEV.1: the omp `--config` overlay LUCID rewrites at every spawn, in ompStateFile's folder so the
+ *  LUCID_GUI_SETTINGS_FILE isolation seam isolates it too (ADR-0837: not the data root, which omp cannot read
+ *  from inside the sandbox). */
+export function judgmentOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-judgment.yml"); }
 /** P-MODEL.8 (ADR-0448): the omp `--config` overlay carrying the heavy model roles (model_roles.ts). Same
  *  directory and isolation seam as the judgment overlay. */
-export function modelRolesOverlayFile(): string { return join(dirname(settingsFile()), "lucid-model-roles.yml"); }
+export function modelRolesOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-model-roles.yml"); }
 /** P-CTX.2b (ADR-0579): the omp `--config` overlay carrying the tool-result window (result_window.ts). Same
  *  directory and isolation seam as the judgment overlay. */
-export function resultWindowOverlayFile(): string { return join(dirname(settingsFile()), "lucid-result-window.yml"); }
+export function resultWindowOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-result-window.yml"); }
 /** P-MODEL.11 (ADR-0602): the omp `--config` overlay carrying `task.perCallModel` (per_call_model.ts). Same
  *  directory and isolation seam as the judgment overlay. */
-export function perCallModelOverlayFile(): string { return join(dirname(settingsFile()), "lucid-per-call-model.yml"); }
+export function perCallModelOverlayFile(): string { return join(dirname(ompStateFile()), "lucid-per-call-model.yml"); }
 /** ADR-0221: the stored embeddings config (non-secret), or null when semantic search was never set up. */
 export type StoredEmbeddingsConfig = NonNullable<GuiSettings["embeddings"]>;
 export function embeddingsConfig(): StoredEmbeddingsConfig | null { return load().embeddings ?? null; }

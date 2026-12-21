@@ -25,6 +25,7 @@ import { powershellExe, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 
 import { clampPosture } from "./egress_policy.ts";
 import { cryptoInfo, type CryptoProviderInfo } from "../harness/crypto/fips_crypto.ts";
 import { engineVaultDir, readVault, vaultStatus } from "./engine_vault.ts";
+import { ompStateFile, settingsFile as guiSettingsFile } from "./settings_store.ts"; // ADR-0837
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, type ManagedConfig } from "./managed_config.ts";
 import { loadWhitelist } from "./network_whitelist.ts";
 import { APP_VERSION } from "./version.ts";
@@ -424,10 +425,10 @@ export interface GatherOptions {
 /** Collect every fact. Read-only; never throws for a missing or unreadable source. */
 export async function gatherProbes(opts: GatherOptions = {}): Promise<ComplianceProbes> {
   const { config: mc, path: policyPath } = managedConfig();
-  // The file settings_store.ts reads, through the same LUCID_GUI_SETTINGS_FILE seam.
-  const settingsFile = process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json");
+  // The file settings_store.ts reads (ADR-0837: the data root), and the file whose folder holds the vault.
+  const settingsFile = guiSettingsFile();
   const [{ crypto, vault }, disk, signing] = await Promise.all([
-    platformProbes(settingsFile),
+    platformProbes(ompStateFile()),
     opts.skipOsProbes ? { status: "unknown" as const, detail: "OS probes skipped" } : diskEncryption(),
     opts.skipOsProbes ? { target: opts.installer ?? null, status: "unknown" as const, signer: null, detail: "OS probes skipped" } : signingFacts(opts.installer),
   ]);

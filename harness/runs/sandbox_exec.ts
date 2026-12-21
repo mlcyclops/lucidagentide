@@ -267,6 +267,26 @@ export function shellInstallRoot(shell: string): string {
   return d;
 }
 
+const KNOWN_SHELLS: Record<string, true> = {
+  "bash.exe": true, "sh.exe": true, "zsh.exe": true, "fish.exe": true, "dash.exe": true,
+  "pwsh.exe": true, "powershell.exe": true, "nu.exe": true, "cmd.exe": true,
+};
+
+/** PURE (ADR-0837): the install root to grant read for omp's pinned shellPath, or null. omp's config.yml sits in
+ *  ~/.omp, which the contained agent can write, so the path is a request, not a decision: only a known shell
+ *  executable is granted, and only by an install root that is not a drive root, the home folder or a folder that
+ *  holds it. Otherwise an agent could name `<any folder>\bin\<exe>` and read that folder at the next launch. */
+export function shellGrantRoot(shellPath: string | null | undefined, home: string): string | null {
+  const w = win32Path;
+  if (!shellPath || !w.isAbsolute(shellPath) || !Object.hasOwn(KNOWN_SHELLS, w.basename(shellPath).toLowerCase())) return null;
+  const root = shellInstallRoot(shellPath);
+  const key = (p: string) => w.normalize(p).replace(/\\+$/, "").toLowerCase();
+  const r = key(root), h = key(home);
+  if (/^[a-z]:$/.test(r) || /^\\\\[^\\]+\\[^\\]+$/.test(r)) return null; // a drive or share root
+  if (r === h || h.startsWith(`${r}\\`)) return null; // home, or a folder that holds it
+  return root;
+}
+
 /** PURE: the install ROOTS where git commonly lives on Windows, in lookup order. P-SANDBOX.16 (ADR-0397):
  *  a git the host never put on PATH (MinGit, a per-user install, scoop, GitHub Desktop's embedded copy)
  *  was invisible to the agent, and inside the AppContainer an ungranted one does not exist at all. The
@@ -453,8 +473,10 @@ export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; b
   const rx = [i.repoRoot];
   if (i.bunBin && w.isAbsolute(i.bunBin)) rx.push(w.dirname(i.bunBin));
   if (i.ompBin && w.isAbsolute(i.ompBin) && !under(i.ompBin, i.repoRoot)) rx.push(w.dirname(w.dirname(i.ompBin)));
-  // P-SANDBOX.11 (ADR-0389): the shell the user pinned in omp's config, by its install root.
-  if (i.shellPath && w.isAbsolute(i.shellPath)) rx.push(shellInstallRoot(i.shellPath));
+  // P-SANDBOX.11 (ADR-0389): the shell the user pinned in omp's config, by its install root (ADR-0837: only a
+  // known shell, never by a root that is a drive, home or a folder holding it; see shellGrantRoot).
+  const shellRoot = shellGrantRoot(i.shellPath, i.home);
+  if (shellRoot) rx.push(shellRoot);
   // P-SANDBOX.16 (ADR-0397): the discovered git install (discoverGitRoot), so the agent can exec it.
   if (i.gitRoot && w.isAbsolute(i.gitRoot)) rx.push(i.gitRoot);
   const seen = new Set<string>();

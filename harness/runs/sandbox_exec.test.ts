@@ -702,6 +702,17 @@ test("appContainerRuntimeGrants adds the pinned shell's root, and never re-ACLs 
   expect(appContainerRuntimeGrants({ repoRoot: "C:\\r", home: "C:\\h", shellPath: "bash" }).grantRx).toEqual(["C:\\r"]); // a bare name is not a path
 });
 
+test("ADR-0837: a shellPath the agent wrote into omp's config never widens the read grant past a shell's own folder", () => {
+  const home = "C:\\Users\\U";
+  const grants = (shellPath: string) => appContainerRuntimeGrants({ repoRoot: "C:\\r", home, shellPath }).grantRx;
+  expect(grants("C:\\Users\\U\\Documents\\bin\\notes.exe")).toEqual(["C:\\r"]); // not a shell: Documents is not read
+  expect(grants("C:\\Users\\U\\bin\\bash.exe")).toEqual(["C:\\r"]); // its root is the home folder
+  expect(grants("C:\\bin\\bash.exe")).toEqual(["C:\\r"]); // its root is a drive
+  expect(grants("C:\\Users\\usr\\bin\\sh.exe")).toEqual(["C:\\r"]); // its root holds the home folder
+  expect(grants("\\\\srv\\share\\bin\\bash.exe")).toEqual(["C:\\r"]); // a share root
+  expect(grants("C:\\Users\\U\\scoop\\apps\\git\\current\\bin\\BASH.EXE")).toEqual(["C:\\r", "C:\\Users\\U\\scoop\\apps\\git\\current"]);
+});
+
 // P-SANDBOX.16 (ADR-0397): git discovery. A fake filesystem keyed by lowercase path.
 const fakeFs = (files: string[], dirs: Record<string, string[]> = {}) => ({
   exists: (p: string) => files.some((f) => f.toLowerCase() === p.toLowerCase()),

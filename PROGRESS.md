@@ -7182,3 +7182,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** the whole chat column takes a file drop (nested zones stand down so one drop lands once); attachment text is sanitized (zero-width, bidi controls) before the scan and the chip says how many characters were removed; tag characters still block, and blocks now say what was found in words; unit tests and `demo_p_attach_2.mjs` against the real scanner, wide and narrow, light and dark.
 - **stubbed:** none.
 - **next:** the same plain-language block message for pasted text and tool output, which still show the scanner's severity summary.
+## Issue #888 (ADR-0837): the GUI settings file is out of the agent's reach
+- **shipped (2026-12-21):** `lucid-gui.json` moves from agent-writable `~/.omp` to the engine data root (Electron main's userData, also the wake engine's root); main and the engine copy the old file once, never overwrite, and never read the old one again. The omp overlays and the engine vault stay in `~/.omp`. A `shellPath` in omp's config grants read only for a known shell, by a root that is not a drive, home or a parent of home.
+- **stubbed:** not run on a packaged build; instances on non-default ports now keep their own settings files.
+- **next:** move the engine vault out of `~/.omp` (needs a re-key on macOS and Linux and re-arming scheduled jobs), and look at omp's `agent/models.yml`, which the agent can still edit.
