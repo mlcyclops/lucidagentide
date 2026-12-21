@@ -664,7 +664,10 @@ fn meet_linux_failure_before_the_switch_restores_the_adopted_programs_unit_file(
             assert!(!unit.exists(), "{log}");
         }
         assert!(!h.has("/etc/systemd/system/lucid-meet-relay.service.legacy"), "{log}");
-        assert!(!log.contains("systemctl stop lucid-meet-relay"), "{log}");
+        // The only stop is the enrollment's own (before step 10); the exit trap restores the unit without one.
+        assert_eq!(log.matches("systemctl stop lucid-meet-relay").count(), 1, "{log}");
+        assert!(out.contains("The relay unit file was put back as it was before this run.") && !out.contains("Relay stopped."), "{out}");
+        assert!(log.trim_end().ends_with("systemctl daemon-reload"), "{log}");
         assert!(!prog.is_symlink(), "{log}");
     }
 }
