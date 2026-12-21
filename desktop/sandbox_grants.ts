@@ -10,9 +10,10 @@
 //
 //   - the agent calls `sandbox_grant_dir` (harness/omp/sandbox_grant_extension.ts); omp PROMPTS
 //     (acp_config.yml) and acp_backend shows the approval dialog;
-//   - on the user's "Grant until revoked", acp_backend records the approved {path,mode} in this store's
-//     ONE-SHOT `pending` slot BEFORE replying allow (defense in depth: the loopback endpoint refuses a
-//     POST that no fresh user approval matches — a forged/replayed request applies nothing);
+//   - on the user's "Grant until revoked", acp_backend records the approved {path,mode} in the engine's
+//     in-memory ONE-SHOT `pending` slot (approveFolder; never the JSON file, ADR-0824) BEFORE replying
+//     allow (defense in depth: the loopback endpoint refuses a POST that no fresh user approval
+//     matches, so a forged/replayed request applies nothing);
 //   - the /api/sandbox/grant endpoint (dev.ts) consumes the pending slot, applies the DACL ACE via the
 //     bundled helper (`lucid-appcontainer --apply-acl`), and records the grant here;
 //   - the Security panel lists `grants` with a Revoke button → /api/security/sandbox-grant/revoke →
@@ -22,11 +23,12 @@
 // Store shape mirrors egress_policy (pure updaters over a small JSON file); persistence mirrors
 // settings_store (one fd for write + fchmod 0600 best-effort).
 
-import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { managedConfig, managedSandboxFolders } from "./managed_config.ts";
-import { policyFolderPlan, type PolicyFolderPlan } from "./sandbox_control.ts";
+import { policyFolderPlan, refuseGrantPath, type PolicyFolderPlan } from "./sandbox_control.ts";
 
 /** "rx" = read-only (GENERIC_READ|GENERIC_EXECUTE); "rw" = read-write (GENERIC_ALL). Helper vocabulary. */
 export type GrantMode = "rx" | "rw";
@@ -96,6 +98,23 @@ export function consumePending(store: SandboxGrantsStore, path: string, mode: Gr
   return { store: cleared, ok: true };
 }
 
+// ADR-0824: both the dialog (acp_backend) and the endpoint (dev.ts) run in the desktop engine. The
+// contained agent can edit the grants JSON under ~/.omp, so a pending approval must never be read from
+// or written to that file: a forged `pending` row would let the agent approve its own grant.
+let approvals: SandboxGrantsStore = { grants: [] };
+
+/** Park the user-approved {path,mode} in engine memory (only the latest approval is claimable). */
+export function approveFolder(pending: PendingGrant): void {
+  approvals = setPending(approvals, pending);
+}
+
+/** Claim the parked approval: one-shot and fail-closed, exactly as consumePending. */
+export function claimFolder(path: string, mode: GrantMode, nowMs: number): { ok: boolean; reason?: string } {
+  const { store, ok, reason } = consumePending(approvals, path, mode, nowMs);
+  approvals = store;
+  return { ok, reason };
+}
+
 // ── thin persistence (env seam for tests, like LUCID_GUI_SETTINGS_FILE) ───────────────────────────────
 function grantsFile(): string {
   return process.env.LUCID_SANDBOX_GRANTS_FILE || join(homedir(), ".omp", "lucid-sandbox-grants.json");
@@ -106,7 +125,8 @@ export function loadGrants(): SandboxGrantsStore {
     const fd = openSync(grantsFile(), "r"); // throws when missing → empty store
     try {
       const s = JSON.parse(readFileSync(fd, "utf8")) as SandboxGrantsStore;
-      return { grants: Array.isArray(s.grants) ? s.grants : [], ...(s.pending ? { pending: s.pending } : {}) };
+      // ADR-0824: never `pending` (approvals live in engine memory), and only well-formed rows.
+      return { grants: Array.isArray(s.grants) ? s.grants.filter(g => typeof g?.path === "string" && (g.mode === "rx" || g.mode === "rw") && typeof g.grantedAt === "string" && typeof g.reason === "string") : [] };
     } finally { closeSync(fd); }
   } catch { return { grants: [] }; }
 }
@@ -116,7 +136,7 @@ export function saveGrants(s: SandboxGrantsStore): void {
   try { mkdirSync(dirname(file), { recursive: true }); } catch { /* exists */ }
   const fd = openSync(file, "w");
   try {
-    writeFileSync(fd, JSON.stringify(s, null, 2), "utf8");
+    writeFileSync(fd, JSON.stringify({ grants: s.grants }, null, 2), "utf8");
     try { fchmodSync(fd, 0o600); } catch { /* best-effort on Windows */ }
   } finally { closeSync(fd); }
 }
@@ -144,7 +164,7 @@ function runHelper(helper: string, args: string[]): { code: number; stderr: stri
 function runHelperElevated(helper: string, args: string[]): boolean {
   const list = args.map(psQuote).join(",");
   const cmd = `$p = Start-Process -FilePath ${psQuote(helper)} -ArgumentList ${list} -Verb RunAs -Wait -PassThru; exit $p.ExitCode`;
-  const r = Bun.spawnSync(["powershell", "-NoProfile", "-Command", cmd], { stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync([powershellExe(), "-NoProfile", "-Command", cmd], { stdout: "pipe", stderr: "pipe" });
   return (r.exitCode ?? 1) === 0;
 }
 
@@ -167,6 +187,15 @@ export function checkGrantAce(helper: string, path: string): boolean {
  * re-probe — never the elevated exit path alone. Returns a human-readable verdict for the agent.
  */
 export function applyGrantAce(helper: string, mode: GrantMode, path: string): { ok: boolean; detail: string } {
+  // ADR-0824: every caller gets the same breadth check, and a junction, symlink, 8.3 name or subst
+  // drive cannot carry the ACE to a folder the path does not name.
+  const refused = refuseGrantPath(path, homedir());
+  if (refused) return { ok: false, detail: refused };
+  try {
+    if (normalizeGrantPath(realpathSync.native(path)) !== normalizeGrantPath(path)) {
+      return { ok: false, detail: "choose the resolved local directory directly" };
+    }
+  } catch { return { ok: false, detail: "the directory is unavailable" }; }
   const r = runHelper(helper, ["--apply-acl", mode, path]);
   if (r.code === 0) return { ok: true, detail: `acl grant ${mode} applied` };
   if (r.stderr.includes("err=5")) {

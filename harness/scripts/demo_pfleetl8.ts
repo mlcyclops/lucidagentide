@@ -30,9 +30,10 @@ import { join } from "node:path";
 import { FleetLaneManager } from "../../desktop/fleet_lanes.ts";
 import { appendLaneLedger, readLaneLedger } from "../../desktop/timeline.ts";
 import {
-  MASTER_TARGET, demoteNotice, isLaneTarget, promoteNotice, promoteRefusal, sameTarget, seedTurns,
+  MASTER_TARGET, demoteNotice, isLaneTarget, promoteNotice, promoteRefusal, sameTarget,
   targetBadge, targetCaps,
 } from "../../desktop/renderer/composer_target.ts";
+import { seedText } from "../../desktop/renderer/fleet_dock_model.ts";
 import type { SystemSnapshot } from "../../desktop/system_profile.ts";
 
 const FAKE = join(import.meta.dir, "..", "mcp", "testing", "fake_acp_agent.ts");
@@ -129,18 +130,13 @@ console.log("5) a WORKING lane promotes (that is the ask); an unknown status is 
 // -- 6. history rides along ----------------------------------------------------------------------------
 console.log("6) the composer is seeded with the lane's history, prose preserved verbatim");
 {
-  const seeded = seedTurns([
-    { role: "user", text: "run the suite" },
-    { role: "assistant", text: "[ran: bash]\n[ran: read]\nAll 194 tests pass.\n\nNothing to fix." },
-    { role: "user", text: "   " },
-    { role: "assistant", text: "Shipping." },
-  ]);
-  if (seeded.length !== 3) fail(`blank turns drop, so 4 in yields 3 out, got ${seeded.length}`);
-  if (seeded[0]!.text !== "run the suite") fail("a user turn is never rewritten");
-  const folded = seeded[1]!.text;
-  if (!folded.includes("All 194 tests pass.") || !folded.includes("Nothing to fix.")) fail("the PROSE must survive byte-for-byte");
-  if ((folded.match(/\[ran/g) ?? []).length !== 1) fail(`the engine's per-tool bookkeeping folds into ONE note, got: ${folded}`);
-  ok("tool bookkeeping folds to one note, prose survives verbatim, blank turns drop, order preserved");
+  // The composer paints each tool RECORD as an expandable chip (the fleet card's detail), so the engine's
+  // `[ran: ...]` bookkeeping lines leave the prose instead of folding into a "[ran N tool calls]" note.
+  const tools = [{ name: "execute", detail: "bash" }, { name: "read", detail: "read" }];
+  const answer = seedText({ role: "assistant", text: "[ran: bash]\n[ran: read]\nAll 194 tests pass.\n\nNothing to fix.", tools });
+  if (answer !== "All 194 tests pass.\n\nNothing to fix.") fail(`the PROSE must survive byte-for-byte with no [ran] lines, got: ${answer}`);
+  if (seedText({ role: "user", text: "[ran: read]\nwhat did that do?" }) !== "[ran: read]\nwhat did that do?") fail("a user turn is never rewritten");
+  ok("tool bookkeeping leaves the prose (the records render as chips), prose survives verbatim, user turns untouched");
 }
 
 // -- badge, caps, and the audit wording ----------------------------------------------------------------

@@ -75,11 +75,12 @@ function detailHtml(v: RepoView, ctx: RepoContext, subject: string): string {
   </div>`;
 }
 
-/** Open the details card for a chip. `subject` names whose repo this is ("Main", a spoke's name). */
-export function openRepoDetails(anchor: HTMLElement, ctx: RepoContext, subject: string, openUrl: (url: string) => void): void {
+/** Open the details card for a chip. `subject` names whose repo this is ("Main", a spoke's name). Returns
+ *  the card so a caller whose anchor can move (the spoke banner) can close it; null when nothing opened. */
+export function openRepoDetails(anchor: HTMLElement, ctx: RepoContext, subject: string, openUrl: (url: string) => void, onClose?: () => void): { close: () => void } | null {
   const v = hostedRepo(ctx);
-  if (!v) return; // no chip is shown for it, so there is nothing to open
-  const p = popover(anchor, detailHtml(v, ctx, subject));
+  if (!v) return null; // no chip is shown for it, so there is nothing to open
+  const p = popover(anchor, detailHtml(v, ctx, subject), onClose);
   p.node.addEventListener("click", (e) => {
     const t = e.target instanceof HTMLElement ? e.target : null;
     const open = t?.closest<HTMLElement>("[data-rc-open]");
@@ -87,6 +88,7 @@ export function openRepoDetails(anchor: HTMLElement, ctx: RepoContext, subject: 
     const copy = t?.closest<HTMLElement>("[data-rc-copy]");
     if (copy?.dataset.rcCopy) { void writeClipboard(copy.dataset.rcCopy).catch(() => { /* clipboard denied: the path is on screen */ }); p.close(); }
   });
+  return p;
 }
 
 // ---------------------------------------------------------------------------------------- titlebar

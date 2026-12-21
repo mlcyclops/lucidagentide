@@ -91,7 +91,8 @@ describe("the clipboard", () => {
 
   test("the OS clipboard command per platform, and none over SSH", () => {
     expect(clipboardCommand("darwin", {})).toEqual(["pbcopy"]);
-    expect(clipboardCommand("win32", {})).toEqual(["clip.exe"]);
+    expect(clipboardCommand("win32", {})).toEqual(["C:\\Windows\\System32\\clip.exe"]); // never a bare name (ADR-0833)
+    expect(clipboardCommand("win32", { SystemRoot: "D:\\Win" })).toEqual(["D:\\Win\\System32\\clip.exe"]);
     expect(clipboardCommand("linux", { WAYLAND_DISPLAY: "wayland-0" })).toEqual(["wl-copy"]);
     expect(clipboardCommand("linux", { DISPLAY: ":0" })).toEqual(["xclip", "-selection", "clipboard"]);
     expect(clipboardCommand("linux", {})).toBeNull();

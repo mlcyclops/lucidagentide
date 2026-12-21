@@ -13,6 +13,8 @@
 // resolve their identity through these functions so the two flavors can never drift apart in three
 // places at once.
 
+import type { BuildCapability } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0829)
+
 /** Closed set. A third flavor is a deliberate contract change, not a new string. */
 export type BuildFlavor = "agent" | "creator";
 export const BUILD_FLAVORS: readonly BuildFlavor[] = ["agent", "creator"] as const;
@@ -155,6 +157,8 @@ export interface BuildInfoView {
   readonly port: number;
   readonly authProtocol: string;
   readonly dataRoot: string;
+  /** P-CRASHDUMP.1 (ADR-0748): the real crash dump folder ("" when unknown). On Windows it is NOT under dataRoot. */
+  readonly crashDumpDir: string;
   readonly settingsFile: string;
   readonly personalDir: string;
   readonly vaultScope: BuildFlavor;
@@ -166,17 +170,22 @@ export interface BuildInfoView {
    *  null when it runs where it should. `portRollHolder` names what held it (process name and pid). */
   readonly portRolledFrom: number | null;
   readonly portRollHolder: string;
+  /** P-CAPS.1 (ADR-0829): the build capabilities this engine was built with (empty by default). The
+   *  renderer hides the entry of any capability not listed. */
+  readonly capabilities: readonly BuildCapability[];
 }
 
 export interface BuildRuntimeInfo {
   readonly version: string;
   readonly port: number;
   readonly dataRoot: string;
+  readonly crashDumpDir?: string;
   readonly settingsFile: string;
   readonly personalDir: string;
   readonly platform: string;
   readonly portRolledFrom?: number | null;
   readonly portRollHolder?: string;
+  readonly capabilities?: readonly BuildCapability[];
 }
 
 export function buildInfoView(info: BuildFlavorInfo, runtime: BuildRuntimeInfo): BuildInfoView {
@@ -191,6 +200,7 @@ export function buildInfoView(info: BuildFlavorInfo, runtime: BuildRuntimeInfo):
     port: runtime.port,
     authProtocol: info.authProtocol,
     dataRoot: runtime.dataRoot,
+    crashDumpDir: runtime.crashDumpDir ?? "",
     settingsFile: runtime.settingsFile,
     personalDir: runtime.personalDir,
     vaultScope: info.flavor,
@@ -198,5 +208,6 @@ export function buildInfoView(info: BuildFlavorInfo, runtime: BuildRuntimeInfo):
     platform: runtime.platform,
     portRolledFrom: runtime.portRolledFrom ?? null,
     portRollHolder: runtime.portRollHolder ?? "",
+    capabilities: runtime.capabilities ?? [],
   };
 }

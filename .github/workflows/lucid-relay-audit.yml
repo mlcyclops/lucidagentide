@@ -1,14 +1,15 @@
-# RustSec advisories for the internet-facing Rust Meet relay and Admin Console
-# (native/lucid-relay). Runs on every change to its manifest or lock and weekly, so an advisory
-# published against an unchanged pin (rustls, h2, hyper, tungstenite, ...) still turns a run red.
-# No private checkout or repository secret is needed.
+# RustSec advisories for the Rust crates LUCID ships: the internet-facing Meet relay and Admin
+# Console (native/lucid-relay) and the lane holder bundled in every desktop build
+# (native/lucid-holder). Runs on every change to either manifest or lock and weekly, so an advisory
+# published against an unchanged pin (rustls, h2, hyper, tungstenite, serde, ...) still turns a run
+# red. Unlike the conformance job it needs no secret, so it always runs.
 #
 # cargo-audit is pinned by version and installed --locked from crates.io (cargo checks every
 # crate against the registry checksum). Any vulnerability, unsound or yanked crate fails the
-# run; "unmaintained" notices are printed without failing. Accept a finding only in
-# native/lucid-relay/audit.toml ([advisories] ignore), with a reason beside it.
+# run; "unmaintained" notices are printed without failing. Accept a finding only in that crate's
+# audit.toml ([advisories] ignore), with a reason beside it.
 
-name: Lucid relay advisories (RustSec)
+name: Lucid Rust advisories (RustSec)
 
 on:
   push:
@@ -16,12 +17,16 @@ on:
     paths:
       - "native/lucid-relay/Cargo.toml"
       - "native/lucid-relay/Cargo.lock"
+      - "native/lucid-holder/Cargo.toml"
+      - "native/lucid-holder/Cargo.lock"
       - ".github/workflows/lucid-relay-audit.yml"
   pull_request:
     branches: [master]
     paths:
       - "native/lucid-relay/Cargo.toml"
       - "native/lucid-relay/Cargo.lock"
+      - "native/lucid-holder/Cargo.toml"
+      - "native/lucid-holder/Cargo.lock"
       - ".github/workflows/lucid-relay-audit.yml"
   schedule:
     - cron: "0 7 * * 1"   # Mondays 07:00 UTC
@@ -36,8 +41,12 @@ concurrency:
 
 jobs:
   audit:
-    name: cargo audit (native/lucid-relay)
+    name: cargo audit (native/${{ matrix.crate }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [lucid-relay, lucid-holder]
     timeout-minutes: 30
     env:
       CARGO_AUDIT_VERSION: "0.23.0"
@@ -50,5 +59,5 @@ jobs:
         run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
 
       - name: Audit Cargo.lock against the RustSec database
-        working-directory: native/lucid-relay
+        working-directory: native/${{ matrix.crate }}
         run: cargo audit --deny unsound --deny yanked

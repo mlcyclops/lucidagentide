@@ -173,13 +173,23 @@ test("promote MID-TURN carries the in-flight output (tools + text); an idle lane
   live = manager({ mode: "midturn" });
   const r = await live.spawn({ cwd: import.meta.dir });
   const firstToken = Promise.withResolvers<void>();
-  const turn = live.prompt(r.lane!.id, "long task", (e) => { if (e.type === "token") firstToken.resolve(); });
+  const events: LaneEvent[] = [];
+  const turn = live.prompt(r.lane!.id, "long task", (e) => { events.push(e); if (e.type === "token") firstToken.resolve(); });
   await firstToken.promise; // the chunk crossing the real subprocess boundary IS the mid-turn signal
   const mid = live.promote(r.lane!.id);
   expect(mid.ok).toBe(true);
   expect(mid.lane!.status).toBe("working");
   expect(mid.transcript?.map((t) => t.role)).toEqual(["user"]); // the running turn is not settled yet
-  expect(mid.live).toEqual({ text: "so far: ", tools: ["read notes.md"] });
+  expect(mid.live?.text).toBe("so far: ");
+  // Full records, not bare titles: the composer renders them at the fleet card's detail. The fake's call arrives
+  // already completed, so the record is settled (ok) with its call id, the key the watch settles chips by.
+  expect(mid.live?.tools).toEqual([{ id: "call-mid-1", name: "read", detail: "read notes.md", ok: true }]);
+  // The stream carried that call as its first and only event, already done (ADR-0830): the watched view draws it
+  // settled from this event (lane_thread.laneToolStep), so live and seeded views show the same call.
+  expect(events.filter((e) => e.type === "tool")).toEqual([{ type: "tool", id: "call-mid-1", status: "done", name: "read", detail: "read notes.md" }]);
+  // A copy: editing what promote returned never reaches the lane's own records.
+  mid.live!.tools[0]!.detail = "edited";
+  expect(live.promote(r.lane!.id).live?.tools[0]?.detail).toBe("read notes.md");
   live.cancel(r.lane!.id);
   await turn;
   const idle = live.promote(r.lane!.id);
@@ -216,6 +226,54 @@ test("stop kills the lane and dies as a deny for any open ask; stopped lanes ref
 }, TIMEOUT);
 
 // ── P-FLEET.L4 (ADR-0274): fault tolerance + recovery spawns ─────────────────────────────────────────
+
+test("a promoted lane survives both reported silence intervals during compaction, then a real stall recovers once", async () => {
+  let now = 1_700_000_000_000;
+  live = manager({ mode: "compact", now: () => now });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  live.promote(id);
+  const started = Promise.withResolvers<void>();
+  const turn = live.prompt(id, "long session", (e) => { if (e.type === "usage") started.resolve(); });
+  await started.promise;
+  for (const elapsed of [180_000, 429_000, 439_000, 490_000]) {
+    now = 1_700_000_000_000 + elapsed;
+    expect(await live.healthTick()).toEqual([]);
+    expect(live.healthReport()[0]!.reason).toMatch(/compacting/);
+    expect((await live.status()).lanes[0]!.progress?.liveness.state).toBe("working");
+  }
+  live.cancel(id);
+  await turn;
+  const events: LaneEvent[] = [];
+  const stalled = live.prompt(id, "finish it", (e) => events.push(e));
+  delete process.env.FAKE_ACP_MODE;
+  now += 439_000;
+  const tick = live.healthTick();
+  expect(await live.healthTick()).toEqual([]);
+  expect((await tick)[0]?.action).toBe("recover");
+  await stalled;
+  expect(events.filter((e) => e.type === "health" && e.needsUser)).toHaveLength(1);
+  expect(events.some((e) => e.type === "error")).toBe(false);
+  expect(live.laneTranscript(id).some((t) => t.error)).toBe(false);
+  const retry: LaneEvent[] = [];
+  await live.retry(id, (e) => retry.push(e));
+  expect(retry.flatMap((e) => e.type === "token" ? [e.text] : []).join("")).toContain("finish it");
+  expect((await live.status()).lanes[0]).toMatchObject({ status: "done", respawns: 1 });
+}, TIMEOUT);
+
+test("a failed watchdog replacement reports the launch failure, not a successful restart", async () => {
+  let now = 1_700_000_000_000;
+  live = manager({ mode: "hang", now: () => now });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  const events: LaneEvent[] = [];
+  const turn = live.prompt(id, "keep this", (e) => events.push(e));
+  process.env.FAKE_ACP_MODE = "badmodel";
+  now += 429_000;
+  await live.healthTick();
+  await turn;
+  expect(events.some((e) => e.type === "error" && /unknown acp model/i.test(e.message))).toBe(true);
+  expect(events.some((e) => e.type === "health" && e.needsUser)).toBe(false);
+  expect((await live.status()).lanes[0]!.status).toBe("error");
+}, TIMEOUT);
 
 test("a mid-turn CRASH lands error event-driven (no clock), and the next prompt recovers WITH MEMORY", async () => {
   // The child streams half a thought then dies without answering session/prompt. acp.ts die() must
