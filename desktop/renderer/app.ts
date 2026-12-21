@@ -167,10 +167,11 @@ import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOpti
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
-import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
+import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, minimizeFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { forgetLaneReviewNotes, initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
-import { fleetButtonAction } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
+import { fleetButtonAction, type SeedRecord, type SeedTool } from "./fleet_dock_model.ts"; // P-FLEET.DOCK1: what a Fleet button press does (pure)
+import { chipToolLine, laneRecordView, laneToolStep } from "./lane_thread.ts"; // P-FLEET.PROMOTE1 (ADR-0830): a promoted lane's thread (pure)
 import { folderName, handoffFailure, handoffToast, pendingCopy, planTakeover, sameFolder, startFailure, STOP_FAILED, switchFailure, takeoverQueue, takeoverSheetCopy, worldMissing, type BusyChoice, type MainView, type TakeoverStep } from "./agent_activate.ts"; // P-RAIL.AGENTS1: the Agents rail's Activate choices
 import { hideRemoteView, initRemoteView, isRemoteViewOpen, REMOTE_SPOKES_PLUGIN, remoteViewHtml, showRemoteView, type RemoteViewTarget } from "./remote_spokes_view.ts"; // P-RS-VIEW.1 (ADR-0539)
 import { launchRemoteAdmin } from "./remote_admin_launch.ts"; // P-RS-WINDOW.1 (ADR-0543)
@@ -180,7 +181,7 @@ import type { BuddyIdea } from "../agent_buddy_service.ts";
 import { mountSpinupWalkers, type SpinupWalkers } from "./agent_spinup.ts"; // P-SPINUP.1 (ADR-0668): a walking mini Lucid while an agent starts
 import { AGENTS_KEY, baseName, displayNames, laneFolderIds, loadDoc as loadAgentsDoc, purposeOf } from "./agents_store.ts"; // P-RAIL.AGENTS1c: an added Agent's purpose answers the workspace setup question
 import { toggleArt as agentsToggleArt } from "./agents_rail_art.ts"; // P-RAIL.AGENTS1: the rail header toggle's mini Lucid
-import { MASTER_TARGET, demoteAgentNote, demoteNotice, isLaneTarget, promoteAgentNote, promoteNotice, promoteRefusal, sameTarget, seedTurns, targetBadge, targetCaps, type ComposerTarget } from "./composer_target.ts"; // P-FLEET.L8: the composer attaches to a running lane
+import { MASTER_TARGET, demoteAgentNote, demoteNotice, isLaneTarget, promoteAgentNote, promoteNotice, promoteRefusal, sameTarget, targetBadge, targetCaps, type ComposerTarget } from "./composer_target.ts"; // P-FLEET.L8: the composer attaches to a running lane
 import { initTimelineDock, toggleTimelineDock } from "./timeline_dock.ts"; // P-FLEET.L5: the reviewable timeline
 import { gitCredRef } from "../git_url.ts"; // P-FLEET.L2: per-host git credential ref for the OS vault
 import { initTitlebarRepo, refreshTitlebarRepo } from "./repo_chip.ts"; // P-REPO.1 (ADR-0406): which repo, where commits go
@@ -1856,8 +1857,8 @@ interface ReasoningWin {
   el: HTMLElement;
   /** Append streamed reasoning text. */
   push(text: string): void;
-  /** Collapse to the "Thought for Ns" summary. */
-  finish(ms: number): void;
+  /** Collapse to the "Thought for Ns" summary; null when the length is unknown (a replayed transcript). */
+  finish(ms: number | null): void;
 }
 function createReasoning(): ReasoningWin {
   const win = el(`<div class="reasoning open" data-streaming="1">
@@ -1882,12 +1883,13 @@ function createReasoning(): ReasoningWin {
       body.textContent = raw; // plain text - reasoning is not markdown-rendered
       if (win.classList.contains("open")) body.scrollTop = body.scrollHeight; // keep newest in view
     },
-    finish(ms: number) {
+    finish(ms: number | null) {
       if (done) return;
       done = true;
       win.removeAttribute("data-streaming");
       win.classList.add("done");
       toggle(false); // auto-collapse once the answer takes over
+      if (ms === null) { curEl.textContent = "Thinking"; return; } // never a made-up length
       const secs = ms / 1000;
       curEl.textContent = `Thought for ${secs < 10 ? secs.toFixed(1) : Math.round(secs)}s`;
     },
@@ -2117,7 +2119,7 @@ function createChipRow(chip: ToolChip, data: ChipData): HTMLElement {
       // code-less call) or the code/diff. Never interpolated: every string lands through textContent.
       const head = el(`<div class="tinline-head"><div class="tinline-doing"></div><div class="tinline-tool"></div></div>`);
       ($(".tinline-doing", head) as HTMLElement).textContent = describeTool({ name: chip.k, kind: data.kind, title: data.detail, intent: data.intent, input: data.input, path: data.code?.path }).doing;
-      ($(".tinline-tool", head) as HTMLElement).textContent = `Tool: ${chip.k}${data.elapsedMs !== undefined ? ` · ${chip.failed ? "failed after" : "took"} ${humanMs(data.elapsedMs)}` : ""}`;
+      ($(".tinline-tool", head) as HTMLElement).textContent = chipToolLine(chip.k, chip.failed, data.elapsedMs);
       // P-CTX.2b (ADR-0579): how much of the result the model was shown, and where the rest is stored.
       if (data.window) { const win = el(`<div class="tinline-window"></div>`); win.textContent = resultWindowLine(data.window); head.appendChild(win); }
       panel.appendChild(head);
@@ -2336,15 +2338,17 @@ function createSubagentCard(e: Extract<ChatEvent, { type: "subagent" }>, isSoleC
 
 /** P-NORESP.1: a model returned nothing (overloaded/oversubscribed). Render a notice into the (empty)
  *  assistant bubble that names the provider and offers concrete fallbacks — a lower model in the same
- *  family and/or an equivalent from another provider — each one-click to switch + re-send the same prompt. */
-function renderNoResponseNotice(container: HTMLElement, model: string, stopReason?: string, reason?: string, forceModel = false): void {
+ *  family and/or an equivalent from another provider, each one-click to switch + re-send the same prompt.
+ *  `limitPrompt`: P-ACCT.2 (ADR-0831), set only when the engine flagged the error as a usage limit; the prompt
+ *  that hit it, which the account offer re-sends (never `state.lastPrompt`, which may be a later prompt). */
+function renderNoResponseNotice(container: HTMLElement, model: string, stopReason?: string, reason?: string, forceModel = false, limitPrompt?: string): void {
   // P-NETSTAT.1 (ADR-0423): a turn that died on the WIRE (offline, unstable link, DNS/socket error, or
   // omp's startup handshake timing out on a fresh update) is not the model's fault, and switching models
   // cannot fix it. Those get the stand-by card; only a healthy-link failure blames the provider.
   if (!forceModel) {
     const ns = netSnapshot();
     const cause = classifyTurnFailure({ reason, view: ns.view, browserOnline: ns.browserOnline });
-    if (cause !== "model") { showNetStandby(container, cause, { model, stopReason, reason }); return; }
+    if (cause !== "model") { showNetStandby(container, cause, { model, stopReason, reason, limitPrompt }); return; }
   }
   const opts = ((state.config.find((c) => c.id === "model")?.options ?? []) as { value: string; name?: string }[])
     .map((o) => ({ value: String(o.value), name: String(o.name ?? o.value) }));
@@ -2394,6 +2398,53 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
   (container.querySelector("[data-noresp-pick]") as HTMLElement | null)?.addEventListener("click", () => {
     ($("#modelBadge") as HTMLElement | null)?.click(); // open the full model picker
   });
+  const prov = limitPrompt !== undefined ? providerForModel(state.auth, model) : undefined;
+  if (prov) void offerAccountSwitch(container, prov.id, limitPrompt!);
+}
+
+/** P-ACCT.2 (ADR-0831): the turn stopped on a usage limit (the engine flagged it) and the provider holds another
+ *  account. The card gains ONE button onto it, which switches the account and re-sends `prompt`, the prompt that
+ *  hit the limit, captured when the card rendered. LUCID never switches on its own: rotating accounts past a
+ *  usage limit without the user is what Anthropic's Usage Policy forbids. */
+async function offerAccountSwitch(container: HTMLElement, providerId: string, prompt: string): Promise<void> {
+  const offer = await bridge.accountAfterLimit(providerId).catch(() => null);
+  if (!offer || !container.isConnected) return;
+  // Under the no-response card when the turn produced nothing; else (it died mid-run, after output) a card of
+  // the same look under the partial answer.
+  let head = container.querySelector(".noresp-card .noresp-h");
+  if (!head) {
+    const card = el(`<div class="noresp-card"><div class="noresp-h">${icon("info", 14)}<span>Usage limit reached</span></div></div>`);
+    container.appendChild(card);
+    head = $(".noresp-h", card) as HTMLElement;
+  }
+  const row = el(`<div class="noresp-acct" data-noresp-acct>
+    <div class="noresp-b"></div>
+    <div class="noresp-actions"><button class="btn-mini ok" type="button" data-noresp-account>${icon("refresh", 12)} <span></span></button></div>
+  </div>`);
+  ($(".noresp-b", row) as HTMLElement).textContent = `${offer.from ?? "This account"} reached its usage limit. You can continue on ${offer.to.name}${offer.to.kind === "key" ? ", an API key billed per use" : ""}; LUCID never switches accounts on its own.`;
+  const btn = $("[data-noresp-account]", row) as HTMLButtonElement;
+  ($("span", btn) as HTMLElement).textContent = `Continue on ${offer.to.name}`;
+  setTip(btn, "Switch account and retry", `Makes ${offer.to.name} the account in use and re-sends your last message. Switch back any time in Settings > Providers.`);
+  head.after(row);
+  btn.addEventListener("click", async () => {
+    // The switch restarts omp: never under a running turn or an agent-tier change (the guard showNetStandby's
+    // resend uses). Nothing changes; the button stays for when the composer is free.
+    if (state.streaming || turnInFlight() || agentTierApplying) {
+      showToast({ tone: "warn", title: "A turn is still running", desc: `Wait for it to finish, or stop it, then continue on ${offer.to.name}. The account was not switched.`, timeout: 6000 });
+      return;
+    }
+    btn.disabled = true;
+    const snap = await bridge.accountSwitch(offer.providerId, offer.to.id).catch(() => null);
+    if (!snap) {
+      btn.disabled = false;
+      showToast({ tone: "warn", title: "The account did not switch", desc: "The engine did not confirm the switch. Try again, or switch in Settings > Providers.", actions: [{ label: "OK" }], timeout: 6000 });
+      return;
+    }
+    state.accounts = snap;
+    const a = await bridge.auth().catch(() => null); if (a) state.auth = a; // the card's identity follows the switch
+    const ta = $("#input") as HTMLTextAreaElement | null;
+    if (prompt && ta && !ta.value.trim()) { ta.value = prompt; autosize(ta); setSendEnabled(); void send(); } // re-send the prompt that hit the limit, as the model switch does
+  });
 }
 
 /** P-NETSTAT.1 (ADR-0423): automatic resends already spent on one prompt, so a flapping link (or a local
@@ -2409,7 +2460,7 @@ let judgeBackend: JudgmentView["effective"] | null = null;
 /** Render the stand-by card into `container` for a turn that failed (or, with `held`, was never sent) on
  *  the network. The resend reuses the composer path (same as the switch-and-retry buttons), and only
  *  fires when the composer is free: text the user is typing is never overwritten. */
-function showNetStandby(container: HTMLElement, cause: Exclude<FailureCause, "model">, failed: { model: string; stopReason?: string; reason?: string }, held?: { prompt: string; nodes: HTMLElement[]; atts: Attachment[]; files: StagedAttachment[] }): void {
+function showNetStandby(container: HTMLElement, cause: Exclude<FailureCause, "model">, failed: { model: string; stopReason?: string; reason?: string; limitPrompt?: string }, held?: { prompt: string; nodes: HTMLElement[]; atts: Attachment[]; files: StagedAttachment[] }): void {
   const prompt = held?.prompt ?? state.lastPrompt ?? "";
   // A held prompt never reached the engine, so it starts a fresh budget whatever the last outage spent.
   const attempts = !held && netResend?.prompt === prompt ? netResend.attempts : 0;
@@ -2424,7 +2475,7 @@ function showNetStandby(container: HTMLElement, cause: Exclude<FailureCause, "mo
       return true;
     },
     // A startup failure that outlived the resends is still not the model's fault: it gets the engine card.
-    giveUp: () => cause === "starting" ? renderStartupFailed(container, failed.reason) : renderNoResponseNotice(container, failed.model, failed.stopReason, failed.reason, true),
+    giveUp: () => cause === "starting" ? renderStartupFailed(container, failed.reason) : renderNoResponseNotice(container, failed.model, failed.stopReason, failed.reason, true, failed.limitPrompt),
   });
 }
 
@@ -3275,7 +3326,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     else if (e.type === "health") { setPhase(e.action === "recover" ? "Recovering the session" : "Checking on the session"); paintHud(); noteHealth(e); }
     // P-NORESP.1: the model produced nothing (overloaded/oversubscribed). Replace the empty bubble with a
     // clear notice + a recommended fallback the user can switch to and retry.
-    else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason); scrollChat(); }
+    else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason, false, e.usageLimit && !opts.laneId ? text : undefined); scrollChat(); }
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);
@@ -3283,6 +3334,10 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       // Don't clobber the no-response notice with an empty answer body.
       if (!(noResponse && !buf.trim())) { const chipped = renderAnswerBody(streamEl, buf, marks); /* P-CHAT.A sections / P-CHAT.B chips */ if (chipped) dropThoughtsWindow(); }
       (node as MsgNode)._md = buf; stopThinkingCues(); speechFeed(buf, true); /* P-VOICE.2: speak the tail the sentence gate withheld */ finishHud(); maybeAppendReport(); /* P-CHAT.C: settled-turn report CTA */ state.streaming = false; setSendEnabled(); clearPreviewTesting();
+      // P-ACCT.2 (ADR-0831): the turn died of a usage limit mid-run (after output; the engine flagged it). The offer
+      // names the provider of the model the turn RAN on (the engine's `e.model`, not the picker's), re-sending `text`.
+      const failedOn = e.usageLimit && e.model && !opts.laneId ? providerForModel(state.auth, e.model) : undefined;
+      if (failedOn) void offerAccountSwitch(textEl, failedOn.id, text);
       // P-JEV.2 (ADR-0377): a finished turn with NO judgment while Jev is set up gets the quiet idle note.
       // The extension awaits the desktop's ack per judgment, so by `done` every report of this turn has
       // arrived: "none" here is a fact, not a race. Asked of the server so the gate is the live config
@@ -3748,7 +3803,7 @@ let masterThreadStale = false;
  *  SEGMENTS in arrival order (reasoning, text, a tool chip, more text), so text that follows a tool call
  *  renders below that call's chip instead of growing a bubble that sits above it. `seg` is the open text
  *  segment, `buf` the whole answer (copy / save as .md). */
-interface LaneWatchBubble { node: HTMLElement; body: HTMLElement; stream: HTMLElement; seg: string; buf: string; reasoning: ReasoningWin | null; t0: number; working: LaneWorking | null }
+interface LaneWatchBubble { node: HTMLElement; body: HTMLElement; stream: HTMLElement; seg: string; buf: string; reasoning: ReasoningWin | null; t0: number; working: LaneWorking | null; chips: Map<string, LaneChip> }
 /** The watched turn's status line: the master turn's HUD look (pulsing bolt + phase), kept last in the
  *  bubble for the whole turn. A spoke that is thinking or inside a long tool call streams nothing, and
  *  without this line an attached composer showed the bare prompt of a running turn: it read as finished. */
@@ -4104,9 +4159,10 @@ async function promoteLane(laneId: string): Promise<void> {
   // it), so an idle spoke shows its real fill at once; unknown only when it has never reported.
   state.liveUsage = lane.usage ? { ...lane.usage } : null;
   // Seed from the lane's own history, so the user lands in the conversation rather than an empty pane.
-  const turns = seedTurns(r.transcript ?? []);
-  renderThread(turns);
-  addNoteChip(promoteNotice(target, turns.length));
+  // The records are RICH (thinking, every tool call with its code or command, errors): the composer shows
+  // them at the fleet card's detail, never as a "[ran N tool calls]" line.
+  const turns = renderLaneThread(r.transcript ?? []);
+  addNoteChip(promoteNotice(target, turns));
   // MID-TURN: show what the running turn has done so far, in the same bubble the watch will keep filling.
   // The transcript holds settled turns only, so without this the composer landed on the bare prompt of a
   // lane that had been working for minutes and read as "the spoke stopped".
@@ -4115,7 +4171,11 @@ async function promoteLane(laneId: string): Promise<void> {
   setLaneTurnLive(lane.status === "working" || lane.status === "needs-approval" || !!r.live);
   if (laneTurnLive) {
     const live = showLaneWorking(lane.status);
-    for (const title of r.live?.tools ?? []) live.stream.before(laneToolChip(title));
+    if (r.live?.thinking) {
+      const rw = createReasoning(); rw.push(r.live.thinking); rw.finish(null);
+      live.stream.before(rw.el);
+    }
+    for (const t of r.live?.tools ?? []) live.stream.before(laneWatchChip(live, t));
     if (r.live?.text) {
       live.seg = r.live.text; live.buf = r.live.text;
       live.stream.innerHTML = renderMarkdown(live.seg) + `<span class="cursor"></span>`;
@@ -4130,6 +4190,10 @@ async function promoteLane(laneId: string): Promise<void> {
   void bridge.interject(laneId, promoteAgentNote(target)).catch(() => { /* the attach still stands */ });
   renderComposerTarget();
   renderStatus(); renderMetricsRail(); // P-FLEET.L19: the ring switches to the spoke now, not at the next poll
+  // The user asked to talk to this agent from the main chat: the fleet dock steps aside (minimized to its
+  // pill, the agents keep running) and the composer takes focus, so the next keystroke goes to the agent.
+  minimizeFleetGrid();
+  if (!switchSheet) ($("#input") as HTMLElement | null)?.focus();
   // P-SCROLL.1: the newest message unless the user prefers where they left off. After the composer chrome
   // (target bar, status) has painted, so the chat is measured at the size the reader will see.
   restoreReadingSpot(target);
@@ -4192,9 +4256,9 @@ function demoteLane(): void {
 function onLaneWatchEvent(e: LaneEvent): void {
   if (e.type === "watch-seed") {
     // A promote that landed mid-turn already rendered the transcript the promote call returned; re-seeding
-    // would duplicate it. Only a still-EMPTY thread is seeded from the watch.
-    if ($("#thread .msg")) return;
-    renderThread(seedTurns(e.turns));
+    // would duplicate it. Only a still-EMPTY thread is seeded from the watch (restored step groups count).
+    if ($("#thread .msg, #thread .restored-steps")) return;
+    renderLaneThread(e.turns);
     return;
   }
   // P-FLEET.L19: an ask surfaces in the spoke ask dock whoever started the turn (this composer, the
@@ -4258,10 +4322,16 @@ function onLaneWatchEvent(e: LaneEvent): void {
     // P-SCROLL.1: the chip goes INTO the bubble at this point of the turn, and later text opens a new
     // segment below it, so the transcript reads in the order things happened. It used to be appended
     // to the thread under a bubble that kept growing, so the text after a tool call read above it.
+    // P-PROGRESS.1: a lane settles a call by re-emitting it with `status` done/failed. That closes the chip
+    // its call opened (failed look, run length in the drilldown); it is never a second chip. A call this
+    // view never saw open (it arrived terminal, or opened before the watch attached) is drawn already
+    // settled (lane_thread.laneToolStep), so the watched view shows every call a re-promote would.
+    const step = laneToolStep(e, (id) => !!laneWatchNode?.chips.has(id));
+    if (step.kind === "settle") { settleLaneChip(laneWatchNode!.chips.get(step.id)!, step.ok, step.elapsedMs); return; }
     const live = laneWatchNode ?? openLaneWatchNode();
     if (live.reasoning) { live.reasoning.finish(Date.now() - live.t0); live.reasoning = null; }
     cutLaneWatchSegment(live);
-    live.stream.before(laneToolChip(e.detail ? `${e.name}: ${e.detail}` : e.name));
+    live.stream.before(laneWatchChip(live, step.tool));
     scrollChat();
     return;
   }
@@ -4287,12 +4357,64 @@ function onLaneWatchEvent(e: LaneEvent): void {
   }
 }
 
-/** One tool step inside a watched lane bubble: the call's compact title, never a transcript note. */
-function laneToolChip(label: string): HTMLElement {
-  const chip = el(`<div class="evt note-chip">${icon("send", 14)}<span class="note-chip-txt"></span></div>`);
-  const txt = $(".note-chip-txt", chip) as HTMLElement;
-  txt.textContent = label; setTip(txt, label);
-  return chip;
+/** A lane tool call as the composer's own expandable chip (createChipRow): tool word, detail, diffstat, and the
+ *  drilldown with the doing line, the command or the code/diff, and the run length. The same row a master turn
+ *  draws, so an attached agent reads at the fleet card's detail instead of as a bare title. */
+interface LaneChip { row: HTMLElement; chip: ToolChip; data: ChipData }
+function laneChip(t: SeedTool): LaneChip {
+  const chip = toolChip(t.name, t.detail, t.code, t.ok === false);
+  const data: ChipData = { code: t.code, detail: t.detail, id: t.id, kind: t.name, input: t.input, intent: t.intent, elapsedMs: t.elapsedMs };
+  return { row: createChipRow(chip, data), chip, data };
+}
+/** A chip in the watched bubble, remembered by call id so the call's terminal update settles it. */
+function laneWatchChip(live: LaneWatchBubble, t: SeedTool): HTMLElement {
+  const c = laneChip(t);
+  if (t.id) live.chips.set(t.id, c);
+  return c.row;
+}
+/** Settle a drawn chip: failed look, run length. A drilldown already opened wrote its tool line on first open,
+ *  so that line is rewritten here; an unopened one writes it from `data` when it opens. */
+function settleLaneChip(c: LaneChip, ok: boolean, elapsedMs?: number): void {
+  if (!ok) { c.chip.failed = true; ($(".tchip", c.row) as HTMLElement | null)?.classList.add("fail"); }
+  if (elapsedMs !== undefined) c.data.elapsedMs = elapsedMs;
+  const line = $(".tinline .tinline-tool", c.row) as HTMLElement | null;
+  if (line) line.textContent = chipToolLine(c.chip.k, c.chip.failed, c.data.elapsedMs);
+}
+
+/** Paint a lane's bounded transcript into the thread at the fleet card's detail: each assistant record keeps
+ *  its reasoning (collapsed), one expandable chip per tool call, its answer, and its error. Returns how many
+ *  turns were painted (the provenance notice reports that count). */
+function renderLaneThread(records: readonly SeedRecord[]): number {
+  $("#thread")!.innerHTML = "";
+  let n = 0;
+  for (const r of records) {
+    // An older record without tool records folds its `[ran ...]` lines into one chip (lane_thread.laneRecordView).
+    const { text, tools } = laneRecordView(r);
+    if (r.role === "user") {
+      if (!text.trim()) continue;
+      addMessage("user", text);
+      n++;
+      continue;
+    }
+    if (!text && !r.thinking && !tools.length && !r.error) continue;
+    const node = addMessage("assistant", "");
+    const body = $(".text", node) as HTMLElement;
+    body.textContent = "";
+    if (r.thinking) { const rw = createReasoning(); rw.push(r.thinking); rw.finish(null); body.appendChild(rw.el); }
+    for (const t of tools) body.appendChild(laneChip(t).row);
+    if (text) { const stream = el(`<div class="stream"></div>`); body.appendChild(stream); renderAnswerBody(stream, text); }
+    if (r.error) { // the fleet card's own error line (lane_view.ts), full text on hover
+      const err = el(`<div class="fleet-errline">${icon("info", 11)}<span></span></div>`);
+      const s = $("span", err) as HTMLElement;
+      s.textContent = r.error; setTip(s, r.error);
+      body.appendChild(err);
+    }
+    (node as MsgNode)._md = text;
+    n++;
+  }
+  if (!n) seedThread();
+  jumpToEnd();
+  return n;
 }
 
 /** Freeze the watched bubble: drop the cursor and section the open segment, exactly as a settled master
@@ -4326,7 +4448,7 @@ function openLaneWatchNode(): LaneWatchBubble {
   body.innerHTML = "";
   const stream = el(`<div class="stream"></div>`);
   body.appendChild(stream);
-  laneWatchNode = { node, body, stream, seg: "", buf: "", reasoning: null, t0: Date.now(), working: null };
+  laneWatchNode = { node, body, stream, seg: "", buf: "", reasoning: null, t0: Date.now(), working: null, chips: new Map() };
   return laneWatchNode;
 }
 
@@ -4927,9 +5049,15 @@ function provCard(p: ProviderAuth): string {
   // flex items in the flex `.prov-hint` (that squished multi-tag hints into clipped narrow columns).
   const hint = PROV_HINTS[p.id] ? `<div class="prov-hint">${icon("info", 11)}<span>${PROV_HINTS[p.id]}</span></div>` : "";
   const quota = p.canOauth ? `<div data-provider-quota="${esc(p.id)}">${providerQuotaBody(p)}</div>` : "";
+  // P-ACCT.2 (ADR-0831): signed in is not the end of the row. "Add another account" runs the same sign-in and the
+  // new account lands BESIDE this one (the server parks the old one, switchable back above), so a second
+  // subscription never needs a sign-out. Disconnect signs out every account of the provider, and says so.
+  const oauthAccts = (state.accounts?.[p.id] ?? []).filter((a) => a.kind === "oauth").length;
+  const addAcct = p.riskGated ? "" : `<button class="btn-mini" data-oauth="${esc(p.oauthId)}" data-tip="Add another account|Signs in a second ${esc(p.name)} account beside this one; nothing is signed out. If the browser page signs you in as this same account, switch accounts on that page first. The new account becomes the one in use; switch back any time in the account list.">${icon("plus", 12)} Add another account</button>`;
+  const logoutTip = oauthAccts > 1 ? ` data-tip="Disconnect all|Signs out all ${oauthAccts} ${esc(p.name)} accounts. To remove only one, use its trash button in the account list."` : "";
   const oauthRow = p.canOauth
     ? `<div class="prov-row">${p.oauthActive
-        ? `<span class="prov-id">${esc(p.oauthIdentity ?? "connected")}</span><button class="btn-mini danger" data-oauth-logout="${esc(p.oauthId)}">Disconnect</button>`
+        ? `<span class="prov-id">${esc(p.oauthIdentity ?? "connected")}</span>${addAcct}<button class="btn-mini danger" data-oauth-logout="${esc(p.oauthId)}"${logoutTip}>${oauthAccts > 1 ? "Disconnect all" : "Disconnect"}</button>`
         : `<button class="btn-mini ok" data-oauth="${esc(p.oauthId)}">${icon("expand", 12)} ${p.riskGated ? esc(p.signInCopy?.button ?? "Sign in with Antigravity CLI") : "Connect via OAuth"}</button>${p.deviceOauthId
             // P-PROV.3: the same account through a device code - for hosts where the browser callback
             // (loopback port 1455) is blocked or answers 403 behind a proxy. Shows a short code to type
@@ -5019,7 +5147,7 @@ function accountsBlock(p: ProviderAuth): string {
       </div>`
     : "";
   const oauthHint = p.canOauth
-    ? `<div class="set-note">${icon("info", 12)} <span>Connect via OAuth below signs in another subscription account; it appears here once the sign-in finishes.</span></div>`
+    ? `<div class="set-note">${icon("info", 12)} <span>${p.oauthActive ? "<b>Add another account</b> below signs in a second subscription account without signing out this one" : "Connect via OAuth below signs in a subscription account"}; it appears here once the sign-in finishes. One account is in use at a time; click its dot to switch.</span></div>`
     : "";
   return `<div class="acct-block">${rows ? `<div class="acct-list">${rows}</div>` : ""}${addRow}${oauthHint}</div>`;
 }
@@ -21542,24 +21670,46 @@ function authUrlActions(url: string): { label: string; kind?: "ok" | "danger"; r
   ];
 }
 
-/** After an OAuth login is kicked off, watch the provider's status until it flips to connected
- *  (the user finishes in the browser/OTP), then refresh the model list. The server already
- *  respawned omp when the broker exited, so a plain loadConfig() surfaces the new models. */
-async function pollOauthThenRefresh(oauthId: string): Promise<void> {
+/** The provider card a login id belongs to. P-PROV.3: a device alias (`openai-codex-device`) lands on the card
+ *  whose `deviceOauthId` it is. */
+function providerCardOf(a: AuthStatus | null, oauthId: string): ProviderAuth | undefined {
+  return [...(a?.gateway ?? []), ...(a?.majors ?? []), ...(a?.others ?? [])].find((x) => x.oauthId === oauthId || x.deviceOauthId === oauthId);
+}
+
+/** P-ACCT.2 (ADR-0831): what a sign-in attempt is judged against, taken BEFORE `oauthLogin`: when it started
+ *  (a failure recorded since is this attempt's), the provider's OAuth accounts (ids, and which one is active),
+ *  and whether the provider was already connected ("Add another account"). */
+interface OauthBaseline { at: number; accounts: string; wasActive: boolean }
+function oauthAccountsKey(views: AccountsSnapshot[string] | undefined): string {
+  return (views ?? []).filter((v) => v.kind === "oauth").map((v) => (v.active ? `*${v.id}` : v.id)).sort().join("\n");
+}
+async function oauthBaseline(oauthId: string): Promise<OauthBaseline> {
+  const at = Date.now();
+  const [a, accts] = await Promise.all([bridge.auth().catch(() => null), bridge.accounts().catch(() => null)]);
+  const prov = providerCardOf(a, oauthId);
+  return { at, accounts: prov ? oauthAccountsKey(accts?.[prov.id]) : "", wasActive: !!prov?.oauthActive };
+}
+
+/** After an OAuth login is kicked off, watch the provider until the login LANDS (the user finishes in the
+ *  browser/OTP) or fails, then refresh the model list and the account list. Landed means the provider's OAuth
+ *  accounts changed against `base` (a new identity, or another one became the active one), or a provider that
+ *  had no sign-in became connected. P-ACCT.2 (ADR-0831): "connected" alone is not landed: while adding a second
+ *  account the provider is connected from the first poll, which used to report success seconds after the click.
+ *  The server respawns omp when the broker exits with a credential, so a plain loadConfig() surfaces the models. */
+async function pollOauthThenRefresh(oauthId: string, base: OauthBaseline): Promise<void> {
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const startedAt = Date.now();
   let resolved = false;
   const check = async (): Promise<boolean> => {
     if (resolved) return true;
-    const a = await bridge.auth();
-    // P-PROV.3: a device alias (`openai-codex-device`) lands on the card whose `deviceOauthId` it is.
-    const prov = [...(a?.gateway ?? []), ...(a?.majors ?? []), ...(a?.others ?? [])].find((x) => x.oauthId === oauthId || x.deviceOauthId === oauthId);
+    const [a, accts] = await Promise.all([bridge.auth(), bridge.accounts().catch(() => null)]);
+    const prov = providerCardOf(a, oauthId);
     // The broker exited WITHOUT a credential: stop spinning and say why. The browser's "Authentication
     // Successful" page renders before the token exchange + provider onboarding run, so this toast is
     // the user's ONLY evidence of what actually failed (e.g. Google's "requires GOOGLE_CLOUD_PROJECT"
-    // abort for Workspace accounts). Only a failure from THIS attempt counts - a minute of slack covers
-    // the server/renderer clock being the same machine but the record predating our first poll.
-    if (!prov?.oauthActive && prov?.oauthError && prov.oauthError.at >= startedAt - 60_000) {
+    // abort for Workspace accounts). Only a failure from THIS attempt counts (the engine clears the slot when
+    // an attempt starts); it counts whether or not the provider is connected, so a failed "Add another
+    // account" is reported too.
+    if (prov?.oauthError && prov.oauthError.at >= base.at) {
       resolved = true;
       const nextStep = oauthFailureHint(prov.oauthError.message); // issue #722: personal -> Antigravity card, Workspace -> Gemini Enterprise
       if (a) state.auth = a; // let renderSettings paint the card's failure note without a second fetch
@@ -21567,27 +21717,33 @@ async function pollOauthThenRefresh(oauthId: string): Promise<void> {
       showToast({ tone: "danger", title: `${prov.name}: sign-in failed`, desc: nextStep ? `${prov.oauthError.message} ${nextStep}` : prov.oauthError.message, actions: [{ label: "OK" }], timeout: 0 });
       return true;
     }
-    if (prov?.oauthActive) {
+    const landed = !!prov && ((!!accts && oauthAccountsKey(accts[prov.id]) !== base.accounts) || (!base.wasActive && prov.oauthActive));
+    if (prov && landed) {
       resolved = true;
-      // Force the omp respawn before re-reading the model list. The badge reads the credential vault
-      // directly, so it flips green the moment the token lands - but omp still holds the model list it
-      // built at spawn, and a broker that lingers instead of exiting never triggers the server-side
-      // respawn. A plain loadConfig() would then show a stale picker underneath a toast claiming the
-      // models updated. refreshConfig() respawns first; loadConfig() then applies the fresh state.
       // P-AUTH.RELOGIN1 (ADR-0640): the respawned session lands on the sticky pick (startup_model.ts), so the
-      // model this sign-in's loss displaced goes there BEFORE the respawn; the pick made during the outage is kept
+      // model this sign-in's loss displaced goes there before the respawn; the pick made during the outage is kept
       // for the toast's "Keep" and put back if the displaced model is not offered.
       const restoring = prov.restoreModel && state.userRole !== "lucid-agent" ? prov.restoreModel : "";
       const kept = restoring ? await bridge.chosenModel().catch(() => "") : "";
       if (restoring) await bridge.setChosenModel(restoring).catch(() => null);
-      try { await bridge.refreshConfig(); } catch { /* fall through: loadConfig still refreshes what it can */ }
+      // ADR-0316's second net: a FIRST sign-in under a broker that lingers instead of exiting never triggers the
+      // server-side respawn, so omp would keep a picker without this provider's models. Respawn from here only
+      // then, and never under a running turn (P-ACCT.2, ADR-0831: the respawn killed it). An added account needs
+      // none: its provider's models are already listed, and the server respawns when the broker exits.
+      if (!base.wasActive && !(state.streaming || turnInFlight() || agentTierApplying)) {
+        try { await bridge.refreshConfig(); } catch { /* fall through: loadConfig still refreshes what it can */ }
+      }
       // P-AUTH.RELOGIN1 (ADR-0640): adopt THIS snapshot. Before, the success path left state.auth stale, so
       // claudeAuthed() kept the API-only Claude rows greyed and the re-login notice stayed up after a good login.
       if (a) state.auth = a;
+      if (accts) state.accounts = accts; // P-ACCT.2: the account list shows the account that just landed
       await loadConfig();
       if (state.settingsOpen) renderSettings();
       renderReloginNotice();
-      if (!(restoring && (await restoreDisplacedModel(prov.oauthId, providerShortName(prov.name), restoring, kept)))) showToast({ title: "Connected - models updated", desc: `${prov.name} is ready in the model picker.`, actions: [{ label: "OK" }], timeout: 6000 });
+      const added = base.wasActive
+        ? { title: "Account added", desc: `${accts?.[prov.id]?.find((x) => x.active)?.name ?? "The new account"} is now the ${prov.name} account in use; the others are parked, one click away in Settings > Providers.` }
+        : { title: "Connected - models updated", desc: `${prov.name} is ready in the model picker.` };
+      if (!(restoring && (await restoreDisplacedModel(prov.oauthId, providerShortName(prov.name), restoring, kept)))) showToast({ ...added, actions: [{ label: "OK" }], timeout: 6000 });
       return true;
     }
     return false;
@@ -22259,6 +22415,7 @@ async function startRiskGatedOauth(oauthId: string, cardEl: HTMLElement, refresh
   go.addEventListener("click", () => void (async () => {
     if (!accept.checked) return; // the button is disabled until the box is ticked; this keeps a forced click from starting anything
     say(`${icon("info", 12)} <span>${esc(copy.starting)}</span>`);
+    const base = await oauthBaseline(oauthId);
     const r = await bridge.oauthLoginAccepted(oauthId);
     if (!r.ok) { fail("Sign-in did not start.", r.error); return; }
     if (!r.data.started || !r.data.url) {
@@ -22289,7 +22446,7 @@ async function startRiskGatedOauth(oauthId: string, cardEl: HTMLElement, refresh
     showToast({ title: "Finish signing in in your browser", desc: "Then paste the authorization code into the card. The model list updates automatically once you are connected.", actions: authUrlActions(url), timeout: 0 });
     // No early re-render: it would rebuild the card and take the paste box away. The poll ends on success,
     // failure or timeout; the callback then repaints the surface that opened the card.
-    void pollOauthThenRefresh(oauthId).then(refresh);
+    void pollOauthThenRefresh(oauthId, base).then(refresh);
   })());
 }
 async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, refresh: () => void): Promise<void> {
@@ -22304,6 +22461,7 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
     const box = cardEl ? ((cardEl.querySelector(".oauth-showcode-box") as HTMLElement | null) ?? el(`<div class="oauth-showcode-box set-note"></div>`)) : null;
     if (box && cardEl && !box.isConnected) cardEl.appendChild(box);
     if (box) box.innerHTML = `${icon("info", 12)} <span>Starting the ${esc(showCode.name)} device sign-in\u2026</span>`;
+    const base = await oauthBaseline(oauthId);
     const r = await bridge.oauthLogin(oauthId);
     if (!r?.started || (!r.url && !r.code)) {
       const why = r?.output?.trim().slice(0, 240) || "the login helper printed no sign-in page";
@@ -22329,7 +22487,7 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
     });
     // No early re-render here: it would rebuild the card and take the code off the screen while the user
     // is still typing it. The poll re-renders once the credential lands (or the broker fails).
-    void pollOauthThenRefresh(oauthId);
+    void pollOauthThenRefresh(oauthId, base);
     return;
   }
   if (oauthId === "github-copilot") {
@@ -22346,19 +22504,22 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
         const domain = ($("#ghDomain", cardEl) as HTMLInputElement | null)?.value.trim() ?? "";
         const out = $("#ghCopilotOut", cardEl) as HTMLElement | null;
         if (out) out.textContent = "Starting sign-in\u2026";
+        const base = await oauthBaseline("github-copilot");
         const rr = await bridge.oauthLogin("github-copilot", domain);
         if (rr?.url) void openAuthUrl(rr.url);
         if (out) out.textContent = (rr?.output?.trim() || "Follow the sign-in in your browser.") + "\n\nEnter the code above on the opened GitHub page. This card updates automatically once Copilot is connected.";
         showToast({ title: "Finish in your browser", desc: "Enter the one-time code on the GitHub device page, then authorize Copilot.", actions: [{ label: "OK" }], timeout: 0 });
         setTimeout(refresh, 4000);
-        void pollOauthThenRefresh("github-copilot");
+        void pollOauthThenRefresh("github-copilot", base);
       });
       ($("#ghDomain", cardEl) as HTMLInputElement | null)?.focus();
     }
     return;
   }
+  const base = await oauthBaseline(oauthId);
   const r = await bridge.oauthLogin(oauthId);
   if (r?.url) void openAuthUrl(r.url);
+  let dismissFinish: (() => void) | undefined;
   if (DEVICE_FLOW_IDS[oauthId]) {
     showToast({
       title: "Paste the code from the sign-in page",
@@ -22385,7 +22546,7 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
       ($(`#deviceCode_${oauthId}`, cardEl) as HTMLInputElement)?.focus();
     }
   } else {
-    showToast({
+    dismissFinish = showToast({
       title: "Finish signing in in your browser",
       desc: r?.url
         ? "A sign-in page should have opened. If it didn't, click \u201cOpen sign-in page\u201d (or Copy URL and paste it into your browser). The model list updates automatically once you finish."
@@ -22395,7 +22556,8 @@ async function startProviderOauth(oauthId: string, cardEl: HTMLElement | null, r
     });
   }
   setTimeout(refresh, 4000);
-  void pollOauthThenRefresh(oauthId);
+  // P-ACCT.2 (ADR-0831): the poll ends on landed, failed or timed out; the "Finish signing in" prompt is stale then.
+  void pollOauthThenRefresh(oauthId, base).then(() => dismissFinish?.());
 }
 
 // ── P-PROV.2: the Provider Hub - a dedicated, discoverable popup listing every provider omp offers as

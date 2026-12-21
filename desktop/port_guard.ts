@@ -16,6 +16,8 @@
 // parseOwnerProbe -> formatPortIncident for both the error dialog and engine.log, so the report
 // text is tested here instead of hand-rolled at the callsite (ADR-0305 increment plan).
 
+import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+
 /**
  * What a single /api/health observation tells us about the port:
  * - "ours": the response carries the nonce only our spawned child can know.
@@ -138,7 +140,7 @@ export function ownerProbeSpec(platform: string, port: number): { cmd: string; a
       `if ($c) { $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; ` +
       `$w = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.OwningProcess)" -ErrorAction SilentlyContinue; ` +
       `if ($p) { [pscustomobject]@{ Id = $p.Id; ProcessName = $p.ProcessName; StartTime = $p.StartTime; Path = $p.Path; CommandLine = $w.CommandLine; ParentProcessId = $w.ParentProcessId } | ConvertTo-Json } }`;
-    return { cmd: "powershell.exe", args: ["-NoProfile", "-Command", script] };
+    return { cmd: powershellExe(), args: ["-NoProfile", "-Command", script] };
   }
   if (platform === "darwin" || platform === "linux") {
     // lsof -t prints just the pid of the LISTEN owner; ps lstart gives the start timestamp that

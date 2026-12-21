@@ -119,7 +119,7 @@ import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { addGrant, applyGrantAce, claimFolder, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
-import { clearAllOauthCredentials, clearDisabledCredential, credentialSnapshot, disconnectCredential, landedFreshCredential } from "./auth_vault.ts";
+import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
 import { clearOauthFailure, extractOauthFailure, getOauthFailure, recordOauthFailure } from "./oauth_failure.ts";
 import { DeviceCodeScanner, deviceUrlAllowed, isShowCodeLogin, vaultProviderFor } from "./device_code.ts"; // P-PROV.3: OpenAI device-code sign-in
 import { mxcBootTaskInstalled, mxcHost, resetMxcProbeCache, runMxcHostPrepElevated } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the MXC executor posture + host prep
@@ -131,7 +131,7 @@ import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; 
 import { probeRateLimits } from "./ratelimit_probe.ts";
 import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
-import { backend, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
+import { backend, enforceOneActiveAccounts, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
@@ -471,10 +471,10 @@ function whisperDeps(): WhisperRuntimeDeps {
     reapPort: async (port) => {
       try {
         if (process.platform === "win32") {
-          const out = Bun.spawnSync(["netstat", "-ano", "-p", "TCP"]).stdout.toString();
+          const out = Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString();
           for (const line of out.split("\n")) {
             const m = /TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i.exec(line);
-            if (m && Number(m[1]) === port) Bun.spawnSync(["taskkill", "/PID", m[2]!, "/F"]);
+            if (m && Number(m[1]) === port) Bun.spawnSync([system32Exe("taskkill.exe"), "/PID", m[2]!, "/F"]);
           }
         } else {
           const out = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString();
@@ -490,6 +490,7 @@ function whisperDeps(): WhisperRuntimeDeps {
 import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedPolicyDamaged, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
+import { absoluteProgram, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
 import { runBrokeredGit } from "./git_broker.ts"; // P-SANDBOX.17 (ADR-0399)
 import { startRelayServer, type RelayHandle } from "./collab/relay_server.ts"; // P-COLLAB.7 (ADR-0193): the optional embedded relay
@@ -538,7 +539,7 @@ function judgmentView(plan: JudgePlan) {
 }
 import { activeAccountId, addKeyAccount, providerAccounts, removeAccount, renameAccount, setActiveAccount } from "./settings_store.ts"; // P-ACCT.1 (ADR-0375)
 import { activateOauthIdentity, disconnectOauthIdentity, listOauthRows, parkAllOauth } from "./auth_vault.ts"; // P-ACCT.1: omp-vault appliers
-import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation
+import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, oauthAccountId, switchOffer, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation; P-ACCT.2: the usage-limit offer
 import { GATEWAY, MAJORS, OTHERS, type Provider as ProviderDesc } from "./auth_status.ts";
 
 // P-ACCT.1: one provider descriptor by id, across every section (gateway + majors + others).
@@ -1094,7 +1095,7 @@ const PROFILE_IO: ProfileIo = {
 
 /** The one GPU command, run with a FIXED argv and a hard timeout. Never a shell. */
 const gpuExec = (argv: readonly string[]): string =>
-  execFileSync(argv[0]!, argv.slice(1), { encoding: "utf8", timeout: 4000, windowsHide: true, maxBuffer: 1024 * 1024 });
+  execFileSync(absoluteProgram(argv[0]!), argv.slice(1), { encoding: "utf8", timeout: 4000, windowsHide: true, maxBuffer: 1024 * 1024 });
 
 const libraryIo: LibraryIo = {
   ensureDir: (dir) => { try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
@@ -1169,7 +1170,8 @@ function creatorSecretFor(id: CreatorProviderId): string {
 
 const probeDeps: ProbeDeps = {
   fetchImpl: fetch,
-  exec: (argv) => execFileSync(argv[0]!, argv.slice(1), { encoding: "utf8", timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 }),
+  // P-SEC.SPAWNPATH1 (ADR-0833): the creator executable's `--version` probe, by absolute path (throws when absent).
+  exec: (argv) => execFileSync(absoluteProgram(argv[0]!), argv.slice(1), { encoding: "utf8", timeout: 6000, windowsHide: true, maxBuffer: 512 * 1024 }),
   exists: (path) => existsSync(path),
   now: () => Date.now(),
   secret: creatorSecretFor,
@@ -1468,7 +1470,8 @@ async function visionJobView(jobId: string): Promise<VisionJobReply> {
 
 /** HyperFrames and OpenFilm run as a fixed argument vector with an explicit env (never the engine's). No shell. */
 const creatorChildSpawn: CreatorChildSpawn = async (argv, opts) => {
-  const proc = Bun.spawn([...argv], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
+  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -1540,7 +1543,8 @@ const creatorScan = (text: string): Promise<ScanVerdict> => scanAndDecide(agentS
  *  ride an argv slot (NUL, newlines, control characters) precisely because nothing re-parses these strings.
  *  Reintroduce a shell and that guard becomes too weak; creator_blender.test.ts fails if anyone tries. */
 const blenderSpawn: SpawnLike = async (argv, opts) => {
-  const proc = Bun.spawn([...argv], { cwd: opts.cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
+  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...argv.slice(1)], { cwd: opts.cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
   try {
     const [stdout, stderr, code] = await Promise.all([
@@ -1893,7 +1897,7 @@ const checkouts: CheckoutRegistry = new CheckoutRegistry({
     { id: "master", name: "main composer", cwd: currentWorkspace(), task: backend.currentTask(), running: backend.midTurn().busy },
     ...fleet.sessionsView(),
   ],
-  gitStatus: (root) => gitDirtyPaths(root),
+  gitStatus: async (root) => gitDirtyPaths(root), // async: no git installed (gitExe throws in hostGit) reads as a rejection
 });
 backend.onAuthoredPath = (path) => checkouts.recordWrite({ id: "master", name: "main composer" }, path, currentWorkspace());
 // P-WAIT.1: a write claim counts only while its holder's turn runs (the backstop behind endTurn).
@@ -2747,13 +2751,15 @@ function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; na
   return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
-/** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto inactive rows,
- *  so the Settings poller can STOP spinning and tell the user why the sign-in died. An active login
- *  never carries an error (success clears the slot; a stale record must not shadow a good credential). */
+/** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto the rows, so the
+ *  Settings poller can STOP spinning and tell the user why the sign-in died. A connected row carries it too
+ *  (P-ACCT.2, ADR-0831): "Add another account" signs in while the provider is already active, and its failure
+ *  must still reach the poller. The slot is cleared when an attempt starts and when one lands, so a record is
+ *  always the latest attempt's; the card shows the failure note only on a row that is not connected. */
 function authWithOauthErrors(): ProviderAuthSnapshot {
   const a = providerAuth();
   for (const row of [...a.gateway, ...a.majors, ...a.others]) {
-    if (!row.oauthId || row.oauthActive) continue;
+    if (!row.oauthId) continue;
     const f = getOauthFailure(row.oauthId);
     if (f) row.oauthError = f;
   }
@@ -2829,19 +2835,24 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   // persist that reason (oauth_failure.ts) so /api/auth can show it instead of a forever-"not set" badge.
   const dec = new TextDecoder();
   let out = "", err = "";
-  proc.exited.then(() => {
-    if (!landedFreshCredential(beforeCred, credentialSnapshot(vaultId))) {
+  proc.exited.then((code) => {
+    // P-ACCT.2 (ADR-0831): the exit code only gates a rewrite of a row that was already active (see landedIdentity).
+    const landed = landedIdentity(beforeCred, credentialSnapshot(vaultId), code === 0);
+    if (!landed) {
       const f = recordOauthFailure(vaultId, extractOauthFailure(out, err));
       console.error(`[oauth] ${oauthId} login left no new credential - not respawning omp: ${f.message}`);
       return;
     }
     clearOauthFailure(vaultId);
-    // omp's login writes the fresh token but may leave a stale `disabled_cause` from a prior logout,
-    // so the just-fetched credential stays ignored. Clear that one flag (token blob untouched) so the
-    // login actually "sticks", THEN respawn omp to pick up the now-active provider.
-    const r = clearDisabledCredential(vaultId);
-    if (r.cleared) console.log(`[oauth] re-enabled ${oauthId} after login (cleared stale disabled flag)`);
-    console.log(`[oauth] ${oauthId} credential landed - respawning omp so its models surface`);
+    // P-ACCT.2 (ADR-0831): the account just signed in to becomes the provider's one active account. Its rows
+    // lose any stale `disabled_cause` (omp's login does not clear a prior logout's flag, so the fresh token
+    // would stay ignored), and the provider's OTHER accounts are parked, switchable back without re-auth.
+    // A second Anthropic account is therefore ADDED beside the first, never a replacement, and never two
+    // active at once (omp would rotate between them on its own). THEN respawn omp to pick it up.
+    const r = activateLandedIdentity(vaultId, landed.identityKey);
+    const prov = [...GATEWAY, ...MAJORS, ...OTHERS].find((x) => x.oauthId === vaultId);
+    if (prov) setActiveAccount(prov.id, oauthAccountId(landed.identityKey));
+    console.log(`[oauth] ${oauthId} credential landed - ${r.parked} other account(s) parked; respawning omp so its models surface`);
     backend.restart();
   }).catch(() => { /* ignore */ });
   const { promise, resolve } = Promise.withResolvers<{ started: boolean; url: string; output: string; code?: string }>();
@@ -2917,6 +2928,10 @@ if (BUILD.creatorBuild) {
     if (r.imported.length || r.rejected.length) console.log(`[creator] mailbox: imported ${r.imported.join(", ") || "nothing"}; rejected ${r.rejected.map((x) => `${x.file} (${x.reason})`).join("; ") || "nothing"}`);
   } catch (e) { console.warn("[creator] mailbox scan failed:", e); }
 }
+
+// P-ACCT.2 (ADR-0831): engine start leaves each provider ONE active OAuth account (a login that landed while LUCID
+// was closed, or under a broker that never exited, can leave two). acp_backend repeats this before every spawn.
+enforceOneActiveAccounts();
 
 // P-PORTGUARD.2: the bind is the engine's first load-bearing act, and it CAN fail - something else may
 // already hold the port (in the field: this app's own orphaned engine). Unguarded, Bun's throw escaped
@@ -6068,6 +6083,14 @@ return Bun.serve({
       // route that touches omp state: it parks/unparks oauth rows in agent.db (omp's own soft-disable
       // column, LUCID's cause only) and swaps the single env-key slot, then restarts the omp child.
       if (p === "/api/accounts") return json({ ok: true, data: accountsSnapshot() });
+      // P-ACCT.2 (ADR-0831): a turn stopped on a usage limit (acp_backend classified the full error with omp's own
+      // matcher and flagged the event): offer the provider's other account. Read-only: the switch itself is the
+      // user's click on /api/accounts/switch.
+      if (p === "/api/accounts/after-limit" && req.method === "POST") {
+        const b = await readBody<{ providerId?: unknown }>(req);
+        const prov = providerById(String(b.providerId ?? ""));
+        return json({ ok: true, data: prov ? switchOffer(prov.id, accountsSnapshot()[prov.id] ?? []) : null });
+      }
       if (p === "/api/accounts/add" && req.method === "POST") {
         const b = await readBody<{ providerId?: unknown; name?: unknown; key?: unknown }>(req);
         const prov = providerById(String(b.providerId ?? ""));

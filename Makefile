@@ -2148,6 +2148,10 @@ demo-P-SANDBOX.WIN1: ## P-SANDBOX.WIN1 (ADR-0658): the Windows sandbox names the
 demo-P-SANDBOX.GRANT1: ## P-SANDBOX.GRANT1 (ADR-0824): a sandbox folder approval lives in engine memory - a forged pending row in the agent-writable grants file claims nothing, and too-broad or redirected folders are refused before the ACL helper runs
 	$(BUN) test $(TEST_IGNORES) desktop/sandbox_grants.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-SEC.SPAWNPATH1
+demo-P-SEC.SPAWNPATH1: ## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder - git, gh, omp and every Windows system tool are named by absolute path (System32 or PATH's absolute entries), a git.exe/gh.exe planted in the spawn folder never runs (Windows real-process proof), the sandbox helper and a remote agent command are located by absolute path, the Azure CLI runs from a Program Files (x86) path, and no desktop/, harness/, tools/ or plugins/ source spawns a deny-listed bare name
+	$(BUN) test $(TEST_IGNORES) desktop/exe_path.test.ts desktop/spawn_plant.test.ts desktop/spawn_bare_name.test.ts desktop/omp_bin.test.ts harness/runs/sandbox_exec.test.ts harness/omp/azure_entra.test.ts harness/mcp/acp_client.test.ts harness/launcher/lucid_acp.test.ts tools/appcontainer/lucid_appcontainer.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-AUTH.RELOGIN1
 demo-P-AUTH.RELOGIN1: ## P-AUTH.RELOGIN1 (ADR-0640): a sign-in omp dropped (or that vanished) gets a callout under the model pill and a Login row under the picker's model name; logging back in restores the displaced model. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_auth_relogin_1.mjs against a seeded QA engine (ADR-0640)
 	$(BUN) test $(TEST_IGNORES) desktop/oauth_relogin.test.ts desktop/renderer/relogin.test.ts desktop/release_cleanup.test.ts desktop/auth_vault.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
@@ -2302,6 +2306,19 @@ demo-P-FLEET.MIN1: ## P-FLEET.MIN1 (ADR-0751): no dock covers the titlebar (the 
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/dock_genie.test.ts desktop/renderer/share_dock.test.ts harness/adr_numbering.test.ts
 	node --check desktop/scripts/demo_p_fleet_min_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_min_1.mjs; else echo "demo-P-FLEET.MIN1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-ACCT.2
+demo-P-ACCT.2: ## P-ACCT.2 (ADR-0831): "Add another account" on a signed-in provider; a login lands as the one active account and parks the others; a usage limit offers one click onto the other account, never automatic. Real-UI proof (QA engine: QA_AGENT_MODEL=anthropic/claude-sonnet-4-5 bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_acct_2.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/auth_vault.test.ts desktop/account_policy.test.ts desktop/turn_recovery.test.ts desktop/acp_backend_recovery.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_acct_2.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_acct_2.mjs; else echo "demo-P-ACCT.2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-FLEET.PROMOTE1
+demo-P-FLEET.PROMOTE1: ## P-FLEET.PROMOTE1 (ADR-0830): "Talk to this agent from the main chat" minimizes the Fleet dock and focuses the composer; the composer shows every tool call, seeded and live, as an expandable chip with its detail, one chip per call. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_fleet_promote_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_thread.test.ts desktop/renderer/composer_target.test.ts desktop/renderer/fleet_dock_model.test.ts desktop/fleet_lanes.test.ts desktop/interject_delivery.test.ts harness/adr_numbering.test.ts
+	$(BUN) run harness/scripts/demo_pfleetl8.ts
+	node --check desktop/scripts/demo_p_fleet_promote_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_fleet_promote_1.mjs; else echo "demo-P-FLEET.PROMOTE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-CRASHDUMP.1
 demo-P-CRASHDUMP.1: ## P-CRASHDUMP.1 (ADR-0748, issue #764): local crash dumps under <userData>/crash-dumps (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps; crashReporter, uploadToServer false), pruned at startup to the newest 5 within 14 days plus the newest main-process dump, WER LocalDumps from the per-machine installer, folder shown in Settings > Developer. Forces a dev-build main-process crash and asserts a minidump. Real-UI note check (isolated QA engine with LUCID_CRASH_DUMP_DIR set): LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_crashdump_note.mjs

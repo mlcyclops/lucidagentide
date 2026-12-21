@@ -26,6 +26,7 @@
 import { closeSync, existsSync, fchmodSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { powershellExe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { managedConfig, managedSandboxFolders } from "./managed_config.ts";
 import { policyFolderPlan, refuseGrantPath, type PolicyFolderPlan } from "./sandbox_control.ts";
 
@@ -163,7 +164,7 @@ function runHelper(helper: string, args: string[]): { code: number; stderr: stri
 function runHelperElevated(helper: string, args: string[]): boolean {
   const list = args.map(psQuote).join(",");
   const cmd = `$p = Start-Process -FilePath ${psQuote(helper)} -ArgumentList ${list} -Verb RunAs -Wait -PassThru; exit $p.ExitCode`;
-  const r = Bun.spawnSync(["powershell", "-NoProfile", "-Command", cmd], { stdout: "pipe", stderr: "pipe" });
+  const r = Bun.spawnSync([powershellExe(), "-NoProfile", "-Command", cmd], { stdout: "pipe", stderr: "pipe" });
   return (r.exitCode ?? 1) === 0;
 }
 
