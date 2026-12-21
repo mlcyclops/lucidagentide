@@ -38,6 +38,8 @@ import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
 import { assessSystem, sampleSystem, topProcesses, type ProcGroup, type ProfileIo, type SystemSnapshot, type SystemVerdict } from "./system_profile.ts"; // P-SYSRES.1: resource guard
 import { flavorInfo, buildInfoView, normalizeUiMode, resolveBuildFlavor, uiModePosture, type UiMode } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279)
+import { buildCapabilities, fixBuildCapabilities, resolveEngineBuildCapabilities, stampedPackageJson, type ReadRange } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0829)
+import { reportedCrashDumpDir } from "./crash_dumps.ts"; // P-CRASHDUMP.1 (ADR-0748)
 import { buildLocalAgentManifest, writeLocalAgentManifest } from "./local_agent_manifest.ts"; // P-LEGIBLE.1 (ADR-0384)
 import { mcpServersForAcp } from "./settings_store.ts"; // P-LEGIBLE.1: the configured MCP servers the manifest declares
 import { APP_VERSION } from "./version.ts"; // CREATOR-0: /api/build-info reports the single-sourced version
@@ -117,7 +119,7 @@ import { sandboxStatus } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
 import { addGrant, applyGrantAce, claimFolder, loadGrants, managedPolicyFolderPlan, removeGrant, revokeGrantAce, sandboxGrantsView, saveGrants, setLoopbackRegistrationElevated, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-SANDBOX.8: the bundled lucid-appcontainer helper, probed-root resolved (ADR-0356)
 import { ensureNetdiagWatch, startNetdiagWatch, stopNetdiagWatch, netdiagView } from "./netdiag.ts";
-import { clearAllOauthCredentials, clearDisabledCredential, credentialSnapshot, disconnectCredential, landedFreshCredential } from "./auth_vault.ts";
+import { activateLandedIdentity, clearAllOauthCredentials, credentialSnapshot, disconnectCredential, landedIdentity } from "./auth_vault.ts";
 import { clearOauthFailure, extractOauthFailure, getOauthFailure, recordOauthFailure } from "./oauth_failure.ts";
 import { DeviceCodeScanner, deviceUrlAllowed, isShowCodeLogin, vaultProviderFor } from "./device_code.ts"; // P-PROV.3: OpenAI device-code sign-in
 import { mxcBootTaskInstalled, mxcHost, resetMxcProbeCache, runMxcHostPrepElevated } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the MXC executor posture + host prep
@@ -127,8 +129,9 @@ import { approveBlock, dismissAllBlocks, dismissBlock, liveBlocks } from "./secu
 import { ackArtifact, ackFindings, ackView } from "./security_ack.ts"; // P-SECACK.1 (ADR-0170)
 import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
 import { probeRateLimits } from "./ratelimit_probe.ts";
+import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
-import { backend, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
+import { backend, enforceOneActiveAccounts, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
@@ -155,6 +158,7 @@ import { archivedSessions, archivePolicy, archiveSession, autoArchive, clearAskL
 import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFor, providerAuth, resolveOauthPromptAnswer, typesafeKeySet, vaultRows, type ProviderAuthSnapshot } from "./auth_status.ts";
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
+import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
 import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
@@ -194,6 +198,9 @@ import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalP
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
 import { setUiPref, uiPrefs } from "./settings_store.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698)
+import { ATTENTION_PREFS_KEY } from "./attention.ts"; // P-ATTN.1 (ADR-0781)
+import { ATTENTION_FILE, AttentionCenter } from "./attention_center.ts"; // P-ATTN.1 (ADR-0781): the "Needs you" inbox; P-PERSIST.1 (ADR-0796) saves it
+import { handleAttentionRoutes } from "./attention_routes.ts"; // P-ATTN.1 (ADR-0781): /api/attention, /api/attention/ack
 import { lastModel as lastChatModel, resultWindowSetting, setPerCallModelSetting, setResultWindowSetting } from "./settings_store.ts"; // P-CTX.2b (ADR-0579), P-MODEL.11 (ADR-0602)
 import { chatModelContextWindow, resolveResultWindow } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { parseQuestion, sanitizeHistory } from "./ask_lucid.ts"; // P-ASKLUCID.1 (ADR-0581)
@@ -212,6 +219,7 @@ import { managedAttachmentPolicy } from "./managed_config.ts"; // P-ATTACH.1 (AD
 import { managedBrowserRelay } from "./managed_config.ts"; // the omp Chrome browser relay policy
 import { autoRegisterRelayHost, installRelayHost, lucidLauncherCommand, realRelayHostDeps, RelayInstallRefused, relayHostStatus, type RelayHostDeps } from "./browser_relay_host.ts"; // the omp 19 Chrome relay's per-user native-messaging host
 import { scanAndDecideLarge } from "../harness/security/large_scan.ts"; // P-ATTACH.1: a whole file's text, chunked
+import { GitAi, handleGitAiRoute, realGitAiIo, type GitAiDeps } from "./git_ai.ts"; // P-GITAI.1 (ADR-0783): the commit panel, Draft with AI
 import { ARTIFACT_GONE_DOC, artifactFrameDoc, artifactFrameHeaders, gateVizArtifact, VizArtifactStore } from "./viz_artifact_gate.ts"; // P-WORLDS.BUILD1 (ADR-0653)
 import { IMAGE_EDIT_LIMITS, availableImageModels, editImage, saveEditedImage } from "./image_edit.ts"; // P-ASKLUCID.9 (ADR-0600)
 import { askLucidDataRoot, askLucidImagesDir, imageEgressVerdict, imageModelOptions, insideDir, saveAsSource, type SaveAsSource } from "./ask_lucid_images.ts"; // P-ASKLUCID.9
@@ -479,7 +487,7 @@ function whisperDeps(): WhisperRuntimeDeps {
     },
   };
 }
-import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
+import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedPolicyDamaged, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
@@ -530,7 +538,7 @@ function judgmentView(plan: JudgePlan) {
 }
 import { activeAccountId, addKeyAccount, providerAccounts, removeAccount, renameAccount, setActiveAccount } from "./settings_store.ts"; // P-ACCT.1 (ADR-0375)
 import { activateOauthIdentity, disconnectOauthIdentity, listOauthRows, parkAllOauth } from "./auth_vault.ts"; // P-ACCT.1: omp-vault appliers
-import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation
+import { deriveAccounts, LEGACY_KEY_ACCOUNT_ID, oauthAccountId, switchOffer, type AccountView } from "./account_policy.ts"; // P-ACCT.1: pure derivation; P-ACCT.2: the usage-limit offer
 import { GATEWAY, MAJORS, OTHERS, type Provider as ProviderDesc } from "./auth_status.ts";
 
 // P-ACCT.1: one provider descriptor by id, across every section (gateway + majors + others).
@@ -648,7 +656,7 @@ import { readEditorFile, saveEditorFile } from "./editor.ts";
 import { cancelImport, importJobStatus, startImport } from "./import_job.ts";
 import type { CompleteFn } from "../harness/personal/distiller.ts";
 import { homedir } from "node:os";
-import { readdirSync, statSync, openSync, fstatSync, closeSync } from "node:fs";
+import { readdirSync, statSync, openSync, fstatSync, closeSync, readSync } from "node:fs";
 import { listDir } from "./fs_browse.ts";
 import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): real OS folder dialog for the browser build
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
@@ -1348,14 +1356,31 @@ const visionFinalizing = new Set<string>();
 /** The engine's request body limit (Bun's default maxRequestBodySize). */
 const ENGINE_MAX_BODY = 128 * 1024 * 1024;
 
-/** Read a JSON body of at most `max` bytes. */
+/** P-USAGE.1 (review of #868, N3): an agent's rate-limit report is a handful of headers. */
+const USAGE_REPORT_MAX = 64 * 1024;
+
+/** Read a JSON body of at most `max` bytes. A declared length past it is refused before any read, and an undeclared
+ *  (chunked) body stops being read once it passes `max`, so a caller never buffers more than the cap. */
 async function readJsonCapped(req: Request, max: number): Promise<{ ok: true; body: unknown; bytes: number } | { ok: false; error: string }> {
-  const limitMb = Math.round(max / (1024 * 1024));
-  if (Number(req.headers.get("content-length") ?? "0") > max) return { ok: false, error: `That request is over the ${limitMb} MB limit.` };
-  let text: string;
-  try { text = await req.text(); } catch { return { ok: false, error: "That request body could not be read." }; }
-  if (text.length > max) return { ok: false, error: `That request is over the ${limitMb} MB limit.` };
-  try { return { ok: true, body: JSON.parse(text), bytes: text.length }; } catch { return { ok: false, error: "That request was not JSON." }; }
+  const limit = max >= 1024 * 1024 ? `${Math.round(max / (1024 * 1024))} MB` : `${Math.round(max / 1024)} KB`;
+  const over = { ok: false as const, error: `That request is over the ${limit} limit.` };
+  if (Number(req.headers.get("content-length") ?? "0") > max) return over;
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (req.body) {
+      const reader = req.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > max) { void reader.cancel().catch(() => {}); return over; }
+        chunks.push(value);
+      }
+    }
+  } catch { return { ok: false, error: "That request body could not be read." }; }
+  const text = Buffer.concat(chunks).toString("utf8");
+  try { return { ok: true, body: JSON.parse(text), bytes: size }; } catch { return { ok: false, error: "That request was not JSON." }; }
 }
 
 const VISION_INPUT_MIMES: readonly string[] = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/apng"];
@@ -1776,6 +1801,26 @@ const TOKEN = process.env.LUCID_MAIN_TOKEN || randomBytes(32).toString("hex");
 // child or fleet lane (they inherit process.env) ever holds the UI token.
 const HAS_MAIN = !!process.env.LUCID_MAIN_TOKEN;
 delete process.env.LUCID_MAIN_TOKEN;
+// P-CAPS.1 (ADR-0829): this engine's build capabilities, fixed once at startup (a gate that asks before
+// this line reads none). A packaged engine (the compiled binary, LUCID_RESOURCES set, or a desktop folder that
+// sits in a packaged app's resources beside app.asar) reads the build's own stamped package.json from the
+// resources folder its desktop folder lives in (derived from its executable, never from env) and keeps only
+// the names main's LUCID_BUILD_CAPABILITIES handoff also names: env can narrow it, never widen it. A
+// standalone dev run may name capabilities in LUCID_BUILD_CAPABILITIES.
+{
+  const resources = join(DESKTOP_DIR, "..", "..");
+  const packaged = !!process.env.LUCID_RESOURCES || DESKTOP_DIR !== import.meta.dir || existsSync(join(resources, "app.asar"));
+  const readRange: ReadRange = (path, offset, length) => {
+    let fd: number | null = null;
+    try {
+      fd = openSync(path, "r");
+      const n = Math.max(0, Math.min(length, fstatSync(fd).size - offset));
+      const buf = Buffer.alloc(n);
+      return buf.subarray(0, readSync(fd, buf, 0, n, offset));
+    } catch { return null; } finally { if (fd !== null) { try { closeSync(fd); } catch { /* already closed */ } } }
+  };
+  fixBuildCapabilities(resolveEngineBuildCapabilities(process.env, { packaged, stamped: packaged ? stampedPackageJson(resources, readRange) : null }));
+}
 // P-BROWSER.4 (ADR-0415): before any omp child spawns, own a HIDDEN console window so those children can
 // attach to it (acp.ts spawns them with windowsHide only when there is none). omp decides from its own
 // console whether ITS children (the shared headed Chromium, the Python kernel, hub daemons) are spawned
@@ -1793,6 +1838,8 @@ new HeadedBrowserRevealer().start();
 // never TOKEN, and the engine accepts it only on AGENT_ROUTES (below), so the agent cannot reach human-only
 // routes such as /api/security/approve or the sandbox switch.
 const AGENT_TOKEN = randomBytes(32).toString("hex");
+// P-USAGE.1 (ADR-0790): the latest rate-limit reading per provider and auth kind, fed by usage_capture_extension.
+const usageMeter = new UsageMeterStore();
 // Routes the OMP CHILD (or the Electron main) calls directly. They cannot set an `x-lucid-token` header,
 // so each inherits a ready URL with `?t=<TOKEN>` and these paths additionally accept the query token.
 // Everything else stays header-only. Hoisted to module scope (was a 17-clause `||` chain rebuilt on every
@@ -1808,6 +1855,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
   // Design suite: design_read / design_apply / design_request. The agent reads a manifest REBUILT from the
@@ -2165,6 +2213,17 @@ fleet.observe((laneId, e) => {
   if (!ev) return; // deliberately untranslatable (permission/status already ride the lane card)
   collabManager.tapEvent(ev, laneId); // scoped: only the guests watching THIS lane
 });
+// P-ATTN.1 (ADR-0781): the "Needs you" inbox looks at every lane each 1.5 s (attention_center.ts).
+// P-PERSIST.1 (ADR-0796): saved under the data root, so open items survive a restart.
+const attention = new AttentionCenter({ file: join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), ATTENTION_FILE) });
+attention.start(() => fleet.laneViews());
+/** P-PERSIST.1 (ADR-0796): true until the lanes of the previous engine run are back (held lanes reattached, controller
+ *  lanes restored). /api/fleet/status carries it so the renderer drops review notes only of lanes that are truly gone. */
+let fleetRestoring = true;
+function fleetRestored(): void {
+  fleetRestoring = false;
+  attention.fleetLoaded(fleet.laneViews()); // restored items of lanes that did not come back end
+}
 
 // P-INTERJECT.1: the unified Processes list - everything "running" in this app right now, assembled
 // from the live sources this server already holds. One builder, two consumers: GET /api/processes
@@ -2461,6 +2520,29 @@ async function kgwComplete(signal: AbortSignal): Promise<(system: string, user: 
   return (system, user) => backend.complete(system, user, { ...(model ? { model } : {}), signal });
 }
 
+/** P-GITAI.1 (ADR-0783): the commit panel for an agent's repo. The model call is Ask Lucid's (backend.complete on the
+ *  newest small-tier model, the recommended one as fallback, text only); the scan is the KB scanner, fail-closed and
+ *  audited. ADR-0783 amendment (F5): a managed policy that requires exec isolation refuses Commit (its hooks would run
+ *  on the host), and each refusal is an audited exec_decision. */
+const gitAiDeps: GitAiDeps = {
+  ...realGitAiIo,
+  complete: (system, user) => {
+    const info = backend.checkerModelInfo();
+    return backend.complete(system, user, { model: info.newest || undefined, fallbackModel: info.recommended || undefined, idleMs: 45_000, noMcp: true });
+  },
+  scan: async (text) => {
+    const d = await scanAndDecideLarge(kbScanner(), text);
+    if (d.block) recordBlock({ tool: "git_ai", severity: "high", findings: String(d.findings.length), reason: `Commit help blocked: ${d.reason}`.slice(0, 200) });
+    return { block: d.block, reason: d.reason };
+  },
+  laneCwd: async (laneId) => fleet.laneViews().find((l) => l.id === laneId)?.cwd ?? null,
+  isolationRequired: () => managedRequireIsolation(managedConfig().config),
+  policyDamaged: managedPolicyDamaged,
+  refused: (reason) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: "medium", tool: "git_ai.commit", reason: reason.slice(0, 200) }),
+  allowed: (laneId, hooks) => emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "allow", severity: "medium", tool: "git_ai.commit", reason: `Commit runs the repository's own hooks on the host (${hooks.length ? hooks.join(", ") : "none present"}): ${laneId}`.slice(0, 200) }),
+};
+const gitAi = new GitAi(gitAiDeps);
+
 /** KG11 (ADR-0716): the groom's scan: the KB scanner over text of any size, fail-closed; every block is audited. */
 async function groomScan(text: string): Promise<{ block: boolean; reason: string }> {
   const d = await scanAndDecideLarge(kbScanner(), text);
@@ -2665,13 +2747,15 @@ function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; na
   return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
-/** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto inactive rows,
- *  so the Settings poller can STOP spinning and tell the user why the sign-in died. An active login
- *  never carries an error (success clears the slot; a stale record must not shadow a good credential). */
+/** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto the rows, so the
+ *  Settings poller can STOP spinning and tell the user why the sign-in died. A connected row carries it too
+ *  (P-ACCT.2, ADR-0831): "Add another account" signs in while the provider is already active, and its failure
+ *  must still reach the poller. The slot is cleared when an attempt starts and when one lands, so a record is
+ *  always the latest attempt's; the card shows the failure note only on a row that is not connected. */
 function authWithOauthErrors(): ProviderAuthSnapshot {
   const a = providerAuth();
   for (const row of [...a.gateway, ...a.majors, ...a.others]) {
-    if (!row.oauthId || row.oauthActive) continue;
+    if (!row.oauthId) continue;
     const f = getOauthFailure(row.oauthId);
     if (f) row.oauthError = f;
   }
@@ -2747,19 +2831,24 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   // persist that reason (oauth_failure.ts) so /api/auth can show it instead of a forever-"not set" badge.
   const dec = new TextDecoder();
   let out = "", err = "";
-  proc.exited.then(() => {
-    if (!landedFreshCredential(beforeCred, credentialSnapshot(vaultId))) {
+  proc.exited.then((code) => {
+    // P-ACCT.2 (ADR-0831): the exit code only gates a rewrite of a row that was already active (see landedIdentity).
+    const landed = landedIdentity(beforeCred, credentialSnapshot(vaultId), code === 0);
+    if (!landed) {
       const f = recordOauthFailure(vaultId, extractOauthFailure(out, err));
       console.error(`[oauth] ${oauthId} login left no new credential - not respawning omp: ${f.message}`);
       return;
     }
     clearOauthFailure(vaultId);
-    // omp's login writes the fresh token but may leave a stale `disabled_cause` from a prior logout,
-    // so the just-fetched credential stays ignored. Clear that one flag (token blob untouched) so the
-    // login actually "sticks", THEN respawn omp to pick up the now-active provider.
-    const r = clearDisabledCredential(vaultId);
-    if (r.cleared) console.log(`[oauth] re-enabled ${oauthId} after login (cleared stale disabled flag)`);
-    console.log(`[oauth] ${oauthId} credential landed - respawning omp so its models surface`);
+    // P-ACCT.2 (ADR-0831): the account just signed in to becomes the provider's one active account. Its rows
+    // lose any stale `disabled_cause` (omp's login does not clear a prior logout's flag, so the fresh token
+    // would stay ignored), and the provider's OTHER accounts are parked, switchable back without re-auth.
+    // A second Anthropic account is therefore ADDED beside the first, never a replacement, and never two
+    // active at once (omp would rotate between them on its own). THEN respawn omp to pick it up.
+    const r = activateLandedIdentity(vaultId, landed.identityKey);
+    const prov = [...GATEWAY, ...MAJORS, ...OTHERS].find((x) => x.oauthId === vaultId);
+    if (prov) setActiveAccount(prov.id, oauthAccountId(landed.identityKey));
+    console.log(`[oauth] ${oauthId} credential landed - ${r.parked} other account(s) parked; respawning omp so its models surface`);
     backend.restart();
   }).catch(() => { /* ignore */ });
   const { promise, resolve } = Promise.withResolvers<{ started: boolean; url: string; output: string; code?: string }>();
@@ -2836,6 +2925,10 @@ if (BUILD.creatorBuild) {
   } catch (e) { console.warn("[creator] mailbox scan failed:", e); }
 }
 
+// P-ACCT.2 (ADR-0831): engine start leaves each provider ONE active OAuth account (a login that landed while LUCID
+// was closed, or under a broker that never exited, can leave two). acp_backend repeats this before every spawn.
+enforceOneActiveAccounts();
+
 // P-PORTGUARD.2: the bind is the engine's first load-bearing act, and it CAN fail - something else may
 // already hold the port (in the field: this app's own orphaned engine). Unguarded, Bun's throw escaped
 // module evaluation and engine.log got a bare "[Uncaught Exception] ... Is port 5319 in use?" stack while
@@ -2902,6 +2995,7 @@ return Bun.serve({
       }
       const vr = await handleVaultRoutes(req, p, { uiToken: TOKEN }); if (vr) return vr; // P-VAULT-V2.1 (ADR-0474)
       const vb = await handleVaultBackupRoutes(req, p, { uiToken: TOKEN }); if (vb) return vb; // P-VAULT-UI.1 (ADR-0475)
+      if (p.startsWith("/api/git-ai/")) { srv.timeout(req, 0); const ga = await handleGitAiRoute(req, p, gitAi); if (ga) return ga; } // P-GITAI.1 (ADR-0783): UI token only; a hook or a draft can outlast the idle timeout
       // P-SESSXFER.1 (ADR-0682): history export/import, UI token only (not in AGENT_ROUTES). A lane's sessions are
       // every session the ledger says it ran plus the one it holds now.
       const sx = await handleSessionTransferRoutes(req, p, {
@@ -2917,6 +3011,7 @@ return Bun.serve({
       });
       if (sx) return sx;
       const ma = await handleMarketAuthRoutes(req, p, { uiToken: TOKEN }); if (ma) return ma; // P-MARKET.AUTH2 (ADR-0684)
+      const attnr = await handleAttentionRoutes(req, p, { uiToken: TOKEN, center: attention, viewing: () => fleet.promotedLane()?.id ?? null, prefs: () => uiPrefs()[ATTENTION_PREFS_KEY] }); if (attnr) return attnr; // P-ATTN.1 (ADR-0781)
       const sr = await handleSecretRoutes(req, p, { uiToken: TOKEN, srv, emit: (r) => backend.requestSecretDialog(r), destinations: { upsert: upsertVaultDestination } }); if (sr) return sr; // P-SECRET-INTAKE.1 (ADR-0476)
       if (p === "/app.js") {
         const { js } = await bundleApp();
@@ -3253,6 +3348,15 @@ return Bun.serve({
       }
       // P10.2: cross-model usage & cost ledger (per-model totals + estimated cache savings).
       if (p === "/api/usage") return json({ ok: true, data: await usageLedgerMemo() }); // P-PERF.3 memo
+      // P-USAGE.1 (ADR-0790): the status-bar usage meter. GET is the per-provider view; POST is the usage_capture
+      // extension forwarding one response's rate-limit headers (re-validated in UsageMeterStore.record).
+      if (p === "/api/usage/limits") return json({ ok: true, data: usageMeter.view(Date.now()) });
+      if (p === "/api/usage/limits/report" && req.method === "POST") {
+        // An agent-token route: a report is a few rate-limit headers, so the body is capped (review of #868, N3).
+        const read = await readJsonCapped(req, USAGE_REPORT_MAX);
+        if (!read.ok) return Response.json({ ok: false, error: read.error }, { status: 413, headers: { "cache-control": "no-store" } });
+        return json({ ok: true, data: { recorded: usageMeter.record(read.body, Date.now()) } });
+      }
       // ADR-0030 P-CODE.1: per-workspace git diffstat for the current month (repo
       // activity, not AI authorship). Read-only, metadata-only, fail-closed per workspace.
       // P-PERF.IDLE1: the dashboard poll reads the remembered counts and spawns nothing; `?count=1` (the user clicked
@@ -4648,9 +4752,11 @@ return Bun.serve({
           version: APP_VERSION,
           port: ENGINE_PORT,
           dataRoot: process.env.LUCID_DATA_ROOT || "",
+          crashDumpDir: reportedCrashDumpDir(process.env.LUCID_CRASH_DUMP_DIR), // set by main only when its reporter started
           settingsFile: process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"),
           personalDir: personalBaseDir(),
           platform: process.platform,
+          capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0829): the renderer hides what this build lacks
           ...(IDENTITY_PORT !== PORT ? { portRolledFrom: IDENTITY_PORT, portRollHolder: (process.env.LUCID_PORT_ROLL_HOLDER || "").slice(0, 200) } : {}),
         }) });
       }
@@ -5973,6 +6079,14 @@ return Bun.serve({
       // route that touches omp state: it parks/unparks oauth rows in agent.db (omp's own soft-disable
       // column, LUCID's cause only) and swaps the single env-key slot, then restarts the omp child.
       if (p === "/api/accounts") return json({ ok: true, data: accountsSnapshot() });
+      // P-ACCT.2 (ADR-0831): a turn stopped on a usage limit (acp_backend classified the full error with omp's own
+      // matcher and flagged the event): offer the provider's other account. Read-only: the switch itself is the
+      // user's click on /api/accounts/switch.
+      if (p === "/api/accounts/after-limit" && req.method === "POST") {
+        const b = await readBody<{ providerId?: unknown }>(req);
+        const prov = providerById(String(b.providerId ?? ""));
+        return json({ ok: true, data: prov ? switchOffer(prov.id, accountsSnapshot()[prov.id] ?? []) : null });
+      }
       if (p === "/api/accounts/add" && req.method === "POST") {
         const b = await readBody<{ providerId?: unknown; name?: unknown; key?: unknown }>(req);
         const prov = providerById(String(b.providerId ?? ""));
@@ -7003,7 +7117,9 @@ return Bun.serve({
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.
         const rearmed = merged.spec.armed && (!current.armed || current.suspended);
-        const job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined, lastFireAt: Date.now() } : {}) }));
+        // P-JOBEDIT.1 (ADR-0798): a new schedule applies from its next fire; fires the old cursor would owe under it are not.
+        const recron = merged.spec.cron !== current.cron;
+        const job = updateJob(id, (j) => ({ ...j, ...merged.spec, ...(rearmed ? { suspended: undefined } : {}), ...(rearmed || recron ? { lastFireAt: Date.now() } : {}) }));
         emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: "info", tool: "scheduled_job", reason: `updated ${merged.spec.name} [${id}]${"armed" in patch ? (merged.spec.armed ? " armed" : " disarmed") : ""}`.slice(0, 200) });
         return json({ ok: true, data: job });
       }
@@ -7041,7 +7157,7 @@ return Bun.serve({
         }
         return json({ ok: true, data: { targets: [...live, ...remembered] } });
       }
-      if (p === "/api/fleet/status") return json({ ok: true, data: await fleet.status() });
+      if (p === "/api/fleet/status") return json({ ok: true, data: { ...(await fleet.status()), ...(fleetRestoring ? { restoring: true } : {}) } }); // P-PERSIST.1 (ADR-0796): `restoring` until the lanes are back
       // P-ATTACH.1 (ADR-0598): stage one file a prompt bar received (copy, extract, scan fail-closed), drop one,
       // and read the policy. UI token only (never AGENT_ROUTES): the agent must not be able to stage text into
       // the user's next message.
@@ -7386,6 +7502,23 @@ return Bun.serve({
         if (ids.length && !managedAttachmentPolicy().enabled) return json({ ok: true, data: { ok: false, reason: ATTACH_DISABLED } });
         // P-FLEET.STAGE1 (ADR-0609): the client's stage id makes a retried or doubled request stage once.
         return json({ ok: true, data: fleet.enqueue(String(b.laneId ?? ""), String(b.text ?? ""), laneImages(b.images), ids, parseStageId(b.stageId)) });
+      }
+      // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane (lane_review.ts): its diff against its base, and the user's
+      // line notes staged back on it as ONE prompt through the queue above. UI token only (never AGENT_ROUTES).
+      if (p === "/api/fleet/review" && req.method === "GET") {
+        const laneId = url.searchParams.get("laneId") ?? "";
+        const lane = fleet.laneViews().find((l) => l.id === laneId);
+        return json({ ok: true, data: lane ? await readLaneReview(lane.cwd) : { ok: false, reason: `unknown agent "${laneId}"` } });
+      }
+      if (p === "/api/fleet/review/send" && req.method === "POST") {
+        const read = await readJsonCapped(req, 2 * 1024 * 1024);
+        if (!read.ok) return json({ ok: true, data: { ok: false, reason: read.error } });
+        const b = read.body && typeof read.body === "object" ? read.body as Record<string, unknown> : {};
+        return json({ ok: true, data: await sendReviewNotes(String(b.laneId ?? ""), b.notes, parseStageId(b.stageId), {
+          scan: async (text) => { const d = await scanAndDecideLarge(agentScanner(), text); return { block: d.block, reason: d.reason }; },
+          enqueue: (laneId, text, stageId) => fleet.enqueue(laneId, text, [], [], stageId),
+          audit: (reason) => emitSecurityEvent({ category: "scanner", type: "scanner_block", decision: "block", severity: "high", tool: "lane-review", reason: reason.slice(0, 200), sessionId: backend.currentSessionId() ?? undefined }),
+        }) });
       }
       if (p === "/api/fleet/queue/remove" && req.method === "POST") {
         const b = await readBody<{ laneId?: unknown; index?: unknown; expect?: unknown }>(req);
@@ -8091,6 +8224,10 @@ try {
   // Advisory seam: a client that finds no file falls back to spawning its own engine. Never fatal.
   console.error(`[discovery] could not publish ${DISCOVERY_PATH}: ${String(err)}`);
 }
+// P-ENDPOINT.1 (ADR-0789): held lanes read this engine's port from the endpoint file on every call back, so lanes an
+// earlier engine started reach this one even when it bound another port. Written before any held lane is taken back
+// (reattachHeldLanes, below). A failed write is logged; those lanes then keep calling the port they were launched with.
+try { laneHolders?.publishEndpoint(ENGINE_PORT); } catch (err) { console.error(`[fleet] could not publish the engine endpoint file: ${String(err)}`); }
 try {
   writeNonceRecord(NONCE_PATH, LAUNCH, resolveNonceGroup(process.env.LUCID_DISCOVERY_NONCE_GROUP));
 } catch (err) {
@@ -8141,6 +8278,8 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta
 // extension self-skips and the chat draws no judgment row.
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
+// P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
+process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
 // through these. Both fail closed when the vault is locked: recall returns no hits and retain refuses,
@@ -8232,7 +8371,7 @@ async function reattachHeldLanes(): Promise<void> {
 void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e)).then(() => restoreControllerLanes(controllerDeps)).then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
-).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); });
+).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });
 
 console.log(`\n  ◆ LucidAgentIDE desktop renderer (dev)\n  → http://localhost:${server.port}\n`);
 

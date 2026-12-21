@@ -7,10 +7,8 @@
 // The composer ATTACHES to a still-running lane; it never moves or migrates the ACP session. The lane's omp
 // child keeps streaming into its own card the whole time, which is why promotion is legal MID-TURN and why
 // demotion is instant (nothing has to be handed back). This module owns the target type, the badge wording,
-// the capability mask, the transcript seed, and the provenance strings. DOM-free / IO-free so the wording and
+// the capability mask, and the provenance strings. DOM-free / IO-free so the wording and
 // the fail-closed refusals are unit-tested headless; app.ts owns the DOM and the wiring.
-
-import { foldRanBlock, type SeedTool } from "./fleet_dock_model.ts";
 
 /** What the MAIN composer is currently driving. */
 export type ComposerTarget =
@@ -75,36 +73,6 @@ export function targetCaps(t: ComposerTarget): TargetCaps {
       + "steer a fleet agent; slash commands are expanded by the master composer and would never reach the agent. "
       + "Demote back to the main chat to use any of these.",
   };
-}
-
-/** Keep tool history out of the Markdown used for display, copy, save and speech. */
-export interface SeedTurn { role: "user" | "assistant"; text: string; tools?: SeedTool[] }
-
-export function seedTurns(transcript: readonly SeedTurn[]): SeedTurn[] {
-  const out: SeedTurn[] = [];
-  for (const turn of transcript) {
-    if (!turn || typeof turn.text !== "string") continue;
-    if (turn.role === "user") {
-      if (turn.text.trim()) out.push({ role: "user", text: turn.text });
-      continue;
-    }
-    // Only the leading block is bookkeeping. A later example in prose or a code fence is the answer.
-    // Older titles can span lines. Normalize those before reading the prefix, not the original records.
-    const folded = foldRanBlock(turn.text, turn.tools);
-    const recorded = turn.tools?.length ? turn.tools : undefined;
-    let tools = recorded;
-    let offset = 0;
-    const title = /\[ran: ([^\n]*)\]\r?(?:\n|$)/y;
-    for (let match; (match = title.exec(folded));) {
-      offset = title.lastIndex;
-      // Older transcripts only have titles. Keep repeated calls in order, just like structured steps.
-      if (!recorded) (tools ??= []).push({ name: "tool", detail: match[1]! });
-    }
-    const text = folded.slice(offset).trimEnd();
-    if (tools) out.push({ role: "assistant", text, tools });
-    else if (text) out.push({ role: "assistant", text });
-  }
-  return out;
 }
 
 /** Provenance wording. These strings land in BOTH the transcript notice and the lane-session ledger, so
@@ -211,5 +179,4 @@ function turnCount(turns: number): string {
   const n = Math.floor(turns);
   return `${n} turn${n === 1 ? "" : "s"} of its transcript`;
 }
-
 

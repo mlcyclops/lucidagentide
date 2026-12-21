@@ -36,19 +36,26 @@
 //
 // Every mode: session/new mints "fake-session-1", "-2", ... per process (a closed-and-reopened master session
 // changes id, as with a real agent), and a prompt containing "[slow Ns]" is answered after N seconds ("[then Ns]":
-// N seconds after its permission ask was answered).
+// N seconds after its permission ask was answered). "[drain]" calls the engine's interject drain the way a lane's
+// extension does and appends "(engine callback: <status or error>)" to the reply (P-ENDPOINT.1).
 //
 // stdout is reserved for ACP JSON-RPC; logs go to stderr.
 
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { engineFetch } from "../../omp/engine_channel.ts";
 import { BUILTIN_DEFAULT_SCRIPT, DEFAULT_MODEL, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript } from "./fake_acp_script.ts";
 
 const MODE = process.env.FAKE_ACP_MODE ?? "clean";
 let compactionSent = false;
 const LOAD_SESSION = process.env.FAKE_ACP_LOAD_SESSION === "1";
 const INIT_MS = Math.max(0, Math.min(120_000, Number(process.env.FAKE_ACP_INIT_MS) || 0));
+// P-ACCT.2: FAKE_ACP_MODEL makes session/new report an active model the way omp does (its `model` config option),
+// so a UI check can see which provider a turn ran on. Unset (every existing test): no config options, as before.
+const MODEL_CONFIG = process.env.FAKE_ACP_MODEL
+  ? { configOptions: [{ id: "model", name: "Model", type: "select", currentValue: process.env.FAKE_ACP_MODEL, options: [{ value: process.env.FAKE_ACP_MODEL, name: process.env.FAKE_ACP_MODEL }] }] }
+  : {};
 const ZWSP = String.fromCodePoint(0x200b);
 let hangingPromptId: number | undefined;
 let sessions = 0;
@@ -77,6 +84,21 @@ function requestPermission(sessionId: string, toolCall: unknown = { title: "rm -
   pending.set(id, resolve);
   write({ jsonrpc: "2.0", id, method: "session/request_permission", params: { sessionId, toolCall, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] } });
   return promise;
+}
+
+/** P-ENDPOINT.1: "[drain]" makes the lane's interject drain call back to the engine exactly as interject_extension
+ *  does (engineFetch, the URL and target the engine handed over), and reports how it went: the HTTP status, or the
+ *  error's name when no engine answered or the answer was unproven. */
+async function engineCallback(): Promise<string> {
+  const base = (process.env.LUCID_INTERJECT_URL ?? "").trim();
+  const target = (process.env.LUCID_INTERJECT_TARGET ?? "").trim();
+  if (!base || !target) return "(engine callback: no engine URL)";
+  try {
+    const res = await engineFetch(`${base}${base.includes("?") ? "&" : "?"}target=${encodeURIComponent(target)}`, { signal: AbortSignal.timeout(5000) });
+    return `(engine callback: ${res.status})`;
+  } catch (e) {
+    return `(engine callback: ${e instanceof Error ? e.name : "error"})`;
+  }
 }
 
 function replyText(mode: string, promptText: string, permissionOutcome: unknown): string {
@@ -140,6 +162,17 @@ async function scriptedTurn(sessionId: string, promptText: string): Promise<"end
   const script = pickScript(SCRIPTS, promptText) ?? BUILTIN_DEFAULT_SCRIPT;
   process.stderr.write(`[fake-acp] session ${sessionId} turn ${session.turn}: script ${script.id}\n`);
   appendSessionMessage(session, { role: "user", content: [{ type: "text", text: promptText }] });
+  // P-FLEET.PROMOTE1 (ADR-0830): "[terminal done|failed <command>]" in the prompt reports a shell call that arrives
+  // already finished, in ONE tool_call update (some agents report a result that way), before the script runs.
+  let terminal = 0;
+  for (const m of promptText.matchAll(/\[terminal (done|failed) ([^\]]+)\]/g)) {
+    const command = m[2]!.trim();
+    write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: {
+      sessionUpdate: "tool_call", toolCallId: `t${session.turn}-terminal-${++terminal}`, title: `bash ${command}`, kind: "execute",
+      status: m[1] === "done" ? "completed" : "failed", rawInput: { command, i: m[1] === "done" ? "Checking the release tags" : "Trying a dry-run push" },
+      content: [{ type: "content", content: { type: "text", text: m[1] === "done" ? "v2.3.0" : "fatal: no upstream configured" } }],
+    } } });
+  }
   const artifacts = session.file ? session.file.slice(0, -6) : null;
   const res = await replayScript(script, {
     emit: (update) => write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } }),
@@ -206,10 +239,10 @@ async function handle(line: string): Promise<void> {
       const sessionId = `fake-session-${tag}${++sessions}-${Date.now().toString(36)}`;
       const cwd = typeof params?.cwd === "string" && params.cwd ? params.cwd : process.cwd();
       scriptSessions.set(sessionId, { file: openSessionFile(sessionId, cwd), cwd, asked: false, turn: 0, cancelled: false, parentId: null });
-      write({ jsonrpc: "2.0", id, result: { sessionId } });
+      write({ jsonrpc: "2.0", id, result: { sessionId, ...MODEL_CONFIG } });
       return;
     }
-    write({ jsonrpc: "2.0", id, result: { sessionId: `fake-session-${tag}${++sessions}` } });
+    write({ jsonrpc: "2.0", id, result: { sessionId: `fake-session-${tag}${++sessions}`, ...MODEL_CONFIG } });
     return;
   }
   if (method === "session/prompt") {
@@ -219,6 +252,17 @@ async function handle(line: string): Promise<void> {
     // and come back to its finished reply. Env-free: the marker rides the prompt the check types.
     const slow = /\[slow (\d+)s\]/.exec(promptText);
     if (slow) { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, Number(slow[1]) * 1000); await promise; }
+    // P-ACCT.2: "[usage-limit]" refuses the prompt the way Anthropic answers a subscription account past its usage
+    // limit, before any output; "[usage-limit-after]" streams a tool call and some text first (a mid-run limit).
+    // Any mode, so the QA engine (script mode) can show the account-switch offer.
+    if (promptText.includes("[usage-limit")) {
+      if (promptText.includes("[usage-limit-after]")) {
+        write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "call-limit-1", title: "read README.md", kind: "read", status: "completed" } } });
+        write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Reading the README before the change." } } } });
+      }
+      write({ jsonrpc: "2.0", id, error: { code: -32603, message: `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit. Please try again later."}}` } });
+      return;
+    }
     if (MODE === "script") { write({ jsonrpc: "2.0", id, result: { stopReason: await scriptedTurn(sessionId, promptText) } }); return; }
     if (MODE === "hang") { hangingPromptId = id; return; } // never answer - the client's deadline must fire
     if (MODE === "compact") {
@@ -270,7 +314,8 @@ async function handle(line: string): Promise<void> {
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 4200, size: 200_000, cost: { amount: 0.0731 } } } });
     }
     const imgs = countImages(params?.prompt);
-    const echoed = `${replyText(MODE, promptText, outcome)}${imgs ? ` [images: ${imgs}]` : ""}${LOAD_SESSION ? ` [session ${sessionId}]` : ""}`;
+    const callback = promptText.includes("[drain]") ? ` ${await engineCallback()}` : "";
+    const echoed = `${replyText(MODE, promptText, outcome)}${imgs ? ` [images: ${imgs}]` : ""}${LOAD_SESSION ? ` [session ${sessionId}]` : ""}${callback}`;
     write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: echoed } } } });
     write({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
     return;

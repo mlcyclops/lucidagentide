@@ -379,10 +379,11 @@ function copyRecord(t: LaneTurnRecord): LaneTurnRecord {
   return out;
 }
 
-/** P-FLEET.L8: what a lane's IN-FLIGHT turn has produced so far - the answer text streamed to date and
- *  the compact titles of the tool calls it has made. Returned by promote() so a mid-turn attach shows
- *  the work in progress; the watch then continues the same bubble from the next event. */
-export interface LaneLiveTurn { text: string; tools: string[] }
+/** P-FLEET.L8: what a lane's IN-FLIGHT turn has produced so far - the answer text streamed to date, its
+ *  reasoning, and the tool calls it has made as full records (the fields the fleet card renders: code,
+ *  command, intent, outcome). Returned by promote() so a mid-turn attach shows the work in progress at the
+ *  card's detail; the watch then continues the same bubble from the next event. Copies only. */
+export interface LaneLiveTurn { text: string; thinking?: string; tools: CollabToolRecord[] }
 
 /** P-PWA-FOCUS.1: one registered cross-lane observer. `sinks` holds the per-lane wrapper that was
  *  actually added to that lane's sink set, keyed by lane id, so dispose removes exactly what this
@@ -1189,7 +1190,7 @@ export class FleetLaneManager {
     this.#lastStatusAt = this.#deps.now();
     const a = await this.#admission();
     return {
-      lanes: [...this.#lanes.values()].map((l) => this.#view(l)),
+      lanes: this.laneViews(),
       resources: {
         cpuPct: a.cpuPct,
         memPct: a.memPct,
@@ -1201,6 +1202,12 @@ export class FleetLaneManager {
       masterModel: this.#deps.masterModel(),
       hub: this.#hub(),
     };
+  }
+
+  /** P-ATTN.1 (ADR-0781): every lane's view, synchronously. The attention inbox looks every 1.5 s and must not sample
+   *  the machine (status() does) or keep the sampler awake. */
+  laneViews(): LaneView[] {
+    return [...this.#lanes.values()].map((l) => this.#view(l));
   }
 
   /** P-WAIT.1: one of `laneId`'s writes waits for another worker's file (null: the wait ended). The
@@ -1303,7 +1310,9 @@ export class FleetLaneManager {
     if (lane.status === "stopped") return { ok: false, reason: "agent is stopped - respawn it before promoting" };
     for (const other of this.#lanes.values()) if (other !== lane && other.promoted) this.#setPromoted(other, false);
     this.#setPromoted(lane, true);
-    const live: LaneLiveTurn | undefined = lane.busy ? { text: lane.liveText, tools: lane.liveTools.slice() } : undefined;
+    const live: LaneLiveTurn | undefined = lane.busy
+      ? { text: lane.liveText, ...(lane.liveThinking ? { thinking: lane.liveThinking } : {}), tools: lane.liveToolRecords.map(copyTool) }
+      : undefined;
     return { ok: true, lane: this.#view(lane), transcript: this.laneTranscript(laneId), ...(live ? { live } : {}) };
   }
 

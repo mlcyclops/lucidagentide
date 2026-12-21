@@ -19,7 +19,7 @@
 //      MODEL AT THAT MOMENT, and the turns carried. Without it, a stretch of a session's history driven
 //      from the main chat is indistinguishable from lane work.
 //   6. HISTORY COMES WITH IT: the composer is seeded from the lane's bounded transcript, with the
-//      engine's `[ran: x]` bookkeeping restored as steps and the prose preserved verbatim.
+//      engine's `[ran: x]` bookkeeping folded into one note and the prose preserved verbatim.
 //   7. DEMOTE IS IDEMPOTENT: a second click is a quiet no-op, never an error - a stale click is not a bug.
 //
 // Run: bun run harness/scripts/demo_pfleetl8.ts
@@ -30,9 +30,10 @@ import { join } from "node:path";
 import { FleetLaneManager } from "../../desktop/fleet_lanes.ts";
 import { appendLaneLedger, readLaneLedger } from "../../desktop/timeline.ts";
 import {
-  MASTER_TARGET, demoteNotice, isLaneTarget, promoteNotice, promoteRefusal, sameTarget, seedTurns,
+  MASTER_TARGET, demoteNotice, isLaneTarget, promoteNotice, promoteRefusal, sameTarget,
   targetBadge, targetCaps,
 } from "../../desktop/renderer/composer_target.ts";
+import { seedText } from "../../desktop/renderer/fleet_dock_model.ts";
 import type { SystemSnapshot } from "../../desktop/system_profile.ts";
 
 const FAKE = join(import.meta.dir, "..", "mcp", "testing", "fake_acp_agent.ts");
@@ -129,18 +130,13 @@ console.log("5) a WORKING lane promotes (that is the ask); an unknown status is 
 // -- 6. history rides along ----------------------------------------------------------------------------
 console.log("6) the composer is seeded with the lane's history, prose preserved verbatim");
 {
-  const seeded = seedTurns([
-    { role: "user", text: "run the suite" },
-    { role: "assistant", text: "[ran: bash]\n[ran: read]\nAll 194 tests pass.\n\nNothing to fix." },
-    { role: "user", text: "   " },
-    { role: "assistant", text: "Shipping." },
-  ]);
-  if (seeded.length !== 3) fail(`blank turns drop, so 4 in yields 3 out, got ${seeded.length}`);
-  if (seeded[0]!.text !== "run the suite") fail("a user turn is never rewritten");
-  const reply = seeded[1]!;
-  if (reply.text !== "All 194 tests pass.\n\nNothing to fix.") fail("only the original prose belongs in the answer");
-  if (reply.tools?.map(t => t.detail).join(",") !== "bash,read") fail("the two steps must be available in order");
-  ok("tool steps stay separate, prose survives verbatim, blank turns drop, order preserved");
+  // The composer paints each tool RECORD as an expandable chip (the fleet card's detail), so the engine's
+  // `[ran: ...]` bookkeeping lines leave the prose instead of folding into a "[ran N tool calls]" note.
+  const tools = [{ name: "execute", detail: "bash" }, { name: "read", detail: "read" }];
+  const answer = seedText({ role: "assistant", text: "[ran: bash]\n[ran: read]\nAll 194 tests pass.\n\nNothing to fix.", tools });
+  if (answer !== "All 194 tests pass.\n\nNothing to fix.") fail(`the PROSE must survive byte-for-byte with no [ran] lines, got: ${answer}`);
+  if (seedText({ role: "user", text: "[ran: read]\nwhat did that do?" }) !== "[ran: read]\nwhat did that do?") fail("a user turn is never rewritten");
+  ok("tool bookkeeping leaves the prose (the records render as chips), prose survives verbatim, user turns untouched");
 }
 
 // -- badge, caps, and the audit wording ----------------------------------------------------------------
