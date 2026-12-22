@@ -397,7 +397,7 @@ pub enum Method {
 }
 
 /// One call to the engine's local API.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EngineCall {
     /// Method.
@@ -406,6 +406,18 @@ pub struct EngineCall {
     pub path: String,
     /// JSON body, if any.
     pub body: Option<String>,
+}
+
+/// Prints the method, path and body length, never the body: vault and provider areas send
+/// passphrases and API keys through it, and a derived `Debug` would print them into any log.
+impl fmt::Debug for EngineCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EngineCall")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("body_len", &self.body.as_deref().map(str::len))
+            .finish()
+    }
 }
 
 impl EngineCall {
