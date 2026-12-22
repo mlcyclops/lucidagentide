@@ -306,3 +306,18 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 - Add posts name "MCP server" when Name is empty; its toast says "Server".
 - slug cut at 64 can keep a trailing dash; capped counts UTF-16 units.
 - Failed /api/managed read silently falls back to the community catalog.
+
+## PR5 Role glyphs: row status
+
+| ID | Status | Test or reason |
+|---|---|---|
+| FLEET-703 | done | providers_role_lucid_{dark,light}_{wide,narrow}, providers_role_animates_unless_reduced, providers_role_glyphs_distinct |
+
+### Role glyphs: quirks kept
+
+- Check dasharray 16 vs check length ~11.2: fully drawn at ~70% of its 0..28% ramp.
+- Manager bars stroke 2.6 vs 1.8 elsewhere.
+- Trend dasharray 30 vs path lengths ~19.4 and ~7: both fully drawn well before the 40% stop.
+- CSS ease-in-out approximated with smoothstep.
+- Reduced motion: rain stays at 0.8 opacity.
+- TS fallback to Developer for unknown role: unrepresentable in the Rust enum.
