@@ -96,6 +96,17 @@ fn promote_refusal_per_status() {
     ] {
         assert!(promote_refusal(status).is_some(), "{status}");
     }
+    assert_eq!(
+        promote_refusal("Bogus").as_deref(),
+        Some(
+            "This agent reports an unrecognized status \"bogus\", so opening it is refused. Refresh the fleet and try again."
+        )
+    );
+    let long = promote_refusal(&"x".repeat(41)).expect("refused");
+    assert!(
+        long.contains(&format!("\"{}\u{2026}\"", "x".repeat(39))),
+        "{long}"
+    );
 }
 
 fn spoke(name: &str, status: &str) -> SessionLive {

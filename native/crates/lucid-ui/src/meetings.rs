@@ -39,12 +39,12 @@ fn section_lines<'a>(notes: &'a str, heading: &str) -> Vec<&'a str> {
         let stripped = line.trim();
         if stripped.starts_with('#') {
             let rest = stripped.trim_start_matches('#').trim();
-            let name = rest.strip_suffix(':').unwrap_or(rest);
+            let name = rest.strip_suffix(':').unwrap_or(rest).trim_end();
             in_section = name.to_lowercase() == wanted;
             continue;
         }
         if in_section {
-            out.push(line);
+            out.push(line.strip_suffix('\r').unwrap_or(line));
         }
     }
     out

@@ -220,6 +220,14 @@ fn decisions_lose_bullets_and_headings_are_tolerant() {
         decisions_from_notes("### decisions:\r\n* Keep the SLA\r\n\r\n"),
         ["Keep the SLA"]
     );
+    assert_eq!(
+        decisions_from_notes("## Decisions :\n- Ship it"),
+        ["Ship it"]
+    );
+    assert_eq!(
+        summary_from_notes("## Summary\r\nWe agreed.\r\nThen we left.\r\n"),
+        "We agreed.\nThen we left."
+    );
 }
 
 #[test]
