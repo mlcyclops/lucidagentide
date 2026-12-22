@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{Id, Key, OutputCommand, Ui};
+use egui::{Key, OutputCommand, Ui};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use self::composer::attach_menu::PlusMenuConfig;
@@ -53,8 +53,8 @@ enum Incoming {
     End,
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
-    /// A Steer (`/api/interject`) was refused; the text and the engine's reason.
-    SteerRefused(String, PushRefusalCode, String),
+    /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
+    SteerRefused(String, usize, PushRefusalCode, String),
     /// A Steer landed.
     Steered(String),
 }
@@ -250,8 +250,8 @@ impl ChatArea {
                     NoticeKind::Note,
                     format!("Pushed mid-turn: {text}"),
                 )),
-                Incoming::SteerRefused(text, code, reason) => {
-                    self.steer_refused(text, code, &reason, ctx);
+                Incoming::SteerRefused(text, at, code, reason) => {
+                    self.steer_refused(text, at, code, &reason, ctx);
                 }
             }
         }
@@ -375,7 +375,7 @@ impl Area for ChatArea {
             self.queue_act(act, ui, ctx);
         }
         // Enter while a turn runs stages the prompt (app.ts send() mid-turn) instead of sending.
-        let field = Id::unique("lucid-composer");
+        let field = self.composer.field_id();
         if running
             && !self.composer.text().trim().is_empty()
             && ui.memory(|m| m.has_focus(field))
@@ -534,14 +534,14 @@ impl ChatArea {
             QueueAct::Steer(i) => {
                 if let Some(q) = item(i) {
                     self.staged = without(&self.staged, i);
-                    self.steer(q.text.clone(), ctx);
+                    self.steer(q.text.clone(), i, ctx);
                 }
             }
         }
     }
 
     /// pushMidTurn: interject `text` into the running turn (dev.ts `/api/interject`).
-    fn steer(&mut self, text: String, ctx: &AreaCtx<'_>) {
+    fn steer(&mut self, text: String, at: usize, ctx: &AreaCtx<'_>) {
         let body =
             serde_json::json!({ "target": "master", "text": text, "live": true }).to_string();
         let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
@@ -549,9 +549,10 @@ impl ChatArea {
             EngineCall::post("/api/interject", body),
             Box::new(move |reply| {
                 let item = match reply {
-                    Ok(body) => steer_reply(text, &body),
+                    Ok(body) => steer_reply(text, at, &body),
                     Err(_) => Incoming::SteerRefused(
                         text,
+                        at,
                         PushRefusalCode::Unreachable,
                         "LUCID could not reach its engine".to_owned(),
                     ),
@@ -565,6 +566,7 @@ impl ChatArea {
     fn steer_refused(
         &mut self,
         text: String,
+        at: usize,
         code: PushRefusalCode,
         reason: &str,
         ctx: &AreaCtx<'_>,
@@ -579,16 +581,7 @@ impl ChatArea {
             },
         );
         match plan.keep {
-            PushKeep::Stage => {
-                self.staged.insert(
-                    0,
-                    Arc::new(QueuedItem {
-                        text,
-                        mode: QueueMode::Hold,
-                        atts: Vec::new(),
-                    }),
-                );
-            }
+            PushKeep::Stage => restage(&mut self.staged, at, text),
             PushKeep::Send => self.send(text, ctx),
             PushKeep::Composer => self.composer.set_text(text),
         }
@@ -651,7 +644,7 @@ impl ChatArea {
 }
 
 /// The inbox item of an `/api/interject` reply body (`{ok, code?, error?}`).
-fn steer_reply(text: String, body: &str) -> Incoming {
+fn steer_reply(text: String, at: usize, body: &str) -> Incoming {
     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     if v.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         return Incoming::Steered(text);
@@ -671,12 +664,40 @@ fn steer_reply(text: String, body: &str) -> Incoming {
         .filter(|e| !e.is_empty())
         .unwrap_or("the engine refused the note")
         .to_owned();
-    Incoming::SteerRefused(text, code, reason)
+    Incoming::SteerRefused(text, at, code, reason)
+}
+
+/// pushMidTurn(text, at): a refused Steer goes back to its old slot as a Hold (app.ts).
+fn restage(staged: &mut Vec<QueueEntry>, at: usize, text: String) {
+    staged.insert(
+        at.min(staged.len()),
+        Arc::new(QueuedItem {
+            text,
+            mode: QueueMode::Hold,
+            atts: Vec::new(),
+        }),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steer_refused_restages_at_original_slot() {
+        let e = |t: &str| {
+            Arc::new(QueuedItem {
+                text: t.to_owned(),
+                mode: QueueMode::Hold,
+                atts: Vec::new(),
+            })
+        };
+        let mut s: Vec<QueueEntry> = vec![e("a"), e("c")];
+        restage(&mut s, 1, "b".to_owned());
+        restage(&mut s, 9, "z".to_owned());
+        let t: Vec<&str> = s.iter().map(|q| q.text.as_str()).collect();
+        assert_eq!(t, ["a", "b", "c", "z"]);
+    }
 
     #[test]
     fn reply_stops_at_first_terminal_and_flags_drops() {

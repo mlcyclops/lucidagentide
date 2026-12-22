@@ -263,7 +263,7 @@ impl Composer {
             return self.ui(ui, running);
         };
         let engine = ctx.engine();
-        let id = Id::unique(&self.opts.id_salt);
+        let id = self.field_id();
         // The policy is asked once, and again when the field takes focus after a failed ask.
         let focused = ui.memory(|m| m.has_focus(id));
         if self.tray.policy().is_none() && (!self.policy_asked || focused && !self.had_focus) {
@@ -393,6 +393,11 @@ impl Composer {
         self.text = text.into();
     }
 
+    /// The egui id of the text field (focus checks by callers).
+    pub fn field_id(&self) -> Id {
+        Id::unique(&self.opts.id_salt)
+    }
+
     /// Draws the field and button. While `running` (a turn streams) the button is Stop and
     /// Enter does not send. A blank prompt never sends.
     #[expect(
@@ -414,7 +419,7 @@ impl Composer {
         running: bool,
         plus: Option<&PlusMenuConfig>,
     ) -> (Option<ComposerAction>, Option<PlusEvent>) {
-        let id = Id::unique(&self.opts.id_salt);
+        let id = self.field_id();
         // Any non-Shift Enter (plain, Ctrl or Cmd) in the focused field is taken before the field
         // sees it, so only Shift+Enter reaches it as a newline. While a turn runs it does nothing.
         let enter = ui.memory(|m| m.has_focus(id))
