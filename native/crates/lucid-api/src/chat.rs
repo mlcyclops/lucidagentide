@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::{ApiError, ChatEvent, Client, PendingCall, StreamOptions};
@@ -16,7 +17,7 @@ const ATTACH: &str = "/api/chat/attach";
 const BOUNDED: Duration = Duration::from_secs(10);
 
 /// The running turn as `GET /api/chat/status` reports it (`desktop/turn_recovery.ts`).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TurnStatus {
@@ -31,7 +32,7 @@ pub struct TurnStatus {
 }
 
 /// A [`TurnStatus`] plus what the turn has said so far, sent first on attach.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[non_exhaustive]
 pub struct TurnSnapshot {
     /// The turn's identity and state.
@@ -177,26 +178,119 @@ pub struct PermissionReply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Identity {
     TurnId(String),
-    RequestId(Option<String>),
+    RequestId(String),
 }
 
 impl Identity {
     fn body(&self) -> Value {
         match self {
             Self::TurnId(t) => json!({ "turnId": t }),
-            Self::RequestId(Some(r)) => json!({ "requestId": r }),
-            Self::RequestId(None) => json!({}),
+            Self::RequestId(r) => json!({ "requestId": r }),
         }
     }
 }
 
 #[derive(Debug, Default)]
 struct State {
-    /// The reader of the current turn and its generation; a finished reader clears only its own.
-    abort: Option<(u64, CancellationToken)>,
-    generation: u64,
+    /// The current turn. It stays after its reader ends, so Stop still names it.
+    turn: Option<ChatStop>,
     request_id: Option<String>,
-    identity: Option<Identity>,
+}
+
+/// Stop for one turn. It keeps naming that turn after a later one started, so it never cancels another.
+#[derive(Debug, Clone)]
+pub struct ChatStop {
+    client: Client,
+    reader: CancellationToken,
+    identity: Arc<Mutex<Identity>>,
+}
+
+impl ChatStop {
+    fn body(&self) -> Value {
+        self.identity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .body()
+    }
+
+    /// Ends the client read of this turn, re-attaching included, and sends nothing.
+    pub fn end_read(&self) {
+        self.reader.cancel();
+    }
+
+    /// Ends the client read of this turn, then asks the engine to cancel it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chat::cancel`].
+    pub async fn cancel(&self) -> Result<Option<CancelReply>, ApiError> {
+        self.end_read();
+        cancel_turn(&self.client, &self.body()).await
+    }
+}
+
+async fn cancel_turn(client: &Client, body: &Value) -> Result<Option<CancelReply>, ApiError> {
+    client.post_checked("/api/chat/cancel", body, BOUNDED).await
+}
+
+/// A turn that is registered but not read yet: [`ChatTurn::read`] sends the request.
+#[derive(Debug)]
+pub struct ChatTurn {
+    path: &'static str,
+    body: Value,
+    stop: ChatStop,
+    up: Option<watch::Receiver<bool>>,
+}
+
+impl ChatTurn {
+    /// Holds re-attaching while `up` is false, as [`StreamOptions::while_up`].
+    #[must_use]
+    pub fn while_up(mut self, up: watch::Receiver<bool>) -> Self {
+        self.up = Some(up);
+        self
+    }
+
+    /// Stop for this turn. It works before, during and after [`ChatTurn::read`].
+    pub fn stop(&self) -> ChatStop {
+        self.stop.clone()
+    }
+
+    /// Streams the turn to `on_event`. A drop re-attaches to the same turn. A turn that was stopped before this is
+    /// never sent.
+    ///
+    /// # Errors
+    ///
+    /// As [`Chat::send_prompt`].
+    pub async fn read(self, mut on_event: impl FnMut(ChatEvent) + Send) -> Result<(), ApiError> {
+        let Self {
+            path,
+            body,
+            stop,
+            up,
+        } = self;
+        let reattach_body = || stop.body();
+        let mut opts = StreamOptions::new()
+            .reattach(ATTACH, &reattach_body)
+            .recovery_events();
+        if let Some(up) = up {
+            opts = opts.while_up(up);
+        }
+        stop.client
+            .stream_ndjson(
+                path,
+                &body,
+                |event| {
+                    if let ChatEvent::TurnSnapshot(snap) = &event {
+                        *stop.identity.lock().unwrap_or_else(PoisonError::into_inner) =
+                            Identity::TurnId(snap.status.turn_id.clone());
+                    }
+                    on_event(event);
+                },
+                &stop.reader,
+                &opts,
+            )
+            .await
+    }
 }
 
 /// The main chat: one turn at a time, as the composer drives it (`streamChat`, `readChat`, `cancelChat`).
@@ -234,10 +328,16 @@ impl Chat {
         prompt: &SendPrompt,
         on_event: impl FnMut(ChatEvent) + Send,
     ) -> Result<(), ApiError> {
+        self.begin_prompt(prompt).read(on_event).await
+    }
+
+    /// Registers `prompt` as the current turn and stops the previous reader. Nothing is sent until
+    /// [`ChatTurn::read`].
+    pub fn begin_prompt(&self, prompt: &SendPrompt) -> ChatTurn {
         let request_id = uuid::Uuid::new_v4().to_string();
         let body = prompt.body(&request_id);
-        self.lock().request_id = Some(request_id);
-        self.read("/api/chat", &body, on_event, None).await
+        self.lock().request_id = Some(request_id.clone());
+        self.begin("/api/chat", body, Identity::RequestId(request_id))
     }
 
     /// Adopt a running turn (`attachChat`): by `turn_id`, else by the request id of the last prompt sent.
@@ -250,23 +350,32 @@ impl Chat {
         turn_id: Option<&str>,
         on_event: impl FnMut(ChatEvent) + Send,
     ) -> Result<(), ApiError> {
+        self.begin_attach(turn_id)?.read(on_event).await
+    }
+
+    /// Registers a running turn as the current one, as [`Chat::attach`] names it, and stops the previous reader.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::NoTurnIdentity`] when there is neither a turn id nor a sent prompt.
+    pub fn begin_attach(&self, turn_id: Option<&str>) -> Result<ChatTurn, ApiError> {
         // An empty id is no id, as in `attachChat`.
-        let turn_id = turn_id.filter(|t| !t.is_empty());
-        let body = match (turn_id, self.lock().request_id.clone()) {
-            (Some(t), _) => json!({ "turnId": t }),
-            (None, Some(r)) => json!({ "requestId": r }),
-            (None, None) => return Err(ApiError::NoTurnIdentity),
+        let identity = match turn_id.filter(|t| !t.is_empty()) {
+            Some(t) => Identity::TurnId(t.to_owned()),
+            None => Identity::RequestId(
+                self.lock()
+                    .request_id
+                    .clone()
+                    .ok_or(ApiError::NoTurnIdentity)?,
+            ),
         };
-        self.read(ATTACH, &body, on_event, turn_id.map(str::to_owned))
-            .await
+        Ok(self.begin(ATTACH, identity.body(), identity))
     }
 
     /// Stop reading the current turn without cancelling it on the engine (`detachChat`).
     pub fn detach(&self) {
-        let mut s = self.lock();
-        s.identity = None;
-        if let Some((_, stop)) = s.abort.take() {
-            stop.cancel();
+        if let Some(turn) = self.lock().turn.take() {
+            turn.reader.cancel();
         }
     }
 
@@ -277,18 +386,11 @@ impl Chat {
     /// [`ApiError::Status`] when the engine did not confirm (409: the named turn is gone, and no other turn is
     /// cancelled); [`ApiError::Timeout`] after 10 s.
     pub async fn cancel(&self) -> Result<Option<CancelReply>, ApiError> {
-        let body = {
-            let s = self.lock();
-            if let Some((_, stop)) = &s.abort {
-                stop.cancel();
-            }
-            s.identity
-                .as_ref()
-                .map_or_else(|| json!({}), Identity::body)
-        };
-        self.client
-            .post_checked("/api/chat/cancel", &body, BOUNDED)
-            .await
+        let turn = self.lock().turn.clone();
+        match turn {
+            Some(turn) => turn.cancel().await,
+            None => cancel_turn(&self.client, &json!({})).await,
+        }
     }
 
     /// The running turn, or `None` when there is none (`chatStatus`).
@@ -319,66 +421,21 @@ impl Chat {
             .await
     }
 
-    async fn read(
-        &self,
-        path: &str,
-        body: &Value,
-        mut on_event: impl FnMut(ChatEvent) + Send,
-        turn_id: Option<String>,
-    ) -> Result<(), ApiError> {
-        let stop = CancellationToken::new();
-        let (generation, request_id) = {
-            let mut s = self.lock();
-            if let Some((_, prev)) = s.abort.take() {
-                prev.cancel();
-            }
-            s.generation += 1;
-            s.abort = Some((s.generation, stop.clone()));
-            s.identity = Some(turn_id.clone().map_or_else(
-                || Identity::RequestId(s.request_id.clone()),
-                Identity::TurnId,
-            ));
-            (s.generation, s.request_id.clone())
+    fn begin(&self, path: &'static str, body: Value, identity: Identity) -> ChatTurn {
+        let stop = ChatStop {
+            client: self.client.clone(),
+            reader: CancellationToken::new(),
+            identity: Arc::new(Mutex::new(identity)),
         };
-        let turn = Arc::new(Mutex::new(turn_id));
-        let reattach_turn = Arc::clone(&turn);
-        let reattach_body = move || {
-            let t = reattach_turn
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            t.map_or_else(|| Identity::RequestId(request_id.clone()), Identity::TurnId)
-                .body()
-        };
-        let opts = StreamOptions::new()
-            .reattach(ATTACH, &reattach_body)
-            .recovery_events();
-        let state = Arc::clone(&self.state);
-        let result = self
-            .client
-            .stream_ndjson(
-                path,
-                body,
-                |event| {
-                    if let ChatEvent::TurnSnapshot(snap) = &event {
-                        let id = snap.status.turn_id.clone();
-                        *turn.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.clone());
-                        let mut s = state.lock().unwrap_or_else(PoisonError::into_inner);
-                        if s.abort.as_ref().is_some_and(|(g, _)| *g == generation) {
-                            s.identity = Some(Identity::TurnId(id));
-                        }
-                    }
-                    on_event(event);
-                },
-                &stop,
-                &opts,
-            )
-            .await;
-        let mut s = self.lock();
-        if s.abort.as_ref().is_some_and(|(g, _)| *g == generation) {
-            s.abort = None;
+        if let Some(previous) = self.lock().turn.replace(stop.clone()) {
+            previous.reader.cancel();
         }
-        result
+        ChatTurn {
+            path,
+            body,
+            stop,
+            up: None,
+        }
     }
 }
 

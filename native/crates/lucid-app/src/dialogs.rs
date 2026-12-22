@@ -1,0 +1,210 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! [`FileDialogs`] on `lucid-shell`'s rfd dialogs (`lucid:pickFolder`, `lucid:pickFile`,
+//! `lucid:saveTextFile`). Each dialog runs on its own thread so the window keeps painting; its
+//! result lands on the next frame.
+
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use eframe::egui;
+use lucid_shell::os::dialogs::{
+    Dialogs, FilePick, FolderPick, RfdDialogs, SaveOutcome, save_text_file,
+};
+use lucid_ui::areas::{DialogTicket, FileDialog, FileDialogResult, FileDialogs, FileFilter};
+use serde_json::{Map, Value, json};
+
+/// The renderer's options object for `dialog`: empty strings are left out so the TS defaults
+/// apply, as the contract promises.
+fn options(title: &str, filters: &[FileFilter]) -> Map<String, Value> {
+    let mut o = Map::new();
+    if !title.is_empty() {
+        o.insert("title".into(), title.into());
+    }
+    if !filters.is_empty() {
+        o.insert(
+            "filters".into(),
+            filters
+                .iter()
+                .map(|f| json!({ "name": f.name, "extensions": f.extensions }))
+                .collect(),
+        );
+    }
+    o
+}
+
+/// Runs one dialog to its end.
+pub(crate) fn run(d: &dyn Dialogs, dialog: FileDialog) -> FileDialogResult {
+    let picked = |p: Option<std::path::PathBuf>| {
+        p.map_or(FileDialogResult::Cancelled, FileDialogResult::Picked)
+    };
+    match dialog {
+        FileDialog::PickFolder {
+            title,
+            default_path,
+            button_label,
+        } => {
+            let mut o = options(&title, &[]);
+            if let Some(p) = default_path {
+                o.insert("defaultPath".into(), p.display().to_string().into());
+            }
+            if !button_label.is_empty() {
+                o.insert("buttonLabel".into(), button_label.into());
+            }
+            picked(d.pick_folder(&FolderPick::from_renderer(&Value::Object(o))))
+        }
+        FileDialog::PickFile { title, filters } => picked(d.pick_file(&FilePick::from_renderer(
+            &Value::Object(options(&title, &filters)),
+        ))),
+        FileDialog::SaveText {
+            title,
+            default_name,
+            filters,
+            text,
+        } => {
+            let mut o = options(&title, &filters);
+            o.insert("defaultName".into(), default_name.into());
+            o.insert("text".into(), text.into());
+            match save_text_file(d, &Value::Object(o)) {
+                SaveOutcome::Saved(p) => FileDialogResult::Picked(p),
+                SaveOutcome::Canceled => FileDialogResult::Cancelled,
+                SaveOutcome::Error(e) => FileDialogResult::Failed(e),
+                _ => FileDialogResult::Failed("the file could not be saved".into()),
+            }
+        }
+        _ => FileDialogResult::Failed("this dialog is not available".into()),
+    }
+}
+
+type Done = Arc<Mutex<Vec<(DialogTicket, FileDialogResult)>>>;
+
+/// The window's file dialogs. `ctx` is set on the first frame; results wake the window.
+#[derive(Debug)]
+pub(crate) struct AppDialogs {
+    done: Done,
+    ctx: Arc<OnceLock<egui::Context>>,
+}
+
+impl AppDialogs {
+    /// Dialogs that wake the window behind `ctx` once it is set.
+    pub(crate) fn new(ctx: Arc<OnceLock<egui::Context>>) -> Self {
+        Self {
+            done: Done::default(),
+            ctx,
+        }
+    }
+}
+
+impl FileDialogs for AppDialogs {
+    fn open(&mut self, ticket: DialogTicket, dialog: FileDialog) {
+        let done = Arc::clone(&self.done);
+        let ctx = Arc::clone(&self.ctx);
+        // ponytail: rfd's blocking dialogs off the main thread work on Linux (portal) and Windows;
+        // macOS wants the main thread, so a macOS build moves this to rfd's async dialogs.
+        std::thread::spawn(move || {
+            let r = run(&RfdDialogs, dialog);
+            done.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((ticket, r));
+            if let Some(c) = ctx.get() {
+                c.request_repaint();
+            }
+        });
+    }
+
+    fn poll(&mut self) -> Vec<(DialogTicket, FileDialogResult)> {
+        std::mem::take(&mut *self.done.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    use lucid_shell::os::dialogs::SavePick;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Fake {
+        answer: Option<PathBuf>,
+        folders: RefCell<Vec<FolderPick>>,
+        files: RefCell<Vec<FilePick>>,
+        saves: RefCell<Vec<SavePick>>,
+    }
+
+    impl Dialogs for Fake {
+        fn pick_folder(&self, o: &FolderPick) -> Option<PathBuf> {
+            self.folders.borrow_mut().push(o.clone());
+            self.answer.clone()
+        }
+        fn pick_file(&self, o: &FilePick) -> Option<PathBuf> {
+            self.files.borrow_mut().push(o.clone());
+            self.answer.clone()
+        }
+        fn save_file(&self, o: &SavePick) -> Option<PathBuf> {
+            self.saves.borrow_mut().push(o.clone());
+            self.answer.clone()
+        }
+    }
+
+    #[test]
+    fn empty_titles_take_the_typescript_defaults_and_cancel_is_cancelled() {
+        let f = Fake::default();
+        let r = run(
+            &f,
+            FileDialog::PickFolder {
+                title: String::new(),
+                default_path: None,
+                button_label: String::new(),
+            },
+        );
+        assert_eq!(r, FileDialogResult::Cancelled);
+        assert_eq!(
+            f.folders.borrow()[0].title,
+            "Choose or create a workspace folder"
+        );
+        assert_eq!(f.folders.borrow()[0].button_label, None);
+        run(
+            &f,
+            FileDialog::PickFile {
+                title: String::new(),
+                filters: vec![FileFilter::new("Backups", ["json"])],
+            },
+        );
+        let file = &f.files.borrow()[0];
+        assert_eq!(file.title, "Choose a file");
+        assert_eq!(
+            file.filters.as_ref().map(|v| v[0].extensions.clone()),
+            Some(vec!["json".to_owned()])
+        );
+    }
+
+    #[test]
+    fn save_text_writes_the_file_at_the_picked_path() {
+        let dir = std::env::temp_dir().join(format!("lucid-app-dialogs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("out.txt");
+        let f = Fake {
+            answer: Some(path.clone()),
+            ..Fake::default()
+        };
+        let r = run(
+            &f,
+            FileDialog::SaveText {
+                title: "Save it".into(),
+                default_name: "../x/out.txt".into(),
+                filters: Vec::new(),
+                text: "hello".into(),
+            },
+        );
+        assert_eq!(r, FileDialogResult::Picked(path.clone()));
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "hello");
+        assert_eq!(
+            f.saves.borrow()[0].default_path,
+            Some(PathBuf::from("out.txt"))
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+}

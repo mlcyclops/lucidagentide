@@ -1,0 +1,2 @@
+{"type":"tool","id":"c1","name":"bash","detail":"cargo build","input":"cargo build --release","intent":"Building the release binary"}
+{"type":"slow","waitedMs":180000,"pending":[{"label":"bash cargo build","elapsedMs":720000},{"label":"task ParserFix","elapsedMs":180000}]}

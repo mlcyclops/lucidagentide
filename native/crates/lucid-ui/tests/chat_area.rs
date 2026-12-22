@@ -1,0 +1,376 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The chat area inside the shell: a prompt typed into the real field and sent with Enter goes
+//! to `/api/chat`, the NDJSON reply lands in the transcript, and a missing engine shows an honest
+//! notice. Snapshot evidence in both themes, wide and narrow, with a clean box audit.
+
+mod chat_fake;
+
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+use chat_fake::stream_over;
+use egui::accesskit::Role;
+use egui::{Key, Vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions};
+use lucid_ui::areas::chat::ChatArea;
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, NoEngine,
+    Requests, StreamCall,
+};
+use lucid_ui::shell::{MIN_SIZE, Shell};
+use lucid_ui_kit::audit::audit_harness;
+
+const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
+const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
+const STREAM: &str = include_str!("../../../fixtures/lucid-ui/chat/stream_basic.ndjson");
+const POLICY_ON: &str =
+    r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#;
+
+/// Records every call. Answers it at once with `body`, or (`body` is `None`) holds the reply
+/// until the test releases it.
+#[derive(Default, Clone)]
+struct FakeEngine {
+    calls: Arc<Mutex<Vec<EngineCall>>>,
+    body: Option<&'static str>,
+    held: Arc<Mutex<Vec<EngineReply>>>,
+}
+
+impl fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FakeEngine")
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FakeEngine {
+    fn answering(body: &'static str) -> Self {
+        Self {
+            body: Some(body),
+            ..Self::default()
+        }
+    }
+
+    /// Takes the held replies, oldest first.
+    fn take_held(&self) -> Vec<EngineReply> {
+        std::mem::take(&mut *self.held.lock().expect("held lock"))
+    }
+}
+
+impl Engine for FakeEngine {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        // The composer asks for the attachment policy on its first frame; these tests count only
+        // the chat routes (tests/chat_attach.rs covers the policy). It answers enabled, as shipped.
+        if call.path == "/api/attachments/policy" {
+            return reply(Ok(POLICY_ON.to_owned()));
+        }
+        self.calls.lock().expect("calls lock").push(call);
+        match self.body {
+            Some(body) => reply(Ok(body.to_owned())),
+            None => self.held.lock().expect("held lock").push(reply),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        stream_over(self, call)
+    }
+}
+
+fn harness(engine: Box<dyn Engine>, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(engine);
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    h
+}
+
+fn send<S>(h: &mut Harness<'static, S>, prompt: &str) {
+    let field = h.get_by_role(Role::MultilineTextInput);
+    field.focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).type_text(prompt);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+}
+
+#[test]
+fn enter_sends_and_answer_appears() {
+    let engine = FakeEngine::answering(STREAM);
+    let calls = Arc::clone(&engine.calls);
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "What is 2 + 2?");
+    let calls = calls.lock().expect("calls lock");
+    assert_eq!(calls.len(), 1, "one call: {calls:?}");
+    assert_eq!(calls[0].method, Method::Post);
+    assert_eq!(calls[0].path, "/api/chat");
+    let body: serde_json::Value =
+        serde_json::from_str(calls[0].body.as_deref().unwrap_or_default()).expect("JSON body");
+    assert_eq!(body["text"], "What is 2 + 2?");
+    drop(calls);
+    assert!(
+        h.query_by_label_contains("The answer is").is_some(),
+        "answer shown"
+    );
+    assert!(
+        h.query_by_label("Send").is_some(),
+        "turn settled, button back to Send"
+    );
+}
+
+#[test]
+fn send_is_disabled_until_the_composer_has_text() {
+    // APPA-402
+    let mut h = harness(Box::new(FakeEngine::default()), "lucid-dark", WIDE);
+    assert!(
+        h.get_by_label("Send").accesskit_node().is_disabled(),
+        "empty composer"
+    );
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).type_text("   ");
+    h.run();
+    assert!(
+        h.get_by_label("Send").accesskit_node().is_disabled(),
+        "whitespace only"
+    );
+    h.get_by_role(Role::MultilineTextInput).type_text("hi");
+    h.run();
+    assert!(
+        !h.get_by_label("Send").accesskit_node().is_disabled(),
+        "text enables Send"
+    );
+}
+
+#[test]
+fn no_engine_shows_an_honest_error() {
+    let mut h = harness(Box::new(NoEngine), "lucid-dark", WIDE);
+    send(&mut h, "hello");
+    let msg = format!("Could not reach the engine: {}.", EngineError::NotStarted);
+    assert!(h.query_by_label(&msg).is_some(), "notice {msg:?} shown");
+}
+
+#[test]
+fn stop_then_late_reply_adds_no_turn() {
+    let engine = FakeEngine::default();
+    let (calls, held) = (Arc::clone(&engine.calls), engine.clone());
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "What is 2 + 2?");
+    h.get_by_label("Stop").click();
+    h.run();
+    {
+        let calls = calls.lock().expect("calls lock");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls[1].path, "/api/chat/cancel");
+    }
+    let mut replies = held.take_held().into_iter();
+    let (chat, cancel) = (
+        replies.next().expect("chat"),
+        replies.next().expect("cancel"),
+    );
+    cancel(Ok("{}".to_owned()));
+    chat(Ok(STREAM.to_owned()));
+    h.run();
+    assert!(
+        h.query_by_label_contains("The answer is").is_none(),
+        "a stale reply after Stop adds nothing"
+    );
+    assert!(h.query_by_label("Send").is_some(), "settled by the cancel");
+}
+
+#[test]
+fn enter_while_running_stages_the_prompt() {
+    let engine = FakeEngine::default();
+    let calls = Arc::clone(&engine.calls);
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "first");
+    h.get_by_role(Role::MultilineTextInput).type_text("more");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let value = h.get_by_role(Role::MultilineTextInput).value();
+    assert_eq!(value.as_deref(), Some(""));
+    assert!(
+        h.query_by_label("next turn").is_some(),
+        "staged above the composer"
+    );
+    assert_eq!(calls.lock().expect("calls lock").len(), 1, "nothing sent");
+}
+
+#[test]
+fn dropped_stream_shows_a_notice_not_answer_text() {
+    // What the stream delivers once its re-attach tries ran out.
+    let engine = FakeEngine::answering(concat!(
+        r#"{"type":"token","text":"partial"}"#,
+        "\n",
+        r#"{"type":"connection","state":"failed","message":"[connection to the engine dropped mid-turn - gone]"}"#,
+        "\n"
+    ));
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "q");
+    assert!(
+        h.query_by_label_contains("connection to the engine dropped mid-turn")
+            .is_some(),
+        "notice shown"
+    );
+    assert!(h.query_by_label("partial").is_some(), "answer text alone");
+    // app.ts showTurnReconnect: the turn may still run, so the composer stays held on Stop.
+    assert!(h.query_by_label("Stop").is_some(), "turn held until Stop");
+}
+
+#[test]
+fn prompt_is_sent_trimmed() {
+    let engine = FakeEngine::answering(STREAM);
+    let calls = Arc::clone(&engine.calls);
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "  hello \t");
+    let calls = calls.lock().expect("calls lock");
+    let body: serde_json::Value =
+        serde_json::from_str(calls[0].body.as_deref().unwrap_or_default()).expect("JSON body");
+    assert_eq!(body["text"], "hello");
+}
+
+#[test]
+fn failed_send_holds_the_turn_until_stop() {
+    let engine = FakeEngine::default();
+    let held = engine.clone();
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "q");
+    let chat = held.take_held().pop().expect("chat");
+    chat(Err(EngineError::Failed("timed out".to_owned())));
+    h.run();
+    assert!(h.query_by_label("Stop").is_some(), "held: the turn may run");
+    h.get_by_label("Stop").click();
+    h.run();
+    let cancel = held.take_held().pop().expect("cancel");
+    cancel(Ok("{}".to_owned()));
+    h.run();
+    assert!(h.query_by_label("Send").is_some(), "released by Stop");
+}
+
+#[test]
+fn a_failed_stop_can_be_reconnected_to_the_reply() {
+    let engine = FakeEngine::default();
+    let held = engine.clone();
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "What is 2 + 2?");
+    h.get_by_label("Stop").click();
+    h.run();
+    let cancel = held.take_held().pop().expect("cancel");
+    cancel(Err(EngineError::Failed("timed out".to_owned())));
+    h.run();
+    assert!(h.query_by_label("Stop").is_some(), "still running");
+    // Stop ended the read (bridge.ts `cancelChat`); Reconnect adopts the turn again.
+    h.get_by_label("Reconnect").click();
+    h.run();
+    let attach = held.take_held().pop().expect("attach");
+    attach(Ok(STREAM.to_owned()));
+    h.run();
+    assert!(
+        h.query_by_label_contains("The answer is").is_some(),
+        "the real reply is kept"
+    );
+    assert!(h.query_by_label("Send").is_some(), "settled by its done");
+}
+
+/// The chat area alone, with its own request queue, so a test reads what it asked of the shell.
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: FakeEngine,
+}
+
+#[test]
+fn transcript_links_go_through_open_external() {
+    const LINKS: &str = "{\"type\":\"done\",\"text\":\"[docs](https://techlead187.com/docs)\\n\\n[bad](https://user@evil.example/)\\n\\n[js](javascript:alert(1))\"}\n";
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: FakeEngine::answering(LINKS),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run();
+    send(&mut h, "links");
+
+    h.get_by_label("docs").click();
+    h.run();
+    assert_eq!(
+        h.state().requests.take_external(),
+        ["https://techlead187.com/docs"]
+    );
+
+    h.get_by_label("bad").click();
+    h.run();
+    assert!(
+        h.state().requests.take_external().is_empty(),
+        "userinfo refused"
+    );
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].title, "Link not opened");
+
+    // The kit drops a `javascript:` href, so the text is plain and a press opens nothing.
+    h.get_by_label("js").click();
+    h.run();
+    assert!(
+        h.state().requests.take_external().is_empty(),
+        "javascript refused"
+    );
+}
+
+fn evidence(name: &str, theme: &str, size: Vec2) {
+    let mut h = harness(Box::new(FakeEngine::answering(STREAM)), theme, size);
+    send(&mut h, "What is 2 + 2?");
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
+}
+
+#[test]
+fn chat_lucid_dark_wide() {
+    evidence("CHAT-transcript-after-lucid-dark-wide", "lucid-dark", WIDE);
+}
+
+#[test]
+fn chat_lucid_dark_narrow() {
+    evidence(
+        "CHAT-transcript-after-lucid-dark-narrow",
+        "lucid-dark",
+        NARROW,
+    );
+}
+
+#[test]
+fn chat_lucid_light_wide() {
+    evidence(
+        "CHAT-transcript-after-lucid-light-wide",
+        "lucid-light",
+        WIDE,
+    );
+}
+
+#[test]
+fn chat_lucid_light_narrow() {
+    evidence(
+        "CHAT-transcript-after-lucid-light-narrow",
+        "lucid-light",
+        NARROW,
+    );
+}

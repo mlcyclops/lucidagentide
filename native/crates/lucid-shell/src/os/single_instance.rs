@@ -394,11 +394,29 @@ mod tests {
         assert_eq!(got, argv);
     }
 
+    /// A lock path that cannot be bound for any reason but a live holder is an error, never a handoff.
+    #[test]
+    fn unbindable_lock_is_an_error_not_a_handoff() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::os::test_dir::TempDir::new();
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o500)).expect("chmod");
+        let got = acquire(&dir.0, &["lucid://auth?token=t".to_owned()]);
+        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        // Root ignores the mode; nothing to check there.
+        if lock_path(&dir.0).exists() {
+            return;
+        }
+        assert!(got.is_err(), "{got:?}");
+    }
+
     #[test]
     fn stale_socket_is_replaced() {
         let dir = crate::os::test_dir::TempDir::new();
         let path = lock_path(&dir.0);
-        drop(std::os::unix::net::UnixListener::bind(&path).expect("stale"));
+        // Not a dropped UnixListener: macOS sets CLOEXEC after `socket()`, so a child spawned by a
+        // parallel test can inherit it and keep it accepting. A stream connect to a datagram socket
+        // fails whether or not anything still holds it.
+        drop(std::os::unix::net::UnixDatagram::bind(&path).expect("stale"));
         assert!(path.exists(), "a crashed run leaves the socket file");
         assert!(matches!(
             acquire(&dir.0, &[]).expect("acquire"),
