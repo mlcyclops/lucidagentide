@@ -20,7 +20,7 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
 
 | PR | Branch | Rows | Modules |
 |---|---|---|---|
-| 1 | `port/ui-chat` | APPA-096, APPA-097, APPA-321 (text only), APPA-343, APPA-361, APPA-363 (live thinking text), APPA-402, APPA-405, CHAT-129 | `json`, `events`, `transcript`, `composer`, `mod` |
+| 1 | `port/ui-chat` | APPA-096, APPA-097, APPA-321 (text only), APPA-343, APPA-361, APPA-363 (live thinking text), APPA-402, APPA-405, CHAT-129 | `events`, `transcript`, `composer`, `mod` |
 | 2 | `port/ui-chat-queue` | CHAT-112 to CHAT-127, CHAT-258 to CHAT-263, APPA-406, APPA-409 to APPA-430, APPA-391, APPA-392 | `queue`, `stop_guard` (models; the pill stack view lands in PR 6) |
 | 3 | `port/ui-chat-steps` | CHAT-131 to CHAT-149, CHAT-255 to CHAT-257, APPA-229, APPA-247, APPA-365, APPA-385, APPA-398 | `steps`, `toolfail`, `stall` (models) |
 | 4 | `port/ui-chat-answer` | CHAT-108 to CHAT-111, CHAT-187 to CHAT-191, APPA-209, APPA-267 to APPA-270, APPA-285, APPA-287, APPA-366, APPA-372 | `answer`, `subagent` (models) |
@@ -32,8 +32,10 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
 
 ## PR 1: transcript and composer
 
-- `json.rs` is a private minimal JSON reader: lucid-ui has no serde_json. Kit or dependency
-  candidate: the integration lead adds `serde_json` to lucid-ui and this file goes.
+- JSON is `serde_json::Value` (its 128-level recursion limit makes deep nesting an error, not a
+  crash). Kit candidate: `markdown::show` should return the clicked link instead of opening it;
+  until then `ChatArea::ui` takes the transcript draw's egui `OpenUrl` commands back out and routes
+  each through `AreaCtx::open_external` (refused: toast "Link not opened").
 - `events.rs` parses one NDJSON line of the `ChatEvent` union (`chat_events.ts`); an unknown
   `type` is `ChatEvent::Unknown`, never a panic. `NdjsonSplitter` takes byte chunks and yields
   whole lines. `STREAM_DROPPED_NOTICE` is `stream_end.ts` byte for byte; a body that ends without
