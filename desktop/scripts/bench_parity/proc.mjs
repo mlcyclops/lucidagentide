@@ -196,6 +196,20 @@ export function startTimeOf(pid) {
   return t ? parseStat(t).startTime : null;
 }
 
+/** Why a sample window is invalid (the app exited, its tree is gone or unreadable), or null when it is usable. */
+export function sampleProblem(app, snap, win) {
+  if (app.exited) return "the app exited";
+  if (snap && snap.processes === 0) return "the process tree read back empty";
+  if (snap && snap.unreadable > 2) return snap.unreadable + " tree members were unreadable";
+  if (win && win.emptyTicks > 0) return "the tree was empty during " + win.emptyTicks + " ticks";
+  return null;
+}
+
+/** The pids that are still the processes recorded in owned (pid -> start time); a recycled or foreign pid is not. */
+export function stillOurs(pids, owned, startTime = startTimeOf) {
+  return pids.filter((pid) => owned.has(pid) && startTime(pid) === owned.get(pid));
+}
+
 /** Signal pid only when its start time is still the one recorded. Returns whether the signal was sent. */
 export function killIfSame(pid, startTime, signal) {
   if (startTime == null || startTimeOf(pid) !== String(startTime)) return false;
