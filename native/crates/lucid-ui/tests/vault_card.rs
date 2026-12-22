@@ -118,10 +118,6 @@ fn opened(theme: &str, size: Vec2, list: Option<&str>) -> (Harness<'static, Worl
         engine.reply("/api/vault/list", l);
     }
     let mut h = harness(theme, size, &engine);
-    // Today's date is in the default; pin it so snapshots do not change daily.
-    h.state_mut()
-        .area
-        .set_backup_path("~/lucid-vault-2026-12-21.lucidvault");
     h.get_by_label("Credential vault").click();
     h.run();
     (h, engine)
@@ -400,6 +396,243 @@ fn debug_never_shows_typed_values() {
     for v in [ROTATE_VALUE, BACKUP_PASS, RESTORE_PASS] {
         assert!(!dbg.contains(v), "Debug leaked a typed value: {dbg}");
     }
+}
+
+/// A fresh folder under the system temp folder, removed on drop.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let p =
+            std::env::temp_dir().join(format!("vault-card-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&p).expect("temp dir");
+        Self(p)
+    }
+
+    fn file(&self, name: &str) -> String {
+        self.0.join(name).display().to_string()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn toast_pair(h: &Harness<'_, World>) -> (String, String) {
+    let t = last_toast(h);
+    (t.title, t.desc)
+}
+
+const BACKUP_REPLY: &str = r#"{"ok":true,"data":{"file":"{\"fake\":\"ciphertext\"}","filename":"lucid-vault-x.lucidvault","count":4}}"#;
+
+/// Types a strong passphrase twice and a save path, then presses Back up now.
+fn back_up(h: &mut Harness<'_, World>, path: &str) {
+    type_into(h, "Backup passphrase", BACKUP_PASS);
+    type_into(h, "Confirm backup passphrase", BACKUP_PASS);
+    type_into(h, "Save backup to", path);
+    h.get_by_label("Strong");
+    click_button(h, "Back up now", 0);
+}
+
+#[test]
+fn backup_success_writes_private_file_and_clears_fields() {
+    let dir = TempDir::new("backup-ok");
+    let path = dir.file("out.lucidvault");
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply("/api/vault/backup", BACKUP_REPLY);
+    back_up(&mut h, &path);
+    assert_eq!(
+        toast_pair(&h),
+        (
+            "Vault backed up".into(),
+            format!("4 secrets encrypted to {path}.")
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("written"),
+        r#"{"fake":"ciphertext"}"#
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "owner-only backup");
+    }
+    assert!(h.query_by_label("Strong").is_none(), "passphrases cleared");
+    let body = engine.calls()[1].body.clone().expect("body");
+    assert!(body.contains(BACKUP_PASS), "passphrase sent once");
+}
+
+#[test]
+fn backup_refuses_existing_file() {
+    let dir = TempDir::new("backup-exists");
+    let path = dir.file("out.lucidvault");
+    std::fs::write(&path, "keep me").expect("existing");
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply("/api/vault/backup", BACKUP_REPLY);
+    back_up(&mut h, &path);
+    let t = last_toast(&h);
+    assert_eq!(
+        (t.title.as_str(), t.desc.as_str()),
+        ("Backup not saved", "a file with that name already exists")
+    );
+    assert_eq!(t.tone, ToastTone::Danger);
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), "keep me");
+}
+
+#[test]
+fn backup_not_made() {
+    let dir = TempDir::new("backup-fail");
+    let path = dir.file("out.lucidvault");
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply(
+        "/api/vault/backup",
+        r#"{"ok":false,"error":"the vault is locked"}"#,
+    );
+    back_up(&mut h, &path);
+    assert_eq!(
+        toast_pair(&h),
+        ("Backup not made".into(), "the vault is locked".into())
+    );
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply("/api/vault/backup", r#"{"ok":true,"data":{"count":1}}"#);
+    back_up(&mut h, &path);
+    assert_eq!(
+        toast_pair(&h),
+        (
+            "Backup not made".into(),
+            "The engine answered without a backup file.".into()
+        )
+    );
+    assert!(!std::path::Path::new(&path).exists(), "nothing written");
+}
+
+#[test]
+fn restore_checks_before_sending() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    click_button(&mut h, "Restore", 0);
+    assert_eq!(
+        toast_pair(&h),
+        (
+            "Choose a backup file".into(),
+            "Pick the .lucidvault file to restore.".into()
+        )
+    );
+    let dir = TempDir::new("restore-checks");
+    let big = dir.file("big.lucidvault");
+    std::fs::File::create(&big)
+        .expect("create")
+        .set_len(16 * 1024 * 1024 + 1)
+        .expect("sparse");
+    type_into(&mut h, "Backup file path", &big);
+    click_button(&mut h, "Restore", 0);
+    assert_eq!(
+        toast_pair(&h),
+        (
+            "Enter the passphrase".into(),
+            "Type the passphrase the backup was made with.".into()
+        )
+    );
+    type_into(&mut h, "Restore passphrase", RESTORE_PASS);
+    click_button(&mut h, "Restore", 0);
+    assert_eq!(
+        toast_pair(&h),
+        (
+            "Not a vault backup".into(),
+            "That file is far larger than any LUCID vault backup.".into()
+        )
+    );
+    assert_eq!(engine.paths(), ["/api/vault/list"]);
+}
+
+#[test]
+fn restore_failure_shows_line_and_toast() {
+    let dir = TempDir::new("restore-fail");
+    let file = dir.file("in.lucidvault");
+    std::fs::write(&file, r#"{"fake":"ciphertext"}"#).expect("fixture");
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply(
+        "/api/vault/restore",
+        r#"{"ok":false,"error":"wrong passphrase"}"#,
+    );
+    type_into(&mut h, "Backup file path", &file);
+    type_into(&mut h, "Restore passphrase", RESTORE_PASS);
+    click_button(&mut h, "Restore", 0);
+    assert_eq!(
+        toast_pair(&h),
+        ("Nothing restored".into(), "wrong passphrase".into())
+    );
+    h.get_by_label("Nothing was restored.");
+}
+
+#[test]
+fn remove_cancel_sends_nothing() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    click_button(&mut h, "Remove", 0);
+    click_button(&mut h, "Cancel", 0);
+    assert!(h.query_by_label("Remove this secret?").is_none());
+    assert_eq!(engine.paths(), ["/api/vault/list"]);
+}
+
+#[test]
+fn remove_already_gone_and_not_removed() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply(
+        "/api/vault/delete",
+        r#"{"ok":true,"data":{"deleted":false}}"#,
+    );
+    engine.reply("/api/vault/list", LIST);
+    click_button(&mut h, "Remove", 0);
+    click_button(&mut h, "Remove", 1);
+    let t = last_toast(&h);
+    assert_eq!(
+        (t.title.as_str(), t.desc.as_str(), t.tone),
+        ("Already gone", "key:openai", ToastTone::Info)
+    );
+    engine.reply(
+        "/api/vault/delete",
+        r#"{"ok":false,"error":"the vault is locked"}"#,
+    );
+    click_button(&mut h, "Remove", 0);
+    click_button(&mut h, "Remove", 1);
+    let t = last_toast(&h);
+    assert_eq!(
+        (t.title.as_str(), t.desc.as_str(), t.tone),
+        ("Not removed", "the vault is locked", ToastTone::Danger)
+    );
+}
+
+#[test]
+fn forced_refresh_after_a_change_wipes_typed_passphrase() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    type_into(&mut h, "Backup passphrase", "abc");
+    h.get_by_label("Too short (10+ characters)");
+    engine.reply(
+        "/api/vault/delete",
+        r#"{"ok":true,"data":{"deleted":true}}"#,
+    );
+    engine.reply("/api/vault/list", LIST);
+    click_button(&mut h, "Remove", 0);
+    click_button(&mut h, "Remove", 1);
+    assert!(h.query_by_label("Too short (10+ characters)").is_none());
+}
+
+#[test]
+fn rotate_failure_returns_focus_to_field() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(LIST));
+    engine.reply("/api/vault/rotate", r#"{"ok":false,"error":"not-found"}"#);
+    click_button(&mut h, "Rotate", 0);
+    type_into(&mut h, "Paste the new value", ROTATE_VALUE);
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(last_toast(&h).title, "Rotation failed");
+    assert!(h.get_by_label("Paste the new value").is_focused());
 }
 
 fn list_evidence(theme: &str, size: Vec2, name: &str) {

@@ -10,7 +10,7 @@
 //! is ciphertext, the restore reply is counts.
 
 use std::fmt;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -25,10 +25,9 @@ use lucid_ui_kit::widgets::{
 
 use super::super::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineError};
 use super::view::{
-    EMPTY, UNREADABLE_LIST, VaultList, VaultMeta, backup_desc, civil, dates_line, kind_label,
-    last4_badge, list_from, load_error, passphrase_strength, remove_desc, restore_summary,
-    rotate_error_desc, rotated_desc, section_sub, source_label, status_note, strength_line,
-    where_used,
+    EMPTY, UNREADABLE_LIST, VaultList, VaultMeta, backup_desc, dates_line, kind_label, last4_badge,
+    list_from, load_error, passphrase_strength, remove_desc, restore_summary, rotate_error_desc,
+    rotated_desc, section_sub, source_label, status_note, strength_line, where_used,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +42,8 @@ const ROTATE_TIP: &str = "Rotate|Replace the stored value in place. The referenc
 const REMOVE_TIP: &str = "Remove|Delete this secret from the vault. Anything that uses it stops working until it is entered again.";
 const LAST4_TIP: &str = "Last 4|Only the last four characters are ever shown.";
 const HEADER_H: f32 = 34.0;
+/// The header's sub line before the list arrives (`app.ts` `setSkel`): no count yet.
+const LOADING_SUB: &str = "names only \u{b7} encrypted backup";
 
 /// A route's outcome: the envelope's `data`, or the engine's refusal words.
 type ApiResult = Result<Value, String>;
@@ -175,7 +176,7 @@ impl VaultArea {
             confirm_remove: None,
             bk_pass: String::new(),
             bk_pass2: String::new(),
-            bk_path: default_backup_path(),
+            bk_path: String::new(),
             bk_busy: false,
             rs_path: String::new(),
             rs_pass: String::new(),
@@ -189,13 +190,6 @@ impl VaultArea {
     #[expect(clippy::fn_params_excessive_bools, reason = "a plain setter")]
     pub fn set_open(&mut self, open: bool) {
         self.open = open;
-    }
-
-    /// Where Back up now saves (`~/` is the home folder). Defaults to
-    /// `~/lucid-vault-YYYY-MM-DD.lucidvault` for today; empty saves under the engine's file name
-    /// in the home folder.
-    pub fn set_backup_path(&mut self, path: impl Into<String>) {
-        self.bk_path = path.into();
     }
 
     /// Re-read the list in the background. A background refresh never wipes a passphrase or a
@@ -315,6 +309,7 @@ impl VaultArea {
             Err(e) => {
                 if let Some(r) = current {
                     r.busy = false;
+                    r.focus = true;
                 }
                 actx.toast(danger("Rotation failed", rotate_error_desc(&e), 5200.0));
             }
@@ -359,13 +354,16 @@ impl VaultArea {
             .and_then(|p| {
                 write_private(&p, file)
                     .map(|()| p.display().to_string())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| match e.kind() {
+                        std::io::ErrorKind::AlreadyExists => {
+                            "a file with that name already exists".to_owned()
+                        }
+                        _ => e.to_string(),
+                    })
             });
         match saved {
             Err(e) => actx.toast(danger("Backup not saved", e, 5200.0)),
             Ok(location) => {
-                wipe(&mut self.bk_pass);
-                wipe(&mut self.bk_pass2);
                 actx.toast(
                     ToastOpts::new("Vault backed up", backup_desc(count, &location))
                         .tone(ToastTone::Ok)
@@ -422,6 +420,8 @@ impl VaultArea {
         }
         self.bk_busy = true;
         let body = json!({ "passphrase": self.bk_pass }).to_string();
+        wipe(&mut self.bk_pass);
+        wipe(&mut self.bk_pass2);
         self.send(
             ectx,
             actx.engine(),
@@ -448,14 +448,7 @@ impl VaultArea {
         let Some(path) = expand(self.rs_path.trim()) else {
             return actx.toast(danger("Nothing restored", "no home folder", 6000.0));
         };
-        let text = std::fs::metadata(&path).and_then(|m| {
-            if m.len() > MAX_BACKUP_BYTES {
-                Ok(None)
-            } else {
-                std::fs::read_to_string(&path).map(Some)
-            }
-        });
-        let text = match text {
+        let text = match read_backup(&path) {
             Ok(Some(t)) => t,
             Ok(None) => {
                 return actx.toast(danger(
@@ -482,9 +475,10 @@ impl VaultArea {
     }
 
     fn header(&mut self, ui: &mut Ui, actx: &AreaCtx<'_>) {
-        let n = match &self.load {
-            Load::List(l) => l.entries.len(),
-            _ => 0,
+        let sub = match &self.load {
+            Load::List(l) => section_sub(l.entries.len()),
+            Load::Error(_) => section_sub(0),
+            Load::Loading => LOADING_SUB.into(),
         };
         let (rect, resp) =
             ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::click());
@@ -508,11 +502,8 @@ impl VaultArea {
             title,
             txt,
         );
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            section_sub(n),
-            egui::FontId::proportional(12.0),
-            muted,
-        );
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(sub, egui::FontId::proportional(12.0), muted);
         job.wrap =
             egui::text::TextWrapping::truncate_at_width((rect.width() - title_w - 48.0).max(0.0));
         let sub = ui.fonts_mut(|f| f.layout_job(job));
@@ -708,10 +699,14 @@ impl VaultArea {
             if std::mem::take(focus) {
                 field.request_focus();
             }
-            if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            let rotate = ui.add_enabled_ui(!*busy, |ui| button(ui, "Rotate")).inner;
+            submit |= rotate.clicked();
+            // Enter anywhere in the card (its field or its button) submits.
+            if (field.has_focus() || field.lost_focus() || rotate.has_focus())
+                && ui.input(|i| i.key_pressed(Key::Enter))
+            {
                 submit = true;
             }
-            ui.add_enabled_ui(!*busy, |ui| submit |= button(ui, "Rotate").clicked());
             ui.label(RichText::new("Replaced in place under the same reference. If the vault cannot store it, the old value stays (fail-closed).").color(muted));
         });
         if !rot.open {
@@ -908,19 +903,34 @@ fn expand(p: &str) -> Option<PathBuf> {
     }
 }
 
-/// `~/lucid-vault-YYYY-MM-DD.lucidvault` for today (UTC).
-fn default_backup_path() -> String {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
-    let (y, m, d) = civil(ms);
-    format!("~/lucid-vault-{y:04}-{m:02}-{d:02}.lucidvault")
+/// Read a backup to restore: a regular file of at most [`MAX_BACKUP_BYTES`]; `Ok(None)` when it
+/// is larger. A FIFO or device is refused before it is opened, so a read never blocks on one.
+fn read_backup(path: &Path) -> std::io::Result<Option<String>> {
+    let not_file = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file");
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(not_file());
+    }
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(not_file());
+    }
+    if meta.len() > MAX_BACKUP_BYTES {
+        return Ok(None);
+    }
+    let mut text = String::new();
+    file.take(MAX_BACKUP_BYTES + 1).read_to_string(&mut text)?;
+    if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_BACKUP_BYTES {
+        return Ok(None);
+    }
+    Ok(Some(text))
 }
 
-/// Write the backup readable by the owner only (0600 on unix, set when the file is created).
+/// Write the backup readable by the owner only (0600 on unix). Never replaces or follows an
+/// existing file or link: an existing name fails with `AlreadyExists`.
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
+    o.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -965,7 +975,15 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         write_private(&p, "{}").expect("write");
         let mode = std::fs::metadata(&p).expect("meta").permissions().mode() & 0o777;
+        let again = write_private(&p, "x").map_err(|e| e.kind());
+        let kept = std::fs::read_to_string(&p).expect("read");
         let _ = std::fs::remove_file(&p);
-        assert_eq!(mode, 0o600);
+        assert_eq!(mode, 0o600, "owner-only");
+        assert_eq!(
+            again,
+            Err(std::io::ErrorKind::AlreadyExists),
+            "never overwrites"
+        );
+        assert_eq!(kept, "{}", "existing file untouched");
     }
 }

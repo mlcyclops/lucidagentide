@@ -42,9 +42,11 @@ Filled in per PR below as each screen lands.
   toasts have no action buttons. The texts are the original's.
 - Toasts drop their `OK` action button for the same reason; they fade on the original timeouts.
 - No native file dialog exists (SHELL-074, SETTINGS-597 partial): Back up now writes to a path field
-  that defaults to `~/lucid-vault-YYYY-MM-DD.lucidvault` (UTC date; empty means the engine's file
-  name in the home folder), created 0600 on unix. Restore reads a typed path instead of a picker.
-  `rfd` is the dependency candidate for the real dialogs.
+  (empty, the default, means the engine's file name in the home folder), created 0600 on unix.
+  Restore reads a typed path instead of a picker, and refuses anything but a regular file (a FIFO
+  would block the read). `rfd` is the dependency candidate for the real dialogs.
+- Back up now never replaces an existing file (nor follows a link at that name): it says "Backup not
+  saved: a file with that name already exists". The original's save dialog asks before replacing.
 - Field placeholders show as a label column beside each field: the kit's `text_field` and
   `secret_field` take no hint text.
 - A reply that is not a `{ok,data}`/`{ok:false,error}` envelope reads "the engine answered with
@@ -57,3 +59,5 @@ Filled in per PR below as each screen lands.
 - An empty `last4` is treated as absent, matching the original's truthy check.
 - No icons on buttons or notes (the original draws shield, refresh, close, download glyphs).
 - Restore clears its passphrase when the request is sent, not when the reply lands; same end state.
+- Back up now clears both passphrase fields (and the meter) when the request is sent; the original
+  clears them only after the file is saved, keeping them on a failure.
