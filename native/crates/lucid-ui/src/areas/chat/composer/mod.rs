@@ -117,7 +117,10 @@ impl Composer {
             act = match (running, pressed, enter) {
                 (true, true, _) => Some(ComposerAction::Stop),
                 (false, true, _) | (false, _, true) if !self.text.trim().is_empty() => {
-                    Some(ComposerAction::Send(std::mem::take(&mut self.text)))
+                    // app.ts send() trims the prompt.
+                    let text = self.text.trim().to_owned();
+                    self.text.clear();
+                    Some(ComposerAction::Send(text))
                 }
                 _ => None,
             };

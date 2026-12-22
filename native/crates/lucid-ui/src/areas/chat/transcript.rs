@@ -227,8 +227,14 @@ impl Transcript {
                     .live_turn()
                     .and_then(|t| t.tools.iter_mut().find(|s| s.id.as_deref() == Some(id)))
                 {
-                    step.name.clone_from(name);
-                    step.ok = *ok;
+                    // app.ts: a coarse kind never replaces a real name, and a report without a
+                    // result keeps the earlier one.
+                    if !is_coarse(name) || is_coarse(&step.name) {
+                        step.name.clone_from(name);
+                    }
+                    if ok.is_some() {
+                        step.ok = *ok;
+                    }
                 }
             }
             ChatEvent::Block {
@@ -330,6 +336,16 @@ impl Transcript {
                 }
             });
     }
+}
+
+/// omp's coarse ACP kinds (app.ts `COARSE_KINDS`): a `tool-meta` name that is one of these is
+/// only a fallback label.
+fn is_coarse(name: &str) -> bool {
+    const COARSE_KINDS: [&str; 11] = [
+        "edit", "execute", "read", "search", "fetch", "think", "other", "tool", "run", "delete",
+        "move",
+    ];
+    COARSE_KINDS.iter().any(|k| name.eq_ignore_ascii_case(k))
 }
 
 fn entry_ui(ui: &mut Ui, e: &mut Entry) {
@@ -484,6 +500,21 @@ mod tests {
             &ChatEvent::parse(r#"{"type":"tool-meta","id":"c1","name":"read","ok":true}"#).unwrap(),
         );
         assert_eq!(turn(&t, 1).tools()[0].name, "read");
+        assert_eq!(turn(&t, 1).tools()[0].ok, Some(true));
+    }
+
+    #[test]
+    fn coarse_report_keeps_real_name_and_result() {
+        let mut t = Transcript::new();
+        t.push_user("x");
+        for line in [
+            r#"{"type":"tool","id":"c1","name":"other","detail":"q"}"#,
+            r#"{"type":"tool-meta","id":"c1","name":"knowledge_search","ok":true}"#,
+            r#"{"type":"tool-meta","id":"c1","name":"other"}"#,
+        ] {
+            t.apply(&ChatEvent::parse(line).unwrap());
+        }
+        assert_eq!(turn(&t, 1).tools()[0].name, "knowledge_search");
         assert_eq!(turn(&t, 1).tools()[0].ok, Some(true));
     }
 }

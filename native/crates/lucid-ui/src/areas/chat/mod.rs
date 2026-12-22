@@ -28,6 +28,8 @@ enum Incoming {
     Notice(Notice),
     /// The reply body ended; settles a turn that sent no `done`.
     End,
+    /// The engine confirmed Stop: settles the turn and drops its later replies.
+    Stopped,
 }
 
 /// Inbox items tagged with the send they belong to; [`ChatArea::drain`] drops older ones.
@@ -87,8 +89,27 @@ fn failure_notice(e: &EngineError) -> Notice {
     )
 }
 
+/// What a failed `/api/chat` call lands. With no engine the prompt never left, so the turn
+/// ends; any other failure may have left the turn running, so it stays held until Stop
+/// (app.ts showTurnReconnect).
+fn send_failure_items(e: &EngineError) -> Vec<Incoming> {
+    let mut items = vec![Incoming::Notice(failure_notice(e))];
+    match e {
+        EngineError::NotStarted => items.push(Incoming::End),
+        EngineError::Failed(_) => items.push(Incoming::Notice(Notice::new(
+            NoticeKind::Connection,
+            TURN_MAY_RUN.to_owned(),
+        ))),
+    }
+    items
+}
+
+/// app.ts showTurnReconnect, without its Reconnect button (not ported yet).
+const TURN_MAY_RUN: &str = "The turn may still be running. Stop it before sending again.";
+
 /// The inbox items of a `/api/chat` reply body: its events up to and including the first
-/// terminal one, or (no terminal event) the dropped-stream notice, then the end marker.
+/// terminal one, or (no terminal event) the dropped-stream notice. Only a terminal event
+/// settles the turn: after a drop it may still run, so the composer stays held until Stop.
 fn reply_items(body: &str) -> Vec<Incoming> {
     let mut sp = NdjsonSplitter::new();
     let mut items = Vec::new();
@@ -113,8 +134,11 @@ fn reply_items(body: &str) -> Vec<Incoming> {
             state: "failed".to_owned(),
             message: STREAM_DROPPED_NOTICE.to_owned(),
         }));
+        items.push(Incoming::Notice(Notice::new(
+            NoticeKind::Connection,
+            TURN_MAY_RUN.to_owned(),
+        )));
     }
-    items.push(Incoming::End);
     items
 }
 
@@ -130,6 +154,12 @@ impl ChatArea {
             .collect();
         for item in items {
             match item {
+                Incoming::Stopped => {
+                    // Anything after the confirmed cancel belongs to the stopped turn.
+                    self.seq += 1;
+                    self.transcript.settle();
+                    break;
+                }
                 Incoming::Event(e) => {
                     if let Some(id) = e.turn_id() {
                         self.turn_id = Some(id);
@@ -174,7 +204,7 @@ impl ChatArea {
             Box::new(move |reply| {
                 let items = match reply {
                     Ok(body) => reply_items(&body),
-                    Err(e) => vec![Incoming::Notice(failure_notice(&e)), Incoming::End],
+                    Err(e) => send_failure_items(&e),
                 };
                 push(&inbox, seq, items);
             }),
@@ -188,17 +218,17 @@ impl ChatArea {
             (None, Some(r)) => serde_json::json!({ "requestId": r }).to_string(),
             (None, None) => "{}".to_owned(),
         };
-        self.seq += 1;
+        // The turn's replies count until the engine confirms the cancel: a failed Stop keeps
+        // the real answer.
         let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
         ctx.engine().call(
             EngineCall::post("/api/chat/cancel", body),
             Box::new(move |reply| {
                 let items = match reply {
-                    Ok(_) => vec![Incoming::End],
-                    // app.ts showTurnReconnect text on a failed Stop.
+                    Ok(_) => vec![Incoming::Stopped],
                     Err(e) => vec![Incoming::Notice(Notice::new(
                         NoticeKind::Error,
-                        format!("Stop was not confirmed: {e}. Reconnect or try Stop again."),
+                        format!("Stop was not confirmed: {e}. Try Stop again."),
                     ))],
                 };
                 push(&inbox, seq, items);
@@ -258,7 +288,7 @@ mod tests {
         let items = reply_items(
             "{\"type\":\"token\",\"text\":\"a\"}\n{\"type\":\"done\"}\n{\"type\":\"token\",\"text\":\"b\"}\n",
         );
-        assert_eq!(items.len(), 3, "{items:?}");
+        assert_eq!(items.len(), 2, "{items:?}");
         let items = reply_items("{\"type\":\"token\",\"text\":\"a\"}\n");
         assert!(
             matches!(&items[1], Incoming::Event(ChatEvent::Connection { message, .. }) if message == STREAM_DROPPED_NOTICE),
