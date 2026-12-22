@@ -18,7 +18,6 @@ use lucid_ui::areas::providers::hub::{
     HubOpts, HubSection, build_hub_sections, configured_provider_count, credentialed_provider_ids,
     provider_configured,
 };
-use lucid_ui::areas::providers::json::{self, Value};
 use lucid_ui::areas::providers::relogin::{
     human_model_id, login_choices, provider_short_name, relogin_copy, relogin_targets,
 };
@@ -27,6 +26,7 @@ use lucid_ui::areas::{
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme;
+use serde_json::{Value, json};
 
 const HUB: &str = include_str!("../../../fixtures/lucid-ui/providers/hub.json");
 const RELOGIN: &str = include_str!("../../../fixtures/lucid-ui/providers/relogin.json");
@@ -35,38 +35,23 @@ const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(760.0, 560.0);
 
 fn parse(text: &str) -> Value {
-    json::parse(text).expect("fixture parses")
+    serde_json::from_str(text).expect("fixture parses")
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
-    match v {
-        Value::Obj(pairs) => pairs
-            .iter()
-            .find(|(k, _)| k == key)
-            .map_or_else(|| panic!("missing {key}"), |(_, v)| v),
-        _ => panic!("not an object at {key}"),
-    }
+    v.get(key).unwrap_or_else(|| panic!("missing {key}"))
 }
 
 fn items(v: &Value) -> &[Value] {
-    match v {
-        Value::Arr(a) => a,
-        _ => panic!("not an array"),
-    }
+    v.as_array().expect("not an array")
 }
 
 fn text(v: &Value) -> &str {
-    match v {
-        Value::Str(s) => s,
-        _ => panic!("not a string"),
-    }
+    v.as_str().expect("not a string")
 }
 
 fn flag(v: &Value) -> bool {
-    match v {
-        Value::Bool(b) => *b,
-        _ => panic!("not a bool"),
-    }
+    v.as_bool().expect("not a bool")
 }
 
 fn auth_of(v: &Value) -> Option<AuthStatus> {
@@ -77,11 +62,7 @@ fn auth_of(v: &Value) -> Option<AuthStatus> {
 }
 
 fn provider_of(v: &Value) -> ProviderAuth {
-    let wrapped = Value::Obj(vec![
-        ("gateway".into(), Value::Arr(vec![])),
-        ("majors".into(), Value::Arr(vec![v.clone()])),
-        ("others".into(), Value::Arr(vec![])),
-    ]);
+    let wrapped = json!({ "gateway": [], "majors": [v], "others": [] });
     AuthStatus::from_json(&wrapped).majors.remove(0)
 }
 
@@ -141,9 +122,7 @@ fn providers_golden_hub() {
         ids.sort();
         let want_ids: Vec<&str> = items(field(c, "credentialed")).iter().map(text).collect();
         assert_eq!(ids, want_ids, "{name}");
-        let Value::Num(n) = field(c, "count") else {
-            panic!("count")
-        };
+        let n = field(c, "count");
         assert_eq!(
             configured_provider_count(auth.as_ref()).to_string(),
             n.to_string(),
@@ -199,13 +178,7 @@ fn providers_golden_relogin() {
         let targets: Vec<ProviderAuth> =
             items(field(c, "targets")).iter().map(provider_of).collect();
         let refs: Vec<&ProviderAuth> = targets.iter().collect();
-        let upgraded = match c {
-            Value::Obj(pairs) => pairs
-                .iter()
-                .find(|(k, _)| k == "upgradedFrom")
-                .map(|(_, v)| text(v)),
-            _ => None,
-        };
+        let upgraded = c.get("upgradedFrom").map(text);
         let restore = flag(field(c, "restore"));
         let got = relogin_copy(&refs, upgraded, |p: &ProviderAuth| {
             if restore {
@@ -497,16 +470,12 @@ fn providers_engine_error_shows_error() {
     );
 }
 
-/// Steps `frames` frames and returns every URL the hub asked the platform to open.
+/// Steps `frames` frames and returns every URL the hub asked the shell to open externally.
 fn opened_urls(h: &mut Harness<'static, Rig>, frames: usize) -> Vec<String> {
     let mut urls = Vec::new();
     for _ in 0..frames {
         h.step();
-        for c in &h.output().platform_output.commands {
-            if let egui::OutputCommand::OpenUrl(o) = c {
-                urls.push(o.url.clone());
-            }
-        }
+        urls.extend(h.state().requests.take_external());
     }
     urls
 }

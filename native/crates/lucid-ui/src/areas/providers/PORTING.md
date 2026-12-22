@@ -32,8 +32,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 
 ## Notes
 
-- `lucid-ui` has no JSON dependency. `json.rs` is a small private reader and writer for engine replies and request
-  bodies. Replace it with `serde_json` once the integration lead adds it to `lucid-ui`'s Cargo.toml.
+- Engine replies and request bodies use `serde_json`. Links leave the app only through `AreaCtx::open_external`, which refuses anything but http(s) with a host (the `navigation_policy.ts` rule).
 - The area shows what the engine decided (sign-in state, gating, `signInCopy`); it never stores a credential. A key
   typed into a tile is posted to `/api/auth/key` and the field is cleared.
 

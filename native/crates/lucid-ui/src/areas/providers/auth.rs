@@ -4,7 +4,18 @@
 //! The engine's provider auth status (`GET /api/auth`), mirroring `desktop/renderer/bridge.ts`
 //! `ProviderAuth` and `AuthStatus`. Only what the hub and the re-login notice read is kept.
 
-use super::json::Value;
+use serde_json::Value;
+
+/// JavaScript truthiness of a JSON value (`!!v`), as the renderer reads flags.
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
 
 /// An extra per-provider config field (`ProviderFieldAuth`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -70,17 +81,17 @@ pub struct AuthStatus {
 
 fn s(v: &Value, key: &str) -> String {
     v.get(key)
-        .and_then(Value::str)
+        .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
 }
 
 fn opt_s(v: &Value, key: &str) -> Option<String> {
-    v.get(key).and_then(Value::str).map(str::to_owned)
+    v.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 fn b(v: &Value, key: &str) -> bool {
-    v.get(key).is_some_and(Value::truthy)
+    v.get(key).is_some_and(truthy)
 }
 
 impl ProviderField {
@@ -110,10 +121,10 @@ impl ProviderAuth {
             oauth_identity: opt_s(v, "oauthIdentity"),
             fields: v
                 .get("fields")
-                .and_then(Value::arr)
+                .and_then(Value::as_array)
                 .map(|a| a.iter().map(ProviderField::from_json).collect())
                 .unwrap_or_default(),
-            relogin: v.get("relogin").filter(|r| r.truthy()).map(|r| Relogin {
+            relogin: v.get("relogin").filter(|r| truthy(r)).map(|r| Relogin {
                 reason: s(r, "reason"),
             }),
             restore_model: opt_s(v, "restoreModel"),
@@ -126,7 +137,7 @@ impl AuthStatus {
     pub fn from_json(v: &Value) -> Self {
         let group = |key: &str| {
             v.get(key)
-                .and_then(Value::arr)
+                .and_then(Value::as_array)
                 .map(|a| a.iter().map(ProviderAuth::from_json).collect())
                 .unwrap_or_default()
         };

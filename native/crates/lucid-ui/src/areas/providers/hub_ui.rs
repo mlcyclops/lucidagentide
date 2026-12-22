@@ -19,7 +19,9 @@ use lucid_ui_kit::widgets::{
 
 use super::auth::{AuthStatus, ProviderAuth};
 use super::hub::{HubOpts, HubProvider, HubSection, HubSectionKey, build_hub_sections, tile_badge};
-use super::json::{self, Value};
+use serde_json::{Value, json};
+
+use super::auth::truthy;
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 /// The heading.
@@ -102,13 +104,13 @@ impl Default for HubUi {
 /// The `data` of an `{ok, data, error}` reply, or a short reason.
 fn reply_data(res: Result<String, EngineError>) -> Result<Value, String> {
     let body = res.map_err(|e| e.to_string())?;
-    let v = json::parse(&body).map_err(|e| format!("unreadable reply: {e}"))?;
-    if v.get("ok").and_then(Value::bool) == Some(true) {
+    let v: Value = serde_json::from_str(&body).map_err(|e| format!("unreadable reply: {e}"))?;
+    if v.get("ok").and_then(Value::as_bool) == Some(true) {
         Ok(v.get("data").cloned().unwrap_or(Value::Null))
     } else {
         Err(v
             .get("error")
-            .and_then(Value::str)
+            .and_then(Value::as_str)
             .unwrap_or("the engine refused the request")
             .to_owned())
     }
@@ -162,7 +164,7 @@ impl HubUi {
 
     fn set_ack(&self, ctx: &AreaCtx<'_>, on: Ack) {
         let push = self.sink();
-        let body = format!("{{\"acknowledge\":{}}}", on == Ack::On);
+        let body = json!({ "acknowledge": on == Ack::On }).to_string();
         ctx.engine().call(
             EngineCall::post("/api/thirdparty-ack", body),
             Box::new(move |res| push(Msg::Ack(ack_reply(res), AckFrom::Post))),
@@ -172,11 +174,7 @@ impl HubUi {
     fn save_key(&self, ctx: &AreaCtx<'_>, env: &str, key: &str, cleared: Cleared) {
         let push = self.sink();
         let env_owned = env.to_owned();
-        let body = format!(
-            "{{\"env\":{},\"key\":{}}}",
-            json::escape(env),
-            json::escape(key)
-        );
+        let body = json!({ "env": env, "key": key }).to_string();
         ctx.engine().call(
             EngineCall::post("/api/auth/key", body),
             Box::new(move |res| {
@@ -191,19 +189,16 @@ impl HubUi {
 
     fn oauth(&self, ctx: &AreaCtx<'_>, oauth_id: &str) {
         let push = self.sink();
-        let body = format!("{{\"oauthId\":{}}}", json::escape(oauth_id));
+        let body = json!({ "oauthId": oauth_id }).to_string();
         ctx.engine().call(
             EngineCall::post("/api/auth/oauth", body),
             Box::new(move |res| {
                 push(Msg::OauthStarted(reply_data(res).map(|d| {
                     OauthStart {
-                        url: d
-                            .get("url")
-                            .and_then(Value::str)
-                            .and_then(external_http_url),
+                        url: d.get("url").and_then(Value::as_str).map(str::to_owned),
                         output: d
                             .get("output")
-                            .and_then(Value::str)
+                            .and_then(Value::as_str)
                             .unwrap_or_default()
                             .chars()
                             .take(160)
@@ -216,7 +211,7 @@ impl HubUi {
 
     fn logout(&self, ctx: &AreaCtx<'_>, oauth_id: &str) {
         let push = self.sink();
-        let body = format!("{{\"oauthId\":{}}}", json::escape(oauth_id));
+        let body = json!({ "oauthId": oauth_id }).to_string();
         ctx.engine().call(
             EngineCall::post("/api/auth/logout", body),
             Box::new(move |res| push(Msg::LoggedOut(reply_data(res).map(|_| ())))),
@@ -224,7 +219,7 @@ impl HubUi {
     }
 
     /// Applies landed replies; true when auth should be fetched again.
-    fn drain(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
+    fn drain(&mut self, ctx: &AreaCtx<'_>) -> bool {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut refresh = false;
         for m in msgs {
@@ -272,8 +267,12 @@ impl HubUi {
                 }
                 Msg::OauthStarted(Ok(start)) => {
                     refresh = true;
-                    let desc = if let Some(url) = &start.url {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                    // `open_external` refuses anything but http(s) with a host (navigation_policy.ts).
+                    let opened = start
+                        .url
+                        .as_deref()
+                        .is_some_and(|u| ctx.open_external(u).is_ok());
+                    let desc = if opened {
                         "A sign-in page should have opened. The model list updates automatically once you finish."
                             .to_owned()
                     } else if start.output.is_empty() {
@@ -310,7 +309,7 @@ impl HubUi {
         if self.auth == Load::Idle {
             self.load(ctx);
         }
-        if self.drain(ui, ctx) {
+        if self.drain(ctx) {
             self.load(ctx);
         }
         if self.open_tile.is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -609,48 +608,11 @@ impl HubUi {
     }
 }
 
-/// What `/api/auth/oauth` started: a safe sign-in URL, else the broker's first 160 chars.
+/// What `/api/auth/oauth` started: the sign-in URL it sent, and the broker's first 160 chars.
 #[derive(Debug)]
 struct OauthStart {
     url: Option<String>,
     output: String,
-}
-
-/// `navigation_policy.ts` `externalHttpUrl`: only an http(s) URL with a host and no user info
-/// leaves the app.
-fn external_http_url(v: &str) -> Option<String> {
-    let lower = v.get(..8).unwrap_or(v).to_ascii_lowercase();
-    let rest = if lower.starts_with("https://") {
-        &v[8..]
-    } else if lower.starts_with("http://") {
-        &v[7..]
-    } else {
-        return None;
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
-    (!host.is_empty() && !authority.contains('@') && !v.chars().any(char::is_whitespace))
-        .then(|| v.to_owned())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::external_http_url;
-
-    #[test]
-    fn only_http_urls_with_a_host_open() {
-        assert!(external_http_url("https://auth.openai.com/x?y=1").is_some());
-        assert!(external_http_url("HTTP://localhost:1455/cb").is_some());
-        for bad in [
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "https://",
-            "https://u:p@h.com",
-            "ftp://h",
-        ] {
-            assert_eq!(external_http_url(bad), None, "{bad}");
-        }
-    }
 }
 
 /// Which call an acknowledgment reply answers; only a failed POST toasts.
@@ -687,7 +649,7 @@ enum Action {
 }
 
 fn ack_reply(res: Result<String, EngineError>) -> Result<bool, String> {
-    reply_data(res).map(|d| d.get("acknowledged").is_some_and(Value::truthy))
+    reply_data(res).map(|d| d.get("acknowledged").is_some_and(truthy))
 }
 
 /// One tile: the name on one ellipsized line, the badge, a chevron. A button named after the
