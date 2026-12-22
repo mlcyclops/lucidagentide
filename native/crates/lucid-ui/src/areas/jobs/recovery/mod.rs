@@ -649,20 +649,23 @@ impl RecoverySupervisor {
             ui.scope_builder(region, |ui| {
                 ui.ctx()
                     .accesskit_node_builder(ui.unique_id(), |node| node.set_live(Live::Polite));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    for &act in n.acts.iter().rev() {
-                        let label = if act == Act::Submit {
-                            RichText::new(act.label()).strong()
-                        } else {
-                            RichText::new(act.label())
-                        };
-                        let resp = ui.button(label);
-                        if resp.clicked() {
-                            pressed.push((n.id.clone(), act, resp.id));
+                // The row keeps the notice one line high.
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        for &act in n.acts.iter().rev() {
+                            let label = if act == Act::Submit {
+                                RichText::new(act.label()).strong()
+                            } else {
+                                RichText::new(act.label())
+                            };
+                            let resp = ui.button(label);
+                            if resp.clicked() {
+                                pressed.push((n.id.clone(), act, resp.id));
+                            }
                         }
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        one_line_label(ui, &n.text);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            one_line_label(ui, &n.text);
+                        });
                     });
                 });
             });

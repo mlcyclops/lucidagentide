@@ -888,7 +888,7 @@ fn workspace_631_unanswered_restart_is_unavailable_after_120s() {
     step(&mut h, 1);
     step(&mut h, 1);
     assert!(!h.state().sup.is_active(), "gave up");
-    assert!(has(&h, "could not be restarted automatically"));
+    assert!(has(&h, "the restart did not succeed"));
     // The answer that finally arrives changes nothing.
     h.state_mut().sup.engine_restart_result(
         run,
