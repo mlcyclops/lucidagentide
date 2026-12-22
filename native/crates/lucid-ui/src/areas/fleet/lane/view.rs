@@ -219,7 +219,8 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                 // Auto-follow the newest line while the reader is at the bottom, never fight a scroll up.
                 .stick_to_bottom(true);
             if let Some(y) = card.jump.take() {
-                area = area.vertical_scroll_offset(y);
+                // egui does not clamp a set offset: the end is last frame's bottom.
+                area = area.vertical_scroll_offset(y.min(card.bottom));
             }
             let out = area.show_viewport(ui, |ui, vp| {
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -229,6 +230,12 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                     safe.max.y -= 32.0;
                 }
                 let origin = ui.cursor().top();
+                // A new width rewraps every turn: measured heights no longer hold.
+                let width = ui.available_width();
+                if (width - card.heights_width).abs() > 0.5 {
+                    card.heights.clear();
+                    card.heights_width = width;
+                }
                 if card.log.turns.is_empty() {
                     ui.add(
                         Label::new(
@@ -265,7 +272,15 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                 note_line(ui, p, card, now);
                 if let Some(id) = toggle {
                     card.log.toggle_chip(&id);
-                    card.heights.remove(&id);
+                    // The turn holding the chip changes height; it is re-measured when next drawn.
+                    if let Some(t) = card
+                        .log
+                        .turns
+                        .iter()
+                        .find(|t| t.tools.iter().any(|x| x.id == id))
+                    {
+                        card.heights.remove(&t.id);
+                    }
                 }
                 if let Some(i) = copy
                     && let Some(t) = card.log.turns.get(i)
@@ -304,13 +319,14 @@ fn jump_pair(ui: &mut Ui, card: &mut Card, out: &egui::scroll_area::ScrollAreaOu
         out.state.clamped_offset().y,
         out.inner_rect.height(),
     );
+    let r = out.inner_rect;
+    let bottom = (out.content_size.y - r.height()).max(0.0);
+    card.bottom = bottom;
     card.jump_shown = should_show_jump(m, LANE_JUMP_SHOW_PX);
     if !card.jump_shown {
         return;
     }
-    let r = out.inner_rect;
     let at = r.right_bottom() - vec2(4.0, 2.0);
-    let bottom = (out.content_size.y - r.height()).max(0.0);
     let page = page_down_target(m, LINE_H, 80.0).min(bottom);
     let mut pick = None;
     let pad = egui::Rect::from_two_pos(at - vec2(62.0, 26.0), at);

@@ -103,6 +103,10 @@ struct Card {
     jump_shown: bool,
     /// Measured height of each turn, by id, so turns outside the viewport are skipped.
     heights: HashMap<String, f32>,
+    /// The content width those heights were measured at.
+    heights_width: f32,
+    /// The pane's largest scroll offset, as of last frame.
+    bottom: f32,
     /// `setLaneNote`: a transient note and when it was set (s).
     note: Option<(String, f64)>,
     /// The staged prompts shown until the next status poll (an optimistic remove, reorder or take).

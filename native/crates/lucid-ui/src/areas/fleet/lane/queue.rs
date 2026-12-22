@@ -663,11 +663,16 @@ fn spawn_reply(
                     .unwrap_or("")
                     .to_owned()
             };
-            Ok((
+            let (id, cwd, branch) = (
                 at(&["lane", "id"]),
                 at(&["lane", "cwd"]),
                 at(&["worktree", "branch"]),
-            ))
+            );
+            // `pushToNewLane`: an ok without the lane or its worktree is a refusal.
+            if id.is_empty() || branch.is_empty() {
+                return Err((reason_of(Some(d), "the engine refused the agent"), None));
+            }
+            Ok((id, cwd, branch))
         }
         _ => Err((
             reason_of(d.as_ref(), "the engine refused the agent"),
@@ -728,10 +733,28 @@ impl Card {
     /// `setLaneNote`: a transient card notice, never part of the transcript or its copy text.
     pub(super) fn note(&mut self, now: f64, text: &str) {
         self.note = Some((text.to_owned(), now));
+        // `setLaneNote` scrolls the pane to its end so the note is seen.
+        self.jump = Some(f32::MAX);
     }
 
     /// The composer holds a draft that an Update must not overwrite.
     pub(super) fn has_draft(&self) -> bool {
         !self.draft.trim().is_empty() || !self.images.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_ok_without_lane_is_a_refusal() {
+        let bare = Ok(r#"{"ok":true,"data":{"ok":true}}"#.to_owned());
+        assert_eq!(
+            spawn_reply(bare),
+            Err(("the engine refused the agent".to_owned(), None))
+        );
+        let full = Ok(r#"{"ok":true,"data":{"ok":true,"lane":{"id":"l","cwd":"/w"},"worktree":{"branch":"b"}}}"#.to_owned());
+        assert_eq!(spawn_reply(full), Ok(("l".into(), "/w".into(), "b".into())));
     }
 }
