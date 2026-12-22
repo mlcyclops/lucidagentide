@@ -194,8 +194,8 @@ impl VaultArea {
 
     /// Offers once per workspace to move its `.env` into the vault (the Import from .env card's
     /// one-time offer); call it when a workspace opens.
-    pub fn offer_env_import(&mut self, ctx: &AreaCtx<'_>, workspace: &str) {
-        self.env.offer(ctx, workspace);
+    pub fn offer_env_import(&mut self, ectx: &egui::Context, ctx: &AreaCtx<'_>, workspace: &str) {
+        self.env.offer(ectx, ctx, workspace);
     }
 
     /// Open or collapse the card (the Settings overlay keeps the user's choice).
