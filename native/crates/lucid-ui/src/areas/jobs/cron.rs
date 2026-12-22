@@ -291,7 +291,7 @@ pub fn describe_cron(expr: &str) -> String {
             format!("every hour at :{}", two(m))
         };
     }
-    expr.trim().to_owned()
+    expr.trim_matches(js_space).to_owned()
 }
 
 #[cfg(test)]
