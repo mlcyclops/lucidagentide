@@ -33,6 +33,9 @@ const VAULT_LIST: &str =
     r#"{"ok":true,"data":{"status":{"custody":"os","state":"ok"},"entries":[]}}"#;
 const PUT_OK: &str = r#"{"ok":true,"data":{"ref":"git_pat_github_com"}}"#;
 const PUT_FAIL: &str = r#"{"ok":false,"error":"the secret was not stored: disk full"}"#;
+const ASKSAGE_OFF: &str = r#"{"ok":true,"data":{"configured":false,"only":false}}"#;
+const ASKSAGE_ONLY: &str = r#"{"ok":true,"data":{"configured":true,"only":true}}"#;
+const MANAGED_OFF: &str = r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#;
 
 fn refused(reason: &str) -> String {
     json!({"ok": true, "data": {"ok": false, "reason": reason}}).to_string()
@@ -42,9 +45,13 @@ fn refused(reason: &str) -> String {
 type Asked = (String, Option<String>);
 
 /// Answers from a fixed table and records every call. A `None` spawn reply is held unanswered.
-#[derive(Debug)]
 struct FakeEngine {
     workspace: &'static str,
+    /// The `/api/asksage` answer (its `only` is the user's CUI lockdown).
+    asksage: &'static str,
+    /// GET paths whose replies wait for [`release`].
+    hold: Vec<&'static str>,
+    held: Mutex<Vec<(String, EngineReply)>>,
     put: &'static str,
     spawn: Option<String>,
     asked: Arc<Mutex<Vec<Asked>>>,
@@ -56,18 +63,12 @@ impl Engine for FakeEngine {
             .lock()
             .expect("lock")
             .push((call.path.clone(), call.body.clone()));
-        let body = match (call.method, call.path.as_str()) {
-            (Method::Get, "/api/fleet/status") => EMPTY.to_owned(),
-            (Method::Get, "/api/fleet/boards") => BOARDS_NONE.to_owned(),
-            (Method::Get, "/api/workspace") => self.workspace.to_owned(),
-            (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
-            (Method::Post, "/api/vault/put") => self.put.to_owned(),
-            (Method::Get, "/api/config") => CONFIG.to_owned(),
-            (Method::Post, "/api/fleet/spawn") => match &self.spawn {
-                Some(b) => b.clone(),
-                None => return,
-            },
-            other => panic!("unexpected call {other:?}"),
+        if call.method == Method::Get && self.hold.contains(&call.path.as_str()) {
+            self.held.lock().expect("lock").push((call.path, reply));
+            return;
+        }
+        let Some(body) = self.answer(call.method, &call.path) else {
+            return;
         };
         reply(Ok::<_, EngineError>(body));
     }
@@ -75,6 +76,40 @@ impl Engine for FakeEngine {
     fn is_running(&self) -> bool {
         true
     }
+}
+
+impl std::fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeEngine")
+    }
+}
+
+impl FakeEngine {
+    /// The table; `None` holds a spawn unanswered.
+    fn answer(&self, method: Method, path: &str) -> Option<String> {
+        Some(match (method, path) {
+            (Method::Get, "/api/fleet/status") => EMPTY.to_owned(),
+            (Method::Get, "/api/fleet/boards") => BOARDS_NONE.to_owned(),
+            (Method::Get, "/api/workspace") => self.workspace.to_owned(),
+            (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
+            (Method::Post, "/api/vault/put") => self.put.to_owned(),
+            (Method::Get, "/api/config") => CONFIG.to_owned(),
+            (Method::Get, "/api/asksage") => self.asksage.to_owned(),
+            (Method::Get, "/api/managed") => MANAGED_OFF.to_owned(),
+            (Method::Post, "/api/fleet/spawn") => self.spawn.clone()?,
+            other => panic!("unexpected call {other:?}"),
+        })
+    }
+}
+
+/// Answers every held GET, then runs a frame.
+fn release(h: &mut Harness<'_, State>) {
+    let held = std::mem::take(&mut *h.state().engine.held.lock().expect("lock"));
+    for (path, reply) in held {
+        let body = h.state().engine.answer(Method::Get, &path).expect("body");
+        reply(Ok(body));
+    }
+    h.run();
 }
 
 struct State {
@@ -90,11 +125,24 @@ fn harness(
     workspace: &'static str,
     spawn: Option<String>,
 ) -> Harness<'static, State> {
+    harness_with(theme_id, size, workspace, spawn, |_| {})
+}
+
+fn harness_with(
+    theme_id: &str,
+    size: Vec2,
+    workspace: &'static str,
+    spawn: Option<String>,
+    tune: impl FnOnce(&mut FakeEngine),
+) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area: fleet::area(),
         engine: FakeEngine {
             workspace,
+            asksage: ASKSAGE_OFF,
+            hold: Vec::new(),
+            held: Mutex::default(),
             put: PUT_OK,
             spawn,
             asked: Arc::default(),
@@ -102,6 +150,8 @@ fn harness(
         palette,
         applied: false,
     };
+    let mut state = state;
+    tune(&mut state.engine);
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
@@ -382,4 +432,119 @@ fn spawn_token_not_saved_leads_the_refusal() {
     click_spawn(&mut h);
     let asked = h.state().engine.asked.lock().expect("lock").clone();
     assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
+}
+
+#[test]
+fn spawn_lockdown_offers_only_mains_model() {
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+        e.asksage = ASKSAGE_ONLY;
+    });
+    h.get_by_label("CUI lockdown: only Main's model is offered here for now.");
+    h.get_by_label("The model this agent runs").click();
+    h.run();
+    assert!(
+        h.query_by_label("Sonnet 5").is_none(),
+        "a direct provider stays hidden"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label("+ Agent").click();
+    h.run();
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
+}
+
+#[test]
+fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+        e.hold = vec!["/api/config", "/api/vault/list"];
+    });
+    type_url(&mut h, URL);
+    type_into(
+        &mut h,
+        "Personal access token for this repository host",
+        PAT,
+    );
+    h.get_by_label("Checking whether this machine can store the token\u{2026}");
+    click_spawn(&mut h);
+    assert_eq!(
+        spawn_bodies(&h),
+        Vec::<Value>::new(),
+        "Spawn waits for the model list"
+    );
+    release(&mut h);
+    click_spawn(&mut h);
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    assert!(
+        !asked.iter().any(|(p, _)| p == "/api/vault/put"),
+        "Remember stayed off"
+    );
+    assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
+}
+
+#[test]
+fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, URL);
+    type_into(
+        &mut h,
+        "Personal access token for this repository host",
+        PAT,
+    );
+    h.get_by_label("A GitHub, GitLab or Azure DevOps repository URL to clone")
+        .focus();
+    h.run();
+    for e in [
+        egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        },
+        egui::Event::Text("https://gitlab.com/team/app.git".into()),
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ] {
+        h.event(e);
+    }
+    h.run();
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    let put = asked
+        .iter()
+        .find(|(p, _)| p == "/api/vault/put")
+        .and_then(|(_, b)| b.clone());
+    let put: Value = serde_json::from_str(&put.expect("put")).expect("json");
+    assert_eq!(put["ref"], "git_pat_gitlab_com");
+    assert_eq!(
+        spawn_bodies(&h)[0]["repoUrl"],
+        "https://gitlab.com/team/app.git"
+    );
+}
+
+#[test]
+fn spawn_clicking_the_words_toggles_the_box() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, URL);
+    type_into(
+        &mut h,
+        "Personal access token for this repository host",
+        PAT,
+    );
+    h.get_by_label("Remember this token for github.com, encrypted by this machine")
+        .click();
+    h.get_by_label("Own worktree: this agent gets a new branch and its own copy of the repo, so it runs beside other agents here. I accept that merging it back can conflict.").click();
+    h.run();
+    click_spawn(&mut h);
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    assert!(
+        !asked.iter().any(|(p, _)| p == "/api/vault/put"),
+        "Remember turned off by its words"
+    );
+    assert_eq!(spawn_bodies(&h)[0]["worktree"], true);
 }

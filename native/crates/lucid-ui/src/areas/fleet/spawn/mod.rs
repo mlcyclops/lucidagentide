@@ -59,7 +59,26 @@ enum Models {
     Ready(Vec<ModelOption>),
     /// The read failed; the engine picks its default.
     Failed,
+    /// CUI lockdown (the user's or the org's), or its state could not be read: only Main's
+    /// model is offered, since the engine clamps that one to an allowed route.
+    // DEPENDS: #973 curated_models (the lockdown-routable and unavailable filter of `modelOptions`).
+    Locked(Vec<ModelOption>),
 }
+
+/// The engine vault, read on open.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Vault {
+    /// `/api/vault/list` not answered yet.
+    #[default]
+    Loading,
+    /// The vault cannot store a token.
+    Off,
+    /// The vault can store one; whether Remember is ticked.
+    On(bool),
+}
+
+const LOCKED_NOTE: &str = "CUI lockdown: only Main's model is offered here for now.";
+const VAULT_LOADING: &str = "Checking whether this machine can store the token\u{2026}";
 
 /// A focus move asked for the next frame (focus moves into the form and returns on close).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +101,8 @@ struct Inbox {
     vault: Option<bool>,
     /// The vault put answered: "" when stored, else the warning to lead a refusal with.
     saved: Option<String>,
+    /// `/api/asksage` `only` and `/api/managed` `asksageOnly`; an unreadable answer counts as on.
+    locks: Vec<bool>,
 }
 
 impl fmt::Debug for Inbox {
@@ -114,8 +135,8 @@ pub(crate) struct SpawnForm {
     busy: Option<(f64, bool)>,
     /// The JSON body to POST on the next pump, and whether it clones.
     pending: Option<Pending>,
-    /// "Remember this token": `None` while the engine vault is unavailable (or not read yet).
-    remember: Option<bool>,
+    /// The engine vault and the Remember tick.
+    vault: Vault,
     /// `warn` in `submitSpawn`: a token that was not saved, said before the refusal.
     warn: String,
     /// Where focus moves on the next frame.
@@ -214,15 +235,33 @@ impl SpawnForm {
         }
         let mut i = lock(&self.inbox);
         if let Some(on) = i.vault.take() {
-            self.remember = on.then_some(true);
+            // Ticked by default only while no token is typed: an answer that lands after the
+            // user typed one never turns storage on by itself.
+            self.vault = if on {
+                Vault::On(self.pat.is_empty())
+            } else {
+                Vault::Off
+            };
         }
         if let Some(cur) = i.workspace.take()
             && self.cwd.is_empty()
         {
             self.cwd = cur;
         }
-        if let Some(cfg) = i.config.take() {
+        let lock_ready = i.locks.len() == 2;
+        if lock_ready && i.config.is_some() {
+            let locked = i.locks.iter().any(|l| *l);
+            let cfg = i.config.take().unwrap_or(Err(()));
             self.models = match cfg {
+                Ok((_, master)) if locked => {
+                    self.model.clone_from(&master);
+                    let only = (!master.is_empty()).then(|| ModelOption {
+                        value: master.clone(),
+                        label: master,
+                    });
+                    Models::Locked(only.into_iter().collect())
+                }
+                Err(()) if locked => Models::Locked(Vec::new()),
                 Ok((opts, master)) => {
                     let pick = spawn_model_default(&opts, &self.remembered, &master);
                     let offered = pick.is_empty() || opts.iter().any(|o| o.value == pick);
@@ -280,23 +319,19 @@ impl SpawnForm {
             &mut self.pat,
             "Personal access token for this repository host",
         );
-        let text = match self.remember {
-            Some(_) => format!("Remember this token for {host}, encrypted by this machine"),
-            None => NO_VAULT.to_owned(),
+        let text = match self.vault {
+            Vault::Loading => VAULT_LOADING.to_owned(),
+            Vault::Off => NO_VAULT.to_owned(),
+            Vault::On(_) => format!("Remember this token for {host}, encrypted by this machine"),
         };
-        ui.horizontal(|ui| {
-            let vault = self.remember.is_some();
-            let mut on = self.remember.unwrap_or(false);
-            let shown = on;
-            ui.add_enabled(vault, Checkbox::new(&mut on, ""))
-                .widget_info(|| {
-                    egui::WidgetInfo::selected(Role::CheckBox, vault, shown, "Remember this token")
-                });
-            if vault {
-                self.remember = Some(on);
-            }
-            ui.add_enabled_ui(vault, |ui| one_line_label(ui, &text));
+        let mut on = matches!(self.vault, Vault::On(true));
+        let enabled = matches!(self.vault, Vault::On(_));
+        ui.add_enabled_ui(enabled, |ui| {
+            labeled_check(ui, &mut on, "Remember this token", &text)
         });
+        if enabled {
+            self.vault = Vault::On(on);
+        }
         r
     }
 
@@ -333,6 +368,21 @@ impl SpawnForm {
                 lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
             }),
         );
+        // `modelOptions` clamps to lockdown-routable models under either lock source; no engine
+        // route serves that filtered list, so a lock (or an unreadable lock state) fails closed.
+        for (path, key) in [("/api/asksage", "only"), ("/api/managed", "asksageOnly")] {
+            let inbox = Arc::clone(&self.inbox);
+            ctx.engine().call(
+                EngineCall::get(path),
+                Box::new(move |r| {
+                    let on = r
+                        .ok()
+                        .and_then(|b| data(&b)?.get(key)?.as_bool())
+                        .unwrap_or(true);
+                    lock(&inbox).locks.push(on);
+                }),
+            );
+        }
     }
 
     /// POSTs the pending spawn body.
@@ -433,15 +483,7 @@ impl SpawnForm {
             let r = self.token_row(ui, p, remote.as_ref().map_or("", |rm| rm.host.as_str()));
             submit_on(&r, ui);
         }
-        let wt = ui
-            .horizontal(|ui| {
-                let on = self.worktree;
-                ui.checkbox(&mut self.worktree, "").widget_info(|| {
-                    egui::WidgetInfo::selected(Role::CheckBox, true, on, "Own worktree")
-                });
-                one_line_label(ui, WT_TEXT)
-            })
-            .inner;
+        let wt = labeled_check(ui, &mut self.worktree, "Own worktree", WT_TEXT);
         tooltip(wt, WT_TIP);
         ui.label(dim("Name (optional)"));
         let r = text_field(ui, &mut self.name, "A name for this agent");
@@ -463,12 +505,20 @@ impl SpawnForm {
             Some((_, true)) => "Cloning\u{2026}",
             Some((_, false)) => "Spawning\u{2026}",
         };
+        // Spawn waits for the model list and the vault state, so what is sent is what is shown.
+        let loading = self.models == Models::Loading || self.vault == Vault::Loading;
+        let ready = self.busy.is_none() && !loading;
         let clicked = ui
-            .add_enabled_ui(self.busy.is_none(), |ui| button(ui, go))
+            .add_enabled_ui(ready, |ui| button(ui, go))
             .inner
+            .on_disabled_hover_text(if loading {
+                "Loading the model list"
+            } else {
+                ""
+            })
             .clicked();
-        if (clicked || enter) && self.busy.is_none() {
-            self.submit(remote.as_ref());
+        if (clicked || enter) && ready {
+            self.submit();
         }
     }
 
@@ -477,7 +527,7 @@ impl SpawnForm {
         let shown = match &self.models {
             Models::Loading => "Loading models...".to_owned(),
             Models::Failed => "Engine default (the model list did not load)".to_owned(),
-            Models::Ready(o) => o
+            Models::Ready(o) | Models::Locked(o) => o
                 .iter()
                 .find(|m| m.value == self.model)
                 .map_or_else(|| "Engine default".to_owned(), |m| m.label.clone()),
@@ -487,7 +537,7 @@ impl SpawnForm {
             .truncate()
             .selected_text(shown)
             .show_ui(ui, |ui| {
-                if let Models::Ready(opts) = &self.models {
+                if let Models::Ready(opts) | Models::Locked(opts) = &self.models {
                     for o in opts {
                         ui.selectable_value(&mut self.model, o.value.clone(), &o.label);
                     }
@@ -496,10 +546,17 @@ impl SpawnForm {
         combo.response.widget_info(|| {
             egui::WidgetInfo::labeled(Role::ComboBox, true, "The model this agent runs")
         });
+        if matches!(self.models, Models::Locked(_)) {
+            one_line_label(ui, LOCKED_NOTE);
+        }
     }
 
     /// `submitSpawn`'s checks and body.
-    fn submit(&mut self, remote: Option<&git_url::Remote>) {
+    fn submit(&mut self) {
+        // Parsed here, from the text as it is now: a URL pasted in the same frame as Enter is
+        // the one both the clone and the vault entry use.
+        let parsed = parse_git_remote(&self.repo);
+        let remote = parsed.as_ref();
         let cwd = self.cwd.trim();
         let repo = self.repo.trim();
         if !repo.is_empty() && remote.is_none() {
@@ -534,7 +591,7 @@ impl SpawnForm {
         self.warn.clear();
         let save = remote
             .filter(|rm| rm.scheme == Scheme::Https && !self.pat.is_empty())
-            .filter(|_| self.remember == Some(true));
+            .filter(|_| self.vault == Vault::On(true));
         let mut put = None;
         if let Some(rm) = save {
             // `saveGitToken`: always under the HOST it was typed for (`gitCredRef`).
@@ -558,6 +615,28 @@ impl SpawnForm {
             cloning: remote.is_some(),
         });
     }
+}
+
+/// A checkbox whose one-line (ellipsized) words toggle it too, as a `<label>` around an input
+/// does. `name` is the accessible name; returns the words' response for a tooltip.
+fn labeled_check(ui: &mut Ui, on: &mut bool, name: &str, text: &str) -> egui::Response {
+    ui.horizontal(|ui| {
+        let enabled = ui.is_enabled();
+        let shown = *on;
+        ui.add(Checkbox::new(on, ""))
+            .widget_info(|| egui::WidgetInfo::selected(Role::CheckBox, enabled, shown, name));
+        let words = ui.add(
+            Label::new(text)
+                .truncate()
+                .show_tooltip_when_elided(true)
+                .sense(egui::Sense::click()),
+        );
+        if words.clicked() {
+            *on = !*on;
+        }
+        words
+    })
+    .inner
 }
 
 /// `paintRepoHint`: what was recognized, where the clone lands and which credential it needs.
