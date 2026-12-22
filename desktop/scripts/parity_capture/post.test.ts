@@ -248,7 +248,7 @@ describe("writeIndex lock", () => {
     symlinkSync(String(dead), join(ev, "index-before.json.lock"));
     await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": rec } });
     expect(JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8")).entries["A-1"].frames).toBe(30);
-    expect(readdirSync(ev).filter((f) => /\.lock|\.break|\.tmp$/.test(f))).toEqual([]);
+    expect(readdirSync(ev).filter((f) => /\.(lock|break|tmp)$/.test(f))).toEqual([]);
   });
   testNeeding(["symlinks"], "a valid JSON file that is not an index is reported and left as it is", async () => {
     const ev = join(dir, "ev-index-array");
