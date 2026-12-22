@@ -32,7 +32,17 @@ lucid-audio = { path = "crates/lucid-audio" }
 lucid-scene = { path = "crates/lucid-scene" }
 lucid-ui-kit = { path = "crates/lucid-ui-kit" }
 lucid-ui = { path = "crates/lucid-ui" }
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
+getrandom = { version = "0.3", features = ["std"] }
+reqwest = { version = "0.13", default-features = false }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+tokio = { version = "1.55", default-features = false }
+tokio-util = { version = "0.7", default-features = false }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
 
 # Copied from ~/.agents/skills/rust/lints/lints.toml.
 [workspace.lints.rust]
