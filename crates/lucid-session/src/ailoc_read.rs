@@ -2,16 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Port of desktop/ailoc_read.ts: the read side of the AI-LOC ledger.
-use crate::util::{cmp_utf16, js_number, js_string, js_trim, truthy};
+use crate::util::{cmp_utf16, home_dir, js_number, js_string, js_trim, truthy};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-pub fn ailoc_log_path() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .unwrap_or_default();
-    PathBuf::from(home).join(".omp").join("lucid-ailoc.jsonl")
+/// None when no home directory is known.
+pub fn ailoc_log_path() -> Option<PathBuf> {
+    Some(home_dir()?.join(".omp").join("lucid-ailoc.jsonl"))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,11 +77,21 @@ fn num_or0(o: &Value, k: &str) -> f64 {
 }
 
 pub fn read_ailoc_samples(log_path: Option<&Path>) -> Vec<AiLocSample> {
-    let default = ailoc_log_path();
-    let path = log_path.unwrap_or(&default);
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let default;
+    let path = match log_path {
+        Some(p) => p,
+        None => {
+            let Some(d) = ailoc_log_path() else {
+                return Vec::new();
+            };
+            default = d;
+            &default
+        }
+    };
+    let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
+    let text = String::from_utf8_lossy(&bytes);
     let mut out = Vec::new();
     for line in text.split('\n') {
         if js_trim(line).is_empty() {

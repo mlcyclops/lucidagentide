@@ -4,7 +4,7 @@
 //! Port of desktop/session_steps.ts: GUI-owned per-session agent activity sidecar
 //! (`<dir>/<sid>.jsonl`, append-only). Turn ordinals and buffered thinking are process-global.
 //! Lengths and caps count UTF-16 code units, as the TS.
-use crate::util::{js_number, js_string, js_trim, len_utf16, slice_utf16};
+use crate::util::{home_dir, js_num, js_number, js_string, js_trim, len_utf16, slice_utf16};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -51,30 +51,6 @@ pub struct StepEventLike {
     pub reason: Option<String>,
     pub command: Option<String>,
     pub quarantined: Option<bool>,
-}
-
-/// JS `Number.prototype.toString` for a number.
-fn js_num(x: f64) -> String {
-    if x.is_nan() {
-        return "NaN".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "Infinity" } else { "-Infinity" }.into();
-    }
-    if x == 0.0 {
-        return "0".into();
-    }
-    let a = x.abs();
-    if (1e-6..1e21).contains(&a) {
-        format!("{x}")
-    } else {
-        let s = format!("{x:e}");
-        if s.contains("e-") {
-            s
-        } else {
-            s.replacen('e', "e+", 1)
-        }
-    }
 }
 
 /// JSON.stringify of a number (non-finite -> null).
@@ -243,15 +219,10 @@ fn sanitize_sid(sid: &str) -> String {
     safe
 }
 
-fn steps_dir() -> PathBuf {
+fn steps_dir() -> Option<PathBuf> {
     match std::env::var("LUCID_STEPS_DIR") {
-        Ok(d) if !d.is_empty() => PathBuf::from(d),
-        _ => {
-            let home = std::env::var_os("HOME")
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .unwrap_or_default();
-            PathBuf::from(home).join(".omp").join("lucid-steps")
-        }
+        Ok(d) if !d.is_empty() => Some(PathBuf::from(d)),
+        _ => Some(home_dir()?.join(".omp").join("lucid-steps")),
     }
 }
 
@@ -264,7 +235,7 @@ fn steps_file(sid: Option<&str>) -> Option<PathBuf> {
     if !safe.chars().any(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
-    Some(steps_dir().join(format!("{safe}.jsonl")))
+    Some(steps_dir()?.join(format!("{safe}.jsonl")))
 }
 
 fn append(file: &Path, line: String) {

@@ -116,7 +116,7 @@ pub fn record_ailoc(c: &AiLocCapture, log_path: Option<&Path>) -> Option<AiLocSa
     let path = match log_path {
         Some(p) => p,
         None => {
-            default_path = ailoc_log_path();
+            default_path = ailoc_log_path()?;
             &default_path
         }
     };

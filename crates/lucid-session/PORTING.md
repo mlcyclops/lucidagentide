@@ -28,19 +28,25 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 ## Behavior notes
 
 - Caps count UTF-16 units like JS `slice`. A cap landing inside a surrogate pair drops the whole pair (JS leaves a lone surrogate). Counters still count the dropped unit.
-- Numbers: JS `number` is `f64`; JSON written by hand where `serde_json` would print `1.0` (session_steps, ailoc_log).
+- Numbers: JS `number` is `f64`. `util::js_string` formats numbers like JS (`1.0` -> `1`, `1e21` -> `1e+21`) via `util::js_num`; session_steps writes its JSON by hand for the same reason. ailoc_log builds its line from a `serde_json` map (not hand-written). chat_bg writes its file by hand so opacity `1` stays `1`, not `1.0`.
+- Home dir: `ailoc_log_path`, `chat_bg_dir` and the session_steps dir return `None` when `HOME` (then `USERPROFILE`) is unset or empty, where TS `os.homedir()` falls back to the passwd entry. Readers return empty/default, writers skip (chat_bg returns `ok: false`); nothing writes to a relative path.
+- ailoc_read and chat_bg decode the file lossily (U+FFFD), like Node `readFileSync(utf8)`, so a torn multibyte last line costs one line, not the ledger.
+- Time types: `turn_recovery` keeps `u64` and `turn_pending` keeps `f64` for `Date.now()` values; not unified (would touch the public types the unedited tests build against).
+- tool_code: `op` is compared strictly (`=== "create"`), so a non-string `op` never matches. The TS default `cap` arguments (`pendingSnapshot`, `toolInput`, `toolCode`) are dropped: callers pass the cap.
+- tool_input: fallback key order follows `serde_json` insertion order, where `JSON.stringify` puts integer-like keys first. `CODE_KEYS` is a plain object in TS, so prototype names (`constructor`, `__proto__`) are stripped there; Rust keeps them. `js_number([null])` is NaN here, `0` in JS.
+- subagent transcripts and results are read whole, then tail-cut (as TS `readFileSync`); no seek-based tail read.
 - chat_gate: `when_idle` blocks a thread (Condvar) instead of returning a Promise.
 - chat_stream: only framing, heartbeat rule and failure path. Bun `Response`, `AbortSignal` and timers are not ported; the caller drives `tick` every `HEARTBEAT_CHECK_MS`.
 - turn_recovery: no `AbortSignal`, no `ended` promise; `detach` is the abort path. `attach` adds the observer after replaying (a closure cannot re-enter the turn). `snowflake_next` is a process-local time-ordered 16-digit hex id, not omp's Snowflake format (`@oh-my-pi/pi-utils` has no Rust equivalent).
 - turn_pending: `pending_snapshot` uses a stable insertion sort (NaN-safe). Non-object `u` reads as `{}` where TS would throw on null.
-- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `try_parse_subagent_transcript` returns `None` where the TS parser throws (`null` JSON line, non-string truthy text); `list_subagent_runs` skips such runs like the TS catch. Paths join with `/`, no `..` normalization.
+- subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the TS parser throws (`null` JSON line, non-string truthy text); `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs like the TS catch. Paths join with `/`, no `..` normalization.
 - session_steps: process-global state in a Mutex; `HOME` then `USERPROFILE` for the home dir.
 - tool_input: BigInt and cyclic input cannot exist in `serde_json::Value`; those TS cases are not portable. Integer-valued floats (`1.0`) print as the input text, not as JS would.
 - serde_json rejects a few things `JSON.parse` accepts (lone-surrogate escapes, numbers beyond f64, nesting over 128): such lines count as corrupt.
 
 ## Kept on purpose
 
-- Every quirk of the TS, including `chat_bg` treating a JSON `null` file as default and ailoc `Number()` coercions.
+- Every quirk of the TS, including `chat_bg` treating a JSON `null` file as default and ailoc `Number()` coercions (exceptions: see Behavior notes).
 
 ## Not ported
 
@@ -49,7 +55,7 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 
 ## Test mapping (TS test name to Rust test name)
 
-TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 files). Rust names are `ts_<file>_<title>`, in `tests/ts_<file>.rs` (`tests/ts_ailoc.rs` for ailoc_log and the ailoc_read characterization). Tests with no `ts_` prefix are extra characterization or edge cases. `ailoc_read`, `chat_bg` and `tool_code` have no TS tests: `tests/ts_ailoc.rs` (read cases), `tests/char_chat_bg.rs`, `tests/char_tool_code.rs`.
+TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 files). Rust names are `ts_<file>_<title>`, in `tests/ts_<file>.rs` (`tests/ts_ailoc.rs` for ailoc_log and the ailoc_read characterization). Tests with no `ts_` prefix are extra characterization or edge cases. `ailoc_read` and `chat_bg` have no TS tests: `tests/ts_ailoc.rs` (read cases), `tests/char_chat_bg.rs`, `tests/char_round2.rs`. `tool_code` is exercised by `desktop/ailoc_capture.test.ts:49-60` and `tests/char_tool_code.rs`.
 
 ### chat_gate
 

@@ -13,7 +13,7 @@ Tests in `tests/` compile against exactly this. Impl may add items, never rename
 
 ## ailoc_read
 ```rust
-pub fn ailoc_log_path() -> PathBuf;                       // $HOME/.omp/lucid-ailoc.jsonl (USERPROFILE fallback)
+pub fn ailoc_log_path() -> Option<PathBuf>;                     // $HOME/.omp/lucid-ailoc.jsonl (USERPROFILE fallback)
 pub struct AiLocSample { pub id:String, pub ts:f64, pub model:String, pub identity:String, pub identity_source:String,
   pub repo:String, pub file_path:Option<String>, pub tool:String, pub added:f64, pub removed:f64, pub session_id:Option<String> } // Clone, Debug, PartialEq
 pub struct AiLocTotals { pub added:f64, pub removed:f64, pub edits:usize, pub models:usize, pub repos:usize }
@@ -31,7 +31,7 @@ pub enum ChatBgMode { Off, Ambient, Flashlight }          // as_str() -> "off"|"
 pub struct ChatBg { pub image:String, pub mode:ChatBgMode, pub opacity:f64 }   // Clone, Debug, PartialEq
 pub struct ChatBgPatch { pub image:Option<String>, pub mode:Option<String>, pub opacity:Option<f64> } // Default
 pub struct SaveResult { pub ok:bool, pub error:Option<String>, pub data:Option<ChatBg> }
-pub fn chat_bg_dir() -> PathBuf;                          // $HOME/.omp
+pub fn chat_bg_dir() -> Option<PathBuf>;                        // $HOME/.omp
 pub fn load_chat_bg() -> ChatBg;                          // = load_chat_bg_in(&chat_bg_dir())
 pub fn save_chat_bg(patch:&ChatBgPatch) -> SaveResult;
 pub fn load_chat_bg_in(dir:&Path) -> ChatBg;              // file dir/lucid-chatbg.json

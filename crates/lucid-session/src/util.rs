@@ -65,13 +65,45 @@ pub fn cmp_utf16(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 
+/// JS `Number.prototype.toString` for a number.
+pub fn js_num(x: f64) -> String {
+    if x.is_nan() {
+        return "NaN".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "Infinity" } else { "-Infinity" }.into();
+    }
+    if x == 0.0 {
+        return "0".into();
+    }
+    let a = x.abs();
+    if (1e-6..1e21).contains(&a) {
+        format!("{x}")
+    } else {
+        let s = format!("{x:e}");
+        if s.contains("e-") {
+            s
+        } else {
+            s.replacen('e', "e+", 1)
+        }
+    }
+}
+
+/// `$HOME` (then `USERPROFILE`); None when unset or empty, so no caller builds a relative path.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
+        .map(Into::into)
+}
+
 /// JS `String(v)` for JSON values (`null` -> "null"; callers handle `??` themselves).
 pub fn js_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Null => "null".into(),
         Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
+        Value::Number(n) => js_num(n.as_f64().unwrap_or(f64::NAN)),
         Value::Array(a) => a
             .iter()
             .map(|x| {

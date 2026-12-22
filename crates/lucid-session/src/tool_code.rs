@@ -90,7 +90,7 @@ pub fn tool_code(u: &Value, resolve_path: &dyn Fn(&str) -> String, cap: usize) -
             .filter(|e| e.is_object() || e.is_array())
             .collect();
         let diff_of = |e: &Value| e.get("diff").and_then(Value::as_str).map(str::to_string);
-        let op_of = |e: &Value| e.get("op").map(js_string);
+        let op_of = |e: &Value| e.get("op").and_then(Value::as_str).map(str::to_string);
         if edits.len() == 1
             && op_of(edits[0]).as_deref() == Some("create")
             && let Some(d) = diff_of(edits[0])

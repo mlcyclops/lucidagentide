@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Port of desktop/chat_bg.ts: the user's chat background, stored in its own file.
-use crate::util::len_utf16;
-use serde_json::{Value, json};
+use crate::util::{home_dir, js_num, len_utf16};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 pub const MAX_DATAURL: usize = 12 * 1024 * 1024;
@@ -56,19 +56,24 @@ fn clamp_opacity(n: f64) -> f64 {
     if n > 0.0 && n <= 1.0 { n } else { 0.25 }
 }
 
-pub fn chat_bg_dir() -> PathBuf {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .unwrap_or_default();
-    PathBuf::from(home).join(".omp")
+/// None when no home directory is known.
+pub fn chat_bg_dir() -> Option<PathBuf> {
+    Some(home_dir()?.join(".omp"))
 }
 
 pub fn load_chat_bg() -> ChatBg {
-    load_chat_bg_in(&chat_bg_dir())
+    chat_bg_dir().map_or_else(default_bg, |d| load_chat_bg_in(&d))
 }
 
 pub fn save_chat_bg(patch: &ChatBgPatch) -> SaveResult {
-    save_chat_bg_in(&chat_bg_dir(), patch)
+    match chat_bg_dir() {
+        Some(d) => save_chat_bg_in(&d, patch),
+        None => SaveResult {
+            ok: false,
+            error: Some("No home directory is set.".into()),
+            data: None,
+        },
+    }
 }
 
 fn default_bg() -> ChatBg {
@@ -80,9 +85,10 @@ fn default_bg() -> ChatBg {
 }
 
 pub fn load_chat_bg_in(dir: &Path) -> ChatBg {
-    let Ok(text) = std::fs::read_to_string(dir.join("lucid-chatbg.json")) else {
+    let Ok(bytes) = std::fs::read(dir.join("lucid-chatbg.json")) else {
         return default_bg();
     };
+    let text = String::from_utf8_lossy(&bytes);
     // JS: JSON.parse then property reads; a non-object (null, number) throws or yields undefined fields.
     let Ok(j) = serde_json::from_str::<Value>(&text) else {
         return default_bg();
@@ -122,8 +128,12 @@ pub fn save_chat_bg_in(dir: &Path, patch: &ChatBgPatch) -> SaveResult {
     if next.image.is_empty() {
         next.mode = ChatBgMode::Off;
     }
-    let body = json!({"image": next.image, "mode": next.mode.as_str(), "opacity": next.opacity})
-        .to_string();
+    let body = format!(
+        "{{\"image\":{},\"mode\":{},\"opacity\":{}}}",
+        Value::from(next.image.as_str()),
+        Value::from(next.mode.as_str()),
+        js_num(next.opacity)
+    );
     match std::fs::create_dir_all(dir)
         .and_then(|_| std::fs::write(dir.join("lucid-chatbg.json"), body))
     {
