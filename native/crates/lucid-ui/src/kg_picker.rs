@@ -6,8 +6,6 @@
 //! Port of the pure half of `desktop/renderer/kg_header.ts` (ADR-0184, ADR-0185, ADR-0205) and
 //! `desktop/renderer/kg_packs.ts` (ADR-0205). KG names are user data and stay plain text.
 
-#![expect(clippy::todo, unused_variables, reason = "packet skeleton")]
-
 use lucid_api::knowledge::KgListItemView;
 
 /// Which graph is on the canvas.
@@ -35,12 +33,20 @@ pub struct KgViewState<'a> {
 
 /// The dropdown button's label.
 pub fn view_label<'a>(state: &KgViewState<'a>) -> &'a str {
-    todo!()
+    match state.mode {
+        GraphMode::Personal => "Personal",
+        GraphMode::Code => "Code graph",
+        GraphMode::Kb => state
+            .kb_name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("Compiled KB"),
+    }
 }
 
 /// Whether the button carries the active look.
 pub fn view_active(state: &KgViewState<'_>) -> bool {
-    todo!()
+    state.relate_on || matches!(state.mode, GraphMode::Code | GraphMode::Kb)
 }
 
 /// One menu row.
@@ -58,7 +64,27 @@ pub struct MenuItem {
 
 /// The three rows of the views menu.
 pub fn views_menu(state: &KgViewState<'_>) -> [MenuItem; 3] {
-    todo!()
+    let on = |is_on: bool| if is_on { " ✓" } else { "" };
+    [
+        MenuItem {
+            id: "relate",
+            title: format!("Relate nodes{}", on(state.relate_on)),
+            desc: "Drag one node onto another - or click several, then Relate - to author your own relationships.",
+            on: state.relate_on,
+        },
+        MenuItem {
+            id: "code",
+            title: format!("Code graph{}", on(state.mode == GraphMode::Code)),
+            desc: "This workspace as a graph: files or symbols as nodes, imports and references as edges.",
+            on: state.mode == GraphMode::Code,
+        },
+        MenuItem {
+            id: "kb",
+            title: format!("Compiled KB{}", on(state.mode == GraphMode::Kb)),
+            desc: "Your knowledge graphs - pick, rename, or create one; each is its own page graph you read as data.",
+            on: state.mode == GraphMode::Kb,
+        },
+    ]
 }
 
 /// The label of the AI-extraction toggle row of the Data menu.
@@ -68,17 +94,49 @@ pub const AI_EXTRACTION_DESC: &str = "Use the model to pull richer facts + real 
 
 /// The action rows of the Data menu (`import`, `export`, `cui`; the last one is painted as dangerous).
 pub fn data_menu() -> [MenuItem; 3] {
-    todo!()
+    [
+        MenuItem {
+            id: "import",
+            title: "Import chat history".to_string(),
+            desc: "Bring in a ChatGPT, Claude, or Gemini export - every message is scanned by the security gate before anything is learned.",
+            on: false,
+        },
+        MenuItem {
+            id: "export",
+            title: "Export Obsidian vault".to_string(),
+            desc: "Decrypt your Personal + Work knowledge into a portable vault - notes + wikilinks, CUI excluded by design, audited.",
+            on: false,
+        },
+        MenuItem {
+            id: "cui",
+            title: "CUI archive".to_string(),
+            desc: "Export ONLY the CUI compartment as a CUI-marked, records-managed package with a SHA-256 manifest (32 CFR 2002 · NARA). Audited.",
+            on: false,
+        },
+    ]
 }
 
 /// Case-insensitive substring filter over the KG name; a blank query keeps everything.
 pub fn filter_kg_list<'a>(items: &'a [KgListItemView], query: &str) -> Vec<&'a KgListItemView> {
-    todo!()
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        items.iter().collect()
+    } else {
+        items
+            .iter()
+            .filter(|k| k.name.to_lowercase().contains(&q))
+            .collect()
+    }
 }
 
 /// The origin badge; `manual` and unknown kinds carry none.
 pub fn source_badge(source_kind: &str) -> Option<&'static str> {
-    todo!()
+    match source_kind {
+        "pack" => Some("Pack"),
+        "chat" => Some("Chat"),
+        "obsidian" => Some("Obsidian"),
+        _ => None,
+    }
 }
 
 /// One picker row.
@@ -102,12 +160,24 @@ pub fn picker_rows(
     active_id: Option<&str>,
     query: &str,
 ) -> Vec<PickerRow> {
-    todo!()
+    filter_kg_list(items, query)
+        .into_iter()
+        .map(|k| {
+            let active = active_id == Some(k.kg_id.as_str());
+            PickerRow {
+                kg_id: k.kg_id.clone(),
+                label: format!("{}{}", k.name, if active { " ✓" } else { "" }),
+                badge: source_badge(&k.source_kind),
+                read_only: k.read_only,
+                active,
+            }
+        })
+        .collect()
 }
 
 /// The line shown when no KG matches.
 pub fn no_graph_match(query: &str) -> String {
-    todo!()
+    format!("No knowledge graph matches \"{}\"", query.trim())
 }
 
 /// Where a pack comes from.
@@ -283,20 +353,40 @@ pub const KG_PACKS: &[KgPack] = &[
 
 /// Case-insensitive substring filter over name, role, desc, author and highlights.
 pub fn filter_kg_packs<'a>(packs: &'a [KgPack], query: &str) -> Vec<&'a KgPack> {
-    todo!()
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        packs.iter().collect()
+    } else {
+        packs
+            .iter()
+            .filter(|p| {
+                p.name.to_lowercase().contains(&q)
+                    || p.role.to_lowercase().contains(&q)
+                    || p.desc.to_lowercase().contains(&q)
+                    || p.author.to_lowercase().contains(&q)
+                    || p.highlights.to_lowercase().contains(&q)
+            })
+            .collect()
+    }
 }
 
 /// The tier chip.
 pub fn tier_label(tier: PackTier) -> &'static str {
-    todo!()
+    match tier {
+        PackTier::FirstParty => "First-party",
+        PackTier::Community => "Community",
+    }
 }
 
 /// The licensing chip.
 pub fn licensing_label(licensing: PackLicensing) -> &'static str {
-    todo!()
+    match licensing {
+        PackLicensing::OneTime => "One-time",
+        PackLicensing::Subscription => "Subscription",
+    }
 }
 
 /// The line shown when no pack matches.
 pub fn no_pack_match(query: &str) -> String {
-    todo!()
+    format!("No KG pack matches \"{}\"", query.trim())
 }
