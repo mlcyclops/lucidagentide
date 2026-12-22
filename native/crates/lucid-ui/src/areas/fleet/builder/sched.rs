@@ -31,6 +31,8 @@ fn c(p: &Palette, t: &str) -> Color32 {
 }
 
 /// The Agent's name: the folder's last segment.
+// Deliberate: the rail names the job by the Agent's name (else its path); this form has only
+// the typed folder, so its last segment stands in.
 fn agent_name(folder: &str) -> &str {
     folder
         .trim_end_matches(['/', '\\'])
@@ -139,9 +141,12 @@ impl Form {
             Ok(cr) => {
                 let next = schedule::next_run(&cr.cron, now)
                     .filter(|_| !cr.once)
-                    .map(|t| format!(" Next: {}.", schedule::fmt_when(t)))
+                    .map(|t| format!(" Next: {} (date by UTC).", schedule::fmt_when(t)))
                     .unwrap_or_default();
                 let line = schedule::describe_schedule(cr, now);
+                // Deliberate: the engine fires the cron on the local clock face, so the time is right;
+                // the area has no local zone yet, so the next date is found on the UTC calendar and
+                // says so until the shell provides the zone.
                 (
                     format!("{line}.{next} LUCID must be open then (minimized is fine)."),
                     false,
