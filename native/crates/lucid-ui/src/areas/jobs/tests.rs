@@ -6,21 +6,21 @@
 //! view model carries, escaped as the TS writes it.
 
 use super::cron::describe_cron;
-use super::json::Json;
 use super::view::{
     self, CadenceKind, ExternalWake, Job, JobFormValues, JobTarget, JobsData, Missed, OsTask,
     Target,
 };
 use lucid_ui_kit::widgets::format::esc;
+use serde_json::Value as Json;
 
 const VIEW: &str = include_str!("../../../../../fixtures/lucid-ui/jobs/view.json");
 
 /// Every case of `name`: `(args, tz, output)`.
 fn cases(name: &str) -> Vec<(Vec<Json>, i32, Json)> {
-    let all = Json::parse(VIEW).expect("view.json parses");
+    let all = serde_json::from_str::<Json>(VIEW).expect("view.json parses");
     let list = all
         .get(name)
-        .and_then(Json::as_arr)
+        .and_then(Json::as_array)
         .unwrap_or_else(|| panic!("no cases for {name}"));
     assert!(!list.is_empty(), "{name} has cases");
     list.iter()
@@ -28,9 +28,9 @@ fn cases(name: &str) -> Vec<(Vec<Json>, i32, Json)> {
             let input = c.get("input").expect("input");
             let args = input
                 .get("args")
-                .and_then(Json::as_arr)
-                .expect("args")
-                .to_vec();
+                .and_then(Json::as_array)
+                .cloned()
+                .expect("args");
             let tz = input
                 .get("tz_offset_min")
                 .and_then(Json::as_i64)
@@ -54,58 +54,47 @@ fn opt_i(j: &Json) -> Option<i64> {
     j.as_i64()
 }
 fn data(j: &Json) -> Option<JobsData> {
-    matches!(j, Json::Obj(_)).then(|| JobsData::from_json(j))
+    j.is_object().then(|| JobsData::from_json(j))
 }
 fn job(j: &Json) -> Option<Job> {
-    matches!(j, Json::Obj(_)).then(|| Job::from_json(j))
+    j.is_object().then(|| Job::from_json(j))
 }
 fn targets(j: &Json) -> Vec<JobTarget> {
-    j.as_arr()
+    j.as_array()
+        .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
         .map(JobTarget::from_json)
         .collect()
 }
 fn jobs(j: &Json) -> Vec<Job> {
-    j.as_arr()
+    j.as_array()
+        .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
         .map(Job::from_json)
         .collect()
 }
 fn strs(v: &[String]) -> Json {
-    Json::Arr(v.iter().map(|s| Json::str(s.as_str())).collect())
+    Json::Array(v.iter().map(|s| Json::from(s.as_str())).collect())
 }
 fn ints(v: &[i64]) -> Json {
-    Json::Arr(v.iter().map(|n| Json::int(*n)).collect())
-}
-
-/// Objects compared regardless of key order.
-fn norm(j: &Json) -> Json {
-    match j {
-        Json::Obj(m) => {
-            let mut m: Vec<(String, Json)> = m.iter().map(|(k, v)| (k.clone(), norm(v))).collect();
-            m.sort_by(|a, b| a.0.cmp(&b.0));
-            Json::Obj(m)
-        }
-        Json::Arr(a) => Json::Arr(a.iter().map(norm).collect()),
-        o => o.clone(),
-    }
+    Json::Array(v.iter().map(|n| Json::from(*n)).collect())
 }
 
 fn values_json(v: &JobFormValues) -> Json {
-    Json::Obj(vec![
-        ("name".into(), Json::str(v.name.as_str())),
-        ("targetLaneId".into(), Json::str(v.target_lane_id.as_str())),
-        ("prompt".into(), Json::str(v.prompt.as_str())),
-        ("kind".into(), Json::str(v.kind.as_str())),
-        ("hhmm".into(), Json::str(v.hhmm.as_str())),
-        ("days".into(), ints(&v.days)),
-        ("cron".into(), Json::str(v.cron.as_str())),
-        ("autoApprove".into(), Json::Bool(v.auto_approve)),
-        ("armed".into(), Json::Bool(v.armed)),
-        ("maxMinutes".into(), Json::int(v.max_minutes)),
-        ("missed".into(), Json::str(v.missed.as_str())),
+    obj(vec![
+        ("name", Json::from(v.name.as_str())),
+        ("targetLaneId", Json::from(v.target_lane_id.as_str())),
+        ("prompt", Json::from(v.prompt.as_str())),
+        ("kind", Json::from(v.kind.as_str())),
+        ("hhmm", Json::from(v.hhmm.as_str())),
+        ("days", ints(&v.days)),
+        ("cron", Json::from(v.cron.as_str())),
+        ("autoApprove", Json::Bool(v.auto_approve)),
+        ("armed", Json::Bool(v.armed)),
+        ("maxMinutes", Json::from(v.max_minutes)),
+        ("missed", Json::from(v.missed.as_str())),
     ])
 }
 
@@ -120,7 +109,8 @@ fn values(j: &Json) -> JobFormValues {
         hhmm: s("hhmm"),
         days: j
             .get("days")
-            .and_then(Json::as_arr)
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
             .map(i)
@@ -164,7 +154,7 @@ fn text_helpers_match_ts() {
     }
     for (a, _, out) in cases("os_task_toast") {
         let o = arg(&a, 0);
-        let os = matches!(o, Json::Obj(_)).then(|| OsTask {
+        let os = o.is_object().then(|| OsTask {
             platform: o.get("platform").map(txt).unwrap_or_default().into(),
             registered: o.get("registered").and_then(Json::as_bool).unwrap_or(false),
             reason: o.get("reason").and_then(Json::as_str).map(str::to_owned),
@@ -180,11 +170,11 @@ fn text_helpers_match_ts() {
 fn tile_matches_ts() {
     for (a, tz, out) in cases("jobs_tile") {
         let got = view::jobs_tile(data(arg(&a, 0)).as_ref(), i(arg(&a, 1)), tz).map(|t| {
-            Json::Obj(vec![
-                ("n".into(), Json::str(t.n)),
-                ("label".into(), Json::str(t.label)),
-                ("attn".into(), Json::Bool(t.attn)),
-                ("tip".into(), Json::str(t.tip)),
+            obj(vec![
+                ("n", Json::from(t.n)),
+                ("label", Json::from(t.label)),
+                ("attn", Json::Bool(t.attn)),
+                ("tip", Json::from(t.tip)),
             ])
         });
         assert_eq!(got.unwrap_or(Json::Null), out, "{a:?} tz {tz}");
@@ -248,7 +238,8 @@ fn hover_matches_ts() {
 fn cadence_matches_ts() {
     for (a, _, out) in cases("cadence_to_cron") {
         let days: Vec<i64> = arg(&a, 2)
-            .as_arr()
+            .as_array()
+            .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
             .map(i)
@@ -259,7 +250,7 @@ fn cadence_matches_ts() {
             &days,
             txt(arg(&a, 3)),
         );
-        assert_eq!(got.map_or(Json::Null, Json::str), out, "{a:?}");
+        assert_eq!(got.map_or(Json::Null, Json::from), out, "{a:?}");
     }
     for (a, tz, out) in cases("next_three") {
         assert_eq!(
@@ -270,11 +261,11 @@ fn cadence_matches_ts() {
     }
     for (a, _, out) in cases("cron_to_cadence") {
         let c = view::cron_to_cadence(txt(arg(&a, 0)));
-        let got = Json::Obj(vec![
-            ("kind".into(), Json::str(c.kind.as_str())),
-            ("hhmm".into(), Json::str(c.hhmm)),
-            ("days".into(), ints(&c.days)),
-            ("cron".into(), Json::str(c.cron)),
+        let got = obj(vec![
+            ("kind", Json::from(c.kind.as_str())),
+            ("hhmm", Json::from(c.hhmm)),
+            ("days", ints(&c.days)),
+            ("cron", Json::from(c.cron)),
         ]);
         assert_eq!(got, out, "{a:?}");
     }
@@ -287,17 +278,17 @@ fn rows_match_ts() {
             &job(arg(&a, 0)).expect("job"),
             (arg(&a, 1).as_bool() == Some(true)).into(),
         );
-        let got = Json::Obj(vec![
-            ("text".into(), Json::str(p.text)),
-            ("class".into(), Json::str(p.class)),
+        let got = obj(vec![
+            ("text", Json::from(p.text)),
+            ("class", Json::from(p.class)),
         ]);
         assert_eq!(got, out);
     }
     for (a, _, out) in cases("os_task_line") {
         let got = view::os_task_line(&job(arg(&a, 0)).expect("job")).map(|o| {
-            Json::Obj(vec![
-                ("registered".into(), Json::Bool(o.registered)),
-                ("text".into(), Json::str(o.text)),
+            obj(vec![
+                ("registered", Json::Bool(o.registered)),
+                ("text", Json::from(o.text)),
             ])
         });
         assert_eq!(got.unwrap_or(Json::Null), out);
@@ -348,7 +339,7 @@ fn wake_and_sheet_match_ts() {
     for (a, _, out) in cases("external_wake_html") {
         let html = txt(&out);
         let w = arg(&a, 0);
-        let w = matches!(w, Json::Obj(_)).then(|| ExternalWake::from_json(w));
+        let w = w.is_object().then(|| ExternalWake::from_json(w));
         let Some(v) = view::external_wake(w.as_ref()) else {
             assert_eq!(html, "");
             continue;
@@ -400,13 +391,13 @@ fn form_matches_ts() {
         );
     }
     for (a, _, out) in cases("job_form_read") {
-        let Json::Obj(m) = arg(&a, 0) else {
+        let Json::Object(m) = arg(&a, 0) else {
             panic!("form map")
         };
         let mut fd: Vec<(&str, &str)> = Vec::new();
         for (k, v) in m {
             match v {
-                Json::Arr(xs) => fd.extend(xs.iter().map(|x| (k.as_str(), txt(x)))),
+                Json::Array(xs) => fd.extend(xs.iter().map(|x| (k.as_str(), txt(x)))),
                 x => fd.push((k.as_str(), txt(x))),
             }
         }
@@ -419,16 +410,10 @@ fn form_matches_ts() {
     for (a, _, out) in cases("job_spec_from") {
         let e = job(arg(&a, 2));
         let got = match view::job_spec_from(&values(arg(&a, 0)), &targets(arg(&a, 1)), e.as_ref()) {
-            Ok(s) => Json::Obj(vec![
-                ("ok".into(), Json::Bool(true)),
-                ("spec".into(), s.to_json()),
-            ]),
-            Err(err) => Json::Obj(vec![
-                ("ok".into(), Json::Bool(false)),
-                ("error".into(), Json::str(err)),
-            ]),
+            Ok(s) => obj(vec![("ok", Json::Bool(true)), ("spec", s.to_json())]),
+            Err(err) => obj(vec![("ok", Json::Bool(false)), ("error", Json::from(err))]),
         };
-        assert_eq!(norm(&got), norm(&out), "{a:?}");
+        assert_eq!(got, out, "{a:?}");
     }
     for (a, _, out) in cases("job_patch") {
         let s = arg(&a, 1);
@@ -446,9 +431,33 @@ fn form_matches_ts() {
             missed: Missed::parse(s.get("missed").map(txt).unwrap_or_default()),
         };
         assert_eq!(
-            norm(&view::job_patch(&job(arg(&a, 0)).expect("job"), &spec)),
-            norm(&out),
+            view::job_patch(&job(arg(&a, 0)).expect("job"), &spec),
+            out,
             "{a:?}"
         );
+    }
+}
+
+fn obj(pairs: Vec<(&str, Json)>) -> Json {
+    Json::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+}
+
+#[test]
+fn huge_wire_times_do_not_panic() {
+    let j = serde_json::json!({
+        "jobs": [{"id": "j1", "name": "far", "prompt": "p", "cron": "0 2 * * *", "armed": true,
+                  "autoApprove": false, "maxMinutes": 60, "missed": "skip", "nextFireAt": i64::MAX,
+                  "history": [{"startedAt": i64::MIN, "endedAt": i64::MAX, "outcome": "ok"}],
+                  "target": {"name": "a", "cwd": "/a"}}],
+        "running": [],
+        "upcoming": [{"at": i64::MAX, "jobId": "j1", "name": "far", "lane": "a", "repo": "r"},
+                     {"at": i64::MIN, "jobId": "j1", "name": "past", "lane": "a", "repo": "r"}],
+    });
+    let d = JobsData::from_json(&j);
+    for now in [0, i64::MAX / 2, -i64::MAX / 2] {
+        let now = now.clamp(-1_000_000_000_000_000, 1_000_000_000_000_000);
+        let _ = view::jobs_tile(Some(&d), now, 330);
+        let _ = view::jobs_hover(&d, now, -300);
+        let _ = view::job_row(&d.jobs[0], now, view::Running::No, 0);
     }
 }

@@ -11,7 +11,6 @@
 //! drawing. The area holds no security policy: the engine decides what may be armed or run.
 
 pub mod cron;
-pub mod json;
 pub mod view;
 
 mod draw;

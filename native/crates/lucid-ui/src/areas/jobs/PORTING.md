@@ -35,6 +35,11 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - The tile hides while no job exists, so the original offers no way to add the first job from the rail. The area shows an "Add a scheduled job" button in that state.
 - Local time is a fixed offset (`tz_offset_min`); `JobsArea::new` uses UTC because std has no local time zone and `lucid-ui` has no date crate. The cron's DST branches (spring gap, fall-back repeat) cannot occur at a fixed offset and are not ported. Dependency candidate: a local-offset source (`time` or `jiff`).
 - The shell has no metrics rail yet, so the area's `ui()` draws the tile and opens the sheet as an egui `Modal` (Esc and backdrop close it, as `#jobsModal` does).
-- `lucid-ui` has no JSON crate; `json.rs` is a minimal private parser and writer. Dependency candidate: `serde_json` (already in the workspace via `lucid-ui-kit`).
 - Icons (calendar, folder, clock, info, pen, trash, bolt) are not drawn: the kit's icons are SVG strings with no egui painter yet. Buttons carry their text labels; the OS task and wake notes use a colored bullet.
 - Name and Prompt are `required` in the form, so the browser refuses an empty submit with its own bubble. The port refuses it too and shows "Please fill out the Name and Prompt fields." inline (the bubble text is the browser's, not the app's). Name keeps `maxlength="80"` as an 80 character cut.
+- `bridge.post()` keeps only `data` and swallows the engine's `error`, so a refused Arm, Disarm, Delete or wake change is silent: the list is redrawn and nothing says why. Kept: no toast.
+- A refused Run now shows only "Job not started / It may be running already.", whatever the engine said. Kept.
+- A refused create or edit shows "The engine refused the job (see the toast)." / "...the change (see the toast)." but no toast exists (post() swallowed it). Kept, text unchanged.
+- Request bodies are written by `serde_json` without `preserve_order`, so keys come out sorted, not in the TS's order. The engine reads them by name.
+- Wire timestamps are clamped to +-1e15 ms on read so time arithmetic cannot overflow on a hostile or corrupt store.
+- The Name field is a plain egui `TextEdit` (it needs the "Nightly ticket triage" placeholder, which the kit's `text_field` cannot show), so it lacks the kit's Cut/Copy/Paste context menu.
