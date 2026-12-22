@@ -347,7 +347,13 @@ fn row_actions(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: 
             .color("red-dim")
             .unwrap_or_else(|| red.gamma_multiply(0.18));
         let r2 = pill(ui, "locked", red, bg, 4);
-        tooltip(r2, trust_tip(r.trust));
+        tooltip(
+            r2,
+            &format!(
+                "The engine does not allow enabling this skill. {}",
+                trust_tip(r.trust)
+            ),
+        );
     }
 }
 
