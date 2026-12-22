@@ -304,6 +304,19 @@ pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
         if auth.is_empty() {
             return Some((scheme, String::new()));
         }
+        // WHATWG file host state: a Windows drive letter ("C:" or "C|") is a path, not a host; any
+        // other ':' or '@' in the host buffer is a failure (no userinfo, no port); only IPv6 may bracket.
+        let b = auth.as_bytes();
+        if b.len() == 2 && b[0].is_ascii_alphabetic() && (b[1] == b':' || b[1] == b'|') {
+            return Some((scheme, String::new()));
+        }
+        if auth.starts_with('[') {
+            if auth.find(']') != Some(auth.len() - 1) {
+                return None;
+            }
+        } else if auth.contains([':', '@']) {
+            return None;
+        }
     } else if special {
         let a = rest.trim_start_matches(['/', '\\']);
         auth = &a[..a.find(['/', '\\', '?', '#']).unwrap_or(a.len())];
@@ -341,7 +354,7 @@ pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
         return None;
     }
     if host.is_empty() {
-        return if special && scheme != "file" {
+        return if (special && scheme != "file") || (!special && !auth.is_empty()) {
             None
         } else {
             Some((scheme, String::new()))
