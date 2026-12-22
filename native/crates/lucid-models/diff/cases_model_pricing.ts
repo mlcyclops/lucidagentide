@@ -35,6 +35,10 @@ const IDS: string[] = [
   "anthropic/claude-sonnet-5-5", "amazon-bedrock/global.anthropic.claude-sonnet-5-5", "google-vertex/claude-sonnet-5-5@default",
   "openrouter/anthropic/claude-sonnet-5.5", "claude-sonnet-5-5", "anthropic/claude-sonnet-5", "anthropic/claude-sonnet-4-6",
   "anthropic/claude-sonnet-5-50",
+  // the Claude release row: 5.6, releases newer than the table, a small-tier marker, a gateway spelling
+  "anthropic/claude-opus-5-6", "openrouter/anthropic/claude-opus-5.6", "google-vertex/claude-opus-5-6@default", "claude-opus-5-6:batch",
+  "anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-7", "anthropic/claude-opus-6", "anthropic/claude-mythos-6", "anthropic/claude-opus-5-7-mini",
+  "asksage-anthropic/google-claude-fable-5",
   // pro
   "google/gemini-3.1-pro-preview", "pro", "pro_x", "prox", "x.pro.y", "gemini-4-argon-pro", "gpt-6.2-astra-pro",
   // o3 / o4
