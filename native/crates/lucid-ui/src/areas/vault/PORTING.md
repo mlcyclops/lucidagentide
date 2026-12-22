@@ -114,8 +114,6 @@ Filled in per PR below as each screen lands.
   `NotStarted` reads "the engine could not be reached".
 - No icons; the remove button is a cross icon button named "Remove this destination". The form
   header reads "+ {title}" and is an expandable button.
-- The "Saving..." label is drawn while a save is in flight; the tests' fake engine replies at once,
-  so no test sees it.
 
 ### PR 4: Agent secret request dialog
 

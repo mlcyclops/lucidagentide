@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::accesskit::Role;
 use egui::{Key, ScrollArea, Vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::vault::dest_card::DestCard;
 use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Requests};
@@ -54,13 +54,31 @@ fn view(installed: bool, rows: &str) -> String {
 type Reply = Result<String, EngineError>;
 
 /// Records calls and answers each path from a queue; a path with one reply left keeps giving it.
-#[derive(Debug, Default, Clone)]
+/// Paths in `hold` keep their replies pending until the test takes and answers them.
+#[derive(Default, Clone)]
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
     replies: Arc<Mutex<HashMap<String, VecDeque<Reply>>>>,
+    hold: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<Vec<(EngineReply, Reply)>>>,
+}
+
+impl std::fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeEngine")
+    }
 }
 
 impl FakeEngine {
+    fn hold(&self, paths: &[&str]) {
+        *self.hold.lock().expect("lock") = paths.iter().map(|p| (*p).to_owned()).collect();
+    }
+
+    /// Takes the held replies, oldest first, without answering them.
+    fn take_held(&self) -> Vec<(EngineReply, Reply)> {
+        std::mem::take(&mut *self.held.lock().expect("lock"))
+    }
+
     fn reply(&self, path: &str, body: &str) {
         self.replies
             .lock()
@@ -96,8 +114,13 @@ impl Engine for FakeEngine {
             }
         }
         .unwrap_or(Err(EngineError::NotStarted));
+        let hold = self.hold.lock().expect("lock").contains(&call.path);
         self.calls.lock().expect("lock").push(call);
-        reply(r);
+        if hold {
+            self.held.lock().expect("lock").push((reply, r));
+        } else {
+            reply(r);
+        }
     }
 
     fn is_running(&self) -> bool {
@@ -485,6 +508,43 @@ fn auth_select_shows_client_fields_and_empty_vault_hint() {
 }
 
 #[test]
+fn busy_labels_show_until_the_reply() {
+    let (mut h, engine) = rows_open();
+    engine.reply(
+        "/api/vault/destinations/check",
+        r#"{"ok":true,"data":{"ok":true,"detail":"fake reachable"}}"#,
+    );
+    engine.reply(
+        "/api/vault/destinations/list",
+        r#"{"ok":true,"data":{"ok":true,"items":[],"unmapped":0,"detail":"ok"}}"#,
+    );
+    engine.hold(&[
+        "/api/vault/destinations/check",
+        "/api/vault/destinations/list",
+    ]);
+    click(&mut h, "Test", 0);
+    click(&mut h, "Contents", 1);
+    assert!(
+        h.get_by_role_and_label(Role::Button, "Testing\u{2026}")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.get_by_role_and_label(Role::Button, "Reading\u{2026}")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert_eq!(h.get_all_by_role_and_label(Role::Button, "Test").count(), 1);
+    for (reply, r) in engine.take_held() {
+        reply(r);
+    }
+    h.run();
+    assert!(h.query_by_label("Testing\u{2026}").is_none());
+    h.get_by_label("fake reachable");
+    assert_eq!(h.get_all_by_role_and_label(Role::Button, "Test").count(), 2);
+}
+
+#[test]
 fn debug_prints_no_names_or_fields() {
     let (mut h, _) = rows_open();
     click(&mut h, "Edit", 1);
@@ -492,6 +552,68 @@ fn debug_prints_no_names_or_fields() {
     for s in ["Fake", "fake", "key:", "dest-"] {
         assert!(!dbg.contains(s), "{dbg}");
     }
+}
+
+#[test]
+fn stale_load_pair_is_dropped_after_a_newer_refresh() {
+    let (mut h, engine) = rows_open();
+    // The older load answers with the rows, the newer one with the add-on gone.
+    engine.reply("/api/vault/destinations", &view(false, "[]"));
+    engine.reply(
+        "/api/vault/destinations/auto-backup",
+        r#"{"ok":true,"data":{"id":"dest-1","name":"Fake Team KV","kind":"azure-kv","config":{},"addedAt":1}}"#,
+    );
+    engine.hold(&["/api/vault/destinations", "/api/vault/list"]);
+    // Each toggle lands and asks for a refresh: two load pairs go out.
+    for nth in [0, 1] {
+        h.get_all_by_label("Auto-backup new secrets to this destination")
+            .nth(nth)
+            .expect("checkbox")
+            .click();
+        h.run();
+    }
+    let mut held = engine.take_held();
+    assert_eq!(held.len(), 4, "two view + list pairs pending");
+    let older: Vec<_> = held.drain(..2).collect();
+    for (reply, r) in held {
+        reply(r);
+    }
+    h.run();
+    h.get_by_label_contains("Enterprise add-on not installed.");
+    for (reply, r) in older {
+        reply(r);
+    }
+    h.run();
+    h.get_by_label_contains("Enterprise add-on not installed.");
+    assert!(
+        h.query_by_label("Test").is_none(),
+        "the stale pair was dropped"
+    );
+}
+
+#[test]
+fn save_shows_saving_and_stays_disabled_until_the_reply() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, Some(&view(true, "[]")));
+    engine.reply(
+        "/api/vault/destinations/save",
+        r#"{"ok":false,"error":"invalid destination: a name of 1-80 characters is required"}"#,
+    );
+    engine.hold(&["/api/vault/destinations/save"]);
+    click(&mut h, "Add an Azure Key Vault destination", 0);
+    click(&mut h, "Save destination", 0);
+    assert!(
+        h.get_by_role_and_label(Role::Button, "Saving\u{2026}")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(h.query_by_label("Save destination").is_none());
+    assert!(h.state().toasts.is_empty(), "no toast before the reply");
+    for (reply, r) in engine.take_held() {
+        reply(r);
+    }
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Save destination");
+    assert_eq!(last_toast(&h).title, "Destination not saved");
 }
 
 fn rows_evidence(theme: &str, size: Vec2, name: &str) {

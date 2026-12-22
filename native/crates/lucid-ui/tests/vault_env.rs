@@ -132,7 +132,7 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
             apply(ui.ctx(), w.palette);
             let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
             if let Some(ws) = w.offer.take() {
-                w.card.offer(&actx, &ws);
+                w.card.offer(ui.ctx(), &actx, &ws);
             }
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
@@ -521,4 +521,60 @@ fn snapshot_committed_and_write_block() {
 fn snapshot_offer() {
     let (mut h, _) = offered(SCAN);
     evidence("SETTINGS-690-offer-dark-wide-after", &mut h);
+}
+
+#[test]
+fn rescan_after_import_waits_for_a_scan_in_flight() {
+    let (mut h, engine) = scanned("lucid-dark", WIDE, SCAN);
+    *engine.hold.lock().expect("lock") = Some(SCAN_PATH.into());
+    click(&mut h, "Scan .env");
+    engine.reply(IMPORT_PATH, IMPORTED);
+    click(&mut h, "Import selected");
+    assert_eq!(
+        engine.paths(),
+        [SCAN_PATH, SCAN_PATH, IMPORT_PATH],
+        "rescan waits"
+    );
+    let held = engine.held.lock().expect("lock").pop().expect("held");
+    held(Ok(SCAN.into()));
+    h.run();
+    assert_eq!(
+        engine.paths(),
+        [SCAN_PATH, SCAN_PATH, IMPORT_PATH, SCAN_PATH],
+        "the post-import rescan runs once the earlier scan lands"
+    );
+}
+
+#[test]
+fn offer_before_any_frame_repaints_and_lands() {
+    let engine = FakeEngine::default();
+    *engine.hold.lock().expect("lock") = Some(SCAN_PATH.into());
+    let req = Requests::default();
+    let pal = palette("lucid-dark").expect("theme");
+    let ectx = egui::Context::default();
+    let mut card = EnvCard::new();
+    for _ in 0..4 {
+        ectx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+    }
+    assert!(!ectx.has_requested_repaint(), "settled");
+    card.offer(
+        &ectx,
+        &AreaCtx::new(pal, &req, &engine),
+        "/home/dev/projects/fake-shop",
+    );
+    let held = engine.held.lock().expect("lock").pop().expect("held");
+    held(Ok(SCAN.into()));
+    assert!(ectx.has_requested_repaint(), "the reply repaints");
+    ectx.run_ui(egui::RawInput::default(), |ui| {
+        card.ui(ui, &AreaCtx::new(pal, &req, &engine));
+    })
+    .textures_delta
+    .clear();
+    let t = req.take_toasts();
+    assert_eq!(
+        t.first().map(|t| t.title.as_str()),
+        Some("This workspace has a .env file")
+    );
 }
