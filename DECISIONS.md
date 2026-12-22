@@ -30150,3 +30150,20 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+## ADR-0839: P-MODEL.14, a reviewer subagent runs on a different provider than the session that starts it (2026-12-21)
+
+**Status.** Proposed. Accepted when its pull request merges.
+
+**Context.** The owner found reviewers running on Claude Fable 5.2 although the chat was on Opus and nobody had picked Fable. omp's `reviewer` agent does not follow the session model: it uses the `slow` role, a built-in ranked list, and GPT-5.6 Sol, first on that list, had left the Codex catalog, so reviews fell through to Fable. In 14 days, 115 of the 119 reviewer spawns that could be traced ran on Fable, from Opus and Astra sessions alike. `task.agentModelOverrides.reviewer` fixes the list, but it is one list for every session: with "Astra, then Opus", an Astra session is reviewed by Astra. The owner wants Opus reviewed by Astra and Astra reviewed by Opus. omp has no setting for that.
+
+**Decision.**
+1. `harness/omp/reviewer_route_extension.ts` handles omp's `before_subagent_spawn` for the `reviewer` agent only. In a list of models the user set, the candidates on the session's own provider move to the end. Nothing is added or dropped, so the own provider stays the fallback. A role list (omp's built-in `slow`, or the Gemini roles of ADR-0448) is left as it is.
+2. The master session and every fleet lane load it (`reviewerRouteArgs`, `desktop/acp_backend.ts`).
+3. It is not loaded under AskSage lockdown or any managed model restriction, the same clamps as per-call model choice (ADR-0602). Moving a candidate up the list can promote a model the organization forbids.
+4. It is TypeScript in the harness, and stays so after the Rust desktop app (ADR-R001 on `staging/rust-integration`): omp extensions run inside omp, and that branch takes engine changes only by merging `master`. No Rust crate or parity row changes.
+
+**Not adopted.** A LUCID default reviewer list: this increment changes nothing for a user who has not set `task.agentModelOverrides.reviewer`, so their reviews still follow omp's `slow` list (GPT-5.6 Sol, then Fable 5.2). Choosing a default for everyone decides which subscription pays for reviews, so it is its own decision. Also not adopted: matching by model family across providers (a Codex session and an OpenAI API-key candidate count as two providers), and the `lucid acp` and `lucid tui` launchers, which load only the gates and sign-in extensions.
+
+**Proof.** `make demo-P-MODEL.14`: the order in both directions, the lists left alone, omp's own extension runner in a mock-model session (a user's reviewer list reordered, a role list and `task` untouched), and the engine's loading rule with and without lockdown and each managed restriction. Live on omp 19.6.0, over ACP with the real `fleetLaneArgv` and the list "Astra 6.3, then Opus 5.6": an Astra lane's reviewer ran on Opus 5.6, and on Astra with only this extension taken out of the argv. omp 19.8.7 (P-MODEL.13) has the same event.
+
+**Consequences.** A user who sets the list gets a second provider's view on every review, and pays that provider for it. A session already open keeps its old behavior until it restarts, because extensions load at spawn.
