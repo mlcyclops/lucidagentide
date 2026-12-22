@@ -12,21 +12,26 @@ Electron location is one of the files above, or it describes a screen those file
 | PR | Screen | Rows | Count |
 |---|---|---|---|
 | 1 | Credential vault card: status, list, rotate, remove, backup, restore | SETTINGS-563, 564, 566 to 600, 602 to 612; SHELL-074 | 49 |
-| 2 | Import from .env card and the one-time offer | SETTINGS-661, 663 to 680, 683 to 687, 690, 691 | 26 |
+| 2 | Import from .env card and the one-time offer | SETTINGS-661, 663 to 680, 683 to 687, 690, 691; APPC-188, APPD-338 | 28 |
 | 3 | Vault destinations (Enterprise) card | SETTINGS-620, 622 to 636, 638 to 643, 645 to 658 | 36 |
 | 4 | Agent secret request dialog (`request_secret`) | SETTINGS-132 to 143, 146, 148 to 155, 157, 158; APPA-360, APPA-383, APPD-640 | 26 |
 
-Taken: 137 rows. Inventory ids skip some numbers (SETTINGS-156, 601, 613 and others do not exist).
+Taken: 139 rows. Screen 1 shipped as two PRs (#954 pure layer, #955 card). Inventory ids skip some numbers (SETTINGS-156, 601, 613 and others do not exist).
 
 ## Not taken (another owner)
 
-- APPC-188 (the .env offer as wired in app.ts) closes together with SETTINGS-690 in PR 2.
 - Settings search keywords (SETTINGS-565, 621, 662) and the Overview tile (SETTINGS-615 to 619): the
   `settings` area owns the search index and the Overview.
 - Engine behaviors with no window surface (SETTINGS-144, 145, 147, 614, 637, 644, 659, 660): the engine
   stays TypeScript; the Rust UI shows what it reports.
 - Vault rows wired from other screens (provider keys, whitelist credentials, git tokens, Meeting Hub,
   Figma): those screens' areas (`providers`, `settings`, `repo_git`, `remote`, `design`).
+
+## Row status
+
+Rows of the chain table are done, with a test in `tests/vault_*.rs`, except:
+
+- Partial: SETTINGS-597, 603, 604 and SHELL-074 (no native file dialog; a path field stands in, `rfd` is the candidate); SETTINGS-690, 691 and APPC-188 (offer hook not called by any workspace event yet; Review on an inline banner).
 
 ## Quirks kept
 
@@ -61,3 +66,28 @@ Filled in per PR below as each screen lands.
 - Restore clears its passphrase when the request is sent, not when the reply lands; same end state.
 - Back up now clears both passphrase fields (and the meter) when the request is sent; the original
   clears them only after the file is saved, keeping them on a failure.
+
+### PR 2: Import from .env card
+
+- Review and Not now for the one-time offer sit on an inline banner under the card header (title,
+  text, two buttons); the original puts them on the toast, and the kit's toasts have no actions. The
+  toast keeps the original's info tone, text and 15 s timeout. Review opens the card and runs the
+  scan; it does not open Settings or scroll, the banner is already inside Settings.
+  `VaultArea::offer_env_import` is the hook; nothing calls it until the workspace area raises a
+  "workspace opened" event (SETTINGS-690, 691 and APPC-188 partial).
+- The once-per-workspace memory lasts for this run only. The original also keeps
+  `lucid.vaultEnvOffered` in localStorage (last 200 workspaces); the Rust UI has no store for it yet.
+- "until {time}" in the "Secrets written to the file" toast is UTC, en-US `h:mm:ss AM/PM`; the
+  original's `toLocaleTimeString` follows the OS time zone and locale.
+- Each button is disabled until its own reply lands. Import stops being busy when the import reply
+  lands; the rescan then disables only Scan (the original keeps Import disabled through the rescan).
+- A reply that is not an envelope, or a scan or import reply of the wrong shape, reads "the engine
+  answered with something this build cannot read"; the original names the HTTP status or renders the
+  bad data. An unreachable engine reads the panel's own "the engine did not answer".
+- The duration dropdown's accessible name is "Duration"; the original select has no label.
+- Every rescan resets the blank and `.gitignore` boxes and re-ticks the default rows, as the
+  original's re-render does. The "Write .env temporarily" block stays as the user left it.
+- No icons on buttons or notes.
+- Golden fixtures compare the original's markup as visible text runs plus which boxes are ticked,
+  disabled or "Replace my saved ..." boxes. The offer, write and blank toast texts live in
+  `vault_env_panel.ts`, not the pure module, so `tests/vault_env.rs` checks them instead.

@@ -5,6 +5,8 @@
 //! [`view`] is the pure layer (list shape, parser, texts); [`VaultArea`] draws the card.
 
 mod card;
+pub mod env_card;
+pub mod env_view;
 pub mod view;
 
 pub use card::VaultArea;

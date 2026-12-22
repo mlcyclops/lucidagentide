@@ -24,6 +24,7 @@ use lucid_ui_kit::widgets::{
 };
 
 use super::super::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineError};
+use super::env_card::EnvCard;
 use super::view::{
     EMPTY, UNREADABLE_LIST, VaultList, VaultMeta, backup_desc, dates_line, kind_label, last4_badge,
     list_from, load_error, passphrase_strength, remove_desc, restore_summary, rotate_error_desc,
@@ -42,6 +43,8 @@ const ROTATE_TIP: &str = "Rotate|Replace the stored value in place. The referenc
 const REMOVE_TIP: &str = "Remove|Delete this secret from the vault. Anything that uses it stops working until it is entered again.";
 const LAST4_TIP: &str = "Last 4|Only the last four characters are ever shown.";
 const HEADER_H: f32 = 34.0;
+/// Space between two Settings cards of the area.
+const SECTION_GAP: f32 = 12.0;
 /// The header's sub line before the list arrives (`app.ts` `setSkel`): no count yet.
 const LOADING_SUB: &str = "names only \u{b7} encrypted backup";
 
@@ -138,6 +141,7 @@ pub struct VaultArea {
     rs_result: String,
     rs_pending: Option<String>,
     rs_busy: bool,
+    env: EnvCard,
 }
 
 // Field contents never print: a typed value or passphrase must not reach a log.
@@ -154,6 +158,7 @@ impl fmt::Debug for VaultArea {
             .field("confirming_remove", &self.confirm_remove.is_some())
             .field("backup_busy", &self.bk_busy)
             .field("restore_busy", &self.rs_busy)
+            .field("env", &self.env)
             .finish_non_exhaustive()
     }
 }
@@ -183,7 +188,14 @@ impl VaultArea {
             rs_result: String::new(),
             rs_pending: None,
             rs_busy: false,
+            env: EnvCard::new(),
         }
+    }
+
+    /// Offers once per workspace to move its `.env` into the vault (the Import from .env card's
+    /// one-time offer); call it when a workspace opens.
+    pub fn offer_env_import(&mut self, ctx: &AreaCtx<'_>, workspace: &str) {
+        self.env.offer(ctx, workspace);
     }
 
     /// Open or collapse the card (the Settings overlay keeps the user's choice).
@@ -734,6 +746,8 @@ impl Area for VaultArea {
             if self.open {
                 self.body(ui, &ectx, ctx);
             }
+            ui.add_space(SECTION_GAP);
+            self.env.ui(ui, ctx);
         });
         self.rotate_popover(&ectx, ctx);
     }
