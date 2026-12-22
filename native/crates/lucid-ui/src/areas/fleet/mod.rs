@@ -199,6 +199,9 @@ impl Area for FleetArea {
         }
         // The review dialog takes Esc before the dock reads it as minimize.
         self.review.ui(ui, ctx);
+        if self.fleet.offline {
+            self.agents.lanes_loaded = agents::LanesLoaded::Yes;
+        }
         self.agents.ui(ui, ctx, self.fleet.last.as_ref());
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {

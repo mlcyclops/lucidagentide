@@ -400,7 +400,7 @@ fn card_head(
                     chip.response.on_hover_text(&lane.cwd);
                 }
                 super::review::changes_button(ui, &lane.id, shown_name);
-                super::lane::ring(ui, p, lane);
+                super::lane::ring(ui, p, lanes, lane);
                 super::lane::copy_all_button(ui, lanes, lane);
             });
             // The status, in words a glance reads; the TS says it with the LED and the border

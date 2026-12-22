@@ -450,3 +450,25 @@ fn fleet_dock_board_limit_disables_add() {
     h.run();
     assert!(h.get_by_label("+ Board").accesskit_node().is_disabled());
 }
+
+#[test]
+fn fleet_dock_focus_grip_drag_never_reorders_later() {
+    const FOCUS_API: &str =
+        include_str!("../../../fixtures/lucid-ui/fleet/dock/boards_focus_api.json");
+    let mut h = harness("lucid-dark", WIDE, FOCUS_API);
+    // Drag the large card's grip (migrations, lane-4) in Focus one and let go.
+    let from = h.get_by_label("Drag to reorder").rect().center();
+    h.hover_at(from);
+    h.drag_at(from);
+    h.step();
+    h.hover_at(from + egui::vec2(60.0, 40.0));
+    h.step();
+    h.drop_at(from + egui::vec2(60.0, 40.0));
+    h.run();
+    // A later, unrelated click (a tab, above the grid: "make it first") moves nothing.
+    h.get_by_label("Backend").click();
+    h.run();
+    let api = h.get_by_label("api-server").rect().left();
+    let db = h.get_by_label("migrations").rect().left();
+    assert!(api < db, "api-server still leads: {api} vs {db}");
+}

@@ -78,6 +78,9 @@ struct Module {
     confirm_remove: bool,
     /// The message line (`showMsg`).
     msg: Option<String>,
+    /// The pointer has been over the tile or module since it opened: only then does leaving
+    /// arm the close grace (TS arms it on `pointerout` from a zone).
+    entered: bool,
 }
 
 impl Module {
@@ -102,6 +105,16 @@ struct AddFlow {
     purpose: Option<Purpose>,
     /// Select the name field once when step 2 opens.
     select_name: bool,
+}
+
+/// Whether the first fleet poll has answered (`lanesLoaded`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum LanesLoaded {
+    /// Not yet: nothing merges.
+    #[default]
+    No,
+    /// It answered, success or failure.
+    Yes,
 }
 
 /// The rail's state, kept on the Fleet area.
@@ -135,6 +148,8 @@ pub(super) struct Agents {
     focus: Option<String>,
     /// The tile being dragged and the pointer y it started at.
     drag: Option<(String, f32)>,
+    /// Whether the first fleet poll answered, success or failure (`lanesLoaded`).
+    pub(super) lanes_loaded: LanesLoaded,
     /// Each tile's rect last frame, the add tile last; the popouts anchor on them.
     tile_rects: Vec<egui::Rect>,
     /// Take over asked while Main is busy: the agent id the busy sheet is open for.
@@ -169,19 +184,21 @@ impl Agents {
             self.doc = store::load_doc(doc.as_deref());
             self.shown = geom::read_view(view.as_deref());
         }
-        self.lanes_from(status, now);
         if self.shown {
             self.poll(now, ctx);
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
         }
-        self.land(ui.ctx(), ctx);
+        self.land(ui.ctx(), ctx, status, now);
         view::draw(ui, ctx, self, now);
     }
 
-    /// Reads the lanes and plays the ring for turns that ended (`pollLanes`, `ring`).
-    fn lanes_from(&mut self, status: Option<&FleetStatus>, now: f64) {
-        let Some(st) = status else { return };
+    /// Reads the lanes and plays the ring for turns that ended (`pollLanes`, `ring`). True when
+    /// the lanes changed.
+    fn lanes_from(&mut self, status: Option<&FleetStatus>, now: f64) -> bool {
+        let Some(st) = status else { return false };
+        let first = self.lanes_loaded == LanesLoaded::No;
+        self.lanes_loaded = LanesLoaded::Yes;
         let lanes: Vec<LaneLike> = st
             .lanes
             .iter()
@@ -192,8 +209,8 @@ impl Agents {
                 turns: l.turns,
             })
             .collect();
-        if lanes == self.lanes && self.memo.is_some() {
-            return;
+        if lanes == self.lanes && !first {
+            return false;
         }
         self.lane_names = st
             .lanes
@@ -211,6 +228,7 @@ impl Agents {
             self.memo = None;
         }
         self.lanes = lanes;
+        true
     }
 
     /// The tile's racing ring, deduped per folder (`ring`, `noteTurnEnd`).
@@ -258,7 +276,14 @@ impl Agents {
     }
 
     /// Lands replies and folds the sources in (`sync`).
-    fn land(&mut self, egui_ctx: &Context, ctx: &AreaCtx<'_>) {
+    fn land(
+        &mut self,
+        egui_ctx: &Context,
+        ctx: &AreaCtx<'_>,
+        status: Option<&FleetStatus>,
+        now: f64,
+    ) {
+        let lanes_changed = self.lanes_from(status, now);
         let (ws, busy, activated) = {
             let mut i = lock(&self.inbox);
             (
@@ -267,6 +292,8 @@ impl Agents {
                 std::mem::take(&mut i.activated),
             )
         };
+        // Only a landed reply or a lane change can change the merge (TS: once per tick).
+        let landed = lanes_changed || ws.is_some() || busy.is_some();
         if let Some((main, recent)) = ws {
             self.main = main;
             self.recent = Some(recent);
@@ -277,7 +304,11 @@ impl Agents {
         if let Some(id) = self.queued.on_turn_end(self.main_busy) {
             self.start(ctx, &id, Activate::Takeover);
         }
-        if let Some(recent) = &self.recent {
+        // `lanesLoaded`: nothing merges before the first fleet poll answered, or lane-only Agents
+        // would drop out and re-enter at the top.
+        if let (true, true, Some(recent)) =
+            (landed, self.lanes_loaded == LanesLoaded::Yes, &self.recent)
+        {
             let lanes = store::lane_source_folders(&self.lanes);
             let next = store::merge_sources(
                 &self.doc,
@@ -289,8 +320,12 @@ impl Agents {
             );
             self.commit(egui_ctx, next);
         }
-        self.working =
-            store::working_folders(self.main.as_deref().filter(|_| self.main_busy), &self.lanes);
+        if landed {
+            self.working = store::working_folders(
+                self.main.as_deref().filter(|_| self.main_busy),
+                &self.lanes,
+            );
+        }
         for (id, kind, failed) in activated {
             self.activated(ctx, &id, kind, failed);
         }
