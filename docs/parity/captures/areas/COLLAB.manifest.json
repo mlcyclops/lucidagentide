@@ -328,14 +328,6 @@
           }
         },
         {
-          "do": "click",
-          "target": {
-            "role": "checkbox",
-            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
-            "selector": "#shareServeToggle"
-          }
-        },
-        {
           "do": "settle",
           "seconds": 3
         }
@@ -532,7 +524,12 @@
         "APPD-065",
         "APPD-098",
         "APPD-112",
-        "APPD-101"
+        "APPD-101",
+        "APPD-064",
+        "APPD-068",
+        "APPD-082",
+        "APPD-301",
+        "APPD-081"
       ],
       "title": "Start a view-only share: invite link, desktop link, QR",
       "setup": [
@@ -1039,7 +1036,8 @@
       "id": "COLLAB-SHARE-STOP",
       "rows": [
         "COLLAB-075",
-        "APPD-117"
+        "APPD-117",
+        "APPD-069"
       ],
       "title": "Stop sharing",
       "setup": [
@@ -2012,7 +2010,9 @@
         "COLLAB-091",
         "COLLAB-274",
         "APPD-131",
-        "APPD-135"
+        "APPD-135",
+        "APPD-084",
+        "APPD-114"
       ],
       "title": "Edit guest sends a prompt; host runs it; both transcripts stream",
       "setup": [
@@ -2920,7 +2920,8 @@
         "APPD-118",
         "APPD-061",
         "APPD-055",
-        "COLLAB-073"
+        "COLLAB-073",
+        "APPD-053"
       ],
       "title": "Relay setup form: save, then change relay",
       "setup": [
@@ -3186,7 +3187,7 @@
           "seconds": 1
         }
       ],
-      "still_at": 4,
+      "still_at": 5,
       "annotate": {
         "target": {
           "role": "dialog",
@@ -3205,7 +3206,7 @@
         "APPB-473",
         "APPD-154"
       ],
-      "title": "Meetings panel with a Hub that is not paired",
+      "title": "Meetings panel with a Hub that is not paired (with the fixture hub)",
       "setup": [],
       "steps": [
         {
@@ -3248,15 +3249,16 @@
           "name": "Six-digit pairing code",
           "selector": "#meetPairCode"
         },
-        "caption": "Not paired: six-digit code field strips non-digits; Pair and Open the Hub"
+        "caption": "Not paired: six-digit code field strips non-digits; Pair and Open the Hub (fixture hub)"
       }
     },
     {
       "id": "COLLAB-MEETINGS-PAIR-SHORT",
       "rows": [
-        "APPB-474"
+        "APPB-474",
+        "COLLAB-285"
       ],
-      "title": "Pair with fewer than six digits",
+      "title": "Pair with fewer than six digits (with the fixture hub)",
       "setup": [],
       "steps": [
         {
@@ -3307,7 +3309,7 @@
           "name": "Pair",
           "selector": "#meetPairGo"
         },
-        "caption": "Fewer than six digits: a Six digits toast explains"
+        "caption": "Fewer than six digits: a Six digits toast explains (fixture hub)"
       }
     },
     {
@@ -3315,7 +3317,7 @@
       "rows": [
         "APPB-475"
       ],
-      "title": "Pair with a wrong code",
+      "title": "Pair with a wrong code (with the fixture hub)",
       "setup": [],
       "steps": [
         {
@@ -3366,7 +3368,7 @@
           "name": "Pair",
           "selector": "#meetPairGo"
         },
-        "caption": "A wrong code is refused with the Hub's message"
+        "caption": "A wrong code is refused with the Hub's message (fixture hub)"
       }
     },
     {
@@ -3381,7 +3383,7 @@
         "APPD-154",
         "APPA-144"
       ],
-      "title": "Pair with the Hub: list and upcoming meeting",
+      "title": "Pair with the Hub: list and upcoming meeting (with the fixture hub)",
       "setup": [],
       "steps": [
         {
@@ -3440,7 +3442,7 @@
           "role": "searchbox",
           "name": "Search meetings"
         },
-        "caption": "Paired: upcoming meeting card and the meeting list"
+        "caption": "Paired: upcoming meeting card and the meeting list (fixture hub)"
       }
     },
     {
@@ -3453,7 +3455,7 @@
         "APPD-155",
         "APPA-146"
       ],
-      "title": "Open a meeting: summary, decisions, action items",
+      "title": "Open a meeting: summary, decisions, action items (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -3538,7 +3540,7 @@
           "name": "meeting row 0",
           "selector": "[data-meet-open$=\"_0.json\"]"
         },
-        "caption": "Meeting detail: Summary, Decisions and Action items"
+        "caption": "Meeting detail: Summary, Decisions and Action items (fixture hub)"
       }
     },
     {
@@ -3548,7 +3550,7 @@
         "APPB-471",
         "APPD-156"
       ],
-      "title": "Mark an action item done",
+      "title": "Mark an action item done (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -3645,7 +3647,7 @@
           "name": "Mark done in the Meeting Hub",
           "selector": "[data-meet-todo]"
         },
-        "caption": "Action item marked done in the Hub"
+        "caption": "Action item marked done in the Hub (fixture hub)"
       }
     },
     {
@@ -3653,7 +3655,7 @@
       "rows": [
         "COLLAB-242"
       ],
-      "title": "Meeting with no extracted notes",
+      "title": "Meeting with no extracted notes (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -3738,7 +3740,7 @@
           "name": "meeting row 1",
           "selector": "[data-meet-open$=\"_1.json\"]"
         },
-        "caption": "The Hub extracted no notes for this meeting"
+        "caption": "The Hub extracted no notes for this meeting (fixture hub)"
       }
     },
     {
@@ -3747,7 +3749,7 @@
         "COLLAB-241",
         "APPB-470"
       ],
-      "title": "Meeting detail the Hub cannot open",
+      "title": "Meeting detail the Hub cannot open (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -3832,7 +3834,7 @@
           "name": "meeting row 2",
           "selector": "[data-meet-open$=\"_2.json\"]"
         },
-        "caption": "Detail fetch error is shown in the detail pane"
+        "caption": "Detail fetch error is shown in the detail pane (fixture hub)"
       }
     },
     {
@@ -3841,7 +3843,7 @@
         "COLLAB-240",
         "APPB-470"
       ],
-      "title": "Meeting detail with a locked Hub vault",
+      "title": "Meeting detail with a locked Hub vault (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -3926,7 +3928,7 @@
           "name": "meeting row 3",
           "selector": "[data-meet-open$=\"_3.json\"]"
         },
-        "caption": "Locked vault: the detail asks to unlock the Hub"
+        "caption": "Locked vault: the detail asks to unlock the Hub (fixture hub)"
       }
     },
     {
@@ -3936,7 +3938,7 @@
         "APPA-143",
         "APPD-153"
       ],
-      "title": "Search meetings",
+      "title": "Search meetings (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -4027,7 +4029,7 @@
           "role": "searchbox",
           "name": "Search meetings"
         },
-        "caption": "Search narrows the list after a short debounce"
+        "caption": "Search narrows the list after a short debounce (fixture hub)"
       }
     },
     {
@@ -4035,7 +4037,7 @@
       "rows": [
         "COLLAB-234"
       ],
-      "title": "Search with no match",
+      "title": "Search with no match (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -4126,7 +4128,7 @@
           "role": "searchbox",
           "name": "Search meetings"
         },
-        "caption": "No meeting matches the query"
+        "caption": "No meeting matches the query (fixture hub)"
       }
     },
     {
@@ -4134,7 +4136,7 @@
       "rows": [
         "COLLAB-236"
       ],
-      "title": "More meetings than one page",
+      "title": "More meetings than one page (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -4225,7 +4227,7 @@
           "role": "searchbox",
           "name": "Search meetings"
         },
-        "caption": "Showing 50 of 80: narrow the search"
+        "caption": "Showing 50 of 80: narrow the search (fixture hub)"
       }
     },
     {
@@ -4234,7 +4236,7 @@
         "COLLAB-230",
         "APPB-465"
       ],
-      "title": "Hub vault locked: metadata only",
+      "title": "Hub vault locked: metadata only (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -4325,7 +4327,7 @@
           "role": "searchbox",
           "name": "Search meetings"
         },
-        "caption": "Locked vault: rows are metadata only"
+        "caption": "Locked vault: rows are metadata only (fixture hub)"
       }
     },
     {
@@ -4334,7 +4336,7 @@
         "COLLAB-231",
         "APPB-463"
       ],
-      "title": "Hub answers with an error",
+      "title": "Hub answers with an error (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -4425,7 +4427,7 @@
           "role": "searchbox",
           "name": "Search meetings"
         },
-        "caption": "Hub error notice in the list"
+        "caption": "Hub error notice in the list (fixture hub)"
       }
     },
     {
@@ -4437,7 +4439,7 @@
         "APPD-152",
         "APPB-460"
       ],
-      "title": "Refresh and close the Meetings panel",
+      "title": "Refresh and close the Meetings panel (with the fixture hub)",
       "setup": [
         {
           "do": "click",
@@ -4532,7 +4534,2886 @@
           "role": "button",
           "name": "Meetings"
         },
-        "caption": "Meetings closed: chat and its rail return"
+        "caption": "Meetings closed: chat and its rail return (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-RAISE",
+      "rows": [
+        "COLLAB-056"
+      ],
+      "title": "Clicking the Share dock raises it above the Fleet dock",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "LUCID Fleet - local and remote agents"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Session Share",
+            "selector": ".share-dock-title"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 4,
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Session Share"
+        },
+        "caption": "A click on the Share dock brings it to the front, over the Fleet dock"
+      },
+      "stills": [
+        {
+          "after_step": 2,
+          "name": "fleet-on-top",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "LUCID Fleet - local and remote agents"
+            },
+            "caption": "The Fleet dock opened last, so it sits on top of the Share dock"
+          }
+        }
+      ]
+    },
+    {
+      "id": "COLLAB-SHARE-GATED",
+      "rows": [
+        "APPD-056",
+        "APPD-109",
+        "COLLAB-078"
+      ],
+      "title": "The LUCID relay is gated: Start becomes Sign in with Google",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Use the LUCID relay"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Session Share"
+        },
+        "caption": "With the hosted relay chosen, the dock asks for Google sign-in instead of Start"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-P2P-LIVE",
+      "rows": [
+        "COLLAB-120",
+        "COLLAB-121",
+        "COLLAB-125",
+        "APPD-129",
+        "APPD-113",
+        "APPA-332",
+        "APPD-568"
+      ],
+      "title": "P2P share live with a guest joined",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let a guest drive this session",
+            "selector": "#shareAllowEdit"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Prefer a direct connection",
+            "selector": "#sharePreferP2P"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite link + QR (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Edit invite link (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Session Share"
+        },
+        "caption": "Direct P2P share: live head carries the direct tag and the guest is listed"
+      },
+      "stills": [
+        {
+          "after_step": 0,
+          "name": "guest",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "Watch a shared session"
+            },
+            "caption": "The same session watched from the Join dock over P2P"
+          }
+        }
+      ]
+    },
+    {
+      "id": "COLLAB-P2P-GUEST-PROMPT",
+      "rows": [
+        "COLLAB-123",
+        "COLLAB-128"
+      ],
+      "title": "P2P edit guest sends a prompt that runs on the host",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let a guest drive this session",
+            "selector": "#shareAllowEdit"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Prefer a direct connection",
+            "selector": "#sharePreferP2P"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite link + QR (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Edit invite link (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Drive the session",
+            "selector": "#joinPrompt"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Drive the session",
+            "selector": "#joinPrompt"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "P2P guest prompt sent to the host; the turn streams into the Join dock"
+      }
+    },
+    {
+      "id": "COLLAB-P2P-LEAVE",
+      "rows": [
+        "COLLAB-130",
+        "COLLAB-122"
+      ],
+      "title": "P2P guest leaves, then host stops",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let a guest drive this session",
+            "selector": "#shareAllowEdit"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Prefer a direct connection",
+            "selector": "#sharePreferP2P"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite link + QR (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Edit invite link (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Stop sharing"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "P2P guest left: the dock shows Ended and the reason"
+      },
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "host-stopped",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "Session Share"
+            },
+            "caption": "Stopping a P2P share returns the Share dock to idle"
+          }
+        }
+      ]
+    },
+    {
+      "id": "COLLAB-P2P-BAD-LINK",
+      "rows": [
+        "COLLAB-126"
+      ],
+      "title": "P2P join with a bare link that carries no relay endpoint",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Prefer a direct connection",
+            "selector": "#sharePreferP2P"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite link + QR (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Edit invite link (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          },
+          "text": "qaroom.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "A bare link in P2P mode is refused: it carries no relay endpoint"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-NOROOM",
+      "rows": [
+        "COLLAB-279"
+      ],
+      "title": "Joining a room whose host already stopped ends with the relay reason",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite link + QR (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Stop sharing"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "The relay has no such room: the guest session ends with that reason"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-MINIMIZE",
+      "rows": [
+        "APPD-123",
+        "APPD-124"
+      ],
+      "title": "Join dock minimized by Escape, status-bar pill restores it",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite link + QR (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Watching",
+            "selector": ".share-dock-title",
+            "nth": 1
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Watching a shared session"
+        },
+        "caption": "Escape minimized the Join dock to a status-bar pill"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-EMPTY",
+      "rows": [
+        "COLLAB-235"
+      ],
+      "title": "Paired Hub with no meetings recorded (with the fixture hub)",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Paired but empty: no meetings recorded yet (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-TODOS-UNREADABLE",
+      "rows": [
+        "COLLAB-232"
+      ],
+      "title": "Open action items could not be read (with the fixture hub)",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "The Hub refused the open action items: the notice says so (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-TODO-ERROR",
+      "rows": [
+        "APPB-472"
+      ],
+      "title": "Marking an action item done fails in the Hub (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Mark done in the Meeting Hub",
+            "selector": "[data-meet-todo]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Mark done in the Meeting Hub",
+          "selector": "[data-meet-todo]"
+        },
+        "caption": "Hub refused the update: the item stays open and an error shows (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-RESIZE",
+      "rows": [
+        "APPA-142"
+      ],
+      "title": "Meetings panel resized by its edge (with the fixture hub)",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Meetings",
+            "selector": "#meetings"
+          },
+          "at": {
+            "x": 0.0,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Meetings",
+          "selector": "#meetings"
+        },
+        "caption": "Dragging the panel edge resizes the Meetings panel (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-DRAG",
+      "rows": [
+        "COLLAB-044",
+        "APPD-073",
+        "APPD-074",
+        "APPD-092"
+      ],
+      "title": "Share dock dragged by its header",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "drag",
+          "target": {
+            "role": "dialog",
+            "name": "Session Share"
+          },
+          "at": {
+            "x": 0.5,
+            "y": 0.03
+          },
+          "to": {
+            "x": 0.0,
+            "y": 0.03
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Session Share"
+        },
+        "caption": "Dragged by its header, the dock moves and snaps near the edge"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-DRAG",
+      "rows": [
+        "APPD-126"
+      ],
+      "title": "Join dock dragged by its header",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "drag",
+          "target": {
+            "role": "dialog",
+            "name": "Watch a shared session"
+          },
+          "at": {
+            "x": 0.4,
+            "y": 0.03
+          },
+          "to": {
+            "x": 1.0,
+            "y": 0.03
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "The Join dock moves where it is dragged"
+      }
+    },
+    {
+      "id": "COLLAB-FLEET-ROLLUP",
+      "rows": [
+        "COLLAB-035"
+      ],
+      "title": "Minimized Fleet pill rolls the lanes up, attention first",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "LUCID Fleet - local and remote agents"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Spawn"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent"
+          },
+          "timeout_s": 60
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent",
+            "nth": 0
+          },
+          "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow",
+            "exact": true
+          },
+          "timeout_s": 150
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize to pill"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Restore the fleet panel"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restore the fleet panel"
+        },
+        "caption": "Minimized Fleet pill: attention-first roll-up, one lane needs approval"
+      },
+      "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
+    },
+    {
+      "id": "COLLAB-REMOTE-RAIL",
+      "rows": [
+        "COLLAB-245",
+        "COLLAB-246",
+        "COLLAB-247",
+        "COLLAB-248",
+        "COLLAB-251",
+        "COLLAB-252",
+        "APPA-147",
+        "APPB-451",
+        "APPB-452",
+        "APPB-453",
+        "APPB-454",
+        "APPD-345"
+      ],
+      "title": "Remote agents rail button and view header (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 1,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Remote agents",
+          "selector": "#remoteSpokes"
+        },
+        "caption": "Remote agents view: subtitle, Agents and Admin tabs, Refresh and Close (fixture hub)"
+      },
+      "stills": [
+        {
+          "after_step": 0,
+          "name": "rail",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Remote agents",
+              "selector": "#railRemote"
+            },
+            "caption": "Remote agents rail button with its badge (fixture hub)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "COLLAB-REMOTE-LIST",
+      "rows": [
+        "COLLAB-257",
+        "COLLAB-258",
+        "COLLAB-259",
+        "COLLAB-287",
+        "COLLAB-288",
+        "COLLAB-289",
+        "COLLAB-290",
+        "COLLAB-295",
+        "COLLAB-253"
+      ],
+      "title": "Agents list: groups, alerts, state words, glance lines, DGX workloads (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "dgx-spark",
+            "selector": "[data-rs-open=\"n_4\"]"
+          },
+          "at": {
+            "x": 0.5,
+            "y": 0.5
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Remote agents",
+          "selector": "#remoteSpokes"
+        },
+        "caption": "Spokes grouped Working, No task and Deactivated with the alert list on top (fixture hub)"
+      },
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "list",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "Remote agents",
+              "selector": "#remoteSpokes"
+            },
+            "caption": "Agents list with alerts and state words (fixture hub)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "COLLAB-REMOTE-DETAIL",
+      "rows": [
+        "COLLAB-260",
+        "COLLAB-261",
+        "COLLAB-262",
+        "COLLAB-267",
+        "COLLAB-296",
+        "COLLAB-063",
+        "COLLAB-062"
+      ],
+      "title": "Spoke detail: tasks, models, journal, session (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "azure-eastus",
+            "selector": "[data-rs-open=\"n_2\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Remote agent detail",
+          "selector": "[data-rsv-detail]"
+        },
+        "caption": "Spoke detail pane: tasks, parked actions, models and the journal (fixture hub)"
+      },
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "nothing-picked",
+          "annotate": {
+            "target": {
+              "role": "region",
+              "name": "Remote agent detail",
+              "selector": "[data-rsv-detail]"
+            },
+            "caption": "Before a pick, the detail pane asks to pick an agent (fixture hub)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "COLLAB-REMOTE-APPROVE",
+      "rows": [
+        "COLLAB-264",
+        "COLLAB-265"
+      ],
+      "title": "Parked action: first click arms Approve (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "azure-eastus",
+            "selector": "[data-rs-open=\"n_2\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Approve",
+            "selector": "[data-rs-approve]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 5,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Approve",
+          "selector": "[data-rs-approve]"
+        },
+        "caption": "The first click arms the button; a second click confirms (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-RESUME",
+      "rows": [
+        "COLLAB-293",
+        "COLLAB-262"
+      ],
+      "title": "Interrupted task: Resume arms on first click (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vm-218",
+            "selector": "[data-rs-open=\"n_1\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Resume",
+            "selector": "[data-rs-resume]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 5,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Resume",
+          "selector": "[data-rs-resume]"
+        },
+        "caption": "Resume on an interrupted task arms first, then confirms (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-SESSION",
+      "rows": [
+        "COLLAB-064",
+        "COLLAB-067",
+        "COLLAB-069",
+        "COLLAB-070",
+        "COLLAB-071",
+        "COLLAB-066"
+      ],
+      "title": "Remote task session: journal rows, omitted notice, hover tip (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vm-218",
+            "selector": "[data-rs-open=\"n_1\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "region",
+            "name": "Remote task session",
+            "selector": "[data-rs-session]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 4,
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Remote task session",
+          "selector": "[data-rs-session]"
+        },
+        "caption": "Remote session journal: state line, rows, and the omitted-entries notice (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-SESSION-EMPTY",
+      "rows": [
+        "COLLAB-066"
+      ],
+      "title": "Remote session with an empty journal (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vm-217",
+            "selector": "[data-rs-open=\"n_3\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Remote task session",
+          "selector": "[data-rs-session]"
+        },
+        "caption": "Nothing in this task journal yet (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-FOLLOWUP",
+      "rows": [
+        "COLLAB-068"
+      ],
+      "title": "Follow-up sent from this window shows its own text (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vm-218",
+            "selector": "[data-rs-open=\"n_1\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Follow-up",
+            "selector": "[data-rs-follow-text]"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Follow-up",
+            "selector": "[data-rs-follow-text]"
+          },
+          "text": "Please continue with the migration"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "selector": "[data-rs-follow-go]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Remote task session",
+          "selector": "[data-rs-session]"
+        },
+        "caption": "The prompt row shows the text sent from this window (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-DEPLOY",
+      "rows": [
+        "COLLAB-250",
+        "COLLAB-291",
+        "COLLAB-292"
+      ],
+      "title": "Start a task: agent list with reasons, model list (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start a task",
+            "selector": "[data-rs-deploy]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Remote agents",
+          "selector": "[data-rs-dep-list]"
+        },
+        "caption": "Start a task picks an agent; ineligible ones are greyed with a reason (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-ADMIN",
+      "rows": [
+        "COLLAB-059",
+        "COLLAB-249"
+      ],
+      "title": "Admin tab launcher (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Admin",
+            "selector": "[data-rsv-tab=\"admin\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Open the admin panel",
+          "selector": "[data-rsv-admin-open]"
+        },
+        "caption": "Admin tab: launcher text and the Open the admin panel button (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-EMPTY",
+      "rows": [
+        "COLLAB-256"
+      ],
+      "title": "Hub with no remote agents (mode empty) (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 1,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Remote agents",
+          "selector": "#remoteSpokes"
+        },
+        "caption": "This hub has no remote agents yet (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-NOTSETUP",
+      "rows": [
+        "COLLAB-255",
+        "COLLAB-294"
+      ],
+      "title": "Hub not set up (mode notsetup) (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 1,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Remote agents",
+          "selector": "#remoteSpokes"
+        },
+        "caption": "Hub not set up: notice with the admin panel link (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-BADREPLY",
+      "rows": [
+        "COLLAB-294"
+      ],
+      "title": "Plugin sent an unreadable answer (mode badreply) (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 1,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Remote agents",
+          "selector": "#remoteSpokes"
+        },
+        "caption": "Unreadable plugin answer is explained in the notice (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-IDLE",
+      "rows": [
+        "COLLAB-258"
+      ],
+      "title": "No spoke holds a task (mode idle) (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 1,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Remote agents",
+          "selector": "#remoteSpokes"
+        },
+        "caption": "No remote agent holds a task, so none is on the Fleet Orbit (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-SLOW",
+      "rows": [
+        "COLLAB-254"
+      ],
+      "title": "First answer pending (mode slow) (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": 1,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Remote agents",
+          "selector": "#remoteSpokes"
+        },
+        "caption": "Asking the hub while the first answer is pending (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-REMOTE-SESSION-ERROR",
+      "rows": [
+        "COLLAB-065"
+      ],
+      "title": "Remote session cannot read the agent (mode recallfail) (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remote agents",
+            "selector": "#railRemote"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vm-218",
+            "selector": "[data-rs-open=\"n_1\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Remote task session",
+          "selector": "[data-rs-session]"
+        },
+        "caption": "Could not read the agent: the recall error is shown (fixture hub)"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-DETAIL-LOADING",
+      "rows": [
+        "APPB-469"
+      ],
+      "title": "Meeting detail while the Hub is still answering (stub mode slowdetail) (with the fixture hub)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Open meeting",
+            "selector": "[data-meet-open$=\"_0.json\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Meetings",
+          "selector": "#meetings"
+        },
+        "caption": "Reading the meeting while the Hub answers (fixture hub)"
       }
     }
   ]

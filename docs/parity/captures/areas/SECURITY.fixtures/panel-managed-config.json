@@ -1,0 +1,24 @@
+{
+  "orgName": "Acme Federal",
+  "asksageOnly": true,
+  "attribution": { "allowSkip": true, "allowedEmailDomains": ["acme.example"] },
+  "security": {
+    "exec": { "maxAutoTier": "T1", "disableDangerMode": true, "denylist": ["curl"], "requireIsolation": true, "lock": true },
+    "egress": { "allowedHosts": ["github.com", "docs.acme.example"], "deniedHosts": ["pastebin.com"], "disableDangerMode": true, "lock": true },
+    "loop": { "maxAutoTier": "T1", "lock": true },
+    "sandbox": { "allowUserOff": false, "lockUserFolders": true },
+    "attachments": { "enabled": false }
+  },
+  "logging": { "enabled": true, "sink": "file", "format": "ocsf" },
+  "models": { "lock": true },
+  "collab": { "allowServe": false },
+  "mcpCatalog": [
+    { "id": "acme-docs", "name": "Acme Docs", "vendor": "Acme Federal", "category": "saas", "url": "https://mcp.acme.example/mcp", "auth": "oauth", "docsUrl": "https://docs.acme.example/mcp", "verifiedOn": "2026-12-01", "note": "Internal engineering docs, approved by Acme IT." },
+    { "id": "acme-tickets", "name": "Acme Tickets", "vendor": "Acme Federal", "category": "saas", "url": "https://tickets.acme.example/mcp", "auth": "token", "docsUrl": "https://docs.acme.example/tickets", "verifiedOn": "2026-12-01" }
+  ],
+  "browserRelay": "off",
+  "jobs": { "allowExternalWake": false },
+  "fleet": { "maxLanes": 1 },
+  "skillRegistry": { "enabled": false },
+  "features": { "agentNames": false }
+}

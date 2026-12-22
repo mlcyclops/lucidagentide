@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Checkout demo</title>
+<style>
+body{margin:0;font:15px system-ui,sans-serif;background:#f4f5f8;color:#1d2230}
+header{background:#3b4cca;color:#fff;padding:18px 28px}
+header h1{margin:0;font-size:22px}
+main{padding:24px 28px;display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:18px}
+.card{background:#fff;border-radius:10px;padding:16px;box-shadow:0 1px 4px #0002}
+.card h2{margin:0 0 6px;font-size:17px}
+.price{color:#3b4cca;font-weight:700}
+button{margin-top:10px;padding:8px 14px;border:0;border-radius:6px;background:#3b4cca;color:#fff;font-size:14px}
+#counter{margin:0 28px;padding:10px 14px;background:#fff;border-radius:8px;display:inline-block}
+footer{padding:16px 28px;color:#666}
+</style></head>
+<body>
+<header><h1 id="title">Checkout demo</h1></header>
+<main>
+ <div class="card"><h2>Starter</h2><div class="price">$9 / month</div><button class="buy">Buy starter</button></div>
+ <div class="card"><h2>Team</h2><div class="price">$29 / month</div><button class="buy">Buy team</button></div>
+ <div class="card"><h2>Enterprise</h2><div class="price">Contact us</div><button data-testid="pay
+now">Talk to sales</button></div>
+</main>
+<p id="counter">Page clicks handled: <b id="n">0</b></p>
+<footer><span class="trap" id="trap">Terms and privacy</span></footer>
+<script>
+var n=0;document.querySelectorAll('button').forEach(function(b){b.addEventListener('click',function(){n++;document.getElementById('n').textContent=n;b.textContent='Clicked!';});});
+document.getElementById('trap').getBoundingClientRect=function(){throw new Error('this element refuses to report its box');};
+</script>
+</body></html>

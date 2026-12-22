@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sampled spinner</title>
+<style>body{margin:0;background:#101320;color:#cfd6ff;font:14px system-ui}canvas{display:block;margin:24px auto;background:#000}p{text-align:center}</style></head>
+<body><p>Sampled scene: animates on its own clock, no lucidRenderAt</p><canvas id="c" width="480" height="320"></canvas>
+<script>
+var c=document.getElementById('c'),x=c.getContext('2d');
+(function loop(){var t=performance.now()/1000;x.fillStyle='#0b0e1a';x.fillRect(0,0,480,320);x.save();x.translate(240,160);x.rotate(t*2);x.fillStyle='#ff6b9a';x.fillRect(-60,-12,120,24);x.restore();requestAnimationFrame(loop);})();
+</script></body></html>

@@ -1,12 +1,74 @@
-# ASK rows not filmed (partial: capture stopped by owner order 2026-12-21)
-
-Reasons, by row group. Rows in an entry's `rows` list are not repeated here. Not yet attempted (stopped, not refused) is listed first.
-
-- stopped before capture (manifest entries exist but have no take yet): ASK-SEASON-* (HALLOWEEN, CHRISTMAS, THANKSGIVING etc. after VALENTINES), ASK-MINI-ALWAYS, ASK-ARCADE-OPEN, ASK-ARCADE-PLAY, ASK-PILL-WORKING, ASK-CHIP-SEND.
-- needs a real provider or credentials: ASK-043 to 045 dictation/paste, ASK-061, ASK-062, ASK-087 to 093 (edit image), ASK-070 to 073.
-- needs the Electron shell or OS dialog: ASK-040 (file picker), ASK-093 (save dialog), ASK-171 (default browser).
-- one-time toasts cleared off camera by the harness: ASK-098 to 101.
-- engine-only or timing-only, nothing on screen: ASK-011, 019, 063, 065, 067, 069, 074 to 076, 091, 096, 097, 099, 111, 121 to 123, 151, 168, 169, 182 to 187, 222, 230, 231, 234, 236, 237, 245, 246.
-- needs agent-proposed action cards, which the scripted fake agent never emits: ASK-079 to 086, 094, 095.
-- needs a live holiday date or mini-game picker (a native select the harness has no step for): ASK-127 to 148, 238 to 244, 172 to 178, 232, 233, 235.
-- other rows not yet assigned to an entry: ASK-021 to 030, 042, 046 to 052, 088 to 090, 092, 112, 113, 117 to 119, 126, 156, 166, 179 to 181, 223 to 226.
+ASK-011: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-025: needs a Fleet Orbit goal; QA engine has none (untried)
+ASK-042: needs file attach, drop or OS picker; harness has no file step
+ASK-043: needs microphone or file paste; hardware / no paste step
+ASK-044: needs microphone or file paste; hardware / no paste step
+ASK-045: needs microphone or file paste; hardware / no paste step
+ASK-046: needs file attach, drop or OS picker; harness has no file step
+ASK-047: needs file attach, drop or OS picker; harness has no file step
+ASK-048: needs file attach, drop or OS picker; harness has no file step
+ASK-049: needs file attach, drop or OS picker; harness has no file step
+ASK-050: needs file attach, drop or OS picker; harness has no file step
+ASK-051: needs file attach, drop or OS picker; harness has no file step
+ASK-052: needs file attach, drop or OS picker; harness has no file step
+ASK-061: needs a real model provider or CUI lockdown
+ASK-062: needs a real model provider or CUI lockdown
+ASK-069: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-070: needs a real model provider or CUI lockdown
+ASK-071: needs a real model provider or CUI lockdown
+ASK-072: needs a real model provider or CUI lockdown
+ASK-073: needs a real model provider or CUI lockdown
+ASK-074: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-075: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-082: action card kind the scripted fake agent never proposes (only prompt_lane in 10_agent_talk.json)
+ASK-084: action card kind the scripted fake agent never proposes (only prompt_lane in 10_agent_talk.json)
+ASK-085: action card kind the scripted fake agent never proposes (only prompt_lane in 10_agent_talk.json)
+ASK-086: action card kind the scripted fake agent never proposes (only prompt_lane in 10_agent_talk.json)
+ASK-087: needs an image attach and a real image model
+ASK-088: needs an image attach and a real image model
+ASK-089: needs an image attach and a real image model
+ASK-090: needs file attach, drop or OS picker; harness has no file step
+ASK-091: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-092: needs file attach, drop or OS picker; harness has no file step
+ASK-093: needs file attach, drop or OS picker; harness has no file step
+ASK-096: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-097: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-098: one-time toast dismissed by the harness before the state snapshot
+ASK-099: one-time toast dismissed by the harness before the state snapshot
+ASK-100: one-time toast dismissed by the harness before the state snapshot
+ASK-101: one-time toast dismissed by the harness before the state snapshot
+ASK-111: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-112: needs right-click or double-click; harness has no such step (untried workaround: two quick clicks)
+ASK-113: needs right-click or double-click; harness has no such step (untried workaround: two quick clicks)
+ASK-118: needs right-click or double-click; harness has no such step (untried workaround: two quick clicks)
+ASK-119: needs right-click or double-click; harness has no such step (untried workaround: two quick clicks)
+ASK-121: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-122: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-123: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-128: seasonal act plays at random between activities, not on demand (untried)
+ASK-151: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-166: gameplay-dependent state, cannot be scripted to a known state (untried)
+ASK-169: role change while the arcade is open; untried
+ASK-171: opens the OS default browser
+ASK-182: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-183: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-184: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-185: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-186: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-187: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-222: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-225: gameplay-dependent state, cannot be scripted to a known state (untried)
+ASK-226: gameplay-dependent state, cannot be scripted to a known state (untried)
+ASK-230: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-231: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-234: gameplay-dependent state, cannot be scripted to a known state (untried)
+ASK-236: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-237: nothing visible on screen (engine, timing, motion tier, resize or pause behavior)
+ASK-238: seasonal act plays at random between activities, not on demand (untried)
+ASK-239: seasonal act plays at random between activities, not on demand (untried)
+ASK-240: seasonal act plays at random between activities, not on demand (untried)
+ASK-241: seasonal act plays at random between activities, not on demand (untried)
+ASK-242: seasonal act plays at random between activities, not on demand (untried)
+ASK-243: seasonal act plays at random between activities, not on demand (untried)
+ASK-244: seasonal act plays at random between activities, not on demand (untried)
+ASK-245: seasonal act plays at random between activities, not on demand (untried)

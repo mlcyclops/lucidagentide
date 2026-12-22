@@ -1,0 +1,7 @@
+{
+  "service": "checkout",
+  "version": "2.4.0",
+  "regions": ["us-east-1", "eu-west-1"],
+  "limits": { "rps": 1200, "burst": 300 },
+  "features": { "passkeys": true, "legacyCookies": false }
+}

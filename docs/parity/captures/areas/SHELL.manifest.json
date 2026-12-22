@@ -19,7 +19,17 @@
         "APPA-035",
         "APPA-036",
         "APPA-037",
-        "APPA-183"
+        "APPA-183",
+        "APPA-015",
+        "APPA-115",
+        "APPA-117",
+        "APPA-511",
+        "APPA-512",
+        "APPA-513",
+        "APPA-514",
+        "APPA-515",
+        "APPD-513",
+        "APPD-643"
       ],
       "title": "Titlebar window buttons show styled tooltips on hover",
       "setup": [],
@@ -72,7 +82,9 @@
       "rows": [
         "SHELL-005",
         "SHELL-278",
-        "SHELL-279"
+        "SHELL-279",
+        "APPD-514",
+        "APPD-515"
       ],
       "title": "Close with an unsent prompt raises the Close LUCID? toast",
       "setup": [],
@@ -119,7 +131,14 @@
         "APPA-027",
         "APPA-028",
         "APPA-029",
-        "APPA-030"
+        "APPA-030",
+        "APPD-314",
+        "APPD-315",
+        "APPD-316",
+        "APPD-317",
+        "APPD-318",
+        "APPD-635",
+        "APPD-636"
       ],
       "title": "Text zoom control and Ctrl+= / Ctrl+- / Ctrl+0",
       "setup": [],
@@ -187,7 +206,8 @@
         "SHELL-393",
         "APPA-025",
         "APPA-055",
-        "APPA-023"
+        "APPA-023",
+        "APPD-523"
       ],
       "title": "Command palette opens with Ctrl+K and lists views and tools",
       "setup": [],
@@ -242,7 +262,9 @@
       "id": "SHELL-PALETTE-SLASH",
       "rows": [
         "SHELL-251",
-        "APPA-023"
+        "APPA-023",
+        "APPA-024",
+        "APPA-039"
       ],
       "title": "Slash opens the command palette outside text fields",
       "setup": [],
@@ -257,6 +279,14 @@
         {
           "do": "settle",
           "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
         },
         {
           "do": "key",
@@ -332,7 +362,10 @@
       "rows": [
         "SHELL-256",
         "SHELL-270",
-        "SHELL-257"
+        "SHELL-257",
+        "APPD-524",
+        "APPD-525",
+        "APPD-538"
       ],
       "title": "Palette entries for model choice and provider connection",
       "setup": [],
@@ -363,7 +396,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -388,13 +433,27 @@
           "role": "textbox",
           "name": "Search views, settings, sessions, agents and commands"
         },
-        "caption": "Palette lists Choose model and Connect a provider entries"
-      }
+        "caption": "Reopened palette: typing provider lists Connect a provider"
+      },
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "model-query",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Typing model lists the Choose model entry"
+          }
+        }
+      ]
     },
     {
       "id": "SHELL-PALETTE-SETTINGS",
       "rows": [
-        "SHELL-274"
+        "SHELL-274",
+        "APPD-543"
       ],
       "title": "Palette deep-links to a Settings card",
       "setup": [],
@@ -441,7 +500,9 @@
       "id": "SHELL-PALETTE-SLASHCMD",
       "rows": [
         "SHELL-271",
-        "SHELL-272"
+        "SHELL-272",
+        "APPD-539",
+        "APPD-540"
       ],
       "title": "Palette lists omp slash commands and the /task proforma",
       "setup": [],
@@ -472,7 +533,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -497,13 +570,28 @@
           "role": "textbox",
           "name": "Search views, settings, sessions, agents and commands"
         },
-        "caption": "Palette lists slash commands including /task - delegate to subagents"
-      }
+        "caption": "Reopened palette: typing /task shows /task - delegate to subagents"
+      },
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "slash-query",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Typing / lists the omp slash commands"
+          }
+        }
+      ]
     },
     {
       "id": "SHELL-PALETTE-SKILL",
       "rows": [
-        "SHELL-273"
+        "SHELL-273",
+        "APPD-541",
+        "APPD-542"
       ],
       "title": "Palette lists bundled and project skills",
       "setup": [],
@@ -563,7 +651,7 @@
           "role": "textbox",
           "name": "Search views, settings, sessions, agents and commands"
         },
-        "caption": "Palette lists Skill: and Project skill: entries"
+        "caption": "Palette lists Skill: entries; no Project skill: rows (fixture has no workspace skills)"
       }
     },
     {
@@ -573,7 +661,8 @@
         "SHELL-007",
         "SHELL-008",
         "SHELL-268",
-        "SHELL-269"
+        "SHELL-269",
+        "APPD-536"
       ],
       "title": "Palette window commands and the immersive stage entry",
       "setup": [],
@@ -604,7 +693,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -629,8 +730,21 @@
           "role": "textbox",
           "name": "Search views, settings, sessions, agents and commands"
         },
-        "caption": "Palette has Minimize, Maximize or restore, Close window and the immersive stage"
-      }
+        "caption": "Reopened palette: typing stage lists the immersive stage entry"
+      },
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "window-query",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Typing window lists Minimize, Maximize or restore and Close window"
+          }
+        }
+      ]
     },
     {
       "id": "SHELL-PALETTE-COMMANDS",
@@ -643,7 +757,17 @@
         "SHELL-264",
         "SHELL-265",
         "SHELL-266",
-        "SHELL-267"
+        "SHELL-267",
+        "APPC-134",
+        "APPD-526",
+        "APPD-527",
+        "APPD-528",
+        "APPD-529",
+        "APPD-530",
+        "APPD-532",
+        "APPD-533",
+        "APPD-534",
+        "APPD-535"
       ],
       "title": "Palette command entries: docs, packs, resources, jobs, ledger, session, sidebar, inspector, refresh",
       "setup": [],
@@ -674,7 +798,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -694,7 +830,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -714,7 +862,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -734,7 +894,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -754,7 +926,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -774,7 +958,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -794,7 +990,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -814,7 +1022,19 @@
         },
         {
           "do": "key",
-          "keys": "Control+a"
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -839,14 +1059,107 @@
           "role": "textbox",
           "name": "Search views, settings, sessions, agents and commands"
         },
-        "caption": "Palette command entries found by typing their names"
-      }
+        "caption": "Palette query \"refresh\" lists its entry; each query goes into a reopened palette"
+      },
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "q-docs",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"docs\" lists its command entry"
+          }
+        },
+        {
+          "after_step": 11,
+          "name": "q-kg-packs",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"KG Packs\" lists its command entry"
+          }
+        },
+        {
+          "after_step": 18,
+          "name": "q-resources",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"resources\" lists its command entry"
+          }
+        },
+        {
+          "after_step": 25,
+          "name": "q-jobs",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"jobs\" lists its command entry"
+          }
+        },
+        {
+          "after_step": 32,
+          "name": "q-ledger",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"ledger\" lists its command entry"
+          }
+        },
+        {
+          "after_step": 39,
+          "name": "q-new-session",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"new session\" lists its command entry"
+          }
+        },
+        {
+          "after_step": 46,
+          "name": "q-sidebar",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"sidebar\" lists its command entry"
+          }
+        },
+        {
+          "after_step": 53,
+          "name": "q-inspector",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "Palette query \"inspector\" lists its command entry"
+          }
+        }
+      ]
     },
     {
       "id": "SHELL-PALETTE-SIDEBAR",
       "rows": [
         "SHELL-265",
-        "SHELL-264"
+        "SHELL-264",
+        "APPA-038",
+        "APPC-307",
+        "APPD-500"
       ],
       "title": "Palette runs Toggle sidebar",
       "setup": [],
@@ -900,7 +1213,9 @@
         "SHELL-165",
         "SHELL-395",
         "SHELL-396",
-        "APPA-054"
+        "APPA-054",
+        "APPD-042",
+        "APPD-216"
       ],
       "title": "About modal: wordmark, version, links, tour and What's new buttons, closes on Esc",
       "setup": [],
@@ -955,7 +1270,8 @@
         "SHELL-298",
         "SHELL-299",
         "APPB-037",
-        "APPB-041"
+        "APPB-041",
+        "APPD-043"
       ],
       "title": "Guided tour walks every step with Next and ends on the closer",
       "setup": [],
@@ -1198,7 +1514,9 @@
         "SHELL-304",
         "SHELL-306",
         "SHELL-307",
-        "SHELL-309"
+        "SHELL-309",
+        "APPD-045",
+        "APPD-046"
       ],
       "title": "What's new replay from About, then dismiss",
       "setup": [],
@@ -1235,16 +1553,41 @@
         {
           "do": "settle",
           "seconds": 1.2
+        },
+        {
+          "do": "scroll",
+          "dy": 900,
+          "container": {
+            "role": "dialog",
+            "name": "What's new in LUCID"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Dismiss"
+          "role": "heading",
+          "name": "Agent Worlds"
         },
-        "caption": "What's new modal: version, title, New features and Agent Worlds cards"
-      }
+        "caption": "What's new scrolled to the Agent Worlds cards"
+      },
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "top",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Dismiss"
+            },
+            "caption": "What's new modal: version, title and New features cards"
+          }
+        }
+      ]
     },
     {
       "id": "SHELL-CONTEXT-FIELD",
@@ -1255,7 +1598,8 @@
         "SHELL-234",
         "SHELL-235",
         "SHELL-241",
-        "SHELL-242"
+        "SHELL-242",
+        "APPD-490"
       ],
       "title": "Clipboard context menu on the composer, keyboard navigation, Esc closes",
       "setup": [],
@@ -1372,7 +1716,16 @@
         "SHELL-244",
         "SHELL-245",
         "SHELL-246",
-        "SHELL-247"
+        "SHELL-247",
+        "APPA-040",
+        "APPA-041",
+        "APPA-043",
+        "APPA-046",
+        "APPA-047",
+        "APPA-048",
+        "APPA-049",
+        "APPA-050",
+        "APPA-051"
       ],
       "title": "Tooltips on hover and on keyboard focus, hidden by Esc",
       "setup": [],
@@ -1813,10 +2166,11 @@
     {
       "id": "SHELL-DOCK-RESIZE-KEY",
       "rows": [
+        "SHELL-218",
         "SHELL-220",
-        "SHELL-218"
+        "SHELL-221"
       ],
-      "title": "Dock edge separator resizes with arrow keys",
+      "title": "Alt+Shift+arrow keys inside the docked Ask Lucid resize it",
       "setup": [],
       "steps": [
         {
@@ -1833,29 +2187,33 @@
         {
           "do": "click",
           "target": {
-            "role": "separator",
-            "name": "Resize Ask Lucid"
+            "role": "textbox",
+            "name": "Ask Lucid"
           }
         },
         {
-          "do": "key",
-          "keys": "ArrowLeft"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowLeft"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowLeft"
-        },
-        {
           "do": "settle",
-          "seconds": 0.6
+          "seconds": 0.4
         },
         {
           "do": "key",
-          "keys": "Shift+ArrowLeft"
+          "keys": "Alt+Shift+ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "Alt+Shift+ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "Alt+Shift+ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "Alt+Shift+ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "Alt+Shift+ArrowLeft"
         },
         {
           "do": "settle",
@@ -1868,8 +2226,21 @@
           "role": "separator",
           "name": "Resize Ask Lucid"
         },
-        "caption": "Arrow keys on the Resize Ask Lucid separator widen the dock"
-      }
+        "caption": "Alt+Shift+Left inside the dock widens it 16px per press"
+      },
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "default-width",
+          "annotate": {
+            "target": {
+              "role": "separator",
+              "name": "Resize Ask Lucid"
+            },
+            "caption": "Ask Lucid docked right at its default width"
+          }
+        }
+      ]
     },
     {
       "id": "SHELL-THEME-CARD",
@@ -1880,7 +2251,8 @@
         "SHELL-335",
         "APPB-151",
         "APPB-152",
-        "APPA-003"
+        "APPA-003",
+        "APPA-056"
       ],
       "title": "Settings Theme card: Match system, Dark and Light swatch tiles",
       "setup": [],
@@ -2072,9 +2444,9 @@
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Lucid Dark"
+          "name": "Ember"
         },
-        "caption": "Each theme tile applies instantly across the app"
+        "caption": "Ember tile picked: the app repaints instantly; each tile applies the same way"
       }
     },
     {
@@ -2468,9 +2840,20 @@
         {
           "do": "settle",
           "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Change with U.S. holidays and events"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
         }
       ],
-      "still_at": "end",
+      "still_at": 7,
       "annotate": {
         "target": {
           "role": "checkbox",
@@ -2565,7 +2948,8 @@
         "SHELL-299",
         "SHELL-286",
         "APPB-046",
-        "APPB-047"
+        "APPB-047",
+        "APPD-431"
       ],
       "title": "Settings Profile card: role chips and the Take the tour link",
       "setup": [],
@@ -2687,7 +3071,8 @@
       "id": "SHELL-PERF-CHIP",
       "rows": [
         "SHELL-369",
-        "SHELL-370"
+        "SHELL-370",
+        "APPA-042"
       ],
       "title": "Knowledge graph performance chip cycles modes with a toast",
       "setup": [],
@@ -2742,7 +3127,8 @@
       "rows": [
         "SHELL-269",
         "SHELL-316",
-        "APPA-034"
+        "APPA-034",
+        "APPD-537"
       ],
       "title": "Palette enters the immersive stage",
       "setup": [],
@@ -2914,7 +3300,9 @@
       "rows": [
         "SHELL-072",
         "SHELL-120",
-        "SHELL-192"
+        "SHELL-192",
+        "APPD-040",
+        "APPD-041"
       ],
       "title": "Browse opens the in-app folder browser when no native dialog exists",
       "setup": [],
@@ -3499,7 +3887,9 @@
       "id": "SHELL-BOOT-CINEMATIC",
       "rows": [
         "SHELL-315",
-        "SHELL-316"
+        "SHELL-316",
+        "APPD-659",
+        "APPD-663"
       ],
       "title": "Boot cinematic plays on launch for the LUCID Agent role",
       "setup": [
@@ -3686,6 +4076,3312 @@
           "name": "Message the agent"
         },
         "caption": "Esc skips the boot cinematic"
+      }
+    },
+    {
+      "id": "SHELL-APP-RAIL-AGENTS-DEFAULT",
+      "rows": [
+        "APPA-601"
+      ],
+      "title": "After the first-run role pick the collapsed rail opens on the Agents view",
+      "setup": [],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Show metrics",
+          "selector": "#railAgents"
+        },
+        "caption": "First run set the Agents view: the collapsed rail lists Agents, toggle reads Show metrics"
+      }
+    },
+    {
+      "id": "SHELL-APP-INSPECTOR-RAIL",
+      "rows": [
+        "APPA-544",
+        "APPD-321"
+      ],
+      "title": "Expand the metrics rail into the inspector, then collapse it back",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Expand panel",
+            "selector": "#railExpand"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Collapse to metrics",
+            "selector": "#inspCollapse"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "expanded",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "(by selector) inspector",
+              "selector": "#inspector"
+            },
+            "caption": "Rail expand opens the full inspector on its current tab"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "(by selector) inspector",
+          "selector": "#inspector"
+        },
+        "caption": "The inspector collapse button slides it back into the quick-metrics rail"
+      }
+    },
+    {
+      "id": "SHELL-APP-ROLE-INSPECTOR",
+      "rows": [
+        "APPB-036"
+      ],
+      "title": "Profile role Security engineer: the inspector then opens on Security",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security engineer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Expand panel",
+            "selector": "#railExpand"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "picked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Security engineer"
+            },
+            "caption": "Picking Security engineer saves the role and toasts Security engineer view"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "(by selector) inspector",
+          "selector": "#inspector"
+        },
+        "caption": "Expanding the rail now lands on the Security tab, the role's default"
+      }
+    },
+    {
+      "id": "SHELL-APP-INSPECTOR-SECURITY",
+      "rows": [
+        "APPD-472",
+        "APPA-510"
+      ],
+      "title": "Inspector accordions open and close; scroll position kept across the poll",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security",
+            "selector": ".insp-tab.sec"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Findings overview",
+            "selector": "[data-acc-toggle=\"sec.findings\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Quarantine review",
+            "selector": "[data-acc-toggle=\"sec.quarantine\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Quarantine review",
+            "selector": "[data-acc-toggle=\"sec.quarantine\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Memory-promotion gate",
+            "selector": "[data-acc-toggle=\"sec.gate\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export audit",
+            "selector": "[data-acc-toggle=\"sec.exports\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Active runs",
+            "selector": "[data-acc-toggle=\"sec.runs\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "scroll",
+          "dy": 500,
+          "container": {
+            "role": "generic",
+            "name": "(by selector) inspector body",
+            "selector": "#inspBody"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "opened",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Findings overview",
+              "selector": "[data-acc-toggle=\"sec.findings\"]"
+            },
+            "caption": "Clicking a closed accordion header slides its body open"
+          }
+        },
+        {
+          "after_step": 5,
+          "name": "collapsed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Quarantine review",
+              "selector": "[data-acc-toggle=\"sec.quarantine\"]"
+            },
+            "caption": "Clicking an open accordion header collapses it"
+          }
+        },
+        {
+          "after_step": 15,
+          "name": "scrolled",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "(by selector) inspector",
+              "selector": "#inspector"
+            },
+            "caption": "Inspector scrolled down with several sections open"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "(by selector) inspector",
+          "selector": "#inspector"
+        },
+        "caption": "After the next 4 s poll repaints the Security tab the scroll position is unchanged"
+      }
+    },
+    {
+      "id": "SHELL-APP-THEME-RECONCILE",
+      "rows": [
+        "APPD-658"
+      ],
+      "title": "Theme saved in the engine's settings is reapplied at boot over a stale mirror",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lucid Light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "state": "visible",
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "picked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Lucid Light"
+            },
+            "caption": "Lucid Light picked: saved to the engine's settings"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Search LUCID"
+        },
+        "caption": "Reload boots from a dark mirror, then repaints the engine's saved Lucid Light"
+      }
+    },
+    {
+      "id": "SHELL-APP-SEASON-RELOAD",
+      "rows": [
+        "APPA-008",
+        "APPD-662"
+      ],
+      "title": "Pinned Christmas with its backdrop behind every chat survives a reload",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Your theme"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Show it"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "state": "visible",
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "button",
+            "name": "Christmas",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 38,
+          "name": "pinned",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Settings"
+            },
+            "caption": "Christmas pinned, shown behind every chat"
+          }
+        },
+        {
+          "after_step": 41,
+          "name": "reloaded",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Message the agent"
+            },
+            "caption": "After a reload the boot syncs the season backdrop behind the chat"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Christmas",
+          "selector": "#seasonTrigger"
+        },
+        "caption": "Special themes still reads Christmas, pinned, after the reload"
+      }
+    },
+    {
+      "id": "SHELL-APP-RAIL-TOGGLE",
+      "rows": [
+        "APPD-149"
+      ],
+      "title": "Rail buttons open and close their view; a second docked view closes the first",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph",
+            "selector": ".rail-btn[data-rail=\"knowledge\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph",
+            "selector": ".rail-btn[data-rail=\"knowledge\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph",
+            "selector": ".rail-btn[data-rail=\"knowledge\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skills",
+            "selector": ".rail-btn[data-rail=\"skills\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "open",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Knowledge graph",
+              "selector": ".rail-btn[data-rail=\"knowledge\"]"
+            },
+            "caption": "First click opens the Knowledge graph view"
+          }
+        },
+        {
+          "after_step": 3,
+          "name": "closed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Knowledge graph",
+              "selector": ".rail-btn[data-rail=\"knowledge\"]"
+            },
+            "caption": "Second click on the same rail button closes it"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Skills",
+          "selector": ".rail-btn[data-rail=\"skills\"]"
+        },
+        "caption": "Opening Skills closes the Knowledge graph: docked views are exclusive"
+      }
+    },
+    {
+      "id": "SHELL-APP-PALETTE-BUTTONS",
+      "rows": [
+        "APPD-214",
+        "APPD-215"
+      ],
+      "title": "Rail Search and titlebar Search LUCID buttons open the command palette",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Search",
+            "selector": "#railCmd"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Search LUCID",
+            "selector": "#tbSearch"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "rail",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search views, settings, sessions, agents and commands"
+            },
+            "caption": "The rail Search button opens the command palette"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "The titlebar Search LUCID button opens the same palette"
+      }
+    },
+    {
+      "id": "SHELL-APP-PALETTE-ZOOM",
+      "rows": [
+        "APPD-531"
+      ],
+      "title": "Palette lists Zoom in, Zoom out and Reset text zoom to 100%",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "zoom"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Typing zoom lists Zoom in, Zoom out and Reset text zoom to 100% with their shortcuts"
+      }
+    },
+    {
+      "id": "SHELL-APP-SYSRES",
+      "rows": [
+        "APPC-131",
+        "APPC-132",
+        "APPC-133"
+      ],
+      "title": "System resources modal: open from the palette, Refresh, close by Esc, backdrop and X",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Open System resources"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Open System resources"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) System resources backdrop",
+            "selector": "#sysresModal"
+          },
+          "at": {
+            "x": 0.03,
+            "y": 0.5
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Open System resources"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close",
+            "selector": "[data-sys-close]",
+            "nth": 1
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "open",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "System resources"
+            },
+            "caption": "Open System resources shows the live resource panel on a scrim"
+          }
+        },
+        {
+          "after_step": 7,
+          "name": "refreshed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Refresh"
+            },
+            "caption": "Refresh re-samples the readings"
+          }
+        },
+        {
+          "after_step": 9,
+          "name": "esc-closed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Search LUCID"
+            },
+            "caption": "Esc closes the System resources modal"
+          }
+        },
+        {
+          "after_step": 17,
+          "name": "backdrop-closed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Search LUCID"
+            },
+            "caption": "A click on the backdrop closes it too"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Search LUCID"
+        },
+        "caption": "The X closes it as well"
+      }
+    },
+    {
+      "id": "SHELL-APP-STAGE-CHIP",
+      "rows": [
+        "APPD-307"
+      ],
+      "title": "Esc parks the LUCID Agent stage; the titlebar Stage chip re-enters it",
+      "setup": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Stage",
+            "selector": "#tbStage"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 2,
+          "name": "parked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Stage",
+              "selector": "#tbStage"
+            },
+            "caption": "Esc parks the stage; the Stage chip shows in the titlebar"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Stage",
+          "selector": "#tbStage"
+        },
+        "caption": "Clicking Stage re-enters the immersive LUCID Agent stage"
+      }
+    },
+    {
+      "id": "SHELL-APP-RAIL-PULSE",
+      "rows": [
+        "APPA-523"
+      ],
+      "title": "Metrics rail tiles pulse when a turn changes their values",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show metrics",
+            "selector": "#railAgents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 0.3
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show Agents",
+            "selector": "#railAgents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": 10,
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "bloom-start",
+          "annotate": {
+            "target": {
+              "role": "region",
+              "name": "(by selector) quick metrics",
+              "selector": "#railTiles"
+            },
+            "caption": "The turn's usage lands: changed tiles start their pulse"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "(by selector) quick metrics",
+          "selector": "#railTiles"
+        },
+        "caption": "Changed tiles bloom with the clockwise pulse and shine; unchanged ones stay neutral"
+      }
+    },
+    {
+      "id": "SHELL-APP-PANEL-RESIZE",
+      "rows": [
+        "APPA-110",
+        "APPD-638"
+      ],
+      "title": "Drag the inspector and sessions panel edges; widths survive a reload",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security",
+            "selector": ".insp-tab.sec"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "(by selector) inspector",
+            "selector": "#inspector"
+          },
+          "at": {
+            "x": 0.007,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.25,
+            "y": 0.5
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "(by selector) sessions panel",
+            "selector": "#sidebar"
+          },
+          "at": {
+            "x": 0.988,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.75,
+            "y": 0.5
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "state": "visible",
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security",
+            "selector": ".insp-tab.sec"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "generic",
+            "name": "page",
+            "selector": "body"
+          },
+          "at": {
+            "x": 0.73525,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.694444,
+            "y": 0.5
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "generic",
+            "name": "page",
+            "selector": "body"
+          },
+          "at": {
+            "x": 0.1815,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.204389,
+            "y": 0.5
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        }
+      ],
+      "still_at": 10,
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "inspector",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "(by selector) inspector",
+              "selector": "#inspector"
+            },
+            "caption": "Dragging the inspector's left edge narrows it"
+          }
+        },
+        {
+          "after_step": 5,
+          "name": "sidebar",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "(by selector) sessions panel",
+              "selector": "#sidebar"
+            },
+            "caption": "Dragging the sessions panel's right edge narrows it"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "(by selector) sessions panel",
+          "selector": "#sidebar"
+        },
+        "caption": "After a reload both panels keep the widths they were dragged to"
+      }
+    },
+    {
+      "id": "SHELL-OAUTH-CONNECT",
+      "rows": [
+        "SHELL-023"
+      ],
+      "title": "Provider row Connect via OAuth button (opens sign-in in the system browser)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Models & providers"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "PROVIDERS U.S. frontier · key or OAuth"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "Anthropic · Claude"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Connect via OAuth"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Connect via OAuth"
+        },
+        "caption": "Connect via OAuth hands the sign-in page to the system browser"
+      }
+    },
+    {
+      "id": "SHELL-NETWL-UPLOAD",
+      "rows": [
+        "SHELL-077",
+        "SHELL-078",
+        "SHELL-079"
+      ],
+      "title": "Network whitelist auth row: Upload file sends the secret file to the vault",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Network Whitelist"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "button",
+            "name": "Upload file",
+            "selector": "#wlAuthFile"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Upload file",
+            "selector": "#wlAuthFile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Upload file",
+          "selector": "#wlAuthFile"
+        },
+        "caption": "Upload file picks a token or key file; the secret goes to the vault, never the window"
+      }
+    },
+    {
+      "id": "SHELL-PREVIEW-SHOT",
+      "rows": [
+        "SHELL-089",
+        "APPA-045"
+      ],
+      "title": "Preview Screenshot to chat button, desktop app only",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Screenshot → chat",
+            "selector": "#prevShot"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Screenshot → chat",
+          "selector": "#prevShot"
+        },
+        "caption": "Screenshot to chat captures the preview region; disabled outside the desktop app"
+      }
+    },
+    {
+      "id": "SHELL-BROWSER-PILL-HIDDEN",
+      "rows": [],
+      "title": "Agent browser pill state when no Electron agent window exists (attempt for SHELL-102..115)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message",
+            "selector": "#input"
+          },
+          "text": "open https://example.com in the agent browser"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "generic",
+            "name": "Agent browser",
+            "selector": "#browserPill:not([hidden])"
+          },
+          "optional": true
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          300,
+          60,
+          840,
+          700
+        ],
+        "caption": "No agent browser pill: the agent window lives in Electron main, absent here"
+      },
+      "rows_pending": "probe: shows the state the harness can reach; rows stay in the uncaptured file"
+    },
+    {
+      "id": "SHELL-ABOUT-NO-UPDATE",
+      "rows": [],
+      "title": "About without the Check for updates button (attempt for SHELL-133, 135-138, 154)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "About LUCID Agent IDE"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check for updates"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Take the tour"
+        },
+        "caption": "About has no Check for updates button without the Electron updater bridge"
+      },
+      "rows_pending": "probe: shows the state the harness can reach; rows stay in the uncaptured file"
+    },
+    {
+      "id": "SHELL-SANDBOX-SECTION",
+      "rows": [],
+      "title": "Runtime sandbox section, where Add folder would open the native grant picker (attempt for SHELL-122)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "sandbox"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Search for the sandbox folder grant control"
+      },
+      "rows_pending": "probe: shows the state the harness can reach; rows stay in the uncaptured file"
+    },
+    {
+      "id": "SHELL-STARTUP-MODEL",
+      "rows": [
+        "APPA-009"
+      ],
+      "title": "Model a new session opens on (attempt for SHELL-124..127)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+N"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "claude-opus-5-5"
+        },
+        "caption": "New session opens on the configured model shown in the model badge"
+      },
+      "rows_pending": "probe: shows the state the harness can reach; rows stay in the uncaptured file"
+    },
+    {
+      "id": "SHELL-DOCK-HEAD-DRAG",
+      "rows": [
+        "SHELL-216",
+        "SHELL-214"
+      ],
+      "title": "Pull the docked Ask Lucid header to undock, then drag the float",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0.35,
+            "y": 0.025
+          },
+          "to": {
+            "x": 0.1,
+            "y": 0.3
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0.35,
+            "y": 0.025
+          },
+          "to": {
+            "x": 0.05,
+            "y": 0.4
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "pulled",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "Ask Lucid"
+            },
+            "caption": "Pulling the docked header past 8 px undocks Ask Lucid into a float under the pointer"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Ask Lucid"
+        },
+        "caption": "Dragging the floating header moves the Ask Lucid panel"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-SNAP",
+      "rows": [
+        "SHELL-215"
+      ],
+      "title": "Drag the floating panel to the right edge: it snaps and docks right",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Float"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0.2,
+            "y": 0.03
+          },
+          "to": {
+            "x": 1,
+            "y": 0.03
+          },
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0.2,
+            "y": 0.03
+          },
+          "to": {
+            "x": 1,
+            "y": 0.03
+          },
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0.2,
+            "y": 0.03
+          },
+          "to": {
+            "x": 1,
+            "y": 0.03
+          },
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0.2,
+            "y": 0.03
+          },
+          "to": {
+            "x": 1,
+            "y": 0.03
+          },
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Ask Lucid"
+        },
+        "caption": "Released within 48 px of the right edge, the float docks right"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-FLOAT-RESIZE",
+      "rows": [
+        "SHELL-219"
+      ],
+      "title": "Resize the floating panel by its corner and edge handles",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Float"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 1,
+            "y": 1
+          },
+          "to": {
+            "x": 0.7,
+            "y": 0.75
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.3,
+            "y": 0.5
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "corner",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "Ask Lucid"
+            },
+            "caption": "Dragging the bottom right corner handle shrinks the float"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Ask Lucid"
+        },
+        "caption": "Dragging the left edge handle narrows the float"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-RAIL-INSET",
+      "rows": [
+        "SHELL-210"
+      ],
+      "title": "Right dock sits left of the inspector rail, takes the edge over Settings",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "rail",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "Ask Lucid"
+            },
+            "caption": "Docked right, Ask Lucid flies out left of the visible inspector rail"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Ask Lucid"
+        },
+        "caption": "With Settings covering the rail, the right dock takes the window edge"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-PERSIST",
+      "rows": [
+        "SHELL-227"
+      ],
+      "title": "Float placement survives a reload",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Float"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Ask Lucid"
+          },
+          "at": {
+            "x": 0.35,
+            "y": 0.025
+          },
+          "to": {
+            "x": 0.05,
+            "y": 0.2
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          },
+          "state": "visible",
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "before-reload",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "Ask Lucid"
+            },
+            "caption": "Float moved before the reload"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Ask Lucid"
+        },
+        "caption": "After a reload Ask Lucid reopens floating at the saved place and size"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-ZOOM",
+      "rows": [
+        "SHELL-228",
+        "APPD-637"
+      ],
+      "title": "Dock re-lays out on text zoom change",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Float"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "zoom-100",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "Ask Lucid"
+            },
+            "caption": "Float at the default zoom"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Ask Lucid"
+        },
+        "caption": "After Ctrl+= twice the float re-lays out inside the zoomed window"
+      }
+    },
+    {
+      "id": "SHELL-CTX-CHAT-COPY",
+      "rows": [
+        "SHELL-237",
+        "SHELL-238",
+        "SHELL-236"
+      ],
+      "title": "Copy menu on selected chat text; field menu Paste refused",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) answer paragraph",
+            "selector": ".msg.assistant p, .msg:not(.user) .body p"
+          },
+          "at": {
+            "x": 0.02,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.6,
+            "y": 0.5
+          },
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Shift+F10"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Shift+F10"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Paste"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 11,
+          "name": "menu",
+          "annotate": {
+            "target": {
+              "role": "menu",
+              "name": "(by selector) context menu",
+              "selector": ".ctx-menu"
+            },
+            "caption": "Context menu on selected chat text offers Copy"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "(by selector) toast",
+          "selector": ".toast"
+        },
+        "caption": "Paste refused by the browser: Clipboard blocked warning toast"
+      }
+    },
+    {
+      "id": "SHELL-CTX-CODE",
+      "rows": [
+        "SHELL-239"
+      ],
+      "title": "Context menu inside a code block offers Copy code block",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Build a Lucid Agent World mini game: penalty shootout"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) code block",
+            "selector": ".msg pre code"
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) code block",
+            "selector": ".msg pre code"
+          }
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) code block",
+            "selector": ".msg pre code"
+          },
+          "at": {
+            "x": 0.02,
+            "y": 0.02
+          },
+          "to": {
+            "x": 0.4,
+            "y": 0.04
+          },
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Shift+F10"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "menu",
+          "name": "(by selector) context menu",
+          "selector": ".ctx-menu"
+        },
+        "caption": "Context menu inside a code block: Copy and Copy code block"
+      }
+    },
+    {
+      "id": "SHELL-CTX-ASK-ANSWER",
+      "rows": [
+        "SHELL-240"
+      ],
+      "title": "Context menu on an Ask Lucid answer offers Copy answer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "text": "What does the Fleet view show?"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy this answer"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) Ask Lucid answer",
+            "selector": ".al-msg.al-lucid"
+          },
+          "at": {
+            "x": 0.05,
+            "y": 0.1
+          },
+          "to": {
+            "x": 0.5,
+            "y": 0.1
+          },
+          "seconds": 0.6
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Shift+F10"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "menu",
+          "name": "(by selector) context menu",
+          "selector": ".ctx-menu"
+        },
+        "caption": "Context menu on an Ask Lucid answer: Copy and Copy answer"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-SESSION",
+      "rows": [
+        "SHELL-275",
+        "APPD-544"
+      ],
+      "title": "Palette lists recent sessions by title",
+      "setup": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "[script release-notes] Draft the release notes"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 12
+        }
+      ],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "release"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Ctrl+K lists recent sessions by title; Enter opens the session"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-AGENT",
+      "rows": [
+        "SHELL-276",
+        "APPD-545"
+      ],
+      "title": "Palette adds Agent rows for attachable Fleet lanes",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "LUCID Fleet - local and remote agents"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Spawn"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent"
+          },
+          "timeout_s": 60
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent",
+            "nth": 0
+          },
+          "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        }
+      ],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Agent"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "With a Fleet lane running the palette adds an Agent: <lane> row"
+      }
+    },
+    {
+      "id": "SHELL-TURN-PROGRESS",
+      "rows": [
+        "SHELL-379",
+        "SHELL-382",
+        "APPA-010",
+        "APPA-182",
+        "APPC-274",
+        "APPC-276"
+      ],
+      "title": "Turn phase line and progress ring tooltip",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "img",
+            "name": "Progress",
+            "selector": ".hud-ring"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 2,
+          "name": "starting",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "phase",
+              "selector": ".hud-phase"
+            },
+            "caption": "First send shows the phase Starting the agent while the session spawns"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "img",
+          "name": "Progress",
+          "selector": ".hud-ring"
+        },
+        "caption": "Progress ring tooltip while the turn runs (warming up state)"
+      }
+    },
+    {
+      "id": "SHELL-CHAT-JUMP",
+      "rows": [
+        "SHELL-383",
+        "SHELL-384",
+        "SHELL-386"
+      ],
+      "title": "Chat jump buttons after scrolling up",
+      "setup": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "[script release-notes] Draft the release notes"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 20
+        }
+      ],
+      "steps": [
+        {
+          "do": "scroll",
+          "dy": -4000,
+          "container": {
+            "role": "log",
+            "name": "chat",
+            "selector": "#chat"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Scroll down one page"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Scroll to the newest message"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "page-down",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Scroll down one page"
+            },
+            "caption": "Scrolled up, chat shows Down one page above Jump to the end"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Scroll to the newest message"
+        },
+        "caption": "Jump to the end scrolls to the newest message and resumes follow"
+      }
+    },
+    {
+      "id": "SHELL-TITLEBAR-MORE",
+      "rows": [
+        "SHELL-388",
+        "SHELL-389",
+        "APPA-021",
+        "APPD-033",
+        "APPD-330"
+      ],
+      "title": "Titlebar folds chips into More when narrow",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#tbMore"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 12,
+          "name": "folded",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "More",
+              "selector": "#tbMore"
+            },
+            "caption": "At high zoom the titlebar folds Persona, Skill and Dataset into More"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "menu",
+          "name": "More titlebar controls"
+        },
+        "caption": "More menu lists the folded titlebar chips"
+      }
+    },
+    {
+      "id": "SHELL-RICHTIP",
+      "rows": [
+        "SHELL-248",
+        "APPA-114",
+        "APPA-501",
+        "APPD-468"
+      ],
+      "title": "Rich hover card on the findings info dot",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security",
+            "selector": ".insp-tab.sec"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "How findings are stored"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "How findings are stored"
+        },
+        "caption": "Rich hover card explains where findings are stored, with a link"
+      }
+    },
+    {
+      "id": "SHELL-SHORTCUT-LABEL",
+      "rows": [
+        "SHELL-394"
+      ],
+      "title": "Shortcut labels read Ctrl+ on Linux",
+      "setup": [],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Search LUCID"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Search LUCID"
+        },
+        "caption": "Search tooltip names the shortcut as Ctrl+K on Linux"
+      }
+    },
+    {
+      "id": "SHELL-LANE-JUMP",
+      "rows": [
+        "SHELL-385"
+      ],
+      "title": "Fleet lane output jump buttons",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "LUCID Fleet - local and remote agents"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Spawn"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent"
+          },
+          "timeout_s": 60
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent",
+            "nth": 0
+          },
+          "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "settle",
+          "seconds": 20
+        }
+      ],
+      "steps": [
+        {
+          "do": "scroll",
+          "dy": -3000,
+          "container": {
+            "role": "log",
+            "name": "lane output",
+            "selector": ".fleet-card[data-lane] [data-fleet-out]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Scroll to the newest line"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Scroll to the newest line"
+        },
+        "caption": "Lane output scrolled up shows its page-down and jump-to-end buttons"
       }
     }
   ]

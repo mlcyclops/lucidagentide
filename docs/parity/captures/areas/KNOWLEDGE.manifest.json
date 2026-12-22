@@ -16,7 +16,13 @@
         "KNOWLEDGE-034",
         "APPA-042",
         "APPA-125",
-        "APPA-136"
+        "APPA-136",
+        "APPC-138",
+        "APPC-139",
+        "APPC-140",
+        "APPC-137",
+        "APPB-449",
+        "APPD-444"
       ],
       "title": "KG view with Personalization off",
       "setup": [],
@@ -47,7 +53,11 @@
       "rows": [
         "KNOWLEDGE-035",
         "KNOWLEDGE-036",
-        "KNOWLEDGE-045"
+        "KNOWLEDGE-045",
+        "APPC-141",
+        "APPC-142",
+        "APPC-144",
+        "APPD-447"
       ],
       "title": "Turn on Personalization, create store, empty graph",
       "setup": [],
@@ -120,7 +130,15 @@
         "KNOWLEDGE-002",
         "APPA-138",
         "APPA-139",
-        "APPA-140"
+        "APPA-140",
+        "APPD-198",
+        "KNOWLEDGE-177",
+        "APPC-145",
+        "APPC-147",
+        "APPC-175",
+        "APPC-176",
+        "APPC-177",
+        "APPD-195"
       ],
       "title": "Personal graph with facts, select a node",
       "setup": [
@@ -234,6 +252,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -292,7 +314,10 @@
         "KNOWLEDGE-008",
         "KNOWLEDGE-009",
         "KNOWLEDGE-177",
-        "APPA-127"
+        "APPA-127",
+        "APPD-200",
+        "APPD-201",
+        "APPD-202"
       ],
       "title": "Find a node: ranked results, arrow keys, Enter picks",
       "setup": [
@@ -406,6 +431,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -441,7 +470,7 @@
           "text": "p"
         },
         {
-          "do": "hover",
+          "do": "click",
           "target": {
             "role": "textbox",
             "name": "Message the agent"
@@ -481,7 +510,8 @@
       "id": "KNOWLEDGE-LENS",
       "rows": [
         "KNOWLEDGE-013",
-        "APPA-128"
+        "APPA-128",
+        "APPD-208"
       ],
       "title": "Trust lens recolors nodes by trust label",
       "setup": [
@@ -595,6 +625,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -650,7 +684,11 @@
         "KNOWLEDGE-186",
         "KNOWLEDGE-187",
         "KNOWLEDGE-198",
-        "APPA-129"
+        "APPA-129",
+        "APPB-412",
+        "APPD-203",
+        "KNOWLEDGE-199",
+        "KNOWLEDGE-184"
       ],
       "title": "Orbit 3D graph view",
       "setup": [
@@ -764,6 +802,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -931,6 +973,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -985,7 +1031,7 @@
           "keys": "Enter"
         },
         {
-          "do": "hover",
+          "do": "click",
           "target": {
             "role": "textbox",
             "name": "Message the agent"
@@ -1008,7 +1054,10 @@
     {
       "id": "KNOWLEDGE-FORGET",
       "rows": [
-        "KNOWLEDGE-051"
+        "KNOWLEDGE-051",
+        "KNOWLEDGE-050",
+        "APPC-176",
+        "APPD-212"
       ],
       "title": "Forget a fact from the node panel",
       "setup": [
@@ -1122,6 +1171,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -1191,7 +1244,12 @@
         "KNOWLEDGE-059",
         "KNOWLEDGE-021",
         "APPA-137",
-        "APPA-132"
+        "APPA-132",
+        "APPB-414",
+        "APPB-415",
+        "APPB-416",
+        "APPB-417",
+        "APPD-209"
       ],
       "title": "Relate nodes mode creates a relationship",
       "setup": [
@@ -1305,6 +1363,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -1401,7 +1463,14 @@
         "KNOWLEDGE-023",
         "KNOWLEDGE-024",
         "KNOWLEDGE-025",
-        "APPA-132"
+        "APPA-132",
+        "APPB-418",
+        "APPB-419",
+        "APPB-420",
+        "APPB-421",
+        "APPB-422",
+        "APPC-155",
+        "APPD-196"
       ],
       "title": "Graph views dropdown",
       "setup": [
@@ -1461,6 +1530,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -1497,7 +1570,13 @@
         "KNOWLEDGE-028",
         "KNOWLEDGE-029",
         "KNOWLEDGE-030",
-        "APPA-134"
+        "APPA-134",
+        "APPB-438",
+        "APPB-439",
+        "APPB-440",
+        "APPB-441",
+        "APPB-442",
+        "APPD-206"
       ],
       "title": "Data dropdown",
       "setup": [
@@ -1557,6 +1636,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -1589,7 +1672,11 @@
       "id": "KNOWLEDGE-CODE-PICKER",
       "rows": [
         "KNOWLEDGE-063",
-        "KNOWLEDGE-064"
+        "KNOWLEDGE-064",
+        "APPC-163",
+        "APPC-164",
+        "APPC-165",
+        "APPC-162"
       ],
       "title": "Code graph level picker",
       "setup": [
@@ -1649,6 +1736,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -1696,7 +1787,12 @@
         "KNOWLEDGE-067",
         "KNOWLEDGE-068",
         "KNOWLEDGE-070",
-        "APPA-133"
+        "APPA-133",
+        "APPC-159",
+        "APPC-156",
+        "APPC-157",
+        "APPC-158",
+        "APPD-197"
       ],
       "title": "Code graph of the workspace",
       "setup": [
@@ -1756,6 +1852,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -1812,7 +1912,11 @@
         "KNOWLEDGE-077",
         "KNOWLEDGE-078",
         "KNOWLEDGE-079",
-        "KNOWLEDGE-085"
+        "KNOWLEDGE-085",
+        "APPB-423",
+        "APPB-424",
+        "APPB-431",
+        "APPD-446"
       ],
       "title": "Knowledge graphs picker and filter",
       "setup": [
@@ -1872,6 +1976,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -1929,7 +2037,10 @@
         "KNOWLEDGE-083",
         "KNOWLEDGE-071",
         "KNOWLEDGE-072",
-        "KNOWLEDGE-073"
+        "KNOWLEDGE-073",
+        "APPB-426",
+        "APPC-152",
+        "APPC-149"
       ],
       "title": "New KG and its page graph",
       "setup": [
@@ -1989,6 +2100,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2059,7 +2174,9 @@
       "id": "KNOWLEDGE-IMPORT-PICKER",
       "rows": [
         "KNOWLEDGE-119",
-        "KNOWLEDGE-093"
+        "KNOWLEDGE-093",
+        "APPB-443",
+        "APPB-440"
       ],
       "title": "Import chat history opens the folder chooser",
       "setup": [
@@ -2119,6 +2236,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2162,7 +2283,8 @@
       "id": "KNOWLEDGE-IMPORT-REFUSED",
       "rows": [
         "KNOWLEDGE-091",
-        "KNOWLEDGE-084"
+        "KNOWLEDGE-084",
+        "APPB-427"
       ],
       "title": "Import files from outside home is refused",
       "setup": [
@@ -2222,6 +2344,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2291,7 +2417,9 @@
         "KNOWLEDGE-100",
         "KNOWLEDGE-101",
         "KNOWLEDGE-104",
-        "APPA-135"
+        "APPA-135",
+        "APPD-145",
+        "APPD-207"
       ],
       "title": "Role KG Packs storefront",
       "setup": [
@@ -2351,6 +2479,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2382,7 +2514,8 @@
     {
       "id": "KNOWLEDGE-PACKS-SEARCH",
       "rows": [
-        "KNOWLEDGE-102"
+        "KNOWLEDGE-102",
+        "APPD-145"
       ],
       "title": "Pack search and empty state",
       "setup": [
@@ -2442,6 +2575,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2486,7 +2623,9 @@
       "id": "KNOWLEDGE-PERF",
       "rows": [
         "KNOWLEDGE-017",
-        "APPA-131"
+        "APPA-131",
+        "APPC-127",
+        "APPD-204"
       ],
       "title": "Performance mode chip cycles",
       "setup": [
@@ -2546,6 +2685,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2562,23 +2705,40 @@
         },
         {
           "do": "settle",
-          "seconds": 2
+          "seconds": 1.5
         }
       ],
-      "still_at": "end",
+      "still_at": 0,
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Auto"
+          "name": "Auto ·"
         },
-        "caption": "Performance chip cycles mode and toasts"
-      }
+        "caption": "Performance chip in the KG header shows the mode"
+      },
+      "stills": [
+        {
+          "after_step": 2,
+          "name": "after-click",
+          "annotate": {
+            "box": [
+              1080,
+              48,
+              345,
+              120
+            ],
+            "caption": "Click cycles the mode and a toast names it"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-VAULT",
       "rows": [
         "KNOWLEDGE-126",
-        "KNOWLEDGE-117"
+        "KNOWLEDGE-117",
+        "APPB-445",
+        "KNOWLEDGE-118"
       ],
       "title": "Export Obsidian vault",
       "setup": [
@@ -2692,6 +2852,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2753,7 +2917,8 @@
     {
       "id": "KNOWLEDGE-CUI-ARCHIVE",
       "rows": [
-        "KNOWLEDGE-128"
+        "KNOWLEDGE-128",
+        "APPB-446"
       ],
       "title": "CUI archive confirm",
       "setup": [
@@ -2813,6 +2978,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -2856,7 +3025,9 @@
       "id": "KNOWLEDGE-SET-SETUP",
       "rows": [
         "KNOWLEDGE-130",
-        "KNOWLEDGE-132"
+        "KNOWLEDGE-132",
+        "APPD-444",
+        "APPD-447"
       ],
       "title": "Settings Personalization off then on",
       "setup": [],
@@ -2911,7 +3082,10 @@
         "KNOWLEDGE-141",
         "KNOWLEDGE-142",
         "KNOWLEDGE-145",
-        "KNOWLEDGE-149"
+        "KNOWLEDGE-149",
+        "APPD-445",
+        "APPD-446",
+        "APPD-458"
       ],
       "title": "Settings Personalization, unlocked",
       "setup": [
@@ -3025,6 +3199,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -3123,6 +3301,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -3173,7 +3355,8 @@
       "id": "KNOWLEDGE-SET-PASS",
       "rows": [
         "KNOWLEDGE-147",
-        "KNOWLEDGE-148"
+        "KNOWLEDGE-148",
+        "APPD-449"
       ],
       "title": "Change passphrase validation",
       "setup": [
@@ -3233,6 +3416,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -3296,7 +3483,11 @@
         "KNOWLEDGE-037",
         "KNOWLEDGE-039",
         "KNOWLEDGE-040",
-        "KNOWLEDGE-041"
+        "KNOWLEDGE-041",
+        "APPC-169",
+        "APPC-170",
+        "APPC-172",
+        "KNOWLEDGE-132"
       ],
       "title": "Locked store in the KG view",
       "setup": [
@@ -3389,6 +3580,10 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -3454,7 +3649,10 @@
     {
       "id": "KNOWLEDGE-PAUSED",
       "rows": [
-        "KNOWLEDGE-019"
+        "KNOWLEDGE-019",
+        "APPC-125",
+        "APPC-126",
+        "APPD-205"
       ],
       "title": "Minimal tier pauses graph rendering",
       "setup": [
@@ -3568,6 +3766,10 @@
             "name": "Later"
           },
           "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
         }
       ],
       "steps": [
@@ -3602,6 +3804,5603 @@
         },
         "caption": "Minimal performance tier pauses the graph until Render anyway"
       }
+    },
+    {
+      "id": "KNOWLEDGE-RESIZE",
+      "rows": [
+        "KNOWLEDGE-004",
+        "APPA-126"
+      ],
+      "title": "Drag the KG panel's left edge to resize it",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "complementary",
+            "name": "Knowledge graph panel",
+            "selector": "#knowledge"
+          },
+          "at": {
+            "x": 0.004,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.35,
+            "y": 0.5
+          },
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 0,
+          "name": "handle",
+          "annotate": {
+            "target": {
+              "role": "separator",
+              "name": "Resize the knowledge graph panel",
+              "selector": "#knowledge > .resizer-l"
+            },
+            "caption": "The panel's left edge is the drag handle"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Knowledge graph",
+          "selector": "#knowledge"
+        },
+        "caption": "After the drag the KG panel is narrower"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-SIDE-RESIZE",
+      "rows": [
+        "KNOWLEDGE-033",
+        "APPC-148"
+      ],
+      "title": "Drag the divider between graph and node panel",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 1",
+            "selector": ".kg-node:nth-child(1)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#knowledge .kg-main"
+          },
+          "at": {
+            "x": 0.668,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "before-drag",
+          "annotate": {
+            "target": {
+              "role": "separator",
+              "name": "Resize the node panel",
+              "selector": "#kgSideResizer"
+            },
+            "caption": "A divider appears between the graph and the node panel"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Knowledge graph",
+          "selector": "#kgSide"
+        },
+        "caption": "After the drag the node panel is wider and the re-center button moved"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-SEARCH-BLUR",
+      "rows": [
+        "KNOWLEDGE-010",
+        "KNOWLEDGE-006"
+      ],
+      "title": "Search results hide on blur and return on refocus",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "combobox",
+            "name": "Find a node",
+            "selector": "#kgSearch"
+          },
+          "text": "vim"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Find a node",
+            "selector": "#kgSearch"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "blurred",
+          "annotate": {
+            "target": {
+              "role": "combobox",
+              "name": "Find a node",
+              "selector": "#kgSearch"
+            },
+            "caption": "Clicking away hides the result list"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "listbox",
+          "name": "Matching nodes"
+        },
+        "caption": "Refocusing the filled box brings the results back"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-ENGINE-SEARCH",
+      "rows": [
+        "KNOWLEDGE-015",
+        "APPB-413",
+        "APPC-146"
+      ],
+      "title": "Switching Flat to Orbit keeps the search",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "combobox",
+            "name": "Find a node",
+            "selector": "#kgSearch"
+          },
+          "text": "rust"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Orbit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Find a node",
+          "selector": "#kgSearch"
+        },
+        "caption": "The search text and its matches survive the engine switch"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-WORLD",
+      "rows": [
+        "KNOWLEDGE-016"
+      ],
+      "title": "World button leaves the graph for the Knowledge World",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "World"
+        },
+        "caption": "World button opens the Knowledge World"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-LOCKED-CAPS",
+      "rows": [
+        "KNOWLEDGE-038",
+        "APPC-171"
+      ],
+      "title": "Caps Lock warning under the unlock field",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lock"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Passphrase"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "CapsLock"
+        },
+        {
+          "do": "key",
+          "keys": "A"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Passphrase"
+        },
+        "caption": "Caps Lock warning under the passphrase field"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-RELATE-DRAG",
+      "rows": [
+        "KNOWLEDGE-055",
+        "APPB-414"
+      ],
+      "title": "Drag one node onto another in relate mode",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relate nodes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.4575,
+            "y": 0.382
+          },
+          "to": {
+            "x": 0.605,
+            "y": 0.459
+          },
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "img",
+          "name": "Graph node 1",
+          "selector": ".kg-node:nth-child(1)"
+        },
+        "caption": "Dragging a node onto another authors a relationship"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-RELATE-LABEL",
+      "rows": [
+        "KNOWLEDGE-052",
+        "KNOWLEDGE-057",
+        "KNOWLEDGE-058",
+        "KNOWLEDGE-059",
+        "KNOWLEDGE-060",
+        "APPB-415",
+        "APPB-416",
+        "APPD-210",
+        "APPC-177"
+      ],
+      "title": "Relate bar: picks, label, Clear, Relate, then the node's relationships",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relate nodes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 1",
+            "selector": ".kg-node:nth-child(1)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 2",
+            "selector": ".kg-node:nth-child(2)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Clear"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "related",
+            "selector": "#kgRelateLabel"
+          },
+          "text": "deploys with"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 1",
+            "selector": ".kg-node:nth-child(1)"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 2",
+            "selector": ".kg-node:nth-child(2)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relate",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relate nodes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 1",
+            "selector": ".kg-node:nth-child(1)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "one-picked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Relate",
+              "exact": true
+            },
+            "caption": "One node picked, Relate stays disabled"
+          }
+        },
+        {
+          "after_step": 11,
+          "name": "two-picked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Relate",
+              "exact": true
+            },
+            "caption": "Two picked: the count shows and Relate is enabled"
+          }
+        },
+        {
+          "after_step": 13,
+          "name": "cleared",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Clear"
+            },
+            "caption": "Clear drops the picks"
+          }
+        },
+        {
+          "after_step": 19,
+          "name": "related-toast",
+          "annotate": {
+            "box": [
+              1080,
+              48,
+              345,
+              120
+            ],
+            "caption": "Related toast after Relate"
+          }
+        }
+      ],
+      "annotate": {
+        "box": [
+          1170,
+          130,
+          255,
+          330
+        ],
+        "caption": "Select a node: its relationships list with a remove button each"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-UNRELATE",
+      "rows": [
+        "KNOWLEDGE-052",
+        "KNOWLEDGE-053",
+        "APPD-211",
+        "APPC-177"
+      ],
+      "title": "Remove a relationship from the node panel",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 1",
+            "selector": ".kg-node:nth-child(1)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Remove this relationship",
+            "selector": ".kg-unrelate"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "before-remove",
+          "annotate": {
+            "box": [
+              1170,
+              130,
+              255,
+              330
+            ],
+            "caption": "The node panel lists its relationships"
+          }
+        }
+      ],
+      "annotate": {
+        "box": [
+          1170,
+          130,
+          255,
+          330
+        ],
+        "caption": "The relationship is gone from the panel and the graph"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-RELATE-CLOSE",
+      "rows": [
+        "KNOWLEDGE-061",
+        "KNOWLEDGE-054",
+        "APPB-450",
+        "APPD-195"
+      ],
+      "title": "Closing the view leaves relate mode",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relate nodes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close",
+            "selector": "#kgClose"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "relate-on",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Clear"
+            },
+            "caption": "Relate mode: the relate bar is open"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Personal"
+        },
+        "caption": "Reopened: relate mode is off and the bar is gone"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-ORBIT-RELATE",
+      "rows": [
+        "KNOWLEDGE-062"
+      ],
+      "title": "Relate needs the Flat view",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Orbit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relate nodes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "box": [
+          630,
+          128,
+          800,
+          60
+        ],
+        "caption": "Orbit shows the hint: relate needs the Flat view"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-CODE-SIDE",
+      "rows": [
+        "KNOWLEDGE-069",
+        "APPC-167",
+        "APPC-168",
+        "APPD-199"
+      ],
+      "title": "Code graph node panel and open-in-editor",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Code graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "File graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 1",
+            "selector": ".kg-node:nth-child(1)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Open the file in the editor",
+            "selector": ".cg-side-path"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 8,
+          "name": "node-panel",
+          "annotate": {
+            "box": [
+              1170,
+              130,
+              255,
+              330
+            ],
+            "caption": "Code node panel: Imports and Imported by lists"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Monaco",
+          "selector": ".monaco-editor"
+        },
+        "caption": "Clicking the path opens the file in the editor"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-CODE-SYMBOL",
+      "rows": [
+        "APPC-165",
+        "APPC-158",
+        "KNOWLEDGE-065"
+      ],
+      "title": "Symbol graph of the workspace",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Code graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Symbol graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Personal"
+        },
+        "caption": "Symbol graph: functions and classes with their references"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-CODE-AGENT",
+      "rows": [
+        "KNOWLEDGE-064",
+        "APPC-166"
+      ],
+      "title": "Let the agent query the code graph",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Code graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let the agent query this graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Let the agent query this graph"
+        },
+        "caption": "Checkbox adds the read-only codegraph_query tool"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-VAULT-EMPTY",
+      "rows": [
+        "KNOWLEDGE-127"
+      ],
+      "title": "Vault export with nothing learned",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Data"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export Obsidian vault"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "annotate": {
+        "box": [
+          1080,
+          48,
+          345,
+          120
+        ],
+        "caption": "Nothing to export: the toast says so"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-PACKS-GET",
+      "rows": [
+        "KNOWLEDGE-103",
+        "KNOWLEDGE-105",
+        "APPD-147"
+      ],
+      "title": "Get pack on the public build",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Packs"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Get pack"
+          },
+          "nth": 0
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Get pack",
+          "nth": 0
+        },
+        "caption": "Get pack: sign in, buy or open the product page"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-KB-IMPORT",
+      "rows": [
+        "KNOWLEDGE-091",
+        "KNOWLEDGE-092",
+        "KNOWLEDGE-093",
+        "KNOWLEDGE-071",
+        "KNOWLEDGE-072",
+        "KNOWLEDGE-074",
+        "KNOWLEDGE-076",
+        "KNOWLEDGE-075",
+        "KNOWLEDGE-182",
+        "APPC-154",
+        "KNOWLEDGE-084",
+        "APPB-427",
+        "APPB-428",
+        "APPB-429",
+        "APPC-149",
+        "APPC-150",
+        "APPC-153"
+      ],
+      "title": "Import the exported vault as a KG, read its page graph",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Data"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export Obsidian vault"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Compiled KB"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Import files"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": ".omp"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "lucid-vault"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Use this folder"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Graph node 1",
+            "selector": ".kg-node:nth-child(1)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 17,
+          "name": "chooser",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Use this folder"
+            },
+            "caption": "Folder chooser inside the home folder, the exported vault selected"
+          }
+        },
+        {
+          "after_step": 19,
+          "name": "name-prompt",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "KG name"
+            },
+            "caption": "Name this knowledge graph"
+          }
+        },
+        {
+          "after_step": 21,
+          "name": "pill",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Cancel"
+            },
+            "caption": "Compiling knowledge graph pill with progress and Cancel"
+          }
+        },
+        {
+          "after_step": 23,
+          "name": "loading-page",
+          "annotate": {
+            "box": [
+              1170,
+              130,
+              255,
+              120
+            ],
+            "caption": "Loading page while the node body is fetched"
+          }
+        },
+        {
+          "after_step": 22,
+          "name": "seeded",
+          "annotate": {
+            "box": [
+              1080,
+              48,
+              345,
+              120
+            ],
+            "caption": "Seeded toast with page counts"
+          }
+        }
+      ],
+      "annotate": {
+        "box": [
+          1170,
+          130,
+          255,
+          330
+        ],
+        "caption": "Click a page node: title, trust, slug and the body shown as data"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-KB-ROWS",
+      "rows": [
+        "KNOWLEDGE-078",
+        "KNOWLEDGE-080",
+        "KNOWLEDGE-081",
+        "KNOWLEDGE-082",
+        "KNOWLEDGE-116",
+        "KNOWLEDGE-117",
+        "APPB-425",
+        "APPB-430"
+      ],
+      "title": "Picker row: source badge, rename prompt, export a pack",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Data"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export Obsidian vault"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Compiled KB"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Import files"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": ".omp"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "lucid-vault"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Use this folder"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 9
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "lucid-vault"
+          },
+          "selector": "#kgViews"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Compiled KB"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Rename"
+          },
+          "nth": 0
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export pack"
+          },
+          "nth": 0
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export here"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 25,
+          "name": "picker",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Filter graphs"
+            },
+            "caption": "Picker rows: Obsidian badge, export and rename icons"
+          }
+        },
+        {
+          "after_step": 27,
+          "name": "rename",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "Rename knowledge graph"
+            },
+            "caption": "Rename knowledge graph prompt"
+          }
+        },
+        {
+          "after_step": 31,
+          "name": "destination",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Export here"
+            },
+            "caption": "Choose the destination folder for the pack"
+          }
+        }
+      ],
+      "annotate": {
+        "box": [
+          1080,
+          48,
+          345,
+          120
+        ],
+        "caption": "Exported toast with pages and signed or unsigned"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-SET-LOCK",
+      "rows": [
+        "KNOWLEDGE-149",
+        "KNOWLEDGE-132",
+        "APPD-448"
+      ],
+      "title": "Lock from Settings, then the unlock form",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lock"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Unlock"
+        },
+        "caption": "After Lock the card asks for the passphrase again"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-SET-SCOPE",
+      "rows": [
+        "KNOWLEDGE-137",
+        "APPD-458"
+      ],
+      "title": "Switch compartment: confirm toast",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Work",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Work",
+          "exact": true
+        },
+        "caption": "Switching the compartment asks to confirm and shows a note"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-SET-HERO",
+      "rows": [
+        "KNOWLEDGE-141",
+        "APPD-446"
+      ],
+      "title": "Settings KG hero row opens the picker",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graphs dropdown",
+            "selector": "#personalKgPick"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Filter graphs"
+        },
+        "caption": "The hero row opens the knowledge graph picker"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-SET-AI",
+      "rows": [
+        "KNOWLEDGE-145",
+        "APPD-445"
+      ],
+      "title": "Richer graph toggle",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Richer graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Richer graph"
+        },
+        "caption": "Richer graph (uses the model) turned on"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-SET-CUI-STORE",
+      "rows": [
+        "KNOWLEDGE-151",
+        "KNOWLEDGE-152",
+        "KNOWLEDGE-153",
+        "KNOWLEDGE-143",
+        "KNOWLEDGE-144",
+        "APPD-454",
+        "APPD-455",
+        "APPD-457"
+      ],
+      "title": "CUI store: create, unlocked controls, lock, destroy confirm",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "CUI",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New CUI passphrase"
+          },
+          "text": "cui passphrase 1"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create CUI store"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lock CUI"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Destroy CUI records"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 8,
+          "name": "unlocked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Lock CUI"
+            },
+            "caption": "CUI store unlocked: Lock, Destroy and change passphrase"
+          }
+        },
+        {
+          "after_step": 10,
+          "name": "locked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Unlock CUI"
+            },
+            "caption": "CUI locked: its tile shows a dash and the unlock form returns"
+          }
+        }
+      ],
+      "annotate": {
+        "box": [
+          1080,
+          48,
+          345,
+          120
+        ],
+        "caption": "Destroy CUI records asks for an irreversible confirmation"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-COMPOSER-MENU",
+      "rows": [
+        "APPC-304",
+        "APPC-305",
+        "APPC-306"
+      ],
+      "title": "Composer Knowledge menu",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge",
+            "selector": "#ctDataset"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Knowledge menu",
+          "selector": ".cfg-sec"
+        },
+        "caption": "Knowledge menu: add a vault or open the panel"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-DECRYPTING",
+      "rows": [
+        "KNOWLEDGE-044",
+        "APPC-135"
+      ],
+      "title": "Decrypting skeleton while the graph loads",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        }
+      ],
+      "annotate": {
+        "box": [
+          627,
+          127,
+          813,
+          740
+        ],
+        "caption": "Decrypting your graph skeleton before the nodes load"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-LIVE",
+      "rows": [
+        "KNOWLEDGE-048",
+        "KNOWLEDGE-181",
+        "APPB-447",
+        "APPB-448"
+      ],
+      "title": "KG open while chatting: new facts merge in",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 9
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Knowledge graph canvas",
+          "selector": "#kgCanvas"
+        },
+        "caption": "Facts learned in chat appear in the open graph without reopening it"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-PACKS-IMPORT",
+      "rows": [
+        "KNOWLEDGE-104",
+        "APPD-146",
+        "APPB-432"
+      ],
+      "title": "Import a pack you own",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Packs"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Import a pack you own"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Import a pack you own"
+        },
+        "caption": "Import a pack you own asks for the pack file"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-IMPORT-BAD",
+      "rows": [
+        "KNOWLEDGE-119",
+        "APPB-443"
+      ],
+      "title": "Import chat history from a folder that is not an export",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Data"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Import chat history"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Import from here"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "annotate": {
+        "box": [
+          1080,
+          48,
+          345,
+          120
+        ],
+        "caption": "Couldn't read that export: the folder holds no chat export"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-FLAT-DRAG",
+      "rows": [
+        "KNOWLEDGE-172"
+      ],
+      "title": "Drag a node on the Flat canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.4575,
+            "y": 0.382
+          },
+          "to": {
+            "x": 0.3,
+            "y": 0.6
+          },
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Knowledge graph canvas",
+          "selector": "#kgCanvas"
+        },
+        "caption": "Dragging a node moves it and the layout settles around it"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-ORBIT-DRAG",
+      "rows": [
+        "KNOWLEDGE-188"
+      ],
+      "title": "Drag rotates the Orbit view",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Orbit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.5,
+            "y": 0.8
+          },
+          "to": {
+            "x": 0.8,
+            "y": 0.6
+          },
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Knowledge graph canvas",
+          "selector": "#kgCanvas"
+        },
+        "caption": "Dragging the Orbit canvas rotates the graph"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-ORBIT-HOVER",
+      "rows": [
+        "KNOWLEDGE-189"
+      ],
+      "title": "Hover ring on an Orbit node",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Orbit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.74,
+            "y": 0.171
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Knowledge graph canvas",
+          "selector": "#kgCanvas"
+        },
+        "caption": "Hovering an Orbit node rings it and shows the pointer"
+      },
+      "still_at": "end"
+    },
+    {
+      "id": "KNOWLEDGE-ORBIT-HUD",
+      "rows": [
+        "KNOWLEDGE-193"
+      ],
+      "title": "Orbit lineage rows jump to a node and Back returns",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Turn on Personalization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase"
+          },
+          "text": "correct horse battery"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Orbit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "combobox",
+            "name": "Find a node",
+            "selector": "#kgSearch"
+          },
+          "text": "postgres"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "i deploy with"
+          },
+          "nth": 0
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Back"
+        },
+        "caption": "After a jump the HUD offers Back along the visit trail"
+      },
+      "still_at": "end"
     }
   ]
 }

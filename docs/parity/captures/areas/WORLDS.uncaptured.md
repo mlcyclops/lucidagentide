@@ -1,1256 +1,323 @@
 # WORLDS rows not in a capture entry
 
-1242 of 1318 rows. Rows covered by an entry: 76.
+Reasons per row, written by the part agents (a to h). Rows in neither an entry nor this file are unledgered: see /home/alex/laparity-captures/WORLDS/handoff.md.
 
-Groups are by keyword on the row text, so a row can sit in a nearby group. The first group that matches wins.
-
-## Needs a real provider or credentials (ElevenLabs, voices, vendor chat exports, store, signed packages, Lucid Ask, groom/draft engine) (155)
-
-- WORLDS-0005: "See it flat / in orbit" after a chat-history import closes the world and shows that graph in the Knowledge pa
-- WORLDS-0014: Purchased-world update check runs a few seconds after boot in an idle slot and again 1.5 s after sign-in, anno
-- WORLDS-0015: Dot badge on the Visualize toolbar button (#ctViz) when purchased worlds have updates pending
-- WORLDS-0017: Opening a purchased world that is not ready shows toast "This world is not ready" with "Open Visualize, then W
-- WORLDS-0022: Talk bar "Set up voices" in Agent Worlds opens Settings on the Voice section
-- WORLDS-0023: Install a signed Agent World package file (.zip) from the plugins drawer; over-size or unsigned refused with r
-- WORLDS-0024: Export an installed world's original signed package as a .zip download
-- WORLDS-0047: World draws lighter while the machine is busy (polls system load every 5 s through GET `/api/kgw/system`) and
-- WORLDS-0054: Timed notice line: world messages replace the hint for a few seconds instead of toasts over the header
-- WORLDS-0106: Esc closes the topmost thing in order (frames, music, harmonica, cook, hunt, reveal, groom dialogs, tiers, tac
-- WORLDS-0148: Points awarded for world events (treasure, catch, hunt, cook, crown, cache, note, secret, forge, rod craft, gr
-- WORLDS-0154: Chat import finished: the wall bell rings and a "See it flat / in orbit" choice appears; choosing closes the w
-- WORLDS-0155: Reopening the world resumes a running chat import's progress pill with notice "<message> The workbench brings
-- WORLDS-0156: Crafting commit landing: the world switches to the graph the ideas joined (header names it), new branches grow
-- WORLDS-0158: Forging a lure or crafting a rod closes the forge and opens the grooming offer
-- WORLDS-0159: Groom ended while climbing: notice "Lucid finished grooming. Jump down (Esc) to see what it made and found." a
-- WORLDS-0160: Groom cancelled or failed: the forged item's reveal, then notice "Grooming stopped. Nothing was changed." or "
-- WORLDS-0161: Groom done: the forged item's reveal card carries "See what Lucid found (N)" which opens the review
-- WORLDS-0162: Groom found nothing: notice "Lucid groomed your knowledge and found nothing new this time."
-- WORLDS-0163: After the review commit: notice "Added N to <KG>: X connections, Y pages, Z facts about you." or "Nothing was
-- WORLDS-0164: Reopening the world re-attaches the pill of a running groom, or offers the finds of one that finished while cl
-- WORLDS-0165: Grooming offer remembers the last source picked
-- WORLDS-0166: Grooming offer dialog "Groom your knowledge" with the forged item's drawing and depth label "Up to 40 document
-- WORLDS-0167: Grooming offer lead "Your <item> is cooling on the anvil. While it cools, Lucid can groom your knowledge." and
-- WORLDS-0168: Source choice "Last source" ("Again: <label>"), only when a previous groom exists, selected by default
-- WORLDS-0169: Source choice "Chat history folder or repo" with "Choose a folder" / "Choose another" and "Picked: <name>" (de
-- WORLDS-0170: Browser build folder choice: picks a folder and uploads the largest chat export (.zip/.json) inside it, status
-- WORLDS-0171: Source choice "Pick files": PDF, Word, Markdown, text or web pages up to 40 (desktop); a chat export only in t
-- WORLDS-0172: Source choice "A web page": URL field (Enter starts), hint "Lucid fetches that one page (text only, up to 2 MB
-- WORLDS-0173: Source choice "One of my graphs": graph select ("(read-only)" marked, "Loading your graphs", "You have no grap
-- WORLDS-0174: "Add the finds to" target graph select (writable graphs only; "No graph Lucid can write to"), error "You have
-- WORLDS-0175: "Groom while it cools" starts the groom ("Asking Lucid to start."), errors in the footer ("Choose a folder fir
-- WORLDS-0176: "Just show me my lure/rod" (also X and Esc) closes the offer and shows the forged item's reveal
-- WORLDS-0177: Grooming pill at the stage's top left: forged item drawing, line "Grooming: 12 of 40 documents, 7 finds, about
-- WORLDS-0178: Grooming pill "Cancel" button (becomes disabled "Stopping")
-- WORLDS-0179: Grooming pill failure state "Grooming stopped: <error>" with "Close"
-- WORLDS-0180: Grooming pill "Lost the grooming job" after 3 polls without an answer (engine restarted)
-- WORLDS-0181: Groom review dialog "What Lucid found" with "<KG>, from <source>", hint "Check what should go into your knowle
-- WORLDS-0182: Groom review empty state "Lucid found nothing new this time." with a Close button
-- WORLDS-0183: Groom review line "N finds were held back by the scanner."
-- WORLDS-0184: Review section "New connections": rows "A, relation, B" with why and "From <cite>", checked by default
-- WORLDS-0185: Review section "About you": fact statements with why and cite, unchecked by default, hint "Facts about you sta
-- WORLDS-0186: Review section "New pages": title, summary, why, "Links to A, B" / "Links to N pages" / "Links to no page yet"
-- WORLDS-0187: Review per-section "All" / "None" buttons and "x of y" count
-- WORLDS-0188: Review footer "N of M chosen", "Not now", "Add the chosen ones" (disabled at 0, spinner while saving, error li
-- WORLDS-0189: Chat import pill at the stage's lower right "Bringing in your chats" with the source label and a progress bar;
-- WORLDS-0190: Chat import pill text "Starting", "Opening the export", "12 of 340 chats read, about 6 minutes left" (time lef
-- WORLDS-0191: Chat import pill "Cancel" (becomes disabled "Stopping")
-- WORLDS-0192: Chat import pill failure state: error line ("The import stopped with an error." or a done-but-nothing-read mes
-- WORLDS-0193: Chat import pill gives up after 3 polls with no answer (job vanished) and reports to the workbench
-- WORLDS-0194: Keys typed on the grooming and import pills and inside groom dialogs do not walk the avatar; Esc goes on to th
-- WORLDS-0195: Draft window "Draft for <KG>" opens inside the world's stage with chips "N new ideas" and "N new connections"
-- WORLDS-0196: Draft canvas: the target graph on the flat canvas with draft ideas (gold dashed ring) and draft links laid ove
-- WORLDS-0197: Draft window close X ("Close the draft") or Esc returns to the crafting guide's step
-- WORLDS-0198: Draft "Find an idea" search lists up to 8 matches (draft ones tagged "new") and highlights them on the canvas;
-- WORLDS-0199: Clicking a search hit selects that idea on the canvas
-- WORLDS-0200: Draft inspector empty hint "Pick an idea on the canvas to see it here. New ideas have a gold dashed ring."
-- WORLDS-0201: Draft inspector for a new idea: "New idea" tag, editable Title, Kind (Summary / Concept / Person, group or pro
-- WORLDS-0202: Draft inspector "Delete idea" removes the idea and its links
-- WORLDS-0203: Draft inspector for an existing idea: name, kind and "Already in <KG>."
-- WORLDS-0204: Draft inspector "Connections" list (other idea, relation), draft links removable with an x, "And N more." past
-- WORLDS-0205: Draft "Connect" toggle: drag from one idea to another to link them (note "...At least one of them must be a ne
-- WORLDS-0206: Draft "Add idea" expander: Title, Kind, Text and "Add idea" button (Enter in Title adds); empty text takes the
-- WORLDS-0207: Draft "Ask <avatar> to change the draft" box with "Ask" (Ctrl/Cmd+Enter), spinner and status "<avatar> is resh
-- WORLDS-0208: Draft controls lock while a refine or commit runs (the X stays live)
-- WORLDS-0209: Draft "Discard" button drops the draft and starts over
-- WORLDS-0210: Draft commit button "Add N ideas to <KG>" (disabled at 0), error line on refusal, the window fades out on succ
-- WORLDS-0211: Esc inside a draft field leaves the field; Esc in Connect mode leaves Connect mode
-- WORLDS-0221: World asset store: uploaded, painted and generated images and music saved as content-addressed files plus `ass
-- WORLDS-0223: Asset size limits: image 12 MB, audio 60 MB, store 1.5 GB total, with "That <kind> is N MB, over the M MB limi
-- WORLDS-0228: Browser build chat export upload (POST `/api/kgw/chat-file`) streams a .zip or .json up to 120 MB into `~/.omp
-- WORLDS-0244: Fetch one public web page for grooming: http(s) only, no user/password, ports 80/443, refusals "That is not a
-- WORLDS-0245: Web page groom refuses hosts that resolve to loopback, private, link-local, CGNAT, multicast or reserved addre
-- WORLDS-0246: Web page groom follows at most 3 redirects (each re-checked), reads HTML, text, Markdown or JSON only, at most
-- WORLDS-0247: Web page HTML converted to readable text with its title (scripts, styles and head removed)
-- WORLDS-0252: Draws lighter while the machine is busy: polls the engine load verdict, strained steps down one level (and aga
-- WORLDS-0253: Load level 1: bloom off, pixel ratio 1, 30 fps; level 2: render at 0.75 resolution, 20 fps; level 0 restores t
-- WORLDS-0254: Post-processing: bloom on glowing parts and a final color grade (cool shadows, warm lights, saturation, vignet
-- WORLDS-0343: Purchased world update check: signed in to a configured store, each installed store world with an active entit
-- WORLDS-0344: Boot notice runs a few seconds after start in an idle slot
-- WORLDS-0348: Worlds menu row Update button ("Update" / disabled "Updating"), tooltip "Update to v<x>" with installed versio
-- WORLDS-0349: Update installs through the store path (signed download link, engine install-from-url with every gate), one wo
-- WORLDS-0350: Update errors: "No download link came back..." , "The install service did not answer. Is the LUCID engine runn
-- WORLDS-0377: Wood stove hearth (Florida and Island): iron stove on legs with a glowing firebox window and draft slot, stove
-- WORLDS-0523: Workbench menu action "Bring in my chat history"
-- WORLDS-0525: Pending-export reminders shown as a note on the workbench menu, one per vendor asked and not imported
-- WORLDS-0526: Chip "My <Vendor> file arrived" per pending vendor jumps to the pick-the-file step
-- WORLDS-0540: Vendor picker "Whose chat history shall we bring in?" with ChatGPT, Claude, Gemini, Grok each labeled with typ
-- WORLDS-0541: Vendor how-to step "<Vendor> sends your chats as a .zip by email." with Walk me through it, Let a Fleet agent
-- WORLDS-0542: Browser build note "A Fleet agent can do the clicks only in the LUCID desktop app." and no Fleet option
-- WORLDS-0543: Walkthrough "Step i of n. <step>" with "The page: <url>" note, Next / I asked for it on the last step, Back
-- WORLDS-0544: Walkthrough "Open the page" opens the vendor's export page externally (new tab in browser build)
-- WORLDS-0546: "I asked for it" records the request time and shows "<Vendor> is on it. Watch for ..." with "<Avatar> will kee
-- WORLDS-0547: Fleet plan step: "A Fleet agent will open <Vendor>'s data page (<host>)..." with sign-in note, Start, Cancel
-- WORLDS-0548: Fleet run spawns a lane "<Vendor> export" and shows busy "The agent is working in the agent browser. <progress
-- WORLDS-0552: Fleet sign-in step "Sign in to <Vendor> in the LUCID agent browser window, then press Go on." with Go on, Canc
-- WORLDS-0556: Pick-the-file step "Pick the .zip <Vendor> sent you, exactly as it downloaded." with Pick the file, Back
-- WORLDS-0557: Desktop file dialog "Choose your <Vendor> export" filtered to .zip/.json
-- WORLDS-0558: Browser upload of the export with "Uploading <name> (N MB)." and errors: not .zip/.json, over 120 MB, upload d
-- WORLDS-0559: Target step "Where should your <Vendor> chats go?" with new graph name field (default "<Vendor> history"), Sta
-- WORLDS-0562: Import busy step "Another knowledge graph import is already running..." with Watch that one, Back
-- WORLDS-0563: Started step "Your <Vendor> chats are on their way into <graph>. Keep playing..." with Back to the bench, Keep
-- WORLDS-0564: Ingest progress HUD at bottom right keeps polling while playing and after the bench closes, with Try again on
-- WORLDS-0565: HUD re-attaches to a still-running (or just-ended) import when the world reopens; stops polling when the world
-- WORLDS-0566: Import with zero chats shows "I found no chats in that file. Check it is the export .zip."
-- WORLDS-0567: Import done clears the vendor reminder and rings and shakes the wall bell
-- WORLDS-0568: Imported step "Your chats are in <graph>: N new ideas." with quarantined note, See it flat, See it in orbit, B
-- WORLDS-0569: Ready card "Your chat history is ready" (Import done, N ideas in graph, quarantined line) with See it flat, Se
-- WORLDS-0570: See it flat / See it in orbit leaves the world and opens that graph in the flat or orbit canvas
-- WORLDS-0573: Checkbox "Add them to <graph> right away" (default on): auto-commit the draft
-- WORLDS-0576: Goal action "Just my idea" drafts from the goal text only
-- WORLDS-0583: Error "None of those files can be read here. I read PDF, Word (.docx), Markdown, text and web pages."
-- WORLDS-0584: Busy progress "Reading i of n files" then "Drafting the new ideas" (files staged and scanned fail-closed)
-- WORLDS-0586: Ready step "I drafted N new ideas and M connections to <graph>." with security/skipped notes, Open the draft,
-- WORLDS-0587: Draft follow-up question chips; clicking one opens an answer step with Refine, Back ("Sharpening the draft")
-- WORLDS-0588: Open the draft opens the draft window over the world; guide shows "The draft is open..." with Back to the step
-- WORLDS-0614: After a forge, the grooming offer may take over and close the workshop
-- WORLDS-0637: Crafting a rod plays the anvil, earns points, may hand off to the grooming offer
-- WORLDS-0788: The agent plays the song by ear on a synthesized harmonica voice (reed tone, breath noise, vibrato on held not
-- WORLDS-0799: Held notes sound up to three at once (oldest gives way); the vibrato grows on a note held past a quarter secon
-- WORLDS-0820: Add-song validation errors shown inline: "Give the song a title.", "Type some notes, like ...", "Too many note
-- WORLDS-0821: A saved user song joins its list with credit "Your song" (duplicate titles get -2, -3) and opens as the lesson
-- WORLDS-0828: Music tabs "Playlist" and "Compose"; opens on Compose when the playlist is empty or a song is composing
-- WORLDS-0841: Empty playlist hint "The playlist is empty. Compose a song, add music files or a folder, or add songs from the
-- WORLDS-0843: Playlist entries whose song the asset store no longer has are dropped on load
-- WORLDS-0844: Compose: "Describe the music" text box (up to 600 characters)
-- WORLDS-0845: Compose idea chips fill the description: "Campfire guitar under the stars", "Steel drums at sunset", "Banjo an
-- WORLDS-0846: Compose "Length" select: 30 seconds, 1 minute (default), 2 minutes
-- WORLDS-0847: Compose "Instrumental" checkbox (on by default)
-- WORLDS-0848: "Compose" button (and Ctrl/Cmd+Enter in the description) composes with ElevenLabs Music
-- WORLDS-0849: Composing state: spinner and "Composing, this takes about a minute. You can close this window: the song joins
-- WORLDS-0850: A composed song joins the playlist with note "\"<name>\" is in your playlist." and plays; it still lands if th
-- WORLDS-0851: Compose errors: "Describe the music first.", "Keep the music description under 600 characters.", "Music needs
-- WORLDS-0852: Compose hint "ElevenLabs composes the music from your description with your ElevenLabs key. Every song you mak
-- WORLDS-0863: Brass hand-bell sound when the cabin's wall bell is rung, and when a chat import finishes
-- WORLDS-0890: The guide card's lines are read aloud by the Mini Lucid guide when Read aloud (Talk's switch) is on and a voic
-- WORLDS-0891: Guide voice choice: the voice pinned for "kgw-guide", else an automatic voice matching the avatar's presentati
-- WORLDS-0892: A new guide line cuts the one playing; closing the guide card stops the voice
-- WORLDS-1151: Explain button on command asks: "Explaining..." while busy, then an "AI explanation, check it" box; failure sh
-- WORLDS-1162: Chat-history vendor picker: ChatGPT, Claude, Gemini, Grok buttons with a short typical wait each
-- WORLDS-1163: Note "These waits are typical, not promised. The vendor decides how long an export takes." on the vendor step
-- WORLDS-1164: ChatGPT export walkthrough: 5 steps (Settings, Data controls, Export data, email link valid 24 h, give the .zi
-- WORLDS-1165: Claude export walkthrough: 4 steps, page claude.ai/settings/data-privacy-controls, wait up to a day
-- WORLDS-1166: Gemini export walkthrough via Google Takeout: 5 steps (My Activity, Gemini Apps, JSON, email link), wait hours
-- WORLDS-1167: Grok export walkthrough: 4 steps, page accounts.x.ai/data, wait up to a day
-- WORLDS-1168: After asking: "<Vendor> is on it. Watch for <what arrives> <wait>"; the file step names what LUCID reads insid
-- WORLDS-1169: Pending export reminder on the workbench menu: "You asked <Vendor> for your export 3 hours ago. Check your ema
-- WORLDS-1170: Overdue export reminder: "That is longer than it usually takes, so check your spam folder too, or ask <Vendor>
-- WORLDS-1230: Guide busy step: spinner beside the text, every button disabled
-- WORLDS-1231: Guide reads each step aloud in the avatar's voice (a busy step only once)
-- WORLDS-1232: Guide closes with X or Esc inside it; focus returns; the voice and the camera move stop
-- WORLDS-1272: Points for grooming: 20 when done, 5 per accepted find up to 100
-- WORLDS-1284: Tier "Legend" at 1800: perk "Grooming can read up to 120 documents instead of 40.", reward "Legend's Carbon Bi
-- WORLDS-1332: Forged-item reveal card: turning rays, sparkles, the lure or rod drawing, "New lure" / "New rod", "Your <name>
-- WORLDS-1333: Reveal follow-up primary button such as "See what Lucid found (9)"
-
-## Needs hardware or OS input the capture QA engine lacks (audio output, microphone, touch, pen pressure, WebGL context loss, GPU tiers, system load) (146)
-
-- WORLDS-0013: Knowledge World polls system load (level, CPU busy, free memory) to adapt rendering
-- WORLDS-0042: Error state "The 3D view could not start: <reason>" with a "Try again" button that rebuilds the scene
-- WORLDS-0043: Error state "The 3D view stopped: the graphics driver reset it." when the GPU context is lost, with "Try again
-- WORLDS-0046: Performance mode change (the Knowledge graph's perf chip) rebuilds the open world at the new detail tier
-- WORLDS-0117: Bell station rings the wall bell (it shakes, bell sound)
-- WORLDS-0122: Fire pit card text: "A quiet spot by the fire pit. Shall we light it?" / "The fire crackles..." plus basket co
-- WORLDS-0125: Fire pit card "Play harmonica": music stops, avatar takes out the harmonica, camera closes on its face
-- WORLDS-0126: Fire pit card "Music" opens the music player
-- WORLDS-0149: Tier-up card waits until no dialog or card is open
-- WORLDS-0150: Claiming a tier reward grants the lure or rod and shows its reveal card; refusals "Find the five old notes fir
-- WORLDS-0153: Workbench forge: combine chest finds into a new find (forge sound, then the "You found" card)
-- WORLDS-0222: Asset upload (POST `/api/kgw/asset`): type by magic bytes only (PNG, JPEG, WebP, GIF; MP3, WAV, OGG, FLAC, M4A
-- WORLDS-0224: Asset list newest first, optionally by kind (GET `/api/kgw/assets`)
-- WORLDS-0225: Asset served for `<img>`/`<audio>` (GET `/api/kgw/asset?id=`, UI token as `?t=`), re-sniffed on every read, 40
-- WORLDS-0226: Remove an asset (POST `/api/kgw/asset/remove`); "That image or song is not in the world."
-- WORLDS-0248: Knowledge World 3D scene mounts in the world panel: WebGL canvas fades in after the second frame drawn, then t
-- WORLDS-0249: WebGL context lost shows the view's error state and the frame loop stops
-- WORLDS-0251: Graphics quality by performance tier (minimal, reduced, full, max): pixel ratio, antialias, bloom, lake reflec
-- WORLDS-0266: Lake water with reflection (plain dark water on the minimal tier) mirroring the glow
-- WORLDS-0268: Drifting lake mist in two thin moonlit layers (full tier and up, lake styles only)
-- WORLDS-0273: Grass and fern tufts over banks and yard, thick near water, never in the lake, path, cabin, wing, fire clearin
-- WORLDS-0317: Light or put out the fire; crackle volume falls off with camera distance
-- WORLDS-0395: Small warm lamp hanging on the room side of the rod rack (Full tier only)
-- WORLDS-0417: Minimal and Reduced graphics: plain quilt color and no plank texture (Minimal), no flame halos (Minimal), coar
-- WORLDS-0418: Ultra and Cinematic graphics extras: door mat, broom, Florida window shutters, Ozarks wash bucket, wing rug, p
-- WORLDS-0419: Wood surfaces show procedural boards: grain and growth rings, knots, seams and staggered butt joints
-- WORLDS-0431: Find detail by graphics tier: Minimal drops ink outlines and halves segments; Minimal and Reduced drop small e
-- WORLDS-0487: Find "Dancer Music Box" (legendary, curio): music box with a velvet lining and a mirrored lid; the dancer twir
-- WORLDS-0535: "Makes <Rarity>" preview of the result rarity once 3 are picked (same rarity forges a tier rarer)
-- WORLDS-0612: Forging plays the anvil sound and earns points
-- WORLDS-0613: Perks: "pack-plus-one" adds a lure per pack, "leviathan-pair" forges Leviathan lures two at a time
-- WORLDS-0621: Reward lures and rods granted (tier rewards, tree caches) idempotent by id
-- WORLDS-0675: Bite-sense perk: the bite cue tells the fish's size class first: "Something huge!", "A big one!", "A good one.
-- WORLDS-0690: Snapped line: snap sound, "Snap! The line broke. Let go of Reel when the line turns red."
-- WORLDS-0692: Advanced drag below 5 gives line instead of snapping: cue "The drag is giving line! Ease off Reel.", a reel zi
-- WORLDS-0700: Predator warning: cue "Uh oh. Something big is moving in the water...", a red alert row "Look out: a/an <preda
-- WORLDS-0702: Predator takes the fish when the cut window runs out: strike sound, snap, "The <predator> took your fish! Next
-- WORLDS-0705: Cast and landing sounds: a cast whoosh on the throw and a plop when the bobber lands
-- WORLDS-0706: Hook-set splash sound and a splash on the water when the fish is hooked
-- WORLDS-0755: Minimal graphics tier keeps fewer ripples and droplets and coarser rod, bobber, predator and fish meshes
-- WORLDS-0765: Fire pit card action "Play harmonica": the avatar takes out its harmonica, the camera flies to a close-up of i
-- WORLDS-0773: A hole lights blue for blow and amber for draw while it sounds (user's notes and the agent's notes)
-- WORLDS-0775: Sheet music strip under the harmonica: treble clef, each note on the staff with its name above (C4, F#5), shar
-- WORLDS-0789: The avatar plays visibly: the harmonica slides so the played hole is at the mouth, the figure leans in on a bl
-- WORLDS-0790: 3D harmonica held at the seated avatar's mouth: chrome covers with engraved band, wooden comb with 10 square h
-- WORLDS-0801: Free-play trail: the last 32 notes played appear on the sheet music strip
-- WORLDS-0825: A befriended Sasquatch sitting at the fire hums along an octave or two below each harmonica note
-- WORLDS-0826: Fire pit card action "Music" opens the world Music dialog
-- WORLDS-0827: Music dialog header: music glyph, "Music", count "N songs in the playlist", Close (tooltip "Close (Esc)", "The
-- WORLDS-0829: Esc closes the Music dialog while the music keeps playing; keys typed in the dialog stay in it
-- WORLDS-0830: "Add music files" button (MP3, WAV, OGG, FLAC or M4A, up to 60 MB each) uploads into the world's songs and the
-- WORLDS-0831: "Add a folder" button: every music file in a folder and its subfolders, in name order
-- WORLDS-0832: Upload progress spinner "Adding N of M"; add buttons disabled while uploading
-- WORLDS-0833: Upload result note: "Added N songs to the playlist." or "No new songs were added.", plus "N files are over 60
-- WORLDS-0834: Upload errors: "That folder has no music files (MP3, WAV, OGG, FLAC or M4A)." and "Those are not music files.
-- WORLDS-0835: The first added song starts playing when nothing was playing
-- WORLDS-0836: Playlist rows numbered, the current song highlighted with an animated equalizer while it plays
-- WORLDS-0837: Click a playlist row to play it; clicking the current row toggles play and pause
-- WORLDS-0838: Row buttons "Play earlier" and "Play later" reorder the playlist
-- WORLDS-0839: Row button "Take it off the playlist" (tooltip "The song stays in your songs below."); removing the playing so
-- WORLDS-0840: Drag playlist rows to reorder
-- WORLDS-0842: "Your other songs" section listing kept songs not in the playlist, each with "Add to the playlist" (+); "Loadi
-- WORLDS-0853: Player bar: Previous (restarts the song if more than 3 s in), Play/Pause, Next; disabled when the playlist is
-- WORLDS-0854: Player track name ("Nothing playing", "No songs yet") and elapsed / total time "m:ss / m:ss"
-- WORLDS-0855: Seek slider "Position in the song"
-- WORLDS-0856: Shuffle toggle ("Shuffle is on" / "Shuffle is off"), each song once per round, Previous goes back through the
-- WORLDS-0857: Repeat toggle cycles "Repeat the playlist" (default), "Repeat this song" (shows a 1 badge), "Repeat is off" (s
-- WORLDS-0858: Volume slider
-- WORLDS-0859: Songs play on to the next at their end; an unplayable song shows "That song could not be played." and is skipp
-- WORLDS-0860: Music keeps playing after the dialog closes; it stops when the harmonica comes out or the world closes
-- WORLDS-0861: Playlist order, volume, shuffle and repeat persist (lucid.kgw.music.v1, engine-kept ui pref)
-- WORLDS-0862: World sound effects are synthesized live (no audio files), start on the first sound after a user gesture and s
-- WORLDS-0864: Reward chime (rising glassy arpeggio) on a found note, a tree's crown, a crafted find, a perfect strike and a
-- WORLDS-0865: Fishing cast sound: rod swish and reel zing
-- WORLDS-0866: Water plop sounds sized to the event: bobber landing, nibble, bite, tap, spook, missed, slack, thrown hook
-- WORLDS-0867: Reel pawl clicks while reeling, higher with line tension
-- WORLDS-0868: Splash sounds sized to the fish (hook set, catch, landing)
-- WORLDS-0869: Line snap sound: crack and falling twang
-- WORLDS-0870: Predator sounds, warning and strike: alligator growl and hiss, otter chirps, shark two low notes
-- WORLDS-0871: Forge sound: two anvil strikes and a cooling shimmer (workbench forge, lure forged, rod crafted)
-- WORLDS-0872: Agent approval ask: soft two-note ping and notice "<agent> needs your approval." or "N agents need your approv
-- WORLDS-0873: Trumpet fanfare as a forged item is revealed
-- WORLDS-0874: Brass tier-up sting when a new player tier is reached
-- WORLDS-0875: Spit roast sizzle: a looping noise bed with random pops, louder and brighter as it gets hotter, fading on stop
-- WORLDS-0876: Bite crunch sound while the avatar eats
-- WORLDS-0877: Bow draw creak rising as the draw deepens
-- WORLDS-0878: Bow release twang and arrow whoosh
-- WORLDS-0879: Arrow landing sounds: thump in an animal, thud in the ground, thunk and quiver in a tree
-- WORLDS-0880: Flare-up whoosh when fat catches on the coals
-- WORLDS-0881: Find sparkle in the meal, longer for rarer finds (2 notes common up to 6 notes plus shimmer for legendary)
-- WORLDS-0882: Roast left on the spit calls out: warm rising chime when perfect, two low pips and hiss when burning
-- WORLDS-0883: Sasquatch sounds are placed in space: quieter with distance and panned left or right by where it is
-- WORLDS-0884: Sasquatch footsteps (deep thumps) and, when running, chest huffs with an occasional nostril-flutter snort
-- WORLDS-0885: Sasquatch thud on the house: deep boom, timber knock and rattling inside (with the wall bell ringing)
-- WORLDS-0886: Sasquatch warning from afar: rising whoop with echo, then two wood knocks
-- WORLDS-0887: Sasquatch reacts to arrows: snaps a caught arrow then roars, roars when an arrow glances, huffs when it ducks
-- WORLDS-0888: Sasquatch sipping lake water: small splash and slurp
-- WORLDS-0889: Sasquatch happy rumble at the fire (when it sits, every 12 to 20 s while sitting, and when you share a meal)
-- WORLDS-0921: Bow sounds: creak at draw levels, release twang, arrow hit animal or ground thunk
-- WORLDS-0935: Sasquatch runs past in front of the avatar, outrunning it, with huffing and foot thumps
-- WORLDS-0936: Sasquatch drinks: kneels at the water's edge cupping water, sip sounds
-- WORLDS-0941: Arrows never hurt the Sasquatch: cue "It caught your arrow and snapped it in two!", "The arrow bounced off its
-- WORLDS-0955: Sasquatch sounds are positional: louder near the camera, panned left/right
-- WORLDS-0958: Sasquatch fur detail and hunting animal detail scale with the performance tier
-- WORLDS-0959: Gators with reduced motion: hold still, no wakes; minimal tier caps at 2 gators and drops wakes
-- WORLDS-0990: Animal eye glints only on finer quality tiers
-- WORLDS-0996: Fire pit detail scales with the graphics quality tier (fewer stones, logs, flame tongues, sparks and segments
-- WORLDS-0998: Fire pit card text: "A quiet spot by the fire pit. Shall we light it?" unlit, "The fire crackles. Stay as long
-- WORLDS-1002: Fire pit card action "Music" opens the music dialog
-- WORLDS-1009: Smoke curls up from a lit fire and billows when it is put out (not on the minimal tier)
-- WORLDS-1010: Flickering orange firelight warms the stones, benches and nearby world (minimal tier: a faked warm shading onl
-- WORLDS-1014: Fire crackle sound: a low roar and hiss with random pops whose rate follows the fire, starting when lit
-- WORLDS-1015: A whoomp sound when the fire catches and a hiss when it is put out
-- WORLDS-1017: Crackle volume falls with the camera's distance from the fire
-- WORLDS-1057: Sizzle sound while roasting follows the heat; a whoosh on every flare-up
-- WORLDS-1094: Nudge once on reaching perfect and once on starting to burn: world notice "The roast is perfect. Back to the f
-- WORLDS-1105: Forge rule: three finds of the same rarity forge one a tier rarer; a mix forges one as rare as the best of the
-- WORLDS-1114: Leaf texture resolution follows the graphics tier (256 to 1024)
-- WORLDS-1116: Drooping pinnate palm fronds (more leaflets on higher tiers) and dead fronds hanging against the trunk on full
-- WORLDS-1119: Leaves along the lianas and dangling tendrils (full tier and up)
-- WORLDS-1124: Silver moon path on the sea reaching through the haze, with sparkles near it (not on the minimal tier)
-- WORLDS-1131: Glowing lantern on the pier's end post, casting warm light on full tier and up
-- WORLDS-1133: Islets with palm silhouettes and sea stacks on the horizon (not on the minimal tier)
-- WORLDS-1135: A thin streaming waterfall down the big peak (not on the minimal tier)
-- WORLDS-1139: Island scene detail per graphics tier (fewer swells, still surf line, no islets or sparkles on minimal; fewer
-- WORLDS-1174: Touch while following: one finger turns, two fingers pinch-zoom and turn
-- WORLDS-1206: Paint tool "Brush": round strokes, thicker with pen pressure
-- WORLDS-1267: Points for forging a lure: 15 ("Forged a lure"), 20 at quality 0.8+ ("Forged a fine lure")
-- WORLDS-1280: Tier "Deckhand" at 0 points, no perk or reward
-- WORLDS-1281: Tier "Angler" at 150: perk "Every lure pack you forge has 1 extra lure.", reward 6 "Angler's Copper Spinner" l
-- WORLDS-1282: Tier "Guide" at 400: perk "When a fish bites, you can tell how big it is.", reward "Guide's Ash Fly Rod"
-- WORLDS-1283: Tier "Captain" at 900: perk "Treasures and tackle caches sparkle on the tree you climb.", reward 5 "Captain's
-- WORLDS-1285: Tier "Leviathan Master" at 3500: perk "Leviathan lures are forged two at a time.", reward 3 "Moonbone Leviatha
-- WORLDS-1287: Points chip tooltip "<Tier>, N points" with "N more points to <Next>." or "You reached the top tier." and rewa
-- WORLDS-1288: Dot on the points chip while a reached tier's reward is unclaimed
-- WORLDS-1290: Tiers dialog header "Tiers", "N points, <Tier>", Close (Esc) and footer Close
-- WORLDS-1291: Tiers hint "N more points to <Next>. Every tier brings a perk and a special lure or rod." or "You reached the
-- WORLDS-1292: Tier rows: star, name, min points, "You are here" badge, blurb, perks in plain words or "No perk yet. Every po
-- WORLDS-1293: Tier reward column: lure or rod drawing, name, "A pack of N lures" / "A rod for your rack" / "No reward"
-- WORLDS-1294: Tier row status: "N to go", "Claim" button, "Claimed", "You are here" or "Reached"
-- WORLDS-1295: "Claim" grants a reached tier's reward into the tackle (once)
-- WORLDS-1296: "Recent points" list: 10 newest awards with "+N", label and date/time; empty "No points yet. Catch a fish, for
-- WORLDS-1297: Points toast "+25 Rare catch" under the chip, stacking up to 5, 1.6 s, chip bumps; reduced motion fades only
-- WORLDS-1298: Tier-up card with sound: "New tier", tier name, blurb, perks, reward with Claim, "All tiers", "Later" (or "Nic
-- WORLDS-1299: Esc closes the tier-up card first, then the Tiers dialog; typed keys stay in them
-- WORLDS-1340: Lake quality by performance tier: minimal mirrors sky colors and a fake moon, reduced fewer ripples, full and
-
-## Needs pointer positions or held keys inside the 3D scene: the harness clicks by role and name and taps keys, it cannot click a canvas point or hold WASD, so cabin stations, trees, fishing, hunting, cooking, harmonica, frames and walking cannot be reached (941)
-
-- WORLDS-0018: Agents rail Activate choice "Agent World session" starts the Agent in a background lane, opens Visualize, and
-- WORLDS-0019: Agent World session ready toast "<name> is ready in Agent Worlds" / "Its prompt panel is open."; if the agent
-- WORLDS-0044: Empty caption "Your knowledge graph has no nodes yet. As it learns, trees grow here." when the graph has no no
-- WORLDS-0045: Empty caption "Open your knowledge graph first (unlock it if it asks), then come back: its nodes grow here as
-- WORLDS-0048: Installed Lucid Agent Worlds load in the background; their avatars, treasures and the chosen avatar figure app
-- WORLDS-0049: World options, finds and placements persist as one engine-kept preference (saved 250 ms after each change and
-- WORLDS-0050: Hover a leaf: a tooltip with the leaf's name follows the pointer
-- WORLDS-0051: Controls hint line in the Grove: "WASD, the arrow keys or a click on the ground walks you anywhere (Shift runs
-- WORLDS-0052: Controls hint line in the Cabin: "WASD, the arrow keys or a click on the floor walks you around...Click the ch
-- WORLDS-0053: Placement hint "Click a floor, table, shelf, mantle, sill or the counter to set <item>. Q and E turn it. Esc p
-- WORLDS-0055: Station prompt "E <verb>" (e.g. "Craft ideas", "Use the workbench", "Ring the bell", "Hang a picture", "Set up
-- WORLDS-0056: Click a glowing leaf: the leaf card opens and the camera focuses that leaf
-- WORLDS-0057: Leaf card header: colored dot, leaf name, kind label, close X (tooltip "Close (Esc)", "Back to the whole grove
-- WORLDS-0058: Leaf card meta: trust pill (trusted/untrusted/suspicious/quarantined) and "N connections" chip
-- WORLDS-0059: Leaf card lists up to 3 facts about the leaf (full text as title)
-- WORLDS-0060: Leaf card line "Connected to A, B, C, D and N more."
-- WORLDS-0061: Leaf card treasure hint "Something glints between the limbs: a <rarity> treasure." with a "Collect" button
-- WORLDS-0062: Leaf card line "You found the <item> here." once its treasure is collected
-- WORLDS-0063: Leaf card "Climb this tree" button: in the Grove the avatar walks to the tree's foot and starts climbing
-- WORLDS-0064: Click a treasure between the limbs: it flies into the Chest of Wonders, earns points, and the "You found" card
-- WORLDS-0065: "You found" card: thumbnail, item name, rarity (Common/Uncommon/Rare/Legendary), blurb
-- WORLDS-0066: "You found" card "Set it in the cabin" button starts placing the item
-- WORLDS-0067: "You found" card "Keep it in the chest" button closes the card
-- WORLDS-0068: Unknown items show as "Lost treasure" (from a newer LUCID) or "Sealed keepsake" (its Agent World is not instal
-- WORLDS-0070: Clicking the chest in the cabin opens the Chest of Wonders and the chest lid opens in the scene
-- WORLDS-0071: Chest summary: "N treasures found, M in the chest." plus "K still hide in this grove..." or "You found everyth
-- WORLDS-0073: Chest item cards: thumbnail (filled in a few per frame), name, rarity, origin ("Grove find", "From <world>")
-- WORLDS-0074: Chest card "Set in cabin" button for an item in the chest
-- WORLDS-0075: Chest card "Move" button for an item already in the cabin
-- WORLDS-0076: Chest card "Put away" button returns a placed item to the chest
-- WORLDS-0077: Chest empty states: "Review the glowing leaves of your grove to find treasures." / "Nothing set in the cabin y
-- WORLDS-0078: Place an item in the cabin: click a floor, table, shelf, mantle, sill or counter to set it; placement is saved
-- WORLDS-0079: Q / E turn the carried item while placing
-- WORLDS-0080: Click a placed item in the cabin to pick it up and move it
-- WORLDS-0083: Avatar menu note "Install Lucid Agent Worlds to walk as their leads, crews, sidekicks and helpers..." when no
-- WORLDS-0085: Avatar menu Look note: "The mini Lucid keeps its own look." or "This figure is a creature of its world..." for
-- WORLDS-0091: Warning toast "<avatar> could not walk in" ("...so the mini Lucid is home instead.") when a world figure fails
-- WORLDS-0102: Walk with WASD or arrow keys in Grove and Cabin; keys typed in inputs are ignored
-- WORLDS-0103: Hold Shift to run while walking
-- WORLDS-0104: Click the ground (Grove) or floor (Cabin) to walk there
-- WORLDS-0105: Window blur releases all held walk keys and Shift
-- WORLDS-0107: E uses the station the avatar stands at (Cabin)
-- WORLDS-0108: Clicking a cabin station walks the avatar there first, then uses it
-- WORLDS-0109: Crafting table station opens the crafting flow (closes the chest, frames the table)
-- WORLDS-0110: Workbench station opens the workbench
-- WORLDS-0111: Picture frame and digital frame stations open the frame dialog
-- WORLDS-0112: Rod rack station opens the rod rack
-- WORLDS-0113: Rods made show standing in the cabin rod rack, and the equipped rod and lure show on the dock
-- WORLDS-0114: Crafting table guide "Craft a fishing pole" and the rack's craft action open the rod maker framed at the table
-- WORLDS-0115: Workbench lures action opens the lure workshop framed at the bench
-- WORLDS-0116: Pictures hung in the frames earlier reappear when the world opens (slideshow interval kept)
-- WORLDS-0118: Ringing the bell three times within 4 s wakes an old note ("bell-echo")
-- WORLDS-0119: "An old note" card: note title and text, "N of 5 old notes found. The workbench keeps them in the lure box." (
-- WORLDS-0120: Sitting by the lit fire for 12 s tells the old angler's story (an old note)
-- WORLDS-0121: Click the fire pit: the avatar walks there and sits (or, with a roast on the spit, the cook panel opens)
-- WORLDS-0123: Fire pit card "Light the fire" / "Put it out"
-- WORLDS-0124: Fire pit card "Cook" (primary when lit and the basket has food) or "Check the roast"
-- WORLDS-0127: Fire pit card "Stand up"
-- WORLDS-0128: Closing the harmonica returns the camera to the fire seat and reopens the fire card
-- WORLDS-0129: Closing the cook panel keeps a roast on the spit and reopens the fire card
-- WORLDS-0130: E by the fire (or the roast label/chip) checks the roast: seated it opens the cook panel; elsewhere the avatar
-- WORLDS-0131: Hunting stand card "Hunting stand": game list per style, basket "N of M", "Go hunting" / "Not now"
-- WORLDS-0132: "Go hunting" starts the bow hunt HUD; entering the cabin closes it
-- WORLDS-0133: Hunter's Horn granted into the chest after 10 animals bagged, notice "Ten animals bagged: the Hunter's Horn is
-- WORLDS-0134: Click the dock: the avatar walks there, the rod comes out and the fishing panel opens with the equipped rod an
-- WORLDS-0135: Dock carving note unlocks only after 5 fish are in the catch log
-- WORLDS-0136: A walk key while seated at the fire or fishing stands the avatar up (rod put away) and walks; a click elsewher
-- WORLDS-0137: Landing a Leviathan-class monster befriends the Sasquatch, notice "Something big in the woods watched you land
-- WORLDS-0138: Sasquatch steals one or two finds or food from the house into its stash (never destroyed)
-- WORLDS-0139: Sasquatch warning notice "Something huge came to your door: muddy prints everywhere and a sign that says LEAVE
-- WORLDS-0140: Sasquatch sits by the fire notice "The Sasquatch stepped out of the woods and sat down across the fire. It loo
-- WORLDS-0141: Sasquatch returns what it borrowed: food back into the larder while there is room, finds stand in the cabin ag
-- WORLDS-0142: Sharing a meal with a seated Sasquatch earns points and notice "You shared the meal with the Sasquatch. Look a
-- WORLDS-0143: Eating a cooked meal may grant a find into the chest (rarer with better cooking) plus points
-- WORLDS-0144: Climbing card "Climbing": "Hold ↑ to climb. At a fork, ← and → pick the branch that glows. ↓ climbs down. Esc
-- WORLDS-0145: Climb keys: hold up/W to climb, down/S to descend, left/right or A/D pick a branch at a fork; a non-up key at
-- WORLDS-0146: Reaching a tree's crown earns points and a chime
-- WORLDS-0147: Climbing onto a leaf collects its treasure; tackle caches hidden on branches grant a lure or rod with a reveal
-- WORLDS-0151: Mastering harmonica songs grants lure or rod song rewards, revealed after the panel closes; refusal notices wh
-- WORLDS-0152: An agent's approval ask arrives with a soft ping and a notice "<agent> needs your approval." / "N agents need
-- WORLDS-0157: Crafting reward: a find the user does not own yet (rarer for more ideas) is granted with a chime and its "You
-- WORLDS-0250: Frame loop parks while the page is hidden; canvas resizes with its host (ResizeObserver) and keeps screen reso
-- WORLDS-0255: Orbit camera in the Grove: drag to orbit, wheel to zoom (3 m to 140 m), damped, never under the ground or past
-- WORLDS-0256: Third-person follow camera while the avatar is on its feet: turns around the head with either mouse button, wh
-- WORLDS-0257: First-person fallback: when a wall right behind pulls the camera into the avatar's head, the avatar figure hid
-- WORLDS-0258: Smooth scripted camera flights (ease in/out, instant with reduced motion); a user drag cancels a flight
-- WORLDS-0259: Reduced motion: leaves stop swaying, flights jump, bursts and pulses off, animations frozen
-- WORLDS-0260: Night sky: gradient, twinkling colored stars in layers, faint Milky Way band, moon with maria, glow and corona
-- WORLDS-0261: Moonlight and hemisphere light; moon hangs behind the cabin with its glint on the lake; distance fog
-- WORLDS-0263: Auto time of day re-checks the local clock every 20 s while drawing and switches day and night at the boundary
-- WORLDS-0264: By day: bloom and saturation change, fireflies hide, mist fades, cabin windows and warm light dim, treeline gr
-- WORLDS-0265: Procedural forest floor: moss, grass, leaf litter and dark roots under each crown, wet glossy mud bank at the
-- WORLDS-0269: Shore furniture: wooden dock with weathered planks and posts, glowing lantern with warm light, stepping stones
-- WORLDS-0270: Lily pads on the lake, cattails around the shore (dock kept clear), far treeline of pines and live oaks
-- WORLDS-0271: Fireflies blinking and drifting over the shore, porch and grove; Fireflies toggle in the save
-- WORLDS-0272: Alligators wading in the lake; Gators toggle in the save (not on the island)
-- WORLDS-0275: Glow color (hue) recolors leaves, halos, veins, foliage tint and the cabin in place while dragging the picker
-- WORLDS-0276: Color by kind: leaf hue shifts per node kind
-- WORLDS-0277: Vein flow speed setting: gentle, lively, still (light packets drift along veins)
-- WORLDS-0278: Knowledge graph drawn as banyan trees: fused-strand trunks with buttress roots, arching limbs, aerial prop roo
-- WORLDS-0279: Edges as glowing veins with drifting light packets along limbs, vines within a tree, and gnarled ground roots
-- WORLDS-0280: Swaying banyan leaf clusters along limbs and over crowns; Spanish moss beards on Florida style
-- WORLDS-0281: Island style grows palms (trunks, fronds, coconuts, glowing lianas) instead of banyans
-- WORLDS-0282: Every node a glowing leaf with halo, sized by weight, pulsing; quarantined nodes drawn dim
-- WORLDS-0283: Hover a leaf: it brightens, cursor turns to pointer, host shows its tooltip at the cursor
-- WORLDS-0284: Click a leaf: selects it, lights its veins, camera flies to it and its treasure is revealed
-- WORLDS-0285: Click empty space (or focus none) returns the camera to the home grove view and clears the selection
-- WORLDS-0286: Treasure hints: faint golden twinkles over leaves still hiding a treasure, bigger for rare and legendary; Hint
-- WORLDS-0287: Revealed treasure floats, bobs and spins between the limbs with a rarity-colored star glow (legendary gold, ra
-- WORLDS-0288: Click a revealed treasure to collect it: it flies in an arc home to the cabin, shrinking and spinning
-- WORLDS-0289: Crafted ideas grow in: new leaves scale up with overshoot, staggered, with spark bursts, camera flies out to f
-- WORLDS-0290: Leaf name labels (Show labels): Grove only, tree topics named from anywhere, others within 48 m, at most 60, n
-- WORLDS-0291: Grove and Cabin modes: Cabin cuts away roof and front wall, camera flies inside, tighter zoom and angle limits
-- WORLDS-0292: Walk in through the front doorway: walking up the porch into the door switches to Cabin, walking out of it swi
-- WORLDS-0293: Avatar (borrowed Agent World figure or mini Lucid) stands on the porch in the Grove or by the door inside the
-- WORLDS-0294: Walk keys: WASD or arrows walk the avatar camera-relative in both modes, Shift runs
-- WORLDS-0295: Click open ground in the Grove: avatar routes there around trunks, the house and the lake (stands up from a se
-- WORLDS-0296: Click the house in the Grove: avatar walks to the front door and goes in
-- WORLDS-0297: Clicked walks run while more than 3 m remain and slow to a walk for the last 1.2 m
-- WORLDS-0298: Avatar walks the whole grove: porch deck and steps, dock, island pier with height eased over steps; blocked by
-- WORLDS-0299: Legs step with a gait (biped or quadruped found by structure), body bob and lean, walk/run speeds from leg len
-- WORLDS-0300: Avatar's carried props (desk, bike, dog) are put away while it walks and shown again when it stops; a seated f
-- WORLDS-0301: Click the cabin floor in Cabin mode: avatar walks the shortest path around furniture and through the wing door
-- WORLDS-0302: Cabin camera keeps the avatar in view without taking the user's angle
-- WORLDS-0303: Click a workshop station in the cabin (pointer cursor over clickable things; walls block clicks through them)
-- WORLDS-0304: Walk to a station: avatar routes to its stand spot and turns to face it
-- WORLDS-0305: Near-station detection: the station the avatar stands at is reported when it changes (drives station cards)
-- WORLDS-0306: Focus a station: short camera move frames it from behind the stand spot; null flies back to the cabin view
-- WORLDS-0307: Station screen anchor point (null when off view or hidden behind something opaque) for overlay cards
-- WORLDS-0308: Ring the wall bell
-- WORLDS-0309: Click the treasure chest in the cabin; chest opens and glows brighter the more unplaced finds it holds
-- WORLDS-0310: Found items stand where the user placed them in the cabin, animated; click one to open it
-- WORLDS-0311: Place an item: carried under the cursor with a green ring (red and not-allowed cursor where it cannot go), cli
-- WORLDS-0312: Turn the item being placed in 22.5 degree steps; cancel placing
-- WORLDS-0313: Item thumbnails: small 128 px PNG renders of an item, cached
-- WORLDS-0314: Picture frames in the cabin show chosen pictures; digital frame cycles its playlist every interval (min 4 s) w
-- WORLDS-0315: Rod rack in the workshop wing shows the user's rods (up to RACK_MAX) in slots, scaled to fit under the roof, w
-- WORLDS-0316: Fire pit in the yard: click to walk there and sit on the lake-side bench facing the flames, camera frames it f
-- WORLDS-0318: Dock: click to walk to the end of the dock (island pier) and fish facing the water; rod held in hands with lin
-- WORLDS-0319: Rod look and lure at the line end follow the equipped tackle while fishing
-- WORLDS-0320: Avatar settles smoothly into a seat over 0.4 s; clicking away stands it up where it is (not back to the porch)
-- WORLDS-0321: Click a tree trunk: avatar walks to its foot and starts climbing
-- WORLDS-0322: Climb a tree: camera follows from behind and above, next segment glows and the next node shows a pulsing ring,
-- WORLDS-0323: Climb controls: hold up/down to climb, left/right pick the branch at a fork; arrivals at fork, top, leaf, grou
-- WORLDS-0324: Get down from the tree: avatar stands at the tree's foot, camera comes to it
-- WORLDS-0325: Climbed tree shows its uncollected treasures and tackle caches (tackle box or rod tube) at their leaves with a
-- WORLDS-0326: Climb-sense perk: the climbed tree's treasures and caches sparkle
-- WORLDS-0327: Harmonica by the fire: held at the seated avatar's mouth, fit to any avatar type and size
-- WORLDS-0328: Played note slides the harmonica to that hole with a breath pulse (lean in on blow, back on draw) and lifts fi
-- WORLDS-0329: Both hands hold the harmonica by IK, blended in over 0.35 s; armless figures play hands-free; held props hidde
-- WORLDS-0330: Harmonica camera Face: close-up of the face with the fire's warm flickering light on it
-- WORLDS-0331: Harmonica camera Fire: back to the fire seat's view
-- WORLDS-0332: Harmonica camera Orbit: slow wide sweep around the fire 6 m out and 2.5 m up, side-on, clear of the house
-- WORLDS-0333: Harmonica and its cameras end when the avatar leaves the fire or the mode changes
-- WORLDS-0334: Spit over the fire pit draws the food turning and browning, with sizzle; empty spit stays
-- WORLDS-0335: Cook camera: frame the spit over the flames from across the fire, or back to the seat view
-- WORLDS-0336: Roast sight: screen point over the spit food plus avatar and camera distance to the fire, for the roast UI
-- WORLDS-0337: Eat the cooked food: comes off the spit into the hands at the mouth and is eaten in 4 bites over 3.6 s
-- WORLDS-0338: Hunting stand behind the cabin (stump, straw target bale, bow, quiver); click to walk there
-- WORLDS-0339: Hunt mode: bow held in both hands, animals and arrows drawn in the woods behind the house, camera closes in be
-- WORLDS-0340: Aim the bow at the pointer: hunter turns to the aim, shots go toward the ground point or 60 m out
-- WORLDS-0341: Sasquatch roams the Grove, startles the avatar, shakes the camera on a thud, hums along with the harmonica
-- WORLDS-0345: "World updates available" toast (one world: "<name> has a new version, <v>."; several: "New versions of A, B,
-- WORLDS-0346: Announced updates remembered engine-side (max 200 keys "<id>@<version>") so the toast does not repeat across l
-- WORLDS-0347: Visualize toolbar button shows an update badge with the pending count
-- WORLDS-0351: Update outcome toast: "<name> updated" / "N worlds updated" (success, 6 s), or "<name> was not updated" / "N o
-- WORLDS-0352: Pending updates drop out when the world is updated or removed elsewhere
-- WORLDS-0353: Agent's cabin by the lake, seen from the Grove: walls, porch, roof and chimney or stovepipe, built in the save
-- WORLDS-0355: Florida cracker style: sage board-and-batten walls on brick piers, white trim and corner boards, corrugated ti
-- WORLDS-0356: Florida screened porch: screens with kick plates on three sides, two porch rocking chairs (one green cushion),
-- WORLDS-0357: Haint-blue porch ceiling under the porch roof (Florida and Island)
-- WORLDS-0358: Ozarks log style: round logs with chinking crossing past the corners, fieldstone footing, cedar-shake roof, lo
-- WORLDS-0359: Ozarks porch: split rails, one rocking chair, a lantern hung from a bracket on the post by the steps, firewood
-- WORLDS-0360: Ozarks stone fireplace: fieldstone hearth with a sooted firebox, andirons, logs, glowing embers, hearth slabs,
-- WORLDS-0361: Ozarks fireplace flames: four flame tongues that flicker and sway each on its own beat, the whole fire licking
-- WORLDS-0362: Island beach house style: seafoam clapboard with laps, crisp white trim, weathered round pilings behind a whit
-- WORLDS-0363: Island louvered turquoise shutters beside every window, with a drip cap over each window head
-- WORLDS-0364: Island louvered gable vents (main room's left gable and the wing's gable) with clapboard laps on the gables
-- WORLDS-0365: Island porch: white railings with square balusters, white post plinths and capitals, a porch light over the do
-- WORLDS-0366: Island Adirondack chairs (one turquoise, one yellow) on the porch with a round white side table holding a conc
-- WORLDS-0367: Island striped hammock slung across the porch's left bay: spreader bars, ropes, sagging striped bed and a pill
-- WORLDS-0368: Island string lights: sagging wires from post to post across the porch front with glowing bulbs and soft halos
-- WORLDS-0369: Island surfboard leaning on the front wall right of the door
-- WORLDS-0370: Island conch shells and a starfish on the front windows' outer sills
-- WORLDS-0371: Front door standing open, swung in against the inner front wall, styled per cabin: Florida teal board door wit
-- WORLDS-0372: Cutaway in the Cabin: the roof, front wall and porch roof hide so the room shows from above; they come back wh
-- WORLDS-0373: Windows glow warm lamplight from inside at night (brighter toward the ceiling, curtains drawn in at the sides)
-- WORLDS-0374: Window curtains on an iron rod with a valance and tie-backs, a sill ledge inside; Florida adds board shutters
-- WORLDS-0375: Windows: two in the front wall either side of the door, one in the left wall over the counter, one each in the
-- WORLDS-0376: Plank floor (painted texture of staggered boards with nail heads) and an oval braided rag rug; a door mat (Ult
-- WORLDS-0378: Hearth firelight flicker: the fire's light, the stove window glow, the flame halos and the table lamp all brea
-- WORLDS-0379: Warm interior glow: a firelit bounce that faces the hearth and fades with distance inside the walls, plus a wa
-- WORLDS-0380: Woodpile of split logs stacked beside the hearth
-- WORLDS-0381: Bed in the back-right corner: four posts with ball finials, headboard and footboard, mattress, turned-down she
-- WORLDS-0382: Dining table front-right with a cloth runner and two ladder-back chairs
-- WORLDS-0383: Brass oil lamp on the table with a flickering flame in a glass chimney, its warm light on the table (the light
-- WORLDS-0384: Rocking chair facing the fire with a cushion (rattan with a woven back on Island; no cushion on Minimal and Re
-- WORLDS-0385: Bookshelf on the left wall at the back filled with colored books with gold titles (fewer books on Minimal)
-- WORLDS-0386: Kitchen counter under the left window: painted cabinets with brass knobs, a backsplash, a cast-iron skillet an
-- WORLDS-0387: Two wall shelves on the right wall above the table holding a red jar and a blue-banded crock
-- WORLDS-0388: Peg rail by the rocker with a straw hat and a scarf (not on Minimal or Reduced); a broom by the door (Ultra an
-- WORLDS-0389: Porch deck boards and three front steps (stone steps on Ozarks, board steps with stringers on Florida and Isla
-- WORLDS-0390: Workshop wing: a second room through a trimmed doorway in the right wall, same floor, its own lower roof (cut
-- WORLDS-0391: Workbench station "Use the workbench": thick plank top, bench vise, anvil with horn, a lower shelf with an off
-- WORLDS-0392: Crafting table station "Craft ideas": table with an idea loom of warp threads and glowing linked nodes, yarn s
-- WORLDS-0393: The idea loom's threads glow in the user's "Leaf glow" color and change when it changes
-- WORLDS-0394: Rod rack station "Look at your rods": floor-standing rack on the wing's front wall holding the user's crafted
-- WORLDS-0396: Bell station "Ring the bell": a brass bell with a lanyard on an iron wall bracket; click it (or press E) and i
-- WORLDS-0397: Picture frame 1 "Hang a picture": landscape wooden frame (4:3) over the Chest of Wonders, an empty soft canvas
-- WORLDS-0398: Picture frame 2 "Hang a picture": portrait brass frame (3:4) on the wing's back wall right of the pegboard
-- WORLDS-0399: Picture frame 3 "Hang a picture": wide wooden frame (16:9) on the wing's left wall
-- WORLDS-0400: Digital frame "Set up the slideshow": thin black frame (16:10) on the wing's left wall
-- WORLDS-0401: Wall lantern on the wing's back wall left of the pegboard, glowing with a halo
-- WORLDS-0402: Crate of odds and ends under the wing's right window
-- WORLDS-0403: Chest of Wonders: domed carved chest with iron bands, brass corners, a brass star and leaf carvings, a keyhole
-- WORLDS-0404: Chest lid swings open (about 0.9 s, eased) when the chest panel opens and closes again; snaps with reduced mot
-- WORLDS-0405: Chest glow: light leaks from the seam under the lid and the keyhole, brighter the more finds are kept in the c
-- WORLDS-0406: Set a find on the floor (main room and wing)
-- WORLDS-0407: Set a find on a window sill (front-window sills are not offered while the front wall is cut away)
-- WORLDS-0408: Set a find on the mantle above the hearth
-- WORLDS-0409: Set a find on the dining table or the front edge of the crafting table
-- WORLDS-0410: Set a find on the bookshelf top or a wall shelf
-- WORLDS-0411: Set a find on the kitchen counter
-- WORLDS-0412: Set a find on the workbench top
-- WORLDS-0413: The avatar cannot walk through walls or furniture: room bounds, the wall between rooms except its doorway, bed
-- WORLDS-0414: Entering the Cabin: the avatar walks in through the front door; leaving by the door puts it on the porch
-- WORLDS-0415: Clicking a station walks the avatar to its standing spot and turns it to face the station; the whole table or
-- WORLDS-0416: Station prompt "E <verb>" over the stage while the avatar stands at a station
-- WORLDS-0420: Painted boards weather outside: paint peels to silvered wood near the ground and the edges, brush strokes in t
-- WORLDS-0421: Logs show end-grain rings, sapwood and checks on their ends and draw-knife streaks, bark and cracks on their s
-- WORLDS-0422: Fieldstone and brick show chisel pits, mottling and specks, with lichen outside
-- WORLDS-0423: Corrugated tin roof shows ripples, zinc spangle and rust streaks running up from the eaves
-- WORLDS-0424: Cedar shakes show grain grooves, silvering and moss
-- WORLDS-0425: Standing-seam roof shows a tone per pan, oil-canning ripples and a chalky salt bloom rising from the eaves
-- WORLDS-0426: Fabric (books, cushions, curtains) shows a fine weave and mottling; iron shows hammer marks and rust outside,
-- WORLDS-0427: Collectible finds catalog: each find has a name, a one-line story and a rarity (common, uncommon, rare, legend
-- WORLDS-0428: Unknown saved find (from a newer LUCID) has no model and shows as "Lost treasure": "This keepsake came from a
-- WORLDS-0429: Finds are sized to sit on a table beside the avatar (largest side about 0.28 to 0.55), centered and resting on
-- WORLDS-0430: Animated finds (flames, spinning, swaying, glints) hold still under reduced motion
-- WORLDS-0432: Find "Lucky Crankbait Lure" (uncommon, lake): yellow crankbait with a red head, eyes and treble hooks, lying o
-- WORLDS-0433: Find "Red and White Bobber" (common, lake): red and white bobber with a dark band, standing in a coil of line
-- WORLDS-0434: Find "Green Tackle Box" (common, lake): green tackle box with brass latches, a handle and a red lure hooked on
-- WORLDS-0435: Find "Cane Fishing Pole" (common, lake): bamboo cane pole with a cork grip on a two-post stand, line and a red
-- WORLDS-0436: Find "Gold-Capped Gator Tooth" (rare, lake): curved ivory tooth in a gold cap on a velvet pillow with a cord;
-- WORLDS-0437: Find "Old Turtle Shell" (uncommon, lake): domed olive turtle shell with raised plates and a tan rim
-- WORLDS-0438: Find "Pink Conch Shell" (uncommon, lake): spiral conch with knobbed whorls and a pink flared lip
-- WORLDS-0439: Find "Cypress Knee" (common, lake): knobby bark cypress knee with a smaller twin, roots and moss tufts
-- WORLDS-0440: Find "Cattail Bundle" (common, lake): five cattails and leaves in a clay crock, tied with twine
-- WORLDS-0441: Find "Lily Pad Frog" (common, lake): green frog with big eyes and a smile on a lily pad, a pink flower beside
-- WORLDS-0442: Find "Blue Heron Feather" (uncommon, lake): long blue-grey heron feather in a green glass vase on a wooden dis
-- WORLDS-0443: Find "Minnow Bucket" (common, lake): tin bait bucket with bands, a bail handle and water; three minnows swim c
-- WORLDS-0444: Find "Moon Pearl Oyster" (rare, lake): oyster on sand with its lid open on a glowing pearl; the lid breathes,
-- WORLDS-0445: Find "Mason Jar Lantern" (uncommon, cabin): glass mason jar with a tin lid, wire bail and a candle inside; the
-- WORLDS-0446: Find "Brass Oil Lamp" (rare, cabin): brass oil lamp with amber oil, a wick knob and a glass chimney; the flame
-- WORLDS-0447: Find "Cast-Iron Skillet" (common, cabin): cast-iron skillet with a fried egg and a pat of butter, handle with
-- WORLDS-0448: Find "Patchwork Quilt Stack" (common, cabin): four folded patchwork quilts (red, blue, gold, green) tied with
-- WORLDS-0449: Find "Front Porch Banjo" (uncommon, cabin): five-string banjo with a drum head, brackets, neck, tuning pegs an
-- WORLDS-0450: Find "Pocket Harmonica" (common, cabin): tin harmonica with ten holes on a folded red cloth
-- WORLDS-0451: Find "Stoneware Jug" (common, cabin): two-tone stoneware jug with a cork, handle and XXX marks
-- WORLDS-0452: Find "Wooden Rocking Horse" (uncommon, cabin): carved wooden rocking horse with a cream mane, red saddle and b
-- WORLDS-0453: Find "Mantel Cuckoo Clock" (rare, cabin): carved cuckoo clock with a leafy roof and a dial; the pendulum swing
-- WORLDS-0454: Find "Blue Enamel Kettle" (common, cabin): speckled blue enamel kettle with a spout, lid knob and a wooden bai
-- WORLDS-0455: Find "Candle Stub" (common, cabin): candle stub with wax drips in a tin holder with a finger loop; the flame f
-- WORLDS-0456: Find "Yarn-Haired Rag Doll" (common, cabin): rag doll in a red gingham dress and apron, orange yarn hair, butt
-- WORLDS-0457: Find "Honey Pot" (common, cabin): amber honey pot with a dipper, a honey drip and a puddle, a striped bee rest
-- WORLDS-0458: Find "Big Acorn" (common, forest): big acorn with a scaly cap lying on an oak leaf
-- WORLDS-0459: Find "Longleaf Pinecone" (common, forest): open longleaf pinecone with layered scales and pale tips
-- WORLDS-0460: Find "Toadstool Log" (common, forest): mossy log with red white-spotted toadstools on top and brown mushrooms
-- WORLDS-0461: Find "Potted Fern" (common, forest): fern with curving fronds in a terracotta pot
-- WORLDS-0462: Find "Birch Bark Canoe" (uncommon, forest): white birch bark canoe with dark markings, gunwales, thwarts and a
-- WORLDS-0463: Find "Barn Owl Figurine" (uncommon, forest): barn owl with ear tufts, yellow eyes and wings, perched on a bran
-- WORLDS-0464: Find "Shed Deer Antler" (uncommon, forest): shed deer antler with a burr, a main beam and three tines
-- WORLDS-0465: Find "Carved Walking Stick" (common, forest): twisting hickory walking stick with a knob, a leather wrap and a
-- WORLDS-0466: Find "Empty Hornet Nest" (uncommon, forest): striped paper hornet nest with an entry hole hanging from a twig
-- WORLDS-0467: Find "Robin's Nest" (common, forest): twig nest holding three sky-blue eggs
-- WORLDS-0468: Find "Whittled Bear" (uncommon, forest): whittled bear on a stump holding a fish
-- WORLDS-0469: Find "Amethyst Geode" (rare, forest): split rock on a wooden stand, its hollow lined with purple crystals; the
-- WORLDS-0470: Find "Golden Acorn" (legendary, forest): faceted glowing gold acorn on a velvet cushion on a pedestal with gol
-- WORLDS-0471: Find "Jar of Fireflies" (rare, night): glass jar with a gingham cloth lid, twine and grass; glowing fireflies
-- WORLDS-0472: Find "Crescent Moon Charm" (uncommon, night): glowing crescent moon and a small star on a string from a wooden
-- WORLDS-0473: Find "Paper Star Lantern" (rare, night): many-pointed glowing paper star lantern on a wooden stand; it turns s
-- WORLDS-0474: Find "Silver Wind Chime" (uncommon, night): silver wind chime with five tubes and a blue sail hanging from a s
-- WORLDS-0475: Find "Dreamcatcher" (uncommon, night): dreamcatcher with a web, a bead and three feathers hanging from a stand
-- WORLDS-0476: Find "Constellation Globe" (rare, night): night-blue globe dotted with glowing stars and joined constellation
-- WORLDS-0477: Find "Glowing Luna Moth" (rare, night): pale green luna moth with glowing eye spots on a twig in a stone; its
-- WORLDS-0478: Find "Will-o'-Wisp Orb" (legendary, night): glass orb with a glowing cyan core on iron claws on a stone base;
-- WORLDS-0479: Find "Potted Moonflower" (common, night): white trumpet moonflower and leaves in a blue pot
-- WORLDS-0480: Find "Little Bat Figurine" (common, night): purple bat with pink ears, yellow eyes and tiny fangs, wings sprea
-- WORLDS-0481: Find "Punched Tin Star" (common, night): punched tin star on a wooden base, its holes glowing warm
-- WORLDS-0482: Find "Sleepy Cat" (common, night): curled orange tabby asleep on a blue cushion with tassels
-- WORLDS-0483: Find "Moonstone on a Pillow" (uncommon, night): pale blue glowing moonstone on a purple pillow with gold tasse
-- WORLDS-0484: Find "Brass Compass" (uncommon, curio): brass compass with an open lid and a painted rose (N, S, E, W); the ne
-- WORLDS-0485: Find "Gold Pocket Watch" (rare, curio): gold pocket watch with an open lid, a Roman numeral dial and a chain;
-- WORLDS-0486: Find "Brass Spyglass" (uncommon, curio): brass and leather spyglass with a lens on two cradles
-- WORLDS-0488: Find "Cabin Snow Globe" (rare, curio): snow globe with a little cabin with a lit window and a pine tree; snowf
-- WORLDS-0489: Find "Ship in a Bottle" (rare, curio): sailing ship on a painted sea inside a corked bottle on a stand; the sh
-- WORLDS-0490: Find "Crystal Ball" (uncommon, curio): crystal ball on a brass claw stand with a glowing purple mist knot insi
-- WORLDS-0491: Find "Hourglass" (uncommon, curio): wooden hourglass with turned posts; sand runs from the top to the bottom o
-- WORLDS-0492: Find "Old Skeleton Key" (common, curio): iron skeleton key with a trefoil bow and a red ribbon
-- WORLDS-0493: Find "Treasure Map" (common, curio): painted treasure map (island, trees, dashed trail, red X, compass rose ma
-- WORLDS-0494: Find "Jeweled Egg" (legendary, curio): teal enameled egg with gold ribs, red and green gems and a pearl on a g
-- WORLDS-0495: Find "Gramophone" (uncommon, curio): gramophone with a brass horn, a tone arm and a black record that spins
-- WORLDS-0496: Find "Wind-Up Tin Robot" (common, curio): red and tin wind-up robot with glowing eyes and an antenna; the key
-- WORLDS-0497: Find "Stack of Books" (common, knowledge): stack of four books with gold spines and a ribbon, a red apple on t
-- WORLDS-0498: Find "Book of Glowing Runes" (legendary, knowledge): open leather book on a lectern with glowing cyan runes on
-- WORLDS-0499: Find "Quill and Inkwell" (common, knowledge): white quill in a blue glass inkwell on a handwritten page
-- WORLDS-0500: Find "Sealed Scroll" (common, knowledge): rolled scroll with turned wooden ends, a red ribbon and a wax seal
-- WORLDS-0501: Find "Counting Abacus" (common, knowledge): wooden abacus with rows of red, gold, blue and green beads
-- WORLDS-0502: Find "Brass Astrolabe" (rare, knowledge): brass astrolabe with an engraved plate on a stand; the rete and the
-- WORLDS-0503: Find "Brain Coral" (uncommon, knowledge): ridged pink brain coral on sand with an orange starfish and a shell
-- WORLDS-0504: Find "Bright Idea Bulb" (uncommon, knowledge): glass light bulb with a glowing zigzag filament in a socket on
-- WORLDS-0505: Find "Neuron Sculpture" (rare, knowledge): glowing pink neuron with dendrites, a myelinated axon and terminal
-- WORLDS-0506: Find "Banyan Bonsai" (legendary, knowledge): banyan bonsai with aerial roots and glowing green leaf pads in a
-- WORLDS-0507: Find "Chalk Slate" (common, knowledge): school slate on an easel with chalk 'A B C', '1 + 1 = 2', a stick figu
-- WORLDS-0508: Find "Magnifying Glass" (common, knowledge): brass magnifying glass on a leaf beside a red ladybug
-- WORLDS-0509: Find "Brass Microscope" (uncommon, knowledge): brass and iron microscope with a slide, a mirror and an eyepiec
-- WORLDS-0510: Find "Old Gold Ring" (rare, lake): gold ring with a red gem standing in a velvet pillow; a glint twinkles
-- WORLDS-0511: Find "Old Silver Dollar" (uncommon, lake): large silver coin with a star leaning on a wooden stand; a glint tw
-- WORLDS-0512: Find "Message in a Bottle" (rare, lake): green corked bottle holding a rolled note tied with twine, on cradles
-- WORLDS-0513: Find "Golden Fish Scale" (legendary, lake): cupped golden fish scale on a brass post on a wooden base; it sway
-- WORLDS-0514: Find "Flint Arrowhead" (uncommon, forest): knapped flint arrowhead with chipped facets on a stitched leather m
-- WORLDS-0515: Find "Turkey Feather Fan" (uncommon, forest): fanned bronze turkey tail feathers with dark bars and pale tips
-- WORLDS-0516: Find "Lucky Wishbone" (common, forest): wishbone with a red bow on a wooden disc
-- WORLDS-0517: Find "Boar Tusk Charm" (rare, forest): curved boar tusk lashed on a beaded leather cord loop
-- WORLDS-0518: Find "Golden Arrow" (legendary, forest): golden arrow with glowing fletching resting on a two-post stand; its
-- WORLDS-0519: Find "Hunter's Horn" (rare, forest): curved horn with brass bands, a brass mouthpiece and a leather carrying s
-- WORLDS-0520: Workbench station opens the "Workbench" guide card with "Welcome to the workbench. What shall we make today?"
-- WORLDS-0521: Workbench menu action "Forge something" (primary)
-- WORLDS-0522: Workbench menu action "Forge lures" closes the bench card and opens the Lure workshop
-- WORLDS-0524: Workbench menu action "Close"
-- WORLDS-0527: Pending-export reminder persisted in localStorage `lucid.kgw.exports.v1` (asked time and running job), toleran
-- WORLDS-0528: On world open: toast "<reminder> The workbench brings it in." for the first pending export
-- WORLDS-0529: Forge empty state: "The forge needs 3 finds from your chest, and you have N..." with "Back to the bench"
-- WORLDS-0530: Forge guide step "Pick 3 finds to forge into one." with the forge rule note and "Back to the bench"
-- WORLDS-0531: Forge dialog: title "Forge", "N of 3 picked" counter, close X (Esc)
-- WORLDS-0532: Forge grid of chest finds with thumbnail (or chest icon), label and rarity tag (Common/Uncommon/Rare/Legendary
-- WORLDS-0533: Click a find to pick it (shows its pick number), click again to put it back
-- WORLDS-0534: Error "That is 3 already. Click a picked one to put it back." on a 4th pick
-- WORLDS-0536: Forge button (disabled until 3 picks) forges, uses up the inputs, plays the anvil and shows the found card
-- WORLDS-0537: Forge refusal shown inline as an error line
-- WORLDS-0538: Forge Cancel / X / Esc closes the dialog back to the workbench menu
-- WORLDS-0539: Forged step "Clang! You forged a <rarity> find: <label>. It is in your chest." with "Forge again" (when 3+ fin
-- WORLDS-0545: Walkthrough "Copy link" copies the URL, note "Copied the link." or "I could not copy it. The page is <url>"
-- WORLDS-0549: Fleet progress line from tool calls (Opening the page, Pressing a button, Filling in a field, Looking at the p
-- WORLDS-0550: Fleet approval step "The agent is waiting for your OK..." with the request summary, Allow (once), Cancel
-- WORLDS-0551: Fleet waiting step "The agent is waiting for you. Look at the LUCID agent browser window." with agent report,
-- WORLDS-0553: Fleet success records the request and shows the asked step with "The agent says: ..."
-- WORLDS-0554: Fleet fallback to the walkthrough with "<why> Here are the steps to do it yourself." on failure, error, stop o
-- WORLDS-0555: Closing the bench card stops a running Fleet lane
-- WORLDS-0560: Error "Give the new graph a name first." on empty name
-- WORLDS-0561: Existing graph picker "Which knowledge graph should the chats join?" listing writable graphs
-- WORLDS-0571: Crafting table station opens the "Crafting table" guide flow (loads writable graphs, busy "Getting your knowle
-- WORLDS-0572: Crafting goal step "What would you like to build?..." with multiline goal field and placeholder
-- WORLDS-0574: Goal action "Read documents" picks files (PDF, .docx, Markdown, text, HTML)
-- WORLDS-0575: Goal action "Read a folder" picks a folder
-- WORLDS-0577: Goal action "Pick a graph" / "Change graph"
-- WORLDS-0578: Goal action "Craft a fishing pole" closes the flow and opens the rod dialog
-- WORLDS-0579: Goal validation notes "Say what you want to build first." and over 8,000 characters
-- WORLDS-0580: Target graph picker "Which knowledge graph should the new ideas join?" with graphs, New graph, Back ("Pick a g
-- WORLDS-0581: New graph step "What should the new knowledge graph be called?" with name field, Create, Back and errors
-- WORLDS-0582: File filter and caps (40 files, 25 MB together) with "I skipped N files refused / of another kind / too large
-- WORLDS-0585: Error step with message, Try again and Start over
-- WORLDS-0589: Add them now commits ("Adding the new ideas to <graph>.")
-- WORLDS-0590: Done step "Added N ideas to <graph>. Look outside!" with quarantine note and See them; new pages grow in and a
-- WORLDS-0591: Lure workshop dialog: title "Lure workshop", ratio "N of 40 lures" or "New <kind>" / "Restock: <name>", close
-- WORLDS-0592: Step row Box, Kind, Forge, Paint, Rig, Name (Box and Forge only on restock)
-- WORLDS-0593: Lure box: card per lure with side drawing, name, kind, "N left" and "Equipped" badge
-- WORLDS-0594: Lure card Equip (disabled when equipped or none left)
-- WORLDS-0595: Lure card Restock goes straight to the forge step for that design
-- WORLDS-0596: Lure card Rename inline (text field, Save, Cancel, Enter saves, name rule error)
-- WORLDS-0597: Lure card Discard with inline "Discard it?" Discard / Keep (never on the starter)
-- WORLDS-0598: Old notes panel: "N of 5 found", each found note title and text, "A missing page" for the rest, unlock line wh
-- WORLDS-0599: Box footer New lure (disabled with "The box is full. Discard a lure to make room." at 40) and Close
-- WORLDS-0600: Kind step: eight kind tiles with drawing, label, depth (Top/Middle/Deep water), blurb and "Likes: <species>"
-- WORLDS-0601: Locked Leviathan tile "???" with "Find the five old notes (N of 5)" and error on click
-- WORLDS-0602: Forge (heat and hammer) step: heat bar with sweeping marker over a glowing center, hint text, three strike slo
-- WORLDS-0603: Strike button and Space key: rates each strike Perfect/Great/Good/Off with % and a spark
-- WORLDS-0604: Quality readout "Quality so far: N%" then "<Masterwork/Fine/Good/Rough> work (N%). Makes a pack of N (+1 Angle
-- WORLDS-0605: Again re-strikes; Next (or Forge on restock) enabled after three strikes; Back
-- WORLDS-0606: Reduced motion: heat marker steps 8 times a second instead of sweeping
-- WORLDS-0607: Paint step: body and accent color swatches (12 colors), pattern chips (Solid, Stripes, Spots, Scales, Tiger, G
-- WORLDS-0608: Rig step: size (Small, Medium, Large) and hooks (Single, Treble, Weedless) with one line each on the effect
-- WORLDS-0609: Name step: auto name pre-filled, Reroll replaces it, typed name kept, summary line, Forge (Enter forges), name
-- WORLDS-0610: Done step "Clang! A pack of N <name>." / "Clang! N more <name>." / Leviathan "The anvil rings like a far-off b
-- WORLDS-0611: Third forged pack opens the workbench drawer note "The sketch in the drawer" shown on the done step
-- WORLDS-0615: Esc steps back: rename/discard cancels, sub step returns to box, box closes; keys in the dialog never walk the
-- WORLDS-0616: Tackle save persisted in localStorage `lucid.kgw.tackle.v1`, tolerant of junk; starter lure "Old silver spinne
-- WORLDS-0617: Lure box limits: 40 designs, 99 per pack, names 1 to 32 letters, with refusal messages
-- WORLDS-0618: Lost line costs one lure from the equipped pack; empty pack falls back to a bare hook
-- WORLDS-0619: Lure and rod effects on fishing (wait, bite window, fish size, rarity, cast, tension, reel, max weight)
-- WORLDS-0620: Five old notes (clues) found around the world unlock the Leviathan lure, with "All five old notes found!..."
-- WORLDS-0622: Rod dialog "Craft a fishing pole" with "N of 12 on the rack" and close X (Esc)
-- WORLDS-0623: Rod Blank choice: Bamboo, Fiberglass, Graphite, Carbon, Driftwood
-- WORLDS-0624: Rod Power choice: Light, Medium, Heavy, Extra heavy
-- WORLDS-0625: Rod Action choice: Slow, Moderate, Fast
-- WORLDS-0626: Rod Handle choice: Cork, Foam, Wood, Cord wrap
-- WORLDS-0627: Rod Reel choice: Spincast, Spinning, Baitcast, Fly, Big game
-- WORLDS-0628: Rod Length slider 1.8 to 3.6 m in 0.1 steps with "N m (N ft)"
-- WORLDS-0629: Rod Blank color and Wrap color swatches (10 colors)
-- WORLDS-0630: Live rod drawing preview
-- WORLDS-0631: Rod stat bars with words: Cast, Gentle on the line, Reel speed, Biggest fish ("Up to N lb" / "Strong enough fo
-- WORLDS-0632: Rod notes list: one plain line per choice on what it changes
-- WORLDS-0633: Rod name field with auto name and Reroll ("Another name"); typed name kept
-- WORLDS-0634: Craft (Enter in name) adds the rod to the rack; errors "The rack is full (12 rods)..." and "Give your pole a n
-- WORLDS-0635: Rod Cancel closes the dialog; Esc closes
-- WORLDS-0636: Rod done card "Done! <name> is standing in your rod rack." with Close, Craft another, Equip it / Equipped
-- WORLDS-0638: 3D lure on the fishing line, per kind silhouette, hooks, size, pattern and finish
-- WORLDS-0639: 3D crafted rod in hand while fishing (blank taper, handle, reel, guides, wraps)
-- WORLDS-0640: 3D wooden rod rack in the cabin with 12 slots and carved fish crest
-- WORLDS-0641: Rack rods drawn thick with colored bands so they read from the overhead view
-- WORLDS-0642: Tree cache props: tackle box with dangling lure or strapped rod tube
-- WORLDS-0643: Lure side-view drawings in the workshop UI
-- WORLDS-0644: Fishing panel opens at the dock: the avatar walks to the end of the dock, the rod comes out and a compact "Fis
-- WORLDS-0645: Fishing header shows the title "Fishing" and the place name: "Cypress lake" (Florida world), "Spring hollow" (
-- WORLDS-0646: Stop fishing close button (X, tooltip "Stop fishing (Esc)"): closes the panel, card and book, puts the rod awa
-- WORLDS-0647: Esc while fishing steps back in order: closes the lure picker, else the catch book, else the catch card, else
-- WORLDS-0648: A walk key (WASD or arrows outside Advanced aim) while fishing stands the avatar up, the rod is put away and f
-- WORLDS-0649: Fishing keys are ignored while typing in an input, textarea, select or editable field, and when Ctrl, Meta or
-- WORLDS-0650: Leaving the window (blur) releases a held cast, reel and steering so nothing stays stuck
-- WORLDS-0651: Keys hint line under the actions: Easy "Space: cast, strike and reel. C: cut the line. Esc: stop fishing." and
-- WORLDS-0652: Easy and Advanced rules switch in the header (joined toggle, tooltips "Easy: simple, forgiving rules" and "Adv
-- WORLDS-0653: Fishing prefs (mode, technique, drag) persist across sessions in local storage key lucid.kgw.fishpro.v1, defau
-- WORLDS-0654: Advanced technique chips "Float", "Twitch", "Slow roll", "Bottom" (pressed state shows the choice; tooltip tel
-- WORLDS-0655: Advanced drag control "Drag" with "-" (Looser drag) and "+" (Tighter drag) buttons and value 1 to 5; changeabl
-- WORLDS-0656: [ and ] keys loosen and tighten the drag in Advanced
-- WORLDS-0657: Catch book button in the header showing caught count "n/7" plus "+m" for monsters caught
-- WORLDS-0658: Tackle row: equipped rod name (tooltip "<rod>. Change rods at the rod rack in the cabin.") and equipped lure p
-- WORLDS-0659: Change button (tooltip "Change your lure") opens the lure picker; disabled while the bobber is out or a fish i
-- WORLDS-0660: Lure picker lists every lure with packs left (picture, name, "xN"), the equipped one marked; clicking one equi
-- WORLDS-0661: Lure picker empty state "No lures left. You fish with a bare hook." and footer "Make lures at the workbench, c
-- WORLDS-0662: Lost-lure line under the cue after a cut, snap or predator take: "The line took your <lure>. N left." or "That
-- WORLDS-0663: Cue line that always says what to do next, colored by tone (go, warn, bad, good); idle Easy text "Hold Cast (o
-- WORLDS-0664: Advanced idle cue suggests the hot spot for the chosen technique: "Cast near the <spot> (left/right/straight o
-- WORLDS-0665: Hold to cast button: hold (mouse or Space) to wind up, let go to throw; cue "Winding up... let go to cast!" th
-- WORLDS-0666: Power meter while charging: "Power" bar filling over about 1.1 s with the landing distance in meters (3 to 14
-- WORLDS-0667: Enter on the focused Cast button throws at medium power (keyboard cast without holding)
-- WORLDS-0668: Space key in fishing: starts the cast (hold, let go to throw), strikes on the bite, holds the reel while a fis
-- WORLDS-0669: Advanced cast: the power bar sweeps up and down while held (1.4 s a sweep) so the release sets the distance
-- WORLDS-0670: Advanced aim needle on the power meter (tooltip "Aim with A and D"); A and D or Left and Right arrows swing th
-- WORLDS-0671: Advanced hot spot ticks on the power bar (one per hot spot, titled with its name), lit when the aim is on it;
-- WORLDS-0672: Waiting cues: "Whoosh!" while the bobber flies, then "Watch the bobber. Strike when it gets pulled under!" (Ad
-- WORLDS-0673: Nibble before the bite (60 percent of casts): the bobber twitches, a soft plop, cue "A nibble... not yet! Wait
-- WORLDS-0674: Bite after 3 to 12 s: the bobber is pulled under with a big plop and splash, cue "Strike! Click Strike or pres
-- WORLDS-0676: Strike! button: shown while the bobber is out, turns primary and pulses on the bite; pointer press or Enter st
-- WORLDS-0677: Early strike before the bite: "Too early! The fish got shy. Wait for the big tug." and the wait grows
-- WORLDS-0678: Missed bite (strike window 1.5 s, Advanced 0.9 s, scaled by lure): "Too slow! The fish stole the bait. Cast ag
-- WORLDS-0679: Reel in button: pulls the bobber back before anything bites; "Reeled in. Cast again whenever you like."
-- WORLDS-0680: Advanced Twitch or Lift button (Twitch and Bottom techniques) taps the lure; lit on the beat; Space taps too
-- WORLDS-0681: Advanced "Lure" work meter while waiting: pulse ring closing on the beat (Twitch every 1.2 s, Bottom every 3 s
-- WORLDS-0682: Advanced lure feedback: a good tap plops softly; off-beat "Off the beat. Tap just as the ring closes."; on a F
-- WORLDS-0683: Advanced Slow roll: holding Reel while waiting sets the pace, creeps the bobber in and plays soft reel clicks
-- WORLDS-0684: Advanced: working the favored technique well makes its favored species bite more (up to 2.5x) and the bite com
-- WORLDS-0685: Advanced hot spots: three named structures per place (lily pads, sunken log, drop-off, weed line, coral head);
-- WORLDS-0686: Hold to reel button (or hold Space) while a fish is on; reel clicks speed up during bursts and pitch with the
-- WORLDS-0687: Line tension meter "Line" with the green safe band, fill colored slack, ok or hot, and the fish's distance in
-- WORLDS-0688: Fight cues: "Fish on! Hold Reel (or Space) to bring it in.", "It's pulling hard! Ease off when the line turns
-- WORLDS-0689: Fight rules: the fish bursts and rests by its fight; reeling into a burst drives tension up and over the top f
-- WORLDS-0691: Slack loss: "The line went slack and the fish slipped off. Keep reeling!" (no lure lost)
-- WORLDS-0693: Advanced head shake throws a hook that was not set perfectly when the line is slack: "It shook its head and th
-- WORLDS-0694: Advanced perfect strike in the first 0.35 s of the bite: chime, "Perfect strike! It can't throw the hook now."
-- WORLDS-0695: Advanced side-pressure row: arrows light the side the fish runs to and the steering side (green when steering
-- WORLDS-0696: Advanced steering with A and D or arrows during the fight: against the run tires the fish faster, with it rais
-- WORLDS-0697: Advanced rules make fish heavier (x1.15) and rare and legendary bites likelier (x1.6), with a shorter bite win
-- WORLDS-0698: Cut the line button while a fish is on (and C key): the fish swims free, "Line cut: the fish swims free." (and
-- WORLDS-0699: Predator for a hooked fish per place: alligator (Cypress lake), river otter (Spring hollow), shark (The reef);
-- WORLDS-0701: Predator near: alert "The <predator> is coming for your fish! Cut the line to let it go free." with a 3 s coun
-- WORLDS-0703: Monster too heavy for the rod warns once: "This fish is too strong for your <rod>!" and it pulls harder and ne
-- WORLDS-0704: Monster on a strong enough rod tires each run (pull and swim fall to a floor) so a patient angler lands it
-- WORLDS-0707: Landing a fish: a splash sized by its fight, a chime for a new, rare or legendary fish, and the cue "A new fis
-- WORLDS-0708: Landing a monster: double chime and a second big splash, cue "You landed <monster>! <lb>!"
-- WORLDS-0709: Catch card at the top center: "You caught", fish picture in its color, name, rarity tag (Common, Uncommon, Rar
-- WORLDS-0710: Catch card "New!" badge for a first catch of the species
-- WORLDS-0711: Catch card "Perfect strike" badge for an Advanced catch hooked perfectly
-- WORLDS-0712: Catch card best line for a repeat catch: "Your best: <lb>. Caught N times."
-- WORLDS-0713: Monster catch card: "Legend of the deep!", the name big, a "Monster" tag and only a "Keep fishing" button
-- WORLDS-0714: Catch card "Keep for the fire" button puts the fish in the larder basket; cue "Kept for the fire: your <fish>
-- WORLDS-0715: Full basket error on the catch card: "Your basket is full. Cook something first." and the buttons stay
-- WORLDS-0716: Catch card "Let it go" button: a small splash and "You let it go. It swims off with a flick of its tail."
-- WORLDS-0717: Catch card "Catch book" button opens the catch book
-- WORLDS-0718: Catch card closes on Space, Esc or a new cast; focus returns to the Cast button
-- WORLDS-0719: Catch book side panel at the right: title "Catch book", "<Place>: n of 7 found", close button (tooltip "Close
-- WORLDS-0720: Catch book entry for a caught fish: picture in its color, name, "Caught N, best <lb>" and its rarity tag
-- WORLDS-0721: Catch book entry for an uncaught fish: dark silhouette with "?", name "?" and its rarity tag
-- WORLDS-0722: Catch book Monsters section: heading "Monsters", line "Old anglers whisper of a lure that wakes the deep." (or
-- WORLDS-0723: Catch log persists per species (count, best weight, first catch time) in local storage key lucid.kgw.fish.v1;
-- WORLDS-0724: Points for every catch (more for rarity, monsters and firsts) and a bonus for an Advanced catch (more with a p
-- WORLDS-0725: Landing a monster befriends the Sasquatch with notice "Something big in the woods watched you land that monste
-- WORLDS-0726: Leviathan clue: landing a fish at night (after a few catches) finds the dock carving note
-- WORLDS-0727: Leviathan clue: landing any legendary fish finds the book scrap note
-- WORLDS-0728: Cypress lake (Florida) fish: Largemouth bass, Bluegill, Redear sunfish (common), Black crappie, Channel catfis
-- WORLDS-0729: Spring hollow (Ozarks) fish: Smallmouth bass, Rainbow trout, Goggle-eye (common), Walleye, Channel catfish (un
-- WORLDS-0730: The reef (Island) fish: Red snapper, Parrotfish (common), Grouper, Mahi-mahi (uncommon), Bonefish, Tarpon (rar
-- WORLDS-0731: Monsters hooked only with the Leviathan lure (40 percent of its bites): Old Bonesnap the giant alligator (Flor
-- WORLDS-0732: Which fish bites: rarity weights, a farther cast makes rare and legendary likelier, the lure kind favors the s
-- WORLDS-0733: Tackle shapes the trip: the lure changes wait, bite window, fish size and snap hold; a glow lure bites sooner
-- WORLDS-0734: Mode and technique changes apply only while the line is in; drag applies immediately
-- WORLDS-0735: Fishing rod drawn from the avatar's hands to the tip, the tip dipping with line tension; a crafted rod replace
-- WORLDS-0736: Fishing line drawn as a sagging curve from the rod tip to the bobber, tightening with tension and lying on the
-- WORLDS-0737: Bobber (red over white with a glowing green-yellow tip) flies in an arc on the cast and lands with ripple ring
-- WORLDS-0738: Bobber states: gently bobbing while waiting, twitching on a nibble, pulled under and jerking with ripples on t
-- WORLDS-0739: Hooked fish shown as the bobber zig-zagging toward the rod with a ripple trail
-- WORLDS-0740: Hooked fish's darkened 3D body appears just under the surface swimming toward the rod once it is within 35 per
-- WORLDS-0741: Water ripple rings and splash droplets falling back under gravity (casts, bites, hooks, landings, predators)
-- WORLDS-0742: Equipped lure drawn on the line: hanging 0.25 m under the bobber while out, dangling under the rod tip when in
-- WORLDS-0743: Landed catch lifted out of the water on the line: the species' 3D fish, sized by weight (at most 0.9 m), head
-- WORLDS-0744: Landed monster surfaces broadside beside the dock at full length (up to 4 m) with a big splash, rolls, rests a
-- WORLDS-0745: Predator alligator in the water: low snout, skull, eye bumps with glints, nostrils, scutes and tail, pushing a
-- WORLDS-0746: Predator river otter: sleek brown head, muzzle, nose, ears, back and tail with eye glints and a wake
-- WORLDS-0747: Predator shark: dorsal fin and tail tip above the water, body under it, weaving as it comes
-- WORLDS-0748: Predator approach: swims in from open water to one side and stops just short of the hooked fish, leaving rippl
-- WORLDS-0749: Predator strike: lunges at the fish (gator rears, otter dives, shark breaches) with a big splash and sinks awa
-- WORLDS-0750: Predator leave: turns away and sinks out of sight after the line is cut or the fish lands
-- WORLDS-0751: Advanced hot spot markers on the water: two faint widening ripple rings and a small spinning gold marker per h
-- WORLDS-0752: Advanced aim arc while charging: marching dotted flight arc from the rod tip to the landing point with a pulsi
-- WORLDS-0753: Advanced side run: the hooked fish swings off the line's axis and the line bows toward it
-- WORLDS-0754: Reduced motion: the bobber rests, a cast lands at once, no ripples or droplets, the catch hangs still, a preda
-- WORLDS-0756: Stopping fishing clears the scene: line, bobber, predator, lifted catch, monster, ripples and markers all go
-- WORLDS-0757: Detailed 3D fish per species: lofted body with family shape, dorsal (spiny notched and soft), anal, adipose, p
-- WORLDS-0758: Family features on the fish models: the gar's toothy snout, the catfish's whiskers, the marlin's bill, the sha
-- WORLDS-0759: Per-species colors and markings painted on the fish (back to belly shading plus bands, bars, spots with halos,
-- WORLDS-0760: Old Bonesnap model: a full alligator with armored scutes, double tail crest, four sprawled clawed legs, open t
-- WORLDS-0761: Loch Ness Monster model: a humped mossy plesiosaur with a long neck, small head with eyes and mouth, and four
-- WORLDS-0762: Goliath grouper and tiger shark monster models: a massive mottled barred grouper; a barred, spotted shark with
-- WORLDS-0763: Fish size on screen follows its weight by the cube law (each species' length at 1 lb)
-- WORLDS-0764: An unknown fish id draws as a plain gray perch-shaped fish instead of failing
-- WORLDS-0766: Harmonica panel docked at the bottom of the stage (dialog "Harmonica", non-modal, no taller than about 46% of
-- WORLDS-0767: Harmonica panel subtitle shows state: "Playing <song>", "Lesson: <song>", "Play it yourself" or "By the campfi
-- WORLDS-0768: Close button "Put the harmonica away (Esc)": stops playback, puts the harmonica away, camera returns to the fi
-- WORLDS-0769: Esc in the harmonica panel steps back: first stops the agent playing or a running timed lesson, then closes th
-- WORLDS-0770: Harmonica tabs "Listen", "Play", "Lessons"; switching tab stops the agent and releases held notes
-- WORLDS-0771: On-screen SVG harmonica facing the user: 10 holes numbered 1 to 10, blow note name above and draw note name be
-- WORLDS-0772: Hole tooltip "Hole N: blow <note> (key K), draw <note> (key K)" on hover
-- WORLDS-0774: Keys hint line "Blow: keys 1 to 0. Draw: Q to P. Hold a key to hold the note. Esc: stop, then close."
-- WORLDS-0776: Listen tab song-list chips "Country and folk classics" and "Pop culture classics"
-- WORLDS-0777: Song rows: title and credit (or "Your song"), "Mastered" badge for mastered songs, row disabled with tooltip "
-- WORLDS-0778: Shipped country songs: Oh! Susanna, Red River Valley, Home on the Range, Amazing Grace, Camptown Races, She'll
-- WORLDS-0779: Shipped pop songs: Ode to Joy, When the Saints Go Marching In, Twinkle Twinkle Little Star, Jingle Bells, Happ
-- WORLDS-0780: Click a song row to select it; click the selected row again to have the agent play it
-- WORLDS-0781: "Play" button: the agent plays the selected song (else the list's first playable song)
-- WORLDS-0782: "Stop" button (disabled unless the agent is playing) stops the agent's song
-- WORLDS-0783: "Next" button: plays the next queued song, else the next song in the list (wraps)
-- WORLDS-0784: "Shuffle" button: plays the current list in a random order
-- WORLDS-0785: "Play all" button: plays the list from the selected song; songs follow one another with a short pause
-- WORLDS-0786: "Zoom away": the camera orbits the fire slowly (side-on, clear of the house) while the agent plays; starts Pla
-- WORLDS-0787: Harmonica mini bar while zoomed away: song title or "Not playing", Stop (or Play all), and "Zoom in" back to t
-- WORLDS-0791: The harmonica is sized and placed for any avatar (measured from the figure: the mouth found above the neck, si
-- WORLDS-0792: The avatar's hands hold the harmonica (two-bone arm IK, wrists cupped), found by figure structure for any rig;
-- WORLDS-0793: While holding the harmonica, props carried in the avatar's hands (clipboard, bat, staff) and things held in fr
-- WORLDS-0794: Mouth placement uses the Agent Worlds painted face when present, or a creature's snout tip for four-legged ava
-- WORLDS-0795: Face close-up camera framing head and shoulders with the mouth 30% down the stage, a small warm light flickeri
-- WORLDS-0796: Free play with the keyboard: number row 1..0 blows holes 1..10, QWERTY row Q..P draws; holding a key holds the
-- WORLDS-0797: Click a hole on the on-screen harmonica: top half blows, bottom half draws; holding the pointer holds the note
-- WORLDS-0798: Harmonica keys are ignored while typing in a field, with Ctrl/Cmd/Alt held, or while zoomed away
-- WORLDS-0800: Play tab line names the note playing ("Playing hole N blow, C4 (key 1)") or shows instructions, plus help "Try
-- WORLDS-0802: Held notes release when the window loses focus; when the page goes hidden the agent stops and a running timed
-- WORLDS-0803: Lessons tab "Song" picker grouped by list (playable songs only); changing it starts a new lesson
-- WORLDS-0804: Lesson mode chips "Wait" (default: the song waits for each right note) and "Timed" (the notes keep the song's
-- WORLDS-0805: Lesson speed chips "0.5x", "0.75x", "1x" (Timed only; disabled in Wait with tooltip "Speed is for Timed mode")
-- WORLDS-0806: Lesson note lane above the harmonica: each upcoming note shows an up arrow (blow) or down arrow (draw), its ke
-- WORLDS-0807: Lane flashes hit or miss for the last judged note
-- WORLDS-0808: "Listen first" button: the agent plays the song's opening phrase (8 notes); becomes "Stop listening" while it
-- WORLDS-0809: "Restart" button in Wait mode starts the song over
-- WORLDS-0810: "Start" button in Timed mode starts the lesson after a 1.8 s lead-in; becomes "Stop" while running (disabled w
-- WORLDS-0811: Live lesson stats "Step N of M", "Accuracy X%" and a cue line ("Play hole N blow, C4 (key 1).", "Listen...", "
-- WORLDS-0812: Lesson scoring: right hole and breath is a hit; a wrong note is one miss per step (Wait holds the song); Timed
-- WORLDS-0813: Lesson result card: "Mastered!" (first time), "Mastered again!" or "Song done", Accuracy and Best percentages,
-- WORLDS-0814: Result card buttons "Try again" and "Next song"
-- WORLDS-0815: Best accuracy per song, mastered songs, claimed rewards and user songs are saved (lucid.kgw.harmonica.v1) and
-- WORLDS-0816: Mastering a song (90% or better) earns world points: 40 for a first mastery, 10 for a later one
-- WORLDS-0817: Song rewards by songs mastered: 3 gives 5 "Campfire Blues Popper" lures, 6 gives the "Troubadour Fly Rod", 10
-- WORLDS-0818: Reward blocked notices: "Your lure box is full. Discard a lure at the workbench to receive your song reward."
-- WORLDS-0819: "Add your own song" form: notation help, Title (max 60), List select, Notes textarea, Save and Cancel; Save di
-- WORLDS-0822: Reduced motion: lesson lane notes step instead of gliding, the next note does not pulse, the avatar does not l
-- WORLDS-0823: Focus is kept on the same control across panel repaints and a field being typed in is never rebuilt
-- WORLDS-0824: While the harmonica is open, walking keys do not stand the avatar up; leaving the fire closes the harmonica an
-- WORLDS-0894: Auto time of day: day from 07:00 to 19:00 local time, checked again every 20 s while the world draws
-- WORLDS-0895: Day sky: saturated blue overhead to a pale horizon, a warm sun with aureole and small bright disc, slowly drif
-- WORLDS-0896: Day lighting: warm sun over the lake, light sky fill, thin pale haze, sunlit pine treeline, lower exposure and
-- WORLDS-0897: Night look: moonlight, deep blue fog, starry night sky, lake mist, black treeline, warm cabin glow
-- WORLDS-0898: By day the knowledge graph's leaf cards, veins and halos glow less
-- WORLDS-0899: Fireflies fly and the lake mist shows only at night (the Fireflies setting has no effect by day); the cabin's
-- WORLDS-0900: Hunting stand card: "Hunting stand" guide card listing the place's game ("Deer, turkeys, rabbits and wild boar
-- WORLDS-0901: Hunting stand card buttons "Go hunting" (starts the hunt) and "Not now" (closes the card)
-- WORLDS-0902: Hunting HUD panel at bottom center: header "Hunting", place name ("The pine woods" / "The oak hollow" / "The j
-- WORLDS-0903: Hunting tally "Bagged N" counting animals bagged this trip
-- WORLDS-0904: Hunting "Done" button ends the hunt (tooltip "Stop hunting (Esc)"), focus returns to prior element
-- WORLDS-0905: Hunting cue line (live region) always says what to do next: "Find an animal in the woods", "Hold to draw, let
-- WORLDS-0906: Hunting feedback lines: "Got it! Nice shot.", "Missed. Aim a little higher for far shots.", "It ran off. Wait
-- WORLDS-0907: Draw meter "Draw" gauge with percent value filling as the bow draws
-- WORLDS-0908: Hunting option switch "Easy aim": aim snaps toward a nearby animal, wider hit shapes, arrow homing; saved
-- WORLDS-0909: Hunting option switch "Arrow path": dotted predicted arrow path shown while drawing; saved
-- WORLDS-0910: Hunting option switch "Slow motion": time slows briefly at full draw; saved
-- WORLDS-0911: Hunting options persist across sessions (localStorage "lucid.kgw.huntpro.v1", junk falls back to defaults)
-- WORLDS-0912: Keys hint line "Hold the left button or Space to draw, let go to shoot. Right-drag turns the camera. Esc: done
-- WORLDS-0913: Reticle follows pointer over the stage, tightens as the bow draws, turns gold when easy aim locks on
-- WORLDS-0914: Hold left mouse button to draw, release to shoot; right-drag still turns the camera
-- WORLDS-0915: Hold Space to draw, release Space to shoot (ignored while typing or with modifiers)
-- WORLDS-0916: Esc while hunting: lets a draw down, else closes the bag card, else ends hunting
-- WORLDS-0917: Losing window focus during a draw lets the draw down
-- WORLDS-0918: Bag card at top center: "You bagged a/an <animal>!" with weight in lb, rarity tag (Common/Uncommon/Rare/Legend
-- WORLDS-0919: Bag card basket line "Added to your basket" or "Your basket is full. Cook something first." (bagged animal goe
-- WORLDS-0920: Edge arrows at the stage border point to animals off screen
-- WORLDS-0922: Game species per place: white-tailed deer, wild turkey, cottontail rabbit, wild boar (Florida/Ozarks), jungle
-- WORLDS-0923: Animal behavior: graze, walk, turn alert when hunter near (closer when moving) or an arrow lands within 3 m, f
-- WORLDS-0924: Hit animal lies down (no blood), fades, a new one walks in 6-12 s later far from hunter
-- WORLDS-0925: Trophy deer or boar (5% chance): legendary, bigger, top weight
-- WORLDS-0926: Arrow ballistics: speed grows with draw, falls under gravity, removed past 60 m, stuck arrows stand where they
-- WORLDS-0927: Bow model in the avatar's hand; string pulls back into a V, limbs bend and nocked arrow shows as it draws
-- WORLDS-0928: Hit burst of gold stars and green leaves at the animal
-- WORLDS-0929: Pulsing gold ring on the ground under the locked target
-- WORLDS-0930: Animal models: deer (antlers on bucks, flags white tail fleeing), turkey (fan tail spreads when alert), cotton
-- WORLDS-0931: Alligators wade the lake mostly submerged, drift on loops, dip under, leave a V wake, one basks on far shore (
-- WORLDS-0932: Setting "Alligators": "A few gators wading the lake, and one sunning on the far bank." (hidden on island style
-- WORLDS-0933: Sasquatch rare sightings every 150-330 s (sooner while hunting: first 15-30 s, then 35-80 s)
-- WORLDS-0934: Sasquatch peek: leans out from behind a trunk or house corner, ducks back, moves cover, then leaves
-- WORLDS-0937: Sasquatch stomp: when avatar is in the house it pounds a wall, house shakes, wall bell rings, camera shakes, a
-- WORLDS-0938: Sasquatch flees to the forest edge when the avatar comes within 8 m
-- WORLDS-0939: Sasquatch footprints: big bare muddy prints on every step, fading over 300 s
-- WORLDS-0940: Seeded old Sasquatch trail from the woods past the house to the shore, with a broken branch and a rock stack;
-- WORLDS-0942: Grudge theft: after being shot at, while avatar is away, Sasquatch walks to the porch, borrows 1-2 finds or la
-- WORLDS-0943: "LEAVE ME BE" warning board with muddy handprints and rock stack by the porch steps after a theft, until frien
-- WORLDS-0944: Befriend: landing a Leviathan-class monster fish makes the Sasquatch a friend (warning removed, no more stomps
-- WORLDS-0945: Friend Sasquatch walks in and sits on the far bench when the fire is lit and food is on the spit, hands back t
-- WORLDS-0946: Sasquatch faces: wary (amber eyeshine at night), friend (big blue eyes, smile), beam; dimmer glow by day
-- WORLDS-0947: Sasquatch state persists (localStorage "lucid.kgw.sasquatch.v1": sightings, trails, shots, stash, friend, meal
-- WORLDS-0948: Notice after a theft: "Something huge came to your door: muddy prints everywhere and a sign that says LEAVE ME
-- WORLDS-0949: Theft removes 1-2 placed finds from the cabin or foods from the larder into its stash
-- WORLDS-0950: Notice "The Sasquatch stepped out of the woods and sat down across the fire. It looks hungry." (8 s)
-- WORLDS-0951: Notice "The Sasquatch sat down by the fire and gave back what it borrowed: <items>." with food back to the lar
-- WORLDS-0952: Friend Sasquatch leaves the fire when it goes out, after its meal once the spit is empty, or after 10 min; sta
-- WORLDS-0953: Sasquatch at the fire waves on arrival and every few seconds, rumbles every 12-20 s
-- WORLDS-0954: Sasquatch whoop calls: at some sightings, after reacting to an arrow, when spooked while drinking
-- WORLDS-0956: Sasquatch carries a bundle in its arms leaving after a theft
-- WORLDS-0957: Sasquatch never enters the house, walks around the house and lake, never blocks the avatar
-- WORLDS-0960: Hunting effects with reduced motion: no hit burst, target ring stops pulsing, animals lose idle life
-- WORLDS-0961: Cue "Locked on: <animal>. Let go to shoot!" at full draw with a locked target
-- WORLDS-0962: Slow motion switch lights up ("live") while slow motion is running
-- WORLDS-0963: Reticle hides when the pointer is over the HUD or another control on the stage; left clicks there do not draw
-- WORLDS-0964: Arrow trails: a few fading dots behind a flying arrow
-- WORLDS-0965: Arrow hitting an animal also startles other animals within 3 m
-- WORLDS-0966: Animals blink and breathe (faster when alert or fleeing), nibble or peck the grass, birds strut with a bobbing
-- WORLDS-0967: Gator eye glints catch the moonlight and dim when it dips under; tail tip lifts through the surface now and th
-- WORLDS-0968: Basking gator on the far bank: jaw open, breathing, slowly turning its head
-- WORLDS-0969: Sasquatch roars with arms flung out after catching and snapping an arrow or having one glance off; ducks a nea
-- WORLDS-0970: Sitting Sasquatch sways and moves its jaw humming along to the harmonica
-- WORLDS-0971: Sasquatch look: about 2.4 m tall, dark reddish-brown shaggy coat of hanging locks with warmer chestnut tips, m
-- WORLDS-0972: Sasquatch wary eyes glow amber with a soft eyeshine halo that carries in the dark woods
-- WORLDS-0973: Snapped arrow: half an arrow shows in each Sasquatch hand after it catches one
-- WORLDS-0974: Sasquatch never sinks to black at night: faint moonlight lift on body and coat, unlit eyes and mouth dim by da
-- WORLDS-0975: Sasquatch print look: dark wet mud with a cool sheen inside a paler pushed-up rim, toes forward, about 0.46 m
-- WORLDS-0976: Broken sapling sign: snapped at head height, pale splintered break, top hanging down beside the old trail
-- WORLDS-0977: Rock stack sign: careful stack of four river stones, biggest at the bottom
-- WORLDS-0978: Warning board text: carved "LEAVE ME BE" in serif letters on wood grain with two muddy hand prints and a smear
-- WORLDS-0979: Arrow look: wood shaft, steel broadhead, red and white fletching and a nock, laid along its flight
-- WORLDS-0980: Stuck arrow tip sinks into the ground along its flight, then fades out through a see-through copy
-- WORLDS-0981: Gator look: knobby head and upper jaw, hinged lower jaw, paired dorsal scutes merging into a tail crest, splay
-- WORLDS-0982: Gator eye glints just catch the moonlight above the waterline (above bloom threshold)
-- WORLDS-0983: White-tailed deer: tan coat, white belly, throat and rump, antlers on bucks, walk and gallop
-- WORLDS-0984: Wild boar: dark bristly coat, crest, small tusks, snout
-- WORLDS-0985: Cottontail rabbit: brown-grey, long ears, white cotton tail, hops
-- WORLDS-0986: Wild turkey: barred bronze body, banded fan tail, red wattle under a bluish head
-- WORLDS-0987: Jungle fowl rooster: red and gold, green arching sickle tail, red comb
-- WORLDS-0988: Grazing animals look up from the grass now and then (about 1.3 s each)
-- WORLDS-0989: Downed animal eases onto its side with eyes closed, then rises a little and shrinks away in a soft sparkle
-- WORLDS-0991: Fire pit in the yard: ring of stones around an ash bed, a teepee of logs and two crossed logs at its foot
-- WORLDS-0992: Fire pit look follows the cabin style: Ozarks limestone ring and oak log benches, Florida tan coquina rock and
-- WORLDS-0993: Three benches around the fire (log on two sawn stumps with a split face; Island: curved silver driftwood with
-- WORLDS-0994: Trampled dirt clearing (Island: darker sand pit) under the fire pit, scorched near the ring and fading out at
-- WORLDS-0995: The avatar cannot walk through the stone ring or the benches (they block the walk)
-- WORLDS-0997: Click the fire pit (or the spit over it): the avatar walks there, sits on a bench facing the fire, and the Fir
-- WORLDS-0999: Fire pit card action "Light the fire" (primary when unlit) / "Put it out" (when lit); the card refreshes
-- WORLDS-1000: Fire pit card action "Cook" (primary when lit and the basket holds food), or "Check the roast" when food is al
-- WORLDS-1001: Fire pit card action "Play harmonica"
-- WORLDS-1003: Fire pit card action "Stand up" brings the avatar back up from the bench
-- WORLDS-1004: Sitting by the lit fire for about 12 seconds brings back the old angler's story (a clue note)
-- WORLDS-1005: Lighting the fire: a short bright flare, the flames rise over about a second and the embers build up
-- WORLDS-1006: Animated flames: camera-facing flame tongues with flicker and sway, white-gold core, orange body, red torn edg
-- WORLDS-1007: Soft glowing halo breathing over the flames
-- WORLDS-1008: Sparks rise from the fire, cooling gold to red; fewer as it dies down, hidden when reduced motion is on
-- WORLDS-1011: Coal bed under the logs with glowing cracks that breathe
-- WORLDS-1012: Putting the fire out: flames sink over about 2.4 s, the embers keep glowing and fade to dark over about 26 s
-- WORLDS-1013: Reduced motion: the fire jumps straight to full or out, no flicker, no sparks or smoke
-- WORLDS-1016: Crackle stops by itself once the embers are dark
-- WORLDS-1018: Cook panel opens from Cook: the camera flies to frame the spit from across the fire, panel "Campfire cooking"
-- WORLDS-1019: Cook panel subtitle "The fire is lit" / "The fire is out", updating live
-- WORLDS-1020: "Turn it for me" switch (on by default): the spit turns itself and nothing flares up; off: turn by hand; remem
-- WORLDS-1021: Cook panel close X ("Close (Esc). Food on the spit keeps roasting.")
-- WORLDS-1022: Basket column "Your basket" with a count "n/12"
-- WORLDS-1023: Basket row per food: fish or drumstick glyph tinted by species, name, weight "x.x lb", rarity badge (Common/Un
-- WORLDS-1024: Pick a basket item (radio); the first item is picked by default; rows are disabled once food is on the spit
-- WORLDS-1025: Basket empty state "Nothing to cook yet. Catch a fish or go hunting."
-- WORLDS-1026: "On the spit" tag replaces the rarity badge on the item being roasted
-- WORLDS-1027: Fire out in the pick phase: "Light the fire" primary button plus disabled "Light the fire first"; cue "Light t
-- WORLDS-1028: "Put it on the spit" (disabled with nothing picked); cue "Put the <food> on the spit." or "Catch a fish or go
-- WORLDS-1029: Spit column food line "<name>, x.x lb" or "The spit is empty"
-- WORLDS-1030: Doneness strip of 8 cells around the spit colored raw (fish pale, game pink) to golden, brown and char; the ce
-- WORLDS-1031: Big live grade word: Raw, Rare, Done, Perfect, Charred
-- WORLDS-1032: Cooking cue line that always says what to do: "The fire went out. Light it to keep cooking.", "Flare-up! Hold
-- WORLDS-1033: Cook panel tints by state (go, warn, bad, good) following the cue
-- WORLDS-1034: Flare-up warning line: "Flare-up! Raise the spit (R)!" or "Flare-up! The spit is raised, it is safe."
-- WORLDS-1035: Hold "Turn" button (Space) turns the spit while held, shown only with Turn it for me off
-- WORLDS-1036: Hold "Raise" button (R) lifts the spit away from the coals while held
-- WORLDS-1037: "Light the fire" button in the cooking phase when the fire is out
-- WORLDS-1038: "Take it off" (Enter) ends the roast and shows the grade
-- WORLDS-1039: "Leave it roasting" closes the panel and the food keeps roasting on the spit
-- WORLDS-1040: Keys hint line: "Hold R to raise the spit. Enter: take it off. Esc: leave it roasting." (auto) or "Hold Space
-- WORLDS-1041: Space held turns the spit (by hand only; ignored while typing or with Ctrl/Cmd/Alt)
-- WORLDS-1042: R held raises the spit
-- WORLDS-1043: Enter takes the food off while cooking, eats it when ready
-- WORLDS-1044: Esc closes the cook panel (food on the spit is left roasting)
-- WORLDS-1045: Held Turn and Raise release when the window loses focus
-- WORLDS-1046: Ready phase: "Eat it" (Enter) with a cue per grade: "Still raw inside. Eat it anyway, or put it back for later
-- WORLDS-1047: "Put it back in the basket" for raw food (it stays in the basket)
-- WORLDS-1048: Eating: the avatar holds the food at its mouth and bites it smaller, camera in a face close-up, a bite crunch
-- WORLDS-1049: Meal result: "Delicious!", "A bit burnt, but tasty." or "Still warm." and "+N points"
-- WORLDS-1050: Find card in the result: "You found a <item> inside!", rarity badge, blurb, "It is in your Chest of Wonders.",
-- WORLDS-1051: No-find result "Nothing hidden inside this time." with cue "All gone. Cook another?"
-- WORLDS-1052: Result actions "Cook another" (back to the basket) and "Done" (closes)
-- WORLDS-1053: Closing the panel mid-meal still finishes the meal (points and find granted)
-- WORLDS-1054: Food leaves the basket only when eaten; closing after taking it off keeps it in the basket
-- WORLDS-1055: Focus moves to the phase's primary button on each phase and returns to the previous element on close
-- WORLDS-1056: A phase's buttons are scrolled into view when the panel scrolls (narrow window)
-- WORLDS-1058: Back at the fire with food on the spit, the cook panel opens straight at the roast as it is now
-- WORLDS-1059: Closing the cook panel returns the camera to the fire seat and reopens the Fire pit card
-- WORLDS-1060: Larder (the basket) holds at most 12 items and is saved across sessions; bad saved entries are dropped silentl
-- WORLDS-1061: A landed fish kept for the fire goes into the basket (monsters cannot be kept; "full" at 12)
-- WORLDS-1062: A bagged animal goes into the basket (deer, turkey, rabbit, boar, jungle fowl; "full" at 12)
-- WORLDS-1063: Roast time scales with the food's weight (cube root), game takes 1.4 times as long as fish
-- WORLDS-1064: Turn it for me turns the spit once every 6 s and never flares; by hand it turns only while Turn is held (4 s a
-- WORLDS-1065: Flare-ups by hand every 8 to 14 s triple the heat for 1.5 s; a raised spit takes half the heat and is safe fro
-- WORLDS-1066: Cooking stops while the fire is out
-- WORLDS-1067: Grades: charred past 1.6 on any side, raw under 0.5, rare under 0.85, perfect when every side is 0.9 to 1.3, e
-- WORLDS-1068: A meal can hold a find: fish 22%, game 30%, rare food +15%, perfect x1.5, charred x0.5, raw never, legendary f
-- WORLDS-1069: Find tables: fish (old key, red bobber, silver dollar, fishing lure, brass compass, gold ring, message bottle,
-- WORLDS-1070: Points for cooking by grade, plus points for a find
-- WORLDS-1071: Notice "You shared the meal with the Sasquatch. Look at that smile!" when the befriended Sasquatch sits across
-- WORLDS-1072: Spit rig over the fire pit: two forked green-wood uprights with notches and whittled pegs at low and raised re
-- WORLDS-1073: Iron spit rod with a crank handle turns with the roast
-- WORLDS-1074: Raise visibly lifts the rod from the low rest to the raised rest, easing
-- WORLDS-1075: The fish on the spit is the species' detailed fish model sized by its weight, skewered head to one side
-- WORLDS-1076: Game on the spit as a dressed roast sized by weight: trussed whole bird (turkey, jungle fowl), deer haunch wit
-- WORLDS-1077: The food browns per side on the model: raw to golden brown, deep brown and patchy char
-- WORLDS-1078: The food glistens with the sizzle and its underside glows from the coals
-- WORLDS-1079: Fat drips fall from the food into the coals with a small flash
-- WORLDS-1080: Steam and thin smoke rise off the food, greying as it chars
-- WORLDS-1081: Sparks off the roast, more during flare-ups
-- WORLDS-1082: Flare-up: flame tongues lick up around the food
-- WORLDS-1083: Spit effects (drips, steam, sparks) pause and clear with reduced motion
-- WORLDS-1084: Food left on the spit keeps roasting with the panel closed, by the same rules: auto keeps turning evenly; by h
-- WORLDS-1085: The roast is saved every 3 s and when it goes on, comes off or the world closes, and comes back on the spit wh
-- WORLDS-1086: A roast whose food left the basket is removed from the spit
-- WORLDS-1087: Floating label over the spit near the fire: stage and percent ("Raw 42%", "Done 80%"), a progress bar; fades o
-- WORLDS-1088: Label wording: "Burning! Take it off", "Perfect! Take it off", "Perfect, fire out", "Fire out, N%", "Charred"
-- WORLDS-1089: Label shows "Press E to check it" when the avatar stands within 3.8 m or sits by the fire and no panel has the
-- WORLDS-1090: Label steps aside (hides) when it would sit under a card or an activity panel
-- WORLDS-1091: HUD chip at the stage's top right when the label is not shown: "Roasting: 62%", "Fire out: N%", "Roast is perf
-- WORLDS-1092: Click the label or the chip to check the roast: closes the harmonica or hunt, leaves the Cabin, walks the avat
-- WORLDS-1093: E by the fire checks the roast (opens the cook panel at it)
-- WORLDS-1095: The roast's sizzle plays softer the farther the avatar or camera is (gone past about 16 m); flare-up whoosh on
-- WORLDS-1096: Rod rack dialog "Rod rack" in the Cabin workshop wing, with a count "n of 12" and hint "Pick the rod you fish
-- WORLDS-1097: One row per rod, Grandpa's cane pole (the starter) first: drawing of the rod, name, power and reel summary
-- WORLDS-1098: "Equipped" badge on the rod in use, "Equip" button on the others
-- WORLDS-1099: "Rename" a rod inline: text input, Save and Cancel, Enter saves; error "Names are 1 to N letters long."
-- WORLDS-1100: "Retire" a rod with an inline "Retire <name>? Yes / No" confirmation
-- WORLDS-1101: The starter rod cannot be renamed or retired (no buttons)
-- WORLDS-1102: "Craft a new rod" closes the rack and opens the rod maker
-- WORLDS-1103: Rod rack close: X, Close footer button; Esc first cancels an open rename or retire question, then closes
-- WORLDS-1104: Rod rack error line in the footer (alert)
-- WORLDS-1106: Forging uses up the three inputs and puts one new find in the chest; the same three always forge the same item
-- WORLDS-1107: Forge refusals in words: "Pick 3 different finds to forge.", "One of those finds is not yours any more.", "Tak
-- WORLDS-1108: Banyan bark (Florida and Ozarks styles): vertical fissures, cross cracks, pale lenticel bands, knobbly root pl
-- WORLDS-1109: Banyan leaf clusters: painted ficus leaves on twigs, varied greens with occasional yellowed leaves, per style
-- WORLDS-1110: Grass and fern tufts on the ground
-- WORLDS-1111: Leaves and grass sway in the wind with travelling gusts; still when reduced motion is on
-- WORLDS-1112: Leaves glow through when the moon is behind them, and warm toward the cabin's light
-- WORLDS-1113: Leaf edges carry a faint pulsing rim of the user's Leaf glow color
-- WORLDS-1115: Island palms: gently curved ringed trunks with damp feet, a fibrous crown shaft and a cluster of green and rip
-- WORLDS-1117: Glowing knowledge veins on palms: a glowing midrib along each frond that carries a leaf, a glowing stem to eac
-- WORLDS-1118: Lianas: graph links hang as sagging dark ropes from palm to palm round the back of the grove (never through th
-- WORLDS-1120: Palm fronds sway while motion is on and freeze when paused or reduced motion is on
-- WORLDS-1121: Palm fronds glow through when the moon is behind them; frond tips catch a faint tint of the leaf glow color
-- WORLDS-1122: Island style: a moonlit ocean to the horizon with rolling swells, calmer in the shallows
-- WORLDS-1123: Turquoise shallows over the sand near the shore, deep navy farther out, the sky reflected at grazing angles
-- WORLDS-1125: Surf: a breathing white swash line on the sand, breakers rolling in, foam lace round the islets
-- WORLDS-1126: Sea mirrors the time of day sky; mountains turn greener and lit by day, haze follows the fog
-- WORLDS-1127: Island ground: wet glossy sand at the waterline, pale rippled beach with shell flecks, sand round the house th
-- WORLDS-1128: A trodden path from the porch steps to the pier
-- WORLDS-1129: Wooden pier into the bay: weathered planks with algae near the water, posts, a step down to the sand
-- WORLDS-1130: Click the pier to go fishing (Island style's dock)
-- WORLDS-1132: Dark beach rocks in clusters along the shore and headlands (the path and pier kept clear), lichen-spotted and
-- WORLDS-1134: Jungle-covered volcanic mountain range behind the house: peaks with a crater, canopy texture, bare rock on ste
-- WORLDS-1136: Mist lying and drifting at the feet of the range, haze layering the ridges toward the horizon
-- WORLDS-1137: Jungle wall along the island's inland edge (broadleaf clumps with palms), never in front of the porch view and
-- WORLDS-1138: Sea, surf, waterfall and mist animate only with motion on; pausing freezes them without a jump on resume
-- WORLDS-1143: At most 3 ask cards shown; "+N more" button expands to all, "Show fewer" collapses
-- WORLDS-1144: Ask card header: agent name ("Main agent" for Main), its model, type chip Tool / Command / Website / File
-- WORLDS-1145: Ask card tool name and live "Auto-deny in m:ss" countdown, updated every second
-- WORLDS-1146: Ask preview: command text in a clamped box; website asks show the host then the full URL; other asks show the
-- WORLDS-1147: "Show all" / "Show less" toggle on a long ask preview (over 200 chars or 4 lines)
-- WORLDS-1148: "Why: <reason>" line on a Main ask that carries a reason
-- WORLDS-1149: "Program: <program>" line on an ask that names a program
-- WORLDS-1150: Danger note on flagged asks: "Review closely: runs on your machine", "Opens a site", "Changes files" or "Revie
-- WORLDS-1155: While an answer is in flight the card's buttons disable; a failed answer gives focus back to the pressed butto
-- WORLDS-1156: Answer failure line: "Not answered here. Answer it in the Fleet panel." / "Not answered here. Answer it in the
-- WORLDS-1157: "This ask does not offer that choice. Answer it in the chat." when a Main ask has no matching option
-- WORLDS-1158: Asks stay current: Fleet poll every 3 s plus live Main/lane events; Main asks already pending show on open; as
-- WORLDS-1159: New ask arrival: soft ping and a 4 s one-line notice "<agent> needs your approval." / "N agents need your appr
-- WORLDS-1160: Keys pressed on ask buttons stay with the stack (letters and Enter do not walk the avatar); Esc goes on to the
-- WORLDS-1161: Other overlays shift below the asks stack (stage reserves its height)
-- WORLDS-1171: Third-person follow camera engages when the avatar walks, stands up or comes through the door, gliding onto it
-- WORLDS-1172: While following: drag with either mouse button turns the view around the avatar; no pan
-- WORLDS-1173: While following: wheel (or middle drag) zooms within the place's limits; a camera from a wide view settles in
-- WORLDS-1175: Camera pulls in at once in front of a wall or trunk blocking the view and eases back out when clear
-- WORLDS-1176: Follow camera never dips under the ground
-- WORLDS-1177: Scripted views (leaf flight, station, fire, harmonica close-up, climb) release the camera to free orbit at the
-- WORLDS-1178: Round "+" button ("Add a picture") floats over every empty picture frame on screen in the Cabin
-- WORLDS-1179: Pencil button ("Change the picture" / "Change the slideshow") on a filled frame, shown only while the pointer
-- WORLDS-1180: Frame dialog opens from the frame station (click, or E standing at it) or its hover button
-- WORLDS-1181: Frame dialog header: frame shape icon, "Picture frame" / "Digital frame", size label like "4:3, 1200 x 900", C
-- WORLDS-1182: Frame dialog tabs: "Open image", "Paint", and "Slideshow" (digital frame first)
-- WORLDS-1183: Filled picture frame view: the hung picture with "Take down" and "Replace"
-- WORLDS-1184: "Replace" opens the Open image tab with a "Cancel" back to the filled view
-- WORLDS-1185: "Take down" empties the frame (the picture stays in your pictures) and closes
-- WORLDS-1186: Open image empty state: "Pick an image" button and hint "A PNG, JPEG, WebP or GIF. It is cut to the frame's sh
-- WORLDS-1187: Picked-file errors: "That file is not a PNG, JPEG, WebP or GIF image.", "That image is too big to open (over 4
-- WORLDS-1188: Crop view: drag the picture to choose the part that shows, scroll to zoom, cut to the frame's aspect
-- WORLDS-1189: Crop "Zoom" slider (1x to 8x)
-- WORLDS-1190: Crop "Fit" button resets zoom and pan to the whole picture the frame holds
-- WORLDS-1191: "Pick another" button replaces the picked image
-- WORLDS-1192: "Hang it" renders the crop at the frame's real pixel size (JPEG 0.9, PNG when the source has transparency), up
-- WORLDS-1193: Digital frame: "Add to the slideshow" appends the picture, returns to the Slideshow tab with "Added to the sli
-- WORLDS-1194: Hang errors in the dialog: engine refusal text, "Could not reach the engine. Try again.", "Could not make the
-- WORLDS-1195: Busy spinner while a picture uploads; every control locked except the X
-- WORLDS-1196: Digital frame "Seconds per picture" select: 8, 15, 30, 60 seconds (saved)
-- WORLDS-1197: "In the slideshow" numbered thumbnail list; empty hint "The slideshow is empty. Click pictures below to add th
-- WORLDS-1198: Per-picture "Show earlier", "Show later" and "Take it out of the slideshow" buttons
-- WORLDS-1199: Drag playlist items to reorder the slideshow
-- WORLDS-1200: "Your pictures" grid: click a thumbnail to add it to or remove it from the slideshow (number badge when in); "
-- WORLDS-1201: Slideshow "Done" button closes the dialog
-- WORLDS-1202: Paint a picture for a frame: "Paint something first." when blank; the painting hangs as PNG at the frame's siz
-- WORLDS-1203: Frame dialog closes on Esc or X; typed keys stay in the dialog; focus returns to where it was; camera goes bac
-- WORLDS-1204: Hung pictures persist per frame (a picture frame keeps one, the digital frame up to 40) and reload into the 3D
-- WORLDS-1205: Paint pad on warm canvas paper, sized to the frame's pixels and scaled to fit its box
-- WORLDS-1207: Paint tool "Marker": flat see-through strokes with even overlaps
-- WORLDS-1208: Paint tool "Eraser": paints the paper back
-- WORLDS-1209: Paint tool "Fill": click an area to flood fill it with the color (tolerance 32)
-- WORLDS-1210: Twelve named color swatches (Charcoal, Bark, Rust, Ochre, Sunflower, Moss, Leaf, Pine, River, Sky, Plum, Cream
-- WORLDS-1211: "Custom color" picker; choosing any color while on the Eraser switches to the Brush
-- WORLDS-1212: Brush "Size" slider (2 to 80) for brush, marker and eraser
-- WORLDS-1213: "Undo" and "Redo" buttons (20 steps, disabled when empty)
-- WORLDS-1214: Paint shortcuts Ctrl+Z undo, Ctrl+Y or Ctrl+Shift+Z redo (Cmd on macOS)
-- WORLDS-1215: "Clear" starts again on fresh paper (Undo brings it back)
-- WORLDS-1216: Avatar walks with a procedural gait: legs swing, planted feet do not slide, arms swing opposite, body leans an
-- WORLDS-1217: Running gait (Shift held, or a clicked walk): faster, longer stride, heel kicks up, more lean; run speed 2.4x
-- WORLDS-1218: Four-legged avatars trot (diagonal leg pairs)
-- WORLDS-1219: Legless avatars (blob, robot on a wheel) bob or hop as they move
-- WORLDS-1220: Seated avatars (a driver in a cart, a gamer in a chair) glide without swinging their legs
-- WORLDS-1221: Props beside a figure (stove, desk, bike, dog, jet) are put away while it walks and come back when it stops
-- WORLDS-1222: Reduced motion snaps the gait's blend instead of easing it
-- WORLDS-1223: Guide card at the stage's lower left: guide face chip (avatar initial), title, avatar name, "N of M" step coun
-- WORLDS-1224: Guide step text with an optional note line
-- WORLDS-1225: Guide step action buttons, one primary, focus moves to the primary on each step
-- WORLDS-1226: Guide "Back" button to the previous step
-- WORLDS-1227: Guide text field (single line or multiline): Enter presses the primary in a single-line field, Ctrl+Enter in a
-- WORLDS-1228: Guide checkbox row
-- WORLDS-1229: Guide chip row (each chip a quick choice)
-- WORLDS-1233: Cabin station "Crafting table" (verb "Craft ideas")
-- WORLDS-1234: Cabin station "Workbench" (verb "Use the workbench")
-- WORLDS-1235: Cabin station "Bell" (verb "Ring the bell")
-- WORLDS-1236: Cabin stations "Picture frame" x3 (verb "Hang a picture")
-- WORLDS-1237: Cabin station "Digital frame" (verb "Set up the slideshow")
-- WORLDS-1238: Cabin station "Rod rack" (verb "Look at your rods")
-- WORLDS-1239: Station prompt "E <verb>" while the avatar stands within reach (1.1 m tables, 0.9 m wall things), nearest wins
-- WORLDS-1240: E uses the station the avatar stands at; clicking a station walks there first
-- WORLDS-1241: Grove grown from the shown knowledge graph: banyan trees (about one per 26 nodes, up to 9) ringed around the c
-- WORLDS-1242: Every graph node is a glowing leaf; every edge a vein along a limb, a vine between limbs, or a ground root bet
-- WORLDS-1243: Aerial prop roots hang from the best connected leaves (a dozen per tree)
-- WORLDS-1244: Island style re-lays the grove as palm groves (fronds, leaflets, coconuts) on an island with a bay and pier
-- WORLDS-1245: Treasures hide at hub leaves (many connections) and loner leaves (one or none), the same graph always hiding t
-- WORLDS-1246: Treasure rarity: busiest hubs hold legendary and rare, loners mostly common
-- WORLDS-1247: Installed Agent Worlds add their throwables to the treasure pool (about a third of finds)
-- WORLDS-1248: Found treasures kept in the Chest of Wonders (each found once, newest 600 kept)
-- WORLDS-1249: Rewards (a crafting commit, a forged piece) land in the chest once each
-- WORLDS-1250: Set a found item in the cabin or put it back in the chest; placed items stay put
-- WORLDS-1251: Item placement refused where it would overlap another item (0.32 m) or furniture on the floor
-- WORLDS-1252: Avatar in the cabin is kept out of furniture and inside the walls
-- WORLDS-1263: World save kept as engine-kept UI preference lucid.kgw.v1; malformed or missing values fall back to defaults
-- WORLDS-1266: Points for a catch: common 5, uncommon 10, rare 25, legendary 60, monster 250; a new species +10 ("Rare catch,
-- WORLDS-1268: Points for crafting a rod: 20 ("Crafted a rod")
-- WORLDS-1269: Points for an old note 30 ("Found an old note") and the secret 100 ("Unlocked the secret lure")
-- WORLDS-1270: Points for a treasure: common 10, uncommon 20, rare 40, legendary 80
-- WORLDS-1271: Points for a tackle cache 40 ("Tackle cache") and the top of each tree once 25 ("Top of the tree")
-- WORLDS-1273: Points for the harmonica: 40 for a song's first mastery, 10 for a later run at 90% or better
-- WORLDS-1274: Points for a meal off the spit: perfect 15 ("A perfect roast"), done 8, rare or charred 3, raw 0
-- WORLDS-1275: Points for a find in a meal (treasure scale)
-- WORLDS-1276: Points for hunting: catch scale, new animal +10 ("A new animal bagged")
-- WORLDS-1277: Advanced fishing bonus: half the catch points, +5 for a perfect hook set
-- WORLDS-1278: Sasquatch shares a meal at the fire: 150 points once
-- WORLDS-1279: Each deed awards once (keyed), points never go down, newest 50 awards logged; saved as lucid.kgw.points.v1 tol
-- WORLDS-1302: Tour opens by itself once for a new user 1.2 s after the world draws, waiting while an ask, card, panel, menu
-- WORLDS-1305: Tour counter "3 of 16"
-- WORLDS-1308: Tour caption: tag, title, "New in <version>", one-line description
-- WORLDS-1311: Tour keys: Left/Right step, Home/End jump, Esc closes, Tab and Shift+Tab stay inside; the world sees no key wh
-- WORLDS-1312: Tour pictures slide in; reduced motion changes them without sliding
-- WORLDS-1313: Missing tour picture shows a placeholder with the title and "This picture is not here yet."; failed thumbnails
-- WORLDS-1314: Tour loads only the current picture and its neighbors
-- WORLDS-1315: Opening the tour records the newest version seen (lucid.kgw.tour.v1) and clears the New dot; closing returns f
-- WORLDS-1316: Tour slide 1 "The ultimate catches" (Catch): collage of Leviathan-class monsters
-- WORLDS-1317: Tour slide "Fishing at the dock" (Catch)
-- WORLDS-1318: Tour slide "A monster surfaces" (Catch)
-- WORLDS-1319: Tour slide "Harmonica by the fire" (Camp)
-- WORLDS-1320: Tour slide "Climbing a banyan" (Explore)
-- WORLDS-1321: Tour slide "Bow hunting" (Camp)
-- WORLDS-1322: Tour slide "Roasting on the spit" (New, 2.7.2-beta.7)
-- WORLDS-1323: Tour slide "Dinner by the fire" (Camp)
-- WORLDS-1324: Tour slide "Something in the trees" (New): Sasquatch peeks
-- WORLDS-1325: Tour slide "A drink at the shore" (New)
-- WORLDS-1326: Tour slide "A friend at the fire" (New)
-- WORLDS-1327: Tour slide "Day mode" (New)
-- WORLDS-1328: Tour slide "Night in the grove" (Explore)
-- WORLDS-1329: Tour slide "Walk as any avatar" (Avatars)
-- WORLDS-1330: Tour slide "The cabin workshop" (Explore)
-- WORLDS-1331: Tour slide "The Chest of Wonders" (Explore)
-- WORLDS-1334: Reveal "Close" button and Esc; keys stay with the card
-- WORLDS-1335: Reveal rays and sparkles hold still under reduced motion; a new reveal replaces the old
-- WORLDS-1336: Free roaming over the whole grove: land, dock and pier walkways, porch deck and steps; water, walls, trunks an
-- WORLDS-1337: Click the ground to walk there along a path around obstacles and water; a goal in water snaps to the nearest d
-- WORLDS-1338: Avatar height follows the porch steps, deck and dock
-- WORLDS-1339: Night lake: ripples, planar reflection, broken silver moon path, fish-rise and dew rings, shore foam and fog
-- WORLDS-1341: Lake water freezes when motion is paused and resumes without a jump
-- WORLDS-1342: Lake fog follows the time of day
-- WORLDS-1343: "Climb this tree" button in a leaf card starts a climb (switching to the Grove)
-- WORLDS-1344: Climbing guide card titled "Climbing" explaining hold the up arrow to climb, left/right arrows pick the glowin
-- WORLDS-1345: Hold Up arrow to climb the trunk (1.2 m/s) and limbs (0.9 m/s), stopping on each branch point
-- WORLDS-1346: At a fork the climber waits; Left/Right pick the branch (ordered left to right as seen from the tree); Up goes
-- WORLDS-1347: Hold Down to climb back toward the ground
-- WORLDS-1348: Esc or "Jump down" ends the climb
-- WORLDS-1349: Reaching a tree's crown chimes and awards "Top of the tree"
-- WORLDS-1350: Reaching a leaf while climbing collects the treasure hidden there
-- WORLDS-1351: One tackle cache per tree on a deep trusted leaf: a rod on every third tree (tree indexes 0, 3, 6), a pack of
-- WORLDS-1352: Finding a cache grants it into the tackle with a reveal and +40 points; a full rod rack says to retire a rod f
+WORLDS-0005: needs a chat export file chosen in a file dialog: the workbench import ends in "Pick the file" (kgw_bench.ts:687), the harness has no file-chooser step and the QA engine holds no export; without an import the See it flat / in orbit choice never shows
+WORLDS-0013: nothing visible on screen: GET /api/kgw/system polling only changes the render tier internally
+WORLDS-0014: needs a purchased world from the store (store account and credentials); the QA engine has no worlds (Visualize Worlds menu says "No worlds installed yet", still WORLDS-AW-MENU)
+WORLDS-0015: needs a purchased world with a newer store version (store credentials); no purchased worlds in the QA engine
+WORLDS-0017: needs a purchased store world that is not ready (store credentials); the QA engine lists no worlds to open
+WORLDS-0024: needs an installed signed Agent World package (add-on the QA engine lacks: Worlds menu "No worlds installed yet")
+WORLDS-0042: needs a machine where WebGL fails to start (hardware/driver); WebGL starts in the capture Chromium (every world still draws)
+WORLDS-0043: needs a GPU context loss from a graphics driver reset (hardware)
+WORLDS-0046: nothing distinct on screen: the rebuild on a Performance mode change is behavior, and the perf chip sits in the Knowledge panel under the world's modal overlay, so it cannot be changed while the world is open
+WORLDS-0047: needs real heavy system load (hardware); the lighter draw is a render tier change with no control or label
+WORLDS-0048: needs installed Lucid Agent Worlds (add-on the QA engine lacks: avatar menu shows the install note, still WORLDS-A-AVATAR-NOTE)
+WORLDS-0049: nothing visible on screen: persistence of options 250 ms after a change and on close is behavior
+WORLDS-0068: needs a find from an Agent World that is then uninstalled, or from a newer LUCID (add-on the QA engine lacks)
+WORLDS-0091: needs an Agent World figure whose module throws (add-on the QA engine lacks)
+WORLDS-0103: nothing a still can show: Shift changes walking speed only
+WORLDS-0105: nothing visible on screen: releasing held keys on window blur is behavior, and the harness has no window switch
+WORLDS-0106: nothing visible as one state: Esc's closing order is behavior across many states; the last step (Esc closes the world) is WORLDS-KGW-ESC
+WORLDS-0116: needs pictures hung in a frame first, which come from a file picker (kgw_frames.ts opens files or paints); the harness has no file-chooser step
+WORLDS-0133: needs ten animals bagged in the bow hunt (a real-time aiming minigame); not reached through the harness's keys and clicks
+WORLDS-0135: needs five fish in the catch log (a real-time fishing fight per fish); not reached
+WORLDS-0137: needs a Leviathan-class monster landed (fishing endgame with a claimed tier lure); not reached
+WORLDS-0138: nothing on screen at a chosen moment: the Sasquatch theft runs on its own random schedule over time (seeded only on the sample grove, still needing placed finds and elapsed visits)
+WORLDS-0139: needs a Sasquatch theft first (see WORLDS-0138); not reached
+WORLDS-0140: needs the Sasquatch befriended (a landed monster, WORLDS-0137) and a cook at the fire; not reached
+WORLDS-0141: needs the Sasquatch befriended after a theft (WORLDS-0137, WORLDS-0138); not reached
+WORLDS-0142: needs a befriended Sasquatch seated at the fire and a cooked meal; not reached
+WORLDS-0143: needs food in the basket (a catch or a hunt) cooked and eaten at the fire; nothing visible beyond a possible find, not reached
+WORLDS-0146: nothing distinct on screen: points and a chime at a tree's crown (audio, a points float); the climb itself is WORLDS-A-CLIMB
+WORLDS-0147: needs a climb out onto a branch holding a treasure or a tackle cache, steered fork by fork with timed held keys; not reached
+WORLDS-0148: nothing distinct on screen beyond the points chip number; points per event are behavior (the chip is WORLDS-KGW-POINTS)
+WORLDS-0149: nothing visible as one state: the tier card's wait for a clear screen is timing behavior
+WORLDS-0150: needs a points tier crossed (hundreds of points of play; the sample grove's addPoints boost is a probe call the harness cannot make)
+WORLDS-0151: needs a harmonica song mastered at 90% (timed key play with audio); not reached
+WORLDS-0154: needs a finished chat import (file picker, see WORLDS-0005)
+WORLDS-0155: needs a running chat import (file picker, see WORLDS-0005)
+WORLDS-0165: nothing visible beyond the offer itself: remembering the last source is behavior (its visible side is WORLDS-0168)
+WORLDS-0193: background job-vanished handling; needs the engine restarted mid chat import, which the harness cannot do (source only, not tried in the app: WORLDS parked)
+WORLDS-0194: pure key routing (W typed on a pill does not walk); nothing on screen distinguishes it (source only, not tried: parked)
+WORLDS-0221: content-addressed files under ~/.omp/kgw/assets; on-disk persistence, nothing on screen (source only)
+WORLDS-0222: asset upload API magic-byte check; upload needs a file chooser the harness cannot drive (source only, not tried: parked)
+WORLDS-0223: asset size limits; needs uploading 12/60 MB files through a file chooser (source only, not tried: parked)
+WORLDS-0225: asset GET re-sniff and 404 on tamper; server behavior, nothing on screen without an uploaded asset (source only)
+WORLDS-0226: asset remove API; needs an uploaded asset first via file chooser (source only, not tried: parked)
+WORLDS-0228: browser-build chat export upload; needs the browser file chooser (source only, not tried: parked)
+WORLDS-0246: web page fetch redirects/size/timeout limits; server behavior needing a real slow or large public page (source only)
+WORLDS-0247: HTML to text conversion inside the engine; nothing on screen (source only)
+WORLDS-0249: WebGL context loss needs a GPU driver reset (hardware)
+WORLDS-0250: frame loop parking while hidden and ResizeObserver; pure behavior, no visible state (source only)
+WORLDS-0252: load-driven step down needs a strained machine verdict from the engine (system load; not tried: parked)
+WORLDS-0253: load levels 1/2 only under a strained machine (system load; not tried: parked)
+WORLDS-0258: camera flight easing; timing only, a still cannot show smoothness (source only)
+WORLDS-0263: Auto time re-check every 20 s across sunrise/sunset; timing (source only)
+WORLDS-0297: run vs walk thresholds of a clicked route; timing/behavior (source only)
+WORLDS-0302: cabin camera keeps the avatar without taking the angle; behavior over time (source only)
+WORLDS-0307: station screen anchor computation; internal value for overlay placement (source only)
+WORLDS-0320: 0.4 s seat settle easing; timing (source only)
+WORLDS-0333: harmonica ends when leaving the fire; behavior (source only, not tried: parked)
+WORLDS-0336: roast sight screen point; internal value for the roast UI (source only)
+WORLDS-0341: behavior and timing: the Sasquatch roams on a seeded random schedule (kgw_sasquatch_model); its startle, camera shake and humming are motion and audio; a beat is forced only through __kgwProbe.sasquatchDo, which the harness cannot call. Tried: sample grove and plain world stills of my entries, no sighting
+WORLDS-0343: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none)
+WORLDS-0344: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none); also a timer a few seconds after launch with nothing on screen until the toast
+WORLDS-0345: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none)
+WORLDS-0346: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none); the remembered keys are engine-side state, nothing on screen
+WORLDS-0347: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none)
+WORLDS-0348: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none)
+WORLDS-0349: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none); a signed download and install-from-url
+WORLDS-0350: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none)
+WORLDS-0351: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none)
+WORLDS-0352: needs a signed-in store account with a purchased Agent World that has a newer store version (real provider and credentials); the QA engine has no store sign-in and no purchased worlds (Visualize > Worlds lists none); background reconcile with nothing on screen
+WORLDS-0378: timing: a noisy flicker of the fire light over time; a still shows one frame (the glow itself is in WORLDS-C-FL-IN); the steady case needs OS reduced motion, which the harness cannot set
+WORLDS-0413: pure behavior: collision keeps the avatar out of walls and furniture; nothing distinct on screen
+WORLDS-0428: needs a save from a newer LUCID holding an unknown item id; no UI path creates one and the harness cannot write the save (no eval). Tried: Chest panel with every reachable find (WORLDS-C-FINDS-3-chest), no Lost treasure card
+WORLDS-0430: needs OS reduced motion (prefers-reduced-motion); the harness has no step to emulate it
+WORLDS-0432: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0433: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0436: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0438: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0439: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0440: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0442: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0443: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0445: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0446: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0449: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0450: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0451: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0452: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0456: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0458: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0460: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0462: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0463: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0466: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0468: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0469: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0470: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0472: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0475: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0477: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0480: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0482: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0484: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0485: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0486: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0487: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0488: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0489: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0490: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0491: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0492: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0494: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0495: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0496: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0498: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0500: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0502: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0503: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0506: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0508: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0509: the find's model appears only for a treasure the grove hides (or a placed find of one); the QA engine's knowledge graph is empty (the World says "Open your knowledge graph first") and the ?kgwDemo=1 sample grove's 39 treasures (kgw_model.eggsFor over demoGraph(140), computed) hold 31 other items, not this one; the harness cannot write a save or call the demo probe. Tried: collected every grove treasure (WORLDS-C-FINDS-1..3)
+WORLDS-0510: needs a caught fish cooked at the camp so a meal yields this keepsake; bites and the fight are random and the forced landing (__kgwProbe.landFish) is probe-only, which the harness cannot call
+WORLDS-0511: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0512: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0513: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0514: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0515: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0516: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0517: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0518: needs-decision: this find model shows only after a random FIND_TABLE roll on a cooked catch (kgw_cook.ts:318-331); landing a catch needs reacting to a random-timed bite and a reel fight, the roll cannot be steered from the UI, and the QA engine chest is empty (still WORLDS-KGW-CHEST: Nothing yet). Not tried in a run (area parked).
+WORLDS-0519: needs-decision: granted only after bagging ten animals while hunting (kgw_view.ts:620), which needs aiming at moving animals on the canvas; not tried in a run (area parked).
+WORLDS-0530: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0531: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0532: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0533: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0534: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0535: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0536: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0537: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0538: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0539: needs-decision: the forge dialog needs 3+ chest finds and the QA engine chest is empty (WORLDS-D-BENCH-FORGE-EMPTY shows the empty state); finds come from revealing and clicking treasure eggs in the sample grove canvas, not tried in a run (area parked).
+WORLDS-0544: nothing visible on screen: Open the page opens the vendor page in a new tab (window.open in the browser build, kgw_bench.ts:499-503); the captured page does not change.
+WORLDS-0547: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0548: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0549: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0550: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0551: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0552: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0553: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0554: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0555: needs the Electron shell: the Fleet export path exists only when bridge.isElectron (kgw_bench.ts:272) and drives the desktop agent browser window; the browser build hides the option (planned still WORLDS-D-BENCH-CHATS-how).
+WORLDS-0557: needs the Electron shell: native file dialog bridge.pickFile (kgw_bench.ts:696-702).
+WORLDS-0558: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0559: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0560: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0561: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0562: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0563: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0564: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0565: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0566: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0567: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0568: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0569: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0570: harness gap: needs a chat export file picked through the browser file chooser (kgw_bench.ts:704-716) and the harness has no file-upload step; every later import step (target, graph picker, busy, started, HUD, imported, ready, See it flat/orbit) follows the upload. Not tried in a run (area parked).
+WORLDS-0582: harness gap: needs documents picked through the browser file chooser (kgw_craft.ts:265-285); the harness has no file-upload step.
+WORLDS-0583: harness gap: needs documents picked through the browser file chooser (kgw_craft.ts:265-285); the harness has no file-upload step.
+WORLDS-0587: needs a real provider: the draft is written by a model completion (/api/kgw/draft, dev.ts:6760-6774 kgwComplete); the QA engine has no provider, so the flow ends on the error step (planned in WORLDS-D-CRAFT-GOAL).
+WORLDS-0588: needs a real provider: the draft is written by a model completion (/api/kgw/draft, dev.ts:6760-6774 kgwComplete); the QA engine has no provider, so the flow ends on the error step (planned in WORLDS-D-CRAFT-GOAL).
+WORLDS-0589: needs a real provider: the draft is written by a model completion (/api/kgw/draft, dev.ts:6760-6774 kgwComplete); the QA engine has no provider, so the flow ends on the error step (planned in WORLDS-D-CRAFT-GOAL).
+WORLDS-0590: needs a real provider: the draft is written by a model completion (/api/kgw/draft, dev.ts:6760-6774 kgwComplete); the QA engine has no provider, so the flow ends on the error step (planned in WORLDS-D-CRAFT-GOAL).
+WORLDS-0606: nothing visible on screen: reduced motion only changes how the heat marker moves (8 steps a second vs a sweep); the harness also has no prefers-reduced-motion emulation.
+WORLDS-0612: audio: the anvil sound; the points earned show in the points chip of the planned WORLDS-D-LURE-NEW done still only if boxed (not added).
+WORLDS-0613: needs-decision: needs an unlocked player tier perk (points far above a new user's; the sample grove addPoints is probe-only, no UI).
+WORLDS-0614: needs a real provider: the grooming offer needs the groom engine.
+WORLDS-0618: needs-decision: needs a hooked fish lost to a cut or snapped line (random bite timing then the fight); 0661 needs every lure pack spent that way. Not tried in a run (area parked).
+WORLDS-0619: nothing visible on screen: lure and rod modifiers on wait, bite window, size, rarity, cast, tension and reel are numbers in the model (kgw_tackle.ts:90-150).
+WORLDS-0620: needs-decision: progression (all five old notes found around the world, tier rewards, tree caches); no UI shortcut. Not tried in a run (area parked).
+WORLDS-0621: needs-decision: progression (all five old notes found around the world, tier rewards, tree caches); no UI shortcut. Not tried in a run (area parked).
+WORLDS-0637: audio and points: the anvil sound and points; grooming handoff needs the groom engine (provider). The rod done card is planned in WORLDS-D-ROD.
+WORLDS-0640: not captured yet: the rack shows in the cabin wing; a wing still needs the station screen point probe, which never ran (area parked).
+WORLDS-0641: not captured yet: the rack shows in the cabin wing; a wing still needs the station screen point probe, which never ran (area parked).
+WORLDS-0642: not captured yet: tree caches show while climbing a tree in the sample grove (kgw_scene.ts:2474-2484); not tried in a run (area parked).
+WORLDS-0649: nothing visible on screen: keys ignored while typing / released on window blur are pure input behavior; 0650 also needs switching windows.
+WORLDS-0650: nothing visible on screen: keys ignored while typing / released on window blur are pure input behavior; 0650 also needs switching windows.
+WORLDS-0661: needs-decision: needs a hooked fish lost to a cut or snapped line (random bite timing then the fight); 0661 needs every lure pack spent that way. Not tried in a run (area parked).
+WORLDS-0662: needs-decision: needs a hooked fish lost to a cut or snapped line (random bite timing then the fight); 0661 needs every lure pack spent that way. Not tried in a run (area parked).
+WORLDS-0675: needs-decision: needs an unlocked player tier perk (points far above a new user's; the sample grove addPoints is probe-only, no UI).
+WORLDS-0684: nothing visible on screen: favored-technique bite odds (up to 2.5x) and an earlier bite are probability inside kgw_fishing_model; a still cannot show a rate. Tried: Twitch and Slow roll worked in FISH-ADV/FISH-ROLL, the meter shows, the boost does not.
+WORLDS-0689: nothing visible on screen: burst/rest timing, the 0.3 s over-the-top snap rule, 5 s slack rule, 0.5 m landing and 30 m line-out are model rules; their visible results are the cue/outcome stills of FISH-FIGHT, FISH-SLACK, FISH-LAND.
+WORLDS-0697: nothing visible on screen: Advanced x1.15 weight and x1.6 rare odds and the shorter bite window are probability/timing in kgw_fishing_model.
+WORLDS-0705: audio output: cast whoosh and bobber plop are sounds; the cast itself is in FISH-FIGHT-waiting.
+WORLDS-0706: audio output: hook-set splash sound; the splash rings show in FISH-FIGHT stills but the row is the sound.
+WORLDS-0723: nothing visible on screen: persistence of the catch log in local storage (lucid.kgw.fish.v1) and dropping corrupt entries; needs a reopen and a corrupted value, no visible state of its own.
+WORLDS-0732: nothing visible on screen: which species bites (rarity weights, cast distance, lure kind, mods, small-weight skew) is random choice in pickSpecies/weighFish.
+WORLDS-0733: nothing visible on screen: tackle effects on wait, bite window, size, snap hold, cast reach and reel speed are model multipliers; only the crafted rod/lure would show and that is another range's workbench.
+WORLDS-0734: nothing visible on screen: mode/technique changes are deferred until the line is in (applyPrefs); the chips simply apply later, no distinct state.
+WORLDS-0764: not user-triggerable: the gray perch fallback draws only for an unknown fish id from a bad save; the QA engine cannot write a bad save without eval.
+WORLDS-0788: audio output: the synthesized harmonica voice (reed, breath, vibrato, swing, slides); the visible play is in WORLDS-E-HARP-SONG.
+WORLDS-0791: nothing visible on screen as a distinct state: sizing/placing the harmonica for any avatar is measurement code; the one sample avatar's hold is in WORLDS-E-HARP-OPEN-face.
+WORLDS-0794: needs another avatar kind: mouth placement from an Agent Worlds painted face or a creature snout; the sample grove avatar is neither and avatar switching to an Agent World figure needs worlds content the QA engine lacks.
+WORLDS-0798: nothing visible on screen: keys ignored while typing are an absence of notes; in WORLDS-E-HARP-ADD the notes field takes "C5/1 E5/0.5..." and no hole lights, which a still cannot distinguish.
+WORLDS-0799: audio output: up to three held voices and vibrato growth are sound.
+WORLDS-0802: nothing visible on screen / Electron shell: releasing notes on window blur and stopping on page hidden needs the app window to lose focus or hide, which the headless capture cannot do.
+WORLDS-0815: nothing visible on screen: harmonica save (lucid.kgw.harmonica.v1) surviving restarts is persistence; the Mastered badge after a reopen needs a second session.
+WORLDS-0817: needs 3, 6 and 10 mastered songs: each mastery is a full lesson of 30 to 60 keyed notes; ten lessons in one walk exceed a capture entry, and the reward reveal follows.
+WORLDS-0818: needs a full lure box or rod rack plus a song reward milestone (3 mastered songs); not reachable in one capture walk.
+WORLDS-0822: needs an OS setting: prefers-reduced-motion is read from the OS; the harness has no reduced-motion emulation step.
+WORLDS-0823: nothing visible on screen: focus kept across repaints and fields never rebuilt are behavior.
+WORLDS-0825: needs the befriended Sasquatch at the fire (landing a Leviathan monster first) and the hum is audio.
+WORLDS-0835: needs music files uploaded through the OS file picker; the harness cannot drive a native file chooser, and playback is audio.
+WORLDS-0843: nothing visible on screen: dropping playlist entries whose asset is gone happens on load; needs an uploaded song and a deleted asset.
+WORLDS-0850: needs a real provider: a composed song comes from ElevenLabs Music with a key; the QA engine has none.
+WORLDS-0859: needs audio files in the playlist: adding songs goes through a native file chooser (Add music files) the harness cannot answer, and playback/skip is audio output with no still state
+WORLDS-0860: nothing visible: music continuing after the dialog closes is audio output; also needs a playlist song (native file chooser)
+WORLDS-0861: nothing visible: persistence of music prefs across an app restart (engine-kept ui pref); no screen state differs
+WORLDS-0862: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0863: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0864: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0865: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0866: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0867: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0868: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0869: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0870: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0871: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0873: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0874: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0875: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0876: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0877: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0878: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0879: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0880: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0881: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0882: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0883: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0884: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0885: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0886: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0887: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0888: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0889: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0890: needs a voice engine (TTS) and audio output: the QA engine has no voice engine ready, and read-aloud is audio
+WORLDS-0891: needs a configured voice engine/pinned voice (provider or local TTS) and audio output; nothing visible in the world
+WORLDS-0892: needs a voice engine and audio output; cutting/stopping speech is audio only
+WORLDS-0911: nothing visible: persistence of hunting switches in localStorage across sessions; the switch state itself is in WORLDS-F-HUNT-SHOT
+WORLDS-0917: needs OS window focus change (blur) the headless harness cannot send; result is the draw meter dropping, timing behavior
+WORLDS-0921: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0923: behavior over time (graze, alert, freeze, flee, settle); random animal placement; a still shows only one pose, see WORLDS-F-HUNT
+WORLDS-0924: behavior over time (lie down, fade, respawn 6-12 s later); needs a hit on a randomly placed animal
+WORLDS-0925: 5% random trophy roll; cannot be forced without eval
+WORLDS-0947: nothing visible: Sasquatch state persistence in localStorage
+WORLDS-0954: nothing visible: the whoop is a sound (audio output); the sighting it accompanies is random in time and place
+WORLDS-0955: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-0957: nothing visible as a state: path planning around the house and lake is behavior over time
+WORLDS-0959: needs OS prefers-reduced-motion (harness cannot emulate it); the minimal-tier half needs the gators visible close up, which the fixed home camera cannot reach
+WORLDS-0960: needs OS prefers-reduced-motion, which the harness cannot set
+WORLDS-0965: behavior over time: startling neighbours of a hit animal needs two animals within 3 m and an aimed hit; animal placement is random (Math.random) and the harness has no eval to aim
+WORLDS-0966: animation (blink, breathe, nibble, strut); not a distinct still state
+WORLDS-0988: animation timing (look-up every ~1.3 s); not a distinct still state
+WORLDS-0995: nothing visible: collision of the avatar with the ring and benches is walk behavior; no distinct screen state
+WORLDS-1013: needs OS prefers-reduced-motion, which the harness cannot set
+WORLDS-1014: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-1015: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-1016: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-1017: nothing visible: a sound synthesized by WebAudio (audio output); the still cannot show it. The action that plays it is captured where reachable
+WORLDS-1045: pure behavior (held Turn/Raise released on window blur); nothing on screen, and the harness cannot move focus to another window. Not tried in the app (WORLDS parked).
+WORLDS-1053: pure behavior (closing the panel mid-meal still grants points and the find); no screen of its own. Not tried in the app (WORLDS parked).
+WORLDS-1055: pure behavior (focus moves to each phase's primary button and back on close); no distinct still. Not tried in the app (WORLDS parked).
+WORLDS-1057: audio (sizzle and flare-up whoosh).
+WORLDS-1060: persistence (basket saved across sessions, bad entries dropped); nothing distinct on screen.
+WORLDS-1063: timing rule (roast time by weight, game 1.4x); not visible in a still.
+WORLDS-1067: grading thresholds (numbers inside kgw_cook.ts); the grades themselves are in WORLDS-G-COOK-MEAL.
+WORLDS-1068: probabilities of a find; not visible in a still.
+WORLDS-1069: data table of finds; one meal shows at most one find (WORLDS-G-COOK-MEAL result still).
+WORLDS-1071: needs the befriended Sasquatch, which needs a landed Leviathan-class monster (Leviathan lure from five old notes); chain not reachable without eval in a capture run. Not tried in the app (WORLDS parked).
+WORLDS-1083: needs OS reduced motion; the harness has no prefers-reduced-motion switch.
+WORLDS-1086: pure behavior (a roast whose food left the basket is removed); food leaves the basket only by being eaten, nothing distinct to show.
+WORLDS-1090: pure behavior (label hides under a card); its absence is not a distinct still. Not tried in the app (WORLDS parked).
+WORLDS-1095: audio (roast sizzle by distance).
+WORLDS-1111: motion (wind sway; still with reduced motion); a still cannot show motion and the harness has no reduced-motion switch.
+WORLDS-1120: motion (palm frond sway, frozen on pause or reduced motion); same as WORLDS-1111.
+WORLDS-1138: motion (sea, surf, waterfall, mist animate; pause freezes); same as WORLDS-1111.
+WORLDS-1147: no scripted QA ask has a preview over 200 chars or 4 lines (fleet_demo/scripts/*.json ask commands are all short), so Show all never appears.
+WORLDS-1155: transient (buttons disabled while an answer is in flight, a few ms against the local engine).
+WORLDS-1156: needs an answer route that fails; the QA engine answers every route.
+WORLDS-1157: needs a Main ask with no allow option; the fake agent always offers allow.
+WORLDS-1158: background polling behavior; nothing distinct on screen.
+WORLDS-1160: keyboard routing behavior (keys stay with the stack); nothing distinct on screen.
+WORLDS-1170: timing (export asked longer ago than the vendor's longest wait, hours to days); the page clock is pinned and cannot be advanced that far.
+WORLDS-1173: harness has no mouse-wheel input (scroll scrolls panes, not the canvas wheel).
+WORLDS-1174: touch input; harness has no touch steps.
+WORLDS-1176: pure behavior (camera never dips under the ground).
+WORLDS-1177: pure behavior (scripted views release the camera to free orbit); the release itself shows nothing distinct.
+WORLDS-1187: needs a picked file; the harness has no file-upload step for the file picker.
+WORLDS-1188: needs a picked image in the crop view; no file-upload step.
+WORLDS-1189: needs a picked image in the crop view; no file-upload step.
+WORLDS-1190: needs a picked image in the crop view; no file-upload step.
+WORLDS-1191: needs a picked image: "Pick another" only shows after the OS file chooser returns a file; the harness has no file-upload step (Pick an image opens the native chooser)
+WORLDS-1192: needs a picked image through the OS file chooser to crop and hang; JPEG/PNG encoding at frame size is not visible on screen
+WORLDS-1194: needs the engine to refuse or drop the picture upload; the QA engine answers normally and the harness cannot fail it mid-request
+WORLDS-1218: needs an installed Agent World figure (quadruped); the QA engine has none, Avatar menu lists only Mini Lucid (still WORLDS-KGW-AVATAR-before.png)
+WORLDS-1219: needs an installed Agent World figure (legless); the QA engine has none, Avatar menu lists only Mini Lucid (still WORLDS-KGW-AVATAR-before.png)
+WORLDS-1220: needs an installed Agent World figure (seated); the QA engine has none, Avatar menu lists only Mini Lucid (still WORLDS-KGW-AVATAR-before.png)
+WORLDS-1221: needs an installed Agent World figure with a prop; the QA engine has none, Avatar menu lists only Mini Lucid (still WORLDS-KGW-AVATAR-before.png)
+WORLDS-1222: needs the OS reduced-motion setting (the harness cannot set prefers-reduced-motion); the difference is easing timing, nothing a still shows
+WORLDS-1229: guide chips come only from a drafted crafting result (real provider) or a pending vendor chat export (real vendor account)
+WORLDS-1231: audio output: the guide reads steps aloud in the avatar's voice
+WORLDS-1247: needs an installed Agent World adding throwables; the QA engine has none (Avatar menu lists only Mini Lucid)
+WORLDS-1252: nothing visible: collision keeps the avatar out of furniture, a still cannot tell blocked from standing
+WORLDS-1263: nothing visible: persistence of the world save and fallback to defaults
+WORLDS-1272: grooming needs a real provider (the groom reads documents through the agent)
+WORLDS-1279: nothing visible: award keying, never-decreasing points and the saved log are persistence rules
+WORLDS-1302: auto-open shows in first-wave still WORLDS-KGW-OPEN-before.png (not listed in its rows); not re-shootable because the tour seen record (lucid.kgw.tour.v1) persists in the shared Chromium profile localStorage
+WORLDS-1312: needs the OS reduced-motion setting for the alternate path; the slide-in itself is motion, nothing a still shows
+WORLDS-1313: build flavor: every tour picture ships in this build (all 16 load in WORLDS-KGW-TOUR), so the placeholder never shows
+WORLDS-1314: nothing visible: which tour pictures are requested is network behavior
+WORLDS-1335: needs the OS reduced-motion setting (harness cannot set prefers-reduced-motion)
+WORLDS-1341: needs the OS reduced-motion setting (harness cannot set prefers-reduced-motion); freezing is motion, nothing a still shows

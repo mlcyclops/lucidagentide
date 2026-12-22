@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Sales dashboard</title>
+<style>body{margin:0;padding:60px 28px 24px;background:#0f172a;color:#e2e8f0;font:16px/1.5 system-ui,sans-serif}h1{margin:0 0 12px;color:#fcd34d}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}.card{background:#1e293b;border-radius:10px;padding:16px}.card b{display:block;font-size:28px;color:#fff}#chart{margin-top:16px;height:160px;border:2px dashed #475569;border-radius:10px;display:grid;place-items:center;color:#64748b}</style>
+</head><body>
+<h1>Sales dashboard</h1>
+<div class="cards"><div class="card">Revenue<b>$48,210</b></div><div class="card">Orders<b>1,284</b></div></div>
+<div id="chart">chart goes here</div>
+<script>
+renderChart(document.getElementById('chart'), [3, 5, 8]);
+</script>
+</body></html>
