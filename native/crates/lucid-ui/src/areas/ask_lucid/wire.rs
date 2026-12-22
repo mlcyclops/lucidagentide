@@ -140,7 +140,9 @@ pub struct Reply {
     pub total_ms: Option<f64>,
     /// `"sent"` when a picture of the screen went with the question, else why not.
     pub picture: Option<String>,
-    /// Follow-up questions the engine kept (scanned), at most three.
+    /// Follow-up questions the engine kept (scanned, one line each, at most three).
+    // quirk: the renderer takes the list as sent, uncapped and unchecked; the engine's
+    // `splitFollowups` caps it at three and drops control characters (newlines).
     pub followups: Vec<String>,
 }
 

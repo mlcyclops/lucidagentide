@@ -516,6 +516,7 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     {
         ui.data_mut(|d| d.insert_persisted(Id::unique(STORAGE_KEY), serialize_dock_state(&s)));
     }
+    p.recs_mut().flush(ui);
 }
 
 /// The shown dock: frame, panel, handles, keys and the snap preview.
