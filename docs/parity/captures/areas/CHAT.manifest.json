@@ -895,7 +895,7 @@
             "role": "textbox",
             "name": "Message the agent"
           },
-          "text": "[script release-notes] What does this element do?"
+          "text": "What does this element do?"
         },
         {
           "do": "settle",
@@ -916,6 +916,10 @@
         {
           "do": "settle",
           "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 12
         },
         {
           "do": "hover",
@@ -960,7 +964,7 @@
       "annotate": {
         "target": {
           "role": "group",
-          "name": "sent file chip",
+          "name": "(by selector) sent file chip",
           "selector": ".att-sent .att-chip"
         },
         "caption": "Sent-file chip under the user turn with its tooltip"
@@ -2334,8 +2338,18 @@
           "keys": "Enter"
         },
         {
+          "do": "wait_for",
+          "target": {
+            "role": "status",
+            "name": "(by selector) toast",
+            "selector": ".toast"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
           "do": "settle",
-          "seconds": 3
+          "seconds": 0.8
         }
       ],
       "stills": [
@@ -2951,46 +2965,6 @@
         {
           "do": "settle",
           "seconds": 1.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "combobox",
-            "name": "Display",
-            "selector": "#bgMode"
-          }
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "Enter"
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "combobox",
-            "name": "Display",
-            "selector": "#bgMode"
-          }
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "Enter"
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
         }
       ],
       "stills": [
@@ -3005,18 +2979,6 @@
             },
             "caption": "Chat background: no image yet, Choose image upload, Display Off"
           }
-        },
-        {
-          "after_step": 9,
-          "name": "ambient",
-          "annotate": {
-            "target": {
-              "role": "combobox",
-              "name": "Display",
-              "selector": "#bgMode"
-            },
-            "caption": "Display mode Ambient - faint 25% wash"
-          }
         }
       ],
       "still_at": "end",
@@ -3026,7 +2988,7 @@
           "name": "Display",
           "selector": "#bgMode"
         },
-        "caption": "Display mode Flashlight - reveal on hover"
+        "caption": "Display stays Off until an image is chosen; the note explains Ambient and Flashlight"
       }
     },
     {
@@ -3160,9 +3122,9 @@
         {
           "do": "click",
           "target": {
-            "role": "combobox",
-            "name": "TTS engine",
-            "selector": "#voiceTts"
+            "role": "group",
+            "name": "(by selector) TTS engine label",
+            "selector": "label[for=\"voiceTts\"]"
           }
         },
         {
@@ -3170,8 +3132,8 @@
           "keys": "d"
         },
         {
-          "do": "key",
-          "keys": "Enter"
+          "do": "settle",
+          "seconds": 0.5
         },
         {
           "do": "settle",
@@ -3357,7 +3319,7 @@
           "do": "hover",
           "target": {
             "role": "button",
-            "name": "Send",
+            "name": "(by selector) stop button",
             "selector": "#send"
           }
         },
@@ -3383,7 +3345,7 @@
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Send",
+          "name": "(by selector) stop button",
           "selector": "#send"
         },
         "caption": "While the turn runs the Send button is Stop: Interrupt the reply and tool calls"
@@ -3724,8 +3686,9 @@
       ],
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Generate engineering report"
+          "role": "group",
+          "name": "(by selector) settled turn",
+          "selector": "#thread .msg.assistant"
         },
         "caption": "Settled turn: answer, tool chips between prose and the run footer"
       }
@@ -3801,6 +3764,18 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "group",
+            "name": "(by selector) expanded chip",
+            "selector": ".answer-chip:has(.tinline.open)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "annotate": {
@@ -3883,6 +3858,18 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "group",
+            "name": "(by selector) expanded chip",
+            "selector": ".answer-chip:has(.tinline.open)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "annotate": {
@@ -3956,11 +3943,23 @@
           "seconds": 9
         },
         {
+          "do": "scroll",
+          "target": {
+            "role": "group",
+            "name": "(by selector) message actions",
+            "selector": "#thread .msg.assistant .msg-actions"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
           "do": "hover",
           "target": {
             "role": "group",
-            "name": "(by selector) assistant message",
-            "selector": "#thread .msg.assistant .text"
+            "name": "(by selector) message actions",
+            "selector": "#thread .msg.assistant .msg-actions"
           }
         },
         {
@@ -3979,7 +3978,7 @@
     },
     {
       "setup": [],
-      "still_at": "end",
+      "still_at": 7,
       "id": "CHAT-ENGINEERING-REPORT",
       "rows": [
         "APPA-275"
@@ -4048,14 +4047,27 @@
         }
       ],
       "annotate": {
-        "box": [
-          60,
-          60,
-          1320,
-          700
-        ],
+        "target": {
+          "role": "group",
+          "name": "(by selector) run footer",
+          "selector": ".runfoot"
+        },
         "caption": "Generate engineering report under a settled turn"
-      }
+      },
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "ready",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) run footer",
+              "selector": ".runfoot"
+            },
+            "caption": "After Generate: the footer reads Run report ready with Open in Reports"
+          }
+        }
+      ]
     },
     {
       "setup": [],
@@ -4154,7 +4166,7 @@
           "name": "(by selector) tool call actions",
           "selector": ".toolfail"
         },
-        "caption": "Tool Call Actions: tool, reason, command attempted and error"
+        "caption": "Tool Call Actions: the blocked call's tool and error line (no command shown)"
       }
     },
     {
@@ -4227,6 +4239,30 @@
         {
           "do": "click",
           "target": {
+            "role": "button",
+            "name": "(by selector) sidebar toggle",
+            "selector": "#sideToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Write the release notes and changelog",
+            "selector": ".sess[data-sid] ~ .sess[data-sid]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "target": {
             "role": "group",
             "name": "(by selector) restored steps head",
             "selector": ".restored-steps .thoughts-head"
@@ -4240,7 +4276,7 @@
       ],
       "stills": [
         {
-          "after_step": 9,
+          "after_step": 13,
           "name": "collapsed",
           "annotate": {
             "target": {
@@ -4650,7 +4686,7 @@
       ],
       "stills": [
         {
-          "after_step": 7,
+          "after_step": 9,
           "name": "pushed",
           "annotate": {
             "target": {
@@ -4662,7 +4698,7 @@
           }
         },
         {
-          "after_step": 9,
+          "after_step": 11,
           "name": "dismiss-tip",
           "annotate": {
             "target": {
@@ -4678,7 +4714,7 @@
         "target": {
           "role": "group",
           "name": "(by selector) running turn",
-          "selector": "#thread .msg.assistant:last-of-type"
+          "selector": "#thread .msg.assistant"
         },
         "caption": "Note dismissed from the transcript"
       }
@@ -5276,10 +5312,24 @@
         "target": {
           "role": "group",
           "name": "(by selector) latest prompt",
-          "selector": "#thread .msg.user:last-of-type"
+          "selector": "#thread .msg.user ~ .msg.user"
         },
         "caption": "Send now: the held prompt is the next turn"
-      }
+      },
+      "stills": [
+        {
+          "after_step": 11,
+          "name": "held",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) staged pill",
+              "selector": "#queuedChip .q-pill"
+            },
+            "caption": "Turn stopped: the held pill now offers Send now"
+          }
+        }
+      ]
     },
     {
       "setup": [],
@@ -5370,11 +5420,13 @@
         }
       ],
       "annotate": {
-        "target": {
-          "role": "textbox",
-          "name": "Message the agent"
-        },
-        "caption": "Staged pill removed"
+        "box": [
+          910,
+          719,
+          370,
+          26
+        ],
+        "caption": "Staged pill removed: nothing is left above the composer"
       }
     },
     {
@@ -5463,10 +5515,24 @@
         "target": {
           "role": "group",
           "name": "(by selector) latest prompt",
-          "selector": "#thread .msg.user:last-of-type"
+          "selector": "#thread .msg.user ~ .msg.user"
         },
         "caption": "The staged prompt started as the next turn"
-      }
+      },
+      "stills": [
+        {
+          "after_step": 10,
+          "name": "staged",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) staged pill",
+              "selector": "#queuedChip .q-pill"
+            },
+            "caption": "Staged while the turn waits for approval: a next turn pill"
+          }
+        }
+      ]
     },
     {
       "setup": [],
@@ -5546,11 +5612,23 @@
         {
           "do": "settle",
           "seconds": 8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize to pill",
+            "selector": "[data-dock-min]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "stills": [
         {
-          "after_step": 11,
+          "after_step": 10,
           "name": "pushing",
           "annotate": {
             "target": {
@@ -5947,9 +6025,28 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "(by selector) workspace bar",
-            "selector": "#wsBar"
+            "name": "Settings"
           }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Workspace"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
         },
         {
           "do": "settle",
@@ -5962,7 +6059,7 @@
             "name": "Folder path",
             "selector": "#wsPath"
           },
-          "text": "/home/alex/laparity-captures/CHAT/turn-work/tmp-A/lucid-qa-fleet-8010/workspace"
+          "text": "/home/alex/laparity-captures/CHAT/emptyws"
         },
         {
           "do": "settle",
@@ -5979,6 +6076,27 @@
         {
           "do": "settle",
           "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skip",
+            "selector": "#wsSetupSkip"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
         },
         {
           "do": "click",
@@ -6057,7 +6175,7 @@
       ],
       "stills": [
         {
-          "after_step": 5,
+          "after_step": 15,
           "name": "folder",
           "annotate": {
             "target": {
@@ -6162,6 +6280,30 @@
           "seconds": 9
         },
         {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize to pill",
+            "selector": "[data-dock-min]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) stop main turn",
+            "selector": "#send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
           "do": "key",
           "keys": "Control+Alt+ArrowRight"
         },
@@ -6200,7 +6342,7 @@
       ],
       "stills": [
         {
-          "after_step": 12,
+          "after_step": 17,
           "name": "attached",
           "annotate": {
             "target": {
@@ -6212,7 +6354,7 @@
           }
         },
         {
-          "after_step": 14,
+          "after_step": 19,
           "name": "badge-tip",
           "annotate": {
             "target": {
@@ -6224,13 +6366,13 @@
           }
         },
         {
-          "after_step": 16,
+          "after_step": 20,
           "name": "live",
           "annotate": {
             "target": {
               "role": "group",
               "name": "(by selector) live lane bubble",
-              "selector": "#thread .msg.assistant:last-of-type"
+              "selector": "#thread .msg.assistant"
             },
             "caption": "The lane's running turn streams live into the attached thread"
           }
@@ -6240,7 +6382,7 @@
         "target": {
           "role": "group",
           "name": "(by selector) note chip",
-          "selector": ".note-chip:last-of-type"
+          "selector": "#thread .note-chip"
         },
         "caption": "Back on Main: a note names the agent the composer left"
       }
@@ -6320,7 +6462,19 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Send",
+            "name": "Minimize to pill",
+            "selector": "[data-dock-min]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) stop main turn",
             "selector": "#send"
           }
         },
@@ -6338,25 +6492,13 @@
         },
         {
           "do": "settle",
-          "seconds": 2.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Grid view",
-            "selector": "[data-orbit-grid]"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 3
+          "seconds": 2
         },
         {
           "do": "wait_for",
           "target": {
             "role": "button",
-            "name": "Allow once"
+            "name": "Allow"
           },
           "state": "visible",
           "timeout_s": 180
@@ -6369,7 +6511,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Allow once"
+            "name": "Allow"
           }
         },
         {
@@ -6380,7 +6522,7 @@
             "selector": ".fleet-md table"
           },
           "state": "visible",
-          "timeout_s": 120
+          "timeout_s": 180
         },
         {
           "do": "settle",
@@ -6401,7 +6543,7 @@
       ],
       "stills": [
         {
-          "after_step": 16,
+          "after_step": 19,
           "name": "grid",
           "annotate": {
             "target": {
@@ -6489,7 +6631,7 @@
             "role": "textbox",
             "name": "Message the agent"
           },
-          "text": "[slow 140s] Write the release notes and changelog"
+          "text": "[slow 400s] Write the release notes and changelog"
         },
         {
           "do": "settle",
@@ -6639,7 +6781,57 @@
       }
     },
     {
-      "setup": [],
+      "setup": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
       "still_at": "end",
       "id": "CHAT-BUDDY-PUSH",
       "rows": [
@@ -6648,10 +6840,14 @@
       "title": "Running a buddy idea while Main is idle starts a worktree agent and says Main is not busy",
       "steps": [
         {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
           "do": "click",
           "target": {
             "role": "button",
-            "name": "(by selector) floating agent",
+            "name": ": ideas",
             "selector": ".abd"
           }
         },
@@ -6698,7 +6894,7 @@
       ],
       "stills": [
         {
-          "after_step": 4,
+          "after_step": 5,
           "name": "ideas",
           "annotate": {
             "target": {
@@ -6709,7 +6905,7 @@
           }
         },
         {
-          "after_step": 6,
+          "after_step": 7,
           "name": "starting",
           "annotate": {
             "target": {
@@ -6766,16 +6962,48 @@
           "keys": "Shift+Enter"
         },
         {
-          "do": "key",
-          "keys": "Shift+Enter"
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "second line"
         },
         {
           "do": "key",
           "keys": "Shift+Enter"
         },
         {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "third line"
+        },
+        {
           "do": "key",
           "keys": "Shift+Enter"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "fourth line"
+        },
+        {
+          "do": "key",
+          "keys": "Shift+Enter"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "fifth line"
         },
         {
           "do": "settle",
@@ -7150,7 +7378,6 @@
         "CHAT-247",
         "CHAT-248",
         "CHAT-251",
-        "CHAT-252",
         "CHAT-253",
         "CHAT-254"
       ],
@@ -7209,8 +7436,32 @@
           "do": "click",
           "target": {
             "role": "button",
+            "name": "(by selector) sidebar toggle",
+            "selector": "#sideToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
             "name": "New session",
             "selector": "#newSession"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) confirm new session",
+            "selector": ".toast .acts .btn-mini.danger"
           }
         },
         {
@@ -7234,13 +7485,8 @@
           "keys": "Enter"
         },
         {
-          "do": "wait_for",
-          "target": {
-            "role": "button",
-            "name": "Generate engineering report"
-          },
-          "state": "visible",
-          "timeout_s": 60
+          "do": "settle",
+          "seconds": 12
         },
         {
           "do": "settle",
@@ -7474,18 +7720,6 @@
           }
         },
         {
-          "after_step": 14,
-          "name": "loading",
-          "annotate": {
-            "target": {
-              "role": "generic",
-              "name": "(by selector) timeline detail pane",
-              "selector": "#tlDetail"
-            },
-            "caption": "Detail pane right after the click (Reading the transcript... while it loads)"
-          }
-        },
-        {
           "after_step": 19,
           "name": "deselect",
           "annotate": {
@@ -7520,6 +7754,10 @@
       "title": "Timeline on a machine whose only session is a self-test throwaway",
       "setup": [
         {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
           "do": "type",
           "target": {
             "role": "textbox",
@@ -7536,13 +7774,8 @@
           "keys": "Enter"
         },
         {
-          "do": "wait_for",
-          "target": {
-            "role": "button",
-            "name": "Generate engineering report"
-          },
-          "state": "visible",
-          "timeout_s": 60
+          "do": "settle",
+          "seconds": 12
         },
         {
           "do": "settle",
@@ -7598,6 +7831,15 @@
             "role": "button",
             "name": "LUCID Fleet - hub and agents"
           }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Grid view",
+            "selector": "[data-orbit-grid]"
+          },
+          "optional": true
         },
         {
           "do": "wait_for",
@@ -7781,7 +8023,7 @@
               "name": "ctx chip",
               "selector": ".fleet-card[data-lane] [data-fleet-usage]"
             },
-            "caption": "Lane ctx chip and its tooltip: tokens of the window, cost so far, measured"
+            "caption": "Lane ctx chip: share of the context window used (its tooltip did not open)"
           }
         },
         {
@@ -7960,6 +8202,10 @@
           "keys": "Enter"
         },
         {
+          "do": "settle",
+          "seconds": 45
+        },
+        {
           "do": "wait_for",
           "target": {
             "role": "button",
@@ -7978,6 +8224,10 @@
             "role": "button",
             "name": "Allow once"
           }
+        },
+        {
+          "do": "settle",
+          "seconds": 15
         },
         {
           "do": "wait_for",
@@ -8118,6 +8368,10 @@
           "keys": "Enter"
         },
         {
+          "do": "settle",
+          "seconds": 10
+        },
+        {
           "do": "wait_for",
           "target": {
             "role": "generic",
@@ -8130,6 +8384,10 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 40
         },
         {
           "do": "wait_for",
@@ -8150,6 +8408,10 @@
             "role": "button",
             "name": "Allow once"
           }
+        },
+        {
+          "do": "settle",
+          "seconds": 15
         },
         {
           "do": "wait_for",
@@ -8188,7 +8450,7 @@
       },
       "stills": [
         {
-          "after_step": 4,
+          "after_step": 5,
           "name": "live",
           "annotate": {
             "target": {
@@ -8588,6 +8850,18 @@
           "seconds": 2
         },
         {
+          "do": "scroll",
+          "target": {
+            "role": "button",
+            "name": "Run Pre-Flight Audit",
+            "selector": "#pfRun"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
           "do": "click",
           "target": {
             "role": "button",
@@ -8600,8 +8874,16 @@
           "seconds": 1
         },
         {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Run Pre-Flight Audit",
+            "selector": "#pfRun"
+          }
+        },
+        {
           "do": "settle",
-          "seconds": 2.5
+          "seconds": 0.8
         },
         {
           "do": "type",
@@ -8714,18 +8996,18 @@
           "seconds": 1.2
         }
       ],
-      "still_at": 25,
+      "still_at": 28,
       "annotate": {
         "target": {
-          "role": "textbox",
-          "name": "e.g. Make all auth tests pass and fix any lint errors",
-          "selector": "#goalGoal"
+          "role": "status",
+          "name": "(by selector) toast",
+          "selector": ".toast"
         },
-        "caption": "Adopt as goal fills the Goal with the matured goal; toast: Adopted into the goal"
+        "caption": "Adopt: the toast says adopted, but the goal dialog had already closed (defect)"
       },
       "stills": [
         {
-          "after_step": 5,
+          "after_step": 7,
           "name": "dialog",
           "annotate": {
             "target": {
@@ -8733,11 +9015,11 @@
               "name": "(by selector) pre-flight modal",
               "selector": ".preflight-modal"
             },
-            "caption": "Pre-Flight Audit: scope (current branch preselected), objective and design fields"
+            "caption": "Pre-Flight Audit renders unstyled below the page, not as a dialog (product defect)"
           }
         },
         {
-          "after_step": 7,
+          "after_step": 11,
           "name": "empty-objective",
           "annotate": {
             "target": {
@@ -8749,31 +9031,19 @@
           }
         },
         {
-          "after_step": 15,
+          "after_step": 18,
           "name": "auditing",
           "annotate": {
             "target": {
-              "role": "region",
-              "name": "(by selector) pre-flight result",
-              "selector": "#pfResult"
+              "role": "button",
+              "name": "(by selector) run audit button",
+              "selector": "#pfRun"
             },
-            "caption": "Auditing: the checker model is interviewed and readiness scored"
+            "caption": "Auditing: the Run button reads Auditing… while the checker scores readiness"
           }
         },
         {
-          "after_step": 17,
-          "name": "result",
-          "annotate": {
-            "target": {
-              "role": "region",
-              "name": "(by selector) pre-flight result",
-              "selector": "#pfResult"
-            },
-            "caption": "Readiness level and score, matured goal built from the answers, saved .preflight.md path"
-          }
-        },
-        {
-          "after_step": 19,
+          "after_step": 22,
           "name": "design",
           "annotate": {
             "target": {
@@ -8785,7 +9055,7 @@
           }
         },
         {
-          "after_step": 21,
+          "after_step": 24,
           "name": "checklist",
           "annotate": {
             "target": {
@@ -8797,7 +9067,7 @@
           }
         },
         {
-          "after_step": 23,
+          "after_step": 26,
           "name": "prior-runs",
           "annotate": {
             "target": {
@@ -9393,7 +9663,7 @@
           "name": "(by selector) stop banner",
           "selector": ".goal-banner.stop"
         },
-        "caption": "Budget cap $0.01: the loop halts once the maker's spend reaches it"
+        "caption": "Budget cap $0.01 halts the loop; the banner reads stopped by you (product defect)"
       },
       "stills": [
         {
@@ -9889,25 +10159,32 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Settings",
-            "exact": true
+            "name": "Settings"
           }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Workspace"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
         },
         {
           "do": "settle",
           "seconds": 2.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Workspace sample-platform",
-            "selector": "[data-setcard=workspace]"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
         },
         {
           "do": "type",
@@ -10012,7 +10289,7 @@
       },
       "stills": [
         {
-          "after_step": 6,
+          "after_step": 10,
           "name": "workspace-set",
           "annotate": {
             "target": {

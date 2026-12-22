@@ -103,3 +103,4 @@ CHAT-271: needs a real provider: percent precision shows only in the usage segme
 CHAT-272: needs a real provider: needs an Anthropic allowed_warning rate-limit header
 CHAT-273: needs a real provider: display names show only for providers that reported rate-limit headers, in the usage popover
 CHAT-274: needs a real provider: reset and seen-ago phrasing lives in the usage popover (CHAT-171)
+CHAT-252: transient: "Reading the transcript..." is gone before the still on the QA engine's small sessions (CHAT-TL-SESSIONS loading still showed the loaded transcript)
