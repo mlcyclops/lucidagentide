@@ -48,6 +48,8 @@ struct FakeEngine {
     prompt: Option<&'static str>,
     /// Hold prompt replies for the test to answer later (the pushed turn still runs).
     defer: bool,
+    /// Hold transcript replies too (a test lands them on a frame of its choosing).
+    defer_reads: bool,
     deferred: Deferred,
     /// Spawns so far: the n-th new lane is `lane-p` then `lane-p2`, `lane-p3`.
     spawns: Mutex<usize>,
@@ -96,6 +98,22 @@ impl Engine for FakeEngine {
             return;
         }
         let t_a = self.t_a.as_deref().unwrap_or(T_A);
+        if self.defer_reads && call.path.starts_with("/api/fleet/transcript") {
+            self.deferred.0.lock().expect("lock").push(Box::new({
+                let path = call.path;
+                let t_a = self.t_a.clone();
+                move |_: Result<String, EngineError>| {
+                    let body = match path.as_str() {
+                        "/api/fleet/transcript?laneId=lane-a" => t_a.as_deref().unwrap_or(T_A),
+                        "/api/fleet/transcript?laneId=lane-b" => T_B,
+                        "/api/fleet/transcript?laneId=lane-d" => T_D,
+                        _ => T_EMPTY,
+                    };
+                    reply(Ok(body.to_owned()));
+                }
+            }));
+            return;
+        }
         let status = self.status.as_deref().unwrap_or(STATUS);
         let body = match call.path.as_str() {
             "/api/fleet/status" => Some(status),
@@ -132,15 +150,27 @@ struct State {
 }
 
 fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
+    let mut h = unsettled(theme_id, size);
+    h.run();
+    h
+}
+
+/// The harness before its first frame: cards still change height as transcripts land.
+fn unsettled(theme_id: &str, size: Vec2) -> Harness<'static, State> {
+    with_engine(theme_id, size, FakeEngine::default())
+}
+
+/// [`unsettled`] over a given engine.
+fn with_engine(theme_id: &str, size: Vec2, engine: FakeEngine) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area: fleet::area_at(clock),
-        engine: FakeEngine::default(),
+        engine,
         palette,
         applied: false,
         opened: Vec::new(),
     };
-    let mut h = Harness::builder().with_size(size).build_ui_state(
+    Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
             if !s.applied {
@@ -158,9 +188,7 @@ fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
             s.opened.extend(requests.take_external());
         },
         state,
-    );
-    h.run();
-    h
+    )
 }
 
 fn reads(h: &Harness<'_, State>, lane: &str) -> usize {
@@ -709,4 +737,53 @@ fn lane_copy_and_remove_removes_only_after_the_copy() {
     }
     let (c, r) = (copied_at.expect("copied"), removed_at.expect("removed"));
     assert!(c < r, "copy on step {c}, remove on step {r}");
+}
+
+#[test]
+fn lane_click_lands_on_the_frame_a_card_resizes() {
+    // lane-a goes last, so its strip sits in the row below the cards that grow when their transcripts land;
+    // its Remove moves on that frame. The press lands on that frame, the release on the next: the click must
+    // still reach Remove.
+    let mut v: serde_json::Value = serde_json::from_str(STATUS).expect("json");
+    let lanes = v["data"]["lanes"].as_array_mut().expect("lanes");
+    lanes.rotate_left(1);
+    let mut h = with_engine(
+        "lucid-dark",
+        WIDE,
+        FakeEngine {
+            defer_reads: true,
+            status: Some(v.to_string()),
+            ..FakeEngine::default()
+        },
+    );
+    for _ in 0..4 {
+        h.step();
+    }
+    let before = h.get_by_label("Remove staged prompt 1").rect();
+    let at = before.center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.hover_at(at);
+    h.step();
+    let held: Vec<EngineReply> =
+        std::mem::take(&mut *h.state().engine.deferred.0.lock().expect("lock"));
+    for r in held {
+        r(Ok(String::new()));
+    }
+    h.event(button(true));
+    h.step();
+    h.event(button(false));
+    for _ in 0..3 {
+        h.step();
+    }
+    let after = h.get_by_label("Remove staged prompt 1").rect();
+    assert!(
+        after.top() > before.top() + 50.0,
+        "the row above grew and moved Remove"
+    );
+    assert_eq!(removes(&h), 1, "{:?}", posts(&h));
 }
