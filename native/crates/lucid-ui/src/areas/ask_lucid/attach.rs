@@ -802,6 +802,8 @@ enum Data {
     /// A dropped file, opened once when it was dropped: the bytes read later come from the
     /// same file whose size was checked, and never more than that size.
     File(std::fs::File, u64),
+    /// An image pasted into the input.
+    Pasted(Arc<ColorImage>),
 }
 
 impl Incoming {
@@ -812,6 +814,16 @@ impl Incoming {
             size: num(bytes.len()),
             source_path,
             data: Data::Bytes(Ok(bytes)),
+        }
+    }
+
+    /// An image pasted into the input (`Event::PasteImage`).
+    fn pasted(img: Arc<ColorImage>) -> Self {
+        Self {
+            name: String::new(),
+            size: 0.0,
+            source_path: None,
+            data: Data::Pasted(img),
         }
     }
 
@@ -850,6 +862,7 @@ impl Incoming {
     fn read(&self) -> Result<Vec<u8>, String> {
         match &self.data {
             Data::Bytes(b) => b.clone(),
+            Data::Pasted(_) => Err("A pasted image has no file bytes.".to_owned()),
             Data::File(f, checked) => {
                 use std::io::{Read, Seek};
                 let (checked, mut f) = (*checked, f);
@@ -1082,7 +1095,9 @@ impl Attach {
         let full = format!("Up to {} files per message, images included.", pol.files);
         // quirk: an image passes with attachments off (`pol.enabled` gates only the count), as
         // attach_ui.ts:312-316 does; only the engine can enforce the policy on images.
-        if is_routed_image(&name, image_mime_of(&name)) {
+        // A paste has no file name; its pixels become a PNG.
+        let pasted = matches!(f.data, Data::Pasted(_));
+        if pasted || is_routed_image(&name, image_mime_of(&name)) {
             if pol.enabled && self.used() >= pol.files {
                 let c = blocked(&mut self.seq, full);
                 self.tray.push(c);
@@ -1118,6 +1133,10 @@ impl Attach {
 
     /// An image file to the image chips (`stageImages`).
     fn stage_image(&mut self, f: &Incoming) {
+        if let Data::Pasted(img) = &f.data {
+            self.paste_image(img);
+            return;
+        }
         let shown = if f.name.is_empty() {
             "The image"
         } else {
@@ -1153,17 +1172,6 @@ impl Attach {
 
     /// A pasted image (`Event::PasteImage`), as a PNG data URL.
     fn paste_image(&mut self, img: &Arc<ColorImage>) {
-        // Counted with the files against the policy, as a dropped image is (attach_ui.ts:312).
-        if let Some(pol) = self.policy
-            && pol.enabled
-            && self.used() >= pol.files
-        {
-            self.notes.push(format!(
-                "\"The image\" was not attached: up to {} files per message, images included.",
-                pol.files
-            ));
-            return;
-        }
         let url = png_data_url(img);
         self.image_seq += 1;
         match accept_attachment(self.images.len(), url, format!("al_{}", self.image_seq), "") {
@@ -1288,9 +1296,9 @@ impl Attach {
             };
             (here && !i.raw.hovered_files.is_empty(), dropped, pasted)
         });
-        for img in &pasted {
-            self.paste_image(img);
-        }
+        // Pastes queue with the files: the policy's count holds for them, also before it answers.
+        let pasted = pasted.into_iter().map(Incoming::pasted).collect();
+        self.add(pasted, ctx);
         if !dropped.is_empty() {
             let mut folders = 0;
             let mut files = Vec::new();

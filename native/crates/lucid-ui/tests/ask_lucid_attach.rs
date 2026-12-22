@@ -686,6 +686,26 @@ fn a_pasted_image_counts_against_the_policy_file_limit() {
     );
 }
 
+#[test]
+fn pastes_made_before_the_policy_answers_count_against_its_limit() {
+    let one = r#"{"ok":true,"data":{"enabled":true,"files":1,"bytes":26214400,"retentionDays":7}}"#;
+    let mut h = harness(Fake::new(&[(POLICY_PATH, None)]));
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    for _ in 0..2 {
+        h.event(Event::PasteImage(Arc::new(ColorImage::new(
+            [4, 4],
+            vec![Color32::RED; 16],
+        ))));
+        h.run();
+    }
+    h.state().engine.release(POLICY_PATH, one);
+    h.run();
+    assert_eq!(h.query_all_by_label(REMOVE_IMAGE).count(), 1);
+    assert!(has_label(&h, "Pasted file, Blocked"));
+}
+
 /// A dropped file read from disk on every call, as the platform's handle is.
 #[derive(Debug)]
 struct Disk(PathBuf);
