@@ -552,14 +552,27 @@
           "seconds": 1
         }
       ],
-      "still_at": "end",
+      "still_at": 2,
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Plugins"
+          "name": "Close plugins"
         },
-        "caption": "Close plugins button closes the drawer"
-      }
+        "caption": "Close plugins button on the open drawer"
+      },
+      "stills": [
+        {
+          "after_step": 6,
+          "name": "closed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Plugins"
+            },
+            "caption": "After Close plugins: drawer gone, Plugins button left"
+          }
+        }
+      ]
     },
     {
       "id": "PLUGINS-OUTSIDE-CLICK",
@@ -591,8 +604,13 @@
         {
           "do": "click",
           "target": {
-            "role": "textbox",
-            "name": "Message the agent"
+            "role": "navigation",
+            "name": "Left rail",
+            "selector": "nav.rail"
+          },
+          "at": {
+            "x": 0.5,
+            "y": 0.79
           }
         },
         {
@@ -600,14 +618,21 @@
           "seconds": 1.5
         }
       ],
-      "still_at": "end",
+      "still_at": 2,
       "annotate": {
-        "target": {
-          "role": "textbox",
-          "name": "Message the agent"
-        },
-        "caption": "Clicking the chat area closes the drawer"
-      }
+        "box": [6, 672, 44, 44],
+        "caption": "Drawer open; the next click is outside it, on empty rail space"
+      },
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "closed",
+          "annotate": {
+            "box": [6, 672, 44, 44],
+            "caption": "Clicked outside on the rail: the drawer is closed"
+          }
+        }
+      ]
     },
     {
       "id": "PLUGINS-DRAWER-KEYS",
@@ -636,14 +661,6 @@
         {
           "do": "settle",
           "seconds": 1.5
-        },
-        {
-          "do": "key",
-          "keys": "ArrowRight"
-        },
-        {
-          "do": "settle",
-          "seconds": 1.2
         },
         {
           "do": "key",
@@ -692,7 +709,7 @@
           "role": "tab",
           "name": "Installed"
         },
-        "caption": "Arrow keys move the active tab; Tab stays inside the drawer"
+        "caption": "Two ArrowRight presses select Installed; Tab stays in the drawer"
       }
     },
     {
@@ -1173,10 +1190,11 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Analyze"
+          "role": "status",
+          "name": "Analyzing your week",
+          "selector": "#skStudioBody .skdir-muted"
         },
-        "caption": "Analyze reads recent work and drafts candidates"
+        "caption": "Analyze shows its loading line; QA has no model, so no candidates"
       }
     },
     {
@@ -1438,11 +1456,8 @@
       ],
       "still_at": "end",
       "annotate": {
-        "target": {
-          "role": "textbox",
-          "name": "Message the agent"
-        },
-        "caption": "Clear active skill removes the chip"
+        "box": [279, 9, 206, 24],
+        "caption": "Clear active skill: the title-bar chip is gone from here"
       }
     },
     {
@@ -1504,9 +1519,21 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Off",
+            "nth": 0
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
-      "still_at": "end",
+      "still_at": 9,
       "annotate": {
         "target": {
           "role": "button",
@@ -2330,24 +2357,24 @@
           "seconds": 0.6
         }
       ],
-      "still_at": 5,
+      "still_at": 7,
       "annotate": {
         "target": {
           "role": "tabpanel",
           "name": "Free"
         },
-        "caption": "Free tab: Advanced URI to Mermaid and the security tools"
+        "caption": "Free tab: Gitleaks, Semgrep, Trivy, Pandoc security and document tools"
       },
       "stills": [
         {
-          "after_step": 7,
+          "after_step": 5,
           "name": "mid",
           "annotate": {
             "target": {
               "role": "tabpanel",
               "name": "Free"
             },
-            "caption": "Free tab: Gitleaks to Pandoc, then built-in apps"
+            "caption": "Free tab: Advanced URI, Zotero, LanguageTool, Mermaid"
           }
         },
         {
@@ -2533,51 +2560,11 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Re-scan lucid-sketch"
+          "role": "status",
+          "name": "Re-scanned",
+          "selector": ".toast"
         },
-        "caption": "Re-scan toast reports trust and findings"
-      }
-    },
-    {
-      "id": "PLUGINS-SKILL-REMOVE-CONFIRM",
-      "rows": [
-        "PLUGINS-436",
-        "APPB-403"
-      ],
-      "title": "Remove asks first",
-      "setup": [],
-      "steps": [
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Skills"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 2
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Remove lucid-sketch"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
-        }
-      ],
-      "still_at": "end",
-      "annotate": {
-        "target": {
-          "role": "button",
-          "name": "Remove lucid-sketch"
-        },
-        "caption": "Remove asks for confirmation; nothing is deleted"
+        "caption": "Re-scan toast reports trust; a clean skill shows no findings count"
       }
     },
     {
@@ -2633,7 +2620,8 @@
           "do": "click",
           "target": {
             "role": "menuitem",
-            "name": "lucid-sketch"
+            "name": "lucid-sketch",
+            "selector": "#projSkillList [data-skill=\"lucid-sketch\"]"
           }
         },
         {
@@ -2709,9 +2697,32 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Off",
+            "nth": 0
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
-      "still_at": "end",
+      "still_at": 11,
       "annotate": {
         "target": {
           "role": "button",
@@ -2809,7 +2820,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Close",
+            "name": "Close Preview panel",
             "selector": "#prevClose"
           }
         },
@@ -2818,14 +2829,28 @@
           "seconds": 1.5
         }
       ],
-      "still_at": "end",
+      "still_at": 4,
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Preview"
+          "name": "Close Preview panel",
+          "selector": "#prevClose"
         },
-        "caption": "Preview closed and the Plugins drawer went with it"
-      }
+        "caption": "Preview and drawer open; next, close Preview with this button"
+      },
+      "stills": [
+        {
+          "after_step": 6,
+          "name": "closed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Preview"
+            },
+            "caption": "Preview closed and the Plugins drawer went with it"
+          }
+        }
+      ]
     }
   ]
 }

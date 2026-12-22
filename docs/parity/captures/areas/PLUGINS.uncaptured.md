@@ -20,6 +20,8 @@ PLUGINS-437: nothing a still can show
 PLUGINS-450: nothing a still can show
 PLUGINS-452: nothing a still can show
 PLUGINS-453: nothing a still can show
+PLUGINS-436: nothing a still can show (Remove exists only on project, user or registry skills; the QA home has none, only built-in ones)
+APPB-403: nothing a still can show (same cause as PLUGINS-436)
 
 ## needs the Electron shell: native file picker, browser hand-off, deep link or installer; QA runs the renderer in headless Chromium with no picker. Tried: Plugins > Installed shows 'Installing from a file needs the LUCID desktop app.'
 
