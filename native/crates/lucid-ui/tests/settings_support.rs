@@ -141,6 +141,30 @@ pub(crate) fn audit(h: &Harness<'_, St>, name: &str) {
     assert!(report.is_clean(), "{name}: {report:?}");
 }
 
+/// Audits only the card titled `title` and what lies inside it. For a card reached by the deep
+/// link's scroll: headers scrolled off the top keep accessibility boxes that would overlap the
+/// header row, so a whole-frame audit cannot run there (the frame itself is audited unscrolled in
+/// `settings_frame.rs`).
+pub(crate) fn audit_card(h: &Harness<'_, St>, title: &str, name: &str) {
+    let want = format!("card \"{title}\"");
+    let cards = drawn_cards(&h.ctx);
+    let (_, card, _) = cards
+        .iter()
+        .find(|(n, _, _)| *n == want)
+        .unwrap_or_else(|| panic!("{name}: no card {want} drawn"));
+    let mut boxes = lucid_ui_kit::audit::collect_boxes(h);
+    boxes.retain(|b| card.contains_rect(b.rect) && b.rect != *card);
+    let report = lucid_ui_kit::audit::audit_boxes(&boxes, lucid_ui_kit::audit::MIN_GAP);
+    assert!(report.is_clean(), "{name}: {report:?}");
+}
+
+/// Deep-links to a card (scrolls it to the top), audits that card alone and snapshots the frame.
+pub(crate) fn evidence_card(h: &mut Harness<'_, St>, title: &str, name: &str) {
+    audit_card(h, title, name);
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
+}
+
 /// Audits and snapshots the frame into `docs/parity/evidence/<name>.png`.
 pub(crate) fn evidence(h: &mut Harness<'_, St>, name: &str) {
     audit(h, name);

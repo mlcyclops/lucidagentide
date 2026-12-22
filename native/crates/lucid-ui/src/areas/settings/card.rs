@@ -56,11 +56,12 @@ fn drawn_id() -> egui::Id {
     egui::Id::unique("lucid-settings-cards")
 }
 
-/// The cards drawn in the context's last pass, in draw order.
+/// The cards drawn in the context's last pass, in draw order. Read between passes the counter
+/// has already moved on, so the last pass is the current number or the one before it.
 pub fn drawn_cards(ctx: &egui::Context) -> Vec<DrawnCard> {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<Drawn>(drawn_id()))
-        .filter(|d| d.pass == pass)
+        .filter(|d| d.pass + 1 >= pass)
         .map(|d| d.cards)
         .unwrap_or_default()
 }
