@@ -9,6 +9,11 @@ use lucid_policy::network_whitelist::default_whitelist_path;
 
 #[test]
 fn unset_home_still_rejects_a_data_root_inside_the_passwd_home() {
+    // SAFETY: the only test in this binary, so no other thread reads the environment.
+    unsafe { std::env::remove_var("HOME") };
+    // SAFETY: as above, single-threaded test binary.
+    unsafe { std::env::remove_var("USERPROFILE") };
+    // Resolve after the unset: CI runners may set HOME to a folder other than the passwd home.
     let Some(home) = std::env::home_dir() else {
         return; // no passwd entry either: nothing to pin
     };
@@ -18,10 +23,6 @@ fn unset_home_still_rejects_a_data_root_inside_the_passwd_home() {
         None,
         "baseline, explicit home"
     );
-    // SAFETY: the only test in this binary, so no other thread reads the environment.
-    unsafe { std::env::remove_var("HOME") };
-    // SAFETY: as above, single-threaded test binary.
-    unsafe { std::env::remove_var("USERPROFILE") };
     assert_eq!(
         engine_data_root(Some(&root), None::<&str>),
         None,
