@@ -32,7 +32,7 @@ lucid-audio = { path = "crates/lucid-audio" }
 lucid-scene = { path = "crates/lucid-scene" }
 lucid-ui-kit = { path = "crates/lucid-ui-kit" }
 lucid-ui = { path = "crates/lucid-ui" }
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
 reqwest = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
