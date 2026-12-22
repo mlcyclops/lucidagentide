@@ -275,8 +275,120 @@ fn is_slug(s: &str) -> bool {
         && cs.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
 }
 
-/// `validateLocalProvider`, the checks a typed def can fail. The pasted-secret scan is the
-/// engine's: it re-validates every upsert and its refusal is shown as the save toast.
+fn is_word(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// `[class]{min,max}\b` starting at `start`.
+fn token_at(s: &[u8], start: usize, class: fn(u8) -> bool, min: usize, max: usize) -> bool {
+    let run = s[start..].iter().take_while(|c| class(**c)).count();
+    (min.max(1)..=run.min(max)).any(|l| {
+        let end = start + l;
+        is_word(s[end - 1]) != s.get(end).is_some_and(|c| is_word(*c))
+    })
+}
+
+/// `\b{prefix}[class]{min,max}\b` anywhere in `s` (`prefix` starts with a word character).
+fn has_token(s: &[u8], prefix: &[u8], class: fn(u8) -> bool, min: usize, max: usize) -> bool {
+    (0..s.len()).any(|i| {
+        !(i > 0 && is_word(s[i - 1]))
+            && s[i..].starts_with(prefix)
+            && token_at(s, i + prefix.len(), class, min, max)
+    })
+}
+
+type Check<'a> = dyn Fn(&[u8]) -> bool + 'a;
+
+fn bearer(s: &[u8]) -> bool {
+    (0..s.len()).any(|i| {
+        if i > 0 && is_word(s[i - 1])
+            || s.len() < i + 6
+            || !s[i..i + 6].eq_ignore_ascii_case(b"bearer")
+        {
+            return false;
+        }
+        let ws = s[i + 6..]
+            .iter()
+            .take_while(|c| c.is_ascii_whitespace())
+            .count();
+        ws > 0
+            && token_at(
+                s,
+                i + 6 + ws,
+                |c| is_word(c) || c == b'.' || c == b'-',
+                20,
+                usize::MAX,
+            )
+    })
+}
+
+/// `scanForInlineSecret`: the label of the first apparent secret pasted into a declaration field.
+pub fn inline_secret(def: &LocalProviderDef) -> Option<&'static str> {
+    let mut fields = vec![
+        def.name.as_str(),
+        def.base_url.as_str(),
+        def.header_name.as_deref().unwrap_or(""),
+        def.omp_provider.as_str(),
+    ];
+    for m in &def.models {
+        fields.push(&m.id);
+        fields.push(m.name.as_deref().unwrap_or(""));
+    }
+    let up_num = |c: u8| c.is_ascii_uppercase() || c.is_ascii_digit();
+    let key = |c: u8| is_word(c) || c == b'-';
+    let checks: [(&str, &Check<'_>); 7] = [
+        ("PEM private key", &|s| {
+            s.windows(10).enumerate().any(|(i, w)| {
+                w == b"-----BEGIN" && {
+                    let st = i + 10;
+                    let run = s[st..]
+                        .iter()
+                        .take_while(|c| c.is_ascii_uppercase() || **c == b' ')
+                        .count();
+                    (st..=st + run).any(|j| s[j..].starts_with(b"PRIVATE KEY-----"))
+                }
+            })
+        }),
+        ("AWS access key id", &|s| {
+            has_token(s, b"AKIA", up_num, 16, 16)
+        }),
+        ("OpenAI-style key", &|s| {
+            has_token(s, b"sk-", key, 16, usize::MAX)
+        }),
+        ("GitHub token", &|s| {
+            [b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_"]
+                .iter()
+                .any(|p| has_token(s, *p, is_word_alnum, 20, usize::MAX))
+        }),
+        ("Slack token", &|s| {
+            [b"xoxb-", b"xoxa-", b"xoxp-", b"xoxr-", b"xoxs-"]
+                .iter()
+                .any(|p| {
+                    has_token(
+                        s,
+                        *p,
+                        |c| c.is_ascii_alphanumeric() || c == b'-',
+                        10,
+                        usize::MAX,
+                    )
+                })
+        }),
+        ("Google API key", &|s| {
+            has_token(s, b"AIza", key, 20, usize::MAX)
+        }),
+        ("bearer token", &bearer),
+    ];
+    checks
+        .iter()
+        .find(|(_, f)| fields.iter().any(|v| f(v.as_bytes())))
+        .map(|(l, _)| *l)
+}
+
+fn is_word_alnum(c: u8) -> bool {
+    c.is_ascii_alphanumeric()
+}
+
+/// `validateLocalProvider`, the checks a typed def can fail.
 pub fn validate_local_provider(def: &LocalProviderDef) -> Vec<String> {
     let mut errs = Vec::new();
     if def.name.trim().is_empty() {
@@ -318,6 +430,9 @@ pub fn validate_local_provider(def: &LocalProviderDef) -> Vec<String> {
                 errs.push(format!("model \"{}\" {k} must be a positive integer", m.id));
             }
         }
+    }
+    if let Some(leak) = inline_secret(def) {
+        errs.push(format!("a {leak} looks pasted into a text field. Put the secret in the vault, not the provider fields"));
     }
     errs
 }

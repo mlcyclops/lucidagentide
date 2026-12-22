@@ -287,7 +287,9 @@ impl Engine for FakeEngine {
                 };
                 reply(Ok(ok(&json!({ "providers": list, "saved": true }))));
             }
-            "/api/vault/main/list" => reply(Ok(ok(&json!([{ "ref": "lpkey_lp_dgx_2" }])))),
+            "/api/vault/list" => {
+                reply(Ok(ok(&json!({ "entries": [{ "ref": "lpkey_lp_dgx_2" }] }))));
+            }
             "/api/result-window" => reply(Ok(ok(&f["windows"][0]["input"].clone()))),
             "/api/model-endpoints" => reply(Ok(ok(&if full {
                 f["endpoints"]["listing"].clone()
@@ -309,7 +311,7 @@ impl Engine for FakeEngine {
             } else {
                 json!({ "reachable": true, "status": 200, "dropped": 1, "models": [{ "id": "m-a", "contextWindow": 32768 }, { "id": "m-b", "contextWindow": 16384 }, { "id": "m-c" }] })
             }))),
-            "/api/vault/main/store" if body["secret"] == "fail" => {
+            "/api/vault/put" if body["value"] == "fail" => {
                 reply(Ok(
                     json!({ "ok": false, "error": "vault locked" }).to_string()
                 ));
@@ -447,8 +449,8 @@ fn providers_local_rows_show_pills_and_toggles_post() {
     assert!(h.query_by_label("key in vault").is_some());
     assert_eq!(h.query_all_by_label("needs a key").count(), 2);
     assert!(
-        h.query_by_label("Restart to apply").is_some(),
-        "an enabled provider offers restart"
+        h.query_by_label_contains("quit and reopen LUCID").is_some(),
+        "an enabled provider says how to apply"
     );
     h.get_all_by_label("Enable / disable")
         .next()
@@ -507,11 +509,11 @@ fn providers_local_key_posts_to_vault_clears_and_esc_closes() {
     h.run();
     h.get_by_label("Save key").click();
     let t = toasts(&mut h);
-    let stored = engine.posts("/api/vault/main/store");
+    let stored = engine.posts("/api/vault/put");
     assert_eq!(
         stored,
         vec![
-            json!({"ref": "lpkey_lp_one_4", "kind": "apikey", "secret": "tok-secret-1", "label": "Local Provider \u{b7} One"})
+            json!({"ref": "lpkey_lp_one_4", "kind": "apikey", "value": "tok-secret-1", "label": "Local Provider \u{b7} One"})
         ]
     );
     let bound = engine.posts("/api/local-providers");
@@ -619,9 +621,9 @@ fn providers_local_preset_chip_then_add_stores_key_then_saves() {
     type_into(&mut h, PH_KEY, "tok-abc");
     h.get_by_label("Add provider").click();
     let t = toasts(&mut h);
-    let stored = engine.posts("/api/vault/main/store");
+    let stored = engine.posts("/api/vault/put");
     assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0]["secret"], json!("tok-abc"));
+    assert_eq!(stored[0]["value"], json!("tok-abc"));
     let saved = engine.posts("/api/local-providers");
     assert_eq!(saved.len(), 1);
     let p = &saved[0]["provider"];
@@ -884,7 +886,7 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
     type_into(&mut h, PH_KEY, "fail");
     let t = click(&mut h, "Add provider");
     assert!(has(&t, "Couldn't store the key", "vault locked"), "{t:?}");
-    assert_eq!(engine.posts("/api/vault/main/store").len(), 1);
+    assert_eq!(engine.posts("/api/vault/put").len(), 1);
     assert_eq!(
         engine.posts("/api/local-providers").len(),
         1,
@@ -898,4 +900,47 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
         "",
         "key cleared after the post"
     );
+}
+
+#[test]
+fn providers_local_pasted_secret_refused_before_vault() {
+    let engine = FakeEngine::new(Mode::Empty);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    open_form(&mut h);
+    type_into(&mut h, PH_NAME, "Box");
+    type_into(&mut h, PH_URL, "http://x.lan/v1");
+    type_into(&mut h, PH_MODELS, "sk-abcdefghijklmnop1234");
+    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.run();
+    h.get_by_label("Bearer token").click();
+    h.run();
+    type_into(&mut h, PH_KEY, "tok");
+    let t = click(&mut h, "Add provider");
+    assert!(t.iter().any(|t| t.title == "Check the provider details" && t.desc == "a OpenAI-style key looks pasted into a text field. Put the secret in the vault, not the provider fields"), "{t:?}");
+    assert!(engine.posts("/api/vault/put").is_empty(), "no vault call");
+}
+
+#[test]
+fn providers_local_inline_secret_shapes() {
+    use lucid_ui::areas::providers::local_model::inline_secret;
+    let def = |name: &str| {
+        LocalProviderDef::from_json(
+            &json!({"name": name, "baseUrl": "http://x/v1", "ompProvider": "x", "models": [{"id": "m"}]}),
+        )
+    };
+    for (name, want) in [
+        ("-----BEGIN RSA PRIVATE KEY-----", Some("PEM private key")),
+        ("AKIAABCDEFGHIJKLMNOP", Some("AWS access key id")),
+        ("AKIAABCDEFGHIJKLMNOPQ", None),
+        ("xsk-abcdefghijklmnop", None),
+        ("sk-abcdefghijklmnop", Some("OpenAI-style key")),
+        ("ghp_abcdefghijklmnopqrst", Some("GitHub token")),
+        ("xoxb-1234567890", Some("Slack token")),
+        ("AIzaabcdefghijklmnopqrst", Some("Google API key")),
+        ("bearer  abcdefghijklmnopqrst", Some("bearer token")),
+        ("Bearer short", None),
+        ("Hybrid/Private Cloud LLM", None),
+    ] {
+        assert_eq!(inline_secret(&def(name)), want, "{name}");
+    }
 }

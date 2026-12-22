@@ -215,7 +215,6 @@ enum Action {
     ToggleKey(String),
     SaveKey(String),
     Remove(String),
-    Restart,
     Window(RwSetting),
     ToggleAdd,
     Preset(&'static str),
@@ -310,10 +309,10 @@ impl LocalScreen {
                 push(Msg::List(reply_data(res), started));
             }),
         );
-        self.call(ctx, EngineCall::get("/api/vault/main/list"), |r| {
+        self.call(ctx, EngineCall::get("/api/vault/list"), |r| {
             Msg::Vault(
                 r.ok()
-                    .and_then(|d| d.as_array().cloned())
+                    .and_then(|d| d.get("entries").and_then(Value::as_array).cloned())
                     .unwrap_or_default()
                     .iter()
                     .filter_map(|c| c.get("ref").and_then(Value::as_str).map(str::to_owned))
@@ -377,8 +376,8 @@ impl LocalScreen {
         } else {
             "apikey"
         };
-        let body = json!({ "ref": vault_ref, "kind": kind, "secret": secret, "label": format!("Local Provider \u{b7} {}", def.name) });
-        self.post(ctx, "/api/vault/main/store", &body, move |r| {
+        let body = json!({ "ref": vault_ref, "kind": kind, "value": secret, "label": format!("Local Provider \u{b7} {}", def.name) });
+        self.post(ctx, "/api/vault/put", &body, move |r| {
             Msg::KeyStored(then, r)
         });
     }
@@ -403,7 +402,9 @@ impl LocalScreen {
                 }
                 Msg::List(Err(_), Started::No) => self.list = Load::NotRunning,
                 Msg::List(Err(why), Started::Yes) => {
-                    if !matches!(self.list, Load::Ready(_)) {
+                    if matches!(self.list, Load::Ready(_)) {
+                        ctx.toast(danger("Couldn't refresh local providers", why));
+                    } else {
                         self.list = Load::Failed(why);
                     }
                 }
@@ -542,6 +543,7 @@ impl LocalScreen {
                     )),
                 },
                 Msg::Enclave(id, on, r) => {
+                    refresh = true;
                     let name = self
                         .provider(&id)
                         .map(|p| p.name.clone())
@@ -865,10 +867,6 @@ impl LocalScreen {
                 &json!({ "id": id }),
                 |_| Msg::Refresh,
             ),
-            Action::Restart => ctx.toast(
-                ToastOpts::new("Restarting LUCID\u{2026}", "Applying your local providers.")
-                    .timeout(2000.0),
-            ),
             Action::Window(setting) => self.post(
                 ctx,
                 "/api/result-window",
@@ -1048,18 +1046,10 @@ impl LocalScreen {
             window_control(ui, ctx, w, act);
         }
         if list.iter().any(|p| p.enabled) {
-            ui.horizontal(|ui| {
-                let r = button(ui, "Restart to apply");
-                if tooltip(
-                    r,
-                    "Restart LUCID so the agent picks up your local providers",
-                )
-                .clicked()
-                {
-                    *act = Some(Action::Restart);
-                }
-                one_line_label(ui, "New or changed providers apply after a restart.");
-            });
+            one_line_label(
+                ui,
+                "New or changed providers apply after a restart: quit and reopen LUCID.",
+            );
         }
         ui.add_space(8.0);
         self.add_form(ui, ctx, act);
