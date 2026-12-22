@@ -287,7 +287,7 @@ fn bodies() -> [String; 5] {
 #[test]
 fn context_reads_the_engine_routes() {
     let b = bodies();
-    let got = context_from_bodies(b.each_ref().map(|s| Some(s.as_str())));
+    let got = context_from_bodies(b.each_ref().map(|s| Some(s.as_str()))).expect("context");
     assert_eq!(
         got.lanes,
         [
@@ -325,8 +325,17 @@ fn context_reads_the_engine_routes() {
     // Failed calls and bodies that are not `{ data }` read as nothing.
     assert_eq!(
         context_from_bodies([None, Some("not json"), Some("{\"ok\":false}"), None, None]),
-        RecContext::default()
+        Some(RecContext::default())
     );
+    // A `lanes` the app's `.map` would throw on: no context, so no suggestions at all.
+    for lanes in [r#"{"lanes":{}}"#, r#"{"lanes":"x"}"#, r#"{"lanes":[null]}"#] {
+        let fleet = format!(r#"{{"ok":true,"data":{lanes}}}"#);
+        assert_eq!(
+            context_from_bodies([Some(&fleet), None, None, None, None]),
+            None,
+            "{lanes}"
+        );
+    }
 }
 
 // ── the chip row through the panel ───────────────────────────────────────────────────────────
@@ -388,6 +397,8 @@ impl Fake {
 
 struct App {
     panel: AskLucid,
+    /// The panel is hidden: only the window's per-frame flush runs, as in `window::show`.
+    hidden: bool,
     engine: Fake,
     requests: Requests,
     palette: &'static Palette,
@@ -396,6 +407,7 @@ struct App {
 fn harness_with(palette: &'static Palette, size: Vec2) -> Harness<'static, App> {
     let app = App {
         panel: AskLucid::new(),
+        hidden: false,
         engine: Fake::default(),
         requests: Requests::default(),
         palette,
@@ -403,6 +415,10 @@ fn harness_with(palette: &'static Palette, size: Vec2) -> Harness<'static, App> 
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, app: &mut App| {
             theme::apply(ui.ctx(), app.palette);
+            if app.hidden {
+                app.panel.recs_mut().flush(ui);
+                return;
+            }
             let ctx = AreaCtx::new(app.palette, &app.requests, &app.engine);
             app.panel.show(ui, &ctx);
         },
@@ -506,14 +522,17 @@ fn something_else_is_a_miss_and_follows_closer() {
 fn hiding_an_untouched_set_after_4_s_is_a_miss() {
     let mut h = harness();
     h.state_mut().panel.close();
+    h.state_mut().hidden = true;
     h.run();
     assert_eq!(stored(&h).misses, 0, "hidden at once: not read, not a miss");
+    h.state_mut().hidden = false;
     h.state_mut().panel.open();
     h.run();
     for _ in 0..20 {
         h.step();
     }
     h.state_mut().panel.close();
+    h.state_mut().hidden = true;
     h.run();
     assert_eq!(stored(&h).misses, 1);
 }

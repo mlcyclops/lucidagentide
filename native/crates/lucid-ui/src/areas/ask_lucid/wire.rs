@@ -145,7 +145,9 @@ pub struct Reply {
     pub picture: Option<String>,
     /// What happened to the user's images: `"sent"` or `"model-refused"`.
     pub attached: Option<String>,
-    /// Follow-up questions the engine kept (scanned), at most three.
+    /// Follow-up questions the engine kept (scanned, one line each, at most three).
+    // quirk: the renderer takes the list as sent, uncapped and unchecked; the engine's
+    // `splitFollowups` caps it at three and drops control characters (newlines).
     pub followups: Vec<String>,
 }
 

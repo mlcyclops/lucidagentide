@@ -87,6 +87,17 @@ the engine's; the area is its client.
 - serde_json reads a float literal to within one ulp (no `float_roundtrip`), so a stored `0.9500000000000001`
   may read back as `0.95`. The golden tests compare weights to 1e-12.
 - `parseMemory` on a text with `1e400` drops that number and keeps the rest (dock's `null_overflows`).
+- The memory is read from storage once, on the panel's first frame; the TS re-reads it on every show
+  (`ask_lucid_panel.ts:519`), which matters only when another window writes the same key. Changes are written
+  the frame they happen (`Recs::flush`, also called by the window while the panel is hidden), as `saveMemory`
+  writes at once.
+- Chip labels and questions put engine strings (lane names, goal and session titles, follow-ups) in verbatim, as
+  the TS does. They are plain text to the user and to the model; scanning or cleaning them belongs in the engine.
+  The welcome folds their whitespace to one line, as HTML does in a button.
+- A `lanes` that is not an array (or holds `null`) makes the TS reading throw and the panel show no suggestions;
+  `context_from_bodies` returns None for it and the row is empty (`// quirk:` in `lanes_from_fleet`).
+- Follow-ups: the renderer takes the reply's list as sent; the engine's `splitFollowups` caps it at three and
+  drops lines with control characters. The area does the same as the renderer (`// quirk:` in `wire.rs`).
 - `streaming` comes from the engine's switch blocker (`/api/session/busy`); the app reads its own chat flag.
   `otherSessions` counts the listed sessions less the open one; the app counts the sidebar's rows.
 
