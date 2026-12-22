@@ -65,31 +65,14 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy (-D warnings)
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # Windows only: macOS needs Metal.
-      - name: wgpu backends (Windows)
+      # The Windows runners have no GPU, so every snapshot test draws on its own WARP device, and WARP
+      # crashes (0xc0000005) when several devices draw at once: https://github.com/emilk/egui/issues/8772
+      - name: one test thread (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: echo "WGPU_BACKEND=dx12,vulkan" >> "$GITHUB_ENV"
+        run: echo "RUST_TEST_THREADS=1" >> "$GITHUB_ENV"
       - name: test
         run: cargo test --workspace --all-features --locked
-      # Temporary measurement for the 0xc0000005 crash; removed before review.
-      - name: snapshot test crash rate by setting (Windows)
-        if: runner.os == 'Windows' && !cancelled()
-        shell: bash
-        run: |
-          unset WGPU_BACKEND
-          powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Format-List Name,DriverVersion; (Get-Item C:/Windows/System32/d3d10warp.dll).VersionInfo.ProductVersion; [Environment]::ProcessorCount" || true
-          t() { env "$@" cargo test --workspace --all-features --locked --test shell > "$RUNNER_TEMP/out.txt" 2>&1; }
-          for b in dx12 vulkan gl; do
-            if t WGPU_BACKEND=$b RUST_TEST_THREADS=1; then echo "backend $b alone: ok"; else echo "backend $b alone: failed"; grep -m3 -E "render state|dapter|0xc0000" "$RUNNER_TEMP/out.txt" || true; fi
-          done
-          for s in WGPU_BACKEND=dx12,vulkan,gl WGPU_BACKEND=dx12,vulkan RUST_TEST_THREADS=1; do
-            crash=0; other=0; start=$SECONDS
-            for i in $(seq 30); do
-              t $s || { if grep -q 0xc0000 "$RUNNER_TEMP/out.txt"; then crash=$((crash+1)); else other=$((other+1)); fi; }
-            done
-            echo "setting $s: crashed $crash of 30, other failures $other, $((SECONDS-start)) s"
-          done
       - name: doc
         run: cargo doc --workspace --no-deps --locked
       - name: lucid-app --version smoke
