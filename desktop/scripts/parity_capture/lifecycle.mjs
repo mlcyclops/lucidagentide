@@ -3,18 +3,23 @@
 
 // Process hygiene for a capture run: what an earlier killed run left behind, and stopping what this run started.
 // Nothing here signals a PID the run did not start: leftovers that are still alive are reported by PID, never killed.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, readlinkSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { childEnv } from "./env.mjs";
 
 export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
+function meminfoText() {
+  try { return readFileSync("/proc/meminfo", "utf8"); } catch { return ""; } // no procfs (Windows, macOS)
+}
+
 /** Refuses to start a run when the machine has under minGb GiB of available memory (what `free -g` shows as available). */
-export function assertMemory(minGb, meminfo = readFileSync("/proc/meminfo", "utf8")) {
+export function assertMemory(minGb, meminfo = meminfoText()) {
   const kb = Number(/^MemAvailable:\s+(\d+) kB/m.exec(meminfo)?.[1]);
   if (!Number.isFinite(kb)) return; // no MemAvailable line (not Linux procfs): nothing to judge by
   const gb = Math.floor(kb / 1048576);
@@ -47,7 +52,7 @@ export function clearStaleProfileLock(profile) {
 /** Who listens on a local TCP port: null when it is free, else { pid } (pid null when it cannot be read). */
 export async function portHolder(port) {
   try {
-    const out = execFileSync("ss", ["-H", "-ltnp", `sport = :${port}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const out = execFileSync("ss", ["-H", "-ltnp", `sport = :${port}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: childEnv() });
     if (!out.trim()) return null;
     const pid = /pid=(\d+)/.exec(out)?.[1];
     return { pid: pid ? Number(pid) : null };
@@ -88,4 +93,25 @@ export function signalStarted(child, sig) {
 export function killStarted() {
   for (const [pid, group] of started) { try { process.kill(group ? -pid : pid, "SIGKILL"); } catch { /* gone */ } }
   started.clear();
+}
+
+const running = (c) => c.exitCode === null && c.signalCode === null;
+
+/** Spawns a child as the leader of its own process group and tracks the group. When the child exits by itself, what it
+ *  left in the group is SIGKILLed right away: the group id cannot have been reused yet, and later nobody could tell. */
+export function spawnGroup(file, args, opts = {}) {
+  const c = track(spawn(file, args, { ...opts, detached: true }), { group: true });
+  c.once("exit", () => { signalStarted(c, "SIGKILL"); untrack(c); });
+  return c;
+}
+
+/** Stops a tracked child for good: SIGTERM, up to graceMs for it to exit, then SIGKILL of what is left (its group when
+ *  it has one). Does nothing for a child that is not tracked. */
+export async function stopStarted(c, graceMs = 300) {
+  if (!c) return;
+  if (running(c) && signalStarted(c, "SIGTERM")) {
+    for (let t = 0; t < graceMs && running(c); t += 25) await new Promise((r) => setTimeout(r, 25));
+  }
+  signalStarted(c, "SIGKILL");
+  untrack(c);
 }

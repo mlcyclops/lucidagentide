@@ -7,6 +7,8 @@ import { spawn, execFile } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { childEnv } from "./env.mjs";
+import { spawnGroup, stopStarted } from "./lifecycle.mjs";
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -56,29 +58,28 @@ export async function startSession(workDir, display) {
   const run = path.join(workDir, "run");
   mkdirSync(run, { recursive: true, mode: 0o700 });
   // DISPLAY must be the private X server: at-spi-bus-launcher writes AT_SPI_BUS on the root window of whatever it finds.
-  const env = { ...process.env, DISPLAY: display, HOME: path.join(workDir, "home"), XDG_RUNTIME_DIR: run };
+  const env = childEnv({ DISPLAY: display, HOME: path.join(workDir, "home"), XDG_RUNTIME_DIR: run }); // allow list only: no WAYLAND_DISPLAY, no bus of the caller, no keys
   for (const d of ["home", "home/.config", "home/.local/share", "home/.cache"]) mkdirSync(path.join(workDir, d), { recursive: true });
   Object.assign(env, { XDG_CONFIG_HOME: path.join(workDir, "home/.config"), XDG_DATA_HOME: path.join(workDir, "home/.local/share"), XDG_CACHE_HOME: path.join(workDir, "home/.cache") });
-  delete env.WAYLAND_DISPLAY;
-  delete env.NO_AT_BRIDGE;
-  delete env.DBUS_SESSION_BUS_PID;
+  // Each daemon leads its own tracked process group, so what it starts (the accessibility bus, activated services) goes
+  // down with it, at stop() and when the run is killed.
   const procs = [];
-  const stop = () => { for (const p of procs.reverse()) try { p.kill("SIGTERM"); } catch {} };
+  const stop = () => Promise.all(procs.map((p) => stopStarted(p, 500)));
   try {
     return await start();
   } catch (e) {
-    stop(); // a failed start must not leave the private bus daemons behind
+    await stop(); // a failed start must not leave the private bus daemons behind
     throw e;
   }
   async function start() {
-    const bus = spawn("dbus-daemon", ["--session", "--nofork", "--print-address=1"], { env, stdio: ["ignore", "pipe", "ignore"] });
+    const bus = spawnGroup("dbus-daemon", ["--session", "--nofork", "--print-address=1"], { env, stdio: ["ignore", "pipe", "ignore"] });
     procs.push(bus);
     env.DBUS_SESSION_BUS_ADDRESS = await new Promise((res, rej) => {
       bus.once("error", rej);
       bus.stdout.once("data", (d) => res(String(d).trim()));
       setTimeout(() => rej(new Error("dbus-daemon gave no address")), 10000);
     });
-    procs.push(spawn("/usr/lib/at-spi-bus-launcher", ["--launch-immediately"], { env, stdio: "ignore" }));
+    procs.push(spawnGroup("/usr/lib/at-spi-bus-launcher", ["--launch-immediately"], { env, stdio: "ignore" }));
     let a11y = "";
     for (let i = 0; i < 50 && !a11y; i++) {
       try {
@@ -87,12 +88,12 @@ export async function startSession(workDir, display) {
       } catch { await sleep(200); }
     }
     if (!a11y) throw new Error("AT-SPI bus did not start");
-    procs.push(spawn("/usr/lib/at-spi2-registryd", ["--use-gnome-session"], { env, stdio: "ignore" }));
+    procs.push(spawnGroup("/usr/lib/at-spi2-registryd", ["--use-gnome-session"], { env, stdio: "ignore" }));
     // The app must not start before the registry owns its name: GTK then asks the bus to activate it, which fails
     // ("Could not activate remote peer 'org.a11y.atspi.Registry'") and the app stays out of the tree.
     let owned = false;
     for (let i = 0; i < 50 && !owned; i++) {
-      owned = await exec("busctl", [`--address=${a11y}`, "--json=short", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", "org.a11y.atspi.Registry"])
+      owned = await exec("busctl", [`--address=${a11y}`, "--json=short", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", "org.a11y.atspi.Registry"], { env })
         .then(({ stdout }) => JSON.parse(stdout).data[0] === true, () => false);
       if (!owned) await sleep(200);
     }
@@ -103,11 +104,11 @@ export async function startSession(workDir, display) {
 
 export function createAtspi(addr) {
   const call = async (dest, p, iface, method, sig = "", ...args) => {
-    const { stdout } = await exec("busctl", [`--address=${addr}`, "--json=short", "call", dest, p, iface, method, sig, ...args]);
+    const { stdout } = await exec("busctl", [`--address=${addr}`, "--json=short", "call", dest, p, iface, method, sig, ...args], { env: childEnv() });
     return JSON.parse(stdout).data;
   };
   const getProp = async (dest, p, iface, prop) => {
-    const { stdout } = await exec("busctl", [`--address=${addr}`, "--json=short", "get-property", dest, p, iface, prop]);
+    const { stdout } = await exec("busctl", [`--address=${addr}`, "--json=short", "get-property", dest, p, iface, prop], { env: childEnv() });
     return JSON.parse(stdout).data;
   };
   const A = "org.a11y.atspi.Accessible";

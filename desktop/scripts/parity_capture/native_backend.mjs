@@ -4,16 +4,18 @@
 // Stills mode walks the steps and takes X screenshots; --video adds a live x11grab recording at fps. Never reads
 // target.selector. Not frame-stepped.
 import { spawn, execFile } from "node:child_process";
-import { existsSync, mkdirSync, openSync } from "node:fs";
-import os from "node:os";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAtspi, startSession } from "./atspi.mjs";
 import { pointIn, runSteps } from "./driver.mjs";
+import { childEnv } from "./env.mjs";
+import { loadRecordSlot } from "./external_video.mjs";
+import { spawnGroup, stopStarted, track, untrack } from "./lifecycle.mjs";
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const SLOT = path.join(os.homedir(), ".agents/skills/record-review-fix/scripts/record-slot.mjs");
+// record-slot.mjs is loaded from external_video.mjs only on a --video run, which is off by owner order of 2026-12-21.
 
 const KEYMAP = { control: "ctrl", ctrl: "ctrl", escape: "Escape", esc: "Escape", enter: "Return", return: "Return", meta: "super", cmd: "super", command: "super", arrowup: "Up", arrowdown: "Down", arrowleft: "Left", arrowright: "Right", backspace: "BackSpace", delete: "Delete", tab: "Tab", space: "space", alt: "alt", shift: "shift", home: "Home", end: "End", pageup: "Page_Up", pagedown: "Page_Down" };
 export function xdoKeys(keys) {
@@ -28,8 +30,8 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   async function startXvfb() {
     for (let n = 90; n < 190; n++) {
       if (existsSync(`/tmp/.X11-unix/X${n}`) || existsSync(`/tmp/.X${n}-lock`)) continue;
-      const x = spawn("Xvfb", [`:${n}`, "-screen", "0", `${ctx.width}x${ctx.height}x24`, "-nolisten", "tcp"], { stdio: "ignore" });
-      let dead = false; x.once("exit", () => { dead = true; });
+      const x = track(spawn("Xvfb", [`:${n}`, "-screen", "0", `${ctx.width}x${ctx.height}x24`, "-nolisten", "tcp"], { stdio: "ignore", env: childEnv() }));
+      let dead = false; x.once("exit", () => { dead = true; untrack(x); });
       for (let i = 0; i < 50 && !dead && !existsSync(`/tmp/.X11-unix/X${n}`); i++) await sleep(100);
       if (dead || !existsSync(`/tmp/.X11-unix/X${n}`)) { try { x.kill(); } catch {} continue; }
       await sleep(300); // a concurrent run on the same N makes ours exit while the other run socket still exists
@@ -40,16 +42,15 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   }
 
   async function killApp() {
-    if (!app) return;
-    try { process.kill(-app.pid, "SIGTERM"); } catch {}
-    await sleep(300);
-    try { process.kill(-app.pid, "SIGKILL"); } catch {}
+    const a = app;
     app = null; win = null;
+    await stopStarted(a); // its whole process group; a no-op when it already exited (spawnGroup killed the group then)
   }
 
   async function findWindow(timeoutMs = 20000) {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
+      if (!app) throw new Error(`the app exited before it showed a window; see ${path.join(ctx.workDir, "app.log")}`);
       try {
         const { stdout } = await xdo(["search", "--onlyvisible", "--pid", String(app.pid)]);
         const id = stdout.trim().split("\n").filter(Boolean).pop();
@@ -70,8 +71,11 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     await killApp();
     const logFd = openSync(path.join(ctx.workDir, "app.log"), "a");
     const e = { ...sess.env, DISPLAY: display, GDK_BACKEND: "x11", GSK_RENDERER: "cairo", ...(ctx.engineUrl ? { LUCID_ENGINE_URL: ctx.engineUrl } : {}), ...extraEnv, ...(ctx.env ?? {}) };
-    app = spawn("sh", ["-c", `exec ${cmd}`], { env: e, detached: true, stdio: ["ignore", logFd, logFd] });
-    app.once("exit", () => { app = null; });
+    // Its own process group, tracked: the group is signalled at teardown, and right away when the app exits by itself,
+    // so nothing the app started (an engine, a helper) outlives it. The command must stay in the foreground.
+    const a = app = spawnGroup("sh", ["-c", `exec ${cmd}`], { env: e, stdio: ["ignore", logFd, logFd] });
+    closeSync(logFd);
+    a.once("exit", () => { if (app === a) app = null; });
     win = await findWindow();
     await xdo(["windowmove", win, "0", "0"]);
     await xdo(["windowsize", win, String(ctx.width), String(ctx.height)]);
@@ -165,17 +169,32 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       const [x, y] = center(await nodeRect(await mustNode(target)), pt);
       await xdo(["mousemove", x, y]);
     },
-    async drag(target, pt, to, seconds) {
-      if (await postHook({ do: "drag", target, at: pt, to, seconds })) return;
+    async drag(target, pt, to, seconds, button = "left") {
+      if (await postHook({ do: "drag", target, at: pt, to, seconds, button })) return;
+      const b = { left: "1", middle: "2", right: "3" }[button] ?? "1";
       const r = await nodeRect(await mustNode(target));
       const [x0, y0] = pointIn(r, pt), [x1, y1] = pointIn(r, to);
       if (r.approximate) log(`drag in ${target.role} "${target.name}": the target's extents are approximate`);
       const n = Math.max(1, Math.round(seconds * 20));
       await xdo(["mousemove", String(Math.round(x0)), String(Math.round(y0))]); await sleep(80);
-      await xdo(["mousedown", "1"]);
+      await xdo(["mousedown", b]);
       try {
         for (let i = 1; i <= n; i++) { await xdo(["mousemove", String(Math.round(x0 + ((x1 - x0) * i) / n)), String(Math.round(y0 + ((y1 - y0) * i) / n))]); await sleep(50); }
-      } finally { await xdo(["mouseup", "1"]); }
+      } finally { await xdo(["mouseup", b]); }
+    },
+    async wheel(target, { dy, dx = 0, at }) {
+      if (await postHook({ do: "wheel", target, dy, dx, at })) return;
+      const [x, y] = center(await nodeRect(await mustNode(target)), at);
+      await xdo(["mousemove", x, y]); await sleep(80);
+      const clicks = (delta, down, up) => delta === 0 ? [] : Array.from({ length: Math.max(1, Math.round(Math.abs(delta) / 40)) }, () => (delta > 0 ? down : up));
+      for (const btn of [...clicks(dy, "5", "4"), ...clicks(dx, "7", "6")]) await xdo(["click", btn]);
+    },
+    async upload(target, files) { if (await postHook({ do: "upload", target, files })) return; throw new Error("upload unsupported on native until the Rust app exposes a file input through a hook"); },
+    async drop(target, file) { if (await postHook({ do: "drop", target, file })) return; throw new Error("drop unsupported on native until the Rust app exposes a drop target through a hook"); },
+    async paste(target, data) { if (await postHook({ do: "paste", target, ...data })) return; throw new Error("paste unsupported on native until the Rust app exposes a paste path through a hook"); },
+    async resize(width, height) {
+      if (await postHook({ do: "resize", width, height })) return;
+      if (win) await xdo(["windowsize", win, String(width), String(height)]);
     },
     async type(target, text) {
       if (await postHook({ do: "type", target, text })) return;
@@ -222,7 +241,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       mkdirSync(ctx.workDir, { recursive: true });
       await startXvfb();
       sess = await startSession(path.join(ctx.workDir, "native"), display);
-      recordingEnv = { ...process.env, DISPLAY: display };
+      recordingEnv = childEnv({ DISPLAY: display });
       at = createAtspi(sess.a11y);
       log(`display ${display}`);
     },
@@ -230,18 +249,18 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       if (entry?.skip?.native) throw new Error(`skipped on native: ${entry.skip.native}`);
       await launch();
     },
-    async runSetup(steps = []) { await runSteps(stage, steps); },
+    async runSetup(steps = [], ctx = {}) { await runSteps(stage, steps, undefined, console.error, ctx); },
     /** Stills mode: runs the script against the app and records nothing (no x11grab, no record slot). */
     async walk(_opts, script) { await script(stage); },
     async record(outMp4, opts = {}, script) {
       const fps = opts.fps ?? ctx.fps ?? 30;
-      const { acquire, release } = await import(SLOT);
+      const { acquire, release } = await loadRecordSlot();
       const slot = await acquire({ label: "parity native capture" });
       let ff;
       try {
         mkdirSync(path.dirname(outMp4), { recursive: true });
         ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "x11grab", "-framerate", String(fps), "-video_size", `${ctx.width}x${ctx.height}`, "-i", `${display}.0`,
-          "-vf", "format=yuv420p", "-r", String(fps), "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", outMp4], { stdio: ["pipe", "ignore", "pipe"] });
+          "-vf", "format=yuv420p", "-r", String(fps), "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", outMp4], { stdio: ["pipe", "ignore", "pipe"], env: recordingEnv });
         let err = ""; ff.stderr.on("data", (d) => { err += d; });
         const done = new Promise((res) => ff.once("exit", res));
         await sleep(500);
@@ -249,7 +268,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
         try { await script(stage); await sleep(400); }
         finally { ff.stdin.write("q"); ff.stdin.end(); const code = await done; if (code !== 0) throw new Error(`ffmpeg exited ${code}: ${err.slice(-300)}`); }
         const seconds = (Date.now() - t0) / 1000;
-        const { stdout } = await exec("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", outMp4]);
+        const { stdout } = await exec("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", outMp4], { env: recordingEnv });
         const frames = parseInt(stdout, 10);
         return { frames, fps, seconds: frames / fps, frameStepped: false };
       } finally { if (ff?.exitCode === null) ff.kill("SIGKILL"); release(slot); }
@@ -259,8 +278,8 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     async dumpTree() { return at.dump(); },
     async close() {
       await killApp();
-      sess?.stop();
-      try { xvfb?.kill("SIGTERM"); } catch {}
+      await sess?.stop();
+      await stopStarted(xvfb);
     },
   };
 }

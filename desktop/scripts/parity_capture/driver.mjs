@@ -5,14 +5,15 @@
 // stage (navigate, click, hover, type, key, waitFor, settle, rect, still). See spec.md "Backend interface".
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { resolveFixture } from "./manifest.mjs";
 
 // What a backend says when a target cannot be resolved to a point on screen: absent, hidden, or outside the viewport.
 const UNRESOLVED = /target not found|not found or outside the viewport/;
 
 /** Runs one step. An optional step is skipped, with a log line, when its target is absent (after a 1.5 s look) or
  *  cannot be resolved (hidden, outside the viewport); any other failure of an optional step still throws. */
-export async function runStep(stage, step, log = console.error) {
-  if (!step.optional) return perform(stage, step);
+export async function runStep(stage, step, log = console.error, ctx = {}) {
+  if (!step.optional) return perform(stage, step, ctx);
   const probe = step.target ?? step.container; // a scroll step by delta names its container instead of a target
   const skipped = (why) => log(`skip optional ${step.do} ${JSON.stringify(probe ?? {})}: ${why}`);
   if (probe) {
@@ -20,20 +21,32 @@ export async function runStep(stage, step, log = console.error) {
     for (let i = 0; i < 5 && !seen; i++) { seen = await stage.rect(probe); if (!seen) await new Promise((r) => setTimeout(r, 300)); }
     if (!seen) return skipped("target absent");
   }
-  try { return await perform(stage, step); } catch (e) {
+  try { return await perform(stage, step, ctx); } catch (e) {
     if (!UNRESOLVED.test(String(e?.message))) throw e;
     skipped(e.message);
   }
 }
 
-function perform(stage, step) {
+// Resolves a fixture named in a step to its absolute path inside the manifest folder. ctx.fixtureDir is the manifest's
+// own directory; a step that names a fixture in a run without one is a programming error.
+function fixturePath(ctx, name) {
+  if (!ctx.fixtureDir) throw new Error("a fixture step needs the manifest folder (fixtureDir); none was passed to the run");
+  return resolveFixture(ctx.fixtureDir, name);
+}
+
+function perform(stage, step, ctx = {}) {
   switch (step.do) {
     case "navigate": return stage.navigate(step.to);
     case "click": return stage.click(step.target, step.at);
     case "hover": return stage.hover(step.target, step.at);
-    case "drag": return stage.drag(step.target, step.at, step.to, step.seconds ?? 0.8);
-    case "type": return stage.type(step.target, step.text);
+    case "drag": return stage.drag(step.target, step.at, step.to, step.seconds ?? 0.8, step.button ?? "left");
+    case "type": return stage.type(step.target, typeof step.text === "string" ? step.text : fixturePath(ctx, step.text.fixture));
     case "scroll": return stage.scroll({ target: step.target, container: step.container, dy: step.dy, seconds: step.seconds });
+    case "wheel": return stage.wheel(step.target, { dy: step.dy, dx: step.dx ?? 0, at: step.at });
+    case "upload": return stage.upload(step.target, step.files.map((f) => fixturePath(ctx, f)));
+    case "drop": return stage.drop(step.target, fixturePath(ctx, step.file));
+    case "paste": return stage.paste(step.target, step.file !== undefined ? { file: fixturePath(ctx, step.file) } : { text: step.text });
+    case "resize": return stage.resize(step.width, step.height);
     case "key": return stage.key(step.keys);
     case "key_down": return stage.keyDown(step.keys);
     case "key_up": return stage.keyUp(step.keys);
@@ -51,12 +64,12 @@ export function pointIn(r, at) {
 
 /** Runs steps in order; after(i) runs once step i is done. A key a key_down left held is released when the steps end,
  *  also when one of them fails, so a forgotten key_up cannot leak into the next entry. */
-export async function runSteps(stage, steps, after, log = console.error) {
+export async function runSteps(stage, steps, after, log = console.error, ctx = {}) {
   const held = [];
   try {
     for (let i = 0; i < steps.length; i++) {
       const s = steps[i];
-      await runStep(stage, s, log);
+      await runStep(stage, s, log, ctx);
       if (s.do === "key_down" && !held.includes(s.keys)) held.push(s.keys);
       if (s.do === "key_up" && held.includes(s.keys)) held.splice(held.indexOf(s.keys), 1);
       await after?.(i);
@@ -73,9 +86,9 @@ export async function runSteps(stage, steps, after, log = console.error) {
  * Runs one entry: reset, setup (off camera), then the steps, with a screenshot at still_at and at each of the entry's
  * extra `stills`; every screenshot becomes an annotated still. Stills mode (the default) records nothing: the backend
  * walks the steps (backend.walk). With video: true the steps are recorded into a clip as well (backend.record).
- * Returns the index.json entry. opts: { outDir (evidence dir), workDir, side, defaults, video }.
+ * Returns the index.json entry. opts: { outDir (evidence dir), workDir, side, defaults, video, fixtureDir }.
  */
-export async function runEntry(backend, entry, { outDir, workDir, side, defaults, video = false }) {
+export async function runEntry(backend, entry, { outDir, workDir, side, defaults, video = false, fixtureDir }) {
   const post = await import("./post.mjs");
   mkdirSync(outDir, { recursive: true });
   mkdirSync(workDir, { recursive: true });
@@ -89,7 +102,7 @@ export async function runEntry(backend, entry, { outDir, workDir, side, defaults
 
   await backend.reset(entry);
   const setup = [...(defaults.setup ?? []), ...(entry.setup ?? [])];
-  if (setup.length) await backend.runSetup(setup);
+  if (setup.length) await backend.runSetup(setup, { fixtureDir }); // setup steps may use fixtures too (checkSteps validates setup like steps)
 
   const grab = async (stage, shot) => {
     const a = shot.annotate;
@@ -100,10 +113,12 @@ export async function runEntry(backend, entry, { outDir, workDir, side, defaults
     shot.raw = join(workDir, shot.file.replace(/\.png$/, "-raw.png"));
     await stage.still(shot.raw);
   };
+  const resized = entry.steps.some((s) => s.do === "resize");
   const script = async (stage) => {
     await stage.settle(0.5); // lead-in: the app is at rest before the first action
-    await runSteps(stage, entry.steps, async (i) => { for (const s of shots) if (s.at === i) await grab(stage, s); });
+    await runSteps(stage, entry.steps, async (i) => { for (const s of shots) if (s.at === i) await grab(stage, s); }, console.error, { fixtureDir });
     for (const s of shots) if (s.at === "end") await grab(stage, s);
+    if (resized && stage.resize) await stage.resize(defaults.width, defaults.height); // after the stills: the next entry starts at the manifest default size
   };
   const o = { fps: defaults.fps, live: !!entry.live };
   const rec = video ? await backend.record(mp4, o, script) : void (await backend.walk(o, script));

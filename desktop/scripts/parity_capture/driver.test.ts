@@ -3,23 +3,27 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore .mjs without types
 import { pointIn, runEntry, runStep, runSteps } from "./driver.mjs";
 // @ts-ignore .mjs without types
-import { SCROLLER, SCROLL_PLAN, engineHref, revealTarget } from "./electron_backend.mjs";
+import { SCROLLER, SCROLL_PLAN, createElectronBackend, engineHref, pollTarget, resolveTarget, revealTarget } from "./electron_backend.mjs";
 // @ts-ignore .mjs without types
 import { assertMemory, assertPortFree, clearStaleProfileLock, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
 // @ts-ignore .mjs without types
 import { createNativeBackend } from "./native_backend.mjs";
+// @ts-ignore .ts helper next to the tests
+import { testNeeding } from "./test_needs.ts";
 
 let dir: string;
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "parity-driver-")); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const VIDEO = process.env.LUCID_PARITY_VIDEO_TESTS === "1"; // no video is encoded by a test unless this is set
+const STILL = ["ffmpeg", "ffprobe", "fc-match"]; // a still is drawn by ffmpeg, measured by ffprobe and captioned in a font fc-match finds
+const stillTest = (name: string, fn: () => void | Promise<unknown>, timeout?: number) => testNeeding(STILL, name, fn, timeout);
 
 const ff = (args: string[]) => {
   const r = Bun.spawnSync(["ffmpeg", "-y", "-v", "error", ...args]);
@@ -38,6 +42,12 @@ function fake(opts: Opts = {}) {
     async hover(t: any) { calls.push(`hover:${t.name}`); },
     async type(t: any, text: string) { calls.push(`type:${t.name}:${text}`); },
     async key(k: string) { calls.push(`key:${k}`); },
+    async drag(t: any, at: any, to: any, seconds: number, button: string) { calls.push(`drag:${t.name}:${button}`); },
+    async wheel(t: any, o: any) { calls.push(`wheel:${t.name}:${o.dy}:${o.dx}`); },
+    async upload(t: any, files: string[]) { calls.push(`upload:${t.name}:${files.join(",")}`); },
+    async drop(t: any, file: string) { calls.push(`drop:${t.name}:${file}`); },
+    async paste(t: any, data: any) { calls.push(`paste:${t.name}:${data.file ?? data.text}`); },
+    async resize(w: number, h: number) { calls.push(`resize:${w}x${h}`); },
     async waitFor(t: any, s: string) { calls.push(`waitFor:${t.name}:${s}`); },
     async settle(s: number) { calls.push(`settle:${s}`); },
     async rect(t: any) { calls.push(`rect:${t.name}`); return t.name in rects ? rects[t.name] : { x: 100, y: 80, w: 200, h: 100 }; },
@@ -122,7 +132,7 @@ describe("runStep", () => {
 });
 
 describe("runEntry", () => {
-  test("defaults.setup runs before entry.setup, both before the walk", async () => {
+  stillTest("defaults.setup runs before entry.setup, both before the walk", async () => {
     const f = fake();
     await run(f.backend, entry(), "before", { fps: 30, setup: [{ do: "click", target: T("Default") }] });
     const setups = f.calls.filter((c) => c.startsWith("runSetup:")).join("|");
@@ -133,7 +143,7 @@ describe("runEntry", () => {
     expect(f.calls.lastIndexOf(f.calls.filter((c) => c.startsWith("runSetup:")).at(-1)!)).toBeLessThan(idx(f.calls, "walk:start"));
   });
 
-  test("still is taken right after step still_at (index)", async () => {
+  stillTest("still is taken right after step still_at (index)", async () => {
     const f = fake();
     await run(f.backend, entry({ still_at: 1, id: "UNIT-IDX" }));
     const rec = f.calls.slice(idx(f.calls, "walk:start"));
@@ -145,7 +155,7 @@ describe("runEntry", () => {
     expect(rec.filter((c) => c === "still").length).toBe(1);
   });
 
-  test("still_at end takes the still after the last step", async () => {
+  stillTest("still_at end takes the still after the last step", async () => {
     const f = fake();
     await run(f.backend, entry({ id: "UNIT-END" }));
     const rec = f.calls.slice(idx(f.calls, "walk:start"));
@@ -153,14 +163,14 @@ describe("runEntry", () => {
     expect(rec.filter((c) => c === "still").length).toBe(1);
   });
 
-  test("lead-in settle precedes the first step", async () => {
+  stillTest("lead-in settle precedes the first step", async () => {
     const f = fake();
     await run(f.backend, entry({ id: "UNIT-LEAD" }));
     const rec = f.calls.slice(idx(f.calls, "walk:start"));
     expect(rec.findIndex((c) => c.startsWith("settle:"))).toBeLessThan(rec.indexOf("click:A"));
   });
 
-  test("stills mode: <ID>-<side>.png only, nothing recorded, no frame data in the record", async () => {
+  stillTest("stills mode: <ID>-<side>.png only, nothing recorded, no frame data in the record", async () => {
     const f = fake();
     const out = join(dir, "out-names");
     const rec = await runEntry(f.backend, entry({ id: "UNIT-NAME" }), { outDir: out, workDir: join(dir, "work"), side: "after", defaults: { fps: 30 } });
@@ -169,7 +179,7 @@ describe("runEntry", () => {
     expect(rec).toEqual({ rows: ["UNIT-001"], title: "t", caption: "caption here", mode: "stills", png: "UNIT-NAME-after.png", stills: ["UNIT-NAME-after.png"] });
   });
 
-  test("extra stills are taken after their step and named <ID>-<side>-<name>.png", async () => {
+  stillTest("extra stills are taken after their step and named <ID>-<side>-<name>.png", async () => {
     const f = fake();
     const out = join(dir, "out-extra");
     const e = entry({ id: "UNIT-EXTRA", stills: [
@@ -184,14 +194,14 @@ describe("runEntry", () => {
     expect(walk).toEqual(["click:A", "rect:A", "still", "click:B", "click:C", "rect:B", "still", "rect:B", "still"]);
   });
 
-  test("an extra still whose target is absent fails the entry naming the file", async () => {
+  stillTest("an extra still whose target is absent fails the entry naming the file", async () => {
     const f = fake({ rects: { Gone: null } });
     const e = entry({ id: "UNIT-GONE", stills: [{ after_step: 0, name: "x", annotate: { target: T("Gone"), caption: "c" } }] });
     await expect(run(f.backend, e)).rejects.toThrow(/UNIT-GONE-before-x\.png/);
   });
 
   describe.skipIf(!VIDEO)("video mode (off by owner order of 2026-12-21; LUCID_PARITY_VIDEO_TESTS=1 runs these)", () => {
-    test("output names are <ID>-<side>.mp4 and .png, record names match", async () => {
+    stillTest("output names are <ID>-<side>.mp4 and .png, record names match", async () => {
       const f = fake();
       const out = join(dir, "out-names-video");
       const rec = await runEntry(f.backend, entry({ id: "UNIT-NAME" }), { outDir: out, workDir: join(dir, "work"), side: "after", defaults: { fps: 30 }, video: true });
@@ -202,19 +212,19 @@ describe("runEntry", () => {
       expect(rec.frames).toBe(60);
     });
 
-    test("frame-stepped backend reporting a different frame count makes runEntry throw", async () => {
+    stillTest("frame-stepped backend reporting a different frame count makes runEntry throw", async () => {
       const f = fake({ frameStepped: true, reportFrames: 59, clipFrames: 60 });
       await expect(run(f.backend, entry({ id: "UNIT-FRAMES" }), "before", { fps: 30 }, true)).rejects.toThrow(/frames|59|60/);
     });
 
-    test("a live backend with a differing frame count does not throw", async () => {
+    stillTest("a live backend with a differing frame count does not throw", async () => {
       const f = fake({ frameStepped: false, reportFrames: 59, clipFrames: 60 });
       const rec = await run(f.backend, entry({ id: "UNIT-LIVE" }), "before", { fps: 30 }, true);
       expect(rec.frames).toBe(60);
     });
   });
 
-  test("approximate rect yields box_approximate true; exact rect omits it", async () => {
+  stillTest("approximate rect yields box_approximate true; exact rect omits it", async () => {
     const a = fake({ rects: { B: { x: 100, y: 80, w: 200, h: 100, approximate: true } } });
     expect((await run(a.backend, entry({ id: "UNIT-APPROX" }))).box_approximate).toBe(true);
     const b = fake();
@@ -273,7 +283,7 @@ describe("revealTarget (scroll into view before click, hover, type)", () => {
 
 describe("in-page scroll plan (headless Chromium)", () => {
   const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
-  test.skipIf(!existsSync(CHROMIUM))("finds the pane to scroll, by how much, and ends with the control in view", async () => {
+  testNeeding([CHROMIUM], "finds the pane to scroll, by how much, and ends with the control in view", async () => {
     const puppeteer = createRequire(join(import.meta.dir, "..", "..", "..", "package.json"))("puppeteer-core");
     const browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, userDataDir: join(dir, "chromium-plan"), args: ["--disable-gpu", "--no-first-run", "--window-size=800,600"] });
     try {
@@ -326,7 +336,7 @@ describe("run hygiene (lifecycle)", () => {
     expect(() => assertMemory(8, info(8))).not.toThrow();
     expect(() => assertMemory(8, info(41.3))).not.toThrow();
   });
-  test("a lock whose process is gone is cleared", () => {
+  testNeeding(["true", "symlinks"], "a lock whose process is gone is cleared", () => {
     const p = profileDir("prof-stale");
     symlinkSync(`${hostname()}-${deadPid()}`, join(p, "SingletonLock"));
     symlinkSync("cookie", join(p, "SingletonCookie"));
@@ -335,7 +345,7 @@ describe("run hygiene (lifecycle)", () => {
     expect(() => readlinkSync(join(p, "SingletonCookie"))).toThrow();
     expect(clearStaleProfileLock(p)).toBe(false); // nothing left to clear
   });
-  test("a lock held by a live process on this profile is refused by PID and the process is not signalled", async () => {
+  testNeeding(["symlinks"], "a lock held by a live process on this profile is refused by PID and the process is not signalled", async () => {
     const p = profileDir("prof-live");
     const withArg = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", `--user-data-dir=${p}`], { stdio: "ignore" }); // the profile path is in its argv, as in Chromium's
     try {
@@ -345,12 +355,12 @@ describe("run hygiene (lifecycle)", () => {
       expect(pidAlive(withArg.pid!)).toBe(true);
     } finally { withArg.kill(); }
   });
-  test("a lock whose PID now belongs to a process that does not use the profile is stale", () => {
+  testNeeding(["symlinks", "procfs"], "a lock whose PID now belongs to a process that does not use the profile is stale", () => {
     const p = profileDir("prof-reused");
     symlinkSync(`${hostname()}-${process.pid}`, join(p, "SingletonLock")); // this test runner: alive, unrelated
     expect(clearStaleProfileLock(p)).toBe(true);
   });
-  test("a held port is refused naming the holder's PID; a free port passes", async () => {
+  testNeeding(["ss"], "a held port is refused naming the holder's PID; a free port passes", async () => {
     const srv = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     try {
       expect((await portHolder(srv.port))?.pid).toBe(process.pid);
@@ -359,7 +369,7 @@ describe("run hygiene (lifecycle)", () => {
     expect(await portHolder(srv.port)).toBeNull();
     await assertPortFree(srv.port, "QA engine");
   });
-  test("killStarted ends a tracked group, its grandchild included, and leaves untracked processes alone", async () => {
+  testNeeding(["sh", "sleep", "posix"], "killStarted ends a tracked group, its grandchild included, and leaves untracked processes alone", async () => {
     const group = spawn("sh", ["-c", "sleep 30 & echo $!; wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
     const [line] = await once(group.stdout!, "data");
     const grandchild = Number(String(line));
@@ -460,7 +470,7 @@ describe("pointer at a point of the target, drag, held keys", () => {
     await expect(runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 1 }], undefined, () => {})).rejects.toThrow("boom");
     expect(calls).toEqual(["down:w", "up:w"]);
   });
-  test("runEntry releases a key the entry forgot, before the walk ends", async () => {
+  stillTest("runEntry releases a key the entry forgot, before the walk ends", async () => {
     const f = withInput();
     await run(f.backend, entry({ id: "UNIT-HELD", steps: [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 0.1 }], annotate: { box: [10, 10, 50, 50], caption: "c" } }));
     expect(f.calls.indexOf("up:w")).toBeGreaterThan(f.calls.indexOf("down:w"));
@@ -472,4 +482,153 @@ describe("pointer at a point of the target, drag, held keys", () => {
     await runSteps(stage, [{ do: "settle", seconds: 1 }, { do: "settle", seconds: 1 }], async (i: number) => { seen.push(i); });
     expect(seen).toEqual([0, 1]);
   });
+});
+
+describe("new step kinds dispatch (F)", () => {
+  let fdir: string;
+  beforeAll(() => {
+    fdir = mkdtempSync(join(tmpdir(), "parity-drv-fix-"));
+    for (const f of ["a.png", "note.txt", "img.png"]) writeFileSync(join(fdir, f), "x");
+  });
+  test("wheel, upload, drop, paste, resize and drag button reach the stage", async () => {
+    const f = fake();
+    const T = (name: string) => ({ role: "button", name });
+    const ctx = { fixtureDir: fdir };
+    await runStep(f.stage, { do: "wheel", target: T("Grid"), dy: 200, dx: 10 }, console.error, ctx);
+    await runStep(f.stage, { do: "upload", target: T("Drop"), files: ["a.png", "img.png"] }, console.error, ctx);
+    await runStep(f.stage, { do: "drop", target: T("Drop"), file: "a.png" }, console.error, ctx);
+    await runStep(f.stage, { do: "paste", target: T("Box"), text: "hi" }, console.error, ctx);
+    await runStep(f.stage, { do: "paste", target: T("Box"), file: "img.png" }, console.error, ctx);
+    await runStep(f.stage, { do: "resize", width: 390, height: 844 }, console.error, ctx);
+    await runStep(f.stage, { do: "drag", target: T("Card"), to: { x: 0.9, y: 0.1 }, button: "right" }, console.error, ctx);
+    expect(f.calls).toEqual([
+      "wheel:Grid:200:10",
+      `upload:Drop:${realpathSync(join(fdir, "a.png"))},${realpathSync(join(fdir, "img.png"))}`,
+      `drop:Drop:${realpathSync(join(fdir, "a.png"))}`,
+      "paste:Box:hi",
+      `paste:Box:${realpathSync(join(fdir, "img.png"))}`,
+      "resize:390x844",
+      "drag:Card:right",
+    ]);
+  });
+  test("type { fixture } types the fixture's absolute path", async () => {
+    const f = fake();
+    await runStep(f.stage, { do: "type", target: { role: "textbox", name: "Path" }, text: { fixture: "note.txt" } }, console.error, { fixtureDir: fdir });
+    expect(f.calls).toEqual([`type:Path:${realpathSync(join(fdir, "note.txt"))}`]);
+  });
+  test("a fixture that escapes the manifest folder is refused, the stage is not touched", async () => {
+    const f = fake();
+    await expect(runStep(f.stage, { do: "drop", target: { role: "button", name: "x" }, file: "../a.png" }, console.error, { fixtureDir: fdir })).rejects.toThrow(/escapes the manifest folder/);
+    expect(f.calls).toEqual([]);
+  });
+  test("a fixture step without a fixtureDir fails clearly", async () => {
+    const f = fake();
+    await expect(runStep(f.stage, { do: "upload", target: { role: "button", name: "x" }, files: ["a.png"] }, console.error)).rejects.toThrow(/needs the manifest folder/);
+  });
+});
+
+describe("resize restores the default size after the entry's stills (F)", () => {
+  stillTest("stage.resize(default) runs once, after the end still", async () => {
+    const f = fake();
+    const e = entry({ id: "UNIT-RESIZE", steps: [{ do: "resize", width: 390, height: 844 }, { do: "click", target: { role: "button", name: "A" } }], still_at: "end", annotate: { target: { role: "button", name: "A" }, caption: "c" } });
+    await runEntry(f.backend, e, { outDir: join(dir, "out-resize"), workDir: join(dir, "work"), side: "before", defaults: { fps: 30, width: 1440, height: 900 } });
+    const resizes = f.calls.filter((c) => c.startsWith("resize:"));
+    expect(resizes).toEqual(["resize:390x844", "resize:1440x900"]);
+    expect(f.calls.indexOf("resize:1440x900")).toBeGreaterThan(f.calls.indexOf("still"));
+  });
+  stillTest("an entry without resize never calls stage.resize", async () => {
+    const f = fake();
+    await run(f.backend, entry({ id: "UNIT-NORESIZE" }));
+    expect(f.calls.some((c) => c.startsWith("resize:"))).toBe(false);
+  });
+});
+
+describe("target resolution (headless Chromium)", () => {
+  const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
+  let browser: any, page: any, cdp: any;
+  beforeAll(async () => {
+    if (!existsSync(CHROMIUM)) return;
+    const puppeteer = createRequire(join(import.meta.dir, "..", "..", "..", "package.json"))("puppeteer-core");
+    browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, userDataDir: join(dir, "chromium-resolve"), args: ["--disable-gpu", "--no-first-run"] });
+    page = await browser.newPage();
+    cdp = await page.createCDPSession();
+    await cdp.send("DOM.enable");
+    await cdp.send("Accessibility.enable");
+  }, 60_000);
+  afterAll(async () => { await browser?.close(); });
+  const send = (m: string, p?: object) => cdp.send(m, p);
+  const idOf = async (t: object) => page.evaluate((css: string) => document.querySelector(css)!.id, (await resolveTarget(send, t)).css);
+  /** A session on which the page rewrites #box right after each of the first `times` selector queries, so the node ids just returned are dead. */
+  const rewriting = (times: number) => async (m: string, p?: object) => {
+    const r = await cdp.send(m, p);
+    if (m === "DOM.querySelectorAll" && times-- > 0) await page.evaluate(`document.querySelector("#box").innerHTML = '<div id="live">x</div>'`);
+    return r;
+  };
+  const streaming = () => page.setContent(`<div id="box"><div id="live">x</div></div>`);
+  const LIVE = { role: "button", name: "not an accessible name", selector: "#live" };
+
+  testNeeding([CHROMIUM], "an exact name, ignoring case and outer space, beats an earlier substring match", async () => {
+    await page.setContent(`<button id="about">About LUCID Agent IDE</button><button id="card">Lucid agent</button>`);
+    expect(await idOf({ role: "button", name: " LUCID Agent " })).toBe("card");
+  });
+  testNeeding([CHROMIUM], "a substring still resolves when no name matches exactly", async () => {
+    await page.setContent(`<button id="about">About LUCID Agent IDE</button>`);
+    expect(await idOf({ role: "button", name: "lucid agent" })).toBe("about");
+  });
+  testNeeding([CHROMIUM], "a node replaced under the selector fallback reads as not found, not as a protocol error", async () => {
+    await streaming();
+    expect(await resolveTarget(rewriting(1), LIVE, { optional: true })).toBeFalsy();
+    await streaming();
+    await expect(resolveTarget(rewriting(1), LIVE)).rejects.toThrow(/^target not found/);
+  });
+  testNeeding([CHROMIUM], "wait_for visible keeps polling across a replaced node and then finds it", async () => {
+    await streaming();
+    const s = rewriting(2);
+    let ticks = 0;
+    await pollTarget((t: object, o: object) => resolveTarget(s, t, o), LIVE, "visible", 5, async () => { ticks++; });
+    expect(ticks).toBe(2);
+  });
+  testNeeding([CHROMIUM], "wait_for gone does not take a replaced node for a gone one", async () => {
+    await streaming();
+    const s = rewriting(Infinity); // the element is on the page the whole time, under a new node on every look
+    await expect(pollTarget((t: object, o: object) => resolveTarget(s, t, o), LIVE, "gone", 0.3, () => Bun.sleep(50))).rejects.toThrow(/wait_for gone timed out/);
+  });
+});
+
+describe("web storage of the app origin (headless Chromium, a stand-in engine)", () => {
+  const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
+  // The stand-in app: a button names what web storage held when the page loaded, and a click leaves a value in both
+  // stores. It also remembers a first run, as the real app does with its one-time suggestions.
+  const APP = `<!doctype html><input id="input"><button id="leak">Leak</button><script>
+    const b = document.createElement("button");
+    b.textContent = "stored " + ["lucid.seen", "lucid.leak"].map((k) => k + "=" + localStorage.getItem(k)).join(" ") + " session=" + sessionStorage.getItem("lucid.leak");
+    document.body.append(b);
+    localStorage.setItem("lucid.seen", localStorage.getItem("lucid.seen") === null ? "first-run" : "again");
+    document.querySelector("#leak").onclick = () => { localStorage.setItem("lucid.leak", "1"); sessionStorage.setItem("lucid.leak", "1"); };
+  </script>`;
+  testNeeding([CHROMIUM, "ss"], "each entry, and each run on the same work dir, starts from the storage the priming left", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new URL(req.url).pathname === "/" ? new Response(APP, { headers: { "content-type": "text/html" } }) : new Response("not found", { status: 404 }) });
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const cdpPort = free.port;
+    free.stop(true);
+    const ctx = { workDir: join(dir, "storage-run"), width: 800, height: 600, fps: 30, theme: "dark", fixedTime: "2026-01-02T03:04:05Z", port: cdpPort - 1500, engineUrl: server.url.href, log: () => {} };
+    const stored = async (backend: any) => (await backend.inspectEntry({ steps: [] })).tree.map((n: any) => n.name).find((n: string) => n.startsWith("stored "));
+    let backend = createElectronBackend();
+    try {
+      await backend.open(ctx);
+      await backend.reset({});
+      const first = await stored(backend);
+      expect(first).toContain("lucid.leak=null session=null");
+      expect(first).not.toContain("lucid.seen=null"); // what the priming launches remembered stays
+      await backend.runSetup([{ do: "click", target: { role: "button", name: "Leak" } }]);
+      await backend.reset({});
+      expect(await stored(backend)).toBe(first);
+      await backend.runSetup([{ do: "click", target: { role: "button", name: "Leak" } }]);
+      await backend.close();
+      backend = createElectronBackend();
+      await backend.open(ctx);
+      await backend.reset({});
+      expect(await stored(backend)).toBe(first);
+    } finally { await backend.close(); server.stop(true); }
+  }, 180_000);
 });

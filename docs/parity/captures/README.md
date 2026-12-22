@@ -23,13 +23,18 @@ is memory: `capture` refuses to start when under 8 GB is available (the figure `
 ## Requirements
 
 Linux, with `node`, `bun`, `ffmpeg`, and `/usr/bin/chromium` on the PATH. ffmpeg draws the box and the caption on
-each screenshot and builds the contact sheet; it encodes no video in stills mode. The Electron side also needs
-the frame-stepped-capture scripts under `~/.agents/skills/frame-stepped-capture/scripts` (`LUCID_FSC_DIR` points
-elsewhere): stills mode uses their virtual clock and pointer overlay (`frame-step.mjs` to install them,
-`vclock.js`, `overlay.js`) and none of their recording. It needs a built renderer too: `bun install` at the root
-and in `desktop/`, then `cd desktop && bun run
-build-renderer`. The native side needs `Xvfb`, `xdotool`, `dbus-daemon`, `busctl`, `gdbus`, at-spi2-core and
-ImageMagick's `import`.
+each screenshot and builds the contact sheet; it encodes no video in stills mode. The stills path is
+self-contained: its virtual page clock and pointer overlay (`page_clock.mjs`, `vclock.js`, `overlay.js`) are
+vendored in `desktop/scripts/parity_capture/`, so a stills capture, `validate`, `sheet`, `compare` and the whole
+test suite run from a fresh clone with nothing under `~/.agents`. It needs a built renderer too: `bun install` at
+the root and in `desktop/`, then `cd desktop && bun run build-renderer`. The native side needs `Xvfb`, `xdotool`,
+`dbus-daemon`, `busctl`, `gdbus`, at-spi2-core and ImageMagick's `import`.
+
+Only the `--video` path, which is off by owner order of 2026-12-21 and not vendored, loads external scripts: the
+frame-stepped recorder `frame-step.mjs` from `~/.agents/skills/frame-stepped-capture/scripts` (`LUCID_FSC_DIR`
+overrides) and, on the native side, `record-slot.mjs` from `~/.agents/skills/record-review-fix/scripts`
+(`LUCID_RRF_DIR` overrides). When they are absent, `--video` fails with one sentence naming the file, the path it
+looked in and the override variable; the default stills mode never touches them.
 
 The CLI is run with node, which is what the check below and the runs so far used. The harness starts the engine
 with bun on its own.
@@ -61,9 +66,10 @@ The renderer runs in Chromium against the QA engine, the same way the repo's `de
 Electron shell itself (native title bar, tray, menus, installer) is not in these captures.
 
 Before the first entry the backend goes through the first-run dialogs and the one-time suggestion toasts with
-real clicks, then stops the engine and copies its folder. Every entry starts from a restore of that copy and an
-engine restart, so no entry sees another's chat or toasts, and `--only` gives the same still as a full run. This
-costs about 20 s per entry.
+real clicks, then stops the engine and copies its folder, and notes what the app's `localStorage` holds. Every entry
+starts from a restore of both (the engine restarted, `sessionStorage` empty), so no entry sees another's chat,
+toasts or settings, and `--only` gives the same still as a full run. A run deletes the Chromium profile an earlier
+run on the same `--out` left. This costs about 20 s per entry.
 
 The page runs on a virtual clock. Timers, `requestAnimationFrame` and CSS animations move only when the harness
 steps the clock, 1/30 s at a time, and a `settle` of 1.5 s is 45 steps. No frame is captured at a step; the one
@@ -165,7 +171,8 @@ An entry is one object in `entries`:
 `setup` runs first and `steps` after it, following a half-second hold; `defaults.setup`, when present, runs
 before every entry's own setup. The first-run dialogs are not in the manifest: the Electron backend clears them
 itself, and the Rust app will need its own way to start past them. The step kinds are `navigate`, `click`,
-`hover`, `drag`, `type`, `scroll`, `key`, `key_down`, `key_up`, `wait_for` and `settle`. A step with `"optional":
+`hover`, `drag`, `type`, `scroll`, `wheel`, `upload`, `drop`, `paste`, `resize`, `key`, `key_down`, `key_up`,
+`wait_for` and `settle`. A step with `"optional":
 true` is skipped when its target is absent, hidden, or cannot be brought into view, and the run logs `skip
 optional ...` with the reason. Any other failure of an optional step still fails the entry.
 
@@ -182,7 +189,22 @@ Canvas and 3D surfaces have no controls inside them, so `click` and `hover` take
 The target is still the canvas by role and name, and the entry works at any resolution. Without `at` the pointer
 goes to the center, as before. `{ "do": "drag", "target": {...}, "at": {...}, "to": {...} }` presses at `at`
 (default: the center), moves to `to` in the same box over `"seconds"` (default 0.8) and releases; on the Electron
-side the pointer moves once per clock step.
+side the pointer moves once per clock step. `drag` takes an optional `"button": "middle" | "right"` (default left).
+
+`wheel` turns the mouse wheel over the target: `{ "do": "wheel", "target": {...}, "dy": 300 }`, positive `dy`
+scrolls down, with an optional `"dx"` and an optional `"at"` point inside the box.
+
+`upload`, `drop` and `paste` carry a fixture file that travels with the manifest. A fixture path is relative to
+the manifest's own folder and must resolve inside it (an absolute path or a `..` escape is refused), so entries
+never hard-code a host path. `upload` sets a file input from one or more fixtures: `{ "do": "upload", "target":
+{...}, "files": ["avatar.png"] }`. `drop` drops one fixture onto the target. `paste` pastes `"text"`, or an image
+from a `"file"` fixture, into the focused target through a synthetic clipboard event, never the host clipboard.
+`type` accepts `"text": { "fixture": "note.txt" }` to type the fixture's absolute path (same inside-the-folder
+check), for a file-path field. On the native backend `upload`, `drop` and `paste` are unsupported until the Rust
+app exposes them through a hook, like `navigate`.
+
+`resize` sets the window (viewport) size for the rest of the entry: `{ "do": "resize", "width": 390, "height":
+844 }`. The manifest default size is restored after the entry's stills, so the next entry starts at the default.
 
 `key_down` and `key_up` take `"keys"` like `key` and hold a key across the steps between them, for example
 `W` while a `settle` lets the movement happen. A key still held when the entry's steps end is released by the
@@ -211,11 +233,28 @@ before, the index lists every file under `stills`, and the contact sheet shows t
 ### Targets
 
 A target is an ARIA role and an accessible name. That pair is the only thing both backends understand, so it is
-required. `selector` is a CSS fallback the Electron backend tries when the role and name find nothing; the native
+required. The Electron backend takes a name equal to it, ignoring case and outer space, and only when no name is
+equal takes the names that contain it. `selector` is a CSS fallback the Electron backend tries when the role and name find nothing; the native
 backend never reads it. A control that can only be reached by selector has no accessible name, which is a defect
-worth reporting against the Electron app and a gap the Rust app should not copy. `nth` picks among several matches.
+worth reporting against the Electron app and a gap the Rust app should not copy. `nth` picks among several matches
+(0-based), by role and name and by the `selector` fallback alike.
 
 `node desktop/scripts/parity_capture/cli.mjs validate` checks the manifest and lists every problem it finds.
+
+## Fixing a failing entry
+
+When an entry's target cannot be found, `inspect` shows what the page actually offers, so a fix is a name change
+rather than a guess:
+
+```sh
+node desktop/scripts/parity_capture/cli.mjs inspect --id SEARCH-PALETTE --backend electron
+```
+
+It boots like a stills capture, runs the entry's setup and steps up to `--upto N` (default: up to the first step
+that fails, or all of them), takes no still, and prints JSON: the step that failed and its error; the page's
+accessible tree reduced to `role`, `name`, `visible` and `inViewport` for interactive roles and landmarks (capped
+at about 400 nodes); and, for a failed target, the ten nearest names by edit distance among nodes of the same
+role. It is read-only and electron-only for now (the native app has no routes yet).
 
 ## Row ids
 
