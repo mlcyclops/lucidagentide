@@ -105,6 +105,17 @@ impl Progress {
         self.state != "idle" && self.state != "dead"
     }
 
+    /// `agedProgress`: the sample aged by `age_ms` of local time so the words keep moving between polls; a
+    /// settled or dead worker is returned as is (its clock stopped).
+    pub(crate) fn aged(&self, age_ms: u64) -> Self {
+        let mut p = self.clone();
+        if p.running() {
+            p.elapsed_ms += age_ms;
+            p.last_signal_ms += age_ms;
+        }
+        p
+    }
+
     /// `progressLine` with the estimate off: "42 s \u{b7} step 4".
     pub(crate) fn line(&self) -> String {
         let t = human_ms(self.elapsed_ms);
@@ -164,7 +175,8 @@ pub(crate) fn strip(p: Option<&Progress>, w: Option<&Wait>, detail: Detail) -> O
             (p.state.clone(), p.label.clone(), p.detail.clone())
         }
     });
-    let signal = if running && w.is_none() {
+    // `.lane-progress.quiet` hides the bar, the progress line and the signal (styles.css `.quiet`).
+    let signal = if full && running && w.is_none() {
         if p.last_signal_ms < STREAMING_MS {
             "signal just now".into()
         } else {
@@ -174,7 +186,11 @@ pub(crate) fn strip(p: Option<&Progress>, w: Option<&Wait>, detail: Detail) -> O
         String::new()
     };
     Some(Strip {
-        est: if w.is_some() { String::new() } else { p.line() },
+        est: if full && w.is_none() {
+            p.line()
+        } else {
+            String::new()
+        },
         indeterminate: full && running && w.is_none(),
         pill,
         signal,
@@ -249,8 +265,10 @@ mod tests {
         f.flat = true;
         let flat = strip(Some(&f), None, Detail::Quiet).expect("shown");
         assert_eq!(flat.pill.map(|x| x.0), Some("flat".into()));
-        assert_eq!(flat.signal, "last signal 12 s ago");
-        assert_eq!(flat.est, "42 s \u{b7} step 4");
+        assert!(
+            flat.signal.is_empty() && flat.est.is_empty(),
+            "quiet hides them"
+        );
         let w = Wait {
             on: "docs".into(),
             file: "a.ts".into(),
@@ -267,6 +285,8 @@ mod tests {
     fn full_detail_shows_everything() {
         let s = strip(Some(&p("working")), None, Detail::Full).expect("shown");
         assert!(s.indeterminate);
+        assert_eq!(s.signal, "last signal 12 s ago");
+        assert_eq!(s.est, "42 s \u{b7} step 4");
         assert_eq!(s.pill.map(|x| x.1), Some("working label".into()));
     }
 
@@ -277,6 +297,8 @@ mod tests {
         assert!(ring(Some(&p("dead"))).expect("ring").0);
         let (red, tip) = ring(Some(&p("working"))).expect("ring");
         assert!(!red && tip.ends_with("42 s so far, step 4."));
+        assert_eq!(p("working").aged(3000).elapsed_ms, 45_000);
+        assert_eq!(p("dead").aged(3000).elapsed_ms, 42_000);
     }
 
     #[test]

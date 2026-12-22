@@ -353,22 +353,30 @@ struct Section<'a> {
 fn sections<'a>(d: &Dock, lanes: &[&'a Lane]) -> Vec<Section<'a>> {
     let find = |id: &str| lanes.iter().copied().find(|l| l.id == id);
     if d.by_repo {
-        let mut out: Vec<Section<'a>> = Vec::new();
+        // `repoSections`: one section per repo KEY (two repos may share a name), sorted by name
+        // ignoring case, then key.
+        let mut out: Vec<(&str, Section<'a>)> = Vec::new();
         for l in lanes {
-            match out
-                .iter_mut()
-                .find(|s| s.head.as_deref() == Some(l.chip.as_str()))
-            {
-                Some(s) => s.lanes.push(l),
-                None => out.push(Section {
-                    head: Some(l.chip.clone()),
-                    named_group: false,
-                    lanes: vec![l],
-                    collapsed: false,
-                }),
+            match out.iter_mut().find(|(k, _)| *k == l.repo_key) {
+                Some((_, s)) => s.lanes.push(l),
+                None => out.push((
+                    &l.repo_key,
+                    Section {
+                        head: Some(l.chip.clone()),
+                        named_group: false,
+                        lanes: vec![l],
+                        collapsed: false,
+                    },
+                )),
             }
         }
-        return out;
+        out.sort_by_cached_key(|(k, s)| {
+            (
+                s.head.as_deref().unwrap_or("").to_lowercase(),
+                (*k).to_owned(),
+            )
+        });
+        return out.into_iter().map(|(_, s)| s).collect();
     }
     let order: Vec<&str> = lanes.iter().map(|l| l.id.as_str()).collect();
     group_sections(&order, &d.groups)
@@ -412,12 +420,16 @@ pub(in crate::areas::fleet) fn body(
     let secs = sections(d, &lanes);
     let body_w = f64::from(ui.available_width());
     let heads = secs.iter().filter(|s| s.head.is_some()).count();
+    // What is left of the viewport below anything drawn above (the New agent form), as `measureFit`.
+    let left = ui.clip_rect().bottom() - ui.cursor().top();
     #[expect(
         clippy::as_conversions,
         clippy::cast_precision_loss,
         reason = "a handful of dividers"
     )]
-    let body_h = f64::from((ui.clip_rect().height() - DIVIDER_H * heads as f32).max(0.0));
+    let body_h = f64::from((left - DIVIDER_H * heads as f32).max(0.0));
+    // Anchors are re-recorded by every card drawn this frame; gone lanes drop out.
+    d.card_anchor.clear();
     d.shown = lanes.len();
     ui.spacing_mut().item_spacing.y = px(CARD_GAP);
     let mut rects: Vec<(String, Rect)> = Vec::new();
@@ -433,6 +445,8 @@ pub(in crate::areas::fleet) fn body(
         if let Some(plan) = focus_plan(&ids, lay.focus.as_deref(), body_w, body_h) {
             focus(ui, p, d, &lanes, &plan, paint);
         }
+        // A grip drag on the large card ends here too; it never reorders a later layout.
+        finish_reorder(ui, d, &[]);
         return;
     }
     let shown: Vec<Vec<String>> = secs
@@ -973,7 +987,12 @@ fn finish_reorder(ui: &Ui, d: &mut Dock, rects: &[(String, Rect)]) {
     let Some(Drag::Reorder(id)) = d.drag.clone() else {
         return;
     };
-    if !ui.input(|i| i.pointer.any_released()) {
+    let (released, down) = ui.input(|i| (i.pointer.any_released(), i.pointer.any_down()));
+    if !released {
+        // A release this area never saw (outside the window) strands no drag.
+        if !down {
+            d.drag = None;
+        }
         return;
     }
     d.drag = None;
