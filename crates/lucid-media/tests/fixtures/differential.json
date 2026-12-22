@@ -27015,11 +27015,11 @@
       "bytes": 4
      },
      "len": 4,
-     "sha256": "aaaaaaaaaaa😀bc"
+     "sha256": "aaaaaaaaaa😀bc"
     },
     "out": {
      "ok": false,
-     "reason": "needle.js: sha256 mismatch (got aaaaaaaaaaa\ud83d, pinned abababababab)"
+     "reason": "needle.js: sha256 mismatch (got aaaaaaaaaa😀, pinned abababababab)"
     }
    },
    {

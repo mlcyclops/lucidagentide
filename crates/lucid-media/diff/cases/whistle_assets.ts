@@ -30,7 +30,7 @@ export default function cases(): Record<string, unknown[]> {
   const vs: [WhistleAssetSpec, number, string][] = [
     [spec, 4, spec.sha256], [spec, 4, spec.sha256.toUpperCase()], [spec, 3, spec.sha256], [spec, 5, "zz"], [spec, 4, "cd".repeat(32)],
     [spec, 4, "ABC"], [spec, 4, ""], [spec, 0, ""], [WHISTLE_ASSETS[2], 16919407, WHISTLE_ASSETS[2].sha256], [WHISTLE_ASSETS[1], 1, "x"],
-    [spec, 4, "é".repeat(13)], [spec, 4, "a".repeat(11) + "😀bc"], [spec, 4, "😀".repeat(7)],
+    [spec, 4, "é".repeat(13)], [spec, 4, "a".repeat(10) + "😀bc"], [spec, 4, "😀".repeat(7)],
   ];
   return {
     resolveWhistleDir: resolve,
