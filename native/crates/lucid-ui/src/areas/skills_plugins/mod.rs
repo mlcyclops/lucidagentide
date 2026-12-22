@@ -4,27 +4,693 @@
 //! The `skills_plugins` area: the Skills directory overlay (`#skillsDir` in app.ts), its inspect
 //! modal and Skill Studio.
 //!
-//! This layer ports the model: `desktop/skills_gov.ts`, the bundled corpus of
-//! `desktop/renderer/skills.ts` and the directory rows of `skills_dir.ts` and app.ts. The area
-//! still shows the shared "not ported yet" state; the next PR of the stack draws it. Row ids and
-//! the deliberate differences are in `PORTING.md` next to this file.
+//! Ported from `desktop/renderer/skills_dir.ts`, `skills.ts`, `desktop/skills_gov.ts` and the
+//! wiring in `desktop/renderer/app.ts` (`openSkills` through `runStudioCodify`). Row ids and the
+//! deliberate differences are in `PORTING.md` next to this file. The area shows what the engine
+//! decided (trust labels, scan verdicts, refusals); it holds no security policy of its own.
 
 pub mod bundled;
-#[expect(
-    dead_code,
-    reason = "the area UI that reads these lands in the next PR of the stack"
-)]
 pub mod dir;
 pub mod gov;
-#[expect(
-    dead_code,
-    reason = "the area UI that reads these lands in the next PR of the stack"
-)]
 mod json;
+mod view;
 
-use super::{Area, AreaId, NotPorted};
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::Ui;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
+
+use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+use bundled::{Flavor, installed_skills};
+use dir::{Overrides, SkillDirRow, SkillView, Switch, rows_from};
+use gov::{SkillRoot, Trust};
+use json::{Value, quote};
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
-    Box::new(NotPorted::new(AreaId::SkillsPlugins))
+    Box::new(SkillsArea::default())
+}
+
+/// A reply landed by an engine callback, read on a later frame.
+#[derive(Debug)]
+enum Msg {
+    Saved(Result<(), String>),
+    Skills(Result<Option<Value>, EngineError>),
+    BuildInfo(Option<Value>),
+    Inspect(Option<Value>),
+    Rescan(String, Option<Value>),
+    Remove(String, Option<Value>),
+    Analyze(Option<Value>),
+    Draft(usize, Option<Value>),
+}
+
+type Inbox = Arc<Mutex<Vec<Msg>>>;
+
+/// Where the directory list stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum Load {
+    /// Never loaded: the cold first open shows "Loading skills...".
+    #[default]
+    Cold,
+    /// A load is in flight over a cached list: the "updating..." chip shows.
+    Updating,
+    /// The last load finished.
+    Ready,
+    /// The last load failed; the cached list (if any) still shows.
+    Failed(String),
+}
+
+/// The inspect modal (`#skInspectModal`).
+#[derive(Debug, Clone, PartialEq)]
+enum Inspect {
+    Loading(String),
+    Shown(InspectView),
+}
+
+/// `SkillInspectView`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InspectView {
+    pub(crate) ok: bool,
+    pub(crate) name: String,
+    pub(crate) root: Option<SkillRoot>,
+    pub(crate) trust: Option<Trust>,
+    pub(crate) body: Option<String>,
+    pub(crate) resources: Vec<(String, Vec<String>)>,
+    pub(crate) provenance: Option<String>,
+    pub(crate) reason: Option<String>,
+}
+
+impl InspectView {
+    fn failed(name: &str, reason: &str) -> Self {
+        Self {
+            ok: false,
+            name: name.to_owned(),
+            root: None,
+            trust: None,
+            body: None,
+            resources: Vec::new(),
+            provenance: None,
+            reason: Some(reason.to_owned()),
+        }
+    }
+
+    fn from_value(name: &str, v: Option<&Value>) -> Self {
+        let Some(v) = v else {
+            return Self::failed(name, "unavailable");
+        };
+        let opt = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        Self {
+            ok: v.get("ok").and_then(Value::as_bool) == Some(true),
+            name: opt("name").unwrap_or_else(|| name.to_owned()),
+            root: v
+                .get("root")
+                .and_then(Value::as_str)
+                .and_then(SkillRoot::parse),
+            trust: v
+                .get("trust")
+                .and_then(Value::as_str)
+                .and_then(Trust::parse),
+            body: opt("body"),
+            resources: v
+                .get("resources")
+                .and_then(Value::as_array)
+                .unwrap_or_default()
+                .iter()
+                .map(|r| {
+                    let files = r
+                        .get("files")
+                        .and_then(Value::as_array)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                    (r.str_or_empty("dir"), files)
+                })
+                .collect(),
+            provenance: opt("provenance").filter(|p| !p.is_empty()),
+            reason: opt("reason"),
+        }
+    }
+}
+
+/// Skill Studio's time window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Window {
+    #[default]
+    Today,
+    Week,
+}
+
+impl Window {
+    fn wire(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+            Self::Week => "week",
+        }
+    }
+}
+
+/// One Skill Studio candidate card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) rationale: Option<String>,
+    pub(crate) body: String,
+    pub(crate) codified: bool,
+    pub(crate) busy: bool,
+}
+
+/// What the Studio body shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum StudioBody {
+    #[default]
+    Intro,
+    Analyzing(Window),
+    Empty(Option<String>),
+    Candidates(String, Vec<Candidate>),
+}
+
+/// The Skill Studio modal (`#skStudioModal`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Studio {
+    window: Window,
+    body: StudioBody,
+}
+
+/// A pending Remove confirmation (the TS confirm toast with Remove and Cancel actions).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Confirm {
+    name: String,
+}
+
+/// The Skills directory overlay.
+#[derive(Debug, Default)]
+pub struct SkillsArea {
+    inbox: Inbox,
+    discovered: Option<Vec<SkillView>>,
+    load: Load,
+    rows: Vec<SkillDirRow>,
+    overrides: Overrides,
+    /// `native_body` of the overrides the engine last accepted (`syncedNativeOverrides`).
+    synced: Option<String>,
+    /// A toggle in flight: `(key, trust, previous)`, rolled back if the save fails.
+    toggling: Option<(String, Trust, Switch)>,
+    flavor: Flavor,
+    inspect: Option<Inspect>,
+    studio: Option<Studio>,
+    confirm: Option<Confirm>,
+    last_frame: Option<u64>,
+}
+
+impl SkillsArea {
+    /// The rows the directory draws now.
+    pub fn rows(&self) -> &[SkillDirRow] {
+        &self.rows
+    }
+
+    fn send(
+        &self,
+        ctx: &AreaCtx<'_>,
+        call: EngineCall,
+        wrap: impl FnOnce(Result<String, EngineError>) -> Msg + Send + 'static,
+    ) {
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            call,
+            Box::new(move |r| {
+                inbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(wrap(r));
+            }),
+        );
+    }
+
+    /// `renderSkills`: paint the cached list with the chip (or the cold loading line), then
+    /// `loadSkills` (sync native overrides, then `GET /api/skills`).
+    fn refresh(&mut self, ctx: &AreaCtx<'_>) {
+        self.load = if self.discovered.is_some() {
+            Load::Updating
+        } else {
+            Load::Cold
+        };
+        self.sync_then_list(ctx);
+    }
+
+    fn sync_then_list(&mut self, ctx: &AreaCtx<'_>) {
+        let body = self.overrides.native_body();
+        if self.synced.as_deref() == Some(body.as_str()) {
+            self.send(ctx, EngineCall::get("/api/skills"), |r| {
+                Msg::Skills(r.map(|b| Value::envelope_data(&b)))
+            });
+        } else {
+            self.send(ctx, EngineCall::post("/api/skills", body), |r| {
+                Msg::Saved(save_result(r))
+            });
+        }
+    }
+
+    fn recompose(&mut self) {
+        self.rows = rows_from(
+            self.discovered.as_deref().unwrap_or_default(),
+            self.flavor,
+            &self.overrides,
+        );
+    }
+
+    fn on_msg(&mut self, msg: Msg, ctx: &AreaCtx<'_>) {
+        match msg {
+            Msg::Saved(Ok(())) => {
+                self.synced = Some(self.overrides.native_body());
+                self.toggling = None;
+                self.send(ctx, EngineCall::get("/api/skills"), |r| {
+                    Msg::Skills(r.map(|b| Value::envelope_data(&b)))
+                });
+            }
+            Msg::Saved(Err(why)) => {
+                if let Some((key, trust, previous)) = self.toggling.take() {
+                    self.overrides.switch(&key, trust, previous);
+                    self.recompose();
+                    ctx.toast(
+                        ToastOpts::new("Skill setting not saved", format!("Error: {why}"))
+                            .tone(ToastTone::Warn)
+                            .timeout(4000.0),
+                    );
+                    self.load = Load::Ready;
+                } else {
+                    self.load = Load::Failed(format!("Skill settings not saved: {why}"));
+                }
+            }
+            Msg::Skills(r) => {
+                match r {
+                    // `getData` turns any failure into null and the list into `[]`.
+                    Ok(data) => {
+                        self.discovered =
+                            Some(data.as_ref().map(SkillView::list_from).unwrap_or_default());
+                        self.load = Load::Ready;
+                    }
+                    Err(e) => {
+                        self.load = Load::Failed(e.to_string());
+                    }
+                }
+                self.recompose();
+            }
+            Msg::BuildInfo(v) => {
+                let creator = v
+                    .as_ref()
+                    .and_then(|v| v.get("creatorBuild"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                let flavor = if creator {
+                    Flavor::Creator
+                } else {
+                    Flavor::Agent
+                };
+                if flavor != self.flavor {
+                    self.flavor = flavor;
+                    self.recompose();
+                }
+            }
+            Msg::Inspect(v) => {
+                if let Some(Inspect::Loading(name)) = &self.inspect {
+                    self.inspect = Some(Inspect::Shown(InspectView::from_value(name, v.as_ref())));
+                }
+            }
+            Msg::Rescan(name, v) => {
+                if let Some(v) = v {
+                    ctx.toast(rescan_toast(&name, &v));
+                }
+                self.refresh(ctx);
+            }
+            Msg::Remove(name, v) => {
+                let ok = v
+                    .as_ref()
+                    .and_then(|v| v.get("ok"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                if ok {
+                    ctx.toast(
+                        ToastOpts::new(format!("Removed: {name}"), "The skill folder was deleted.")
+                            .timeout(2600.0),
+                    );
+                } else {
+                    let reason = v
+                        .as_ref()
+                        .and_then(|v| v.get("reason"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("unavailable")
+                        .to_owned();
+                    ctx.toast(
+                        ToastOpts::new(format!("Could not remove {name}"), reason)
+                            .tone(ToastTone::Warn)
+                            .timeout(3200.0),
+                    );
+                }
+                self.refresh(ctx);
+            }
+            Msg::Analyze(v) => {
+                if let Some(studio) = &mut self.studio {
+                    studio.body = studio_body(v.as_ref());
+                }
+            }
+            Msg::Draft(i, v) => self.on_draft(i, v.as_ref(), ctx),
+        }
+    }
+
+    fn on_draft(&mut self, i: usize, v: Option<&Value>, ctx: &AreaCtx<'_>) {
+        let Some(Studio {
+            body: StudioBody::Candidates(_, cands),
+            ..
+        }) = &mut self.studio
+        else {
+            return;
+        };
+        let Some(c) = cands.get_mut(i) else { return };
+        c.busy = false;
+        if v.and_then(|v| v.get("ok")).and_then(Value::as_bool) == Some(true) {
+            c.codified = true;
+            ctx.toast(
+                ToastOpts::new(
+                    format!("Codified: {}", c.name),
+                    "Scanned clean + saved. It's in your Skills directory (untrusted until you re-scan).",
+                )
+                .timeout(3400.0),
+            );
+            self.refresh(ctx);
+        } else {
+            let reason = v
+                .and_then(|v| v.get("reason"))
+                .and_then(Value::as_str)
+                .filter(|r| !r.is_empty())
+                .unwrap_or("flagged by the scanner - not saved.")
+                .to_owned();
+            ctx.toast(
+                ToastOpts::new(format!("Blocked: {}", c.name), reason)
+                    .tone(ToastTone::Warn)
+                    .timeout(3800.0),
+            );
+        }
+    }
+
+    fn act(&mut self, act: view::Act, ctx: &AreaCtx<'_>) {
+        use view::Act;
+        match act {
+            Act::Toggle(i) => {
+                let Some(r) = self.rows.get(i) else { return };
+                let (key, trust) = (r.key.clone(), r.trust);
+                let previous = self.overrides.state(&key, trust);
+                self.overrides.switch(&key, trust, previous.flip());
+                self.toggling = Some((key, trust, previous));
+                self.recompose();
+                self.sync_then_list(ctx);
+            }
+            Act::Inspect(i) => self.open_inspect(i, ctx),
+            Act::Rescan(i) => {
+                let Some(r) = self.rows.get(i) else { return };
+                let name = r.name.clone();
+                self.send(ctx, name_call("/api/skills/rescan", &name), move |r| {
+                    Msg::Rescan(name, data_of(r))
+                });
+            }
+            Act::AskRemove(i) => {
+                if let Some(r) = self.rows.get(i) {
+                    self.confirm = Some(Confirm {
+                        name: r.name.clone(),
+                    });
+                }
+            }
+            Act::Remove => {
+                if let Some(Confirm { name }) = self.confirm.take() {
+                    self.send(ctx, name_call("/api/skills/remove", &name), move |r| {
+                        Msg::Remove(name, data_of(r))
+                    });
+                }
+            }
+            Act::CancelRemove => self.confirm = None,
+            Act::OpenStudio => {
+                if self.studio.is_none() {
+                    self.studio = Some(Studio::default());
+                }
+            }
+            Act::CloseInspect => self.inspect = None,
+            Act::CloseStudio => self.studio = None,
+            Act::Window(w) => {
+                if let Some(s) = &mut self.studio {
+                    s.window = w;
+                }
+            }
+            Act::Analyze => {
+                if let Some(s) = &mut self.studio {
+                    let w = s.window;
+                    s.body = StudioBody::Analyzing(w);
+                    let body = format!("{{\"window\":{}}}", quote(w.wire()));
+                    self.send(
+                        ctx,
+                        EngineCall::post("/api/skill-studio/analyze", body),
+                        |r| Msg::Analyze(data_of(r)),
+                    );
+                }
+            }
+            Act::Codify(i) => self.codify(i, ctx),
+        }
+    }
+
+    /// `openSkillInspect`: bundled bodies come from the inline corpus, the rest from the engine.
+    fn open_inspect(&mut self, i: usize, ctx: &AreaCtx<'_>) {
+        let Some(r) = self.rows.get(i) else { return };
+        if self.inspect.is_some() {
+            return;
+        }
+        if r.root == SkillRoot::Bundled {
+            let s = installed_skills(self.flavor).find(|s| s.command == r.name);
+            self.inspect = Some(Inspect::Shown(s.map_or_else(
+                || InspectView::failed(&r.name, "unknown built-in skill"),
+                |s| InspectView {
+                    ok: true,
+                    name: r.name.clone(),
+                    root: Some(SkillRoot::Bundled),
+                    trust: Some(Trust::Trusted),
+                    body: Some(s.system_prompt.to_owned()),
+                    resources: Vec::new(),
+                    provenance: None,
+                    reason: None,
+                },
+            )));
+        } else {
+            let name = r.name.clone();
+            self.inspect = Some(Inspect::Loading(name.clone()));
+            self.send(ctx, name_call("/api/skills/inspect", &name), |r| {
+                Msg::Inspect(data_of(r))
+            });
+        }
+    }
+
+    /// `runStudioCodify`: sends the edited draft through the engine's gate.
+    fn codify(&mut self, i: usize, ctx: &AreaCtx<'_>) {
+        let Some(Studio {
+            body: StudioBody::Candidates(_, cands),
+            ..
+        }) = &mut self.studio
+        else {
+            return;
+        };
+        let Some(c) = cands.get_mut(i) else { return };
+        if c.codified || c.busy {
+            return;
+        }
+        c.busy = true;
+        let body = format!(
+            "{{\"candidate\":{{\"name\":{},\"description\":{},\"body\":{}}}}}",
+            quote(&c.name),
+            quote(&c.description),
+            quote(&c.body)
+        );
+        self.send(
+            ctx,
+            EngineCall::post("/api/skill-studio/draft", body),
+            move |r| Msg::Draft(i, data_of(r)),
+        );
+    }
+}
+
+/// The JSON body `{"name": <name>}`, posted to `path`.
+fn name_call(path: &str, name: &str) -> EngineCall {
+    EngineCall::post(path, format!("{{\"name\":{}}}", quote(name)))
+}
+
+/// The renderer's `post()`: the envelope's `data`, `None` on any failure.
+fn data_of(r: Result<String, EngineError>) -> Option<Value> {
+    r.ok().and_then(|b| Value::envelope_data(&b))
+}
+
+/// `saveNativeSkillOverrides`: ok only on `{ ok: true }`; otherwise the engine's `error`, else
+/// the fixed fallback text.
+fn save_result(r: Result<String, EngineError>) -> Result<(), String> {
+    const FALLBACK: &str = "Could not save native skill settings";
+    match r {
+        Ok(body) => {
+            let v = json::parse(&body);
+            if v.as_ref()
+                .and_then(|v| v.get("ok"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                Ok(())
+            } else {
+                Err(v
+                    .as_ref()
+                    .and_then(|v| v.get("error"))
+                    .and_then(Value::as_str)
+                    .filter(|e| !e.is_empty())
+                    .unwrap_or(FALLBACK)
+                    .to_owned())
+            }
+        }
+        Err(EngineError::Failed(why)) if !why.is_empty() => Err(why),
+        Err(_) => Err(FALLBACK.to_owned()),
+    }
+}
+
+/// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`, as in the TS.
+fn rescan_toast(name: &str, v: &Value) -> ToastOpts {
+    let blocked = v.get("blocked").and_then(Value::as_bool) == Some(true);
+    let mut desc = format!(
+        "trust = {}",
+        v.get("trust")
+            .and_then(Value::as_str)
+            .unwrap_or("undefined")
+    );
+    if blocked {
+        desc.push_str(" · flagged");
+    }
+    let findings = v.get("findings").and_then(Value::as_f64).unwrap_or(0.0);
+    if findings != 0.0 && !findings.is_nan() {
+        let _ = write!(desc, " · {findings} finding(s)");
+    }
+    let t = ToastOpts::new(format!("Re-scanned: {name}"), desc).timeout(3200.0);
+    if blocked { t.tone(ToastTone::Warn) } else { t }
+}
+
+/// The Studio body after Analyze (`runStudioAnalyze`).
+fn studio_body(v: Option<&Value>) -> StudioBody {
+    let model = v
+        .and_then(|v| v.get("model"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let cands: Vec<Candidate> = v
+        .and_then(|v| v.get("candidates"))
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+        .iter()
+        .map(|c| Candidate {
+            name: c.str_or_empty("name"),
+            description: c.str_or_empty("description"),
+            rationale: c
+                .get("rationale")
+                .and_then(Value::as_str)
+                .filter(|r| !r.is_empty())
+                .map(str::to_owned),
+            body: c.str_or_empty("body"),
+            codified: false,
+            busy: false,
+        })
+        .collect();
+    if cands.is_empty() {
+        // `res ? (model: X) : ""`: a reply without a model still names it, as `undefined`.
+        StudioBody::Empty(v.map(|_| model.unwrap_or_else(|| "undefined".to_owned())))
+    } else {
+        StudioBody::Candidates(model.unwrap_or_else(|| "undefined".to_owned()), cands)
+    }
+}
+
+impl Area for SkillsArea {
+    fn id(&self) -> AreaId {
+        AreaId::SkillsPlugins
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        // A gap in frames means the overlay was closed and is opening again: `openSkills`.
+        let frame = ui.ctx().cumulative_frame_nr();
+        let opened = self.last_frame.is_none_or(|f| frame > f + 1);
+        self.last_frame = Some(frame);
+        if opened {
+            if self.discovered.is_none() {
+                self.send(ctx, EngineCall::get("/api/build-info"), |r| {
+                    Msg::BuildInfo(data_of(r))
+                });
+            }
+            self.recompose();
+            self.refresh(ctx);
+        }
+        // A reply can start the next call (save, then list), and a fake or local engine may answer
+        // at once: drain until nothing new landed.
+        loop {
+            let msgs =
+                std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
+            if msgs.is_empty() {
+                break;
+            }
+            for m in msgs {
+                self.on_msg(m, ctx);
+            }
+        }
+
+        let acts = view::draw(
+            ui,
+            ctx,
+            &mut view::State {
+                rows: &self.rows,
+                load: &self.load,
+                confirm: self.confirm.as_ref().map(|c| c.name.as_str()),
+                inspect: self.inspect.as_ref(),
+                studio: self.studio.as_mut(),
+            },
+        );
+        for a in acts {
+            self.act(a, ctx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescan_toast_keeps_undefined_trust() {
+        let t = rescan_toast(
+            "x",
+            &json::parse(r#"{"blocked":true,"findings":2}"#).expect("json"),
+        );
+        assert_eq!(t.title, "Re-scanned: x");
+        assert_eq!(t.desc, "trust = undefined · flagged · 2 finding(s)");
+        assert_eq!(t.tone, ToastTone::Warn);
+        let t = rescan_toast(
+            "x",
+            &json::parse(r#"{"trust":"trusted","findings":0}"#).expect("json"),
+        );
+        assert_eq!(t.desc, "trust = trusted");
+    }
+
+    #[test]
+    fn save_result_reads_engine_error() {
+        assert_eq!(
+            save_result(Ok(r#"{"ok":true,"data":{"changed":false}}"#.into())),
+            Ok(())
+        );
+        assert_eq!(
+            save_result(Ok(
+                r#"{"ok":false,"error":"Stop the active turn before changing native skills."}"#
+                    .into()
+            )),
+            Err("Stop the active turn before changing native skills.".into())
+        );
+        assert_eq!(
+            save_result(Err(EngineError::NotStarted)),
+            Err("Could not save native skill settings".into())
+        );
+    }
 }
