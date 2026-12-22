@@ -416,14 +416,25 @@ fn save_reply_toasts_after_the_panel_closed() {
     h.run();
     h.get_by_label("Save automation").click();
     h.run();
+    // A second save before either answers: both answers must toast.
+    h.get_by_label("Save automation").click();
+    h.run();
     h.key_press(Key::Escape);
     h.run();
     assert!(h.query_by_label("Scheduled automations").is_none());
     drop(h);
     let held = std::mem::take(&mut *engine.0.lock().expect("lock"));
+    let mut posts = 0;
     for (call, reply) in held {
         let body = match call.method {
-            Method::Post => r#"{"ok":true,"data":{}}"#,
+            Method::Post => {
+                posts += 1;
+                if posts == 1 {
+                    r#"{"ok":false,"error":"invalid cadence"}"#
+                } else {
+                    r#"{"ok":true,"data":{}}"#
+                }
+            }
             _ => r#"{"ok":true,"data":[]}"#,
         };
         reply(Ok(body.to_owned()));
@@ -439,7 +450,7 @@ fn save_reply_toasts_after_the_panel_closed() {
         .into_iter()
         .map(|t| t.title)
         .collect();
-    assert_eq!(titles, ["Automation saved"]);
+    assert_eq!(titles, ["Could not save", "Automation saved"]);
 }
 
 #[test]
@@ -458,4 +469,45 @@ fn empty_failed_and_esc_close() {
     let mut h = harness("lucid-dark", WIDE, None);
     open_panel(&mut h);
     h.get_by_label_contains("Could not read the automations.");
+}
+
+#[test]
+fn goal_keeps_its_line_breaks() {
+    let mut h = harness("lucid-dark", WIDE, Some(AUTOMATIONS));
+    open_panel(&mut h);
+    h.get_by_label("Goal").focus();
+    h.run();
+    h.get_by_label("Goal").type_text("Audit deps");
+    h.key_press(Key::Enter);
+    h.get_by_label("Goal").type_text("then file issues");
+    h.run();
+    h.get_by_label("Save automation").click();
+    h.run();
+    let (_, body) = posts(&h).pop().expect("post");
+    assert!(
+        body.contains(r#""goal":"Audit deps\nthen file issues""#),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_long_automation_list_scrolls_to_its_last_row() {
+    let rows: Vec<String> = (0..40)
+        .map(|n| {
+            format!(
+                r#"{{"id":"r{n}","goal":"Automation {n}","cadence":{{"kind":"interval","everyMin":60}},"enabled":false,"createdAt":0}}"#
+            )
+        })
+        .collect();
+    let body: &'static str =
+        Box::leak(format!(r#"{{"ok":true,"data":[{}]}}"#, rows.join(",")).into_boxed_str());
+    let mut h = harness("lucid-dark", NARROW, Some(body));
+    open_panel(&mut h);
+    h.get_by_label("Automation 39").scroll_to_me();
+    h.run();
+    let last = h.get_by_label("Automation 39").rect();
+    assert!(
+        last.bottom() <= NARROW.y,
+        "the last row sits below the window: {last:?}"
+    );
 }

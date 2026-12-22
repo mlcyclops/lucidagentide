@@ -8,7 +8,7 @@ use egui::{Button, Color32, Frame, Id, Margin, RichText, Ui, vec2};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::tooltip;
 
-use super::lane_shots::{LaneShot, decoded_len, is_lane_shot_url, lane_shots};
+use super::lane_shots::{LaneShot, decoded_len, lane_shots};
 
 // Deliberate: a thumb is a text button (title and size), not the TS 96x60 `<img>` tile.
 // lucid-ui has no image decoder (no `image` crate; the kit's `egui_extras` is built without
@@ -66,7 +66,7 @@ pub(super) fn strip(shots: &[LaneShot], lane_name: &str) -> Option<Strip> {
         .iter()
         .enumerate()
         .rev()
-        .filter(|(_, s)| is_lane_shot_url(&s.data_url))
+        // The store took only raster data URLs (`record_lane_shot`), so no per-frame recheck.
         .map(|(index, s)| {
             let title = if s.title.is_empty() {
                 "Preview"
@@ -99,10 +99,14 @@ fn open_id() -> Id {
     Id::unique("fleet-lane-shot-open")
 }
 
-/// Takes the "open the preview" a thumb press asked for this frame.
-pub(in crate::areas::fleet) fn take_open(ctx: &egui::Context) -> bool {
-    ctx.data_mut(|d| d.remove_temp::<bool>(open_id()))
-        .unwrap_or(false)
+/// Asks to open the preview of `lane_id` (`deps.open(id, ...)` in `preview_chip.ts`).
+fn request_open(ctx: &egui::Context, lane_id: &str) {
+    ctx.data_mut(|d| d.insert_temp(open_id(), lane_id.to_owned()));
+}
+
+/// Takes the lane whose preview a thumb press asked to open this frame.
+pub(in crate::areas::fleet) fn take_open(ctx: &egui::Context) -> Option<String> {
+    ctx.data_mut(|d| d.remove_temp::<String>(open_id()))
 }
 
 /// Draws the strip for `lane_id` on its card, nothing when the lane has no pictures.
@@ -143,7 +147,7 @@ pub(in crate::areas::fleet) fn draw(ui: &mut Ui, p: &Palette, lane_id: &str, lan
                     ui.ctx()
                         .accesskit_node_builder(b.id, |n| n.set_label(t.name.as_str()));
                     if tooltip(b, &t.tip).clicked() {
-                        ui.ctx().data_mut(|d| d.insert_temp(open_id(), true));
+                        request_open(ui.ctx(), lane_id);
                     }
                 }
             });
@@ -189,11 +193,32 @@ mod tests {
     }
 
     #[test]
-    fn skips_non_raster_and_names_this_agent() {
-        let s = strip(&[shot(1, OK), shot(2, "javascript:alert(1)")], " ").expect("strip");
-        assert_eq!(s.thumbs.len(), 1);
-        assert_eq!(s.thumbs[0].index, 0);
+    fn names_this_agent_when_unnamed() {
+        let s = strip(&[shot(1, OK)], " ").expect("strip");
         assert_eq!(s.count, "1 preview snapshot");
         assert!(s.thumbs[0].name.ends_with("from this agent"));
+    }
+
+    #[test]
+    fn a_thumb_press_names_its_lane() {
+        use crate::areas::fleet::shots::lane_shots::record_lane_shot;
+        use egui_kittest::kittest::Queryable;
+        for lane in ["strip-open-a", "strip-open-b"] {
+            record_lane_shot(LaneShot {
+                lane_id: lane.into(),
+                title: format!("{lane}.html"),
+                ..shot(1, OK)
+            });
+        }
+        let p = lucid_ui_kit::theme::palette("lucid-dark").expect("theme");
+        let mut h = egui_kittest::Harness::builder().build_ui(|ui| {
+            draw(ui, p, "strip-open-a", "A");
+            draw(ui, p, "strip-open-b", "B");
+        });
+        h.run();
+        h.get_by_label("Open the preview: strip-open-b.html, from B")
+            .click();
+        h.step();
+        assert_eq!(take_open(&h.ctx).as_deref(), Some("strip-open-b"));
     }
 }

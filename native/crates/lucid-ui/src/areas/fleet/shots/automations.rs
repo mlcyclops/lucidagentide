@@ -231,8 +231,8 @@ const RUN_W: f32 = 72.0;
 struct Inbox {
     /// A list read answered.
     list: Option<Loaded>,
-    /// A create answered: saved or not.
-    saved: Option<bool>,
+    /// Creates that answered since the last frame, saved or not, in arrival order.
+    saved: Vec<bool>,
     /// A write landed: read the list again.
     reload: bool,
     /// The newest list read asked; an older reply landing late is dropped.
@@ -311,7 +311,7 @@ impl Automations {
             Box::new(move |r| {
                 let mut i = lock(&inbox);
                 if create {
-                    i.saved = Some(r.as_deref().is_ok_and(is_ok));
+                    i.saved.push(r.as_deref().is_ok_and(is_ok));
                 }
                 i.reload = true;
                 repaint.request_repaint();
@@ -328,21 +328,23 @@ impl Automations {
     /// button.
     pub(in crate::areas::fleet) fn show(&mut self, ui: &Ui, p: &Palette, ctx: &AreaCtx<'_>) {
         // A create's answer toasts even when the panel closed meanwhile, as in the TS.
-        let saved = lock(&self.inbox).saved.take();
-        match saved {
-            Some(true) => ctx.toast(
-                ToastOpts::new(
-                    "Automation saved",
-                    "It's disabled until you enable it below.",
-                )
-                .timeout(2600.0),
-            ),
-            Some(false) => ctx.toast(
-                ToastOpts::new("Could not save", "Check the goal and schedule.")
-                    .tone(ToastTone::Warn)
+        let saved = std::mem::take(&mut lock(&self.inbox).saved);
+        for ok in saved {
+            if ok {
+                ctx.toast(
+                    ToastOpts::new(
+                        "Automation saved",
+                        "It's disabled until you enable it below.",
+                    )
                     .timeout(2600.0),
-            ),
-            None => {}
+                );
+            } else {
+                ctx.toast(
+                    ToastOpts::new("Could not save", "Check the goal and schedule.")
+                        .tone(ToastTone::Warn)
+                        .timeout(2600.0),
+                );
+            }
         }
         if !self.open {
             if std::mem::take(&mut self.refocus)
@@ -387,7 +389,14 @@ impl Automations {
             self.form(ui, ctx, &egui_ctx);
             ui.separator();
             ui.add(Label::new(RichText::new("Scheduled automations").strong()).selectable(false));
-            self.rows(ui, p, ctx, &egui_ctx);
+            // The list scrolls, so every row stays reachable however many there are.
+            let cap = (ui.ctx().content_rect().height() * 0.45).max(120.0);
+            // Both bounds: egui's default minimum (64) would otherwise cut a short list.
+            egui::ScrollArea::vertical()
+                .min_scrolled_height(cap)
+                .max_height(cap)
+                .auto_shrink([false, true])
+                .show(ui, |ui| self.rows(ui, p, ctx, &egui_ctx));
             close
         });
         if resp.inner || resp.should_close() {
@@ -399,7 +408,9 @@ impl Automations {
 
     fn form(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
         let goal = ui.add(
-            TextEdit::singleline(&mut self.form.goal)
+            // A text area, as `#goalGoal`: pasted line breaks reach the engine.
+            TextEdit::multiline(&mut self.form.goal)
+                .desired_rows(2)
                 .hint_text("Goal for the loop to pursue")
                 .desired_width(ui.available_width()),
         );
