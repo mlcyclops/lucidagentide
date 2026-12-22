@@ -82,7 +82,7 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
         .show(ui, |ui| body(ui, p, f, &live));
 }
 
-fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     ui.horizontal(|ui| {
         ui.add(Label::new(RichText::new("LUCID Fleet").strong().size(14.0)).selectable(false));
         let hr = ui.horizontal(|ui| {
@@ -103,6 +103,7 @@ fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
             )
             .on_disabled_hover_text(NOT_YET);
         }
+        super::builder::entry(ui, &mut f.builder);
     });
 }
 

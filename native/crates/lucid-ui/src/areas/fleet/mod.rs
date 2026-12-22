@@ -8,6 +8,7 @@
 //! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
 //! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
+pub mod builder;
 mod headroom;
 mod model;
 pub mod status;
@@ -56,6 +57,8 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// The Agent Builder, opened from the header.
+    builder: builder::Builder,
 }
 
 #[derive(Debug, Default)]
@@ -153,6 +156,10 @@ impl Area for FleetArea {
         self.poll(now, ctx);
         self.land();
         ui.ctx().request_repaint_after(POLL);
+        if self.fleet.builder.open {
+            self.fleet.builder.ui(ui, ctx);
+            return;
+        }
         view::draw(ui, ctx.palette(), &mut self.fleet);
     }
 }
