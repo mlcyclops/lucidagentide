@@ -3,7 +3,7 @@
 //
 // Encodings (JSON cannot carry these): a non-finite or negative-zero f64 is {"$":"NaN"|"Infinity"|"-Infinity"|"-0"}.
 // Instants are epoch milliseconds (numbers). Sets are sorted arrays. Each cron case names an IANA zone;
-// gen.ts sets process.env.TZ to it before calling the TS code, Rust uses chrono-tz for the same name.
+// gen.ts sets process.env.TZ to it before calling the TS code, Rust uses jiff's bundled tzdb for the same name.
 import { describeCron, firesBetween, nextFire, parseCron } from "../../../../desktop/cron.ts";
 import { addTurnSpend, normalizeBudget, overBudget } from "../../../../desktop/loop_budget.ts";
 import { estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../../../../desktop/loop_estimate.ts";
