@@ -10,6 +10,7 @@
 
 mod headroom;
 mod model;
+pub mod sched;
 pub mod status;
 mod view;
 mod wire;
@@ -56,6 +57,8 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// The Jobs sheet (scheduled jobs that wake a lane).
+    jobs: sched::JobsSheet,
 }
 
 #[derive(Debug, Default)]
@@ -154,6 +157,7 @@ impl Area for FleetArea {
         self.land();
         ui.ctx().request_repaint_after(POLL);
         view::draw(ui, ctx.palette(), &mut self.fleet);
+        self.fleet.jobs.show(ui, ctx);
     }
 }
 

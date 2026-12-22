@@ -82,7 +82,7 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
         .show(ui, |ui| body(ui, p, f, &live));
 }
 
-fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     ui.horizontal(|ui| {
         ui.add(Label::new(RichText::new("LUCID Fleet").strong().size(14.0)).selectable(false));
         let hr = ui.horizontal(|ui| {
@@ -94,6 +94,7 @@ fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
             }
         });
         tooltip(hr.response, HEADROOM_TIP);
+        f.jobs.header_button(ui);
         // "Next that needs you (N)", shown only when N > 0. Jumping arrives with the write side.
         let n = live.iter().filter(|a| a.needs).count();
         if n > 0 {
