@@ -160,8 +160,8 @@ pub enum BoardLayout {
     Focus,
     /// Free placement.
     Free,
-    /// A layout this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A layout this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 

@@ -306,3 +306,23 @@ async fn a_hung_engine_is_a_transport_or_timeout_error_not_a_panic() {
     let res = client(&s).dev().await;
     assert!(res.is_err(), "a closed socket must surface as an error");
 }
+
+#[tokio::test]
+async fn dev_view_reads_turns_blocks_and_netdiag() {
+    let s = Server::start(|_| {
+        Reply::Json(200, json!({ "ok": true, "data": {
+            "enabled": true, "snapshot": null,
+            "blocks": { "quarantined": [], "approved": [], "total": 0 },
+            "turns": [{ "id": "t", "sessionId": "s", "seq": 1, "role": "user", "sanitized": "hi", "rawSha256": "ab", "trust": "trusted", "at": "now" }],
+            "netdiag": { "watching": true, "platform": "linux", "supported": true, "ports": [1455], "probes": [{ "port": 1455, "state": "open" }],
+                "listeners": [], "connections": [], "dns": [], "events": [{ "at": 1, "kind": "probe", "text": "x" }], "startedAt": null },
+            "future": 1
+        } }))
+    })
+    .await;
+    let v = client(&s).dev().await.expect("read").expect("data");
+    assert_eq!(v.turns[0].raw_sha256, "ab");
+    let n = v.netdiag.expect("netdiag");
+    assert_eq!(n.probes[0].state, "open");
+    assert_eq!(n.started_at, None);
+}

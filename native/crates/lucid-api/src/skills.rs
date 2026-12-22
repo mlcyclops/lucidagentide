@@ -18,8 +18,8 @@ pub enum McpTransport {
     Http,
     /// Server-sent events.
     Sse,
-    /// A transport this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A transport this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -87,7 +87,7 @@ pub enum SkillRoot {
     /// A registry.
     Registry,
     /// A root this client does not know.
-    #[serde(other, skip_serializing)]
+    #[serde(other)]
     Unknown,
 }
 
@@ -105,7 +105,7 @@ pub enum TrustLabel {
     /// Blocked.
     Quarantined,
     /// A label this client does not know.
-    #[serde(other, skip_serializing)]
+    #[serde(other)]
     Unknown,
 }
 
@@ -241,8 +241,8 @@ pub enum SkillStudioWindow {
     Today,
     /// The last week.
     Week,
-    /// A window this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A window this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -327,7 +327,7 @@ pub enum PluginKind {
     /// A world.
     World,
     /// A kind this client does not know.
-    #[serde(other, skip_serializing)]
+    #[serde(other)]
     Unknown,
 }
 
@@ -780,8 +780,8 @@ pub enum WhitelistKind {
     Domain,
     /// An IP address or range.
     Ip,
-    /// A kind this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -794,8 +794,8 @@ pub enum WhitelistZone {
     Internal,
     /// External network.
     External,
-    /// A zone this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A zone this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -810,8 +810,8 @@ pub enum WhitelistScope {
     Project,
     /// One loop.
     Loop,
-    /// A scope this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A scope this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -980,6 +980,41 @@ impl Client {
     pub async fn mcp_toggle(&self, id: &str, enabled: bool) -> Result<Option<Value>, ApiError> {
         self.post_data("/api/mcp/toggle", &json!({ "id": id, "enabled": enabled }))
             .await
+    }
+
+    /// Persist native skill governance (`saveNativeSkillOverrides`). Unlike the fail-soft reads, a failed save is
+    /// an error, so the caller can block.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Refused`] with the engine's words (or "Could not save native skill settings") when the
+    /// answer is not 2xx or not `ok`; transport and decode errors as [`Client::get_data`].
+    pub async fn save_native_skill_overrides(
+        &self,
+        overrides: &std::collections::BTreeMap<String, bool>,
+    ) -> Result<(), ApiError> {
+        #[derive(Deserialize)]
+        struct Saved {
+            ok: Option<bool>,
+            error: Option<String>,
+        }
+        let res = self
+            .post("/api/skills", &json!({ "overrides": overrides }))?
+            .send()
+            .await
+            .map_err(ApiError::from_reqwest)?;
+        let status_ok = res.status().is_success();
+        let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
+        // `response.json()` of a null body is null, which the bridge then reads as a failure.
+        let saved: Option<Saved> = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        match saved {
+            Some(Saved { ok: Some(true), .. }) if status_ok => Ok(()),
+            s => Err(ApiError::Refused(
+                s.and_then(|s| s.error)
+                    .filter(|e| !e.is_empty())
+                    .unwrap_or_else(|| "Could not save native skill settings".to_owned()),
+            )),
+        }
     }
 
     /// The skill directory (`skills`).

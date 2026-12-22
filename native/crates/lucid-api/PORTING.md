@@ -60,194 +60,194 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 
 | bridge.ts | Rust | Status |
 | --- | --- | --- |
-| `AccountsSnapshot` |  | todo |
-| `AgentFolderView` |  | todo |
-| `AgentRunReply` |  | todo |
-| `AgentTemplateInfo` |  | todo |
-| `AgentsInitResult` |  | todo |
-| `ApprovalScope` |  | todo |
-| `ArchivePolicyState` |  | todo |
+| `AccountsSnapshot` | `providers::AccountsSnapshot` | ported |
+| `AgentFolderView` | `agents::AgentFolderView` | ported |
+| `AgentRunReply` | `agents::AgentRunReply` | ported |
+| `AgentTemplateInfo` | `agents::AgentTemplateInfo` | ported |
+| `AgentsInitResult` | `workspace::AgentsInitResult` | ported |
+| `ApprovalScope` | `fleet::ApprovalScope` | ported |
+| `ArchivePolicyState` | `sessions::ArchivePolicyState` | ported |
 | `ArchivePolicyView` |  | todo |
 | `ArchiveRunView` |  | todo |
-| `Attribution` |  | todo |
-| `AuthStatus` |  | todo |
-| `Automation` |  | todo |
-| `AutomationSpec` |  | todo |
-| `BlockRecord` |  | todo |
-| `BrowserRelayInstallView` |  | todo |
-| `BrowserRelayStatusView` |  | todo |
-| `BrowserStatusView` |  | todo |
+| `Attribution` | `settings::Attribution` | ported |
+| `AuthStatus` | `providers::AuthStatus` | ported |
+| `Automation` | `agents::Automation` | ported |
+| `AutomationSpec` | `agents::AutomationSpec` | ported |
+| `BlockRecord` | `security::BlockRecord` | ported |
+| `BrowserRelayInstallView` | `remote::BrowserRelayInstallView` | ported |
+| `BrowserRelayStatusView` | `remote::BrowserRelayStatusView` | ported |
+| `BrowserStatusView` | `remote::BrowserStatusView` | ported |
 | `BuildInfoView` |  | todo |
-| `Cadence` |  | todo |
-| `CheckerModelInfo` |  | todo |
-| `CodeActivity` |  | todo |
-| `CodeGraphView` |  | todo |
+| `Cadence` | `agents::Cadence` | ported |
+| `CheckerModelInfo` | `providers::CheckerModelInfo` | ported |
+| `CodeActivity` | `app::CodeActivity` | ported |
+| `CodeGraphView` | `knowledge::CodeGraphView` | ported |
 | `CollabBindAddress` |  | todo |
-| `CollabGuestFrame` |  | todo |
-| `CollabP2PConfig` |  | todo |
+| `CollabGuestFrame` | `remote::CollabGuestFrame` | ported |
+| `CollabP2PConfig` | `remote::CollabP2PConfig` | ported |
 | `CollabParticipantView` |  | todo |
-| `CollabRelay` |  | todo |
-| `CollabRelayServeStatus` |  | todo |
+| `CollabRelay` | `remote::CollabRelay` | ported |
+| `CollabRelayServeStatus` | `remote::CollabRelayServeStatus` | ported |
 | `CollabSessionHeaderView` |  | todo |
-| `CollabShareStatus` |  | todo |
-| `ConfigOption` |  | todo |
-| `CreatorArtifactView` |  | todo |
-| `CreatorAvatarRenderInput` |  | todo |
-| `CreatorCall` |  | todo |
-| `CreatorGenerateInput` |  | todo |
-| `CreatorLibraryOp` |  | todo |
-| `CreatorModelView` |  | todo |
+| `CollabShareStatus` | `remote::CollabShareStatus` | ported |
+| `ConfigOption` | `providers::ConfigOption` | ported |
+| `CreatorArtifactView` | `creator::CreatorArtifactView` | ported |
+| `CreatorAvatarRenderInput` | `creator::CreatorAvatarRenderInput` | ported |
+| `CreatorCall` | `creator::CreatorCall` | ported |
+| `CreatorGenerateInput` | `creator::CreatorGenerateInput` | ported |
+| `CreatorLibraryOp` | `creator::CreatorLibraryOp` | ported |
+| `CreatorModelView` | `creator::CreatorModelView` | ported |
 | `CredMetaView` |  | todo |
-| `DevView` |  | todo |
-| `EditorReadResult` |  | todo |
-| `EditorSaveResult` |  | todo |
-| `EgressPostureView` |  | todo |
-| `ElevenVoiceView` |  | todo |
-| `EmbeddingsConfigView` |  | todo |
-| `EvalReportResult` |  | todo |
-| `EvalReportTurn` |  | todo |
-| `ExportEvent` |  | todo |
-| `ExportSummary` |  | todo |
-| `FleetGoalReply` |  | todo |
-| `FleetStatusView` |  | todo |
-| `FsList` |  | todo |
-| `GoalDial` |  | todo |
-| `GoalOpts` |  | todo |
-| `GraphEdge` |  | todo |
-| `GraphFact` |  | todo |
-| `GraphNode` |  | todo |
-| `HeadroomStatus` |  | todo |
+| `DevView` | `workspace::DevView` | ported |
+| `EditorReadResult` | `creator::EditorReadResult` | ported |
+| `EditorSaveResult` | `creator::EditorSaveResult` | ported |
+| `EgressPostureView` | `skills::EgressPostureView` | ported |
+| `ElevenVoiceView` | `voice::ElevenVoiceView` | ported |
+| `EmbeddingsConfigView` | `personal::EmbeddingsConfigView` | ported |
+| `EvalReportResult` | `agents::EvalReportResult` | ported |
+| `EvalReportTurn` | `agents::EvalReportTurn` | ported |
+| `ExportEvent` | `personal::ExportEvent` | ported |
+| `ExportSummary` | `personal::ExportSummary` | ported |
+| `FleetGoalReply` | `fleet::FleetGoalReply` | ported |
+| `FleetStatusView` | `fleet::FleetStatusView` | ported |
+| `FsList` | `workspace::FsList` | ported |
+| `GoalDial` | `agents::GoalDial` | ported |
+| `GoalOpts` | `agents::GoalOpts` | ported |
+| `GraphEdge` | `knowledge::GraphEdge` | ported |
+| `GraphFact` | `personal::GraphFact` | ported |
+| `GraphNode` | `knowledge::GraphNode` | ported |
+| `HeadroomStatus` | `providers::HeadroomStatus` | ported |
 | `HistoryExportScope` |  | todo |
 | `HistoryExportView` |  | todo |
 | `HistoryImportView` |  | todo |
-| `HistoryTransferInfo` |  | todo |
-| `ImageEditView` |  | todo |
-| `InstalledPluginView` |  | todo |
+| `HistoryTransferInfo` | `sessions::HistoryTransferInfo` | ported |
+| `ImageEditView` | `creator::ImageEditView` | ported |
+| `InstalledPluginView` | `skills::InstalledPluginView` | ported |
 | `IntelNewsView` |  | todo |
-| `InterjectResult` |  | todo |
-| `JudgmentView` |  | todo |
-| `KbBatchResultView` |  | todo |
-| `KbBlockedView` |  | todo |
-| `KbGraphView` |  | todo |
-| `KbIngestJobView` |  | todo |
-| `KbIngestResultView` |  | todo |
-| `KbIngestStartView` |  | todo |
-| `KbLinkView` |  | todo |
-| `KbPackExportView` |  | todo |
-| `KbPackImportView` |  | todo |
-| `KbPageMetadataView` |  | todo |
-| `KbPageView` |  | todo |
-| `KbRetrieveResultView` |  | todo |
-| `KbRetrievedItemView` |  | todo |
-| `KeyVaultStatus` |  | todo |
+| `InterjectResult` | `fleet::InterjectResult` | ported |
+| `JudgmentView` | `agents::JudgmentView` | ported |
+| `KbBatchResultView` | `knowledge::KbBatchResultView` | ported |
+| `KbBlockedView` | `knowledge::KbBlockedView` | ported |
+| `KbGraphView` | `knowledge::KbGraphView` | ported |
+| `KbIngestJobView` | `knowledge::KbIngestJobView` | ported |
+| `KbIngestResultView` | `knowledge::KbIngestResultView` | ported |
+| `KbIngestStartView` | `knowledge::KbIngestStartView` | ported |
+| `KbLinkView` | `knowledge::KbLinkView` | ported |
+| `KbPackExportView` | `knowledge::KbPackExportView` | ported |
+| `KbPackImportView` | `knowledge::KbPackImportView` | ported |
+| `KbPageMetadataView` | `knowledge::KbPageMetadataView` | ported |
+| `KbPageView` | `knowledge::KbPageView` | ported |
+| `KbRetrieveResultView` | `knowledge::KbRetrieveResultView` | ported |
+| `KbRetrievedItemView` | `knowledge::KbRetrievedItemView` | ported |
+| `KeyVaultStatus` | `providers::KeyVaultStatus` | ported |
 | `KgDeviceReply` |  | todo |
 | `KgDeviceStatus` |  | todo |
-| `KgListItemView` |  | todo |
-| `KgListView` |  | todo |
-| `KgwSystemView` |  | todo |
-| `LaneEvent` |  | todo |
-| `LaneImage` |  | todo |
-| `LaneStatus` |  | todo |
-| `LaneToolCode` |  | todo |
-| `LaneView` |  | todo |
-| `LoopRunRecord` |  | todo |
-| `LoopRunStats` |  | todo |
-| `LoopScopes` |  | todo |
+| `KgListItemView` | `knowledge::KgListItemView` | ported |
+| `KgListView` | `knowledge::KgListView` | ported |
+| `KgwSystemView` | `knowledge::KgwSystemView` | ported |
+| `LaneEvent` | `fleet::LaneEvent` | ported |
+| `LaneImage` | `fleet::LaneImage` | ported |
+| `LaneStatus` | `fleet::LaneStatus` | ported |
+| `LaneToolCode` | `fleet::LaneToolCode` | ported |
+| `LaneView` | `fleet::LaneView` | ported |
+| `LoopRunRecord` | `agents::LoopRunRecord` | ported |
+| `LoopRunStats` | `agents::LoopRunStats` | ported |
+| `LoopScopes` | `agents::LoopScopes` | ported |
 | `LucidBridge` |  | todo |
-| `ManagedPolicy` |  | todo |
-| `McpCatalogTool` |  | todo |
-| `McpServerStatus` |  | todo |
-| `MemorySnapshot` |  | todo |
-| `ModeOption` |  | todo |
-| `ModeState` |  | todo |
-| `ModelOption` |  | todo |
-| `ModelUsage` |  | todo |
-| `NetDiagView` |  | todo |
-| `NetEventView` |  | todo |
-| `NetSocketView` |  | todo |
-| `OauthLoginWarning` |  | todo |
-| `OfferedAddonView` |  | todo |
-| `OmpCommand` |  | todo |
-| `PersonalGraphData` |  | todo |
-| `PersonalImportEstimate` |  | todo |
-| `PersonalImportJob` |  | todo |
-| `PersonalImportResult` |  | todo |
-| `PersonalImportStart` |  | todo |
+| `ManagedPolicy` | `security::ManagedPolicy` | ported |
+| `McpCatalogTool` | `agents::McpCatalogTool` | ported |
+| `McpServerStatus` | `skills::McpServerStatus` | ported |
+| `MemorySnapshot` | `personal::MemorySnapshot` | ported |
+| `ModeOption` | `providers::ModeOption` | ported |
+| `ModeState` | `providers::ModeState` | ported |
+| `ModelOption` | `providers::ModelOption` | ported |
+| `ModelUsage` | `providers::ModelUsage` | ported |
+| `NetDiagView` | `workspace::NetDiagView` | ported |
+| `NetEventView` | `workspace::NetEventView` | ported |
+| `NetSocketView` | `workspace::NetSocketView` | ported |
+| `OauthLoginWarning` | `providers::OauthLoginWarning` | ported |
+| `OfferedAddonView` | `skills::OfferedAddonView` | ported |
+| `OmpCommand` | `agents::OmpCommand` | ported |
+| `PersonalGraphData` | `personal::PersonalGraphData` | ported |
+| `PersonalImportEstimate` | `personal::PersonalImportEstimate` | ported |
+| `PersonalImportJob` | `personal::PersonalImportJob` | ported |
+| `PersonalImportResult` | `personal::PersonalImportResult` | ported |
+| `PersonalImportStart` | `personal::PersonalImportStart` | ported |
 | `PersonalScopeView` |  | todo |
-| `PersonalStatus` |  | todo |
-| `PickFolderOpts` |  | todo |
-| `PluginActionView` |  | todo |
-| `PluginFileInspectView` |  | todo |
-| `PluginGate` |  | todo |
-| `PluginHealthItem` |  | todo |
-| `PluginHealthView` |  | todo |
-| `PluginInstallView` |  | todo |
-| `PluginKind` |  | todo |
-| `PluginLicenseView` |  | todo |
-| `PluginRepairView` |  | todo |
-| `PluginStartView` |  | todo |
-| `PluginState` |  | todo |
-| `PluginsListView` |  | todo |
-| `PreflightResult` |  | todo |
-| `PreflightSpec` |  | todo |
-| `ProbedLimit` |  | todo |
+| `PersonalStatus` | `personal::PersonalStatus` | ported |
+| `PickFolderOpts` | `workspace::PickFolderOpts` | ported |
+| `PluginActionView` | `skills::PluginActionView` | ported |
+| `PluginFileInspectView` | `skills::PluginFileInspectView` | ported |
+| `PluginGate` | `skills::PluginGate` | ported |
+| `PluginHealthItem` | `skills::PluginHealthItem` | ported |
+| `PluginHealthView` | `skills::PluginHealthView` | ported |
+| `PluginInstallView` | `skills::PluginInstallView` | ported |
+| `PluginKind` | `skills::PluginKind` | ported |
+| `PluginLicenseView` | `skills::PluginLicenseView` | ported |
+| `PluginRepairView` | `skills::PluginRepairView` | ported |
+| `PluginStartView` | `skills::PluginStartView` | ported |
+| `PluginState` | `skills::PluginState` | ported |
+| `PluginsListView` | `skills::PluginsListView` | ported |
+| `PreflightResult` | `agents::PreflightResult` | ported |
+| `PreflightSpec` | `agents::PreflightSpec` | ported |
+| `ProbedLimit` | `providers::ProbedLimit` | ported |
 | `ProfileSettings` | `ProfileSettings` | ported |
-| `ProviderAuth` |  | todo |
-| `ProviderFieldAuth` |  | todo |
-| `ReadinessCheck` |  | todo |
-| `ReadinessReport` |  | todo |
-| `ReleaseCleanupView` |  | todo |
-| `RemoteAgentStatus` |  | todo |
-| `ReportEntry` |  | todo |
-| `ReportRepo` |  | todo |
-| `ReportRepoSelection` |  | todo |
-| `ResultWindowView` |  | todo |
-| `ResumableLoop` |  | todo |
-| `RunStats` |  | todo |
+| `ProviderAuth` | `providers::ProviderAuth` | ported |
+| `ProviderFieldAuth` | `providers::ProviderFieldAuth` | ported |
+| `ReadinessCheck` | `agents::ReadinessCheck` | ported |
+| `ReadinessReport` | `agents::ReadinessReport` | ported |
+| `ReleaseCleanupView` | `workspace::ReleaseCleanupView` | ported |
+| `RemoteAgentStatus` | `agents::RemoteAgentStatus` | ported |
+| `ReportEntry` | `security::ReportEntry` | ported |
+| `ReportRepo` | `security::ReportRepo` | ported |
+| `ReportRepoSelection` | `security::ReportRepoSelection` | ported |
+| `ResultWindowView` | `providers::ResultWindowView` | ported |
+| `ResumableLoop` | `agents::ResumableLoop` | ported |
+| `RunStats` | `agents::RunStats` | ported |
 | `RuntimeFolderView` |  | todo |
 | `SandboxBlockView` |  | todo |
 | `SandboxControlView` |  | todo |
 | `SandboxGrantView` |  | todo |
 | `SandboxStateView` |  | todo |
 | `SandboxStatusView` |  | todo |
-| `SecuritySnapshot` |  | todo |
-| `SessionInfo` |  | todo |
-| `SessionList` |  | todo |
-| `SessionSearch` |  | todo |
+| `SecuritySnapshot` | `security::SecuritySnapshot` | ported |
+| `SessionInfo` | `sessions::SessionInfo` | ported |
+| `SessionList` | `sessions::SessionList` | ported |
+| `SessionSearch` | `sessions::SessionSearch` | ported |
 | `SessionSwitchResult` |  | todo |
-| `SignInCopy` |  | todo |
-| `SkillCandidateView` |  | todo |
-| `SkillImportResult` |  | todo |
-| `SkillInspectView` |  | todo |
-| `SkillRemoveView` |  | todo |
-| `SkillRescanView` |  | todo |
-| `SkillResourceView` |  | todo |
-| `SkillScanView` |  | todo |
-| `SkillStudioAnalyzeView` |  | todo |
-| `SkillView` |  | todo |
-| `SpecRevisionSummary` |  | todo |
-| `StagedLanePromptView` |  | todo |
-| `TimelineEntry` |  | todo |
-| `TimelineKind` |  | todo |
-| `TimelinePage` |  | todo |
-| `TriviaSeedSources` |  | todo |
+| `SignInCopy` | `providers::SignInCopy` | ported |
+| `SkillCandidateView` | `skills::SkillCandidateView` | ported |
+| `SkillImportResult` | `skills::SkillImportResult` | ported |
+| `SkillInspectView` | `skills::SkillInspectView` | ported |
+| `SkillRemoveView` | `skills::SkillRemoveView` | ported |
+| `SkillRescanView` | `skills::SkillRescanView` | ported |
+| `SkillResourceView` | `skills::SkillResourceView` | ported |
+| `SkillScanView` | `skills::SkillScanView` | ported |
+| `SkillStudioAnalyzeView` | `skills::SkillStudioAnalyzeView` | ported |
+| `SkillView` | `skills::SkillView` | ported |
+| `SpecRevisionSummary` | `agents::SpecRevisionSummary` | ported |
+| `StagedLanePromptView` | `fleet::StagedLanePromptView` | ported |
+| `TimelineEntry` | `fleet::TimelineEntry` | ported |
+| `TimelineKind` | `fleet::TimelineKind` | ported |
+| `TimelinePage` | `fleet::TimelinePage` | ported |
+| `TriviaSeedSources` | `app::TriviaSeedSources` | ported |
 | `TriviaSeedView` |  | todo |
-| `TtsEngineView` |  | todo |
-| `TurnView` |  | todo |
-| `UsageLedger` |  | todo |
+| `TtsEngineView` | `voice::TtsEngineView` | ported |
+| `TurnView` | `workspace::TurnView` | ported |
+| `UsageLedger` | `providers::UsageLedger` | ported |
 | `UserRole` | `UserRole` | ported |
-| `VoiceEndpointListView` |  | todo |
-| `VoiceEndpointView` |  | todo |
-| `VoiceListView` |  | todo |
-| `VoiceSettingsView` |  | todo |
-| `WhisperActionView` |  | todo |
-| `WhisperStatusView` |  | todo |
-| `WhisperTierView` |  | todo |
-| `WhitelistEntryView` |  | todo |
-| `WireFrameView` |  | todo |
-| `WorkspaceInfo` |  | todo |
+| `VoiceEndpointListView` | `voice::VoiceEndpointListView` | ported |
+| `VoiceEndpointView` | `voice::VoiceEndpointView` | ported |
+| `VoiceListView` | `voice::VoiceListView` | ported |
+| `VoiceSettingsView` | `voice::VoiceSettingsView` | ported |
+| `WhisperActionView` | `voice::WhisperActionView` | ported |
+| `WhisperStatusView` | `voice::WhisperStatusView` | ported |
+| `WhisperTierView` | `voice::WhisperTierView` | ported |
+| `WhitelistEntryView` | `skills::WhitelistEntryView` | ported |
+| `WireFrameView` | `creator::WireFrameView` | ported |
+| `WorkspaceInfo` | `workspace::WorkspaceInfo` | ported |
 | `WorkspaceProfile` |  | todo |
-| `WorkspacePurpose` |  | todo |
+| `WorkspacePurpose` | `workspace::WorkspacePurpose` | ported |
 | `authHeaders` | `Client` (private `authed`): token header on every call | ported |
 | `bridge` |  | todo |
 | `saveNativeSkillOverrides` |  | todo |
@@ -256,143 +256,143 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 
 | `bridge.<method>` | Family | First route | Rust | Status |
 | --- | --- | --- | --- | --- |
-| `accountAdd` | providers | `/api/accounts/add` | | todo |
-| `accountAfterLimit` | providers | `/api/accounts/after-limit` | | todo |
-| `accountRemove` | providers | `/api/accounts/remove` | | todo |
-| `accountRename` | providers | `/api/accounts/rename` | | todo |
-| `accountSwitch` | providers | `/api/accounts/switch` | | todo |
-| `accounts` | providers | `/api/accounts` | | todo |
-| `addReportRepo` | security | `/api/report/repos/add` | | todo |
-| `agentDelete` | agents | `/api/agent/delete` | | todo |
-| `agentExport` | agents | `/api/agent/export` | | todo |
-| `agentFolderCancel` | agents | `/api/agents/folder/cancel` | | todo |
-| `agentFolderChange` | agents | `/api/agents/folder` | | todo |
-| `agentFolderProgress` | agents | `/api/agents/folder/progress` | | todo |
-| `agentHistory` | agents | `/api/agent/history` | | todo |
-| `agentHistoryRestore` | agents | `/api/agent/history/restore` | | todo |
-| `agentImport` | agents | `/api/agent/import` | | todo |
-| `agentList` | agents | `/api/agent` | | todo |
-| `agentLoad` | agents | `/api/agent` | | todo |
-| `agentMcpTools` | agents | `/api/agent/tools` | | todo |
-| `agentN8nExport` | agents | `/api/agent/n8n-export` | | todo |
-| `agentN8nPush` | agents | `/api/agent/n8n-push` | | todo |
-| `agentRun` | agents | `/api/agent/run` | | todo |
-| `agentRunApprove` | agents | `/api/agent/run/approve` | | todo |
-| `agentSave` | agents | `/api/agent` | | todo |
-| `agentShare` | agents | `/api/agent/share` | | todo |
-| `agentTalk` | knowledge | `/api/agent-talk` | | todo |
-| `agentTemplateUse` | agents | `/api/agent/template-use` | | todo |
-| `agentTemplates` | agents | `/api/agent/templates` | | todo |
-| `agentTrace` | agents | `/api/agent/trace` | | todo |
-| `agentTraces` | agents | `/api/agent/traces` | | todo |
-| `agentTrust` | agents | `/api/agent/trust` | | todo |
-| `agentsInit` | workspace | `/api/workspace/agents-init` | | todo |
-| `applyPersona` | providers | `/api/asksage/persona` | | todo |
-| `arcadeGames` | app | `/api/arcade/games` | | todo |
-| `archiveNow` | sessions | `/api/sessions/archive-now` | | todo |
-| `archivePolicy` | sessions | `/api/sessions/archive-policy` | | todo |
-| `archiveSession` | sessions | `/api/session/archive` | | todo |
-| `archivedSessions` | sessions | `/api/sessions/archived` | | todo |
-| `askLucid` | sessions | `/api/ask-lucid` | | todo |
-| `askLucidWarm` | sessions | `/api/ask-lucid/warm` | | todo |
-| `asksage` | providers | `/api/asksage` | | todo |
-| `asksageDatasets` | providers | `/api/asksage/datasets` | | todo |
-| `asksagePersonas` | providers | `/api/asksage/personas` | | todo |
-| `asksageTokens` | providers | `/api/asksage/tokens` | | todo |
+| `accountAdd` | providers | `providers`: `account_add` | ported |
+| `accountAfterLimit` | providers | `providers`: `account_after_limit` | ported |
+| `accountRemove` | providers | `providers`: `account_remove` | ported |
+| `accountRename` | providers | `providers`: `account_rename` | ported |
+| `accountSwitch` | providers | `providers`: `account_switch` | ported |
+| `accounts` | providers | `providers`: `accounts` | ported |
+| `addReportRepo` | security | `security`: `add_report_repo` | ported |
+| `agentDelete` | agents | `agents`: `agent_delete` | ported |
+| `agentExport` | agents | `agents`: `agent_export` | ported |
+| `agentFolderCancel` | agents | `agents`: `agent_folder_cancel` | ported |
+| `agentFolderChange` | agents | `agents`: `agent_folder_change` | ported |
+| `agentFolderProgress` | agents | `agents`: `agent_folder_progress` | ported |
+| `agentHistory` | agents | `agents`: `agent_history` | ported |
+| `agentHistoryRestore` | agents | `agents`: `agent_history_restore` | ported |
+| `agentImport` | agents | `agents`: `agent_import` | ported |
+| `agentList` | agents | `agents`: `agent_list` | ported |
+| `agentLoad` | agents | `agents`: `agent_load` | ported |
+| `agentMcpTools` | agents | `agents`: `agent_mcp_tools` | ported |
+| `agentN8nExport` | agents | `agents`: `agent_n8n_export` | ported |
+| `agentN8nPush` | agents | `agents`: `agent_n8n_push` | ported |
+| `agentRun` | agents | `agents`: `agent_run` | ported |
+| `agentRunApprove` | agents | `agents`: `agent_run_approve` | ported |
+| `agentSave` | agents | `agents`: `agent_save` | ported |
+| `agentShare` | agents | `agents`: `agent_share` | ported |
+| `agentTalk` | knowledge | `knowledge`: `agent_talk` | ported |
+| `agentTemplateUse` | agents | `agents`: `agent_template_use` | ported |
+| `agentTemplates` | agents | `agents`: `agent_templates` | ported |
+| `agentTrace` | agents | `agents`: `agent_trace` | ported |
+| `agentTraces` | agents | `agents`: `agent_traces` | ported |
+| `agentTrust` | agents | `agents`: `agent_trust` | ported |
+| `agentsInit` | workspace | `workspace`: `agents_init` | ported |
+| `applyPersona` | providers | `providers`: `apply_persona` | ported |
+| `arcadeGames` | app | `app`: `arcade_games` | ported |
+| `archiveNow` | sessions | `sessions`: `archive_now` | ported |
+| `archivePolicy` | sessions | `sessions`: `archive_policy` | ported |
+| `archiveSession` | sessions | `sessions`: `archive_session` | ported |
+| `archivedSessions` | sessions | `sessions`: `archived_sessions` | ported |
+| `askLucid` | sessions | `sessions`: `ask_lucid` | ported |
+| `askLucidWarm` | sessions | `sessions`: `ask_lucid_warm` | ported |
+| `asksage` | providers | `providers`: `asksage` | ported |
+| `asksageDatasets` | providers | `providers`: `asksage_datasets` | ported |
+| `asksagePersonas` | providers | `providers`: `asksage_personas` | ported |
+| `asksageTokens` | providers | `providers`: `asksage_tokens` | ported |
 | `attachChat` | sessions | `/api/chat/attach` | `Chat::attach` | ported |
-| `attachmentDescribe` | sessions | `/api/attachments/describe` | | todo |
-| `attachmentPolicy` | sessions | `/api/attachments/policy` | | todo |
-| `attachmentRemove` | sessions | `/api/attachments/remove` | | todo |
-| `attachmentStage` | sessions | `/api/attachments` | | todo |
-| `auth` | providers | `/api/auth` | | todo |
-| `automationCreate` | agents | `/api/automations` | | todo |
-| `automationDelete` | agents | `/api/automations/delete` | | todo |
-| `automationEnable` | agents | `/api/automations/enable` | | todo |
-| `automationRun` | agents | `/api/automations/run` | | todo |
-| `automations` | agents | `/api/automations` | | todo |
-| `browserClose` | remote | `/api/browser/close` | | todo |
-| `browserRelayInstall` | remote | `/api/browser-relay/install` | | todo |
-| `browserRelayStatus` | remote | `/api/browser-relay/status` | | todo |
-| `browserShot` | remote | `/api/browser/shot` | | todo |
-| `browserStatus` | remote | `/api/browser/status` | | todo |
-| `browserStop` | remote | `/api/browser/close` | | todo |
-| `buddySuggest` | knowledge | `/api/buddy/suggest` | | todo |
-| `budget` | providers | `/api/budget` | | todo |
-| `buildInfo` | app | `/api/build-info` | | todo |
-| `cachePreviewShot` | workspace | `/api/preview/shot-cache` | | todo |
+| `attachmentDescribe` | sessions | `sessions`: `attachment_describe` | ported |
+| `attachmentPolicy` | sessions | `sessions`: `attachment_policy` | ported |
+| `attachmentRemove` | sessions | `sessions`: `attachment_remove` | ported |
+| `attachmentStage` | sessions | `sessions`: `attachment_stage` | ported |
+| `auth` | providers | `providers`: `auth` | ported |
+| `automationCreate` | agents | `agents`: `automation_create` | ported |
+| `automationDelete` | agents | `agents`: `automation_delete` | ported |
+| `automationEnable` | agents | `agents`: `automation_enable` | ported |
+| `automationRun` | agents | `agents`: `automation_run` | ported |
+| `automations` | agents | `agents`: `automations` | ported |
+| `browserClose` | remote | `remote`: `browser_close` | ported |
+| `browserRelayInstall` | remote | `remote`: `browser_relay_install` | ported |
+| `browserRelayStatus` | remote | `remote`: `browser_relay_status` | ported |
+| `browserShot` | remote | `remote`: `browser_shot` | ported |
+| `browserStatus` | remote | `remote`: `browser_status` | ported |
+| `browserStop` | remote | `remote`: `browser_stop` | ported |
+| `buddySuggest` | knowledge | `knowledge`: `buddy_suggest` | ported |
+| `budget` | providers | `providers`: `budget` | ported |
+| `buildInfo` | app | `app`: `build_info` | ported |
+| `cachePreviewShot` | workspace | `workspace`: `cache_preview_shot` | ported |
 | `canRevealPath` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `canShowInFolder` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `cancelChat` | sessions | `/api/chat/cancel` | `Chat::cancel` | ported |
-| `cancelGoal` | agents | `/api/goal/cancel` | | todo |
+| `cancelGoal` | agents | `agents`: `cancel_goal` | ported |
 | `capturePreview` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `chatBackground` | sessions | `/api/chat-bg` | | todo |
+| `chatBackground` | sessions | `sessions`: `chat_background` | ported |
 | `chatStatus` | sessions | `/api/chat/status` | `Chat::status` | ported |
-| `checkerModel` | providers | `/api/checker-model` | | todo |
-| `chinaAck` | security | `/api/china-ack` | | todo |
-| `chosenModel` | providers | `/api/model/chosen` | | todo |
-| `clearActiveSkill` | skills | `/api/skill` | | todo |
-| `clearIngestSessions` | sessions | `/api/sessions/ingest/clear` | | todo |
-| `cloneWorkspace` | workspace | `/api/workspace/clone` | | todo |
-| `codeActivity` | app | `/api/code-activity` | | todo |
-| `codeGraph` | knowledge | `/api/codegraph` | | todo |
-| `codeGraphAgent` | knowledge | `/api/codegraph/agent` | | todo |
-| `codeGraphIngest` | knowledge | `/api/codegraph` | | todo |
-| `collabAudit` | remote | `/api/collab/audit` | | todo |
-| `collabAuthorizeConnect` | remote | `/api/collab/authorize-connect` | | todo |
-| `collabBroadcastPreview` | remote | `/api/collab/preview` | | todo |
-| `collabGuestAbort` | remote | `/api/collab/guest-abort` | | todo |
-| `collabGuestInbox` | remote | `/api/collab/guest-inbox` | | todo |
-| `collabGuestSendPrompt` | remote | `/api/collab/guest-prompt` | | todo |
-| `collabGuestSetModel` | remote | `/api/collab/guest-model` | | todo |
-| `collabGuestSetWorkspace` | remote | `/api/collab/guest-workspace` | | todo |
-| `collabJoin` | remote | `/api/collab/join` | | todo |
-| `collabLeave` | remote | `/api/collab/leave` | | todo |
+| `checkerModel` | providers | `providers`: `checker_model` | ported |
+| `chinaAck` | security | `security`: `china_ack` | ported |
+| `chosenModel` | providers | `providers`: `chosen_model` | ported |
+| `clearActiveSkill` | skills | `skills`: `clear_active_skill` | ported |
+| `clearIngestSessions` | sessions | `sessions`: `clear_ingest_sessions` | ported |
+| `cloneWorkspace` | workspace | `workspace`: `clone_workspace` | ported |
+| `codeActivity` | app | `app`: `code_activity` | ported |
+| `codeGraph` | knowledge | `knowledge`: `code_graph` | ported |
+| `codeGraphAgent` | knowledge | `knowledge`: `code_graph_agent` | ported |
+| `codeGraphIngest` | knowledge | `knowledge`: `code_graph_ingest` | ported |
+| `collabAudit` | remote | `remote`: `collab_audit` | ported |
+| `collabAuthorizeConnect` | remote | `remote`: `collab_authorize_connect` | ported |
+| `collabBroadcastPreview` | remote | `remote`: `collab_broadcast_preview` | ported |
+| `collabGuestAbort` | remote | `remote`: `collab_guest_abort` | ported |
+| `collabGuestInbox` | remote | `remote`: `collab_guest_inbox` | ported |
+| `collabGuestSendPrompt` | remote | `remote`: `collab_guest_send_prompt` | ported |
+| `collabGuestSetModel` | remote | `remote`: `collab_guest_set_model` | ported |
+| `collabGuestSetWorkspace` | remote | `remote`: `collab_guest_set_workspace` | ported |
+| `collabJoin` | remote | `remote`: `collab_join` | ported |
+| `collabLeave` | remote | `remote`: `collab_leave` | ported |
 | `collabP2PConfig` | remote | `/api/collab/p2p` | | todo |
-| `collabPushToken` | remote | `/api/collab/token` | | todo |
-| `collabRelayServe` | remote | `/api/collab/relay/serve` | | todo |
-| `collabRelayServeStatus` | remote | `/api/collab/relay/status` | | todo |
+| `collabPushToken` | remote | `remote`: `collab_push_token` | ported |
+| `collabRelayServe` | remote | `remote`: `collab_relay_serve` | ported |
+| `collabRelayServeStatus` | remote | `remote`: `collab_relay_serve_status` | ported |
 | `collabSetP2P` | remote | `/api/collab/p2p` | | todo |
-| `collabSetRelay` | remote | `/api/collab/relay` | | todo |
-| `collabStart` | remote | `/api/collab/start` | | todo |
-| `collabStatus` | remote | `/api/collab/status` | | todo |
-| `collabStop` | remote | `/api/collab/stop` | | todo |
-| `commands` | agents | `/api/commands` | | todo |
-| `config` | providers | `/api/config` | | todo |
-| `creatorArtifactData` | creator | `/api/creator/artifacts` | | todo |
-| `creatorArtifacts` | creator | `/api/creator/artifacts` | | todo |
-| `creatorAvatarJob` | creator | `/api/creator/avatar/job` | | todo |
-| `creatorAvatarRender` | creator | `/api/creator/avatar/render` | | todo |
-| `creatorAvatarTemplates` | creator | `/api/creator/avatar/templates` | | todo |
-| `creatorBuildGif` | creator | `/api/creator/gif` | | todo |
-| `creatorBuildSheet` | creator | `/api/creator/sheet` | | todo |
-| `creatorCadArtifact` | creator | `/api/creator/cad/artifact` | | todo |
-| `creatorCadInspect` | creator | `/api/creator/cad/inspect` | | todo |
-| `creatorCadModel` | creator | `/api/creator/cad/model` | | todo |
-| `creatorCancelJob` | creator | `/api/creator/jobs` | | todo |
-| `creatorDriftCall` | creator | `/api/creator/drift/call` | | todo |
-| `creatorDriftLibrary` | creator | `/api/creator/drift/library` | | todo |
-| `creatorDriftStatus` | creator | `/api/creator/drift/status` | | todo |
-| `creatorEditorAlign` | creator | `/api/creator/align` | | todo |
-| `creatorEditorOpen` | creator | `/api/creator/editor/open` | | todo |
-| `creatorEditorSave` | creator | `/api/creator/editor/save` | | todo |
-| `creatorEndpoint` | creator | `/api/creator/endpoint` | | todo |
-| `creatorGenerateImage` | creator | `/api/creator/image` | | todo |
-| `creatorHyperframesRender` | creator | `/api/creator/hyperframes/render` | | todo |
-| `creatorImportMailbox` | creator | `/api/creator/endpoint/import-mailbox` | | todo |
-| `creatorLibrary` | creator | `/api/creator/library` | | todo |
-| `creatorMixerRender` | creator | `/api/creator/mixer/render` | | todo |
-| `creatorMixerTracks` | creator | `/api/creator/mixer/tracks` | | todo |
-| `creatorModels` | creator | `/api/creator/models` | | todo |
-| `creatorOpenfilmJob` | creator | `/api/creator/openfilm/job` | | todo |
-| `creatorOpenfilmLook` | creator | `/api/creator/openfilm/look` | | todo |
-| `creatorOpenfilmRender` | creator | `/api/creator/openfilm/render` | | todo |
-| `creatorProbe` | creator | `/api/creator/probe` | | todo |
-| `creatorRender` | creator | `/api/creator/render` | | todo |
-| `creatorResources` | creator | `/api/creator/resources` | | todo |
-| `creatorStoreArtifact` | creator | `/api/creator/artifact` | | todo |
-| `creatorStudio` | creator | `/api/creator/registry` | | todo |
-| `creatorTarget` | creator | `/api/creator/target` | | todo |
-| `creatorTrackAudio` | creator | `/api/creator/track` | | todo |
+| `collabSetRelay` | remote | `remote`: `collab_set_relay` | ported |
+| `collabStart` | remote | `remote`: `collab_start` | ported |
+| `collabStatus` | remote | `remote`: `collab_status` | ported |
+| `collabStop` | remote | `remote`: `collab_stop` | ported |
+| `commands` | agents | `agents`: `commands` | ported |
+| `config` | providers | `providers`: `config` | ported |
+| `creatorArtifactData` | creator | `creator`: `creator_artifact_data` | ported |
+| `creatorArtifacts` | creator | `creator`: `creator_artifacts` | ported |
+| `creatorAvatarJob` | creator | `creator`: `creator_avatar_job` | ported |
+| `creatorAvatarRender` | creator | `creator`: `creator_avatar_render` | ported |
+| `creatorAvatarTemplates` | creator | `creator`: `creator_avatar_templates` | ported |
+| `creatorBuildGif` | creator | `creator`: `creator_build_gif` | ported |
+| `creatorBuildSheet` | creator | `creator`: `creator_build_sheet` | ported |
+| `creatorCadArtifact` | creator | `creator`: `creator_cad_artifact` | ported |
+| `creatorCadInspect` | creator | `creator`: `creator_cad_inspect` | ported |
+| `creatorCadModel` | creator | `creator`: `creator_cad_model` | ported |
+| `creatorCancelJob` | creator | `creator`: `creator_cancel_job` | ported |
+| `creatorDriftCall` | creator | `creator`: `creator_drift_call` | ported |
+| `creatorDriftLibrary` | creator | `creator`: `creator_drift_library` | ported |
+| `creatorDriftStatus` | creator | `creator`: `creator_drift_status` | ported |
+| `creatorEditorAlign` | creator | `creator`: `creator_editor_align` | ported |
+| `creatorEditorOpen` | creator | `creator`: `creator_editor_open` | ported |
+| `creatorEditorSave` | creator | `creator`: `creator_editor_save` | ported |
+| `creatorEndpoint` | creator | `creator`: `creator_endpoint` | ported |
+| `creatorGenerateImage` | creator | `creator`: `creator_generate_image` | ported |
+| `creatorHyperframesRender` | creator | `creator`: `creator_hyperframes_render` | ported |
+| `creatorImportMailbox` | creator | `creator`: `creator_import_mailbox` | ported |
+| `creatorLibrary` | creator | `creator`: `creator_library` | ported |
+| `creatorMixerRender` | creator | `creator`: `creator_mixer_render` | ported |
+| `creatorMixerTracks` | creator | `creator`: `creator_mixer_tracks` | ported |
+| `creatorModels` | creator | `creator`: `creator_models` | ported |
+| `creatorOpenfilmJob` | creator | `creator`: `creator_openfilm_job` | ported |
+| `creatorOpenfilmLook` | creator | `creator`: `creator_openfilm_look` | ported |
+| `creatorOpenfilmRender` | creator | `creator`: `creator_openfilm_render` | ported |
+| `creatorProbe` | creator | `creator`: `creator_probe` | ported |
+| `creatorRender` | creator | `creator`: `creator_render` | ported |
+| `creatorResources` | creator | `creator`: `creator_resources` | ported |
+| `creatorStoreArtifact` | creator | `creator`: `creator_store_artifact` | ported |
+| `creatorStudio` | creator | `creator`: `creator_studio` | ported |
+| `creatorTarget` | creator | `creator`: `creator_target` | ported |
+| `creatorTrackAudio` | creator | `creator`: `creator_track_audio` | ported |
 | `credDelete` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `credEncryptionAvailable` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `credList` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
@@ -400,367 +400,367 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `credRotateFile` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `credStore` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `credStoreFile` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `deleteSession` | sessions | `/api/session/delete` | | todo |
-| `designAckOps` | creator | `/api/creator/design/ops/ack` | | todo |
-| `designDoc` | creator | `/api/design` | | todo |
-| `designExport` | creator | `/api/creator/design/export` | | todo |
-| `designPullOps` | creator | `/api/creator/design/ops` | | todo |
-| `designPushState` | creator | `/api/creator/design/state` | | todo |
+| `deleteSession` | sessions | `sessions`: `delete_session` | ported |
+| `designAckOps` | creator | `creator`: `design_ack_ops` | ported |
+| `designDoc` | creator | `creator`: `design_doc` | ported |
+| `designExport` | creator | `creator`: `design_export` | ported |
+| `designPullOps` | creator | `creator`: `design_pull_ops` | ported |
+| `designPushState` | creator | `creator`: `design_push_state` | ported |
 | `detachChat` | sessions | `(client only)` | `Chat::detach` | ported |
-| `dev` | workspace | `/api/dev` | | todo |
-| `editorRead` | creator | `/api/editor/file` | | todo |
-| `editorSave` | creator | `/api/editor/save` | | todo |
-| `embeddingsConfig` | personal | `/api/embeddings-config` | | todo |
-| `embeddingsReindex` | personal | `/api/embeddings/reindex` | | todo |
-| `embeddingsTest` | personal | `/api/embeddings/test` | | todo |
-| `engineProbe` | fleet | `/api/session-health` | | todo |
-| `engineeringBrief` | security | `/api/brief` | | todo |
-| `engineeringBriefAudio` | security | `/api/brief/audio` | | todo |
-| `engineeringBriefCkl` | security | `/api/brief/ckl` | | todo |
-| `engineeringBriefPoam` | security | `/api/brief/poam` | | todo |
-| `evalReport` | agents | `/api/eval/report` | | todo |
-| `evalRollup` | agents | `/api/eval/rollup` | | todo |
-| `explainCommand` | app | `/api/explain` | | todo |
-| `exportHistory` | sessions | `/api/sessions/export` | | todo |
-| `figmaImport` | creator | `/api/figma/import` | | todo |
-| `fleetAnswer` | fleet | `/api/fleet/answer` | | todo |
-| `fleetAuto` | fleet | `/api/fleet/auto` | | todo |
-| `fleetBoardAgents` | fleet | `/api/fleet/boards/agents` | | todo |
-| `fleetBoardCreate` | fleet | `/api/fleet/boards/create` | | todo |
-| `fleetBoardLayout` | fleet | `/api/fleet/boards/layout` | | todo |
-| `fleetBoardMove` | fleet | `/api/fleet/boards/move` | | todo |
-| `fleetBoardRemove` | fleet | `/api/fleet/boards/remove` | | todo |
-| `fleetBoardRename` | fleet | `/api/fleet/boards/rename` | | todo |
-| `fleetBoards` | fleet | `/api/fleet/boards` | | todo |
-| `fleetBoardsPrune` | fleet | `/api/fleet/boards/prune` | | todo |
-| `fleetCancel` | fleet | `/api/fleet/cancel` | | todo |
-| `fleetDemote` | fleet | `/api/fleet/demote` | | todo |
-| `fleetDrain` | fleet | `/api/fleet/drain` | | todo |
-| `fleetGoal` | fleet | `/api/fleet/goal` | | todo |
-| `fleetGoalControl` | fleet | `/api/fleet/goal/control` | | todo |
-| `fleetGoalCriterion` | fleet | `/api/fleet/goal/criterion` | | todo |
-| `fleetGoalSet` | fleet | `/api/fleet/goal` | | todo |
-| `fleetPromote` | fleet | `/api/fleet/promote` | | todo |
-| `fleetPromoted` | fleet | `/api/fleet/promoted` | | todo |
-| `fleetPrompt` | fleet | `/api/fleet/prompt` | | todo |
-| `fleetQueueAdd` | fleet | `/api/fleet/queue` | | todo |
-| `fleetQueueMove` | fleet | `/api/fleet/queue/move` | | todo |
-| `fleetQueuePeek` | fleet | `/api/fleet/queue/peek` | | todo |
-| `fleetQueueRemove` | fleet | `/api/fleet/queue/remove` | | todo |
-| `fleetQueueTake` | fleet | `/api/fleet/queue/take` | | todo |
-| `fleetRemove` | fleet | `/api/fleet/remove` | | todo |
-| `fleetRespawn` | fleet | `/api/fleet/respawn` | | todo |
-| `fleetRetry` | fleet | `/api/fleet/retry` | | todo |
-| `fleetReview` | fleet | `/api/fleet/review` | | todo |
-| `fleetReviewSend` | fleet | `/api/fleet/review/send` | | todo |
-| `fleetSetModel` | fleet | `/api/fleet/model` | | todo |
-| `fleetSpawn` | fleet | `/api/fleet/spawn` | | todo |
-| `fleetStatus` | fleet | `/api/fleet/status` | | todo |
-| `fleetStop` | fleet | `/api/fleet/stop` | | todo |
-| `fleetTaskAdd` | fleet | `/api/fleet/goal/task` | | todo |
-| `fleetTaskCancel` | fleet | `/api/fleet/goal/task/cancel` | | todo |
-| `fleetTaskCheck` | fleet | `/api/fleet/goal/task/check` | | todo |
-| `fleetTranscript` | fleet | `/api/fleet/transcript` | | todo |
-| `fleetWatch` | fleet | `/api/fleet/watch` | | todo |
+| `dev` | workspace | `workspace`: `dev` | ported |
+| `editorRead` | creator | `creator`: `editor_read` | ported |
+| `editorSave` | creator | `creator`: `editor_save` | ported |
+| `embeddingsConfig` | personal | `personal`: `embeddings_config` | ported |
+| `embeddingsReindex` | personal | `personal`: `embeddings_reindex` | ported |
+| `embeddingsTest` | personal | `personal`: `embeddings_test` | ported |
+| `engineProbe` | fleet | `fleet`: `engine_probe` | ported |
+| `engineeringBrief` | security | `security`: `engineering_brief` | ported |
+| `engineeringBriefAudio` | security | `security`: `engineering_brief_audio` | ported |
+| `engineeringBriefCkl` | security | `security`: `engineering_brief_ckl` | ported |
+| `engineeringBriefPoam` | security | `security`: `engineering_brief_poam` | ported |
+| `evalReport` | agents | `agents`: `eval_report` | ported |
+| `evalRollup` | agents | `agents`: `eval_rollup` | ported |
+| `explainCommand` | app | `app`: `explain_command` | ported |
+| `exportHistory` | sessions | `sessions`: `export_history` | ported |
+| `figmaImport` | creator | `creator`: `figma_import` | ported |
+| `fleetAnswer` | fleet | `fleet`: `fleet_answer` | ported |
+| `fleetAuto` | fleet | `fleet`: `fleet_auto` | ported |
+| `fleetBoardAgents` | fleet | `fleet`: `fleet_board_agents` | ported |
+| `fleetBoardCreate` | fleet | `fleet`: `fleet_board_create` | ported |
+| `fleetBoardLayout` | fleet | `fleet`: `fleet_board_layout` | ported |
+| `fleetBoardMove` | fleet | `fleet`: `fleet_board_move` | ported |
+| `fleetBoardRemove` | fleet | `fleet`: `fleet_board_remove` | ported |
+| `fleetBoardRename` | fleet | `fleet`: `fleet_board_rename` | ported |
+| `fleetBoards` | fleet | `fleet`: `fleet_boards` | ported |
+| `fleetBoardsPrune` | fleet | `fleet`: `fleet_boards_prune` | ported |
+| `fleetCancel` | fleet | `fleet`: `fleet_cancel` | ported |
+| `fleetDemote` | fleet | `fleet`: `fleet_demote` | ported |
+| `fleetDrain` | fleet | `fleet`: `fleet_drain` | ported |
+| `fleetGoal` | fleet | `fleet`: `fleet_goal` | ported |
+| `fleetGoalControl` | fleet | `fleet`: `fleet_goal_control` | ported |
+| `fleetGoalCriterion` | fleet | `fleet`: `fleet_goal_criterion` | ported |
+| `fleetGoalSet` | fleet | `fleet`: `fleet_goal_set` | ported |
+| `fleetPromote` | fleet | `fleet`: `fleet_promote` | ported |
+| `fleetPromoted` | fleet | `fleet`: `fleet_promoted` | ported |
+| `fleetPrompt` | fleet | `fleet`: `fleet_prompt` | ported |
+| `fleetQueueAdd` | fleet | `fleet`: `fleet_queue_add` | ported |
+| `fleetQueueMove` | fleet | `fleet`: `fleet_queue_move` | ported |
+| `fleetQueuePeek` | fleet | `fleet`: `fleet_queue_peek` | ported |
+| `fleetQueueRemove` | fleet | `fleet`: `fleet_queue_remove` | ported |
+| `fleetQueueTake` | fleet | `fleet`: `fleet_queue_take` | ported |
+| `fleetRemove` | fleet | `fleet`: `fleet_remove` | ported |
+| `fleetRespawn` | fleet | `fleet`: `fleet_respawn` | ported |
+| `fleetRetry` | fleet | `fleet`: `fleet_retry` | ported |
+| `fleetReview` | fleet | `fleet`: `fleet_review` | ported |
+| `fleetReviewSend` | fleet | `fleet`: `fleet_review_send` | ported |
+| `fleetSetModel` | fleet | `fleet`: `fleet_set_model` | ported |
+| `fleetSpawn` | fleet | `fleet`: `fleet_spawn` | ported |
+| `fleetStatus` | fleet | `fleet`: `fleet_status` | ported |
+| `fleetStop` | fleet | `fleet`: `fleet_stop` | ported |
+| `fleetTaskAdd` | fleet | `fleet`: `fleet_task_add` | ported |
+| `fleetTaskCancel` | fleet | `fleet`: `fleet_task_cancel` | ported |
+| `fleetTaskCheck` | fleet | `fleet`: `fleet_task_check` | ported |
+| `fleetTranscript` | fleet | `fleet`: `fleet_transcript` | ported |
+| `fleetWatch` | fleet | `fleet`: `fleet_watch` | ported |
 | `getSettings` | settings | `/api/settings` | `Client::settings` | ported |
-| `guides` | app | `/api/guides` | | todo |
-| `headroom` | providers | `/api/headroom` | | todo |
+| `guides` | app | `app`: `guides` | ported |
+| `headroom` | providers | `providers`: `headroom` | ported |
 | `health` | fleet | `/api/session-health` | `Client::session_health` | ported |
 | `healthTick` | fleet | `/api/session-health/tick` | `Client::health_tick` | ported |
-| `historyTransferInfo` | sessions | `/api/sessions/transfer` | | todo |
-| `imageEdit` | creator | `/api/image/edit` | | todo |
-| `imageModels` | creator | `/api/image/models` | | todo |
-| `importHistory` | sessions | `/api/sessions/import` | | todo |
-| `incidentReport` | fleet | `/api/incidents/report` | | todo |
-| `incidentSeen` | fleet | `/api/incidents/seen` | | todo |
-| `incidentUpdate` | fleet | `/api/incidents/update` | | todo |
-| `incidents` | fleet | `/api/incidents` | | todo |
-| `intelNews` | app | `/api/intel-news` | | todo |
-| `interject` | fleet | `/api/interject` | | todo |
+| `historyTransferInfo` | sessions | `sessions`: `history_transfer_info` | ported |
+| `imageEdit` | creator | `creator`: `image_edit` | ported |
+| `imageModels` | creator | `creator`: `image_models` | ported |
+| `importHistory` | sessions | `sessions`: `import_history` | ported |
+| `incidentReport` | fleet | `fleet`: `incident_report` | ported |
+| `incidentSeen` | fleet | `fleet`: `incident_seen` | ported |
+| `incidentUpdate` | fleet | `fleet`: `incident_update` | ported |
+| `incidents` | fleet | `fleet`: `incidents` | ported |
+| `intelNews` | app | `app`: `intel_news` | ported |
+| `interject` | fleet | `fleet`: `interject` | ported |
 | `isElectron` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `jobsCreate` | app | `/api/jobs` | | todo |
-| `jobsDelete` | app | `/api/jobs/delete` | | todo |
-| `jobsExternalWake` | app | `/api/jobs/external-wake` | | todo |
-| `jobsList` | app | `/api/jobs` | | todo |
-| `jobsRun` | app | `/api/jobs/run` | | todo |
-| `jobsTargets` | app | `/api/jobs/targets` | | todo |
-| `jobsUpdate` | app | `/api/jobs/update` | | todo |
-| `judgment` | agents | `/api/judgment` | | todo |
-| `judgmentResetBans` | agents | `/api/judgment/bans/reset` | | todo |
-| `kbActivate` | knowledge | `/api/kb/activate` | | todo |
-| `kbCounts` | knowledge | `/api/kb/counts` | | todo |
-| `kbCreate` | knowledge | `/api/kb/create` | | todo |
-| `kbGraph` | knowledge | `/api/kb/graph` | | todo |
-| `kbIngest` | knowledge | `/api/kb/ingest` | | todo |
-| `kbIngestBatch` | knowledge | `/api/kb/ingest-batch` | | todo |
-| `kbIngestCancel` | knowledge | `/api/kb/ingest-batch/cancel` | | todo |
-| `kbIngestStatus` | knowledge | `/api/kb/ingest-batch/status` | | todo |
-| `kbList` | knowledge | `/api/kb/list` | | todo |
-| `kbPackExport` | knowledge | `/api/kb/pack/export` | | todo |
-| `kbPackImport` | knowledge | `/api/kb/pack/import` | | todo |
-| `kbPackInstallFromUrl` | knowledge | `/api/kb/pack/install-from-url` | | todo |
-| `kbPage` | knowledge | `/api/kb/page` | | todo |
-| `kbRename` | knowledge | `/api/kb/rename` | | todo |
-| `kbRetrieve` | knowledge | `/api/kb/retrieve` | | todo |
+| `jobsCreate` | app | `app`: `jobs_create` | ported |
+| `jobsDelete` | app | `app`: `jobs_delete` | ported |
+| `jobsExternalWake` | app | `app`: `jobs_external_wake` | ported |
+| `jobsList` | app | `app`: `jobs_list` | ported |
+| `jobsRun` | app | `app`: `jobs_run` | ported |
+| `jobsTargets` | app | `app`: `jobs_targets` | ported |
+| `jobsUpdate` | app | `app`: `jobs_update` | ported |
+| `judgment` | agents | `agents`: `judgment` | ported |
+| `judgmentResetBans` | agents | `agents`: `judgment_reset_bans` | ported |
+| `kbActivate` | knowledge | `knowledge`: `kb_activate` | ported |
+| `kbCounts` | knowledge | `knowledge`: `kb_counts` | ported |
+| `kbCreate` | knowledge | `knowledge`: `kb_create` | ported |
+| `kbGraph` | knowledge | `knowledge`: `kb_graph` | ported |
+| `kbIngest` | knowledge | `knowledge`: `kb_ingest` | ported |
+| `kbIngestBatch` | knowledge | `knowledge`: `kb_ingest_batch` | ported |
+| `kbIngestCancel` | knowledge | `knowledge`: `kb_ingest_cancel` | ported |
+| `kbIngestStatus` | knowledge | `knowledge`: `kb_ingest_status` | ported |
+| `kbList` | knowledge | `knowledge`: `kb_list` | ported |
+| `kbPackExport` | knowledge | `knowledge`: `kb_pack_export` | ported |
+| `kbPackImport` | knowledge | `knowledge`: `kb_pack_import` | ported |
+| `kbPackInstallFromUrl` | knowledge | `knowledge`: `kb_pack_install_from_url` | ported |
+| `kbPage` | knowledge | `knowledge`: `kb_page` | ported |
+| `kbRename` | knowledge | `knowledge`: `kb_rename` | ported |
+| `kbRetrieve` | knowledge | `knowledge`: `kb_retrieve` | ported |
 | `kgDeviceAuto` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `kgDeviceEnroll` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `kgDeviceForget` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `kgDeviceStatus` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `kgDeviceUnlock` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `kgwAssetRemove` | knowledge | `/api/kgw/asset/remove` | | todo |
-| `kgwAssetUpload` | knowledge | `/api/kgw/asset` | | todo |
-| `kgwAssetUrl` | knowledge | `/api/kgw/asset` | | todo |
-| `kgwAssets` | knowledge | `/api/kgw/assets` | | todo |
-| `kgwChatFile` | knowledge | `/api/kgw/chat-file` | | todo |
-| `kgwCommit` | knowledge | `/api/kgw/draft/commit` | | todo |
-| `kgwDraft` | knowledge | `/api/kgw/draft` | | todo |
-| `kgwGroomActive` | knowledge | `/api/kgw/groom/active` | | todo |
-| `kgwGroomCancel` | knowledge | `/api/kgw/groom/cancel` | | todo |
-| `kgwGroomCommit` | knowledge | `/api/kgw/groom/commit` | | todo |
-| `kgwGroomResult` | knowledge | `/api/kgw/groom/result` | | todo |
-| `kgwGroomStart` | knowledge | `/api/kgw/groom` | | todo |
-| `kgwGroomStatus` | knowledge | `/api/kgw/groom/status` | | todo |
-| `kgwMusic` | knowledge | `/api/kgw/music` | | todo |
-| `kgwRefine` | knowledge | `/api/kgw/draft/refine` | | todo |
-| `kgwSystem` | knowledge | `/api/kgw/system` | | todo |
-| `kgwTargets` | knowledge | `/api/kgw/targets` | | todo |
-| `lastModel` | providers | `/api/model/last` | | todo |
-| `listDir` | workspace | `/api/fs/list` | | todo |
-| `localProviderDelete` | providers | `/api/local-providers/delete` | | todo |
-| `localProviderDiscover` | providers | `/api/local-providers/discover` | | todo |
-| `localProviderEnable` | providers | `/api/local-providers/enable` | | todo |
-| `localProviderTest` | providers | `/api/local-providers/test` | | todo |
-| `localProviderUpsert` | providers | `/api/local-providers` | | todo |
-| `localProvidersList` | providers | `/api/local-providers` | | todo |
-| `loopRunStats` | agents | `/api/goal/stats` | | todo |
-| `loopScopes` | agents | `/api/goal/scopes` | | todo |
-| `managed` | security | `/api/managed` | | todo |
-| `marketAuthClear` | providers | `/api/market/auth/clear` | | todo |
-| `marketAuthGet` | providers | `/api/market/auth` | | todo |
-| `marketAuthPut` | providers | `/api/market/auth` | | todo |
-| `marketAuthRenew` | providers | `/api/market/auth/renew` | | todo |
-| `marketReceipts` | providers | `/api/market/receipts` | | todo |
-| `marketReceiptsPut` | providers | `/api/market/receipts` | | todo |
-| `mcpList` | skills | `/api/mcp` | | todo |
-| `mcpRemove` | skills | `/api/mcp/remove` | | todo |
-| `mcpToggle` | skills | `/api/mcp/toggle` | | todo |
-| `mcpUpsert` | skills | `/api/mcp` | | todo |
-| `meetingDetail` | voice | `/api/meetings/detail` | | todo |
-| `meetingTodoMark` | voice | `/api/meetings/todo` | | todo |
-| `meetings` | voice | `/api/meetings` | | todo |
-| `meetingsPair` | voice | `/api/meetings/pair` | | todo |
-| `memory` | personal | `/api/memory` | | todo |
-| `modelEndpointAdd` | providers | `/api/model-endpoints/add` | | todo |
-| `modelEndpoints` | providers | `/api/model-endpoints` | | todo |
-| `modes` | providers | `/api/modes` | | todo |
-| `mxcPrepare` | security | `/api/security/mxc/prepare` | | todo |
-| `netStatus` | providers | `/api/net-status` | | todo |
-| `newSession` | sessions | `/api/newSession` | | todo |
-| `oauthCode` | providers | `/api/auth/oauth-code` | | todo |
-| `oauthLogin` | providers | `/api/auth/oauth` | | todo |
-| `oauthLoginAccepted` | providers | `/api/auth/oauth` | | todo |
-| `oauthLoginWarning` | providers | `/api/auth/login-warning` | | todo |
-| `oauthLogout` | providers | `/api/auth/logout` | | todo |
-| `oauthLogoutAll` | providers | `/api/auth/logout-all` | | todo |
+| `kgwAssetRemove` | knowledge | `knowledge`: `kgw_asset_remove` | ported |
+| `kgwAssetUpload` | knowledge | `knowledge`: `kgw_asset_upload` | ported |
+| `kgwAssetUrl` | knowledge | `knowledge`: `kgw_asset_url` | ported |
+| `kgwAssets` | knowledge | `knowledge`: `kgw_assets` | ported |
+| `kgwChatFile` | knowledge | `knowledge`: `kgw_chat_file` | ported |
+| `kgwCommit` | knowledge | `knowledge`: `kgw_commit` | ported |
+| `kgwDraft` | knowledge | `knowledge`: `kgw_draft` | ported |
+| `kgwGroomActive` | knowledge | `knowledge`: `kgw_groom_active` | ported |
+| `kgwGroomCancel` | knowledge | `knowledge`: `kgw_groom_cancel` | ported |
+| `kgwGroomCommit` | knowledge | `knowledge`: `kgw_groom_commit` | ported |
+| `kgwGroomResult` | knowledge | `knowledge`: `kgw_groom_result` | ported |
+| `kgwGroomStart` | knowledge | `knowledge`: `kgw_groom_start` | ported |
+| `kgwGroomStatus` | knowledge | `knowledge`: `kgw_groom_status` | ported |
+| `kgwMusic` | knowledge | `knowledge`: `kgw_music` | ported |
+| `kgwRefine` | knowledge | `knowledge`: `kgw_refine` | ported |
+| `kgwSystem` | knowledge | `knowledge`: `kgw_system` | ported |
+| `kgwTargets` | knowledge | `knowledge`: `kgw_targets` | ported |
+| `lastModel` | providers | `providers`: `last_model` | ported |
+| `listDir` | workspace | `workspace`: `list_dir` | ported |
+| `localProviderDelete` | providers | `providers`: `local_provider_delete` | ported |
+| `localProviderDiscover` | providers | `providers`: `local_provider_discover` | ported |
+| `localProviderEnable` | providers | `providers`: `local_provider_enable` | ported |
+| `localProviderTest` | providers | `providers`: `local_provider_test` | ported |
+| `localProviderUpsert` | providers | `providers`: `local_provider_upsert` | ported |
+| `localProvidersList` | providers | `providers`: `local_providers_list` | ported |
+| `loopRunStats` | agents | `agents`: `loop_run_stats` | ported |
+| `loopScopes` | agents | `agents`: `loop_scopes` | ported |
+| `managed` | security | `security`: `managed` | ported |
+| `marketAuthClear` | providers | `providers`: `market_auth_clear` | ported |
+| `marketAuthGet` | providers | `providers`: `market_auth_get` | ported |
+| `marketAuthPut` | providers | `providers`: `market_auth_put` | ported |
+| `marketAuthRenew` | providers | `providers`: `market_auth_renew` | ported |
+| `marketReceipts` | providers | `providers`: `market_receipts` | ported |
+| `marketReceiptsPut` | providers | `providers`: `market_receipts_put` | ported |
+| `mcpList` | skills | `skills`: `mcp_list` | ported |
+| `mcpRemove` | skills | `skills`: `mcp_remove` | ported |
+| `mcpToggle` | skills | `skills`: `mcp_toggle` | ported |
+| `mcpUpsert` | skills | `skills`: `mcp_upsert` | ported |
+| `meetingDetail` | voice | `voice`: `meeting_detail` | ported |
+| `meetingTodoMark` | voice | `voice`: `meeting_todo_mark` | ported |
+| `meetings` | voice | `voice`: `meetings` | ported |
+| `meetingsPair` | voice | `voice`: `meetings_pair` | ported |
+| `memory` | personal | `personal`: `memory` | ported |
+| `modelEndpointAdd` | providers | `providers`: `model_endpoint_add` | ported |
+| `modelEndpoints` | providers | `providers`: `model_endpoints` | ported |
+| `modes` | providers | `providers`: `modes` | ported |
+| `mxcPrepare` | security | `security`: `mxc_prepare` | ported |
+| `netStatus` | providers | `providers`: `net_status` | ported |
+| `newSession` | sessions | `sessions`: `new_session` | ported |
+| `oauthCode` | providers | `providers`: `oauth_code` | ported |
+| `oauthLogin` | providers | `providers`: `oauth_login` | ported |
+| `oauthLoginAccepted` | providers | `providers`: `oauth_login_accepted` | ported |
+| `oauthLoginWarning` | providers | `providers`: `oauth_login_warning` | ported |
+| `oauthLogout` | providers | `providers`: `oauth_logout` | ported |
+| `oauthLogoutAll` | providers | `providers`: `oauth_logout_all` | ported |
 | `onKgDeviceUnlocked` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `openExternal` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `openRemoteSpokesAdmin` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `pastReport` | agents | `/api/goal/reports` | | todo |
-| `pastReports` | agents | `/api/goal/reports` | | todo |
+| `pastReport` | agents | `agents`: `past_report` | ported |
+| `pastReports` | agents | `agents`: `past_reports` | ported |
 | `pathForFile` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `perCallModel` | providers | `/api/per-call-model` | | todo |
-| `personal` | personal | `/api/personal` | | todo |
-| `personalAiExtract` | personal | `/api/personal/ai-extract` | | todo |
-| `personalChangePassphrase` | personal | `/api/personal/passphrase` | | todo |
-| `personalCuiArchive` | personal | `/api/personal/cui-archive` | | todo |
-| `personalCuiDestroy` | personal | `/api/personal/cui/destroy` | | todo |
-| `personalCuiLock` | personal | `/api/personal/cui/lock` | | todo |
-| `personalCuiMigrate` | personal | `/api/personal/cui/migrate` | | todo |
-| `personalCuiSetup` | personal | `/api/personal/cui/setup` | | todo |
-| `personalCuiUnlock` | personal | `/api/personal/cui/unlock` | | todo |
-| `personalEnable` | personal | `/api/personal/enable` | | todo |
-| `personalExportVault` | personal | `/api/personal/vault` | | todo |
-| `personalExports` | personal | `/api/personal/exports` | | todo |
-| `personalForget` | personal | `/api/personal/forget` | | todo |
-| `personalGraph` | personal | `/api/personal/graph` | | todo |
-| `personalImport` | personal | `/api/personal/import` | | todo |
-| `personalImportCancel` | personal | `/api/personal/import/cancel` | | todo |
-| `personalImportEstimate` | personal | `/api/personal/import/estimate` | | todo |
-| `personalImportStatus` | personal | `/api/personal/import/status` | | todo |
-| `personalLock` | personal | `/api/personal/lock` | | todo |
-| `personalRelate` | personal | `/api/personal/relate` | | todo |
-| `personalScope` | personal | `/api/personal/scope` | | todo |
-| `personalSetup` | personal | `/api/personal/setup` | | todo |
-| `personalUnlock` | personal | `/api/personal/unlock` | | todo |
-| `personalUnrelate` | personal | `/api/personal/unrelate` | | todo |
+| `perCallModel` | providers | `providers`: `per_call_model` | ported |
+| `personal` | personal | `personal`: `personal` | ported |
+| `personalAiExtract` | personal | `personal`: `personal_ai_extract` | ported |
+| `personalChangePassphrase` | personal | `personal`: `personal_change_passphrase` | ported |
+| `personalCuiArchive` | personal | `personal`: `personal_cui_archive` | ported |
+| `personalCuiDestroy` | personal | `personal`: `personal_cui_destroy` | ported |
+| `personalCuiLock` | personal | `personal`: `personal_cui_lock` | ported |
+| `personalCuiMigrate` | personal | `personal`: `personal_cui_migrate` | ported |
+| `personalCuiSetup` | personal | `personal`: `personal_cui_setup` | ported |
+| `personalCuiUnlock` | personal | `personal`: `personal_cui_unlock` | ported |
+| `personalEnable` | personal | `personal`: `personal_enable` | ported |
+| `personalExportVault` | personal | `personal`: `personal_export_vault` | ported |
+| `personalExports` | personal | `personal`: `personal_exports` | ported |
+| `personalForget` | personal | `personal`: `personal_forget` | ported |
+| `personalGraph` | personal | `personal`: `personal_graph` | ported |
+| `personalImport` | personal | `personal`: `personal_import` | ported |
+| `personalImportCancel` | personal | `personal`: `personal_import_cancel` | ported |
+| `personalImportEstimate` | personal | `personal`: `personal_import_estimate` | ported |
+| `personalImportStatus` | personal | `personal`: `personal_import_status` | ported |
+| `personalLock` | personal | `personal`: `personal_lock` | ported |
+| `personalRelate` | personal | `personal`: `personal_relate` | ported |
+| `personalScope` | personal | `personal`: `personal_scope` | ported |
+| `personalSetup` | personal | `personal`: `personal_setup` | ported |
+| `personalUnlock` | personal | `personal`: `personal_unlock` | ported |
+| `personalUnrelate` | personal | `personal`: `personal_unrelate` | ported |
 | `pickFile` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `pickFolder` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `pickFolderNative` | workspace | `/api/fs/pickfolder` | | todo |
-| `pluginsHealth` | skills | `/api/plugins/health` | | todo |
-| `pluginsInspectFile` | skills | `/api/plugins/inspect-file` | | todo |
-| `pluginsInstallFile` | skills | `/api/plugins/install-file` | | todo |
-| `pluginsInstallFromUrl` | skills | `/api/plugins/install-from-url` | | todo |
-| `pluginsInstallOffered` | skills | `/api/plugins/install-offered` | | todo |
-| `pluginsLicense` | skills | `/api/plugins/license` | | todo |
-| `pluginsList` | skills | `/api/plugins` | | todo |
-| `pluginsRestore` | skills | `/api/plugins/restore` | | todo |
-| `pluginsStart` | skills | `/api/plugins/start` | | todo |
-| `pluginsStop` | skills | `/api/plugins/stop` | | todo |
-| `pluginsUninstall` | skills | `/api/plugins/uninstall` | | todo |
-| `preflightAudit` | agents | `/api/goal/preflight` | | todo |
-| `previewEgressAllows` | workspace | `/api/preview/egress-check` | | todo |
-| `previewElectronDetect` | workspace | `/api/preview/electron-detect` | | todo |
-| `previewElectronLaunch` | workspace | `/api/preview/electron-launch` | | todo |
-| `previewFile` | workspace | `/api/preview/file` | | todo |
-| `previewImage` | workspace | `/api/preview/image` | | todo |
-| `previewInspectNext` | workspace | `/api/preview/inspect/next` | | todo |
-| `previewInspectResult` | workspace | `/api/preview/inspect/result` | | todo |
-| `previewProbe` | workspace | `/api/preview/probe` | | todo |
-| `previewProbeInfo` | workspace | `/api/preview/probe` | | todo |
-| `previewServeUrl` | workspace | `/api/preview/serve` | | todo |
-| `rateLimits` | providers | `/api/ratelimits` | | todo |
-| `recoveryRecover` | fleet | `/api/recovery/recover` | | todo |
-| `recoveryResume` | fleet | `/api/recovery/resume` | | todo |
-| `recoveryState` | fleet | `/api/recovery/state` | | todo |
-| `refreshConfig` | providers | `/api/config/refresh` | | todo |
+| `pickFolderNative` | workspace | `workspace`: `pick_folder_native` | ported |
+| `pluginsHealth` | skills | `skills`: `plugins_health` | ported |
+| `pluginsInspectFile` | skills | `skills`: `plugins_inspect_file` | ported |
+| `pluginsInstallFile` | skills | `skills`: `plugins_install_file` | ported |
+| `pluginsInstallFromUrl` | skills | `skills`: `plugins_install_from_url` | ported |
+| `pluginsInstallOffered` | skills | `skills`: `plugins_install_offered` | ported |
+| `pluginsLicense` | skills | `skills`: `plugins_license` | ported |
+| `pluginsList` | skills | `skills`: `plugins_list` | ported |
+| `pluginsRestore` | skills | `skills`: `plugins_restore` | ported |
+| `pluginsStart` | skills | `skills`: `plugins_start` | ported |
+| `pluginsStop` | skills | `skills`: `plugins_stop` | ported |
+| `pluginsUninstall` | skills | `skills`: `plugins_uninstall` | ported |
+| `preflightAudit` | agents | `agents`: `preflight_audit` | ported |
+| `previewEgressAllows` | workspace | `workspace`: `preview_egress_allows` | ported |
+| `previewElectronDetect` | workspace | `workspace`: `preview_electron_detect` | ported |
+| `previewElectronLaunch` | workspace | `workspace`: `preview_electron_launch` | ported |
+| `previewFile` | workspace | `workspace`: `preview_file` | ported |
+| `previewImage` | workspace | `workspace`: `preview_image` | ported |
+| `previewInspectNext` | workspace | `workspace`: `preview_inspect_next` | ported |
+| `previewInspectResult` | workspace | `workspace`: `preview_inspect_result` | ported |
+| `previewProbe` | workspace | `workspace`: `preview_probe` | ported |
+| `previewProbeInfo` | workspace | `workspace`: `preview_probe_info` | ported |
+| `previewServeUrl` | workspace | `workspace`: `preview_serve_url` | ported |
+| `rateLimits` | providers | `providers`: `rate_limits` | ported |
+| `recoveryRecover` | fleet | `fleet`: `recovery_recover` | ported |
+| `recoveryResume` | fleet | `fleet`: `recovery_resume` | ported |
+| `recoveryState` | fleet | `fleet`: `recovery_state` | ported |
+| `refreshConfig` | providers | `providers`: `refresh_config` | ported |
 | `relaunch` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `releaseCleanup` | workspace | `/api/release-cleanup` | | todo |
-| `releaseCleanupAck` | workspace | `/api/release-cleanup/ack` | | todo |
-| `reloginRestored` | providers | `/api/auth/relogin-restored` | | todo |
-| `remoteAgentList` | agents | `/api/agents` | | todo |
-| `remoteAgentRemove` | agents | `/api/agents/remove` | | todo |
-| `remoteAgentToggle` | agents | `/api/agents/toggle` | | todo |
-| `remoteAgentUpsert` | agents | `/api/agents` | | todo |
-| `remoteSpokeAct` | remote | `/api/remote-spokes/` | | todo |
-| `remoteSpokeApprovals` | remote | `/api/remote-spokes/approvals` | | todo |
-| `remoteSpokeDecide` | remote | `/api/remote-spokes/decide` | | todo |
-| `remoteSpokeRecall` | remote | `/api/remote-spokes/recall` | | todo |
-| `remoteSpokeStatus` | remote | `/api/remote-spokes/status` | | todo |
-| `remoteSpokes` | remote | `/api/remote-spokes` | | todo |
-| `removeRecentWorkspace` | workspace | `/api/workspace/recent-remove` | | todo |
-| `repoChoices` | workspace | `/api/repo/choices` | | todo |
-| `repoContext` | workspace | `/api/repo/context` | | todo |
-| `repoGithub` | workspace | `/api/repo/github` | | todo |
-| `report` | security | `/api/report` | | todo |
-| `reportArchive` | security | `/api/report/archive` | | todo |
-| `reportDelete` | security | `/api/report/delete` | | todo |
-| `reportRepos` | security | `/api/report/repos` | | todo |
-| `reportRestore` | security | `/api/report/restore` | | todo |
-| `reportToKg` | security | `/api/report/to-kg` | | todo |
-| `reports` | security | `/api/reports` | | todo |
+| `releaseCleanup` | workspace | `workspace`: `release_cleanup` | ported |
+| `releaseCleanupAck` | workspace | `workspace`: `release_cleanup_ack` | ported |
+| `reloginRestored` | providers | `providers`: `relogin_restored` | ported |
+| `remoteAgentList` | agents | `agents`: `remote_agent_list` | ported |
+| `remoteAgentRemove` | agents | `agents`: `remote_agent_remove` | ported |
+| `remoteAgentToggle` | agents | `agents`: `remote_agent_toggle` | ported |
+| `remoteAgentUpsert` | agents | `agents`: `remote_agent_upsert` | ported |
+| `remoteSpokeAct` | remote | `remote`: `remote_spoke_act` | ported |
+| `remoteSpokeApprovals` | remote | `remote`: `remote_spoke_approvals` | ported |
+| `remoteSpokeDecide` | remote | `remote`: `remote_spoke_decide` | ported |
+| `remoteSpokeRecall` | remote | `remote`: `remote_spoke_recall` | ported |
+| `remoteSpokeStatus` | remote | `remote`: `remote_spoke_status` | ported |
+| `remoteSpokes` | remote | `remote`: `remote_spokes` | ported |
+| `removeRecentWorkspace` | workspace | `workspace`: `remove_recent_workspace` | ported |
+| `repoChoices` | workspace | `workspace`: `repo_choices` | ported |
+| `repoContext` | workspace | `workspace`: `repo_context` | ported |
+| `repoGithub` | workspace | `workspace`: `repo_github` | ported |
+| `report` | security | `security`: `report` | ported |
+| `reportArchive` | security | `security`: `report_archive` | ported |
+| `reportDelete` | security | `security`: `report_delete` | ported |
+| `reportRepos` | security | `security`: `report_repos` | ported |
+| `reportRestore` | security | `security`: `report_restore` | ported |
+| `reportToKg` | security | `security`: `report_to_kg` | ported |
+| `reports` | security | `security`: `reports` | ported |
 | `respondPermission` | sessions | `/api/chat/permission` | `Chat::respond_permission` | ported |
 | `restartEngine` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `restoreSession` | sessions | `/api/session/restore` | | todo |
-| `resultWindow` | providers | `/api/result-window` | | todo |
-| `resumableLoops` | agents | `/api/goal/resumable` | | todo |
-| `resumeSession` | sessions | `/api/session/load` | | todo |
+| `restoreSession` | sessions | `sessions`: `restore_session` | ported |
+| `resultWindow` | providers | `providers`: `result_window` | ported |
+| `resumableLoops` | agents | `agents`: `resumable_loops` | ported |
+| `resumeSession` | sessions | `sessions`: `resume_session` | ported |
 | `revealPath` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `runGoal` | agents | `/api/goal` | | todo |
-| `sandboxGrantAdd` | security | `/api/security/sandbox-grant/add` | | todo |
-| `sandboxGrantRevoke` | security | `/api/security/sandbox-grant/revoke` | | todo |
-| `sandboxMode` | security | `/api/security/sandbox/mode` | | todo |
-| `saveAsksage` | providers | `/api/asksage` | | todo |
-| `saveEditedImageAs` | creator | `/api/image/edited` | | todo |
-| `saveKey` | providers | `/api/auth/key` | | todo |
+| `runGoal` | agents | `agents`: `run_goal` | ported |
+| `sandboxGrantAdd` | security | `security`: `sandbox_grant_add` | ported |
+| `sandboxGrantRevoke` | security | `security`: `sandbox_grant_revoke` | ported |
+| `sandboxMode` | security | `security`: `sandbox_mode` | ported |
+| `saveAsksage` | providers | `providers`: `save_asksage` | ported |
+| `saveEditedImageAs` | creator | `creator`: `save_edited_image_as` | ported |
+| `saveKey` | providers | `providers`: `save_key` | ported |
 | `saveProfile` | settings | `/api/settings` | `Client::update_settings` (`username`, `email`) | ported |
 | `saveRole` | settings | `/api/settings` | `Client::update_settings` (`role`) | ported |
 | `saveUsername` | settings | `/api/settings` | `Client::update_settings` (`username`) | ported |
-| `searchSessions` | sessions | `/api/sessions/search` | | todo |
-| `secretCancel` | security | `/api/secret/cancel` | | todo |
-| `secretFallback` | security | `/api/secret/fallback` | | todo |
-| `secretFallbackWait` | security | `/api/secret/fallback/wait` | | todo |
-| `secretManagerInfo` | security | `/api/secret/manager` | | todo |
-| `secretManagerRecord` | security | `/api/secret/manager` | | todo |
-| `secretPending` | security | `/api/secret/pending` | | todo |
-| `secretSubmit` | security | `/api/secret/submit` | | todo |
-| `secretSubmitFile` | security | `/api/secret/submit-file` | | todo |
-| `security` | security | `/api/security` | | todo |
-| `securityAck` | security | `/api/security/ack` | | todo |
-| `securityApprove` | security | `/api/security/approve` | | todo |
-| `securityDismiss` | security | `/api/security/dismiss` | | todo |
-| `securityDismissAll` | security | `/api/security/dismiss-all` | | todo |
+| `searchSessions` | sessions | `sessions`: `search_sessions` | ported |
+| `secretCancel` | security | `security`: `secret_cancel` | ported |
+| `secretFallback` | security | `security`: `secret_fallback` | ported |
+| `secretFallbackWait` | security | `security`: `secret_fallback_wait` | ported |
+| `secretManagerInfo` | security | `security`: `secret_manager_info` | ported |
+| `secretManagerRecord` | security | `security`: `secret_manager_record` | ported |
+| `secretPending` | security | `security`: `secret_pending` | ported |
+| `secretSubmit` | security | `security`: `secret_submit` | ported |
+| `secretSubmitFile` | security | `security`: `secret_submit_file` | ported |
+| `security` | security | `security`: `security` | ported |
+| `securityAck` | security | `security`: `security_ack` | ported |
+| `securityApprove` | security | `security`: `security_approve` | ported |
+| `securityDismiss` | security | `security`: `security_dismiss` | ported |
+| `securityDismissAll` | security | `security`: `security_dismiss_all` | ported |
 | `sendPrompt` | sessions | `/api/chat` | `Chat::send_prompt` | ported |
-| `sessionBusy` | sessions | `/api/session/busy` | | todo |
-| `sessionMessages` | sessions | `/api/session` | | todo |
-| `sessionMode` | providers | `/api/session-mode` | | todo |
-| `sessions` | sessions | `/api/sessions` | | todo |
-| `setActiveSkill` | skills | `/api/skill` | | todo |
-| `setChatBackground` | sessions | `/api/chat-bg` | | todo |
-| `setCheckerModel` | providers | `/api/checker-model` | | todo |
-| `setChinaAck` | security | `/api/china-ack` | | todo |
-| `setChosenModel` | providers | `/api/model/chosen` | | todo |
-| `setCodeGraphAgent` | knowledge | `/api/codegraph/agent` | | todo |
-| `setConfig` | providers | `/api/setConfig` | | todo |
-| `setDeveloperMode` | workspace | `/api/dev` | | todo |
-| `setEmbeddingsConfig` | personal | `/api/embeddings-config` | | todo |
+| `sessionBusy` | sessions | `sessions`: `session_busy` | ported |
+| `sessionMessages` | sessions | `sessions`: `session_messages` | ported |
+| `sessionMode` | providers | `providers`: `session_mode` | ported |
+| `sessions` | sessions | `sessions`: `sessions` | ported |
+| `setActiveSkill` | skills | `skills`: `set_active_skill` | ported |
+| `setChatBackground` | sessions | `sessions`: `set_chat_background` | ported |
+| `setCheckerModel` | providers | `providers`: `set_checker_model` | ported |
+| `setChinaAck` | security | `security`: `set_china_ack` | ported |
+| `setChosenModel` | providers | `providers`: `set_chosen_model` | ported |
+| `setCodeGraphAgent` | knowledge | `knowledge`: `set_code_graph_agent` | ported |
+| `setConfig` | providers | `providers`: `set_config` | ported |
+| `setDeveloperMode` | workspace | `workspace`: `set_developer_mode` | ported |
+| `setEmbeddingsConfig` | personal | `personal`: `set_embeddings_config` | ported |
 | `setGovconCui` | settings | `/api/settings` | `Client::update_settings` (`govcon_cui`) | ported |
-| `setHeadroom` | providers | `/api/headroom` | | todo |
-| `setJudgment` | agents | `/api/judgment` | | todo |
-| `setMode` | providers | `/api/modes` | | todo |
-| `setPerCallModel` | providers | `/api/per-call-model` | | todo |
-| `setRateLimitProbe` | providers | `/api/ratelimits` | | todo |
-| `setResultWindow` | providers | `/api/result-window` | | todo |
-| `setSessionMode` | providers | `/api/session-mode` | | todo |
+| `setHeadroom` | providers | `providers`: `set_headroom` | ported |
+| `setJudgment` | agents | `agents`: `set_judgment` | ported |
+| `setMode` | providers | `providers`: `set_mode` | ported |
+| `setPerCallModel` | providers | `providers`: `set_per_call_model` | ported |
+| `setRateLimitProbe` | providers | `providers`: `set_rate_limit_probe` | ported |
+| `setResultWindow` | providers | `providers`: `set_result_window` | ported |
+| `setSessionMode` | providers | `providers`: `set_session_mode` | ported |
 | `setTheme` | settings | `/api/settings` | `Client::update_settings` (`theme`) | ported |
-| `setThirdPartyAck` | security | `/api/thirdparty-ack` | | todo |
+| `setThirdPartyAck` | security | `security`: `set_third_party_ack` | ported |
 | `setTourSeen` | settings | `/api/settings` | `Client::update_settings` (`tour_seen`) | ported |
-| `setUiMode` | providers | `/api/uimode` | | todo |
-| `setUiPref` | app | `/api/ui/prefs` | | todo |
-| `setVoiceSettings` | voice | `/api/voice-settings` | | todo |
+| `setUiMode` | providers | `providers`: `set_ui_mode` | ported |
+| `setUiPref` | app | `app`: `set_ui_pref` | ported |
+| `setVoiceSettings` | voice | `voice`: `set_voice_settings` | ported |
 | `setWhatsNewSeen` | settings | `/api/settings` | `Client::update_settings` (`whats_new_seen`) | ported |
-| `setWhitelistPosture` | skills | `/api/whitelist/posture` | | todo |
-| `setWorkspace` | workspace | `/api/workspace` | | todo |
-| `setWorldUpdateNotices` | knowledge | `/api/worlds/update-notices` | | todo |
+| `setWhitelistPosture` | skills | `skills`: `set_whitelist_posture` | ported |
+| `setWorkspace` | workspace | `workspace`: `set_workspace` | ported |
+| `setWorldUpdateNotices` | knowledge | `knowledge`: `set_world_update_notices` | ported |
 | `setZoom` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
 | `showInFolder` | shell | | `lucid-shell`: native window or IPC (`window.lucid`), no engine route | n/a |
-| `skillActivated` | skills | `/api/skill/activated` | | todo |
-| `skillImport` | skills | `/api/skills/import` | | todo |
-| `skillInspect` | skills | `/api/skills/inspect` | | todo |
-| `skillRemove` | skills | `/api/skills/remove` | | todo |
-| `skillRescan` | skills | `/api/skills/rescan` | | todo |
-| `skillStudioAnalyze` | skills | `/api/skill-studio/analyze` | | todo |
-| `skillStudioDraft` | skills | `/api/skill-studio/draft` | | todo |
-| `skills` | skills | `/api/skills` | | todo |
+| `skillActivated` | skills | `skills`: `skill_activated` | ported |
+| `skillImport` | skills | `skills`: `skill_import` | ported |
+| `skillInspect` | skills | `skills`: `skill_inspect` | ported |
+| `skillRemove` | skills | `skills`: `skill_remove` | ported |
+| `skillRescan` | skills | `skills`: `skill_rescan` | ported |
+| `skillStudioAnalyze` | skills | `skills`: `skill_studio_analyze` | ported |
+| `skillStudioDraft` | skills | `skills`: `skill_studio_draft` | ported |
+| `skills` | skills | `skills`: `skills` | ported |
 | `skipEmail` | settings | `/api/settings` | `Client::update_settings` (`skip`) | ported |
-| `speak` | voice | `/api/tts/speak` | | todo |
-| `stopCall` | fleet | `/api/liveness/stop-call` | | todo |
-| `subagents` | fleet | `/api/subagents` | | todo |
-| `systemStatus` | app | `/api/system` | | todo |
-| `thirdPartyAck` | security | `/api/thirdparty-ack` | | todo |
-| `timelineList` | fleet | `/api/timeline` | | todo |
-| `timelineSession` | fleet | `/api/timeline/session` | | todo |
-| `transcribe` | voice | `/api/transcribe` | | todo |
-| `triviaReseed` | app | `/api/trivia/reseed` | | todo |
-| `uiPrefs` | app | `/api/ui/prefs` | | todo |
-| `usage` | providers | `/api/usage` | | todo |
-| `usageLimits` | providers | `/api/usage/limits` | | todo |
-| `userCommandCreate` | agents | `/api/usercommand` | | todo |
-| `userCommandDelete` | agents | `/api/usercommand/delete` | | todo |
-| `userCommands` | agents | `/api/usercommand` | | todo |
-| `vaultDest` | security | `(caller path)` | | todo |
-| `visionCall` | creator | `/api/creator/vision/` | | todo |
-| `visionJob` | creator | `/api/creator/vision/job` | | todo |
-| `voiceDigest` | voice | `/api/voice/digest` | | todo |
-| `voiceEndpointActivate` | voice | `/api/voice/endpoints/activate` | | todo |
-| `voiceEndpointImport` | voice | `/api/voice/endpoints/import` | | todo |
-| `voiceEndpointRemove` | voice | `/api/voice/endpoints/remove` | | todo |
-| `voiceEndpoints` | voice | `/api/voice/endpoints` | | todo |
-| `voiceSettings` | voice | `/api/voice-settings` | | todo |
-| `voices` | voice | `/api/voices` | | todo |
-| `whisperInstall` | voice | `/api/whisper/install` | | todo |
-| `whisperRemove` | voice | `/api/whisper/remove` | | todo |
-| `whisperStart` | voice | `/api/whisper/start` | | todo |
-| `whisperStatus` | voice | `/api/whisper/status` | | todo |
-| `whisperStop` | voice | `/api/whisper/stop` | | todo |
-| `whitelistList` | skills | `/api/whitelist` | | todo |
-| `whitelistPosture` | skills | `/api/whitelist/posture` | | todo |
-| `whitelistRemove` | skills | `/api/whitelist/remove` | | todo |
-| `whitelistUpsert` | skills | `/api/whitelist` | | todo |
-| `workspace` | workspace | `/api/workspace` | | todo |
-| `workspaceSetupDismiss` | workspace | `/api/workspace/setup-dismiss` | | todo |
-| `workspaceSetupProfile` | workspace | `/api/workspace/setup-profile` | | todo |
-| `worldExportUrl` | knowledge | `/api/worlds/export` | | todo |
-| `worldImport` | knowledge | `/api/worlds/import` | | todo |
-| `worldUninstall` | knowledge | `/api/worlds/uninstall` | | todo |
-| `worldUpdateNotices` | knowledge | `/api/worlds/update-notices` | | todo |
-| `worldsList` | knowledge | `/api/worlds` | | todo |
+| `speak` | voice | `voice`: `speak` | ported |
+| `stopCall` | fleet | `fleet`: `stop_call` | ported |
+| `subagents` | fleet | `fleet`: `subagents` | ported |
+| `systemStatus` | app | `app`: `system_status` | ported |
+| `thirdPartyAck` | security | `security`: `third_party_ack` | ported |
+| `timelineList` | fleet | `fleet`: `timeline_list` | ported |
+| `timelineSession` | fleet | `fleet`: `timeline_session` | ported |
+| `transcribe` | voice | `voice`: `transcribe` | ported |
+| `triviaReseed` | app | `app`: `trivia_reseed` | ported |
+| `uiPrefs` | app | `app`: `ui_prefs` | ported |
+| `usage` | providers | `providers`: `usage` | ported |
+| `usageLimits` | providers | `providers`: `usage_limits` | ported |
+| `userCommandCreate` | agents | `agents`: `user_command_create` | ported |
+| `userCommandDelete` | agents | `agents`: `user_command_delete` | ported |
+| `userCommands` | agents | `agents`: `user_commands` | ported |
+| `vaultDest` | security | `security`: `vault_dest` | ported |
+| `visionCall` | creator | `creator`: `vision_call` | ported |
+| `visionJob` | creator | `creator`: `vision_job` | ported |
+| `voiceDigest` | voice | `voice`: `voice_digest` | ported |
+| `voiceEndpointActivate` | voice | `voice`: `voice_endpoint_activate` | ported |
+| `voiceEndpointImport` | voice | `voice`: `voice_endpoint_import` | ported |
+| `voiceEndpointRemove` | voice | `voice`: `voice_endpoint_remove` | ported |
+| `voiceEndpoints` | voice | `voice`: `voice_endpoints` | ported |
+| `voiceSettings` | voice | `voice`: `voice_settings` | ported |
+| `voices` | voice | `voice`: `voices` | ported |
+| `whisperInstall` | voice | `voice`: `whisper_install` | ported |
+| `whisperRemove` | voice | `voice`: `whisper_remove` | ported |
+| `whisperStart` | voice | `voice`: `whisper_start` | ported |
+| `whisperStatus` | voice | `voice`: `whisper_status` | ported |
+| `whisperStop` | voice | `voice`: `whisper_stop` | ported |
+| `whitelistList` | skills | `skills`: `whitelist_list` | ported |
+| `whitelistPosture` | skills | `skills`: `whitelist_posture` | ported |
+| `whitelistRemove` | skills | `skills`: `whitelist_remove` | ported |
+| `whitelistUpsert` | skills | `skills`: `whitelist_upsert` | ported |
+| `workspace` | workspace | `workspace`: `workspace` | ported |
+| `workspaceSetupDismiss` | workspace | `workspace`: `workspace_setup_dismiss` | ported |
+| `workspaceSetupProfile` | workspace | `workspace`: `workspace_setup_profile` | ported |
+| `worldExportUrl` | knowledge | `knowledge`: `world_export_url` | ported |
+| `worldImport` | knowledge | `knowledge`: `world_import` | ported |
+| `worldUninstall` | knowledge | `knowledge`: `world_uninstall` | ported |
+| `worldUpdateNotices` | knowledge | `knowledge`: `world_update_notices` | ported |
+| `worldsList` | knowledge | `knowledge`: `worlds_list` | ported |

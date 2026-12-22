@@ -97,8 +97,8 @@ pub enum PerCallModelSetting {
     Eval,
     /// Always.
     On,
-    /// A value this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A value this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -863,8 +863,8 @@ pub enum UiMode {
     Ask,
     /// Plan.
     Plan,
-    /// A mode this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -1006,8 +1006,8 @@ pub enum SessionModeKind {
     Cui,
     /// Search.
     Search,
-    /// A mode this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 

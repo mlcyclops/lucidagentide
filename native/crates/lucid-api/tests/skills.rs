@@ -197,3 +197,36 @@ async fn activation_source_and_studio_window_wire_strings() {
     assert_eq!(server.bodies("/api/skill/activated")[0]["source"], "task");
     assert_eq!(server.bodies("/api/skill")[0], json!({ "clear": true }));
 }
+
+#[tokio::test]
+async fn save_native_skill_overrides_blocks_on_refusal_and_keeps_the_engine_words() {
+    let s = Server::start(|r| {
+        if r.body["overrides"]["bad"] == true {
+            Reply::Json(400, json!({ "ok": false, "error": "unknown skill bad" }))
+        } else if r.body["overrides"]["quiet"] == true {
+            Reply::Json(500, json!({ "ok": true }))
+        } else {
+            Reply::Json(200, json!({ "ok": true }))
+        }
+    })
+    .await;
+    let c = client(&s);
+    let one = |k: &str| std::collections::BTreeMap::from([(k.to_owned(), true)]);
+    c.save_native_skill_overrides(&one("good"))
+        .await
+        .expect("saved");
+    assert_eq!(
+        s.bodies("/api/skills")[0],
+        json!({ "overrides": { "good": true } })
+    );
+    let e = c
+        .save_native_skill_overrides(&one("bad"))
+        .await
+        .expect_err("refused");
+    assert_eq!(e.to_string(), "unknown skill bad");
+    let e = c
+        .save_native_skill_overrides(&one("quiet"))
+        .await
+        .expect_err("non-2xx");
+    assert_eq!(e.to_string(), "Could not save native skill settings");
+}

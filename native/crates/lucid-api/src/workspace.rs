@@ -350,14 +350,143 @@ pub struct ReleaseCleanupView {
     pub env_ignored: Vec<String>,
 }
 
-/// The developer-mode view (`DevView`). Only `enabled` is typed; the rest of the engine's payload is
-/// ignored, as with every unknown field.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// The developer-mode view (`DevView`). The diagnostic lists the renderer shows as raw rows (`snapshot`,
+/// `asksage`, `gate`, `audit`) stay JSON.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct DevView {
     /// Whether developer mode is on.
     pub enabled: bool,
+    /// Telemetry, runs and exports, `None` when nothing was captured.
+    #[serde(default)]
+    pub snapshot: Option<Value>,
+    /// Quarantined and approved tool blocks.
+    #[serde(default)]
+    pub blocks: Option<DevBlocks>,
+    /// Captured prompt and response transcripts.
+    #[serde(default)]
+    pub turns: Vec<TurnView>,
+    /// AskSage tool-loop diagnostics.
+    pub asksage: Option<Vec<Value>>,
+    /// Gate-decision diagnostics.
+    pub gate: Option<Vec<Value>>,
+    /// The security-event stream and sink status.
+    pub audit: Option<Value>,
+    /// The loopback and OAuth-callback watcher.
+    pub netdiag: Option<NetDiagView>,
+}
+
+/// The `blocks` part of [`DevView`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct DevBlocks {
+    /// Blocks still quarantined.
+    pub quarantined: Vec<crate::security::BlockRecord>,
+    /// Blocks a human approved.
+    pub approved: Vec<crate::security::BlockRecord>,
+    /// All blocks.
+    pub total: u64,
+}
+
+/// One captured transcript turn (`TurnView`), sanitized; the raw text is referenced by hash.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct TurnView {
+    /// Turn id.
+    pub id: String,
+    /// Session id.
+    pub session_id: String,
+    /// Order in the session.
+    pub seq: f64,
+    /// Speaker role.
+    pub role: String,
+    /// Sanitized text.
+    pub sanitized: String,
+    /// SHA-256 of the raw text.
+    pub raw_sha256: String,
+    /// Trust label.
+    pub trust: String,
+    /// Timestamp.
+    pub at: String,
+}
+
+/// One socket the watcher saw (`NetSocketView`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct NetSocketView {
+    /// Protocol.
+    pub proto: String,
+    /// Local address.
+    pub local: String,
+    /// Remote address.
+    pub foreign: String,
+    /// Socket state.
+    pub state: String,
+    /// Owning process id.
+    pub pid: String,
+    /// Owning process name.
+    pub proc: String,
+    /// Local port.
+    pub port: f64,
+    /// Bound to loopback.
+    pub loopback: bool,
+}
+
+/// One watcher event (`NetEventView`). `kind` is `listener`, `open`, `close` or `probe`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct NetEventView {
+    /// Epoch milliseconds.
+    pub at: f64,
+    /// Event kind.
+    pub kind: String,
+    /// What happened.
+    pub text: String,
+    /// The port, when one is involved.
+    pub port: Option<f64>,
+    /// The process, when known.
+    pub proc: Option<String>,
+    /// Marked as a likely OAuth callback.
+    pub candidate: Option<bool>,
+}
+
+/// One port probe of the watcher. `state` is `open`, `closed` or `timeout`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[non_exhaustive]
+pub struct NetProbe {
+    /// The port.
+    pub port: f64,
+    /// The result.
+    pub state: String,
+}
+
+/// The loopback and OAuth-callback watcher (`NetDiagView`, developer mode only).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct NetDiagView {
+    /// The watcher runs.
+    pub watching: bool,
+    /// The engine's platform.
+    pub platform: String,
+    /// The platform is supported.
+    pub supported: bool,
+    /// Watched ports.
+    pub ports: Vec<f64>,
+    /// Probe results.
+    pub probes: Vec<NetProbe>,
+    /// Listening sockets.
+    pub listeners: Vec<NetSocketView>,
+    /// Open connections.
+    pub connections: Vec<NetSocketView>,
+    /// DNS lines.
+    pub dns: Vec<String>,
+    /// Events.
+    pub events: Vec<NetEventView>,
+    /// Watch start, epoch milliseconds.
+    pub started_at: Option<f64>,
 }
 
 /// The native folder dialog result (`NativePickResult`). A cancel is `supported: true, path: None`; the

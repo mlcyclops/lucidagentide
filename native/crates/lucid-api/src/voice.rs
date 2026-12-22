@@ -28,8 +28,8 @@ pub enum SttProvider {
     Whisper,
     /// The whistle engine.
     Whistle,
-    /// An engine this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// An engine this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -48,8 +48,8 @@ pub enum TtsProvider {
     LocalTts,
     /// The self-hosted dots.tts service on the DGX.
     DotsTts,
-    /// An engine this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// An engine this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 

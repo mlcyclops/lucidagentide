@@ -129,8 +129,8 @@ pub enum GrantMode {
     Rx,
     /// Read and write.
     Rw,
-    /// A mode this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -543,8 +543,8 @@ pub enum ReportKind {
     Aar,
     /// Engineering brief.
     Brief,
-    /// A kind this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 

@@ -129,8 +129,8 @@ pub enum KbRetrieveMode {
     Compiled,
     /// Both.
     Hybrid,
-    /// A mode this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -775,8 +775,8 @@ pub enum CodeGraphLevel {
     File,
     /// The symbol graph.
     Symbol,
-    /// A level this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A level this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -1401,8 +1401,8 @@ pub enum DraftPageKind {
     Concept,
     /// An entity page.
     Entity,
-    /// A kind this client does not know. Never sent (the engine would refuse the draft).
-    #[serde(other, skip_serializing)]
+    /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
@@ -1504,8 +1504,8 @@ pub enum KgwAssetKind {
     Image,
     /// A song or sound.
     Audio,
-    /// A kind this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 

@@ -46,8 +46,8 @@ pub enum MissedPolicy {
     RunOnce,
     /// Skip the missed fires.
     Skip,
-    /// A policy this client does not know. Never sent.
-    #[serde(other, skip_serializing)]
+    /// A policy this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
+    #[serde(other)]
     Unknown,
 }
 
