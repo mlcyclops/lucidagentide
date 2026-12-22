@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The delegation card (`createSubagentCard` in app.ts): "Delegated to <agent>", the assignments,
+//! The delegation card (`createSubagentCard` in app.ts): `"Delegated to <agent>"`, the assignments,
 //! and once `/api/subagents` reports them, one row per run of this batch with its latest step, its
 //! length and tool count, and its steps under a chevron.
 

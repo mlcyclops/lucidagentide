@@ -194,7 +194,7 @@ impl Entry {
         }
     }
 
-    /// The detail header's "<model> · N turn(s)" line.
+    /// The detail header's `"<model> · N turn(s)"` line.
     pub fn model_line(&self) -> String {
         let t = self.turns;
         format!(
