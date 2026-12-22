@@ -1,0 +1,18 @@
+{"ok":true,"data":{"ok":true,"review":{"base":"1a2b3c4d5e6f","baseLabel":"changes since it branched from main (1a2b3c4)","truncated":false,"files":[
+{"path":"src/app.ts","status":"modified","hunks":[
+ {"header":"@@ -1,4 +1,5 @@","rows":[
+  {"kind":"ctx","old":1,"new":1,"text":"import x from 'x';"},
+  {"kind":"del","old":2,"new":null,"text":"const a = 1;"},
+  {"kind":"add","old":null,"new":2,"text":"const a = 2;"},
+  {"kind":"add","old":null,"new":3,"text":"const b = 3;"},
+  {"kind":"ctx","old":3,"new":4,"text":"export { a };"},
+  {"kind":"ctx","old":4,"new":5,"text":"// end"}]},
+ {"header":"@@ -20,2 +21,2 @@ function tail() {","rows":[
+  {"kind":"del","old":20,"new":null,"text":"  return 1;"},
+  {"kind":"add","old":null,"new":21,"text":"  return 2;"},
+  {"kind":"ctx","old":21,"new":22,"text":"  }"}]}]},
+{"path":"docs/a very long folder name that keeps going/and a file name that does not fit the column.md","status":"untracked","hunks":[
+ {"header":"@@ -0,0 +1,2 @@","rows":[
+  {"kind":"add","old":null,"new":1,"text":"# Title"},
+  {"kind":"add","old":null,"new":2,"text":"A line long enough to run past the right edge of the diff column on a narrow window, which must stay one line and clip."}]}]},
+{"path":"assets/logo.png","status":"modified","hunks":[],"note":"Binary file, not shown."}]}}}

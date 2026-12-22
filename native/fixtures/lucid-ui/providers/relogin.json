@@ -1,0 +1,788 @@
+{
+  "shortName": [
+    {
+      "input": "Anthropic · Claude",
+      "output": "Claude"
+    },
+    {
+      "input": "OpenRouter",
+      "output": "OpenRouter"
+    },
+    {
+      "input": "  A · B ·  C  ",
+      "output": "C"
+    },
+    {
+      "input": "·",
+      "output": ""
+    },
+    {
+      "input": "",
+      "output": ""
+    }
+  ],
+  "humanModelId": [
+    {
+      "input": "anthropic/claude-opus-5-5",
+      "output": "Claude Opus 5.5"
+    },
+    {
+      "input": "openai-codex/gpt-6.1-terra",
+      "output": "GPT 6.1 Terra"
+    },
+    {
+      "input": "google-gemini-cli/gemini-3-pro",
+      "output": "Gemini 3 Pro"
+    },
+    {
+      "input": "claude-sonnet-4-5-20250929",
+      "output": "Claude Sonnet 4.5.20250929"
+    },
+    {
+      "input": "x/GPT-4o",
+      "output": "GPT 4o"
+    },
+    {
+      "input": "a/b/deepseek-v3--1",
+      "output": "Deepseek V3.1"
+    },
+    {
+      "input": "gpt-5",
+      "output": "GPT 5"
+    },
+    {
+      "input": "qwen3-coder-480b",
+      "output": "Qwen3 Coder 480b"
+    },
+    {
+      "input": "model-1.2-3",
+      "output": "Model 1.2.3"
+    }
+  ],
+  "targets": [
+    {
+      "name": "null",
+      "auth": null,
+      "dismissed": [],
+      "output": []
+    },
+    {
+      "name": "signed_in_never",
+      "auth": {
+        "gateway": [],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired"
+            },
+            "restoreModel": "anthropic/claude-opus-5-5"
+          },
+          {
+            "id": "openai-codex",
+            "name": "OpenAI · ChatGPT",
+            "env": "",
+            "oauthId": "openai-codex",
+            "canOauth": true,
+            "oauthActive": true,
+            "keySet": false,
+            "relogin": {
+              "reason": "missing"
+            }
+          }
+        ],
+        "others": []
+      },
+      "dismissed": [],
+      "output": [
+        "anthropic"
+      ]
+    },
+    {
+      "name": "dismissed",
+      "auth": {
+        "gateway": [],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired"
+            },
+            "restoreModel": "anthropic/claude-opus-5-5"
+          },
+          {
+            "id": "openai-codex",
+            "name": "OpenAI · ChatGPT",
+            "env": "",
+            "oauthId": "openai-codex",
+            "canOauth": true,
+            "oauthActive": true,
+            "keySet": false,
+            "relogin": {
+              "reason": "missing"
+            }
+          }
+        ],
+        "others": []
+      },
+      "dismissed": [
+        "anthropic"
+      ],
+      "output": []
+    },
+    {
+      "name": "order_majors_others_gateway",
+      "auth": {
+        "gateway": [
+          {
+            "id": "asksage",
+            "name": "AskSage",
+            "env": "",
+            "oauthId": "asksage",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "missing"
+            }
+          }
+        ],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired"
+            },
+            "restoreModel": "anthropic/claude-opus-5-5"
+          }
+        ],
+        "others": [
+          {
+            "id": "qwen-portal",
+            "name": "Alibaba · Qwen",
+            "env": "",
+            "oauthId": "qwen-portal",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "missing"
+            }
+          }
+        ]
+      },
+      "dismissed": [],
+      "output": [
+        "anthropic",
+        "qwen-portal",
+        "asksage"
+      ]
+    },
+    {
+      "name": "sample",
+      "auth": {
+        "gateway": [
+          {
+            "id": "asksage",
+            "name": "AskSage",
+            "env": "ASKSAGE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "ASKSAGE_BASE_URL",
+                "label": "Base URL",
+                "placeholder": "https://api.asksage.ai",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "ANTHROPIC_API_KEY",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": true,
+            "oauthIdentity": "alex@example.com",
+            "keySet": false
+          },
+          {
+            "id": "openai",
+            "name": "OpenAI · ChatGPT",
+            "env": "OPENAI_API_KEY",
+            "oauthId": "openai-codex",
+            "canOauth": true,
+            "deviceOauthId": "openai-codex-device",
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "9xQa"
+          },
+          {
+            "id": "google",
+            "name": "Google · Gemini",
+            "env": "GEMINI_API_KEY",
+            "oauthId": "google-gemini-cli",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired",
+              "detail": "refresh failed"
+            },
+            "restoreModel": "google-gemini-cli/gemini-3-pro"
+          }
+        ],
+        "others": [
+          {
+            "id": "deepseek",
+            "name": "DeepSeek",
+            "env": "DEEPSEEK_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "openrouter",
+            "name": "OpenRouter",
+            "env": "OPENROUTER_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "r0ut"
+          },
+          {
+            "id": "qwen-portal",
+            "name": "Alibaba · Qwen",
+            "env": "",
+            "oauthId": "qwen-portal",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "elevenlabs",
+            "name": "ElevenLabs",
+            "env": "ELEVENLABS_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "ab12"
+          },
+          {
+            "id": "typesafe",
+            "name": "TypeSafe",
+            "env": "TYPESAFE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "vault": {
+          "custody": "libsecret",
+          "state": "ok"
+        },
+        "upgradedFrom": "2.5.4-beta.7"
+      },
+      "dismissed": [],
+      "output": [
+        "google-gemini-cli"
+      ]
+    }
+  ],
+  "choices": [
+    {
+      "name": "null",
+      "auth": null,
+      "output": []
+    },
+    {
+      "name": "test_order",
+      "auth": {
+        "gateway": [],
+        "majors": [
+          {
+            "id": "openai-codex",
+            "name": "OpenAI · ChatGPT",
+            "env": "",
+            "oauthId": "openai-codex",
+            "canOauth": true,
+            "oauthActive": true,
+            "keySet": false
+          },
+          {
+            "id": "google-gemini-cli",
+            "name": "Google · Gemini",
+            "env": "",
+            "oauthId": "google-gemini-cli",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired"
+            },
+            "restoreModel": "anthropic/claude-opus-5-5"
+          },
+          {
+            "id": "",
+            "name": "Azure · OpenAI",
+            "env": "",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "others": [
+          {
+            "id": "openrouter",
+            "name": "OpenRouter",
+            "env": "",
+            "oauthId": "openrouter",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "qwen-portal",
+            "name": "Alibaba · Qwen",
+            "env": "",
+            "oauthId": "qwen-portal",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "missing"
+            }
+          }
+        ]
+      },
+      "output": [
+        {
+          "oauthId": "anthropic",
+          "state": "relogin"
+        },
+        {
+          "oauthId": "qwen-portal",
+          "state": "relogin"
+        },
+        {
+          "oauthId": "google-gemini-cli",
+          "state": "signed-out"
+        },
+        {
+          "oauthId": "openai-codex",
+          "state": "signed-in"
+        }
+      ]
+    },
+    {
+      "name": "sample",
+      "auth": {
+        "gateway": [
+          {
+            "id": "asksage",
+            "name": "AskSage",
+            "env": "ASKSAGE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false,
+            "fields": [
+              {
+                "env": "ASKSAGE_BASE_URL",
+                "label": "Base URL",
+                "placeholder": "https://api.asksage.ai",
+                "set": false
+              }
+            ]
+          }
+        ],
+        "majors": [
+          {
+            "id": "anthropic",
+            "name": "Anthropic · Claude",
+            "env": "ANTHROPIC_API_KEY",
+            "oauthId": "anthropic",
+            "canOauth": true,
+            "oauthActive": true,
+            "oauthIdentity": "alex@example.com",
+            "keySet": false
+          },
+          {
+            "id": "openai",
+            "name": "OpenAI · ChatGPT",
+            "env": "OPENAI_API_KEY",
+            "oauthId": "openai-codex",
+            "canOauth": true,
+            "deviceOauthId": "openai-codex-device",
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "9xQa"
+          },
+          {
+            "id": "google",
+            "name": "Google · Gemini",
+            "env": "GEMINI_API_KEY",
+            "oauthId": "google-gemini-cli",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false,
+            "relogin": {
+              "reason": "expired",
+              "detail": "refresh failed"
+            },
+            "restoreModel": "google-gemini-cli/gemini-3-pro"
+          }
+        ],
+        "others": [
+          {
+            "id": "deepseek",
+            "name": "DeepSeek",
+            "env": "DEEPSEEK_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "openrouter",
+            "name": "OpenRouter",
+            "env": "OPENROUTER_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "r0ut"
+          },
+          {
+            "id": "qwen-portal",
+            "name": "Alibaba · Qwen",
+            "env": "",
+            "oauthId": "qwen-portal",
+            "canOauth": true,
+            "oauthActive": false,
+            "keySet": false
+          },
+          {
+            "id": "elevenlabs",
+            "name": "ElevenLabs",
+            "env": "ELEVENLABS_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": true,
+            "keyLast4": "ab12"
+          },
+          {
+            "id": "typesafe",
+            "name": "TypeSafe",
+            "env": "TYPESAFE_API_KEY",
+            "oauthId": "",
+            "canOauth": false,
+            "oauthActive": false,
+            "keySet": false
+          }
+        ],
+        "vault": {
+          "custody": "libsecret",
+          "state": "ok"
+        },
+        "upgradedFrom": "2.5.4-beta.7"
+      },
+      "output": [
+        {
+          "oauthId": "google-gemini-cli",
+          "state": "relogin"
+        },
+        {
+          "oauthId": "openai-codex",
+          "state": "signed-out"
+        },
+        {
+          "oauthId": "anthropic",
+          "state": "signed-in"
+        }
+      ]
+    }
+  ],
+  "copy": [
+    {
+      "name": "one_expired_upgrade_restore",
+      "targets": [
+        {
+          "id": "anthropic",
+          "name": "Anthropic · Claude",
+          "env": "",
+          "oauthId": "anthropic",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          },
+          "restoreModel": "anthropic/claude-opus-5-5"
+        }
+      ],
+      "upgradedFrom": "2.5.4-beta.7",
+      "restore": true,
+      "output": {
+        "title": "Log in to Claude again",
+        "body": "Claude ended your saved sign-in, so its models left the picker. This often happens after an update (LUCID was on 2.5.4-beta.7). Log in to get back to Claude Opus 5.5."
+      }
+    },
+    {
+      "name": "one_expired_no_restore",
+      "targets": [
+        {
+          "id": "anthropic",
+          "name": "Anthropic · Claude",
+          "env": "",
+          "oauthId": "anthropic",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          },
+          "restoreModel": "anthropic/claude-opus-5-5"
+        }
+      ],
+      "restore": false,
+      "output": {
+        "title": "Log in to Claude again",
+        "body": "Claude ended your saved sign-in, so its models left the picker. Logging in brings them back."
+      }
+    },
+    {
+      "name": "one_missing",
+      "targets": [
+        {
+          "id": "openai-codex",
+          "name": "OpenAI · ChatGPT",
+          "env": "",
+          "oauthId": "openai-codex",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "missing"
+          }
+        }
+      ],
+      "restore": true,
+      "output": {
+        "title": "Log in to ChatGPT again",
+        "body": "ChatGPT is no longer signed in, so its models left the picker. Logging in brings them back."
+      }
+    },
+    {
+      "name": "two",
+      "targets": [
+        {
+          "id": "anthropic",
+          "name": "Anthropic · Claude",
+          "env": "",
+          "oauthId": "anthropic",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          },
+          "restoreModel": "anthropic/claude-opus-5-5"
+        },
+        {
+          "id": "openai-codex",
+          "name": "OpenAI · ChatGPT",
+          "env": "",
+          "oauthId": "openai-codex",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "missing"
+          }
+        }
+      ],
+      "restore": false,
+      "output": {
+        "title": "Log in to Claude and ChatGPT again",
+        "body": "Claude and ChatGPT are no longer signed in, so their models left the picker. Logging in brings them back."
+      }
+    },
+    {
+      "name": "two_upgrade",
+      "targets": [
+        {
+          "id": "anthropic",
+          "name": "Anthropic · Claude",
+          "env": "",
+          "oauthId": "anthropic",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          },
+          "restoreModel": "anthropic/claude-opus-5-5"
+        },
+        {
+          "id": "openai-codex",
+          "name": "OpenAI · ChatGPT",
+          "env": "",
+          "oauthId": "openai-codex",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "missing"
+          }
+        }
+      ],
+      "upgradedFrom": "2.5.3",
+      "restore": true,
+      "output": {
+        "title": "Log in to Claude and ChatGPT again",
+        "body": "Claude and ChatGPT are no longer signed in, so their models left the picker. This often happens after an update (LUCID was on 2.5.3). Logging in brings them back."
+      }
+    },
+    {
+      "name": "three",
+      "targets": [
+        {
+          "id": "anthropic",
+          "name": "Anthropic · Claude",
+          "env": "",
+          "oauthId": "anthropic",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          },
+          "restoreModel": "anthropic/claude-opus-5-5"
+        },
+        {
+          "id": "openai-codex",
+          "name": "OpenAI · ChatGPT",
+          "env": "",
+          "oauthId": "openai-codex",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "missing"
+          }
+        },
+        {
+          "id": "google-gemini-cli",
+          "name": "Google · Gemini",
+          "env": "",
+          "oauthId": "google-gemini-cli",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          }
+        }
+      ],
+      "restore": true,
+      "output": {
+        "title": "Log in to Claude, ChatGPT and Gemini again",
+        "body": "Claude, ChatGPT and Gemini are no longer signed in, so their models left the picker. Logging in brings them back."
+      }
+    },
+    {
+      "name": "empty_targets",
+      "targets": [],
+      "restore": true,
+      "output": {
+        "title": "Log in to  again",
+        "body": " are no longer signed in, so their models left the picker. Logging in brings them back."
+      }
+    },
+    {
+      "name": "empty_upgraded_from",
+      "targets": [
+        {
+          "id": "anthropic",
+          "name": "Anthropic · Claude",
+          "env": "",
+          "oauthId": "anthropic",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          },
+          "restoreModel": "anthropic/claude-opus-5-5"
+        }
+      ],
+      "upgradedFrom": "",
+      "restore": true,
+      "output": {
+        "title": "Log in to Claude again",
+        "body": "Claude ended your saved sign-in, so its models left the picker. Log in to get back to Claude Opus 5.5."
+      }
+    },
+    {
+      "name": "no_dot_name",
+      "targets": [
+        {
+          "id": "openrouter",
+          "name": "OpenRouter",
+          "env": "",
+          "oauthId": "openrouter",
+          "canOauth": true,
+          "oauthActive": false,
+          "keySet": false,
+          "relogin": {
+            "reason": "expired"
+          }
+        }
+      ],
+      "restore": true,
+      "output": {
+        "title": "Log in to OpenRouter again",
+        "body": "OpenRouter ended your saved sign-in, so its models left the picker. Logging in brings them back."
+      }
+    }
+  ]
+}

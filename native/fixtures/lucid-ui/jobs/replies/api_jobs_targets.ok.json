@@ -1,0 +1,1 @@
+{"ok":true,"data":{"targets":[{"laneId":"lane-7f3a","name":"Customer Portal","cwd":"C:\\work\\portal","model":"anthropic/claude-haiku-5-5","repo":"acme/portal","live":true},{"laneId":"lane-91be","name":"Docs","cwd":"/home/dev/docs","model":"openai/gpt-5.5-mini","live":true},{"laneId":"lane-old","name":"Old","cwd":"/home/dev/old","live":false}]}}

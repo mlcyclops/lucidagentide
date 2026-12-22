@@ -1,0 +1,794 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The turn around a reply: the HUD (clock, phase, figures, Details, Check-in), the reasoning
+//! block, permission cards inline and docked, the no-response card, health notes, a refused send,
+//! re-attach after a dropped stream and the Reconnect banner. Driven by real clicks and keys
+//! against a scripted engine; snapshot evidence in both themes, wide and narrow.
+
+mod chat_fake;
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+use chat_fake::stream_over;
+use egui::accesskit::Role;
+use egui::{Key, Vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions};
+use lucid_ui::areas::chat::ChatArea;
+use lucid_ui::areas::chat::turn_end::{
+    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY,
+};
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
+    StreamCall,
+};
+use lucid_ui::shell::{MIN_SIZE, Shell};
+use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
+
+const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
+const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
+
+/// One scripted answer.
+#[derive(Clone, Copy, Debug)]
+enum Reply {
+    Body(&'static str),
+    Fail(&'static str),
+}
+
+/// Scripted replies per path.
+type Queues = Vec<(&'static str, VecDeque<Reply>)>;
+
+/// Answers each call with the next scripted reply for its path; a path with none left holds the
+/// reply until the test releases it.
+#[derive(Default, Clone)]
+struct Script {
+    calls: Arc<Mutex<Vec<EngineCall>>>,
+    replies: Arc<Mutex<Queues>>,
+    held: Arc<Mutex<Vec<(String, EngineReply)>>>,
+}
+
+impl fmt::Debug for Script {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Script")
+    }
+}
+
+impl Script {
+    fn on(self, path: &'static str, r: Reply) -> Self {
+        {
+            let mut rs = self.replies.lock().expect("lock");
+            match rs.iter_mut().find(|(p, _)| *p == path) {
+                Some((_, q)) => q.push_back(r),
+                None => rs.push((path, VecDeque::from([r]))),
+            }
+        }
+        self
+    }
+
+    /// Answers the oldest held call to `path`.
+    fn release(&self, path: &str, r: Reply) {
+        let reply = {
+            let mut held = self.held.lock().expect("lock");
+            let i = held
+                .iter()
+                .position(|(p, _)| p == path)
+                .unwrap_or_else(|| panic!("no held call to {path}"));
+            held.remove(i).1
+        };
+        answer(reply, r);
+    }
+
+    fn calls_to(&self, path: &str) -> Vec<EngineCall> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|c| c.path == path)
+            .cloned()
+            .collect()
+    }
+}
+
+fn answer(reply: EngineReply, r: Reply) {
+    match r {
+        Reply::Body(b) => reply(Ok(b.to_owned())),
+        Reply::Fail(why) => reply(Err(EngineError::Failed(why.to_owned()))),
+    }
+}
+
+impl Engine for Script {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let path = call.path.clone();
+        self.calls.lock().expect("lock").push(call);
+        let next = self
+            .replies
+            .lock()
+            .expect("lock")
+            .iter_mut()
+            .find(|(p, _)| *p == path)
+            .and_then(|(_, q)| q.pop_front());
+        match next {
+            Some(r) => answer(reply, r),
+            None => self.held.lock().expect("lock").push((path, reply)),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        stream_over(self, call)
+    }
+}
+
+/// The chat area alone, with its own request queue, so a test reads its toasts.
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: Script,
+}
+
+fn direct(engine: Script) -> Harness<'static, Direct> {
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine,
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run();
+    h
+}
+
+fn send<S>(h: &mut Harness<'static, S>, prompt: &str) {
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).type_text(prompt);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+}
+
+/// Steps `quarters` quarter seconds of egui time (the harness steps 0.25 s a frame).
+fn advance<S>(h: &mut Harness<'static, S>, quarters: u32) {
+    for _ in 0..quarters {
+        h.step();
+    }
+    h.run();
+}
+
+fn has(h: &Harness<'static, Direct>, label: &str) -> bool {
+    h.query_by_label(label).is_some()
+}
+
+/// The HUD clock's text (`MM:SS`).
+#[track_caller]
+fn clock(h: &Harness<'static, Direct>) -> String {
+    h.query_all_by_role(Role::Label)
+        .filter_map(|n| n.accesskit_node().value())
+        .find(|v| {
+            let b = v.as_bytes();
+            b.len() == 5 && b[2] == b':' && v.chars().filter(char::is_ascii_digit).count() == 4
+        })
+        .expect("a clock")
+}
+
+/// The Send button (a hover tip may show another "Send" label).
+fn send_node<'a>(h: &'a Harness<'static, Direct>) -> egui_kittest::Node<'a> {
+    h.query_all_by_label("Send")
+        .find(|n| n.accesskit_node().role() == Role::Button)
+        .expect("Send button")
+}
+
+/// Send is disabled.
+fn send_button(h: &Harness<'static, Direct>) -> bool {
+    send_node(h).accesskit_node().is_disabled()
+}
+
+fn toasts(h: &Harness<'static, Direct>) -> Vec<ToastOpts> {
+    h.state().requests.take_toasts()
+}
+
+const FULL_TURN: &str = concat!(
+    r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+    "\n",
+    r#"{"type":"thinking","text":"Weighing it."}"#,
+    "\n",
+    r#"{"type":"tool","id":"c1","name":"read","detail":"read src/a.ts"}"#,
+    "\n",
+    r#"{"type":"token","text":"The answer is 4."}"#,
+    "\n",
+    r#"{"type":"usage","used":12345,"size":200000,"cost":0.125}"#,
+    "\n",
+    r#"{"type":"done"}"#,
+    "\n"
+);
+
+#[test]
+fn hud_clock_ticks_then_settles_with_figures() {
+    // APPA-333, APPA-334, APPA-344, APPA-345, APPA-346, APPA-347, APPA-349
+    let engine = Script::default();
+    let mut h = direct(engine.clone());
+    send(&mut h, "Fix the crash");
+    assert_eq!(clock(&h), "00:00", "clock starts at 00:00");
+    // seq 1 picks pool[1] of the debug warm lines.
+    assert!(has(&h, "Putting on my detective hat\u{2026}"), "warm line");
+    assert!(has(&h, "Check in"), "Check in while running");
+    advance(&mut h, 8);
+    let ticked = clock(&h);
+    assert!(
+        ticked == "00:02" || ticked == "00:03",
+        "ticks each second: {ticked}"
+    );
+    engine.release("/api/chat", Reply::Body(FULL_TURN));
+    h.run();
+    assert!(has(&h, "Done"), "settled phase");
+    assert!(has(&h, "\u{b7} 8 tokens out"), "thinking + answer counted");
+    assert!(has(&h, "\u{b7} 12.3k context \u{b7} ~$0.13"));
+    assert!(!has(&h, "Check in"), "Check in hidden once done");
+    let settled = clock(&h);
+    advance(&mut h, 8);
+    assert_eq!(clock(&h), settled, "clock stopped");
+}
+
+#[test]
+fn reasoning_streams_live_then_collapses_after_reattach() {
+    // APPA-252, APPA-253, APPA-363, APPA-343, CHAT-128
+    // The stream re-attaches by itself (tests/chat_stream.rs); the area sees one stream.
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"thinking","text":"Weighing the options."}"#,
+        "\n",
+        r#"{"type":"token","text":"Part"}"#,
+        "\n",
+        r#"{"type":"connection","state":"reconnecting","message":"re-attaching"}"#,
+        "\n",
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"Part","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"token","text":" two"}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let mut h = direct(Script::default().on("/api/chat", Reply::Body(BODY)));
+    send(&mut h, "think");
+    assert!(
+        h.query_by_label_contains("Thought for").is_some(),
+        "the first token collapses the reasoning"
+    );
+    assert!(
+        h.query_by_label("Weighing the options.").is_none(),
+        "collapsed"
+    );
+    assert!(
+        has(&h, "Part two"),
+        "same turn continued, no duplicate text"
+    );
+    assert!(has(&h, "Done"));
+    h.get_by_label_contains("Thought for").click();
+    h.run();
+    assert!(has(&h, "Weighing the options."), "expands on click");
+}
+
+#[test]
+fn live_reasoning_reads_thinking() {
+    // APPA-252
+    const LIVE: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
+    let engine = Script::default().on("/api/chat", Reply::Body(LIVE));
+    let mut h = direct(engine);
+    send(&mut h, "q");
+    assert!(
+        h.query_by_label_contains("Thinking\u{2026}").is_some(),
+        "live head"
+    );
+    assert!(has(&h, "Hmm."), "open while streaming");
+}
+
+const ASKS: &str = concat!(
+    r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+    "\n",
+    r#"{"type":"permission","id":"p1","tool":"edit","detail":"a.ts","options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}"#,
+    "\n",
+    r#"{"type":"permission","id":"e1","tool":"fetch","detail":"https://example.com","egress":true,"url":"https://example.com","options":[{"optionId":"site","name":"Allow this site","kind":"allow"},{"optionId":"no","name":"Block","kind":"reject"}]}"#,
+    "\n",
+    r#"{"type":"permission","id":"c1","tool":"bash","detail":"rm -rf build","exec":true,"program":"rm","reason":"deletes files","options":[{"optionId":"once","name":"Run once","kind":"allow"},{"optionId":"block","name":"Block command","kind":"reject"}]}"#,
+    "\n"
+);
+
+#[test]
+fn permission_cards_answer_dock_and_deny_at_turn_end() {
+    // APPA-254, APPA-264, APPA-265, APPA-266, APPA-351, APPA-375
+    let engine = Script::default().on("/api/chat", Reply::Body(ASKS));
+    let mut h = direct(engine.clone());
+    send(&mut h, "fetch it");
+    assert!(has(&h, "Approve tool call?"));
+    assert!(has(&h, "edit \u{b7} a.ts"));
+    assert!(has(&h, "The agent wants to visit a website"));
+    assert!(has(&h, "https://example.com"));
+    assert!(has(&h, "The agent wants to run a command"));
+    assert!(has(&h, "rm \u{b7} deletes files"));
+    // The dock sits above the prompt bar.
+    let dock_y = h
+        .get_by_label("The agent wants to visit a website")
+        .rect()
+        .top();
+    let field_y = h.get_by_role(Role::MultilineTextInput).rect().top();
+    assert!(dock_y < field_y, "dock above the composer");
+
+    h.get_by_label("Block").click();
+    h.run();
+    let perm = engine.calls_to("/api/chat/permission");
+    assert_eq!(perm[0].method, Method::Post);
+    assert_eq!(
+        perm[0].body.as_deref(),
+        Some(r#"{"id":"e1","optionId":"no"}"#)
+    );
+    let t = toasts(&h);
+    assert_eq!(
+        (t[0].title.as_str(), t[0].desc.as_str()),
+        ("Blocked", "The agent won't reach that site.")
+    );
+    assert_eq!(t[0].tone, ToastTone::Warn);
+    assert!(
+        !has(&h, "The agent wants to visit a website"),
+        "docked card leaves"
+    );
+
+    h.get_by_label("Allow").click();
+    h.run();
+    assert_eq!(
+        engine.calls_to("/api/chat/permission")[1].body.as_deref(),
+        Some(r#"{"id":"p1","optionId":"allow"}"#)
+    );
+    assert!(has(&h, "Allowed"), "inline result line");
+    assert!(h.query_by_label("Deny").is_none(), "buttons gone");
+
+    // Stop ends the turn; the open command ask is denied.
+    let _ = engine.clone().on("/api/chat/cancel", Reply::Body("{}"));
+    h.get_by_label("Stop").click();
+    h.run();
+    let perm = engine.calls_to("/api/chat/permission");
+    assert_eq!(perm.len(), 3, "{perm:?}");
+    assert_eq!(
+        perm[2].body.as_deref(),
+        Some(r#"{"id":"c1","optionId":null}"#)
+    );
+    let t = toasts(&h);
+    assert_eq!(
+        (t[0].title.as_str(), t[0].desc.as_str()),
+        ("Blocked", "The agent won't run that command.")
+    );
+    assert!(
+        !has(&h, "The agent wants to run a command"),
+        "dock removed when empty"
+    );
+}
+
+#[test]
+fn inline_ask_left_open_reads_denied_turn_ended() {
+    // APPA-264, APPA-351
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"permission","id":"p1","tool":"edit","detail":"a.ts","options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}"#,
+        "\n",
+        r#"{"type":"done","text":"ok"}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine.clone());
+    send(&mut h, "x");
+    assert!(has(&h, "Denied (turn ended)"));
+    assert_eq!(
+        engine.calls_to("/api/chat/permission")[0].body.as_deref(),
+        Some(r#"{"id":"p1","optionId":null}"#)
+    );
+}
+
+#[test]
+fn website_radar_opens_through_open_external() {
+    // APPA-254
+    let engine = Script::default().on("/api/chat", Reply::Body(ASKS));
+    let mut h = direct(engine);
+    send(&mut h, "fetch it");
+    h.get_by_label("Check it on Cloudflare Radar").click();
+    h.run();
+    assert_eq!(
+        h.state().requests.take_external(),
+        ["https://radar.cloudflare.com/scan"]
+    );
+    assert_eq!(toasts(&h)[0].title, "URL copied \u{b7} Radar opened");
+}
+
+#[test]
+fn no_response_card_and_health_note_with_dismiss() {
+    // APPA-289, APPA-307, APPA-386
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"health","action":"recover","reason":"no output for 7 min","needsUser":true}"#,
+        "\n",
+        r#"{"type":"health","action":"probe","reason":"quiet","needsUser":false}"#,
+        "\n",
+        r#"{"type":"no-response","model":"anthropic/claude-x","reason":"overloaded_error"}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "hi");
+    assert!(has(&h, "No response from Anthropic"));
+    assert!(has(
+        &h,
+        "anthropic/claude-x didn't respond (overloaded_error). The provider may be overloaded, or this model may be unavailable right now. Switch to another model and try again:"
+    ));
+    assert!(has(&h, "The session was restarted: no output for 7 min"));
+    assert!(
+        h.query_by_label_contains("Checked on this session")
+            .is_none(),
+        "self-healed probe leaves no note"
+    );
+    h.get_by_label("Dismiss this note").click();
+    h.run();
+    assert!(!has(&h, "The session was restarted: no output for 7 min"));
+}
+
+#[test]
+fn refused_send_pauses_then_gives_the_prompt_back() {
+    // APPA-357, APPA-358, APPA-404, APPA-403
+    const BODY: &str = "{\"type\":\"error\",\"message\":\"A chat turn is already running\"}\n{\"type\":\"done\"}\n";
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine.clone());
+    send(&mut h, "second prompt");
+    assert!(has(&h, NOT_SENT_BUSY));
+    assert!(has(&h, "Not sent"));
+    assert!(
+        h.query_by_label_contains("already running").is_none(),
+        "no error line"
+    );
+    assert_eq!(
+        engine.calls_to("/api/chat/status").len(),
+        1,
+        "checks the engine"
+    );
+    assert!(send_button(&h), "Send paused");
+    send_node(&h).hover();
+    advance(&mut h, 4);
+    assert!(has(
+        &h,
+        "Sending is paused until session status is confirmed"
+    ));
+    engine.release("/api/chat/status", Reply::Body(r#"{"data":null}"#));
+    h.run();
+    assert_eq!(
+        h.get_by_role(Role::MultilineTextInput).value().as_deref(),
+        Some("second prompt")
+    );
+    assert!(has(&h, BACK_IN_COMPOSER));
+    assert!(!send_button(&h));
+    send_node(&h).hover();
+    advance(&mut h, 4);
+    assert!(has(&h, "Enter"), "Send|Enter tooltip");
+}
+
+#[test]
+fn reconnect_banner_rejoins_or_says_why_not() {
+    // APPA-394, APPA-395, CHAT-128
+    const PARTIAL: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"token","text":"partial"}"#,
+        "\n",
+        r#"{"type":"connection","state":"failed","message":"[backend error 409]"}"#,
+        "\n"
+    );
+    const REST: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"partial","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"done","text":"partial and more"}"#,
+        "\n"
+    );
+    let engine = Script::default()
+        .on("/api/chat", Reply::Body(PARTIAL))
+        .on(
+            "/api/chat/status",
+            Reply::Body(r#"{"data":{"turnId":"t0","running":true}}"#),
+        )
+        .on(
+            "/api/chat/status",
+            Reply::Body(r#"{"data":{"turnId":"t1","running":true}}"#),
+        )
+        .on("/api/chat/attach", Reply::Body(REST));
+    let mut h = direct(engine.clone());
+    send(&mut h, "q");
+    assert!(has(&h, CONNECTION_LOST));
+    assert!(has(&h, "[backend error 409]"), "says why, once");
+    assert!(has(&h, MAY_STILL_RUN));
+    assert!(has(&h, "Stop"), "the turn may still run");
+
+    h.get_by_label("Reconnect").click();
+    h.run();
+    assert!(has(
+        &h,
+        "Unable to reconnect: The original turn is no longer available; Stop to release this composer"
+    ));
+    h.get_by_label("Reconnect").click();
+    h.run();
+    assert_eq!(
+        engine.calls_to("/api/chat/attach").len(),
+        1,
+        "re-attached, nothing re-sent"
+    );
+    assert_eq!(engine.calls_to("/api/chat").len(), 1);
+    assert!(has(&h, "partial and more"));
+    assert!(h.query_by_label("Reconnect").is_none(), "banner gone");
+    assert!(has(&h, "Send"));
+}
+
+#[test]
+fn failed_stop_shows_the_banner() {
+    // APPA-397
+    let engine = Script::default().on("/api/chat/cancel", Reply::Fail("HTTP 500"));
+    let mut h = direct(engine);
+    send(&mut h, "q");
+    h.get_by_label("Stop").click();
+    h.run();
+    assert!(has(
+        &h,
+        "Stop was not confirmed: HTTP 500. Reconnect or try Stop again."
+    ));
+    assert!(has(&h, "Reconnect"));
+}
+
+#[test]
+fn a_rejoin_drops_asks_the_engine_no_longer_waits_on() {
+    const ASK: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"permission","id":"w1","tool":"fetch","egress":true,"url":"https://old.example","options":[{"optionId":"ok","name":"Allow","kind":"allow_once"}]}"#,
+        "\n",
+        r#"{"type":"connection","state":"reconnecting","message":"re-attaching"}"#,
+        "\n",
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(ASK));
+    let mut h = direct(engine.clone());
+    send(&mut h, "q");
+    assert!(!has(&h, "https://old.example"), "stale card removed");
+    assert!(
+        engine.calls_to("/api/chat/permission").is_empty(),
+        "removed, not denied"
+    );
+}
+
+#[test]
+fn a_second_enter_does_not_answer_the_next_ask() {
+    const TWO: &str = concat!(
+        r#"{"type":"permission","id":"c1","tool":"bash","detail":"rm -rf x","exec":true,"danger":true,"options":[{"optionId":"once","name":"Run once","kind":"allow_once"},{"optionId":"session","name":"Allow this session","kind":"allow_always"},{"optionId":"deny","name":"Block","kind":"reject_once"}]}"#,
+        "\n",
+        r#"{"type":"permission","id":"c2","tool":"bash","detail":"ls","exec":true,"options":[{"optionId":"once","name":"Run once","kind":"allow_once"},{"optionId":"session","name":"Allow this session","kind":"allow_always"},{"optionId":"program","name":"Always allow this program","kind":"allow_always"},{"optionId":"deny","name":"Block","kind":"reject_once"}]}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(TWO));
+    let mut h = direct(engine.clone());
+    send(&mut h, "q");
+    h.get_all_by_label("Block")
+        .next()
+        .expect("first ask")
+        .focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let perm = engine.calls_to("/api/chat/permission");
+    assert_eq!(perm.len(), 1, "{perm:?}");
+}
+
+#[test]
+fn checkin_card_opens_closes_and_asks() {
+    // APPA-348
+    let engine = Script::default().on(
+        "/api/interject",
+        Reply::Body(r#"{"ok":true,"data":{"pending":1}}"#),
+    );
+    let mut h = direct(engine.clone());
+    send(&mut h, "hello");
+    h.get_by_label("Check in").click();
+    h.run();
+    assert!(has(&h, "Check-in"));
+    assert!(h.query_by_label_contains("Elapsed: 00:0").is_some());
+    assert!(has(&h, "Now: Getting oriented\u{2026}"));
+    assert!(has(&h, "No slow tool calls reported yet."));
+    assert!(has(&h, "Staged prompts: 0"));
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(!has(&h, "Check-in"), "Esc closes");
+    h.get_by_label("Check in").click();
+    h.run();
+    h.get_by_label("Ask agent for a status update").click();
+    h.run();
+    let c = engine.calls_to("/api/interject");
+    let body: serde_json::Value =
+        serde_json::from_str(c[0].body.as_deref().unwrap_or_default()).expect("json");
+    assert_eq!(body["target"], "master");
+    assert_eq!(body["live"], true);
+    assert!(
+        body["text"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("Please give a brief status update"))
+    );
+    assert!(has(
+        &h,
+        "Check-in sent - the agent will answer at its next tool boundary."
+    ));
+}
+
+#[test]
+fn details_toggles_the_progress_strip() {
+    // APPA-335, APPA-350 (quiet default)
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"progress","progress":{"elapsedMs":4000,"lastSignalMs":1000,"stepsDone":1,"stepsOpen":[{"label":"bash"}],"liveness":{"state":"working","label":"waiting on bash for 3 s","detail":"d"}}}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine.clone());
+    send(&mut h, "q");
+    assert!(
+        h.query_by_label_contains("waiting on bash").is_none(),
+        "closed by default"
+    );
+    h.get_by_label("Details").click();
+    h.run();
+    assert!(has(&h, "Hide details"));
+    assert!(h.query_by_label_contains("step 2").is_some());
+    assert!(has(&h, "waiting on bash for 3 s \u{b7} signal just now"));
+    h.get_by_label("Hide details").click();
+    h.run();
+    assert!(h.query_by_label_contains("waiting on bash").is_none());
+    let _ = engine.on("/api/chat/cancel", Reply::Body("{}"));
+    h.get_by_label("Details").click();
+    h.run();
+    h.get_by_label("Stop").click();
+    h.run();
+    assert!(
+        h.query_by_label_contains("waiting on bash").is_none(),
+        "strip closes with the turn"
+    );
+    assert!(h.query_by_label("Details").is_none());
+}
+
+fn shell(engine: Script, theme: &str, size: Vec2) -> Harness<'static, Shell> {
+    let mut shell = Shell::new(Box::new(engine));
+    shell.set_theme(theme);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    h.run();
+    h
+}
+
+fn snap(h: &mut Harness<'static, Shell>, name: &str) {
+    let report = audit_harness(h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
+}
+
+/// Running turn with live reasoning, Details open and the Check-in card.
+fn hud_scene(theme: &str, size: Vec2, tag: &str) {
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"thinking","text":"Weighing the approach before touching any file."}"#,
+        "\n",
+        r#"{"type":"usage","used":12345,"size":200000,"cost":0.125}"#,
+        "\n",
+        r#"{"type":"progress","progress":{"elapsedMs":4000,"lastSignalMs":1000,"stepsDone":1,"stepsOpen":[],"liveness":{"state":"streaming","label":"alive, streaming","detail":"d"}}}"#,
+        "\n"
+    );
+    let mut h = shell(
+        Script::default().on("/api/chat", Reply::Body(BODY)),
+        theme,
+        size,
+    );
+    send(&mut h, "Build a small game");
+    h.get_by_label("Details").click();
+    h.run();
+    h.get_by_label("Check in").click();
+    h.run();
+    snap(&mut h, &format!("APPA-333-after-{tag}"));
+}
+
+/// Inline ask plus the website and command dock.
+fn approvals_scene(theme: &str, size: Vec2, tag: &str) {
+    let mut h = shell(
+        Script::default().on("/api/chat", Reply::Body(ASKS)),
+        theme,
+        size,
+    );
+    send(&mut h, "fetch it");
+    snap(&mut h, &format!("APPA-254-after-{tag}"));
+}
+
+/// Settled turn: collapsed reasoning, no-response card, health note.
+fn turn_end_scene(theme: &str, size: Vec2, tag: &str) {
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"thinking","text":"Hmm."}"#,
+        "\n",
+        r#"{"type":"health","action":"recover","reason":"no output for 7 min","needsUser":true}"#,
+        "\n",
+        r#"{"type":"no-response","model":"anthropic/claude-x","stopReason":"end_turn"}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let mut h = shell(
+        Script::default().on("/api/chat", Reply::Body(BODY)),
+        theme,
+        size,
+    );
+    send(&mut h, "hello");
+    snap(&mut h, &format!("APPA-289-after-{tag}"));
+}
+
+/// The Reconnect banner after re-attach failed.
+fn reconnect_scene(theme: &str, size: Vec2, tag: &str) {
+    const PARTIAL: &str = concat!(
+        r#"{"type":"token","text":"Partial answer"}"#,
+        "\n",
+        r#"{"type":"connection","state":"failed","message":"[backend error 409]"}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(PARTIAL));
+    let mut h = shell(engine, theme, size);
+    send(&mut h, "q");
+    snap(&mut h, &format!("APPA-394-after-{tag}"));
+}
+
+/// One snapshot test per scene, theme and size (a harness holds one snapshot result).
+macro_rules! scenes {
+    ($($name:ident: $scene:ident, $theme:literal, $size:expr, $tag:literal;)*) => {
+        $(#[test]
+        fn $name() {
+            $scene($theme, $size, $tag);
+        })*
+    };
+}
+
+scenes! {
+    hud_dark_wide: hud_scene, "lucid-dark", WIDE, "lucid-dark-wide";
+    hud_dark_narrow: hud_scene, "lucid-dark", NARROW, "lucid-dark-narrow";
+    hud_light_wide: hud_scene, "lucid-light", WIDE, "lucid-light-wide";
+    hud_light_narrow: hud_scene, "lucid-light", NARROW, "lucid-light-narrow";
+    approvals_dark_wide: approvals_scene, "lucid-dark", WIDE, "lucid-dark-wide";
+    approvals_dark_narrow: approvals_scene, "lucid-dark", NARROW, "lucid-dark-narrow";
+    approvals_light_wide: approvals_scene, "lucid-light", WIDE, "lucid-light-wide";
+    approvals_light_narrow: approvals_scene, "lucid-light", NARROW, "lucid-light-narrow";
+    turn_end_dark_wide: turn_end_scene, "lucid-dark", WIDE, "lucid-dark-wide";
+    turn_end_dark_narrow: turn_end_scene, "lucid-dark", NARROW, "lucid-dark-narrow";
+    turn_end_light_wide: turn_end_scene, "lucid-light", WIDE, "lucid-light-wide";
+    turn_end_light_narrow: turn_end_scene, "lucid-light", NARROW, "lucid-light-narrow";
+    reconnect_dark_wide: reconnect_scene, "lucid-dark", WIDE, "lucid-dark-wide";
+    reconnect_dark_narrow: reconnect_scene, "lucid-dark", NARROW, "lucid-dark-narrow";
+    reconnect_light_wide: reconnect_scene, "lucid-light", WIDE, "lucid-light-wide";
+    reconnect_light_narrow: reconnect_scene, "lucid-light", NARROW, "lucid-light-narrow";
+}
