@@ -18,6 +18,9 @@ lucid-skills.workspace = true
 lucid-media.workspace = true
 lucid-session.workspace = true
 lucid-relay-client.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,4 @@
+{"ok":true,"data":{"traces":[
+ {"run_id":"r2","spec_id":"agent_triage","name":"Issue triage","status":"done","started_at":1790003600000,"finished_at":1790003642000,"steps":4},
+ {"run_id":"r1","spec_id":"agent_triage","name":"Issue triage","status":"failed","started_at":1790000000000,"finished_at":1790000009000,"steps":1}
+]}}

@@ -1,0 +1,757 @@
+{
+  "default_theme_id": "lucid-dark",
+  "system_theme_id": "system",
+  "themes": [
+    {
+      "id": "lucid-dark",
+      "scheme": "dark",
+      "special": false,
+      "swatch": [
+        "#0a0b0f",
+        "#c64bd6",
+        "#edeff6"
+      ]
+    },
+    {
+      "id": "midnight",
+      "scheme": "dark",
+      "special": false,
+      "swatch": [
+        "#070a18",
+        "#a86cf0",
+        "#e9ecff"
+      ]
+    },
+    {
+      "id": "slate",
+      "scheme": "dark",
+      "special": false,
+      "swatch": [
+        "#101114",
+        "#a878b8",
+        "#e8eaee"
+      ]
+    },
+    {
+      "id": "ember",
+      "scheme": "dark",
+      "special": false,
+      "swatch": [
+        "#120c0a",
+        "#f2653a",
+        "#f8ece4"
+      ]
+    },
+    {
+      "id": "contrast",
+      "scheme": "dark",
+      "special": false,
+      "swatch": [
+        "#000000",
+        "#ff6ee8",
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "lucid-light",
+      "scheme": "light",
+      "special": false,
+      "swatch": [
+        "#f6f7fb",
+        "#a324b4",
+        "#14161f"
+      ]
+    },
+    {
+      "id": "paper",
+      "scheme": "light",
+      "special": false,
+      "swatch": [
+        "#f6f0e4",
+        "#9c2b6d",
+        "#2b2418"
+      ]
+    },
+    {
+      "id": "evergreen",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#07120d",
+        "#e23b45",
+        "#f1f6f1"
+      ]
+    },
+    {
+      "id": "liberty",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#060913",
+        "#e5404f",
+        "#f2f4fb"
+      ]
+    },
+    {
+      "id": "honor",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#0a0c0f",
+        "#d6ab4c",
+        "#eef0f3"
+      ]
+    },
+    {
+      "id": "gilded",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#0f0e0a",
+        "#e4c271",
+        "#f8f4ea"
+      ]
+    },
+    {
+      "id": "dawn",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#070812",
+        "#f2a44c",
+        "#eff0fa"
+      ]
+    },
+    {
+      "id": "rosewood",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#12070b",
+        "#ff527e",
+        "#fcf0f4"
+      ]
+    },
+    {
+      "id": "shamrock",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#07120c",
+        "#33cf6e",
+        "#eef8f1"
+      ]
+    },
+    {
+      "id": "blossom",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#10080e",
+        "#ff80b8",
+        "#fcf0f7"
+      ]
+    },
+    {
+      "id": "harbor",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#070c12",
+        "#f2a53c",
+        "#ebf2f8"
+      ]
+    },
+    {
+      "id": "jubilee",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#100b0a",
+        "#e8493d",
+        "#f9f1ea"
+      ]
+    },
+    {
+      "id": "heritage",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#100c08",
+        "#2fc0b1",
+        "#f7efe7"
+      ]
+    },
+    {
+      "id": "nightshade",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#0d0811",
+        "#ff8a24",
+        "#f5effb"
+      ]
+    },
+    {
+      "id": "gridiron",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#08100b",
+        "#d08a45",
+        "#f1f6f2"
+      ]
+    },
+    {
+      "id": "pitch",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#06130f",
+        "#31e0a2",
+        "#eefaf5"
+      ]
+    },
+    {
+      "id": "podium",
+      "scheme": "dark",
+      "special": true,
+      "swatch": [
+        "#070912",
+        "#f3c34f",
+        "#eff3ff"
+      ]
+    },
+    {
+      "id": "pastel",
+      "scheme": "light",
+      "special": true,
+      "swatch": [
+        "#f8f5fc",
+        "#7a45c8",
+        "#1d1727"
+      ]
+    }
+  ],
+  "resolve": [
+    {
+      "id": "lucid-dark",
+      "prefers_light": false,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "lucid-dark",
+      "prefers_light": true,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "midnight",
+      "prefers_light": false,
+      "out": "midnight"
+    },
+    {
+      "id": "midnight",
+      "prefers_light": true,
+      "out": "midnight"
+    },
+    {
+      "id": "slate",
+      "prefers_light": false,
+      "out": "slate"
+    },
+    {
+      "id": "slate",
+      "prefers_light": true,
+      "out": "slate"
+    },
+    {
+      "id": "ember",
+      "prefers_light": false,
+      "out": "ember"
+    },
+    {
+      "id": "ember",
+      "prefers_light": true,
+      "out": "ember"
+    },
+    {
+      "id": "contrast",
+      "prefers_light": false,
+      "out": "contrast"
+    },
+    {
+      "id": "contrast",
+      "prefers_light": true,
+      "out": "contrast"
+    },
+    {
+      "id": "lucid-light",
+      "prefers_light": false,
+      "out": "lucid-light"
+    },
+    {
+      "id": "lucid-light",
+      "prefers_light": true,
+      "out": "lucid-light"
+    },
+    {
+      "id": "paper",
+      "prefers_light": false,
+      "out": "paper"
+    },
+    {
+      "id": "paper",
+      "prefers_light": true,
+      "out": "paper"
+    },
+    {
+      "id": "evergreen",
+      "prefers_light": false,
+      "out": "evergreen"
+    },
+    {
+      "id": "evergreen",
+      "prefers_light": true,
+      "out": "evergreen"
+    },
+    {
+      "id": "liberty",
+      "prefers_light": false,
+      "out": "liberty"
+    },
+    {
+      "id": "liberty",
+      "prefers_light": true,
+      "out": "liberty"
+    },
+    {
+      "id": "honor",
+      "prefers_light": false,
+      "out": "honor"
+    },
+    {
+      "id": "honor",
+      "prefers_light": true,
+      "out": "honor"
+    },
+    {
+      "id": "gilded",
+      "prefers_light": false,
+      "out": "gilded"
+    },
+    {
+      "id": "gilded",
+      "prefers_light": true,
+      "out": "gilded"
+    },
+    {
+      "id": "dawn",
+      "prefers_light": false,
+      "out": "dawn"
+    },
+    {
+      "id": "dawn",
+      "prefers_light": true,
+      "out": "dawn"
+    },
+    {
+      "id": "rosewood",
+      "prefers_light": false,
+      "out": "rosewood"
+    },
+    {
+      "id": "rosewood",
+      "prefers_light": true,
+      "out": "rosewood"
+    },
+    {
+      "id": "shamrock",
+      "prefers_light": false,
+      "out": "shamrock"
+    },
+    {
+      "id": "shamrock",
+      "prefers_light": true,
+      "out": "shamrock"
+    },
+    {
+      "id": "blossom",
+      "prefers_light": false,
+      "out": "blossom"
+    },
+    {
+      "id": "blossom",
+      "prefers_light": true,
+      "out": "blossom"
+    },
+    {
+      "id": "harbor",
+      "prefers_light": false,
+      "out": "harbor"
+    },
+    {
+      "id": "harbor",
+      "prefers_light": true,
+      "out": "harbor"
+    },
+    {
+      "id": "jubilee",
+      "prefers_light": false,
+      "out": "jubilee"
+    },
+    {
+      "id": "jubilee",
+      "prefers_light": true,
+      "out": "jubilee"
+    },
+    {
+      "id": "heritage",
+      "prefers_light": false,
+      "out": "heritage"
+    },
+    {
+      "id": "heritage",
+      "prefers_light": true,
+      "out": "heritage"
+    },
+    {
+      "id": "nightshade",
+      "prefers_light": false,
+      "out": "nightshade"
+    },
+    {
+      "id": "nightshade",
+      "prefers_light": true,
+      "out": "nightshade"
+    },
+    {
+      "id": "gridiron",
+      "prefers_light": false,
+      "out": "gridiron"
+    },
+    {
+      "id": "gridiron",
+      "prefers_light": true,
+      "out": "gridiron"
+    },
+    {
+      "id": "pitch",
+      "prefers_light": false,
+      "out": "pitch"
+    },
+    {
+      "id": "pitch",
+      "prefers_light": true,
+      "out": "pitch"
+    },
+    {
+      "id": "podium",
+      "prefers_light": false,
+      "out": "podium"
+    },
+    {
+      "id": "podium",
+      "prefers_light": true,
+      "out": "podium"
+    },
+    {
+      "id": "pastel",
+      "prefers_light": false,
+      "out": "pastel"
+    },
+    {
+      "id": "pastel",
+      "prefers_light": true,
+      "out": "pastel"
+    },
+    {
+      "id": "system",
+      "prefers_light": false,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "system",
+      "prefers_light": true,
+      "out": "lucid-light"
+    },
+    {
+      "id": "",
+      "prefers_light": false,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "",
+      "prefers_light": true,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "retired-theme",
+      "prefers_light": false,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "retired-theme",
+      "prefers_light": true,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "LUCID-DARK",
+      "prefers_light": false,
+      "out": "lucid-dark"
+    },
+    {
+      "id": "LUCID-DARK",
+      "prefers_light": true,
+      "out": "lucid-dark"
+    },
+    {
+      "id": null,
+      "prefers_light": false,
+      "out": "lucid-dark"
+    },
+    {
+      "id": null,
+      "prefers_light": true,
+      "out": "lucid-dark"
+    }
+  ],
+  "theme_attr": [
+    {
+      "id": "lucid-dark",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "midnight",
+      "out": "midnight"
+    },
+    {
+      "id": "slate",
+      "out": "slate"
+    },
+    {
+      "id": "ember",
+      "out": "ember"
+    },
+    {
+      "id": "contrast",
+      "out": "contrast"
+    },
+    {
+      "id": "lucid-light",
+      "out": "lucid-light"
+    },
+    {
+      "id": "paper",
+      "out": "paper"
+    },
+    {
+      "id": "evergreen",
+      "out": "evergreen"
+    },
+    {
+      "id": "liberty",
+      "out": "liberty"
+    },
+    {
+      "id": "honor",
+      "out": "honor"
+    },
+    {
+      "id": "gilded",
+      "out": "gilded"
+    },
+    {
+      "id": "dawn",
+      "out": "dawn"
+    },
+    {
+      "id": "rosewood",
+      "out": "rosewood"
+    },
+    {
+      "id": "shamrock",
+      "out": "shamrock"
+    },
+    {
+      "id": "blossom",
+      "out": "blossom"
+    },
+    {
+      "id": "harbor",
+      "out": "harbor"
+    },
+    {
+      "id": "jubilee",
+      "out": "jubilee"
+    },
+    {
+      "id": "heritage",
+      "out": "heritage"
+    },
+    {
+      "id": "nightshade",
+      "out": "nightshade"
+    },
+    {
+      "id": "gridiron",
+      "out": "gridiron"
+    },
+    {
+      "id": "pitch",
+      "out": "pitch"
+    },
+    {
+      "id": "podium",
+      "out": "podium"
+    },
+    {
+      "id": "pastel",
+      "out": "pastel"
+    },
+    {
+      "id": "system",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "retired-theme",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "LUCID-DARK",
+      "out": "lucid-dark"
+    }
+  ],
+  "monaco": [
+    {
+      "id": "lucid-dark",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "midnight",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "slate",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "ember",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "contrast",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "lucid-light",
+      "out": "lucid-light"
+    },
+    {
+      "id": "paper",
+      "out": "lucid-light"
+    },
+    {
+      "id": "evergreen",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "liberty",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "honor",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "gilded",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "dawn",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "rosewood",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "shamrock",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "blossom",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "harbor",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "jubilee",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "heritage",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "nightshade",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "gridiron",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "pitch",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "podium",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "pastel",
+      "out": "lucid-light"
+    },
+    {
+      "id": "system",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "retired-theme",
+      "out": "lucid-dark"
+    },
+    {
+      "id": "LUCID-DARK",
+      "out": "lucid-dark"
+    }
+  ],
+  "groups": [
+    {
+      "scheme": "dark",
+      "ids": [
+        "lucid-dark",
+        "midnight",
+        "slate",
+        "ember",
+        "contrast"
+      ]
+    },
+    {
+      "scheme": "light",
+      "ids": [
+        "lucid-light",
+        "paper"
+      ]
+    }
+  ]
+}

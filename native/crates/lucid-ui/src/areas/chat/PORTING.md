@@ -1,0 +1,405 @@
+# Porting notes: the `chat` area
+
+Spec: `desktop/renderer/` files `composer_*`, `chat_*`, `answer_*`, `queue*`, `timeline*`, `steps*`,
+`tool_*`, `toolfail*`, `turn_*`, `stall*`, `stop_guard`, `subagent_*`, `judgment*`, `result_*`,
+`image_*`, `attach_ui`, the transcript and composer parts of `app.ts`, and their tests. Inventory:
+`docs/parity/inventory.md` (PR #921), areas CHAT and APPA to APPD.
+
+## Rows this area takes
+
+Rows another plan.md module clearly owns are left to it: dictation, read-aloud and Whisper
+(CHAT-060 to CHAT-102, voice), TLDR and image edit (CHAT-053 to CHAT-056), chat background
+(CHAT-163 to CHAT-165, settings), usage meter and budgets (CHAT-167 to CHAT-178, jobs/shell status
+bar), judgment settings card (CHAT-183 to CHAT-185, settings), goal loop, Pre-Flight and reports
+(CHAT-192 to CHAT-206, CHAT-264 to CHAT-269, CHAT-275 to CHAT-278, jobs), code graph (CHAT-207 to
+CHAT-210, knowledge_flat), Fleet attach (CHAT-041 to CHAT-048, APPA-434 to APPA-456, fleet),
+CHAT-049 (vault), CHAT-150 and CHAT-166 (engine behaviors). Markdown rendering itself (CHAT-103 to
+CHAT-107) is lucid-ui-kit's; this area only calls it.
+
+The chain, most used screens first. Each PR is under about 1,500 added lines of non-test code.
+
+| PR | Branch | Rows | Modules |
+|---|---|---|---|
+| 1 | `port/ui-chat` | APPA-096, APPA-097, APPA-321 (text only), APPA-343, APPA-361, APPA-363 (live thinking text), APPA-402, APPA-405, CHAT-129 | `events`, `transcript`, `composer`, `mod` |
+| 2 | `port/ui-chat-queue` | CHAT-112 to CHAT-127, CHAT-258 to CHAT-263, APPA-406, APPA-409 to APPA-430, APPA-391, APPA-392 | `queue`, `stop_guard` (models; the pill stack view lands in PR 6) |
+| 3 | `port/ui-chat-steps` | CHAT-131 to CHAT-149, CHAT-255 to CHAT-257, APPA-229, APPA-247, APPA-365, APPA-385, APPA-398 | `steps`, `toolfail`, `stall` (models) |
+| 4 | `port/ui-chat-answer` | CHAT-108 to CHAT-111, CHAT-187 to CHAT-191, APPA-209, APPA-267 to APPA-270, APPA-285, APPA-287, APPA-366, APPA-372 | `answer`, `subagent` (models) |
+| 5 | `port/ui-chat-media` | CHAT-035 to CHAT-040, CHAT-179 to CHAT-182, CHAT-186, APPA-214, APPA-215, APPA-217, APPA-371 | `judgment`, `images`, `composer/attachments` (models) |
+| 6 | `port/ui-chat-views` | none of its own; views for PR 2 to 5: staged pill stack, tool step window and fold, failed-tool badge, sections and chips, delegation card, judgment window, image strip | transcript and composer views |
+| 7 | `port/ui-chat-attach` | CHAT-001 to CHAT-024, CHAT-033, CHAT-034, CHAT-211 to CHAT-230, APPA-098, APPA-213 | `+` menu, file tray (needs `/api/attachments`) |
+| 8 | `port/ui-chat-timeline` | CHAT-151 to CHAT-161, CHAT-245 to CHAT-254 | timeline dock |
+| 9 | `port/ui-chat-turn` | APPA-252, APPA-253, APPA-254, APPA-264 to APPA-266, APPA-289, APPA-296 to APPA-308, APPA-311, APPA-316 to APPA-319, APPA-322 to APPA-359, APPA-375, APPA-377, APPA-386, APPA-394 to APPA-397, APPA-401, APPA-403, APPA-404, CHAT-128, CHAT-130 | turn HUD, approvals, reconnect, slash commands |
+
+## PR 1: transcript and composer
+
+- JSON is `serde_json::Value` (its 128-level recursion limit makes deep nesting an error, not a
+  crash). `transcript::prose` turns the link the kit's `markdown::show_links` returns into an egui
+  `OpenUrl`, and `ChatArea::ui` routes each through `AreaCtx::open_external` (refused: toast "Link not opened").
+- `events.rs` turns a `lucid_api::ChatEvent`, or one NDJSON line, into the `ChatEvent` union
+  (`chat_events.ts`) the area draws; an unknown `type` is `ChatEvent::Unknown`, never a panic.
+- `transcript.rs` appends tokens to the live turn's `String`; settled turns keep their parsed
+  markdown `Doc` and a generation counter, so a token re-lays only the live turn.
+- `composer/` is the main prompt bar with a small API for the other bars: `Composer::new(ComposerOpts)`,
+  `ui(&mut self, ui, running: bool) -> Option<ComposerAction>` (`Send(String)` or `Stop`),
+  `text`, `set_text`. Enter sends, Shift+Enter is a newline, the field grows to 3 rows then scrolls.
+- A turn goes out with `Engine::stream` (`StreamCall::Send`) and the area polls the `EngineStream`
+  each frame, so tokens and approval asks show while the turn runs. `lucid_api` reads the NDJSON
+  (`stream_ndjson`): it stops at the first terminal event, re-attaches after a drop and says so with
+  `connection` events.
+
+
+## PRs 2 to 5: pure models
+
+Ported with their `*.test.ts` cases; golden JSON from bun scripts under
+`native/fixtures/lucid-ui/chat/gen_*.ts`, which import the real TS module. Quirks the TS has are
+kept and marked `// Quirk kept:` at the line. The TS HTML builders become plain-text label models
+(egui draws text, nothing to escape). JS `toFixed` rounding (ties up) and UTF-16 lengths are
+emulated where the TS output depends on them. `jsnum.rs` copies the private exact `to_fixed`
+and `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit candidate: make those pub there
+and delete the copy.
+
+## PR 6: views
+
+- Staged pill stack above the composer: Enter during a turn stages the text, Update, Send now, the
+  context menu and Steer (`POST /api/interject`). Stop holds the stack; the first held item sends
+  when a turn ends on its own. The Stop guard reads press times on the egui clock.
+- Settled turns draw sections and chips, the step window and fold, the failed-tool badge, the
+  judgment window, tool images with Download (saved under the Downloads folder, never
+  overwriting) and the delegation card, which polls `GET /api/subagents` every 2.5 s until its runs
+  settle.
+
+## PR 7: attachments
+
+- The `+` menu, file tray, image strip, path field, drag and drop and Ctrl+U live in
+  `composer/`; `Composer::ui_with` draws them for a bar built `ComposerOpts::with_attachments`.
+- The bar asks `GET /api/attachments/policy` once, and again on focus after a failed ask; with no
+  policy the `+` is hidden and dropped files are refused.
+- Files go out as `attachments` ids on `POST /api/chat` and settle from its reply: kept as sent,
+  or back in the tray, ready, when the send fails.
+
+File reading and base64 encoding happen synchronously on the UI thread when a file starts staging
+(TS reads with the async `FileReader`). Each read stops one byte past the policy limit, so a frame
+holds at most one file of that size. Upgrade path: read and encode on a worker thread and post the
+result to the tray inbox, as the engine replies already are.
+
+## PR 8: timeline
+
+- The clock button in the composer tools row toggles the dock, an egui window. It reads
+  `GET /api/timeline?limit=100&offset=N` (`&selfTest=1` when self-test rows show) and
+  `GET /api/timeline/session` for a transcript.
+
+Day labels need the local UTC offset now: `timeline.rs` reads it from the system zone with
+`jiff` (the crate `lucid-jobs` uses), on every platform, without starting a process.
+
+## PR 9: turn HUD, approvals, turn end
+
+- `hud.rs`: the clock ticks from egui time (`ui.input(|i| i.time)`) with `request_repaint_after`, so
+  kittest steps it. Phase lines are picked by the send sequence, not at random, so tests can name
+  them. Output tokens use the `estimateTokens` count (UTF-16 units, like the JS regex).
+- `approvals.rs`: answers go to `POST /api/chat/permission {id, optionId}`, fire and forget. Asks
+  still open when a turn ends are denied with a null option. Website, local-file and command asks
+  dock above the composer.
+- `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
+- Re-attach after a drop is the stream's own work: `POST /api/chat/attach`, one try a second, 60 at
+  most (`ndjson_stream.ts`). While the engine is marked down it sends nothing (each try carries the
+  engine token, and the port may belong to another program); it goes on once the new engine passed the
+  nonce check. Electron keeps trying there. Only when the stream gave up does the banner show;
+  Reconnect checks `GET /api/chat/status` first, then attaches (`StreamCall::Attach`).
+- Stop ends the read at once and asks the engine (`EngineStream::cancel`, bridge.ts `cancelChat`).
+  `StreamItem::Stopped` brings the answer: a confirmed Stop settles the turn, a refused one shows the
+  banner, and Reconnect or another Stop can follow. With the engine down there is no turn left, so
+  Stop settles it.
+- The bundled font has no emoji or dingbats; the HUD mark is painted.
+
+## Row status
+
+259 rows taken: 192 done, 67 left. Done names the test that covers the row; "(model)"
+means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-032 are not in
+`docs/parity/inventory.md`, so PR 7 does not count them.
+
+### PR 1
+
+- CHAT-129: done, tests/chat_area.rs::dropped_stream_shows_a_notice_not_answer_text
+- APPA-096: done, chat/composer/mod.rs::placeholder_is_the_app_ts_text
+- APPA-097: done, tests/chat_area.rs::enter_sends_and_answer_appears (an empty Send is ignored)
+- APPA-321: done, tests/chat_area.rs::enter_sends_and_answer_appears, tests/chat_attach.rs::pick_stage_send_and_settle
+- APPA-361: done, chat/transcript.rs::tokens_build_the_live_turn_and_done_settles (cursor and stick-to-bottom scroll are drawn, not asserted)
+- APPA-363: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-402: done, tests/chat_area.rs::send_is_disabled_until_the_composer_has_text
+- APPA-405: done, tests/chat_area.rs::stop_then_late_reply_adds_no_turn (lane turns are the fleet plan)
+
+### PR 2
+
+- CHAT-112: done, tests/chat_views.rs::staging_update_and_remove
+- CHAT-113: done, tests/chat_views.rs::staging_update_and_remove
+- CHAT-114: done, tests/chat_views.rs::turn_end_sends_the_first_staged_prompt
+- CHAT-115: done, tests/chat_views.rs::stop_guard_stop_holds_and_send_now
+- CHAT-116: done, tests/chat_views.rs::staging_update_and_remove
+- CHAT-117: left, staging takes the composer text only; a pill shows an image count, no thumbnails to click
+- CHAT-118: left, staging takes the composer text only, so no file count rides on a pill
+- CHAT-119: done, tests/chat_views.rs::stop_guard_stop_holds_and_send_now
+- CHAT-120: left, no Push now button: it spawns a fleet lane on its own worktree, which needs the fleet lane API
+- CHAT-121: done, tests/chat_views.rs::staging_update_and_remove
+- CHAT-122: done, tests/chat_views.rs::staging_update_and_remove
+- CHAT-123: done, tests/chat_views.rs::context_menu_copy_and_steer
+- CHAT-124: done, tests/chat_views.rs::context_menu_copy_and_steer
+- CHAT-125: done, tests/chat_views.rs::context_menu_copy_and_steer
+- CHAT-126: left, pending operator notes live in the desktop interject store; the Rust shell has no notes store to carry
+- CHAT-127: done, tests/chat_views.rs::stop_guard_stop_holds_and_send_now
+- CHAT-258: done, chat/queue.rs::routes, chat/queue.rs::steer_offer (model; no Push now button, CHAT-120)
+- CHAT-259: done, chat/queue.rs::refusals (model; no Push now button, CHAT-120)
+- CHAT-260: done, chat/queue.rs::lane_naming (model)
+- CHAT-261: done, chat/queue.rs::main_checkout_paths (model)
+- CHAT-262: done, chat/queue.rs::prompt_preamble (model)
+- CHAT-263: done, chat/queue.rs::notices (model)
+- APPA-391: left, the queued takeover belongs to the fleet takeover flow; no takeover queue in the Rust shell
+- APPA-392: done, tests/chat_views.rs::turn_end_sends_the_first_staged_prompt, tests/chat_views.rs::stop_guard_stop_holds_and_send_now
+- APPA-406: done, tests/chat_views.rs::stop_guard_stop_holds_and_send_now
+- APPA-409: done, tests/chat_views.rs::staging_update_and_remove
+- APPA-410: done, tests/chat_views.rs::staging_update_and_remove
+- APPA-411: done, tests/chat_views.rs::staging_update_and_remove
+- APPA-412: left, staging takes the composer text only; a pill shows an image count, no thumbnails to click
+- APPA-413: left, staging takes the composer text only; a pill shows an image count, no thumbnails to click
+- APPA-414: left, staging takes the composer text only, so no file count rides on a pill
+- APPA-415: done, tests/chat_views.rs::stop_guard_stop_holds_and_send_now
+- APPA-416: done, tests/chat_views.rs::stop_guard_stop_holds_and_send_now
+- APPA-417: left, no Push now button: it spawns a fleet lane on its own worktree, which needs the fleet lane API
+- APPA-418: left, no Push now button: it spawns a fleet lane on its own worktree, which needs the fleet lane API
+- APPA-419: left, copy modelled (chat/queue.rs::notices); no Push now button to show it (CHAT-120)
+- APPA-420: left, copy and fallback modelled (chat/queue.rs::refusals, chat/queue.rs::routes); no Push now button (CHAT-120)
+- APPA-421: done, tests/chat_views.rs::staging_update_and_remove
+- APPA-422: done, tests/chat_views.rs::staging_update_and_remove
+- APPA-423: done, tests/chat_views.rs::staging_update_and_remove
+- APPA-424: done, tests/chat_views.rs::context_menu_copy_and_steer
+- APPA-425: done, tests/chat_views.rs::context_menu_copy_and_steer
+- APPA-426: done, tests/chat_views.rs::context_menu_copy_and_steer
+- APPA-427: done, tests/chat_views.rs::context_menu_copy_and_steer
+- APPA-428: left, egui `copy_text` cannot report a refused clipboard, so there is no failure to toast
+- APPA-429: done, tests/chat_views.rs::context_menu_copy_and_steer
+- APPA-430: done, tests/chat_views.rs::context_menu_copy_and_steer
+
+### PR 3
+
+- CHAT-131: done, chat/steps.rs::adopt_turn (model; reopening a session mid-turn needs session restore)
+- CHAT-132: done, chat/steps.rs::reprobe (model)
+- CHAT-133: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
+- CHAT-134: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
+- CHAT-135: done, tests/chat_views.rs::step_window_folds_short_calls
+- CHAT-136: done, tests/chat_views.rs::step_window_folds_short_calls
+- CHAT-137: done, tests/chat_views.rs::step_window_folds_short_calls
+- CHAT-138: done, tests/chat_views.rs::step_window_folds_short_calls
+- CHAT-139: left, no drilldown under a step or chip yet; the chip shows its diffstat only
+- CHAT-140: left, `StepTextJoiner` is not ported; narration chunks join as streamed
+- CHAT-141: done, tests/chat_views.rs::settled_turn_views
+- CHAT-142: done, tests/chat_views.rs::settled_turn_views
+- CHAT-143: done, chat/toolfail.rs::row_shows_command_and_detail, tests/chat_views.rs::settled_turn_views
+- CHAT-144: done, chat/steps.rs::golden_fixture (model)
+- CHAT-145: left, a Settings card; the settings area owns it
+- CHAT-146: left, written to the omp config at agent spawn, an engine behavior
+- CHAT-147: left, turn ETA and progress ring are not ported (subagent ETA is: chat/subagent.rs::eta_overrun_unknown)
+- CHAT-148: done, tests/chat_turn.rs::details_toggles_the_progress_strip (labels come from the engine progress event)
+- CHAT-149: done, tests/chat_views.rs::slow_notice_and_one_toast
+- CHAT-255: done, tests/chat_turn.rs::details_toggles_the_progress_strip (labels come from the engine progress event)
+- CHAT-256: left, the liveness detail is parsed (`hud.rs`) but not shown as a tooltip yet
+- CHAT-257: left, turn ETA and progress ring are not ported (subagent ETA is: chat/subagent.rs::eta_overrun_unknown)
+- APPA-229: done, tests/chat_views.rs::settled_turn_views, chat/toolfail.rs::tooltip_counts_and_wording
+- APPA-247: done, tests/chat_views.rs::step_window_folds_short_calls
+- APPA-365: done, chat/hud.rs::intents_match_app_ts, chat/steps.rs::describe_intent_wins
+- APPA-385: done, tests/chat_views.rs::slow_notice_and_one_toast
+- APPA-398: done, tests/chat_views.rs::settled_turn_views, chat/toolfail.rs::tooltip_counts_and_wording
+
+### PR 4
+
+- CHAT-108: done, tests/chat_views.rs::settled_turn_views, tests/chat_views.rs::stack_lucid_dark_wide
+- CHAT-109: done, tests/chat_views.rs::chips_between_prose_replace_the_window
+- CHAT-110: done, chat/answer.rs::tool_chip_diffstat_and_detail, tests/chat_views.rs::settled_turn_views (click drilldown left, CHAT-111)
+- CHAT-111: left, no drilldown under a step or chip yet; the chip shows its diffstat only
+- CHAT-187: done, tests/chat_views.rs::settled_turn_views
+- CHAT-188: done, tests/chat_views.rs::settled_turn_views
+- CHAT-189: done, tests/chat_views.rs::settled_turn_views, chat/subagent.rs::settled_live_while_working
+- CHAT-190: done, chat/subagent.rs::eta_with_history_or_estimating, chat/subagent.rs::eta_finished_and_silent (model; the experimental ETA setting is the settings area)
+- CHAT-191: done, tests/chat_views.rs::settled_turn_views
+- APPA-209: done, tests/chat_views.rs::chips_between_prose_replace_the_window
+- APPA-267: done, tests/chat_views.rs::settled_turn_views
+- APPA-268: done, tests/chat_views.rs::settled_turn_views
+- APPA-269: done, tests/chat_views.rs::settled_turn_views
+- APPA-270: done, tests/chat_views.rs::chips_between_prose_replace_the_window
+- APPA-285: done, tests/chat_views.rs::settled_turn_views
+- APPA-287: done, tests/chat_views.rs::settled_turn_views
+- APPA-366: done, tests/chat_views.rs::chips_between_prose_replace_the_window
+- APPA-372: done, tests/chat_views.rs::settled_turn_views
+
+### PR 5
+
+- CHAT-035: done, tests/chat_attach.rs::images_go_to_the_strip
+- CHAT-036: done, tests/chat_attach.rs::images_go_to_the_strip
+- CHAT-037: done, tests/chat_attach.rs::ask_lucid_menu_is_reduced, tests/chat_attach.rs::images_go_to_the_strip
+- CHAT-038: done, tests/chat_views.rs::settled_turn_views, chat/images.rs::extract_caps_count
+- CHAT-039: done, tests/chat_views.rs::settled_turn_views
+- CHAT-040: left, page builder done (chat/images.rs::preview_embeds_validated_image); nothing opens it in the Preview area yet
+- CHAT-179: done, tests/chat_views.rs::settled_turn_views
+- CHAT-180: done, tests/chat_views.rs::settled_turn_views
+- CHAT-181: done, tests/chat_views.rs::settled_turn_views
+- CHAT-182: left, copy modelled (`JEV_IDLE_*` in `judgment.rs`); the area cannot read whether Jev is configured (settings)
+- CHAT-186: left, persistence and export are engine side; the Rust area keeps thinking in memory only and writes nothing
+- APPA-214: done, tests/chat_attach.rs::images_go_to_the_strip
+- APPA-215: done, tests/chat_attach.rs::images_go_to_the_strip
+- APPA-217: done, tests/chat_attach.rs::images_go_to_the_strip
+- APPA-371: left, copy modelled (`JEV_IDLE_*` in `judgment.rs`); the area cannot read whether Jev is configured (settings)
+
+### PR 6
+
+No rows of its own; its views carry rows of PRs 2 to 5.
+
+### PR 7
+
+- CHAT-001: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
+- CHAT-002: done, tests/chat_attach.rs::pick_stage_send_and_settle, tests/chat_attach.rs::policy_unreachable_reads_off_then_asks_again_on_focus
+- CHAT-003: done, tests/chat_attach.rs::plus_menu_rows_and_toggle, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x
+- CHAT-004: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-005: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
+- CHAT-006: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
+- CHAT-007: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
+- CHAT-008: done, tests/chat_attach.rs::plus_menu_keyboard
+- CHAT-009: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-010: left, egui hands the app no clipboard files, so there is no file paste (the "Pasted file" name is in `tray.rs`, untested)
+- CHAT-011: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-012: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-013: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-014: done, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x
+- CHAT-015: left, `tray.rs` draws one glyph per kind; no test pins the per-type icons
+- CHAT-016: done, chat/composer/tray.rs::golden_tips_and_notes
+- CHAT-017: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-018: done, tests/chat_attach.rs::policy_unreachable_reads_off_then_asks_again_on_focus
+- CHAT-019: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-020: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-021: done, tests/chat_attach.rs::folder_add_cuts_to_the_limit_with_a_note
+- CHAT-022: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-023: done, chat/composer/kinds.rs::golden_fixture
+- CHAT-024: done, chat/composer/kinds.rs::golden_fixture
+- CHAT-033: left, the user turn shows its text only; no sent file chips under it yet
+- CHAT-034: done, tests/chat_attach.rs::queued_files_come_back
+- CHAT-211: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-212: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-213: done, chat/composer/tray.rs::golden_tips_and_notes
+- CHAT-214: done, chat/composer/tray.rs::golden_tips_and_notes
+- CHAT-215: done, chat/composer/tray.rs::golden_tips_and_notes
+- CHAT-216: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-217: left, egui hands the app no clipboard files, so there is no file paste (the "Pasted file" name is in `tray.rs`, untested)
+- CHAT-218: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-219: done, tests/chat_attach.rs::scanning_chip_can_be_removed_and_late_copy_is_dropped, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x
+- CHAT-220: done, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x
+- CHAT-221: done, tests/chat_attach.rs::blocked_reasons
+- CHAT-222: done, tests/chat_attach.rs::ask_lucid_menu_is_reduced
+- CHAT-223: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
+- CHAT-224: done, tests/chat_attach.rs::plus_menu_keyboard
+- CHAT-225: done, tests/chat_attach.rs::plus_menu_rows_and_toggle
+- CHAT-226: done, tests/chat_attach.rs::dropped_folder_note_and_ctrl_u
+- CHAT-227: done, tests/chat_attach.rs::queued_files_come_back
+- CHAT-228: done, tests/chat_attach.rs::queued_files_come_back
+- CHAT-229: done, chat/composer/tray.rs::golden_tips_and_notes
+- CHAT-230: done, chat/composer/tray.rs::sent_meta_tip_has_no_source
+- APPA-098: done, tests/chat_attach.rs::chat_014_lucid_dark_wide
+- APPA-213: done, tests/chat_attach.rs::queued_files_come_back, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x
+
+### PR 8
+
+- CHAT-151: done, tests/chat_timeline.rs::toggle_opens_reads_and_closes
+- CHAT-152: done, tests/chat_timeline.rs::timeline_lucid_dark_narrow, tests/chat_timeline.rs::timeline_lucid_light_narrow, tests/chat_timeline.rs::timeline_lucid_light_wide
+- CHAT-153: done, tests/chat_timeline.rs::two_pane_when_wide_stacked_when_narrow (an egui window, movable and resizable; egui memory keeps its place)
+- CHAT-154: done, tests/chat_timeline.rs::refresh_rescans
+- CHAT-155: done, tests/chat_timeline.rs::filter_narrows_and_esc_clears_then_closes
+- CHAT-156: done, tests/chat_timeline.rs::self_test_chip_flips_and_marks_rows
+- CHAT-157: done, tests/chat_timeline.rs::row_opens_transcript_and_second_click_clears
+- CHAT-158: done, tests/chat_timeline.rs::honest_states
+- CHAT-159: done, tests/chat_timeline.rs::paging_note
+- CHAT-160: done, tests/chat_timeline.rs::arrows_walk_rows_and_enter_space_open, tests/chat_timeline.rs::filter_narrows_and_esc_clears_then_closes
+- CHAT-161: left, the lane ledger is written by the desktop main process when a lane runs; the fleet plan owns it
+- CHAT-245: done, tests/chat_timeline.rs::day_headers_group_and_count, chat/timeline_model.rs::filter_groups_and_mix
+- CHAT-246: done, chat/timeline_model.rs::labels, tests/chat_timeline.rs::timeline_lucid_dark_wide
+- CHAT-247: done, chat/timeline_model.rs::labels, tests/chat_timeline.rs::timeline_lucid_dark_wide
+- CHAT-248: done, tests/chat_timeline.rs::self_test_chip_flips_and_marks_rows
+- CHAT-249: done, tests/chat_timeline.rs::self_test_chip_flips_and_marks_rows
+- CHAT-250: done, tests/chat_timeline.rs::two_pane_when_wide_stacked_when_narrow
+- CHAT-251: done, tests/chat_timeline.rs::row_opens_transcript_and_second_click_clears, chat/timeline_model.rs::labels
+- CHAT-252: done, tests/chat_timeline.rs::row_opens_transcript_and_second_click_clears
+- CHAT-253: done, tests/chat_timeline.rs::row_opens_transcript_and_second_click_clears, chat/timeline_model.rs::labels
+- CHAT-254: done, tests/chat_timeline.rs::row_opens_transcript_and_second_click_clears
+
+### PR 9
+
+- CHAT-128: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+- CHAT-130: done, lucid-api/tests/api.rs::a_stalled_reader_is_reattached_with_the_latest_turn_body, lucid-api/tests/api.rs::pings_keep_a_long_healthy_tool_alive_past_the_idle_deadline (the pings are the engine's)
+- APPA-252: done, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-253: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-254: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::no_response_card_and_health_note_with_dismiss, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
+- APPA-264: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external
+- APPA-265: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
+- APPA-266: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
+- APPA-289: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back
+- APPA-296: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
+- APPA-297: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
+- APPA-298: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
+- APPA-299: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
+- APPA-300: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
+- APPA-301: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
+- APPA-302: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
+- APPA-303: left, no link-state signal in the Rust shell yet, so no network stand-by, resend or offline hold
+- APPA-304: left, no restart-agent or stop-command call on `Engine` yet
+- APPA-305: left, no restart-agent or stop-command call on `Engine` yet
+- APPA-306: left, no restart-agent or stop-command call on `Engine` yet
+- APPA-307: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back
+- APPA-308: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back (Send is disabled with the "Checking connection" tip; no 20 s fallback timer)
+- APPA-311: left, the quiet reconnect needs a status probe at boot with no turn; Reconnect exists only in a turn (APPA-394)
+- APPA-316: left, model tier changes belong to the providers area
+- APPA-317: left, skill overrides belong to the skills area
+- APPA-318: done, tests/chat_attach.rs::scanning_chip_can_be_removed_and_late_copy_is_dropped (`composer/mod.rs` `ui_with` holds the send)
+- APPA-319: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back (Send is disabled with the "Checking connection" tip; no 20 s fallback timer)
+- APPA-322: left, slash commands are not ported: no command or skill registry in the Rust shell
+- APPA-323: left, slash commands are not ported: no command or skill registry in the Rust shell
+- APPA-324: left, slash commands are not ported: no command or skill registry in the Rust shell
+- APPA-325: left, slash commands are not ported: no command or skill registry in the Rust shell
+- APPA-326: left, slash commands are not ported: no command or skill registry in the Rust shell
+- APPA-327: left, no queue chooser; Enter mid-turn stages (tests/chat_area.rs::enter_while_running_stages_the_prompt) and Steer is in the pill menu
+- APPA-328: left, the sessions sidebar is the shell's
+- APPA-329: done, tests/chat_attach.rs::send_not_accepted_puts_files_back_and_sending_has_no_x, tests/chat_attach.rs::pick_stage_send_and_settle
+- APPA-330: left, the transcript sticks to the bottom; no test reads the scroll offset
+- APPA-331: left, lane turns: fleet lane attach belongs to the fleet plan
+- APPA-332: left, P2P share belongs to the collab plan
+- APPA-333: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-334: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-335: done, tests/chat_turn.rs::details_toggles_the_progress_strip
+- APPA-336: left, turn ETA and progress ring are not ported (subagent ETA is: chat/subagent.rs::eta_overrun_unknown)
+- APPA-337: left, turn ETA and progress ring are not ported (subagent ETA is: chat/subagent.rs::eta_overrun_unknown)
+- APPA-338: done, tests/chat_turn.rs::details_toggles_the_progress_strip
+- APPA-339: left, no restart-agent or stop-command call on `Engine` yet
+- APPA-340: left, no restart-agent or stop-command call on `Engine` yet
+- APPA-341: left, no restart-agent or stop-command call on `Engine` yet
+- APPA-342: left, no restart-agent or stop-command call on `Engine` yet
+- APPA-343: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-344: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-345: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-346: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-347: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-348: done, tests/chat_turn.rs::details_toggles_the_progress_strip
+- APPA-349: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-350: done, tests/chat_turn.rs::details_toggles_the_progress_strip
+- APPA-351: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external
+- APPA-352: left, run reports belong to the jobs plan
+- APPA-353: left, read-aloud and voice cues belong to the voice module
+- APPA-354: left, read-aloud and voice cues belong to the voice module
+- APPA-355: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+- APPA-356: left, lane turns: fleet lane attach belongs to the fleet plan
+- APPA-357: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+- APPA-358: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+- APPA-359: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
+- APPA-375: done, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
+- APPA-377: left, no cross-surface bus in the Rust shell yet; replays of a known ask id are ignored
+- APPA-386: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back
+- APPA-394: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+- APPA-395: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+- APPA-396: left, lane turns: fleet lane attach belongs to the fleet plan
+- APPA-397: done, tests/chat_turn.rs::checkin_card_opens_closes_and_asks
+- APPA-401: left, the composer row does not grow in kittest (Send stays put at 1 to 6 lines), so the 3-row cap is unverified
+- APPA-403: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
+- APPA-404: done, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not

@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use serde_json::Value;
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
@@ -46,6 +47,7 @@ pub struct StreamOptions<'a> {
     reattach_delay: Duration,
     connection_timeout: Duration,
     recovery_events: bool,
+    up: Option<watch::Receiver<bool>>,
 }
 
 impl Default for StreamOptions<'_> {
@@ -63,7 +65,16 @@ impl<'a> StreamOptions<'a> {
             reattach_delay: Duration::from_secs(1),
             connection_timeout: Duration::from_secs(45),
             recovery_events: false,
+            up: None,
         }
+    }
+
+    /// Hold every re-attach while `up` is false. Each one carries the engine token, and the port of an engine that
+    /// is down may belong to another program. Waiting costs no attempt; Stop still ends it.
+    #[must_use]
+    pub fn while_up(mut self, up: watch::Receiver<bool>) -> Self {
+        self.up = Some(up);
+        self
     }
 
     /// A live tail (fleet lane watch): a clean close with no terminal event is normal, never a drop.
@@ -165,7 +176,7 @@ fn envelope(line: &[u8]) -> Option<Value> {
     if s.is_empty() {
         return None;
     }
-    let v: Value = serde_json::from_str(s).ok()?;
+    let v: Value = crate::json::from_slice(s.as_bytes()).ok()?;
     v.get("type")?.as_str()?;
     Some(v)
 }
@@ -210,6 +221,17 @@ impl Client {
                 tokio::select! {
                     () = stop.cancelled() => return Ok(()),
                     () = sleep(opts.reattach_delay) => {}
+                }
+                if let Some(up) = &opts.up {
+                    let mut up = up.clone();
+                    let known = tokio::select! {
+                        () = stop.cancelled() => return Ok(()),
+                        known = async { up.wait_for(|up| *up).await.is_ok() } => known,
+                    };
+                    // Nobody is left to say the engine is up.
+                    if !known {
+                        break;
+                    }
                 }
                 end = self
                     .read_once(re.path, &(re.body)(), &mut sink, opts)
@@ -326,5 +348,22 @@ impl Client {
         } else {
             ReadEnd::Dropped
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::envelope;
+
+    // The engine truncates text mid-emoji and JS `JSON.stringify` writes the orphan half as `\ud83d`.
+    // `JSON.parse` accepts it; the renderer then shows it as U+FFFD (what UTF-8 encoding of a lone
+    // surrogate yields). The event must survive, with the orphan as U+FFFD and real pairs intact.
+    #[test]
+    fn keeps_an_event_with_a_lone_surrogate() {
+        let v = envelope(br#"{"type":"token","text":"hi \ud83d","ok":"\ud83d\ude00","lo":"\ude00x","esc":"\\ud83d"}"#).expect("event kept");
+        assert_eq!(v["text"], "hi \u{fffd}");
+        assert_eq!(v["ok"], "\u{1f600}");
+        assert_eq!(v["lo"], "\u{fffd}x");
+        assert_eq!(v["esc"], "\\ud83d");
     }
 }
