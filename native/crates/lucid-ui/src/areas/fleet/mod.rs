@@ -149,6 +149,7 @@ impl FleetArea {
                 .acts
                 .keep_drained(&mut st, asked, self.fleet.last.as_ref());
             self.fleet.lanes.status_landed();
+            dock::status_landed(&mut self.fleet, &st.lanes);
             self.fleet.last = Some(st);
             self.fleet.offline = false;
         }

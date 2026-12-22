@@ -41,11 +41,14 @@ struct FakeEngine {
     boards: String,
     post_reply: Option<String>,
     posts: Arc<Mutex<Vec<(String, String)>>>,
+    /// Status reads never answer (a hung engine).
+    status_hangs: bool,
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let body = match (call.method, call.path.as_str()) {
+            (Method::Get, "/api/fleet/status") if self.status_hangs => return,
             (Method::Get, "/api/fleet/status") => Some(POPULATED.to_owned()),
             (Method::Get, "/api/fleet/boards") => Some(self.boards.clone()),
             (Method::Get, p) if p.starts_with("/api/fleet/transcript") => Some(T_EMPTY.to_owned()),
@@ -89,6 +92,7 @@ fn harness_dt(theme_id: &str, size: Vec2, boards: &str, step_dt: f32) -> Harness
             boards: boards.to_owned(),
             post_reply: Some(boards.to_owned()),
             posts: Arc::default(),
+            status_hangs: false,
         },
         requests: Requests::default(),
         toasts: Vec::new(),
@@ -471,4 +475,57 @@ fn fleet_dock_focus_grip_drag_never_reorders_later() {
     let api = h.get_by_label("api-server").rect().left();
     let db = h.get_by_label("migrations").rect().left();
     assert!(api < db, "api-server still leads: {api} vs {db}");
+}
+
+#[test]
+fn fleet_dock_never_prunes_with_a_stale_status() {
+    let mut h = harness("lucid-dark", WIDE, GONE);
+    assert_eq!(posts(&h).len(), 1, "the first answered status prunes");
+    // Status reads stop answering; a minute later the last list is stale and nothing is sent.
+    h.state_mut().engine.status_hangs = true;
+    for _ in 0..260 {
+        h.step();
+    }
+    assert_eq!(posts(&h).len(), 1, "{:?}", posts(&h));
+}
+
+#[test]
+fn fleet_dock_enter_twice_on_disband_frees_one_group() {
+    let mut h = harness("lucid-dark", WIDE, BOARDS_TWO);
+    make_group(&mut h);
+    h.run();
+    h.get_all_by_label("Group").nth(1).expect("chip").click();
+    h.run();
+    h.get_by_label("New group").click();
+    h.run();
+    h.get_by_label("New group").type_text("ops");
+    h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("Disband group core").focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert!(h.query_by_label("Disband group core").is_none());
+    h.get_by_label("Disband group ops");
+}
+
+#[test]
+fn fleet_dock_focus_one_folded_headings_sit_in_the_strip() {
+    let mut h = harness("lucid-dark", WIDE, BOARDS_TWO);
+    make_group(&mut h);
+    h.run();
+    h.get_by_label("Collapse core").click();
+    h.run();
+    // Switch to Focus one; the engine answers with docs large.
+    h.state_mut().engine.post_reply = Some(FOCUS.to_owned());
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Focus one").click();
+    h.run();
+    // The folded heading takes no height from the large card: it sits in the strip beside it.
+    let card = h.get_by_label("Drag to reorder").rect();
+    let head = h.get_by_label("Expand core").rect();
+    assert!(head.left() > card.left() + 400.0, "{head:?} vs {card:?}");
 }

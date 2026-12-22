@@ -439,11 +439,16 @@ pub(in crate::areas::fleet) fn body(
             .filter(|s| !s.collapsed)
             .flat_map(|s| s.lanes.iter().map(|l| l.id.clone()))
             .collect();
-        for s in secs.iter().filter(|s| s.collapsed) {
-            divider(ui, p, d, s);
-        }
-        if let Some(plan) = focus_plan(&ids, lay.focus.as_deref(), body_w, body_h) {
-            focus(ui, p, d, &lanes, &plan, paint);
+        // The headings of folded groups sit in the strip, as in Electron, so they never take
+        // height from the large card.
+        let folded: Vec<&Section<'_>> = secs.iter().filter(|s| s.collapsed).collect();
+        match focus_plan(&ids, lay.focus.as_deref(), body_w, f64::from(left.max(0.0))) {
+            Some(plan) => focus(ui, p, d, &lanes, &plan, &folded, paint),
+            None => {
+                for s in folded {
+                    divider(ui, p, d, s);
+                }
+            }
         }
         // A grip drag on the large card ends here too; it never reorders a later layout.
         finish_reorder(ui, d, &[]);
@@ -744,7 +749,9 @@ fn card_boards_menu(ui: &Ui, f: &mut Fleet) {
 /// has only the name and count.
 fn divider(ui: &mut Ui, p: &Palette, d: &mut Dock, s: &Section<'_>) {
     let Some(name) = &s.head else { return };
-    ui.horizontal(|ui| {
+    // Ids from the group's name, never its position: after a disband the next heading must not
+    // inherit the focused button (Enter twice would disband two groups).
+    ui.push_id(("fleet-group-head", name), |ui| ui.horizontal(|ui| {
         ui.set_height(DIVIDER_H - px(CARD_GAP));
         if s.named_group {
             let (glyph, word) = if s.collapsed { ("+", "Expand") } else { ("\u{2212}", "Collapse") };
@@ -764,7 +771,7 @@ fn divider(ui: &mut Ui, p: &Palette, d: &mut Dock, s: &Section<'_>) {
                 d.groups = remove_group(&d.groups, name);
             }
         }
-    });
+    }));
 }
 
 /// Focus one: the large card beside (or above) a header-only strip; a strip card comes up on click.
@@ -774,6 +781,7 @@ fn focus(
     d: &mut Dock,
     lanes: &[&Lane],
     plan: &layout::FocusPlan,
+    folded: &[&Section<'_>],
     paint: &mut Paint<'_>,
 ) {
     let Some(main) = lanes.iter().find(|l| l.id == plan.focus) else {
@@ -810,6 +818,9 @@ fn focus(
             if r.on_hover_text("Click to bring this agent up").clicked() {
                 d.act(Action::Layout(BoardLayout::Focus, Some(l.id.clone())));
             }
+        }
+        for s in folded {
+            divider(ui, p, d, s);
         }
     };
     if plan.one_column {
