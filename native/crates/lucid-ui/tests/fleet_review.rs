@@ -478,3 +478,27 @@ fn review_tab_stays_inside_the_dialog() {
         );
     }
 }
+
+#[test]
+fn review_failed_prefs_read_never_drops_stored_notes() {
+    let mut h = harness("lucid-dark", WIDE, REVIEW, "not json");
+    h.get_all_by_label(CHANGES).next().expect("a card").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(
+        h.state().engine.posts("/api/ui/prefs").is_empty(),
+        "nothing is saved before the stored notes are read"
+    );
+    h.state().engine.set("/api/ui/prefs", "GET", PREFS);
+    h.get_all_by_label(CHANGES).next().expect("a card").click();
+    h.run();
+    h.get_by_label("src/app.ts:2-3");
+    let saved = h
+        .state()
+        .engine
+        .posts("/api/ui/prefs")
+        .pop()
+        .expect("saved");
+    assert!(saved.contains("Why does b exist?"), "{saved}");
+}
