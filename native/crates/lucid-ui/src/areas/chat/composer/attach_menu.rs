@@ -77,11 +77,12 @@ impl PlusMenuConfig {
     }
 }
 
-/// The shortcut text for `key` (`modCombo`): `⌘U` on a Mac, `Ctrl+U` elsewhere.
+/// The shortcut text for `key` (`modCombo`): `Cmd+U` on a Mac, `Ctrl+U` elsewhere. The web UI shows `⌘U`, but
+/// the bundled egui fonts have no U+2318 glyph and epaint panics on it.
 #[must_use]
 pub fn mod_combo(key: &str) -> String {
     if cfg!(target_os = "macos") {
-        format!("\u{2318}{key}")
+        format!("Cmd+{key}")
     } else {
         format!("Ctrl+{key}")
     }

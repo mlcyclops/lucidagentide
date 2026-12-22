@@ -241,7 +241,7 @@ fn plus_menu_rows_and_toggle() {
         format!(
             "Add \u{b7} {}|Files, photos or a folder, and quick access to Knowledge, Skills and Connectors.",
             if cfg!(target_os = "macos") {
-                "\u{2318}U"
+                "Cmd+U"
             } else {
                 "Ctrl+U"
             }
@@ -834,7 +834,7 @@ fn ask_lucid_menu_is_reduced() {
         format!(
             "Add \u{b7} {}|Files or photos, and quick access to Knowledge.",
             if cfg!(target_os = "macos") {
-                "\u{2318}U"
+                "Cmd+U"
             } else {
                 "Ctrl+U"
             }
