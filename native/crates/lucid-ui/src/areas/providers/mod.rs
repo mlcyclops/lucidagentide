@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `providers` area: Provider Hub (`app.ts` `openProviderHub`, P-PROV.2), model picker (`app.ts` `openConfigPopover`), one screen each behind a tab row, with the pure logic behind
+//! The `providers` area: Provider Hub (`app.ts` `openProviderHub`, P-PROV.2), model picker (`app.ts` `openConfigPopover`), Local Providers card (`local_providers_ui.ts`), one screen each behind a tab row, with the pure logic behind
 //! them ported from `desktop/renderer/`.
 
 use egui::Ui;
@@ -13,6 +13,9 @@ pub mod hub;
 pub mod hub_accounts;
 pub mod hub_signin;
 pub mod hub_ui;
+pub mod local_model;
+pub mod local_presets;
+pub mod local_ui;
 pub mod picker;
 pub mod picker_families;
 pub mod relogin;
@@ -26,10 +29,16 @@ pub enum Screen {
     Hub,
     /// Model picker (`app.ts` `openConfigPopover`).
     Models,
+    /// Local Providers card (`local_providers_ui.ts`).
+    Local,
 }
 
 /// Tab order and labels.
-const TABS: &[(Screen, &str)] = &[(Screen::Hub, "Providers"), (Screen::Models, "Models")];
+const TABS: &[(Screen, &str)] = &[
+    (Screen::Hub, "Providers"),
+    (Screen::Models, "Models"),
+    (Screen::Local, "Local providers"),
+];
 
 /// The providers area.
 #[derive(Debug, Default)]
@@ -37,6 +46,7 @@ pub struct ProvidersArea {
     screen: Screen,
     hub: hub_ui::HubUi,
     picker: picker::PickerScreen,
+    local: local_ui::LocalScreen,
 }
 
 impl ProvidersArea {
@@ -69,6 +79,7 @@ impl Area for ProvidersArea {
         match self.screen {
             Screen::Hub => self.hub.ui(ui, ctx),
             Screen::Models => self.picker.ui(ui, ctx),
+            Screen::Local => self.local.ui(ui, ctx),
         }
         if self.picker.take_manage() {
             self.screen = Screen::Hub;

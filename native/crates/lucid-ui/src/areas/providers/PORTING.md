@@ -161,3 +161,87 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 - Star painted (no star glyph in bundled fonts).
 - Pending-row "Restart now" relaunch not ported (no relaunch route); copy says to restart LUCID instead.
 - Login toggle accessible name is "Login menu" (rows already use "Login"); expanded state set via accesskit.
+
+## PR3 Local Providers: row status
+
+| ID | Status | Test or reason |
+|---|---|---|
+| CHAT-145 | done | providers_local_golden_rows_window_endpoints, providers_local_window_select_posts_setting |
+| RUNTIME-333 | done | providers_local_no_engine_state, providers_local_error_state (a failed list is never shown as empty) |
+| SETTINGS-268 | partial | LocalScreen exists and is tested; mounting it in Settings is lead integration (mod.rs, not my files) |
+| SETTINGS-431 | done | providers_local_lucid_{dark,light}_{wide,narrow} (evidence SETTINGS-431-local-*) |
+| SETTINGS-435 | done | providers_local_lucid_* snapshots |
+| SETTINGS-436 | done | providers_local_add_form_validates_before_any_post |
+| SETTINGS-437 | done | providers_local_golden_rows_window_endpoints, providers_local_rows_show_pills_and_toggles_post |
+| SETTINGS-438 | done | providers_local_golden_rows_window_endpoints |
+| SETTINGS-439 | done | providers_local_golden_rows_window_endpoints |
+| SETTINGS-440 | done | providers_local_rows_show_pills_and_toggles_post |
+| SETTINGS-441 | done | providers_local_rows_show_pills_and_toggles_post |
+| SETTINGS-443 | done | providers_local_rows_show_pills_and_toggles_post |
+| SETTINGS-445 | done | providers_local_golden_rows_window_endpoints (merge golden); row button posts {id} (no dedicated UI test) |
+| SETTINGS-447 | done | providers_local_key_posts_to_vault_clears_and_esc_closes |
+| SETTINGS-449 | done | providers_local_rows_show_pills_and_toggles_post |
+| SETTINGS-450 | left | relaunch: AreaCtx has no relaunch seam; card shows only the honest note "New or changed providers apply after a restart: quit and reopen LUCID." (providers_local_rows_show_pills_and_toggles_post) |
+| SETTINGS-451 | left | browser-mode note; the native app is always the desktop app |
+| SETTINGS-452 | done | providers_local_golden_rows_window_endpoints, providers_local_window_select_posts_setting |
+| SETTINGS-453 | done | providers_local_golden_rows_window_endpoints, providers_local_window_select_posts_setting |
+| SETTINGS-455 | done | providers_local_add_lucid_* (evidence SETTINGS-455-local-add-*) |
+| SETTINGS-456 | done | providers_local_add_lucid_* snapshots, providers_local_golden_presets |
+| SETTINGS-457 | done | providers_local_preset_chip_then_add_stores_key_then_saves |
+| SETTINGS-458 | done | providers_local_golden_presets (chip tips) |
+| SETTINGS-459 | done | providers_local_golden_presets |
+| SETTINGS-460 | done | providers_local_golden_presets |
+| SETTINGS-461 | done | providers_local_golden_presets |
+| SETTINGS-462 | done | providers_local_golden_presets |
+| SETTINGS-463 | done | providers_local_golden_presets, providers_local_preset_chip_then_add_stores_key_then_saves |
+| SETTINGS-464 | done | providers_local_golden_presets |
+| SETTINGS-465 | done | providers_local_golden_presets |
+| SETTINGS-466 | done | providers_local_golden_presets |
+| SETTINGS-467 | done | providers_local_golden_presets |
+| SETTINGS-468 | done | providers_local_add_form_validates_before_any_post |
+| SETTINGS-469 | done | providers_local_add_form_validates_before_any_post |
+| SETTINGS-470 | done | providers_local_golden_form, providers_local_preset_chip_then_add_stores_key_then_saves |
+| SETTINGS-471 | done | providers_local_golden_form, providers_local_form_test_and_discover_post_and_toast |
+| SETTINGS-472 | done | providers_local_golden_form, providers_local_add_form_validates_before_any_post |
+| SETTINGS-473 | done | providers_local_add_toasts_for_vault_and_save_failures (select Bearer), providers_local_preset_chip_then_add_stores_key_then_saves |
+| SETTINGS-474 | done | providers_local_preset_chip_then_add_stores_key_then_saves |
+| SETTINGS-475 | done | providers_local_golden_form (external zone); field drawn in add snapshots |
+| SETTINGS-476 | done | providers_local_golden_form (enclave, enclave+external refused); field drawn in add snapshots |
+| SETTINGS-477 | done | providers_local_form_test_and_discover_post_and_toast |
+| SETTINGS-478 | done | providers_local_form_test_and_discover_post_and_toast |
+| SETTINGS-479 | done | providers_local_form_test_and_discover_post_and_toast |
+| SETTINGS-481 | done | providers_local_add_toasts_for_vault_and_save_failures, providers_local_preset_chip_then_add_stores_key_then_saves ("Vault is desktop-only" unreachable natively) |
+| SETTINGS-482 | done | providers_local_golden_form, providers_local_add_form_validates_before_any_post, providers_local_pasted_secret_refused_before_vault, providers_local_inline_secret_shapes |
+| SETTINGS-487 | done | providers_local_golden_presets, providers_local_golden_form |
+| SETTINGS-488 | done | engine refusal is the save toast: providers_local_add_toasts_for_vault_and_save_failures (same path) |
+| SETTINGS-489 | done | providers_local_lucid_* snapshots, golden MAILBOX_NOTE text |
+| SETTINGS-490 | done | providers_local_golden_rows_window_endpoints (host tips) |
+| SETTINGS-491 | done | providers_local_golden_rows_window_endpoints (sublines) |
+| SETTINGS-492 | done | providers_local_endpoint_confirm_names_host_then_posts |
+| SETTINGS-493 | done | providers_local_endpoint_confirm_names_host_then_posts (Update shown) |
+| SETTINGS-494 | done | providers_local_endpoint_confirm_names_host_then_posts ("added" pill) |
+| SETTINGS-495 | done | providers_local_endpoint_confirm_names_host_then_posts, golden confirm text |
+| SETTINGS-496 | done | providers_local_endpoint_confirm_names_host_then_posts ("Local provider added" with vault note); other toasts coded, not each tested |
+| SETTINGS-497 | done | providers_local_golden_rows_window_endpoints (skipped and overflow text) |
+| SETTINGS-499 | done | engine decides; UI posts only id plus confirmOrigin/confirmVaultRef: providers_local_endpoint_confirm_names_host_then_posts |
+| SETTINGS-559 | left | tiles built and tested (providers_local_hub_tiles); drawing in hub_ui.rs is outside my files |
+| SETTINGS-560 | left | tiles plus LocalScreen::apply_preset tested (providers_local_hub_tiles, providers_local_apply_preset_from_hub_opens_form); hub wiring is lead's |
+| SETTINGS-561 | left | tile tested (providers_local_hub_tiles); hub wiring is lead's |
+
+### Local Providers: quirks kept
+
+- Every reload resets the add form, key fields and confirms (app.ts redraws the whole card).
+- Endpoint with 0 models: "0 models ·  · context window not declared".
+- Missing status shows "HTTP undefined".
+- Enable toggle reply ignored.
+- A hand-stored KB size is added to the select's options.
+
+### Local Providers: deliberate differences
+
+- is_http_base_url approximates WHATWG URL parsing (matches fixture cases).
+- A failed list shows error / engine-down, not "No local providers yet" (app.ts catches to []).
+- Vault through engine GET /api/vault/list (data.entries[].ref) and POST /api/vault/put {ref,value,kind,label}; key fields cleared right after posting.
+- "→" in the key placeholder is "->", the remove icon is "x" (font lacks the glyphs).
+- Esc closes the key field, host confirms and add form.
+- No Restart button: the app cannot relaunch itself; a note says to quit and reopen.
+- A failed refresh while loaded keeps the list and toasts "Couldn't refresh local providers"; an enclave reply refreshes the card in both arms.
