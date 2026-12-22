@@ -2484,7 +2484,7 @@ impl Client {
         let body: RenderBody =
             serde_json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
                 .map_err(ApiError::Decode)?;
-        match body.data.and_then(|d| d.run).filter(Value::is_object) {
+        match body.data.and_then(|d| d.run).filter(is_pipeline_run_view) {
             Some(run) => Ok(CreatorRenderResult {
                 ok: body.ok == Some(true),
                 error: body.error,
@@ -2499,7 +2499,36 @@ impl Client {
             }),
         }
     }
+}
 
+/// `isPipelineRunView` (`creator_pipeline.ts`): the fail-closed shape gate for a render run. A malformed run is
+/// refused rather than painted.
+fn is_pipeline_run_view(v: &Value) -> bool {
+    let s = |o: &Value, k: &str| o.get(k).is_some_and(Value::is_string);
+    let all = |k: &str, f: &dyn Fn(&Value) -> bool| {
+        v.get(k)
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().all(f))
+    };
+    let media = |m: &Value| {
+        [
+            "id", "file", "mime", "sha256", "kind", "prompt", "model", "scanned",
+        ]
+        .iter()
+        .all(|k| s(m, k))
+            && m.get("bytes").is_some_and(Value::is_number)
+    };
+    let refusal = |r: &Value| s(r, "filename") && s(r, "reason");
+    v.get("ok").is_some_and(Value::is_boolean)
+        && ["error", "jobId", "promptId", "stage", "kind", "note"]
+            .iter()
+            .all(|k| s(v, k))
+        && all("media", &media)
+        && all("refused", &refusal)
+        && all("unresolved", &Value::is_string)
+}
+
+impl Client {
     /// `creatorAvatarTemplates`: the avatar templates on one endpoint for one engine.
     pub async fn creator_avatar_templates(
         &self,

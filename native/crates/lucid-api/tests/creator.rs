@@ -693,7 +693,7 @@ async fn g4_render_without_run_keeps_error() {
         } else {
             Reply::Json(
                 200,
-                json!({ "ok": false, "error": "boom", "data": { "run": { "state": "failed" } } }),
+                json!({ "ok": false, "error": "boom", "data": { "run": RUN.clone() } }),
             )
         }
     })
@@ -725,7 +725,39 @@ async fn g4_render_without_run_keeps_error() {
         .expect("call");
     assert!(!r.ok);
     assert_eq!(r.error.as_deref(), Some("boom"));
-    assert_eq!(r.run, Some(json!({ "state": "failed" })));
+    assert_eq!(r.run, Some(RUN.clone()));
+}
+
+static RUN: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+    json!({ "ok": false, "error": "boom", "jobId": "j", "promptId": "p", "stage": "queue", "kind": "image", "note": "",
+        "media": [{ "id": "m", "file": "f", "mime": "image/png", "bytes": 3, "sha256": "s", "kind": "image", "prompt": "", "model": "x", "scanned": "clean" }],
+        "refused": [{ "filename": "a", "reason": "r" }], "unresolved": ["u"] })
+});
+
+#[tokio::test]
+async fn g4_render_refuses_a_malformed_run() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": { "run": { "state": "failed" } } }),
+        )
+    })
+    .await;
+    let c = Client::new(s.port, "t").expect("client");
+    let r = c
+        .creator_render(&CreatorRenderRequest {
+            kind: "image",
+            prompt: "cat",
+            ..Default::default()
+        })
+        .await
+        .expect("call");
+    assert!(!r.ok);
+    assert_eq!(
+        r.error.as_deref(),
+        Some("The render service answered with a run this build cannot read.")
+    );
+    assert!(r.run.is_none());
 }
 
 #[tokio::test]
