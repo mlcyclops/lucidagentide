@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Ports of desktop/oscrypt_seed.test.ts.
+//! Ports of `desktop/oscrypt_seed.test.ts`.
 
 use lucid_vault::oscrypt_seed::*;
 use serde_json::{Map, Value, json};

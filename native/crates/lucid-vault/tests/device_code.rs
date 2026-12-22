@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Ports of desktop/device_code.test.ts (one Rust test per TS test).
+//! Ports of `desktop/device_code.test.ts` (one Rust test per TS test).
 
 use lucid_vault::device_code::*;
 
@@ -10,6 +10,10 @@ const OMP_OUT: &str = "Initiating device authorization\u{2026}\n\nOpen this URL 
 fn ex(t: &str) -> Option<String> {
     extract_device_code(t, false)
 }
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "pairs with ex, which returns Option, in assert_eq"
+)]
 fn some(s: &str) -> Option<String> {
     Some(s.to_string())
 }

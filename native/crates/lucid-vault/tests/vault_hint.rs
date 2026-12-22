@@ -1,10 +1,14 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Ports of desktop/vault_hint.test.ts.
+//! Ports of `desktop/vault_hint.test.ts`.
 
 use lucid_vault::vault_hint::*;
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test helper mirroring the TS lock-state fixture arguments"
+)]
 fn st(
     scope: VaultScope,
     pc: bool,
@@ -22,6 +26,10 @@ fn st(
         count,
     }
 }
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test helper mirroring the TS fixture arguments"
+)]
 fn personal(pc: bool, pu: bool, count: Option<f64>) -> VaultLockState {
     st(VaultScope::Personal, pc, pu, false, false, count)
 }

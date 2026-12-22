@@ -6,6 +6,8 @@
 //! Only `RenewResult::SignedOut` signs anyone out; offline, 5xx and missing-key outcomes keep the record.
 //! Time fields are `i64` ms since epoch (TS used JS floats; fractional ms are truncated).
 
+use std::fmt::Write as _;
+
 use serde_json::Value;
 
 use crate::js_trim;
@@ -67,6 +69,10 @@ impl std::fmt::Debug for AuthView {
 
 /// Renewal outcome as a custody reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring a fixed TS string union"
+)]
 pub enum RenewStatus {
     /// ID token is live.
     Ok,
@@ -87,6 +93,10 @@ pub struct RenewReply {
 
 /// Result of [`renew_record`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring a fixed TS string union"
+)]
 pub enum RenewResult {
     /// Live token (renewed when `changed`).
     Ok {
@@ -126,7 +136,7 @@ fn str_ok(v: Option<&Value>, max: usize) -> Option<&str> {
 
 fn time_ok(v: Option<&Value>) -> Option<i64> {
     let f = v?.as_f64()?;
-    (f.is_finite() && f > 0.0).then_some(f as i64)
+    (f.is_finite() && f > 0.0).then_some(crate::trunc_i64(f))
 }
 
 /// A stored or posted record checked field by field; `None` for anything else.
@@ -220,7 +230,7 @@ fn encode_uri_component(s: &str) -> String {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
             out.push(char::from(b));
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            write!(out, "%{b:02X}").expect("writing to a String cannot fail");
         }
     }
     out
@@ -247,7 +257,6 @@ fn error_code(body: &str) -> String {
 /// JS `Number(v)` for the shapes a JSON body can hold.
 fn js_number(v: Option<&Value>) -> f64 {
     match v {
-        None => f64::NAN,
         Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
         Some(Value::Null) => 0.0,
         Some(Value::Bool(b)) => f64::from(u8::from(*b)),
@@ -266,7 +275,7 @@ fn js_number(v: Option<&Value>) -> f64 {
                 _ => f64::NAN,
             }
         }
-        Some(_) => f64::NAN,
+        _ => f64::NAN,
     }
 }
 
@@ -328,7 +337,7 @@ pub fn renew_record(
     let rolled = str_ok(data.get("refresh_token"), MAX_TOKEN);
     let next = TokenRecord {
         id_token: id_token.to_owned(),
-        expires_at: o.now.saturating_add((ttl_sec * 1000.0) as i64),
+        expires_at: o.now.saturating_add(crate::trunc_i64(ttl_sec * 1000.0)),
         refresh_token: Some(rolled.unwrap_or(refresh).to_owned()),
         ..rec.clone()
     };

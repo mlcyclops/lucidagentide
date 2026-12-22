@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Ports of desktop/oauth_failure.test.ts. The TS test reads card names from `MAJORS` in
-//! auth_status.ts; that table is outside this crate, so the two names are pinned here as constants.
+//! Ports of `desktop/oauth_failure.test.ts`. The TS test reads card names from `MAJORS` in
+//! `auth_status.ts`; that table is outside this crate, so the two names are pinned here as constants.
 
 use lucid_vault::oauth_failure::*;
 

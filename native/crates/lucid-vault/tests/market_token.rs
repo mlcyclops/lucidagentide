@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Characterization tests for desktop/market_token.ts (it has no TS tests). Written from the module's
+//! Characterization tests for `desktop/market_token.ts` (it has no TS tests). Written from the module's
 //! documented behavior: three renewal outcomes (ok, signed-out, unavailable) and the bounded record parser.
 
 use lucid_vault::market_token::*;
@@ -9,11 +9,20 @@ use serde_json::{Value, json};
 
 const NOW: i64 = 1_000_000;
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "test helper takes the json! literal by value"
+)]
 fn rec(v: Value) -> TokenRecord {
     parse_token_record(&v).expect("valid record")
 }
 
 /// Run a renewal against a canned transport; returns the result and the requests it saw.
+#[expect(
+    clippy::needless_pass_by_value,
+    clippy::fn_params_excessive_bools,
+    reason = "test helper mirroring the TS call shape (record by value, force flag)"
+)]
 fn renew(
     r: TokenRecord,
     api_key: &str,
@@ -22,7 +31,7 @@ fn renew(
 ) -> (RenewResult, Vec<(String, String)>) {
     let mut seen = Vec::new();
     let mut fetch = |req: &FetchRequest| -> Result<FetchResponse, FetchError> {
-        seen.push((req.url.to_string(), req.body.to_string()));
+        seen.push((req.url.clone(), req.body.clone()));
         match reply {
             Ok((status, body)) => Ok(FetchResponse {
                 status,
@@ -151,7 +160,7 @@ fn char_market_token_renew_outside_the_skew_window_is_ok_without_a_network_call(
     let r = rec(json!({"idToken": "i", "expiresAt": NOW + 3_600_000, "refreshToken": "rt"}));
     let (out, seen) = renew(r, "k", false, Err(()));
     assert!(matches!(out, RenewResult::Ok { changed: false, .. }));
-    assert!(seen.is_empty());
+    assert_eq!(seen, Vec::new());
 }
 
 #[test]
@@ -194,7 +203,7 @@ fn char_market_token_renew_without_a_refresh_token_is_ok_while_live_and_signed_o
 fn char_market_token_renew_without_an_api_key_is_unavailable_and_keeps_the_record() {
     let (out, seen) = renew(lapsed(), "", false, Err(()));
     assert!(matches!(out, RenewResult::Unavailable { ref rec } if rec.id_token == "old"));
-    assert!(seen.is_empty());
+    assert_eq!(seen, Vec::new());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The OpenAI device-code sign-in, read safely from the auth broker's output (port of `device_code.ts`).
+//! The `OpenAI` device-code sign-in, read safely from the auth broker's output (port of `device_code.ts`).
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -96,7 +96,7 @@ fn percent_decode_host(h: &str) -> Option<String> {
                 b.get(i + 2).and_then(|x| hex(*x)),
             )
         {
-            out.push((hi * 16 + lo) as u8);
+            out.push(u8::try_from(hi * 16 + lo).expect("two hex digits fit in u8"));
             i += 3;
         } else {
             out.push(b[i]);
@@ -135,6 +135,10 @@ pub fn strip_ansi(text: &str) -> Cow<'_, str> {
 /// The device code in `text`, only when a standalone code-shaped token follows the official instruction.
 ///
 /// `None` also means the code has not fully arrived (no line break after it) unless `final_` is true.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "mirrors the TS signature (text, final) the differential replays"
+)]
 pub fn extract_device_code(text: &str, final_: bool) -> Option<String> {
     let visible = strip_ansi(text);
     let at = INSTRUCTION.find(&visible)?;
@@ -162,6 +166,10 @@ impl DeviceCodeScanner {
     }
 
     /// Feeds a chunk; returns the code once a complete instruction and code have been seen.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors the TS method push(chunk, final)"
+    )]
     pub fn push(&mut self, chunk: &str, final_: bool) -> Option<String> {
         if self.code.is_some() {
             return self.code.clone();

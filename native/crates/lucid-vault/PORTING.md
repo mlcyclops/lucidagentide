@@ -76,4 +76,4 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 
 ## Gitignore trap
 
-The repo root `.gitignore` has `*secret*`, which silently untracks `secret_intake_view.rs` (src and tests) while local `cargo test` stays green. `crates/lucid-vault/.gitignore` re-includes them with `!secret_intake_view.rs`. Verify a port with `git ls-files` or a clean-clone build, not only a local test run.
+The repo root `.gitignore` has `*secret*`, which silently untracks `secret_intake_view.rs` (src and tests) while local `cargo test` stays green. `native/crates/lucid-vault/.gitignore` re-includes them with `!secret_intake_view.rs`. Verify a port with `git ls-files` or a clean-clone build, not only a local test run.

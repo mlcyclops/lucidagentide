@@ -1,19 +1,19 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Differential fixture generator for crates/lucid-vault: runs the TypeScript originals in desktop/ on a fixed
+// Differential fixture generator for native/crates/lucid-vault: runs the TypeScript originals in desktop/ on a fixed
 // case list and writes inputs + outputs to tests/fixtures/differential.json. tests/differential.rs replays
-// the same inputs through the Rust port and compares. Run from the repo root: bun crates/lucid-vault/diff/gen.ts
+// the same inputs through the Rust port and compares. Run from the repo root: bun native/crates/lucid-vault/diff/gen.ts
 // Deterministic: no clock, no network, no randomness (fetch and the clock are stubbed).
 
 import { writeFileSync } from "node:fs";
-import { DEVICE_LOGIN_ALIASES, DeviceCodeScanner, deviceUrlAllowed, extractDeviceCode, isShowCodeLogin, stripAnsi, vaultProviderFor } from "../../../desktop/device_code.ts";
-import { extractOauthFailure, oauthFailureHint } from "../../../desktop/oauth_failure.ts";
-import { backfillCanonicalFromInstance, extractOsCryptKey, seedInstanceFromCanonical } from "../../../desktop/oscrypt_seed.ts";
-import { isSecretStoredView } from "../../../desktop/secret_intake_view.ts";
-import { lockedVaultHint } from "../../../desktop/vault_hint.ts";
-import { parseTokenRecord, renewRecord, viewOf } from "../../../desktop/market_token.ts";
-import { SECRET_MANAGER_LABELS } from "../../../desktop/secret_intake_view.ts";
+import { DEVICE_LOGIN_ALIASES, DeviceCodeScanner, deviceUrlAllowed, extractDeviceCode, isShowCodeLogin, stripAnsi, vaultProviderFor } from "../../../../desktop/device_code.ts";
+import { extractOauthFailure, oauthFailureHint } from "../../../../desktop/oauth_failure.ts";
+import { backfillCanonicalFromInstance, extractOsCryptKey, seedInstanceFromCanonical } from "../../../../desktop/oscrypt_seed.ts";
+import { isSecretStoredView } from "../../../../desktop/secret_intake_view.ts";
+import { lockedVaultHint } from "../../../../desktop/vault_hint.ts";
+import { parseTokenRecord, renewRecord, viewOf } from "../../../../desktop/market_token.ts";
+import { SECRET_MANAGER_LABELS } from "../../../../desktop/secret_intake_view.ts";
 
 type Case = { name: string; input: unknown; expected: unknown };
 const out: Record<string, Case[]> = {};

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Characterization tests for desktop/secret_intake_view.ts (it has no TS tests): the wire shapes the
+//! Characterization tests for `desktop/secret_intake_view.ts` (it has no TS tests): the wire shapes the
 //! engine and the renderer share (camelCase names), the store-answer shape gate, and the manager labels.
 
 use lucid_vault::secret_intake_view::*;

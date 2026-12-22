@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Differential tests: tests/fixtures/differential.json is produced by running the TypeScript originals
-//! (`bun crates/lucid-vault/diff/gen.ts`); every case is replayed through the Rust port and compared.
+//! (`bun native/crates/lucid-vault/diff/gen.ts`); every case is replayed through the Rust port and compared.
 //! One #[test] per public function; each reports ALL mismatching cases, not just the first.
 //! Not differentially checkable (side effects or clock, covered by the ported tests instead):
-//! `OauthFailures::record/clear/get` (module-level Map, Date.now) and `RENEW_TIMEOUT_MS` (AbortSignal).
+//! `OauthFailures::record/clear/get` (module-level `Map`, `Date.now`) and `RENEW_TIMEOUT_MS` (`AbortSignal`).
 
 use lucid_vault::{
     device_code, market_token, oauth_failure, oscrypt_seed, secret_intake_view, vault_hint,
@@ -17,7 +17,7 @@ fn fixtures() -> Value {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/differential.json"
     ))
-    .expect("fixtures/differential.json (run: bun crates/lucid-vault/diff/gen.ts)");
+    .expect("fixtures/differential.json (run: bun native/crates/lucid-vault/diff/gen.ts)");
     serde_json::from_str(&text).expect("fixture json")
 }
 
@@ -79,7 +79,7 @@ fn diff_device_code_scanner() {
     check("device_code_scanner", |i| {
         let mut sc = match i["keep"].as_u64() {
             None => device_code::DeviceCodeScanner::default(),
-            Some(k) => device_code::DeviceCodeScanner::new(k as usize),
+            Some(k) => device_code::DeviceCodeScanner::new(usize::try_from(k).unwrap()),
         };
         let chunks = i["chunks"].as_array().unwrap();
         let fin = i["final"].as_bool().unwrap();
@@ -139,7 +139,7 @@ fn diff_extract_oauth_failure() {
         let cap = i
             .get("cap")
             .and_then(Value::as_u64)
-            .map_or(500, |c| c as usize);
+            .map_or(500, |c| usize::try_from(c).unwrap());
         json!(oauth_failure::extract_oauth_failure(
             s(&i["out"]),
             s(&i["err"]),
@@ -306,7 +306,10 @@ fn diff_renew_record() {
                     return Err(FetchError);
                 }
                 Ok(FetchResponse {
-                    status: i["fetch"]["status"].as_u64().unwrap() as u16,
+                    status: i["fetch"]["status"]
+                        .as_u64()
+                        .and_then(|s| u16::try_from(s).ok())
+                        .unwrap(),
                     body: i["fetch"]["body"].as_str().unwrap().to_string(),
                 })
             };

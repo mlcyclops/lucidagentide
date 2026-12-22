@@ -5,6 +5,10 @@
 
 /// Memory scope the hint is built for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring a fixed TS string union"
+)]
 pub enum VaultScope {
     /// Work scope.
     Work,
@@ -18,6 +22,10 @@ pub enum VaultScope {
 
 /// What is known about the vault locks, with no decrypt needed.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the TS lock-state object, one flag per store state"
+)]
 pub struct VaultLockState {
     /// Current scope.
     pub scope: VaultScope,
@@ -38,30 +46,36 @@ fn js_num(n: f64) -> String {
     if n.is_infinite() {
         return "Infinity".into();
     }
-    let e = format!("{n:e}");
-    let (mant, exp) = e.split_once('e').expect("exponent form");
+    let sci = format!("{n:e}");
+    let (mant, exp) = sci.split_once('e').expect("exponent form");
     let exp: i32 = exp.parse().expect("exponent");
-    let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let p = exp + 1;
-    if k <= p && p <= 21 {
-        format!("{digits}{}", "0".repeat((p - k) as usize))
-    } else if 0 < p && p <= 21 {
-        format!("{}.{}", &digits[..p as usize], &digits[p as usize..])
-    } else if -6 < p && p <= 0 {
-        format!("0.{}{digits}", "0".repeat((-p) as usize))
+    let digits: String = mant.chars().filter(|ch| *ch != '.').collect();
+    let ndigits = i32::try_from(digits.len()).expect("a float has at most 17 digits");
+    let point = exp + 1;
+    let to_len = |v: i32| usize::try_from(v).expect("caller guards the sign");
+    if ndigits <= point && point <= 21 {
+        format!("{digits}{}", "0".repeat(to_len(point - ndigits)))
+    } else if 0 < point && point <= 21 {
+        let at = to_len(point);
+        format!("{}.{}", &digits[..at], &digits[at..])
+    } else if -6 < point && point <= 0 {
+        format!("0.{}{digits}", "0".repeat(to_len(-point)))
     } else {
-        let sign = if p - 1 < 0 { '-' } else { '+' };
-        let m = if k == 1 {
-            digits.clone()
+        let sign = if point - 1 < 0 { '-' } else { '+' };
+        let m = if ndigits == 1 {
+            digits
         } else {
             format!("{}.{}", &digits[..1], &digits[1..])
         };
-        format!("{m}e{sign}{}", (p - 1).abs())
+        format!("{m}e{sign}{}", (point - 1).abs())
     }
 }
 
 /// The hint for a configured-but-locked vault in the current scope, or `""` when nothing is locked.
+#[expect(
+    clippy::float_cmp,
+    reason = "exact JS `=== 1` on the count, so 1 reads singular and 1.5 plural"
+)]
 pub fn locked_vault_hint(s: &VaultLockState) -> String {
     let cui_locked = s.scope == VaultScope::Cui && s.cui_configured && !s.cui_unlocked;
     let main_locked = s.scope != VaultScope::Cui && s.personal_configured && !s.personal_unlocked;

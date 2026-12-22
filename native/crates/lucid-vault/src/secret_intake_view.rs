@@ -41,6 +41,10 @@ pub struct SecretRequestView {
 
 /// What `request_secret` returns to the agent: never a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring a fixed TS string union"
+)]
 pub enum SecretIntakeResult {
     /// Stored under `ref_`.
     Stored {
@@ -75,6 +79,10 @@ pub struct SecretStoredView {
 
 /// A dialog call's answer: stored metadata, or the engine's refusal.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring a fixed TS string union"
+)]
 pub enum SecretCallResult {
     /// Stored.
     Ok(SecretStoredView),
@@ -101,6 +109,10 @@ pub fn is_secret_stored_view(d: &Value) -> bool {
 
 /// Contract C destination kinds the "another secrets manager?" question offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring a fixed TS string union"
+)]
 pub enum SecretManagerKind {
     /// Azure Key Vault.
     #[serde(rename = "azure-kv")]
@@ -111,7 +123,7 @@ pub enum SecretManagerKind {
     /// Google Secret Manager.
     #[serde(rename = "gcp-sm")]
     GcpSm,
-    /// HashiCorp Vault.
+    /// `HashiCorp` Vault.
     #[serde(rename = "hashicorp-vault")]
     HashicorpVault,
 }
@@ -126,6 +138,10 @@ pub const SECRET_MANAGER_KINDS: [SecretManagerKind; 4] = [
 
 /// The user's answer: none, a Contract C kind, or a manager LUCID has no connector for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring a fixed TS string union"
+)]
 pub enum SecretManagerAnswer {
     /// Only LUCID.
     None,

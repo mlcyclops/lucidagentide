@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Converge Electron safeStorage's os_crypt key across port-keyed instances (port of `oscrypt_seed.ts`).
+//! Converge Electron `safeStorage`'s `os_crypt` key across port-keyed instances (port of `oscrypt_seed.ts`).
 //!
 //! Pure: JSON text in, JSON text out. A non-empty file that does not parse is never overwritten.
 
@@ -90,7 +90,9 @@ fn js_shape(v: Value) -> Value {
             Value::Object(out)
         }
         Value::Number(n) if !n.is_i64() && !n.is_u64() => match n.as_f64() {
-            Some(f) if f.fract() == 0.0 && f.abs() < 9e15 => Value::Number(Number::from(f as i64)),
+            Some(f) if f.fract() == 0.0 && f.abs() < 9e15 => {
+                Value::Number(Number::from(crate::trunc_i64(f)))
+            }
             _ => Value::Number(n),
         },
         other => other,
