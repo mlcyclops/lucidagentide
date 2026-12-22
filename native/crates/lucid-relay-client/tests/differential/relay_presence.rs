@@ -44,8 +44,11 @@ impl Recorder {
 
 impl Fetch for Recorder {
     fn fetch(&self, req: &HttpRequest) -> Result<HttpResponse, String> {
-        self.calls.lock().unwrap().push(req.clone());
-        let mut next = self.next.lock().unwrap();
+        self.calls
+            .lock()
+            .expect("calls lock poisoned")
+            .push(req.clone());
+        let mut next = self.next.lock().expect("reply cursor lock poisoned");
         let reply = if req.method == "PATCH" {
             next.1 += 1;
             self.firestore
@@ -60,10 +63,11 @@ impl Fetch for Recorder {
             }))
         };
         if let Some(msg) = reply.get("throw") {
-            return Err(msg.as_str().unwrap().to_string());
+            return Err(msg.as_str().expect("fixture throw is a string").to_string());
         }
+        let status = reply.get("status").and_then(Value::as_u64).unwrap_or(200);
         Ok(HttpResponse {
-            status: reply.get("status").and_then(Value::as_u64).unwrap_or(200) as u16,
+            status: u16::try_from(status).expect("fixture status fits in u16"),
             headers: Vec::new(),
             body: reply
                 .get("body")
@@ -76,10 +80,10 @@ impl Fetch for Recorder {
 
 fn log_sink() -> (Arc<Mutex<Vec<Value>>>, OnLog) {
     let logs = Arc::new(Mutex::new(Vec::new()));
-    let sink = logs.clone();
+    let sink = Arc::clone(&logs);
     let on_log: OnLog = Box::new(move |message: &str, detail: Option<&Value>| {
         sink.lock()
-            .unwrap()
+            .expect("log sink lock poisoned")
             .push(json!({ "message": message, "detail": detail.cloned().unwrap_or(Value::Null) }));
     });
     (logs, on_log)
@@ -93,16 +97,29 @@ fn iso_ms(s: &str) -> i64 {
         b'-' => (-1, &date[1..]),
         _ => (1, date),
     };
-    let mut d = date.split('-').map(|p| p.parse::<i64>().unwrap());
+    let num = |p: &str| {
+        p.parse::<i64>()
+            .unwrap_or_else(|_| panic!("ISO timestamp {s}: bad number {p}"))
+    };
+    let mut date_parts = date.split('-').map(num);
+    let next = |parts: &mut dyn Iterator<Item = i64>| {
+        parts
+            .next()
+            .unwrap_or_else(|| panic!("ISO timestamp {s}: missing field"))
+    };
     let (y, m, day) = (
-        sign * d.next().unwrap(),
-        d.next().unwrap(),
-        d.next().unwrap(),
+        sign * next(&mut date_parts),
+        next(&mut date_parts),
+        next(&mut date_parts),
     );
-    let t = time.trim_end_matches('Z');
-    let (hms, ms) = t.split_once('.').unwrap_or((t, "0"));
-    let mut h = hms.split(':').map(|p| p.parse::<i64>().unwrap());
-    let (hh, mm, ss) = (h.next().unwrap(), h.next().unwrap(), h.next().unwrap());
+    let clock = time.trim_end_matches('Z');
+    let (hms, ms) = clock.split_once('.').unwrap_or((clock, "0"));
+    let mut time_parts = hms.split(':').map(num);
+    let (hh, mm, ss) = (
+        next(&mut time_parts),
+        next(&mut time_parts),
+        next(&mut time_parts),
+    );
     let y2 = if m <= 2 { y - 1 } else { y };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;
@@ -110,7 +127,7 @@ fn iso_ms(s: &str) -> i64 {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
-    ((days * 24 + hh) * 60 + mm) * 60_000 + ss * 1000 + ms.parse::<i64>().unwrap()
+    ((days * 24 + hh) * 60 + mm) * 60_000 + ss * 1000 + num(ms)
 }
 
 fn mask(v: &Value) -> Value {
@@ -134,7 +151,14 @@ fn mask(v: &Value) -> Value {
     }
 }
 
-fn request_json(r: &HttpRequest, masked: bool) -> Value {
+/// How request bodies are compared: exactly, or with every `timestampValue` masked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Timestamps {
+    Exact,
+    Masked,
+}
+
+fn request_json(r: &HttpRequest, timestamps: Timestamps) -> Value {
     let mut headers: Vec<(String, String)> = r
         .headers
         .iter()
@@ -145,25 +169,36 @@ fn request_json(r: &HttpRequest, masked: bool) -> Value {
         Some(b) => serde_json::from_str(b).expect("request body is JSON"),
         None => Value::Null,
     };
+    let expire_delta = (timestamps == Timestamps::Masked && !body.is_null()).then(|| {
+        let f = &body["fields"];
+        let ts = |k: &str| {
+            iso_ms(
+                f[k]["timestampValue"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("request body field {k} has no timestampValue")),
+            )
+        };
+        ts("expireAt") - ts("lastSeenAt")
+    });
     let mut out = json!({
         "url": r.url,
         "method": r.method,
         "headers": headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
-        "body": if masked { mask(&body) } else { body.clone() },
+        "body": match timestamps { Timestamps::Masked => mask(&body), Timestamps::Exact => body },
         "timeoutMs": r.timeout_ms,
     });
-    if masked && !body.is_null() {
-        let f = &body["fields"];
-        let ts = |k: &str| iso_ms(f[k]["timestampValue"].as_str().unwrap());
-        out["expireDeltaMs"] = json!(ts("expireAt") - ts("lastSeenAt"));
+    if let Some(delta) = expire_delta {
+        out["expireDeltaMs"] = json!(delta);
     }
     out
 }
 
-fn assert_requests(calls: &[HttpRequest], want: &Value, masked: bool, ctx: &str) {
-    let want = want.as_array().unwrap();
+fn assert_requests(calls: &[HttpRequest], want: &Value, timestamps: Timestamps, ctx: &str) {
+    let want = want
+        .as_array()
+        .unwrap_or_else(|| panic!("{ctx}: want.requests is not an array"));
     for (i, (got, w)) in calls.iter().zip(want).enumerate() {
-        let got = request_json(got, masked);
+        let got = request_json(got, timestamps);
         // TS records whole numbers in JSON; compare expireDeltaMs and timeoutMs numerically.
         for k in ["expireDeltaMs", "timeoutMs"] {
             assert_eq!(got[k].as_f64(), w[k].as_f64(), "{ctx}: request {i} {k}");
@@ -176,13 +211,22 @@ fn assert_requests(calls: &[HttpRequest], want: &Value, masked: bool, ctx: &str)
 }
 
 fn principal(p: &Value) -> RelayPresencePrincipal {
+    let text = |k: &str| {
+        p[k].as_str()
+            .unwrap_or_else(|| panic!("principal.{k} is not a string: {p}"))
+            .to_string()
+    };
+    let flag = |k: &str| {
+        p[k].as_bool()
+            .unwrap_or_else(|| panic!("principal.{k} is not a bool: {p}"))
+    };
     RelayPresencePrincipal {
-        uid: p["uid"].as_str().unwrap().to_string(),
-        email: p["email"].as_str().unwrap().to_string(),
-        admin: p["admin"].as_bool().unwrap(),
-        premium: p["premium"].as_bool().unwrap(),
-        effective_premium: p["effectivePremium"].as_bool().unwrap(),
-        user_agent: p["userAgent"].as_str().unwrap().to_string(),
+        uid: text("uid"),
+        email: text("email"),
+        admin: flag("admin"),
+        premium: flag("premium"),
+        effective_premium: flag("effectivePremium"),
+        user_agent: text("userAgent"),
     }
 }
 
@@ -199,35 +243,55 @@ fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
 
-fn check_script(input: &Value, want: &Value, ctx: &str) {
-    let c = &input["config"];
-    let now = Arc::new(AtomicI64::new(input["start"].as_i64().unwrap()));
-    let clock_now = now.clone();
-    let clock: Clock = Arc::new(move || clock_now.load(Ordering::SeqCst));
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let (logs, on_log) = log_sink();
+/// The `FirestoreRelayPresenceConfig` a `presenceScript` case describes.
+fn script_config(
+    c: &Value,
+    clock: Clock,
+    on_log: OnLog,
+    ctx: &str,
+) -> FirestoreRelayPresenceConfig {
     let s = |k: &str| c[k].as_str().map(str::to_string);
-    let config = FirestoreRelayPresenceConfig {
-        project_id: c["projectId"].as_str().unwrap().to_string(),
+    FirestoreRelayPresenceConfig {
+        project_id: c["projectId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{ctx}: config.projectId is not a string"))
+            .to_string(),
         database_id: s("databaseId"),
         retention_days: num(&c["retentionDays"]),
-        max_pending_rooms: c["maxPendingRooms"].as_u64().map(|n| n as usize),
+        max_pending_rooms: c["maxPendingRooms"].as_u64().map(|n| {
+            usize::try_from(n)
+                .unwrap_or_else(|_| panic!("{ctx}: maxPendingRooms {n} overflows usize"))
+        }),
         activity_throttle_ms: num(&c["activityThrottleMs"]),
         request_timeout_ms: num(&c["requestTimeoutMs"]),
         metadata_token_url: s("metadataTokenUrl"),
         firestore_url: s("firestoreUrl"),
         now: Some(clock),
         on_log: Some(on_log),
-    };
+    }
+}
+
+fn check_script(input: &Value, want: &Value, ctx: &str) {
+    let now =
+        Arc::new(AtomicI64::new(input["start"].as_i64().unwrap_or_else(
+            || panic!("{ctx}: input.start is not an integer"),
+        )));
+    let clock_now = Arc::clone(&now);
+    let clock: Clock = Arc::new(move || clock_now.load(Ordering::SeqCst));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let (logs, on_log) = log_sink();
+    let config = script_config(&input["config"], clock, on_log, ctx);
     let presence = FirestoreRelayPresence::new(
         config,
-        Box::new(Recorder::new(&input["responses"], calls.clone())),
+        Box::new(Recorder::new(&input["responses"], Arc::clone(&calls))),
     );
     let mut p = match (presence, want.get("error").is_some()) {
         (Err(e), true) => {
             assert_eq!(
                 e.to_string(),
-                want["message"].as_str().unwrap(),
+                want["message"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{ctx}: want.message missing")),
                 "{ctx}: message"
             );
             return;
@@ -236,12 +300,27 @@ fn check_script(input: &Value, want: &Value, ctx: &str) {
         (Err(e), false) => panic!("{ctx}: unexpected error {e}"),
         (Ok(p), false) => p,
     };
-    for op in input["script"].as_array().unwrap() {
+    let script = input["script"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{ctx}: input.script is not an array"));
+    for op in script {
         let room = op["room"].as_str().unwrap_or("");
-        let peer = op["peer"].as_u64().unwrap_or(0) as u32;
-        match op["op"].as_str().unwrap() {
+        let peer = op["peer"].as_u64().unwrap_or(0);
+        let peer =
+            u32::try_from(peer).unwrap_or_else(|_| panic!("{ctx}: peer {peer} overflows u32"));
+        let field = |k: &str| {
+            op[k]
+                .as_str()
+                .unwrap_or_else(|| panic!("{ctx}: op.{k} is not a string: {op}"))
+        };
+        match field("op") {
             "advance" => {
-                now.fetch_add(op["ms"].as_i64().unwrap(), Ordering::SeqCst);
+                now.fetch_add(
+                    op["ms"]
+                        .as_i64()
+                        .unwrap_or_else(|| panic!("{ctx}: advance.ms is not an integer: {op}")),
+                    Ordering::SeqCst,
+                );
                 continue;
             }
             "hostStarted" => p.host_started(room, &principal(&op["principal"])),
@@ -251,11 +330,11 @@ fn check_script(input: &Value, want: &Value, ctx: &str) {
             "guestJoined" => p.guest_joined(room, peer, &principal(&op["principal"])),
             "guestLeft" => p.guest_left(room, peer),
             "activity" => {
-                let role = match op["role"].as_str().unwrap() {
+                let role = match field("role") {
                     "host" => RelayPresenceRole::Host,
                     _ => RelayPresenceRole::Guest,
                 };
-                let kind = match op["kind"].as_str().unwrap() {
+                let kind = match field("kind") {
                     "heartbeat" => RelayPresenceActivity::Heartbeat,
                     _ => RelayPresenceActivity::Binary,
                 };
@@ -265,9 +344,14 @@ fn check_script(input: &Value, want: &Value, ctx: &str) {
         }
         p.flush();
     }
-    assert_requests(&calls.lock().unwrap(), &want["requests"], false, ctx);
+    assert_requests(
+        &calls.lock().expect("calls lock poisoned"),
+        &want["requests"],
+        Timestamps::Exact,
+        ctx,
+    );
     assert_eq!(
-        Value::Array(logs.lock().unwrap().clone()),
+        Value::Array(logs.lock().expect("log sink lock poisoned").clone()),
         want["logs"],
         "{ctx}: logs"
     );
@@ -276,15 +360,20 @@ fn check_script(input: &Value, want: &Value, ctx: &str) {
 fn check_env(input: &Value, want: &Value, ctx: &str) {
     let env: HashMap<String, String> = input["env"]
         .as_object()
-        .unwrap()
+        .unwrap_or_else(|| panic!("{ctx}: input.env is not an object"))
         .iter()
-        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+        .map(|(k, v)| {
+            let v = v
+                .as_str()
+                .unwrap_or_else(|| panic!("{ctx}: env {k} is not a string"));
+            (k.clone(), v.to_string())
+        })
         .collect();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let (logs, on_log) = log_sink();
     let res = relay_presence_from_env(
         &env,
-        Box::new(Recorder::new(&json!({}), calls.clone())),
+        Box::new(Recorder::new(&json!({}), Arc::clone(&calls))),
         Some(on_log),
     );
     if want.get("error").is_some() {
@@ -293,7 +382,9 @@ fn check_env(input: &Value, want: &Value, ctx: &str) {
             .unwrap_or_else(|| panic!("{ctx}: want error {}", want["message"]));
         assert_eq!(
             err.to_string(),
-            want["message"].as_str().unwrap(),
+            want["message"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{ctx}: want.message missing")),
             "{ctx}: message"
         );
         return;
@@ -301,24 +392,36 @@ fn check_env(input: &Value, want: &Value, ctx: &str) {
     let res = res.unwrap_or_else(|e| panic!("{ctx}: unexpected error {e}"));
     assert_eq!(
         res.summary,
-        want["summary"].as_str().unwrap(),
+        want["summary"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{ctx}: want.summary missing")),
         "{ctx}: summary"
     );
     assert_eq!(
         res.presence.is_some(),
-        want["presence"].as_bool().unwrap(),
+        want["presence"]
+            .as_bool()
+            .unwrap_or_else(|| panic!("{ctx}: want.presence missing")),
         "{ctx}: presence"
     );
-    if let (Some(mut p), true) = (res.presence, input["run"].as_bool().unwrap()) {
+    let run = input["run"]
+        .as_bool()
+        .unwrap_or_else(|| panic!("{ctx}: input.run is not a bool"));
+    if let (Some(mut p), true) = (res.presence, run) {
         let host = json!({
             "uid": "host-uid", "email": "host@example.test", "admin": true, "premium": false,
             "effectivePremium": true, "userAgent": "HostAgent raw-secret-user-agent"
         });
         p.host_started("env-room", &principal(&host));
         p.flush();
-        assert_requests(&calls.lock().unwrap(), &want["requests"], true, ctx);
+        assert_requests(
+            &calls.lock().expect("calls lock poisoned"),
+            &want["requests"],
+            Timestamps::Masked,
+            ctx,
+        );
         assert_eq!(
-            Value::Array(logs.lock().unwrap().clone()),
+            Value::Array(logs.lock().expect("log sink lock poisoned").clone()),
             want["logs"],
             "{ctx}: logs"
         );
@@ -326,7 +429,7 @@ fn check_env(input: &Value, want: &Value, ctx: &str) {
 }
 
 /// Replays every case and reports all mismatches together (each mismatch panics inside its own case).
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     let mut seen = HashMap::<&str, usize>::new();
     let mut failed = Vec::new();
     for (i, case) in cases.iter().enumerate() {
@@ -339,8 +442,14 @@ pub fn run(cases: &[Value]) {
         let (input, output) = (&case["input"], &case["output"]);
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match f {
             "hashRelayRoomId" => assert_eq!(
-                hash_relay_room_id(input.as_str().unwrap()),
-                output.as_str().unwrap(),
+                hash_relay_room_id(
+                    input
+                        .as_str()
+                        .unwrap_or_else(|| panic!("{ctx}: input is not a string"))
+                ),
+                output
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{ctx}: output is not a string")),
                 "{ctx}"
             ),
             "relayPresenceFromEnv" => check_env(input, output, &ctx),

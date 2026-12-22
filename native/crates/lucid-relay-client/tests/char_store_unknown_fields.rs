@@ -1,4 +1,4 @@
-//! TS PairingStore keeps the parsed pairing objects, so unknown per-pairing fields survive every save.
+//! TS `PairingStore` keeps the parsed pairing objects, so unknown per-pairing fields survive every save.
 use lucid_relay_client::store::{PairOptions, PairingStore};
 use serde_json::{Value, json};
 

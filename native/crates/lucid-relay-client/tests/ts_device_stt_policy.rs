@@ -1,4 +1,4 @@
-//! Port of desktop/collab/device_stt_policy.test.ts.
+//! Port of `desktop/collab/device_stt_policy.test.ts`.
 use lucid_relay_client::device_stt_policy::{
     HostPosture, LocalStatus, SttCapability, SttDecision, decide_stt_mode, is_strict,
 };
@@ -26,6 +26,7 @@ fn message(d: &SttDecision) -> &str {
         SttDecision::Host { reason } => reason,
         SttDecision::DeviceCloud { warn } => warn,
         SttDecision::DeviceLocal { note } | SttDecision::InstallFirst { note } => note,
+        other => panic!("unmapped decision {other:?}"),
     }
 }
 

@@ -1,4 +1,4 @@
-//! Port of desktop/browser_keys.test.ts.
+//! Port of `desktop/browser_keys.test.ts`.
 use KeyModifier::*;
 use lucid_relay_client::browser_keys::{
     KeyCombo, KeyModifier, parse_key_combo, supported_key_names,

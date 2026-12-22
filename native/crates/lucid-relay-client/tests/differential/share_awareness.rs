@@ -2,15 +2,15 @@
 use lucid_relay_client::share_awareness::{ShareCounts, access_counts, build_share_awareness};
 use serde_json::{Value, json};
 
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     for (i, c) in cases.iter().enumerate() {
-        let f = c["fn"].as_str().unwrap();
+        let f = c["fn"].as_str().expect("fixture case names its fn");
         let input = &c["input"];
         match f {
             "accessCounts" => {
                 let access: Vec<Option<&str>> = input
                     .as_array()
-                    .unwrap()
+                    .expect("accessCounts input is an array")
                     .iter()
                     .map(|v| v.as_str())
                     .collect();
@@ -26,8 +26,8 @@ pub fn run(cases: &[Value]) {
                     None
                 } else {
                     Some(ShareCounts {
-                        view: input["view"].as_i64().unwrap(),
-                        edit: input["edit"].as_i64().unwrap(),
+                        view: input["view"].as_i64().expect("view is an integer"),
+                        edit: input["edit"].as_i64().expect("edit is an integer"),
                     })
                 };
                 assert_eq!(

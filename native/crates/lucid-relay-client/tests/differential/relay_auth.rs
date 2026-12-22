@@ -11,6 +11,7 @@ use lucid_relay_client::relay_auth::{
 use lucid_relay_client::support::{Clock, Fetch, HttpRequest, HttpResponse};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,23 +22,29 @@ struct Scripted {
 
 impl Fetch for Scripted {
     fn fetch(&self, req: &HttpRequest) -> Result<HttpResponse, String> {
-        let mut calls = self.calls.lock().unwrap();
+        let mut calls = self.calls.lock().expect("calls lock not poisoned");
         calls.push(req.clone());
         let r = &self.replies[(calls.len() - 1).min(self.replies.len() - 1)];
         if let Some(msg) = r.get("throw") {
-            return Err(msg.as_str().unwrap().to_string());
+            return Err(msg.as_str().expect("throw message").to_string());
         }
         let headers = r
             .get("headers")
             .and_then(Value::as_object)
             .map(|m| {
                 m.iter()
-                    .map(|(k, v)| (k.to_ascii_lowercase(), v.as_str().unwrap().to_string()))
+                    .map(|(k, v)| {
+                        (
+                            k.to_ascii_lowercase(),
+                            v.as_str().expect("header value").to_string(),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default();
         Ok(HttpResponse {
-            status: r.get("status").and_then(Value::as_u64).unwrap_or(200) as u16,
+            status: u16::try_from(r.get("status").and_then(Value::as_u64).unwrap_or(200))
+                .expect("HTTP status fits u16"),
             headers,
             body: r
                 .get("body")
@@ -61,12 +68,13 @@ fn verdict_json(v: &AuthVerdict) -> Value {
         AuthVerdict::Refused { code, reason } => {
             json!({ "ok": false, "code": code, "reason": reason })
         }
+        other => panic!("unknown verdict variant {other:?}"),
     }
 }
 
 fn assert_verdict(got: &AuthVerdict, want: &Value, ctx: &str) {
-    let got = verdict_json(got);
     const UNAVAILABLE: &str = "verification unavailable: ";
+    let got = verdict_json(got);
     if let Some(reason) = want["reason"].as_str()
         && reason.starts_with(UNAVAILABLE)
         && !reason.starts_with("verification unavailable: jwks fetch failed: ")
@@ -89,12 +97,19 @@ fn assert_verdict(got: &AuthVerdict, want: &Value, ctx: &str) {
 
 fn strings(v: &Value) -> Vec<String> {
     v.as_array()
-        .map(|a| a.iter().map(|s| s.as_str().unwrap().to_string()).collect())
+        .map(|a| {
+            a.iter()
+                .map(|s| s.as_str().expect("string").to_string())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes.iter().fold(String::new(), |mut s, b| {
+        write!(s, "{b:02x}").expect("writing to a String cannot fail");
+        s
+    })
 }
 
 fn opt_num_eq(got: Option<f64>, want: &Value) -> bool {
@@ -106,7 +121,7 @@ fn opt_num_eq(got: Option<f64>, want: &Value) -> bool {
 }
 
 fn check_decode(input: &Value, want: &Value, ctx: &str) {
-    let got = decode_jwt(input.as_str().unwrap());
+    let got = decode_jwt(input.as_str().expect("token string"));
     match (got, want.is_null()) {
         (None, true) => {}
         (Some(j), false) => {
@@ -114,12 +129,12 @@ fn check_decode(input: &Value, want: &Value, ctx: &str) {
             assert_eq!(Value::Object(j.payload), want["payload"], "{ctx}: payload");
             assert_eq!(
                 String::from_utf8(j.signed_input).expect("signed input is UTF-8"),
-                want["signedInput"].as_str().unwrap(),
+                want["signedInput"].as_str().expect("signedInput"),
                 "{ctx}: signedInput"
             );
             assert_eq!(
                 hex(&j.signature),
-                want["signatureHex"].as_str().unwrap(),
+                want["signatureHex"].as_str().expect("signatureHex"),
                 "{ctx}: signature"
             );
         }
@@ -128,7 +143,7 @@ fn check_decode(input: &Value, want: &Value, ctx: &str) {
 }
 
 fn check_admission(input: &Value, want: &Value, ctx: &str) {
-    let payload: &Map<String, Value> = input["payload"].as_object().unwrap();
+    let payload: &Map<String, Value> = input["payload"].as_object().expect("payload object");
     let allowed = strings(&input["allowed"]);
     assert_verdict(&admission_decision(payload, &allowed), want, ctx);
 }
@@ -136,16 +151,16 @@ fn check_admission(input: &Value, want: &Value, ctx: &str) {
 fn check_verify(input: &Value, want: &Value, ctx: &str) {
     let cfg = &input["config"];
     let now = Arc::new(AtomicI64::new(0));
-    let clock_now = now.clone();
+    let clock_now = Arc::clone(&now);
     let clock: Clock = Arc::new(move || clock_now.load(Ordering::SeqCst));
     let calls = Arc::new(Mutex::new(Vec::new()));
     let fetch = Scripted {
-        replies: input["responses"].as_array().unwrap().clone(),
-        calls: calls.clone(),
+        replies: input["responses"].as_array().expect("responses").clone(),
+        calls: Arc::clone(&calls),
     };
     let mut verifier = FirebaseVerifier::new(
         FirebaseVerifierConfig {
-            project_id: cfg["projectId"].as_str().unwrap().to_string(),
+            project_id: cfg["projectId"].as_str().expect("projectId").to_string(),
             allowed_emails: strings(&cfg["allowedEmails"]),
             jwks_url: cfg["jwksUrl"].as_str().map(str::to_string),
             now: Some(clock),
@@ -154,19 +169,20 @@ fn check_verify(input: &Value, want: &Value, ctx: &str) {
         },
         Box::new(fetch),
     );
-    let verdicts = want["verdicts"].as_array().unwrap();
-    let counts = want["fetchCounts"].as_array().unwrap();
-    for (i, step) in input["steps"].as_array().unwrap().iter().enumerate() {
-        now.store(step["now"].as_i64().unwrap(), Ordering::SeqCst);
-        let got = verifier.verify(step["token"].as_str().unwrap());
+    let verdicts = want["verdicts"].as_array().expect("verdicts");
+    let counts = want["fetchCounts"].as_array().expect("fetchCounts");
+    for (i, step) in input["steps"].as_array().expect("steps").iter().enumerate() {
+        now.store(step["now"].as_i64().expect("step now"), Ordering::SeqCst);
+        let got = verifier.verify(step["token"].as_str().expect("step token"));
         assert_verdict(&got, &verdicts[i], &format!("{ctx} step {i}"));
         assert_eq!(
-            calls.lock().unwrap().len() as u64,
-            counts[i].as_u64().unwrap(),
+            u64::try_from(calls.lock().expect("calls lock not poisoned").len())
+                .expect("count fits u64"),
+            counts[i].as_u64().expect("fetch count"),
             "{ctx} step {i}: fetch count"
         );
     }
-    let calls = calls.lock().unwrap();
+    let calls = calls.lock().expect("calls lock not poisoned");
     let urls: Vec<&str> = calls.iter().map(|r| r.url.as_str()).collect();
     assert_eq!(urls, strings(&want["fetchUrls"]), "{ctx}: fetch urls");
     assert!(
@@ -178,14 +194,14 @@ fn check_verify(input: &Value, want: &Value, ctx: &str) {
 fn check_auth_from_env(input: &Value, want: &Value, ctx: &str) {
     let env: HashMap<String, String> = input["env"]
         .as_object()
-        .unwrap()
+        .expect("env object")
         .iter()
-        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+        .map(|(k, v)| (k.clone(), v.as_str().expect("env value").to_string()))
         .collect();
     let calls = Arc::new(Mutex::new(Vec::new()));
     let fetch = Scripted {
-        replies: input["responses"].as_array().unwrap().clone(),
-        calls: calls.clone(),
+        replies: input["responses"].as_array().expect("responses").clone(),
+        calls: Arc::clone(&calls),
     };
     let res = auth_from_env(&env, Box::new(fetch));
     if want.get("error").is_some() {
@@ -194,7 +210,7 @@ fn check_auth_from_env(input: &Value, want: &Value, ctx: &str) {
             .unwrap_or_else(|| panic!("{ctx}: want error {}", want["message"]));
         assert_eq!(
             err.to_string(),
-            want["message"].as_str().unwrap(),
+            want["message"].as_str().expect("message"),
             "{ctx}: message"
         );
         return;
@@ -202,7 +218,7 @@ fn check_auth_from_env(input: &Value, want: &Value, ctx: &str) {
     let res = res.unwrap_or_else(|e| panic!("{ctx}: unexpected error {e}"));
     assert_eq!(
         res.summary,
-        want["summary"].as_str().unwrap(),
+        want["summary"].as_str().expect("summary"),
         "{ctx}: summary"
     );
     let Some(mut gate) = res.auth else {
@@ -246,7 +262,7 @@ fn check_auth_from_env(input: &Value, want: &Value, ctx: &str) {
         assert_verdict(&got, &want["verdict"], ctx);
         let urls: Vec<String> = calls
             .lock()
-            .unwrap()
+            .expect("calls lock not poisoned")
             .iter()
             .map(|r| r.url.clone())
             .collect();
@@ -255,7 +271,7 @@ fn check_auth_from_env(input: &Value, want: &Value, ctx: &str) {
 }
 
 /// Replays every case and reports all mismatches together (each mismatch panics inside its own case).
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     let mut seen = HashMap::<&str, usize>::new();
     let mut failed = Vec::new();
     for (i, case) in cases.iter().enumerate() {

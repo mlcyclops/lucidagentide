@@ -8,6 +8,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ fn is_lower_hex(s: &str) -> bool {
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// `^n_[0-9a-f]{32}$`: a node id, `n_` and the first 32 hex of sha256(SPKI DER).
 pub fn is_spoke_node(s: &str) -> bool {
     s.strip_prefix("n_")
         .is_some_and(|h| h.len() == 32 && is_lower_hex(h))
@@ -40,22 +42,32 @@ pub fn is_pairing_name(s: &str) -> bool {
 
 /// An integer from 1 to [`PAIRING_LANES_MAX`].
 pub fn is_lane_count(n: i64) -> bool {
-    (1..=PAIRING_LANES_MAX as i64).contains(&n)
+    usize::try_from(n).is_ok_and(|n| (1..=PAIRING_LANES_MAX).contains(&n))
 }
 
+/// A certificate revocation list snapshot held for a remote pairing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Crl {
+    /// Monotonic CRL version; the held list only ever moves forward.
     pub version: u64,
+    /// Revoked certificate serials.
     pub serials: Vec<String>,
+    /// The list's `nextUpdate` (seconds) when it carried one; once held, a list without it is never taken.
     pub next_update: Option<u64>,
 }
 
+/// The tiered remote policy a pairing's lanes run, set by the human at pairing time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemotePolicy {
+    /// The owner root's P-256 public key, base64url SPKI DER; remote decisions are verified against it.
     pub root: String,
+    /// How long a parked ask waits for a remote decision before it is denied (1 to 24).
     pub approval_hours: u32,
+    /// Run the off-task check before a T0/T1 action runs on its own.
     pub off_task: bool,
+    /// The newest root-signed CRL this engine has seen.
     pub crl: Crl,
+    /// Every remote allow must carry user-presence evidence (`presence: "required"`).
     pub presence_required: bool,
 }
 
@@ -70,45 +82,93 @@ pub fn is_remote_policy(p: &RemotePolicy) -> bool {
         && p.crl.next_update.is_none_or(|n| n <= MAX_SAFE_INTEGER)
 }
 
+/// One named controller pairing as persisted in the store file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pairing {
+    /// 16 lowercase hex characters; also embedded in the pairing's token.
     pub id: String,
+    /// Unique human name, `^[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}$`.
     pub name: String,
+    /// Absolute, resolved at pairing time. Every lane this pairing spawns runs here.
     pub workspace: String,
     /// Argon2id PHC string of the whole token.
     pub hash: String,
+    /// ISO 8601 creation time.
     pub created_at: String,
+    /// Lane ids this pairing spawned: the only lanes it can see or act on.
     pub lanes: Vec<String>,
+    /// Issued for observation only; never widened in place.
     pub read_only: bool,
+    /// Remote policy set by the human at pairing time; `None` for a local-only pairing.
     pub remote: Option<RemotePolicy>,
+    /// How many live lanes this pairing may hold (1 to [`PAIRING_LANES_MAX`]); `None` means the default of two.
     pub max_lanes: Option<u32>,
+    /// The paired spoke's node id; `None` accepts no remote decision until the spoke is paired again.
     pub spoke_node: Option<String>,
     /// Unknown fields from the file, written back after the known ones (the TS keeps the parsed object).
     pub extra: Map<String, Value>,
 }
 
+/// Optional settings for [`PairingStore::pair`].
 #[derive(Debug, Clone, Default)]
 pub struct PairOptions {
+    /// Remote-control policy; must pass [`is_remote_policy`].
     pub remote: Option<RemotePolicy>,
+    /// Live lane cap; must pass [`is_lane_count`].
     pub max_lanes: Option<i64>,
+    /// Spoke node to pin to; must pass [`is_spoke_node`].
     pub spoke_node: Option<String>,
+    /// Mint a watch-only pairing.
     pub read_only: bool,
 }
 
+/// A freshly minted pairing together with its one-time clear token.
 pub struct Paired {
+    /// The stored pairing.
     pub pairing: Pairing,
+    /// The bearer token, `lucidctl_<id>_<secret>`; shown once, only its hash is kept.
     pub token: String,
 }
 
+impl std::fmt::Debug for Paired {
+    /// Redacts the token so it never lands in logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Paired")
+            .field("pairing", &self.pairing)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+/// The pairing store backed by one JSON file.
+#[derive(Debug)]
 pub struct PairingStore {
     file: PathBuf,
     pairings: Vec<Pairing>,
     broken: Option<String>,
 }
 
+/// `f` as a `u32` when it is an integer from `lo` to `hi` (JSON `2.0` counts, as in JS).
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "f is checked integral and within lo..=hi first, so the f64 to u32 cast is exact; no TryFrom exists for floats"
+)]
+fn int_in(f: f64, lo: u32, hi: u32) -> Option<u32> {
+    (f.fract() == 0.0 && (f64::from(lo)..=f64::from(hi)).contains(&f)).then_some(f as u32)
+}
+
 // ---- JSON shapes -------------------------------------------------------------------------------
 
 /// A JS safe integer that is also non-negative (JSON `2.0` counts, as in JS).
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "2^53 - 1 is exact in f64, and f is checked integral and within 0..=2^53 - 1, so both casts are exact"
+)]
 fn safe_uint(v: &Value) -> Option<u64> {
     let f = v.as_f64()?;
     (f.fract() == 0.0 && (0.0..=MAX_SAFE_INTEGER as f64).contains(&f)).then_some(f as u64)
@@ -117,10 +177,7 @@ fn safe_uint(v: &Value) -> Option<u64> {
 fn remote_from_json(v: &Value) -> Option<RemotePolicy> {
     let o = v.as_object()?;
     let root = o.get("root")?.as_str()?.to_string();
-    let hours = o.get("approvalHours")?.as_f64()?;
-    if hours.fract() != 0.0 || !(1.0..=24.0).contains(&hours) {
-        return None;
-    }
+    let approval_hours = int_in(o.get("approvalHours")?.as_f64()?, 1, 24)?;
     let off_task = o.get("offTask")?.as_bool()?;
     let crl = o.get("crl")?.as_object()?;
     let serials = crl
@@ -140,7 +197,7 @@ fn remote_from_json(v: &Value) -> Option<RemotePolicy> {
     };
     let policy = RemotePolicy {
         root,
-        approval_hours: hours as u32,
+        approval_hours,
         off_task,
         crl: Crl {
             version: safe_uint(crl.get("version")?)?,
@@ -184,47 +241,46 @@ const PAIRING_KNOWN: [&str; 10] = [
 ];
 
 fn pairing_from_json(v: &Value) -> Option<Pairing> {
-    let o = v.as_object()?;
-    let s = |k: &str| o.get(k)?.as_str().map(str::to_string);
-    let lanes = o
+    let obj = v.as_object()?;
+    let text = |k: &str| obj.get(k)?.as_str().map(str::to_string);
+    let lanes = obj
         .get("lanes")?
         .as_array()?
         .iter()
         .map(|l| l.as_str().map(str::to_string))
         .collect::<Option<Vec<_>>>()?;
-    let read_only = match o.get("readOnly") {
+    let read_only = match obj.get("readOnly") {
         None => false,
         Some(b) => b.as_bool()?,
     };
-    let remote = match o.get("remote") {
+    let remote = match obj.get("remote") {
         None => None,
         Some(r) => Some(remote_from_json(r)?),
     };
-    let max_lanes = match o.get("maxLanes") {
+    let max_lanes = match obj.get("maxLanes") {
         None => None,
-        Some(n) => {
-            let f = n.as_f64()?;
-            (f.fract() == 0.0 && is_lane_count(f as i64))
-                .then_some(f as u32)?
-                .into()
-        }
+        Some(n) => Some(int_in(
+            n.as_f64()?,
+            1,
+            u32::try_from(PAIRING_LANES_MAX).expect("PAIRING_LANES_MAX is 8"),
+        )?),
     };
-    let spoke_node = match o.get("spokeNode") {
+    let spoke_node = match obj.get("spokeNode") {
         None => None,
         Some(n) => Some(n.as_str().filter(|s| is_spoke_node(s))?.to_string()),
     };
     Some(Pairing {
-        id: s("id")?,
-        name: s("name")?,
-        workspace: s("workspace")?,
-        hash: s("hash")?,
-        created_at: s("createdAt")?,
+        id: text("id")?,
+        name: text("name")?,
+        workspace: text("workspace")?,
+        hash: text("hash")?,
+        created_at: text("createdAt")?,
         lanes,
         read_only,
         remote,
         max_lanes,
         spoke_node,
-        extra: o
+        extra: obj
             .iter()
             .filter(|(k, _)| !PAIRING_KNOWN.contains(&k.as_str()))
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -280,7 +336,12 @@ fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            write!(out, "{b:02x}").expect("writing to a String cannot fail");
+            out
+        })
 }
 
 /// Argon2id with Bun.password's defaults (64 MiB, 2 passes, 1 lane), PHC string output.
@@ -339,6 +400,11 @@ impl PairingStore {
     }
 
     /// Mint a pairing and its token. The token is returned once and never stored in the clear.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason when the store is broken, the name is invalid or taken, an option fails its
+    /// check, the OS random source or Argon2id hashing fails, or the file cannot be written.
     pub fn pair(
         &mut self,
         name: &str,
@@ -383,7 +449,8 @@ impl PairingStore {
             lanes: Vec::new(),
             read_only: opts.read_only,
             remote: opts.remote,
-            max_lanes: opts.max_lanes.map(|n| n as u32),
+            // Validated by `is_lane_count` above, so 1..=8 always fits.
+            max_lanes: opts.max_lanes.and_then(|n| u32::try_from(n).ok()),
             spoke_node: opts.spoke_node,
             extra: Map::new(),
         };
@@ -393,6 +460,10 @@ impl PairingStore {
     }
 
     /// Revoke by name. The lanes it spawned stay.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error text when the updated file cannot be written.
     pub fn unpair(&mut self, name: &str) -> Result<Option<Pairing>, String> {
         if self.broken.is_some() {
             return Ok(None);
@@ -416,6 +487,11 @@ impl PairingStore {
         verify_token(token, &p.hash).then(|| p.clone())
     }
 
+    /// Record that `pairing_id` spawned `lane_id`; an unknown pairing id is ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error text when the updated file cannot be written.
     pub fn add_lane(&mut self, pairing_id: &str, lane_id: &str) -> Result<(), String> {
         if let Some(p) = self.pairings.iter_mut().find(|p| p.id == pairing_id) {
             p.lanes.push(lane_id.into());
@@ -425,6 +501,10 @@ impl PairingStore {
     }
 
     /// A closed lane is no longer this pairing's.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error text when the updated file cannot be written.
     pub fn remove_lane(&mut self, pairing_id: &str, lane_id: &str) -> Result<(), String> {
         let Some(p) = self.pairings.iter_mut().find(|p| p.id == pairing_id) else {
             return Ok(());
@@ -437,6 +517,10 @@ impl PairingStore {
     }
 
     /// At boot, keep only the lane ids that came back.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error text when the updated file cannot be written.
     pub fn retain_lanes(&mut self, keep: &HashSet<String>) -> Result<(), String> {
         if self.broken.is_some() {
             return Ok(());
@@ -453,10 +537,12 @@ impl PairingStore {
         Ok(())
     }
 
+    /// The pairing with id `pairing_id`, whatever the store's broken state.
     pub fn by_id(&self, pairing_id: &str) -> Option<&Pairing> {
         self.pairings.iter().find(|p| p.id == pairing_id)
     }
 
+    /// The pairing that owns `lane_id`, if any.
     pub fn pairing_for_lane(&self, lane_id: &str) -> Option<&Pairing> {
         self.pairings
             .iter()
@@ -465,6 +551,10 @@ impl PairingStore {
 
     /// Record a newer CRL for a remote pairing. An older or equal version changes nothing, and neither
     /// does a list without `next_update` once one with it is held.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error text when the updated file cannot be written.
     pub fn advance_crl(&mut self, pairing_id: &str, crl: &Crl) -> Result<(), String> {
         let Some(p) = self.pairings.iter_mut().find(|p| p.id == pairing_id) else {
             return Ok(());

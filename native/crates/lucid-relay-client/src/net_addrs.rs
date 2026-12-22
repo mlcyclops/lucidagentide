@@ -3,15 +3,22 @@
 use crate::support::js_trim;
 use std::cmp::Ordering;
 
+/// Reachability class of a bindable address, in display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BindKind {
+    /// Loopback or OS-internal: this machine only.
     Loopback,
+    /// RFC 1918 private range or IPv6 link-local.
     Lan,
+    /// Tunnel or overlay (Tailscale CGNAT, `WireGuard`, ...).
     Vpn,
+    /// Anything else (public or unrecognized).
     Other,
 }
 
 impl BindKind {
+    /// The TS string form: `loopback`, `lan`, `vpn` or `other`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Loopback => "loopback",
@@ -21,18 +28,29 @@ impl BindKind {
         }
     }
 
+    /// Sort rank: declaration order (TS `KIND_RANK`).
     fn rank(self) -> u8 {
-        self as u8
+        match self {
+            Self::Loopback => 0,
+            Self::Lan => 1,
+            Self::Vpn => 2,
+            Self::Other => 3,
+        }
     }
 }
 
+/// Address family of a bindable address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IpFamily {
+    /// IPv4.
     V4,
+    /// IPv6.
     V6,
 }
 
 impl IpFamily {
+    /// The Node string form: `IPv4` or `IPv6`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::V4 => "IPv4",
@@ -41,19 +59,27 @@ impl IpFamily {
     }
 }
 
+/// One address the host could bind to, as offered in the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindAddress {
+    /// The trimmed address string.
     pub address: String,
+    /// Address family.
     pub family: IpFamily,
+    /// Reachability class.
     pub kind: BindKind,
+    /// Human label with a reachability hint for the picker.
     pub label: String,
 }
 
+/// One entry of Node's `os.networkInterfaces()` list for an interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawIface {
+    /// Address as reported by the OS (trimmed before use).
     pub address: String,
-    /// "IPv4", "IPv6", "4" or "6".
+    /// `IPv4`, `IPv6`, `4` or `6`.
     pub family: String,
+    /// The OS marks it internal (loopback).
     pub internal: bool,
 }
 
@@ -115,12 +141,12 @@ fn locale_compare(a: &str, b: &str) -> Ordering {
             ':' => (1, 0),
             '.' => (2, 0),
             '%' => (3, 0),
-            c if c.is_ascii_digit() => (10 + c as u32 - '0' as u32, 0),
+            c if c.is_ascii_digit() => (10 + u32::from(c) - u32::from('0'), 0),
             c if c.is_ascii_alphabetic() => (
-                30 + c.to_ascii_lowercase() as u32 - 'a' as u32,
+                30 + u32::from(c.to_ascii_lowercase()) - u32::from('a'),
                 u32::from(c.is_ascii_uppercase()),
             ),
-            c => (100 + c as u32, 0),
+            c => (100 + u32::from(c), 0),
         }
     }
     let primary = a
@@ -208,7 +234,7 @@ pub fn classify_bind_addresses(ifaces: &[(String, Vec<RawIface>)]) -> Vec<BindAd
     out
 }
 
-/// The pure tail of `localBindAddresses`: always include 127.0.0.1 (the safe default).
+/// The pure tail of `localBindAddresses`: always include `127.0.0.1` (the safe default) first.
 pub fn with_loopback_fallback(mut list: Vec<BindAddress>) -> Vec<BindAddress> {
     if !list.iter().any(|a| a.address == "127.0.0.1") {
         list.insert(

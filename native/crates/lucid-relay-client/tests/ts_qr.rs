@@ -4,7 +4,7 @@ use lucid_relay_client::qr::{
 };
 
 fn hello() -> QrMatrix {
-    encode_qr("hello").unwrap()
+    encode_qr("hello").expect("hello fits version 1")
 }
 
 #[test]
@@ -12,14 +12,16 @@ fn ts_qr_produces_a_valid_codeword_the_syndrome_is_zero_at_a_0_a_eclen_1() {
     let mut gf_exp = Vec::with_capacity(255);
     let mut x: u32 = 1;
     for _ in 0..255 {
-        gf_exp.push(x as u8);
+        gf_exp.push(u8::try_from(x).expect("x is reduced below 0x100"));
         x <<= 1;
         if x & 0x100 != 0 {
             x ^= 0x11d;
         }
     }
     for ec_len in [10usize, 18, 22, 26] {
-        let data: Vec<u8> = (0..20u32).map(|i| ((i * 37 + 5) & 0xff) as u8).collect();
+        let data: Vec<u8> = (0..20u32)
+            .map(|i| u8::try_from((i * 37 + 5) & 0xff).expect("masked to a byte"))
+            .collect();
         let mut codeword = data.clone();
         codeword.extend(rs_encode(&data, ec_len));
         for i in 0..ec_len {
@@ -53,7 +55,11 @@ fn ts_qr_every_ec_level_m_format_string_is_the_bch_15_5_code_of_its_mask() {
         ((data5 << 10) | (d & 0x3ff)) ^ 0x5412
     };
     for mask in 0..8u32 {
-        assert_eq!(FORMAT_M[mask as usize], bch(mask), "mask {mask}");
+        assert_eq!(
+            FORMAT_M[usize::try_from(mask).expect("mask < 8")],
+            bch(mask),
+            "mask {mask}"
+        );
     }
 }
 
@@ -165,7 +171,9 @@ fn ts_qr_encodes_a_fixed_string_to_a_stable_matrix_fingerprint() {
         for (c, &on) in row.iter().enumerate() {
             if on {
                 dark += 1;
-                fp = fp.wrapping_mul(31).wrapping_add((r * size + c) as u32);
+                fp = fp
+                    .wrapping_mul(31)
+                    .wrapping_add(u32::try_from(r * size + c).expect("module index fits u32"));
             }
         }
     }

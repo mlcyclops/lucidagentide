@@ -1,5 +1,6 @@
 //! Shared transport and clock seams (no TS original): the TS code uses global `fetch` and `Date.now`.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// Epoch milliseconds.
@@ -10,22 +11,29 @@ pub fn system_clock() -> Clock {
     Arc::new(|| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0)
+            // Saturate instead of wrapping: i64 milliseconds outlast any real wall clock.
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
     })
 }
 
+/// One outgoing HTTP request handed to a [`Fetch`] implementation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HttpRequest {
+    /// HTTP verb, uppercase (`GET`, `POST`, ...).
     pub method: String,
+    /// Absolute URL including any query string.
     pub url: String,
     /// Names lowercase.
     pub headers: Vec<(String, String)>,
+    /// Request body, `None` for a bodiless request.
     pub body: Option<String>,
+    /// Abort the request after this many milliseconds; `None` waits indefinitely.
     pub timeout_ms: Option<u64>,
 }
 
 impl HttpRequest {
+    /// A bodiless `GET` of `url` with no headers and no timeout.
+    #[must_use]
     pub fn get(url: &str) -> Self {
         Self {
             method: "GET".into(),
@@ -35,19 +43,26 @@ impl HttpRequest {
     }
 }
 
+/// The response a [`Fetch`] implementation returns for a completed request.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HttpResponse {
+    /// HTTP status code.
     pub status: u16,
     /// Names lowercase.
     pub headers: Vec<(String, String)>,
+    /// The full response body as text.
     pub body: String,
 }
 
 impl HttpResponse {
+    /// JS `Response.ok`: the status is in `200..=299`.
+    #[must_use]
     pub fn ok(&self) -> bool {
         (200..=299).contains(&self.status)
     }
 
+    /// The first header named `name`, compared ASCII case-insensitively.
+    #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -58,6 +73,12 @@ impl HttpResponse {
 
 /// Blocking HTTP seam. `Err` is a transport failure (the TS fetch rejection).
 pub trait Fetch {
+    /// Send `req` and wait for the whole response.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure text when the request never produced a response (DNS, connect, timeout),
+    /// where the TS `fetch` promise rejects. HTTP error statuses are `Ok`.
     fn fetch(&self, req: &HttpRequest) -> Result<HttpResponse, String>;
 }
 
@@ -66,9 +87,9 @@ pub(crate) fn encode_uri_component(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
+            out.push(char::from(b));
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            write!(out, "%{b:02X}").expect("writing to a String cannot fail");
         }
     }
     out
@@ -81,7 +102,8 @@ pub(crate) fn random_base36(len: usize) -> String {
     if getrandom::getrandom(&mut buf).is_err() {
         let t = system_clock()();
         for (i, b) in buf.iter_mut().enumerate() {
-            *b = (t >> (i % 8)) as u8;
+            // Keep only the low byte, as the original `as u8` truncation did.
+            *b = u8::try_from((t >> (i % 8)) & 0xff).expect("masked to one byte");
         }
     }
     buf.iter()
@@ -90,6 +112,11 @@ pub(crate) fn random_base36(len: usize) -> String {
 }
 
 /// A JS number as a JSON value: integral values print without a fraction, as `JSON.stringify` does.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "f is integral and below 2^53 here, so the f64 to i64 cast is exact; no TryFrom exists for floats"
+)]
 pub(crate) fn js_number(f: f64) -> serde_json::Value {
     if f.is_finite() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
         serde_json::Value::from(f as i64)
@@ -133,14 +160,15 @@ pub(crate) fn atob(s: &str) -> Option<Vec<u8>> {
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            out.push((acc >> bits) as u8);
+            // `acc` held `bits + 8` significant bits before the subtraction, so one byte remains.
+            out.push(u8::try_from(acc >> bits).expect("at most 8 bits above the kept bits"));
             acc &= (1 << bits) - 1;
         }
     }
     Some(out)
 }
 
-/// JS `new Date(ms).toISOString()`; `None` where JS throws a RangeError (beyond +-8.64e15 ms).
+/// JS `new Date(ms).toISOString()`; `None` where JS throws a `RangeError` (beyond +-8.64e15 ms).
 pub(crate) fn iso_from_ms(ms: i64) -> Option<String> {
     if ms.unsigned_abs() > 8_640_000_000_000_000 {
         return None;
@@ -152,27 +180,27 @@ pub(crate) fn iso_from_ms(ms: i64) -> Option<String> {
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut y = yoe + era * 400;
+    let mut yr = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    if m <= 2 {
-        y += 1;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        yr += 1;
     }
-    let year = match y {
-        0..=9999 => format!("{y:04}"),
-        _ if y < 0 => format!("-{:06}", -y),
-        _ => format!("+{y:06}"),
+    let year = match yr {
+        0..=9999 => format!("{yr:04}"),
+        _ if yr < 0 => format!("-{:06}", -yr),
+        _ => format!("+{yr:06}"),
     };
-    let (h, mi, s, milli) = (
+    let (hour, minute, sec, milli) = (
         rem / 3_600_000,
         rem / 60_000 % 60,
         rem / 1000 % 60,
         rem % 1000,
     );
     Some(format!(
-        "{year}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{milli:03}Z"
+        "{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{sec:02}.{milli:03}Z"
     ))
 }
 
@@ -196,6 +224,11 @@ pub(crate) fn js_trim(s: &str) -> &str {
 }
 
 /// JS `Number(string)`: empty is 0, `0x`/`0o`/`0b` prefixes, `Infinity`, anything else unparsable is NaN.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "JS rounds a prefixed integer literal to the nearest double, exactly what the u64 to f64 cast does"
+)]
 pub(crate) fn js_number_from_str(s: &str) -> f64 {
     let s = js_trim(s);
     if s.is_empty() {

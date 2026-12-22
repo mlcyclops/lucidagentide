@@ -1,5 +1,5 @@
-//! Port of desktop/collab/signaling.test.ts: the pure signaling protocol. The frames.ts narrowing test is
-//! out of crate (see MAPPING_signaling.md); only its signaling message is checked here.
+//! Port of `desktop/collab/signaling.test.ts`: the pure signaling protocol. The `frames.ts` narrowing test is
+//! out of crate (see `MAPPING_signaling.md`); only its signaling message is checked here.
 use lucid_relay_client::signaling::{
     IceCandidate, LoopbackSignaling, RelaySignaling, SdpDescription, Side, SignalMessage,
     SignalingChannel, is_ice, is_sdp,
@@ -24,7 +24,7 @@ fn ice(c: &str) -> SignalMessage {
 type Got = Rc<RefCell<Vec<SignalMessage>>>;
 
 fn sink(got: &Got) -> Box<dyn FnMut(SignalMessage)> {
-    let got = got.clone();
+    let got = Rc::clone(got);
     Box::new(move |m| got.borrow_mut().push(m))
 }
 
@@ -93,8 +93,8 @@ fn ts_signaling_routes_the_sdp_ice_handshake_host_guest_by_peer_id_the_relay_rou
     // A mock relay frame-router: a signal to peer 0 reaches the host; a signal to GUEST_PEER reaches the guest.
     let host: Rc<RefCell<Option<RelaySignaling>>> = Rc::default();
     let guest: Rc<RefCell<Option<RelaySignaling>>> = Rc::default();
-    let to_guest = guest.clone();
-    let to_host = host.clone();
+    let to_guest = Rc::clone(&guest);
+    let to_host = Rc::clone(&host);
     *host.borrow_mut() = Some(RelaySignaling::new(
         Box::new(move |m, target| {
             assert_eq!(target, GUEST_PEER);
@@ -147,7 +147,7 @@ fn ts_signaling_routes_the_sdp_ice_handshake_host_guest_by_peer_id_the_relay_rou
 #[test]
 fn ts_signaling_stops_sending_delivering_after_close() {
     let sent: Got = Rc::default();
-    let sent_in = sent.clone();
+    let sent_in = Rc::clone(&sent);
     let mut s = RelaySignaling::new(
         Box::new(move |m, _| sent_in.borrow_mut().push(m.clone())),
         0,

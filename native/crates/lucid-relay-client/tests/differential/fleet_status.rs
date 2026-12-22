@@ -8,32 +8,36 @@ use lucid_relay_client::fleet_status::{
 use serde_json::{Value, json};
 
 fn s(v: &Value) -> String {
-    v.as_str().unwrap().to_string()
+    v.as_str().expect("string").to_string()
 }
 
 fn opt(v: &Value) -> Option<String> {
     v.as_str().map(String::from)
 }
 
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     for (i, c) in cases.iter().enumerate() {
-        let f = c["fn"].as_str().unwrap();
+        let f = c["fn"].as_str().expect("fn");
         let input = &c["input"];
         let got = match f {
             "LANE_STATUS_ORDER" => json!(LANE_STATUS_ORDER),
-            "laneStatusWord" => json!(lane_status_word(input.as_str().unwrap())),
-            "laneIsAttention" => json!(lane_is_attention(input.as_str().unwrap())),
+            "laneStatusWord" => json!(lane_status_word(input.as_str().expect("status"))),
+            "laneIsAttention" => json!(lane_is_attention(input.as_str().expect("status"))),
             "displayStatus" => json!(display_status(&DisplayLane {
                 status: s(&input["status"]),
                 stuck: input["stuck"].as_bool() == Some(true),
                 liveness_state: opt(&input["livenessState"]),
             })),
             "newlyStuck" => {
-                let before: HashSet<String> =
-                    input["before"].as_array().unwrap().iter().map(s).collect();
+                let before: HashSet<String> = input["before"]
+                    .as_array()
+                    .expect("before")
+                    .iter()
+                    .map(s)
+                    .collect();
                 let lanes: Vec<StuckLane> = input["lanes"]
                     .as_array()
-                    .unwrap()
+                    .expect("lanes")
                     .iter()
                     .map(|l| StuckLane {
                         id: s(&l["id"]),
@@ -50,7 +54,7 @@ pub fn run(cases: &[Value]) {
             "laneRollup" => {
                 let lanes: Vec<RollupLane> = input
                     .as_array()
-                    .unwrap()
+                    .expect("lanes")
                     .iter()
                     .map(|l| RollupLane {
                         status: s(&l["status"]),

@@ -1,4 +1,4 @@
-//! Port of desktop/collab/preview_snapshot.test.ts: the pure downscale sizing and markup math.
+//! Port of `desktop/collab/preview_snapshot.test.ts`: the pure downscale sizing and markup math.
 use lucid_relay_client::preview_snapshot::{
     MAX_SNAPSHOT_EDGE, NormPoint, Rect, Size, fit_within, pen_width_for, to_norm_point,
 };

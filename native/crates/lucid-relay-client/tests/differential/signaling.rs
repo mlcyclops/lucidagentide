@@ -8,16 +8,26 @@ use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+fn text(v: &Value) -> &str {
+    v.as_str()
+        .unwrap_or_else(|| panic!("fixture value {v} is not a string"))
+}
+
+fn array(v: &Value) -> &[Value] {
+    v.as_array()
+        .unwrap_or_else(|| panic!("fixture value {v} is not an array"))
+}
+
 fn msg(v: &Value) -> SignalMessage {
-    match v["t"].as_str().unwrap() {
+    match text(&v["t"]) {
         "sdp" => SignalMessage::Sdp(SdpDescription {
-            kind: v["sdp"]["type"].as_str().unwrap().into(),
-            sdp: v["sdp"]["sdp"].as_str().unwrap().into(),
+            kind: text(&v["sdp"]["type"]).into(),
+            sdp: text(&v["sdp"]["sdp"]).into(),
         }),
         "ice" => {
             let c = &v["candidate"];
             SignalMessage::Ice(IceCandidate {
-                candidate: c["candidate"].as_str().unwrap().into(),
+                candidate: text(&c["candidate"]).into(),
                 sdp_mid: c["sdpMid"].as_str().map(Into::into),
                 sdp_m_line_index: c["sdpMLineIndex"].as_i64(),
                 username_fragment: c["usernameFragment"].as_str().map(Into::into),
@@ -46,13 +56,14 @@ fn to_json(m: &SignalMessage) -> Value {
             json!({"t": "ice", "candidate": o})
         }
         SignalMessage::Bye => json!({"t": "bye"}),
+        other => panic!("unhandled signal message {other:?}"),
     }
 }
 
 type Log = Rc<RefCell<Vec<Value>>>;
 
 fn recorder(log: &Log, tag: &str) -> Box<dyn FnMut(SignalMessage)> {
-    let log = log.clone();
+    let log = Rc::clone(log);
     let tag = tag.to_string();
     Box::new(move |m| log.borrow_mut().push(json!(["recv", tag, to_json(&m)])))
 }
@@ -64,27 +75,27 @@ fn loopback(ops: &[Value]) -> Vec<Value> {
     let log: Log = Rc::default();
     for op in ops {
         let side = |v: &Value| v.as_str() == Some("a");
-        match op[0].as_str().unwrap() {
+        match text(&op[0]) {
             "on" => {
-                let cb = recorder(&log, op[2].as_str().unwrap());
+                let cb = recorder(&log, text(&op[2]));
                 if side(&op[1]) {
-                    a.on_message(cb)
+                    a.on_message(cb);
                 } else {
-                    b.on_message(cb)
+                    b.on_message(cb);
                 }
             }
             "send" => {
                 if side(&op[1]) {
-                    a.send(msg(&op[2]))
+                    a.send(msg(&op[2]));
                 } else {
-                    b.send(msg(&op[2]))
+                    b.send(msg(&op[2]));
                 }
             }
             "close" => {
                 if side(&op[1]) {
-                    a.close()
+                    a.close();
                 } else {
-                    b.close()
+                    b.close();
                 }
             }
             "pump" => {
@@ -99,14 +110,14 @@ fn loopback(ops: &[Value]) -> Vec<Value> {
 
 fn relay(target: u32, ops: &[Value]) -> Vec<Value> {
     let log: Log = Rc::default();
-    let sent = log.clone();
+    let sent = Rc::clone(&log);
     let mut s = RelaySignaling::new(
         Box::new(move |m, t| sent.borrow_mut().push(json!(["sent", to_json(m), t]))),
         target,
     );
     for op in ops {
-        match op[0].as_str().unwrap() {
-            "on" => s.on_message(recorder(&log, op[1].as_str().unwrap())),
+        match text(&op[0]) {
+            "on" => s.on_message(recorder(&log, text(&op[1]))),
             "send" => s.send(msg(&op[1])),
             "deliver" => s.deliver(msg(&op[1])),
             "close" => s.close(),
@@ -120,18 +131,21 @@ fn relay(target: u32, ops: &[Value]) -> Vec<Value> {
     log.take()
 }
 
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     for (i, c) in cases.iter().enumerate() {
-        let f = c["fn"].as_str().unwrap();
+        let f = text(&c["fn"]);
         let input = &c["input"];
         let ctx = format!("signaling {f} case {i}");
         let got = match f {
             "isSdp" => json!(is_sdp(&msg(input))),
             "isIce" => json!(is_ice(&msg(input))),
-            "loopback" => Value::Array(loopback(input.as_array().unwrap())),
+            "loopback" => Value::Array(loopback(array(input))),
             "relay" => Value::Array(relay(
-                input["target"].as_u64().unwrap() as u32,
-                input["ops"].as_array().unwrap(),
+                input["target"]
+                    .as_u64()
+                    .and_then(|t| u32::try_from(t).ok())
+                    .unwrap_or_else(|| panic!("{ctx}: target is not a u32")),
+                array(&input["ops"]),
             )),
             o => panic!("{ctx}: unknown fn {o}"),
         };

@@ -1,5 +1,5 @@
 //! Characterization tests for desktop/controller/store.ts (it has no TS tests). Each test pins one behavior of
-//! the TS PairingStore as read from its source; the differential suite replays the TS itself.
+//! the TS `PairingStore` as read from its source; the differential suite replays the TS itself.
 use lucid_relay_client::store::{
     Crl, PAIRING_LANES_MAX, PairOptions, PairingStore, RemotePolicy, SPOKE_NODE_RE_DOC,
     is_lane_count, is_pairing_name, is_remote_policy, is_spoke_node,
@@ -20,7 +20,7 @@ impl TempDir {
             SEQ.fetch_add(1, Ordering::SeqCst)
         ));
         let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
+        std::fs::create_dir_all(&p).expect("create the temp dir");
         TempDir(p)
     }
     fn file(&self) -> PathBuf {
@@ -60,7 +60,8 @@ fn opts() -> PairOptions {
 }
 
 fn read(path: &Path) -> Value {
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    serde_json::from_str(&std::fs::read_to_string(path).expect("read the store file"))
+        .expect("the store file is JSON")
 }
 
 /// A fixed store file with two pairings (no argon2 needed for lane and CRL bookkeeping).
@@ -76,20 +77,27 @@ fn fixed_store(dir: &TempDir) -> PathBuf {
           "createdAt": "2026-01-01T00:00:00.000Z", "lanes": [],
           "remote": { "root": "A".repeat(43), "approvalHours": 2, "offTask": false, "crl": { "version": 4, "serials": [], "nextUpdate": 100 } } }
     ]});
-    std::fs::write(&path, serde_json::to_string_pretty(&body).unwrap() + "\n").unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&body).expect("serialize the fixture")
+        ),
+    )
+    .expect("write the fixture");
     path
 }
 
 fn write_raw(dir: &TempDir, text: &str) -> PathBuf {
     let path = dir.file();
-    std::fs::write(&path, text).unwrap();
+    std::fs::write(&path, text).expect("write the raw store file");
     path
 }
 
-fn one_pairing(extra: Value) -> String {
+fn one_pairing(extra: &Value) -> String {
     let mut p = json!({ "id": "0011223344556677", "name": "hermes", "workspace": "/w", "hash": FAKE_HASH,
         "createdAt": "2026-01-01T00:00:00.000Z", "lanes": [] });
-    for (k, v) in extra.as_object().unwrap() {
+    for (k, v) in extra.as_object().expect("extra fields are an object") {
         p[k] = v.clone();
     }
     json!({ "pairings": [p] }).to_string()
@@ -267,7 +275,7 @@ fn char_open_rejects_any_invalid_pairing_field() {
     ];
     for extra in bad {
         let dir = TempDir::new();
-        let st = PairingStore::open(&write_raw(&dir, &one_pairing(extra.clone())));
+        let st = PairingStore::open(&write_raw(&dir, &one_pairing(&extra)));
         assert_eq!(st.broken(), Some("pairing store is malformed"), "{extra}");
         assert!(st.by_id("0011223344556677").is_none());
     }
@@ -279,7 +287,7 @@ fn char_open_accepts_every_optional_field_and_integral_floats() {
     let extra = json!({ "readOnly": true, "maxLanes": 8.0, "spokeNode": SPOKE,
         "remote": { "root": "A".repeat(43), "approvalHours": 24, "offTask": true, "presence": "required",
                     "crl": { "version": 3, "serials": ["x"], "nextUpdate": 9 } } });
-    let st = PairingStore::open(&write_raw(&dir, &one_pairing(extra)));
+    let st = PairingStore::open(&write_raw(&dir, &one_pairing(&extra)));
     assert_eq!(st.broken(), None);
     let p = st.by_id("0011223344556677").unwrap();
     assert!(p.read_only);
@@ -619,8 +627,8 @@ fn char_pair_save_failure_is_returned_as_err() {
     if writable {
         return; // running as root: permissions do not block writes, nothing to pin
     }
-    let e = r.err().expect("save failure surfaces as Err");
-    assert!(!e.is_empty());
+    let e = r.expect_err("save failure surfaces as Err");
+    assert_ne!(e, "");
     assert!(!dir.file().exists());
 }
 
@@ -656,7 +664,7 @@ fn char_verify_accepts_the_minted_token_and_rejects_everything_else() {
     let mut st = PairingStore::open(&dir.file());
     let r = st.pair("hermes", "/w", opts()).unwrap();
     assert_eq!(
-        st.verify(Some(&r.token)).map(|p| p.id.clone()),
+        st.verify(Some(&r.token)).map(|p| p.id),
         Some(r.pairing.id.clone())
     );
     let mut wrong = r.token.clone().into_bytes();
@@ -758,7 +766,10 @@ fn char_remove_lane_drops_every_copy_and_skips_save_when_absent() {
     let mut st = PairingStore::open(&path);
     st.add_lane("0011223344556677", "l1").unwrap();
     st.remove_lane("0011223344556677", "l1").unwrap();
-    assert!(st.by_id("0011223344556677").unwrap().lanes.is_empty());
+    assert_eq!(
+        st.by_id("0011223344556677").unwrap().lanes,
+        Vec::<String>::new()
+    );
     let before = std::fs::read_to_string(&path).unwrap();
     st.remove_lane("0011223344556677", "missing").unwrap();
     st.remove_lane("nope", "l2").unwrap();
@@ -771,7 +782,7 @@ fn char_retain_lanes_keeps_only_listed_lanes_and_saves_only_on_change() {
     let path = fixed_store(&dir);
     let before = std::fs::read_to_string(&path).unwrap();
     let mut st = PairingStore::open(&path);
-    st.retain_lanes(&["l1", "l2", "l3"].iter().map(|s| s.to_string()).collect())
+    st.retain_lanes(&["l1", "l2", "l3"].iter().map(ToString::to_string).collect())
         .unwrap();
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
@@ -780,7 +791,10 @@ fn char_retain_lanes_keeps_only_listed_lanes_and_saves_only_on_change() {
     );
     st.retain_lanes(&["l3".to_string()].into_iter().collect())
         .unwrap();
-    assert!(st.by_id("0011223344556677").unwrap().lanes.is_empty());
+    assert_eq!(
+        st.by_id("0011223344556677").unwrap().lanes,
+        Vec::<String>::new()
+    );
     assert_eq!(st.by_id("8899aabbccddeeff").unwrap().lanes, vec!["l3"]);
     assert_eq!(read(&path)["pairings"][1]["lanes"], json!(["l3"]));
 }

@@ -1,4 +1,4 @@
-//! Port of desktop/headed_browser_reveal.test.ts (pure helpers only; the Windows FFI revealer is not ported).
+//! Port of `desktop/headed_browser_reveal.test.ts` (pure helpers only; the Windows FFI revealer is not ported).
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -26,6 +26,10 @@ fn ts_headed_browser_reveal_only_the_root_process_of_omp_s_headed_chromium_match
     assert!(!is_headed_omp_browser(""));
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test builder mirrors the TS fixture helper w(hwnd, pid, visible, titled)"
+)]
 fn w(hwnd: u64, pid: u32, visible: bool, titled: bool) -> TopWindow {
     TopWindow {
         hwnd,

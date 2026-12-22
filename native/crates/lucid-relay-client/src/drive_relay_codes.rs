@@ -6,44 +6,63 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use base64::Engine;
 use serde_json::{Value, json};
 
+/// Name of the app's relay-codes file in the user's Drive.
 pub const RELAY_FILE_NAME: &str = "lucid_relay_codes";
+/// How long a code stays usable after it is written: a 12 hour safety cap, in milliseconds.
 pub const DEFAULT_CODE_TTL_MS: f64 = 43_200_000.0;
+/// How many codes the file keeps; older ones are dropped on append so the file stays bounded.
 pub const MAX_CODES: usize = 20;
 const PBKDF2_ITERS: u32 = 210_000;
 const ENVELOPE_VERSION: u8 = 1;
 
+/// One reconnect entry. `link` carries the real end-to-end secret; `room_id` is metadata only.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RelayCode {
+    /// When the code was written, epoch milliseconds (JS `number`).
     pub ts: f64,
+    /// Relay room the link joins; informational, never a credential.
     pub room_id: String,
+    /// Epoch milliseconds after which the code is ignored.
     pub expiry_ms: f64,
+    /// The share link, secret included.
     pub link: String,
+    /// `true` when `link` is an edit (drive-capable) link rather than a view link.
     pub edit: bool,
 }
 
+/// Inputs to [`choose_reconnect_link`]; absent and empty links are treated alike (JS truthiness).
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectOpts {
+    /// The current share grants edit rights.
     pub allow_edit: bool,
+    /// Edit-capable share link, if the session has one.
     pub full_link: Option<String>,
+    /// View-only share link, if the session has one.
     pub view_link: Option<String>,
+    /// The previous share was an edit share, so reconnecting keeps edit rights.
     pub last_was_edit: bool,
 }
 
+/// The link a reconnecting client should store, and whether it grants edit rights.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconnectLink {
+    /// Share link to store in the codes file.
     pub link: String,
+    /// `true` when `link` is the edit-capable one.
     pub edit: bool,
 }
 
 /// JS truthiness of an optional string: absent and "" are both falsy.
-fn truthy(s: &Option<String>) -> Option<&str> {
-    s.as_deref().filter(|s| !s.is_empty())
+fn truthy(s: Option<&str>) -> Option<&str> {
+    s.filter(|s| !s.is_empty())
 }
 
+/// Pick the link to save: view by default, the edit link when the share is or was an edit share, and the
+/// edit link as a last resort when no view link exists. `None` when neither link is set.
 pub fn choose_reconnect_link(opts: &ReconnectOpts) -> Option<ReconnectLink> {
     let want_edit = opts.allow_edit || opts.last_was_edit;
-    let full = truthy(&opts.full_link);
-    let view = truthy(&opts.view_link);
+    let full = truthy(opts.full_link.as_deref());
+    let view = truthy(opts.view_link.as_deref());
     if want_edit && let Some(l) = full {
         return Some(ReconnectLink {
             link: l.into(),
@@ -62,6 +81,11 @@ pub fn choose_reconnect_link(opts: &ReconnectOpts) -> Option<ReconnectLink> {
     })
 }
 
+/// A code for `link` written at `now` that expires `ttl_ms` later.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "mirrors TS buildCode(link, edit, roomId, now, ttlMs); `edit` is stored verbatim in RelayCode.edit"
+)]
 pub fn build_code(link: &str, edit: bool, room_id: &str, now: f64, ttl_ms: f64) -> RelayCode {
     RelayCode {
         ts: now,
@@ -82,6 +106,7 @@ pub fn append_code(codes: &[RelayCode], code: RelayCode, cap: usize) -> Vec<Rela
     next
 }
 
+/// The freshest code not yet expired at `now` (what a reconnecting client uses); ties keep the earlier one.
 pub fn latest_valid_code(codes: &[RelayCode], now: f64) -> Option<RelayCode> {
     let mut best: Option<&RelayCode> = None;
     for c in codes {
@@ -103,6 +128,7 @@ fn as_relay_code(v: &Value) -> Option<RelayCode> {
     })
 }
 
+/// The well-formed codes in a JSON array; malformed entries are skipped and a non-array yields none.
 pub fn parse_codes(value: &Value) -> Vec<RelayCode> {
     value
         .as_array()
@@ -193,23 +219,38 @@ pub fn read_file_content(text: &str, pin: Option<&str>) -> Option<Vec<RelayCode>
     }
 }
 
+/// Whether a file body is PIN-encrypted, so the UI knows to prompt for a PIN before reading.
 pub fn file_is_encrypted(text: &str) -> bool {
-    serde_json::from_str::<Value>(text).ok().is_some_and(|f| {
+    serde_json::from_str::<Value>(text).is_ok_and(|f| {
         f.as_object()
             .and_then(|o| o.get("enc"))
             .is_some_and(|e| e.as_str() == Some("pin"))
     })
 }
 
+/// Outcome of resolving a relay-codes file, the exact states a reader UI branches on. Fail-closed: an
+/// encrypted file with no or a wrong PIN never yields a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReconnectResolution {
-    Ok { link: String, edit: bool },
+    /// A usable code was found.
+    Ok {
+        /// Share link to reconnect with.
+        link: String,
+        /// `true` when `link` is the edit-capable one.
+        edit: bool,
+    },
+    /// The file is encrypted and no PIN was given.
     Locked,
+    /// The file is encrypted and the PIN did not decrypt it (or the blob was tampered with).
     BadPin,
+    /// The file holds codes, but all have expired.
     Expired,
+    /// The file holds no codes, or its body is unreadable.
     Empty,
 }
 
+/// Resolve a file body to the freshest usable reconnect link at `now`.
 pub fn resolve_reconnect(text: &str, pin: Option<&str>, now: f64) -> ReconnectResolution {
     let encrypted = file_is_encrypted(text);
     let pin = pin.filter(|p| !p.is_empty());

@@ -1,20 +1,29 @@
-//! The `lucid` command forwarder written into the per-user WindowsApps folder.
+//! The `lucid` command forwarder written into the per-user `WindowsApps` folder.
 
 use std::path::Path;
 
 /// Must match the prefix installer.nsh compares before deleting.
 pub const FORWARDER_MARKER: &str = "rem LUCID-CLI-FORWARDER";
 
+/// What `install_cli_forwarder` did, reported to the caller for logging.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ForwarderOutcome {
+    /// The forwarder was absent or stale and has been (re)written.
     Written,
+    /// The forwarder on disk already matched the wanted text; nothing written.
     Current,
+    /// A `lucid.cmd` not made by LUCID sits there; it was left untouched.
     Foreign,
+    /// The installed `bin\lucid.exe` does not exist, so there is nothing to forward to.
     NoTarget,
+    /// Creating the folder or writing the file failed.
     Failed,
 }
 
 impl ForwarderOutcome {
+    /// The TS string form of the outcome (`"written"`, `"no-target"`, ...), used in logs.
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Written => "written",
@@ -26,14 +35,19 @@ impl ForwarderOutcome {
     }
 }
 
+/// What to do with the file currently at the forwarder path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ForwarderAction {
+    /// Absent or an outdated LUCID forwarder: write the wanted text.
     Write,
+    /// Already byte-identical to the wanted text: leave it.
     Current,
+    /// Not a LUCID forwarder (no marker on line 2): never overwrite it.
     Foreign,
 }
 
-/// The forwarder's full text for a given installed bin\lucid.exe. CRLF, as cmd expects.
+/// The forwarder's full text for a given installed `bin\lucid.exe`. CRLF, as cmd expects.
 pub fn forwarder_script(target: &str) -> String {
     [
         "@echo off".to_string(),

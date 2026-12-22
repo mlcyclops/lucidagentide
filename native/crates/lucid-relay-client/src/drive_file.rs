@@ -4,6 +4,7 @@ use crate::support::{Fetch, HttpRequest, HttpResponse, encode_uri_component, ran
 use serde_json::{Value, json};
 use std::fmt;
 
+/// OAuth scope the client asks for: access only to files this app created or was given.
 pub const DRIVE_FILE_SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 
 /// Display text equals the TS `Error.message`.
@@ -18,9 +19,13 @@ impl fmt::Display for DriveError {
 
 impl std::error::Error for DriveError {}
 
+/// Access level granted by [`share_relay_file`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ShareRole {
+    /// Read-only: the teammate can reconnect but not append codes.
     Reader,
+    /// Read and write: the teammate can append their own reconnect codes (the TS default).
     Writer,
 }
 
@@ -48,6 +53,12 @@ fn first_file_id(resp: &HttpResponse) -> Option<String> {
     id.as_str().map(str::to_string)
 }
 
+/// Find the app's relay-codes file by `name`; `drive.file` only sees files this app created. `None` when
+/// there is none.
+///
+/// # Errors
+///
+/// [`DriveError`] when the fetch fails or Drive answers with a non-2xx status.
 pub fn find_relay_file(
     token: &str,
     name: &str,
@@ -68,6 +79,11 @@ pub fn find_relay_file(
     Ok(first_file_id(&resp))
 }
 
+/// Create the relay-codes file in the user's Drive (multipart: metadata plus JSON media) and return its id.
+///
+/// # Errors
+///
+/// [`DriveError`] when the fetch fails, Drive answers with a non-2xx status, or the reply has no file id.
 pub fn create_relay_file(
     token: &str,
     name: &str,
@@ -103,6 +119,11 @@ pub fn create_relay_file(
         .ok_or_else(|| DriveError("drive create: response had no file id".into()))
 }
 
+/// The file's raw body.
+///
+/// # Errors
+///
+/// [`DriveError`] when the fetch fails or Drive answers with a non-2xx status.
 pub fn read_relay_file(token: &str, file_id: &str, f: &dyn Fetch) -> Result<String, DriveError> {
     let url = format!(
         "https://www.googleapis.com/drive/v3/files/{}?alt=media",
@@ -119,6 +140,11 @@ pub fn read_relay_file(token: &str, file_id: &str, f: &dyn Fetch) -> Result<Stri
     Ok(resp.body)
 }
 
+/// Replace the file's body with `content`.
+///
+/// # Errors
+///
+/// [`DriveError`] when the fetch fails or Drive answers with a non-2xx status.
 pub fn update_relay_file(
     token: &str,
     file_id: &str,
@@ -142,6 +168,11 @@ pub fn update_relay_file(
     Ok(())
 }
 
+/// Grant `email` access to just this one file (Drive-native, per file, revocable).
+///
+/// # Errors
+///
+/// [`DriveError`] when the fetch fails or Drive answers with a non-2xx status.
 pub fn share_relay_file(
     token: &str,
     file_id: &str,
@@ -170,6 +201,11 @@ pub fn share_relay_file(
     Ok(())
 }
 
+/// Find the file by `name`, creating it with `initial_content` when it does not exist; returns its id.
+///
+/// # Errors
+///
+/// [`DriveError`] from the lookup or the create.
 pub fn ensure_relay_file(
     token: &str,
     name: &str,

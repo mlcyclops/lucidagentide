@@ -9,25 +9,40 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt;
 
+/// Outcome of admitting a relay client: let it in with its identity, or refuse with a close code.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AuthVerdict {
+    /// The token verified and the user is entitled (premium, admin or allowlisted).
     Ok {
+        /// Firebase user id (the token `sub` claim).
         uid: String,
+        /// Lower-cased `email` claim, empty when the token carries none.
         email: String,
+        /// `true` for premium users; admins are always premium.
         premium: bool,
+        /// `true` when the token carries the `admin: true` custom claim.
         admin: bool,
     },
+    /// Admission denied; the relay closes the socket with `code` and `reason`.
     Refused {
+        /// WebSocket close code: `4401` unauthenticated, `4403` signed in but not entitled.
         code: u16,
+        /// Human-readable refusal reason sent with the close frame.
         reason: String,
     },
 }
 
+/// A JWT split into its decoded parts, not yet verified.
 #[derive(Debug, Clone)]
 pub struct Jwt {
+    /// Decoded JOSE header (`alg`, `kid`, ...).
     pub header: Map<String, Value>,
+    /// Decoded claims set.
     pub payload: Map<String, Value>,
+    /// The `header.payload` ASCII bytes the signature covers.
     pub signed_input: Vec<u8>,
+    /// Raw signature bytes from the third segment.
     pub signature: Vec<u8>,
 }
 
@@ -41,9 +56,9 @@ fn buffer_b64url(s: &str) -> Vec<u8> {
     let (mut acc, mut bits) = (0u32, 0u32);
     for c in s.chars() {
         let v = match c {
-            'A'..='Z' => c as u32 - 'A' as u32,
-            'a'..='z' => c as u32 - 'a' as u32 + 26,
-            '0'..='9' => c as u32 - '0' as u32 + 52,
+            'A'..='Z' => u32::from(c) - u32::from('A'),
+            'a'..='z' => u32::from(c) - u32::from('a') + 26,
+            '0'..='9' => u32::from(c) - u32::from('0') + 52,
             '+' | '-' => 62,
             '/' | '_' => 63,
             '=' => break,
@@ -53,7 +68,7 @@ fn buffer_b64url(s: &str) -> Vec<u8> {
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            out.push((acc >> bits) as u8);
+            out.push(u8::try_from(acc >> bits).expect("acc keeps at most `bits + 8` bits"));
             acc &= (1 << bits) - 1;
         }
     }
@@ -116,16 +131,33 @@ pub fn admission_decision(payload: &Map<String, Value>, allowed_emails: &[String
     }
 }
 
+/// Settings for [`FirebaseVerifier::new`].
 #[derive(Clone)]
 pub struct FirebaseVerifierConfig {
+    /// Firebase project id; the token `aud` must equal it and `iss` must name it.
     pub project_id: String,
+    /// Emails admitted without a premium/admin claim (trimmed and lower-cased on use).
     pub allowed_emails: Vec<String>,
+    /// JWKS endpoint; `None` uses Google's securetoken key set.
     pub jwks_url: Option<String>,
+    /// Clock in epoch milliseconds; `None` uses the system clock.
     pub now: Option<Clock>,
     /// Default 3 600 000.
     pub jwks_ttl_ms: Option<i64>,
     /// Default 60.
     pub clock_skew_sec: Option<i64>,
+}
+
+impl fmt::Debug for FirebaseVerifierConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FirebaseVerifierConfig")
+            .field("project_id", &self.project_id)
+            .field("allowed_emails", &self.allowed_emails)
+            .field("jwks_url", &self.jwks_url)
+            .field("jwks_ttl_ms", &self.jwks_ttl_ms)
+            .field("clock_skew_sec", &self.clock_skew_sec)
+            .finish_non_exhaustive()
+    }
 }
 
 struct JwksCache {
@@ -134,6 +166,7 @@ struct JwksCache {
     fetched_at: i64,
 }
 
+/// Fail-closed Firebase ID token verifier with a cached, rate-limited JWKS fetch.
 pub struct FirebaseVerifier {
     project_id: String,
     allowed: Vec<String>,
@@ -144,6 +177,19 @@ pub struct FirebaseVerifier {
     expected_iss: String,
     fetch: Box<dyn Fetch>,
     cache: Option<JwksCache>,
+}
+
+impl fmt::Debug for FirebaseVerifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FirebaseVerifier")
+            .field("project_id", &self.project_id)
+            .field("allowed", &self.allowed)
+            .field("jwks_url", &self.jwks_url)
+            .field("ttl_fallback", &self.ttl_fallback)
+            .field("skew_ms", &self.skew_ms)
+            .field("cached", &self.cache.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// An unknown kid cannot hammer the JWKS endpoint more than once a minute.
@@ -182,6 +228,8 @@ fn refuse(reason: impl Into<String>) -> AuthVerdict {
 }
 
 impl FirebaseVerifier {
+    /// Build a verifier; `fetch` loads the JWKS. Allowlisted emails are trimmed, lower-cased and
+    /// blanks dropped.
     pub fn new(cfg: FirebaseVerifierConfig, fetch: Box<dyn Fetch>) -> Self {
         let allowed = cfg
             .allowed_emails
@@ -222,8 +270,9 @@ impl FirebaseVerifier {
             return Err("null is not an object (evaluating 'body.keys')".into());
         }
         // `body.keys ?? []`: a non-array here throws in the TS iteration; treat it as a failure too.
+        // A string iterates by character and none has a `kid`, so it adds nothing, like a missing list.
         match body.get("keys") {
-            None | Some(Value::Null) => {}
+            None | Some(Value::Null | Value::String(_)) => {}
             Some(Value::Array(a)) => {
                 for k in a {
                     if k.is_null() {
@@ -234,8 +283,6 @@ impl FirebaseVerifier {
                     }
                 }
             }
-            // A string iterates by character; none has a `kid`.
-            Some(Value::String(_)) => {}
             Some(_) => return Err("body.keys is not iterable".into()),
         }
         let ttl = res
@@ -277,11 +324,11 @@ impl FirebaseVerifier {
         let num_ms = |k: &str| p.get(k).and_then(Value::as_f64).map(|s| s * 1000.0);
         let exp_ms = num_ms("exp").unwrap_or(0.0);
         let iat_ms = num_ms("iat").unwrap_or(f64::INFINITY);
-        let skew = self.skew_ms as f64;
-        if exp_ms + skew <= t as f64 {
+        let skew = js_ms(self.skew_ms);
+        if exp_ms + skew <= js_ms(t) {
             return Ok(refuse("token expired"));
         }
-        if iat_ms - skew > t as f64 {
+        if iat_ms - skew > js_ms(t) {
             return Ok(refuse("token issued in the future"));
         }
         if p.get("aud").and_then(Value::as_str) != Some(self.project_id.as_str()) {
@@ -314,6 +361,16 @@ impl FirebaseVerifier {
         }
         Ok(admission_decision(p, &self.allowed))
     }
+}
+
+/// JS arithmetic on a millisecond count: TS holds these as `number`, so compare as `f64` too.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "TS keeps ms values as JS numbers; epoch ms stay far below 2^53, so the conversion is exact"
+)]
+fn js_ms(ms: i64) -> f64 {
+    ms as f64
 }
 
 /// `max-age=(\d+)` anywhere in a Cache-Control value.
@@ -359,16 +416,38 @@ fn import_jwk(jwk: &Value) -> Result<RsaPublicKey, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The broker's auth gate: the token verifier plus the optional per-user limits from env.
 pub struct RelayAuthGate {
+    /// Verifies each connecting client's Firebase ID token.
     pub verifier: FirebaseVerifier,
+    /// How long a new socket may stay unauthenticated, in ms; `None` uses the broker default (5000).
     pub deadline_ms: Option<f64>,
+    /// Cap on rooms one user may hold open at once; `None` uses the broker default (4).
     pub max_rooms_per_user: Option<u32>,
+    /// Cap on connects per user per minute; `None` uses the broker default (30).
     pub max_connects_per_minute: Option<u32>,
+    /// How long a dropped host keeps its room claim, in ms; `None` uses the broker default (30000).
     pub reclaim_grace_ms: Option<f64>,
 }
 
+impl fmt::Debug for RelayAuthGate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelayAuthGate")
+            .field("verifier", &self.verifier)
+            .field("deadline_ms", &self.deadline_ms)
+            .field("max_rooms_per_user", &self.max_rooms_per_user)
+            .field("max_connects_per_minute", &self.max_connects_per_minute)
+            .field("reclaim_grace_ms", &self.reclaim_grace_ms)
+            .finish()
+    }
+}
+
+/// Result of [`auth_from_env`]: the gate (or `None` for anonymous mode) and a one-line log summary.
+#[derive(Debug)]
 pub struct AuthFromEnv {
+    /// The configured gate; `None` when `RELAY_AUTH` is off and clients join anonymously.
     pub auth: Option<RelayAuthGate>,
+    /// Startup log line describing the auth mode.
     pub summary: String,
 }
 
@@ -384,13 +463,24 @@ impl fmt::Display for AuthEnvError {
 
 impl std::error::Error for AuthEnvError {}
 
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "v is a positive whole number clamped to u32::MAX first, so the cast is exact; TS keeps the number"
+)]
 fn positive_int(v: f64) -> Option<u32> {
     (v.is_finite() && v.fract() == 0.0 && v > 0.0).then(|| v.min(f64::from(u32::MAX)) as u32)
 }
 
 /// Parse the standalone broker's auth env. Fail loud on a half-configured gate.
-pub fn auth_from_env(
-    env: &HashMap<String, String>,
+///
+/// # Errors
+///
+/// Returns [`AuthEnvError`] when `RELAY_AUTH` is neither `firebase` nor `off`, or when it is
+/// `firebase` without `RELAY_FIREBASE_PROJECT`.
+pub fn auth_from_env<S: std::hash::BuildHasher>(
+    env: &HashMap<String, String, S>,
     fetch: Box<dyn Fetch>,
 ) -> Result<AuthFromEnv, AuthEnvError> {
     let mode = js_trim(env.get("RELAY_AUTH").map_or("off", String::as_str)).to_lowercase();

@@ -6,7 +6,7 @@ fn bytes(v: &Value) -> Vec<u8> {
     v.as_array()
         .expect("byte array")
         .iter()
-        .map(|b| b.as_u64().expect("byte") as u8)
+        .map(|b| u8::try_from(b.as_u64().expect("byte")).expect("fixture byte fits u8"))
         .collect()
 }
 
@@ -43,15 +43,15 @@ fn check<T>(
     }
 }
 
-fn parsed_json(p: ParsedShareLink) -> Value {
+fn parsed_json(p: &ParsedShareLink) -> Value {
     json!({ "roomId": p.room_id, "key": p.key, "writeToken": p.write_token, "relay": p.relay })
 }
 
-fn links_json(l: RoomLinks) -> Value {
+fn links_json(l: &RoomLinks) -> Value {
     json!({ "fullLink": l.full_link, "viewLink": l.view_link, "browserLink": l.browser_link, "browserViewLink": l.browser_view_link })
 }
 
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     for (i, c) in cases.iter().enumerate() {
         let f = s(&c["fn"]);
         let inp = &c["input"];
@@ -60,8 +60,8 @@ pub fn run(cases: &[Value]) {
             "generateRoomId" => {
                 let id = link::generate_room_id();
                 assert_eq!(
-                    id.len() as u64,
-                    want["length"].as_u64().unwrap(),
+                    u64::try_from(id.len()).expect("length fits u64"),
+                    want["length"].as_u64().expect("length"),
                     "{f} case {i}: length"
                 );
                 assert!(
@@ -103,11 +103,13 @@ pub fn run(cases: &[Value]) {
                     s(&inp["roomId"]),
                     &bytes(&inp["key"]),
                     &bytes(&inp["writeToken"]),
-                    inp["allowEdit"].as_bool().unwrap(),
+                    inp["allowEdit"].as_bool().expect("allowEdit"),
                 );
-                check(f, i, got, want, links_json);
+                check(f, i, got, want, |l| links_json(&l));
             }
-            "parseShareLink" => check(f, i, link::parse_share_link(s(inp)), want, parsed_json),
+            "parseShareLink" => check(f, i, link::parse_share_link(s(inp)), want, |p| {
+                parsed_json(&p)
+            }),
             other => panic!("link case {i}: unknown fn {other}"),
         }
     }

@@ -1,38 +1,72 @@
 //! Should the phone transcribe, or the desktop? Pure and fail-closed: anything that cannot prove
 //! on-device recognition resolves to `Host`.
 
+/// What `SpeechRecognition.available({ processLocally: true })` answered on the phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LocalStatus {
+    /// On-device recognition is ready to use.
     Available,
+    /// The on-device language pack can be installed.
     Downloadable,
+    /// The on-device language pack is being installed.
     Downloading,
+    /// On-device recognition is not offered.
     Unavailable,
+    /// The question could not be asked.
     Unknown,
 }
 
+/// What the phone's browser can actually do, probed at runtime by the PWA.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SttCapability {
+    /// A `SpeechRecognition` (or `webkitSpeechRecognition`) constructor exists.
     pub supported: bool,
+    /// The static availability API exists, so on-device recognition is checkable rather than hoped for.
     pub local_provable: bool,
+    /// The availability API's answer, or [`LocalStatus::Unknown`] when it cannot be asked.
     pub local_status: LocalStatus,
+    /// Why unsupported: `installed-pwa-ios`, `ios-webkit`, `no-api`, `probe-failed`, or free text.
     pub reason: Option<String>,
 }
 
+/// The host's stance, learned from a `welcome`/`state` frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostPosture {
+    /// The session is designated CUI.
     pub cui: bool,
+    /// Model lockdown is on.
     pub lockdown: bool,
 }
 
+/// Where dictation is transcribed, with the one user-facing sentence the phone shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SttDecision {
-    DeviceLocal { note: String },
-    InstallFirst { note: String },
-    DeviceCloud { warn: String },
-    Host { reason: String },
+    /// The phone transcribes on the device; audio never leaves it.
+    DeviceLocal {
+        /// Reassurance shown to the user.
+        note: String,
+    },
+    /// On-device recognition needs its language pack installed (or finishing) first.
+    InstallFirst {
+        /// What the user must do or wait for.
+        note: String,
+    },
+    /// The browser vendor's cloud transcribes; allowed only outside strict posture.
+    DeviceCloud {
+        /// Warning that the voice leaves the phone.
+        warn: String,
+    },
+    /// The desktop transcribes a hold-to-talk recording offline (the fail-closed default).
+    Host {
+        /// Why the phone will not transcribe, and what to do instead.
+        reason: String,
+    },
 }
 
 impl SttDecision {
+    /// The TS `mode` tag: `device-local`, `install-first`, `device-cloud` or `host`.
     pub fn mode(&self) -> &'static str {
         match self {
             Self::DeviceLocal { .. } => "device-local",
@@ -43,6 +77,7 @@ impl SttDecision {
     }
 }
 
+/// Both halves of the CUI guarantee: a CUI-designated session and model lockdown.
 pub fn is_strict(posture: HostPosture) -> bool {
     posture.cui && posture.lockdown
 }
@@ -66,6 +101,8 @@ fn unsupported_copy(reason: &str) -> Option<String> {
     })
 }
 
+/// Decide who transcribes. Fail-closed: anything that cannot prove on-device recognition resolves
+/// to [`SttDecision::Host`] unless posture is open, where the vendor cloud is allowed with a warning.
 pub fn decide_stt_mode(cap: &SttCapability, posture: HostPosture) -> SttDecision {
     if !cap.supported {
         if let Some(known) = cap.reason.as_deref().and_then(unsupported_copy) {

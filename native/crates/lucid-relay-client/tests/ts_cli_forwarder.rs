@@ -1,4 +1,4 @@
-//! Port of desktop/cli_forwarder.test.ts.
+//! Port of `desktop/cli_forwarder.test.ts`.
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +14,7 @@ fn mkdtemp() -> PathBuf {
     let n = SEQ.fetch_add(1, Ordering::SeqCst);
     let p = std::env::temp_dir().join(format!("lucid-fwd-rs-{}-{n}", std::process::id()));
     let _ = fs::remove_dir_all(&p);
-    fs::create_dir_all(&p).unwrap();
+    fs::create_dir_all(&p).expect("create temp dir");
     p
 }
 
@@ -27,12 +27,12 @@ struct Fixture {
 fn fixture() -> Fixture {
     let root = mkdtemp();
     let resources_path = root.join("resources");
-    fs::create_dir_all(resources_path.join("repo").join("bin")).unwrap();
+    fs::create_dir_all(resources_path.join("repo").join("bin")).expect("create bin dir");
     fs::write(
         resources_path.join("repo").join("bin").join("lucid.exe"),
         "MZ",
     )
-    .unwrap();
+    .expect("write lucid.exe");
     Fixture {
         local_app_data: root.join("local"),
         resources_path,

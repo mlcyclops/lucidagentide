@@ -1,8 +1,8 @@
-//! Port of desktop/collab/relay_auth.test.ts (22 tests), offline: a fake JWKS behind an injected `Fetch`.
+//! Port of `desktop/collab/relay_auth.test.ts` (22 tests), offline: a fake JWKS behind an injected `Fetch`.
 //!
 //! The TS mints tokens with a fresh random RSA key per run. Here every token comes from
-//! tests/fixtures/relay_auth_tokens.json, minted by diff/relay_auth.ts with the committed test-only keys
-//! (diff/test_rsa_private.pem, diff/test_rsa_rogue.pem), so the same payloads and headers are signed
+//! `tests/fixtures/relay_auth_tokens.json`, minted by `diff/relay_auth.ts` with the committed test-only keys
+//! (`diff/test_rsa_private.pem`, `diff/test_rsa_rogue.pem`), so the same payloads and headers are signed
 //! deterministically. Load-bearing property (invariant #3): every failure refuses, never admits.
 use lucid_relay_client::relay_auth::{
     AuthVerdict, FirebaseVerifier, FirebaseVerifierConfig, admission_decision, auth_from_env,
@@ -74,7 +74,7 @@ fn verifier_with(allowed: &[&str], mode: Jwks) -> (FirebaseVerifier, Rc<Cell<usi
     let v = FirebaseVerifier::new(
         FirebaseVerifierConfig {
             project_id: PROJECT.into(),
-            allowed_emails: allowed.iter().map(|s| s.to_string()).collect(),
+            allowed_emails: allowed.iter().map(ToString::to_string).collect(),
             jwks_url: Some("https://fake.jwks.local/keys".into()),
             now: Some(Arc::new(|| NOW_MS)),
             jwks_ttl_ms: None,
@@ -82,7 +82,7 @@ fn verifier_with(allowed: &[&str], mode: Jwks) -> (FirebaseVerifier, Rc<Cell<usi
         },
         Box::new(FakeFetch {
             mode,
-            count: count.clone(),
+            count: Rc::clone(&count),
         }),
     );
     (v, count)
@@ -97,7 +97,7 @@ fn assert_refused(v: &AuthVerdict, want_code: u16, want_reason: Option<&str>) {
         AuthVerdict::Refused { code, reason } => {
             assert_eq!(*code, want_code, "reason was {reason}");
             if let Some(r) = want_reason {
-                assert_eq!(reason, r);
+                assert_eq!(reason, r, "refusal reason");
             }
         }
         other => panic!("expected refusal {want_code}, got {other:?}"),
@@ -105,7 +105,10 @@ fn assert_refused(v: &AuthVerdict, want_code: u16, want_reason: Option<&str>) {
 }
 
 fn obj(v: Value) -> Map<String, Value> {
-    v.as_object().unwrap().clone()
+    match v {
+        Value::Object(m) => m,
+        other => panic!("expected a JSON object, got {other}"),
+    }
 }
 
 // ---- Firebase ID-token verification (offline fake JWKS) ----
@@ -317,16 +320,14 @@ fn ts_relay_auth_defaults_to_anonymous_mode() {
 #[test]
 fn ts_relay_auth_fails_loud_on_firebase_mode_without_a_project_id_never_an_open_relay() {
     let err = auth_from_env(&env(&[("RELAY_AUTH", "firebase")]), Box::new(NoFetch))
-        .err()
-        .expect("firebase mode without a project must fail");
+        .expect_err("firebase mode without a project must fail");
     assert!(err.to_string().contains("RELAY_FIREBASE_PROJECT"), "{err}");
 }
 
 #[test]
 fn ts_relay_auth_rejects_unknown_modes() {
     let err = auth_from_env(&env(&[("RELAY_AUTH", "iap")]), Box::new(NoFetch))
-        .err()
-        .expect("unknown mode must fail");
+        .expect_err("unknown mode must fail");
     let msg = err.to_string();
     // TS: toThrow(/firebase.*off/)
     let at = msg.find("firebase").unwrap_or_else(|| panic!("{msg}"));

@@ -6,7 +6,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use std::fmt;
 
+/// Length of a room's symmetric key; a view-only link carries exactly this many secret bytes.
 pub const ROOM_KEY_BYTES: usize = 32;
+/// Length of the write token a full (edit) link appends after the key.
 pub const WRITE_TOKEN_BYTES: usize = 16;
 
 /// Display text equals the TS `Error.message`.
@@ -21,26 +23,41 @@ impl fmt::Display for LinkError {
 
 impl std::error::Error for LinkError {}
 
+/// A successfully parsed share link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedShareLink {
+    /// Room id (the part before the first `.`).
     pub room_id: String,
+    /// The [`ROOM_KEY_BYTES`]-byte room key.
     pub key: Vec<u8>,
+    /// The [`WRITE_TOKEN_BYTES`]-byte write token; `None` for a view-only link.
     pub write_token: Option<Vec<u8>>,
+    /// Relay base taken from the link (a browser link's `http(s)` base is rewritten to `ws(s)`);
+    /// `None` for a bare link.
     pub relay: Option<String>,
 }
 
+/// The relay endpoints links are minted against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayBases {
+    /// WebSocket base (`wss://host`) used for relay links.
     pub ws_base: String,
+    /// HTTP base (`https://host`) that serves the browser client.
     pub http_base: String,
+    /// Installed-PWA base; when set and non-empty, browser links point here instead of `http_base`.
     pub pwa_base: Option<String>,
 }
 
+/// Every link minted for one room by [`mint_room_links`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomLinks {
+    /// Relay link carrying the key and the write token (can edit).
     pub full_link: String,
+    /// Relay link carrying only the key (view only).
     pub view_link: String,
+    /// Browser or PWA link for a guest; can edit only when a PWA base is set and editing is allowed.
     pub browser_link: String,
+    /// View-only browser or PWA link.
     pub browser_view_link: String,
 }
 
@@ -57,15 +74,26 @@ fn trim_slashes(s: &str) -> &str {
 }
 
 /// A fresh, URL-safe room id (16 random bytes, base64url).
+///
+/// # Panics
+///
+/// Panics when the operating system random source fails, rather than returning a predictable id.
 pub fn generate_room_id() -> String {
     let mut raw = [0u8; 16];
-    if getrandom::getrandom(&mut raw).is_err() {
-        // Unreachable on supported platforms; never yield a predictable all-zero id silently.
-        panic!("operating system random source unavailable");
-    }
+    // Unreachable on supported platforms; never yield a predictable all-zero id silently.
+    assert!(
+        getrandom::getrandom(&mut raw).is_ok(),
+        "operating system random source unavailable"
+    );
     b64url(&raw)
 }
 
+/// The bare link `<roomId>.<base64url(key [|| writeToken])>`.
+///
+/// # Errors
+///
+/// Returns a [`LinkError`] when `key` is not [`ROOM_KEY_BYTES`] long or `write_token` is present and
+/// not [`WRITE_TOKEN_BYTES`] long.
 pub fn format_share_link(
     room_id: &str,
     key: &[u8],
@@ -88,10 +116,16 @@ pub fn format_share_link(
     Ok(format!("{room_id}.{}", b64url(&secret)))
 }
 
+/// A browser link: `bare_link` in the fragment of the relay's HTTP base (trailing slashes trimmed).
 pub fn format_browser_link(relay_http_base: &str, bare_link: &str) -> String {
     format!("{}/#{bare_link}", trim_slashes(relay_http_base))
 }
 
+/// A relay link `<wsBase>/r/<bare link>`.
+///
+/// # Errors
+///
+/// Returns a [`LinkError`] when the key or write token has the wrong length (see [`format_share_link`]).
 pub fn format_relay_link(
     relay_ws_base: &str,
     room_id: &str,
@@ -105,6 +139,11 @@ pub fn format_relay_link(
     ))
 }
 
+/// An installed-PWA link `<pwaBase>/#<bare link>`.
+///
+/// # Errors
+///
+/// Returns a [`LinkError`] when the key or write token has the wrong length (see [`format_share_link`]).
 pub fn format_pwa_link(
     pwa_base: &str,
     room_id: &str,
@@ -129,6 +168,16 @@ fn http_to_ws(u: &str) -> String {
     }
 }
 
+/// Mint every link for a room. `allow_edit` lets the guest browser link carry the write token; it only
+/// takes effect when the relay has a PWA base.
+///
+/// # Errors
+///
+/// Returns a [`LinkError`] when the key or write token has the wrong length (see [`format_share_link`]).
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "mirrors the TS `mintRoomLinks(..., allowEdit)` signature that the shared API pins"
+)]
 pub fn mint_room_links(
     relay: &RelayBases,
     room_id: &str,
@@ -154,6 +203,12 @@ pub fn mint_room_links(
 }
 
 /// Parse any of the three forms. Fail-closed: a malformed or wrong-size link never yields a result.
+///
+/// # Errors
+///
+/// Returns a [`LinkError`] (with the TS error message) when the input is empty, has no non-empty
+/// `roomId.secret` pair, the secret is not valid base64url, or the secret is neither
+/// [`ROOM_KEY_BYTES`] nor [`ROOM_KEY_BYTES`] + [`WRITE_TOKEN_BYTES`] long.
 pub fn parse_share_link(input: &str) -> Result<ParsedShareLink, LinkError> {
     let mut s = js_trim(input);
     if s.is_empty() {

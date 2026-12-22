@@ -1,24 +1,36 @@
 //! Preview snapshot geometry: size capping and normalized pen points.
 
+/// Longest edge, in pixels, a preview snapshot is scaled down to.
 pub const MAX_SNAPSHOT_EDGE: f64 = 1280.0;
 
+/// Pixel dimensions after fitting; whole numbers, or zero for an invalid input.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Size {
+    /// Width in pixels.
     pub w: f64,
+    /// Height in pixels.
     pub h: f64,
 }
 
+/// A point in image space, each axis clamped to `0.0..=1.0` (top-left is the origin).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NormPoint {
+    /// Fraction of the image width from the left edge.
     pub x: f64,
+    /// Fraction of the image height from the top edge.
     pub y: f64,
 }
 
+/// The displayed image's client rectangle, as `getBoundingClientRect` reports it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
+    /// Client x of the image's left edge.
     pub left: f64,
+    /// Client y of the image's top edge.
     pub top: f64,
+    /// Displayed width; zero or less maps every x to 0.
     pub width: f64,
+    /// Displayed height; zero or less maps every y to 0.
     pub height: f64,
 }
 

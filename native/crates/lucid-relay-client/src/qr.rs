@@ -1,7 +1,12 @@
 //! QR encoder (byte mode, EC level M, versions 1 to 10) and SVG renderer. No dependencies.
-#![allow(clippy::manual_is_multiple_of, clippy::needless_range_loop)]
+#![expect(
+    clippy::manual_is_multiple_of,
+    clippy::needless_range_loop,
+    reason = "index loops and `% n == 0` mirror the TS encoder line for line, so the differential port stays reviewable"
+)]
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 /// Display text equals the TS `Error.message`.
@@ -29,9 +34,10 @@ fn gf() -> &'static Gf {
             log: [0; 256],
         };
         let mut x: u32 = 1;
-        for i in 0..255 {
-            g.exp[i] = x as u8;
-            g.log[x as usize] = i as u8;
+        for i in 0u8..255 {
+            let xb = u8::try_from(x).expect("x is reduced below 0x100 after every step");
+            g.exp[usize::from(i)] = xb;
+            g.log[usize::from(xb)] = i;
             x <<= 1;
             if x & 0x100 != 0 {
                 x ^= 0x11d;
@@ -44,6 +50,7 @@ fn gf() -> &'static Gf {
     })
 }
 
+/// Multiply two elements of GF(256) under the QR polynomial `0x11d`, via log/antilog tables.
 pub fn gf_multiply(a: u8, b: u8) -> u8 {
     if a == 0 || b == 0 {
         return 0;
@@ -110,6 +117,7 @@ const ALIGN_POS: [&[usize]; 10] = [
     &[6, 28, 50],
 ];
 const VERSION_INFO: [u32; 4] = [0x07c94, 0x085bc, 0x09a99, 0x0a4d3];
+/// The eight 15-bit format strings for EC level M, indexed by mask pattern (BCH-coded and masked).
 pub const FORMAT_M: [u32; 8] = [
     0x5412, 0x5125, 0x5e7c, 0x5b4b, 0x45f9, 0x40ce, 0x4f97, 0x4aa0,
 ];
@@ -125,8 +133,10 @@ fn byte_capacity(version: usize) -> usize {
     (M_TOTAL_DATA[version - 1] * 8 - 4 - cci) / 8
 }
 
+/// An encoded QR symbol: version, side length and the module grid, quiet zone excluded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QrMatrix {
+    /// QR version (1 to 10) chosen as the smallest that fits the payload at EC level M.
     pub version: usize,
     /// Modules per side (`4 * version + 17`), excluding the quiet zone.
     pub size: usize,
@@ -134,7 +144,11 @@ pub struct QrMatrix {
     pub modules: Vec<Vec<bool>>,
 }
 
-/// Encode `text` (UTF-8, byte mode) at EC level M. Errors when it exceeds version 10.
+/// Encode `text` (UTF-8, byte mode) at EC level M.
+///
+/// # Errors
+///
+/// Returns [`QrError`] when the UTF-8 byte length exceeds the version-10 byte capacity.
 pub fn encode_qr(text: &str) -> Result<QrMatrix, QrError> {
     let bytes = text.as_bytes();
     let version = (1..=MAX_VERSION)
@@ -150,11 +164,13 @@ pub fn encode_qr(text: &str) -> Result<QrMatrix, QrError> {
     let mut bits: Vec<u8> = Vec::new();
     let mut put = |val: u32, len: usize| {
         for i in (0..len).rev() {
-            bits.push(((val >> i) & 1) as u8);
+            bits.push(u8::from(bit(val, i)));
         }
     };
     put(0b0100, 4);
-    put(bytes.len() as u32, if version <= 9 { 8 } else { 16 });
+    // The capacity check above caps the length at 213 bytes, so the fallback never applies.
+    let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+    put(len, if version <= 9 { 8 } else { 16 });
     for b in bytes {
         put(u32::from(*b), 8);
     }
@@ -208,6 +224,10 @@ pub fn encode_qr(text: &str) -> Result<QrMatrix, QrError> {
 
 type Grid = Vec<Vec<bool>>;
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a module colour is one bit; mirrors the TS `setFn` helper"
+)]
 fn set_fn(mods: &mut Grid, fixed: &mut Grid, r: usize, c: usize, v: bool) {
     mods[r][c] = v;
     fixed[r][c] = true;
@@ -223,12 +243,15 @@ fn place_modules(version: usize, stream: &[u8]) -> QrMatrix {
         set_fn(&mut mods, &mut fixed, i, 6, i % 2 == 0);
     }
     let finder = |mods: &mut Grid, fixed: &mut Grid, cr: usize, cc: usize| {
-        for dr in -4i32..=4 {
-            for dc in -4i32..=4 {
-                let (r, c) = (cr as i32 + dr, cc as i32 + dc);
-                if r >= 0 && (r as usize) < size && c >= 0 && (c as usize) < size {
+        for dr in -4isize..=4 {
+            for dc in -4isize..=4 {
+                // Off-grid cells (negative or past the edge) are skipped, as the TS bounds check does.
+                if let (Some(r), Some(c)) = (cr.checked_add_signed(dr), cc.checked_add_signed(dc))
+                    && r < size
+                    && c < size
+                {
                     let dist = dr.abs().max(dc.abs());
-                    set_fn(mods, fixed, r as usize, c as usize, dist != 2 && dist != 4);
+                    set_fn(mods, fixed, r, c, dist != 2 && dist != 4);
                 }
             }
         }
@@ -241,18 +264,19 @@ fn place_modules(version: usize, stream: &[u8]) -> QrMatrix {
     let last = pos.len().wrapping_sub(1);
     for i in 0..pos.len() {
         for j in 0..pos.len() {
-            if (i == 0 && j == 0) || (i == 0 && j == last) || (i == last && j == 0) {
+            if (i == 0 && (j == 0 || j == last)) || (i == last && j == 0) {
                 continue;
             }
-            let (cr, cc) = (pos[i] as i32, pos[j] as i32);
-            for dr in -2i32..=2 {
-                for dc in -2i32..=2 {
+            let (cr, cc) = (pos[i], pos[j]);
+            // Alignment centres sit at least 6 modules from the edge, so `- 2` never underflows.
+            for r in cr - 2..=cr + 2 {
+                for c in cc - 2..=cc + 2 {
                     set_fn(
                         &mut mods,
                         &mut fixed,
-                        (cr + dr) as usize,
-                        (cc + dc) as usize,
-                        dr.abs().max(dc.abs()) != 1,
+                        r,
+                        c,
+                        r.abs_diff(cr).max(c.abs_diff(cc)) != 1,
                     );
                 }
             }
@@ -265,12 +289,13 @@ fn place_modules(version: usize, stream: &[u8]) -> QrMatrix {
 
     let mut bit_index = 0usize;
     let total_bits = stream.len() * 8;
-    let mut right = size as i32 - 1;
+    // `right` stays even (size is odd), so stepping by 2 lands on 0 and stops, as the TS loop does.
+    let mut right = size - 1;
     while right >= 1 {
         let col0 = if right == 6 { 5 } else { right };
         for vert in 0..size {
             for j in 0..2 {
-                let col = (col0 - j) as usize;
+                let col = col0 - j;
                 let upward = ((col0 + 1) & 2) == 0;
                 let row = if upward { size - 1 - vert } else { vert };
                 if !fixed[row][col] && bit_index < total_bits {
@@ -279,7 +304,7 @@ fn place_modules(version: usize, stream: &[u8]) -> QrMatrix {
                 }
             }
         }
-        right -= 2;
+        right = right.saturating_sub(2);
     }
 
     let mut best: Option<Grid> = None;
@@ -356,6 +381,7 @@ fn write_version(mods: &mut Grid, fixed: &mut Grid, size: usize, ver: u32) {
 
 /// The four ISO/IEC 18004 penalty rules; lower scans better.
 fn score_penalty(m: &Grid, size: usize) -> u64 {
+    const PAT: [bool; 7] = [true, false, true, true, true, false, true];
     let mut penalty = 0u64;
     for r in 0..size {
         let col: Vec<bool> = m.iter().map(|row| row[r]).collect();
@@ -383,7 +409,6 @@ fn score_penalty(m: &Grid, size: usize) -> u64 {
             }
         }
     }
-    const PAT: [bool; 7] = [true, false, true, true, true, false, true];
     let has_pattern = |line: &[bool], i: usize| -> bool {
         if line[i..i + 7] != PAT {
             return false;
@@ -404,15 +429,20 @@ fn score_penalty(m: &Grid, size: usize) -> u64 {
         }
     }
     let dark: usize = m.iter().map(|row| row.iter().filter(|x| **x).count()).sum();
-    let percent = (dark * 100) as f64 / (size * size) as f64;
-    penalty += ((percent - 50.0).abs() / 5.0).floor() as u64 * 10;
+    // TS: floor(|dark * 100 / total - 50| / 5) in floats. Integer form is exact: a float rounding
+    // error (~1e-13) can never cross an integer step, whose gap is at least 1 / (5 * total).
+    let total = size * size;
+    let steps = (dark * 100).abs_diff(50 * total) / (5 * total);
+    penalty += u64::try_from(steps).expect("at most 10 steps") * 10;
     penalty
 }
 
+/// Rendering options for [`qr_svg`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QrSvgOptions {
     /// Quiet-zone width in modules (spec minimum is 4).
     pub margin: usize,
+    /// SVG fill colour for dark modules.
     pub dark: String,
     /// `None` is a transparent background.
     pub light: Option<String>,
@@ -429,6 +459,10 @@ impl Default for QrSvgOptions {
 }
 
 /// Encode `text` and render a self-contained SVG string.
+///
+/// # Errors
+///
+/// Returns [`QrError`] when `text` does not fit in a version-10 symbol (see [`encode_qr`]).
 pub fn qr_svg(text: &str, opts: &QrSvgOptions) -> Result<String, QrError> {
     let QrMatrix { modules, size, .. } = encode_qr(text)?;
     let margin = opts.margin;
@@ -437,7 +471,8 @@ pub fn qr_svg(text: &str, opts: &QrSvgOptions) -> Result<String, QrError> {
     for (r, row) in modules.iter().enumerate() {
         for (c, dark) in row.iter().enumerate() {
             if *dark {
-                path.push_str(&format!("M{} {}h1v1h-1z", c + margin, r + margin));
+                write!(path, "M{} {}h1v1h-1z", c + margin, r + margin)
+                    .expect("writing to a String cannot fail");
             }
         }
     }

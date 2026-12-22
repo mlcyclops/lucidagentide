@@ -1,7 +1,10 @@
 //! Fleet lane status roll-up: attention-first ordering and wording shared by every surface.
 
 use std::collections::{BTreeSet, HashSet};
+use std::hash::BuildHasher;
 
+/// Attention-first order: what needs a human, then what is running, then what has settled. Every
+/// roll-up walks this, so the most urgent state is always shown first.
 pub const LANE_STATUS_ORDER: [&str; 8] = [
     "needs-approval",
     "awaiting-input",
@@ -13,6 +16,8 @@ pub const LANE_STATUS_ORDER: [&str; 8] = [
     "stopped",
 ];
 
+/// Wording for a known status, phrased to read after a count ("2 need approval"); `None` for an
+/// unknown status.
 pub fn lane_status_word(status: &str) -> Option<&'static str> {
     Some(match status {
         "needs-approval" => "need approval",
@@ -36,10 +41,14 @@ fn is_busy(status: &str) -> bool {
     matches!(status, "working" | "starting" | "likely-stuck")
 }
 
+/// The fields of a lane that decide which status a surface shows for it.
 #[derive(Debug, Clone, Default)]
 pub struct DisplayLane {
+    /// Engine status (`working`, `done`, ...).
     pub status: String,
+    /// Host-sent stuck verdict for a phone guest (TS `stuck === true`).
     pub stuck: bool,
+    /// Liveness verdict from turn progress (TS `progress.liveness.state`); `"stuck"` marks a stall.
     pub liveness_state: Option<String>,
 }
 
@@ -52,21 +61,29 @@ pub fn display_status(lane: &DisplayLane) -> String {
     }
 }
 
+/// A lane as seen by [`newly_stuck`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StuckLane {
+    /// Stable lane id, remembered between looks.
     pub id: String,
+    /// Engine status.
     pub status: String,
+    /// Liveness verdict from turn progress; `"stuck"` marks a stall.
     pub liveness_state: Option<String>,
 }
 
+/// Result of [`newly_stuck`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewlyStuck {
+    /// Ids that are likely stuck now: keep this set for the next look.
     pub now: BTreeSet<String>,
+    /// Lanes that became likely stuck since the last look, in snapshot order.
     pub fresh: Vec<StuckLane>,
 }
 
-/// Which lanes just became likely stuck, given the ids that were at the last look.
-pub fn newly_stuck(before: &HashSet<String>, lanes: &[StuckLane]) -> NewlyStuck {
+/// Which lanes just became likely stuck, given the ids that were at the last look. A lane that leaves
+/// the state and comes back counts again (a new stall).
+pub fn newly_stuck<S: BuildHasher>(before: &HashSet<String, S>, lanes: &[StuckLane]) -> NewlyStuck {
     let mut now = BTreeSet::new();
     let mut fresh = Vec::new();
     for l in lanes {
@@ -86,27 +103,42 @@ pub fn newly_stuck(before: &HashSet<String>, lanes: &[StuckLane]) -> NewlyStuck 
     NewlyStuck { now, fresh }
 }
 
+/// One state present in a snapshot, with the lanes in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneStatusCount {
+    /// The status these lanes share.
     pub status: String,
+    /// Number of lanes in this status (equals `names.len()`).
     pub count: usize,
+    /// Lane names, in snapshot order, for the hover and the summary line.
     pub names: Vec<String>,
+    /// This state blocks on a human: the caller may tint and animate it, and nothing else.
     pub attention: bool,
 }
 
+/// A lane snapshot rolled up for display by [`lane_rollup`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneRollup {
+    /// Present states in attention-first order, unknown states last.
     pub counts: Vec<LaneStatusCount>,
+    /// Some lane is waiting on a human.
     pub attention: bool,
+    /// Some lane has a turn running.
     pub busy: bool,
+    /// One-line summary, e.g. `"2 need approval, 1 working"`.
     pub summary: String,
+    /// One line per state, e.g. `"2 need approval: a, b"`.
     pub lines: Vec<String>,
 }
 
+/// A lane as seen by [`lane_rollup`].
 #[derive(Debug, Clone, Default)]
 pub struct RollupLane {
+    /// Engine (or display) status.
     pub status: String,
+    /// Display name; preferred label when non-empty.
     pub name: Option<String>,
+    /// Lane id; label fallback when the name is missing or empty.
     pub id: Option<String>,
 }
 
@@ -135,7 +167,7 @@ pub fn lane_rollup(lanes: &[RollupLane]) -> LaneRollup {
             .filter(|s| !LANE_STATUS_ORDER.contains(s)),
     );
 
-    let (mut counts, mut lines) = (Vec::new(), Vec::new());
+    let (mut counts, mut state_lines) = (Vec::new(), Vec::new());
     let (mut attention, mut busy) = (false, false);
     for status in ordered {
         let Some((_, names)) = by_status.iter().find(|(s, _)| *s == status) else {
@@ -145,7 +177,7 @@ pub fn lane_rollup(lanes: &[RollupLane]) -> LaneRollup {
         attention |= is_att;
         busy |= is_busy(status);
         let word = lane_status_word(status).unwrap_or(status);
-        lines.push(format!("{} {}: {}", names.len(), word, names.join(", ")));
+        state_lines.push(format!("{} {}: {}", names.len(), word, names.join(", ")));
         counts.push(LaneStatusCount {
             status: status.into(),
             count: names.len(),
@@ -169,6 +201,6 @@ pub fn lane_rollup(lanes: &[RollupLane]) -> LaneRollup {
         attention,
         busy,
         summary,
-        lines,
+        lines: state_lines,
     }
 }

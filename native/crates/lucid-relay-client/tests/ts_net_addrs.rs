@@ -1,8 +1,12 @@
-//! Port of desktop/collab/net_addrs.test.ts.
+//! Port of `desktop/collab/net_addrs.test.ts`.
 use lucid_relay_client::net_addrs::{
     BindAddress, BindKind, IpFamily, RawIface, classify_bind_addresses,
 };
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "builds a `RawIface`, whose `internal` field is a bool"
+)]
 fn iface(address: &str, family: &str, internal: bool) -> RawIface {
     RawIface {
         address: address.into(),

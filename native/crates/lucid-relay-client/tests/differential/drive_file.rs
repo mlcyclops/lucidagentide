@@ -9,6 +9,11 @@ use lucid_relay_client::support::{Fetch, HttpRequest, HttpResponse};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
+fn text(v: &Value) -> &str {
+    v.as_str()
+        .unwrap_or_else(|| panic!("fixture value {v} is not a string"))
+}
+
 struct Scripted {
     replies: Vec<Value>,
     calls: RefCell<Vec<HttpRequest>>,
@@ -27,12 +32,15 @@ impl Fetch for Scripted {
             .cloned()
             .unwrap_or(json!({"status": 500, "body": ""}));
         if let Some(msg) = r.get("reject") {
-            return Err(msg.as_str().unwrap().to_string());
+            return Err(text(msg).to_string());
         }
         Ok(HttpResponse {
-            status: r["status"].as_u64().unwrap() as u16,
+            status: r["status"]
+                .as_u64()
+                .and_then(|s| u16::try_from(s).ok())
+                .expect("fixture reply status is an HTTP status code (fits u16)"),
             headers: vec![],
-            body: r["body"].as_str().unwrap().to_string(),
+            body: text(&r["body"]).to_string(),
         })
     }
 }
@@ -42,8 +50,7 @@ fn record(req: &HttpRequest) -> Value {
         .headers
         .iter()
         .find(|(k, _)| k == "content-type")
-        .map(|(_, v)| v.as_str())
-        .unwrap_or("");
+        .map_or("", |(_, v)| v.as_str());
     let boundary = ct.find("boundary=lucidrelay").map(|i| {
         let rest = &ct[i + "boundary=".len()..];
         let end = rest
@@ -69,13 +76,16 @@ fn record(req: &HttpRequest) -> Value {
     })
 }
 
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     for (i, c) in cases.iter().enumerate() {
-        let f = c["fn"].as_str().unwrap();
+        let f = text(&c["fn"]);
         let input = &c["input"];
-        let s = |k: &str| input[k].as_str().unwrap();
+        let s = |k: &str| text(&input[k]);
         let mock = Scripted {
-            replies: c["replies"].as_array().unwrap().clone(),
+            replies: c["replies"]
+                .as_array()
+                .unwrap_or_else(|| panic!("case {i}: replies is not an array"))
+                .clone(),
             calls: RefCell::new(vec![]),
         };
         let res: Result<Value, String> = match f {
@@ -89,7 +99,7 @@ pub fn run(cases: &[Value]) {
                 .map(|v| json!(v))
                 .map_err(|e| e.to_string()),
             "updateRelayFile" => update_relay_file(s("token"), s("fileId"), s("content"), &mock)
-                .map(|_| Value::Null)
+                .map(|()| Value::Null)
                 .map_err(|e| e.to_string()),
             "shareRelayFile" => {
                 let role = if s("role") == "reader" {
@@ -98,7 +108,7 @@ pub fn run(cases: &[Value]) {
                     ShareRole::Writer
                 };
                 share_relay_file(s("token"), s("fileId"), s("email"), &mock, role)
-                    .map(|_| Value::Null)
+                    .map(|()| Value::Null)
                     .map_err(|e| e.to_string())
             }
             "ensureRelayFile" => ensure_relay_file(s("token"), s("name"), s("content"), &mock)
@@ -111,9 +121,9 @@ pub fn run(cases: &[Value]) {
             Err(m) => json!({ "error": true, "message": m }),
         };
         assert_eq!(got, c["output"], "drive_file {f} case {i}: output");
-        let reqs: Vec<Value> = mock.calls.borrow().iter().map(record).collect();
+        let recorded: Vec<Value> = mock.calls.borrow().iter().map(record).collect();
         assert_eq!(
-            Value::Array(reqs),
+            Value::Array(recorded),
             c["requests"],
             "drive_file {f} case {i}: requests"
         );

@@ -1,4 +1,4 @@
-//! Port of desktop/collab/drive_relay_codes.test.ts: link selection, append/cap, expiry, and PIN encryption
+//! Port of `desktop/collab/drive_relay_codes.test.ts`: link selection, append/cap, expiry, and PIN encryption
 //! at rest with fail-closed decryption.
 use lucid_relay_client::drive_relay_codes::{
     DEFAULT_CODE_TTL_MS, ReconnectLink, ReconnectOpts, ReconnectResolution, RelayCode, append_code,
@@ -7,6 +7,10 @@ use lucid_relay_client::drive_relay_codes::{
 };
 use serde_json::json;
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "fixture builder mirrors the TS RelayCode literal, whose `edit` field is a boolean"
+)]
 fn rc(ts: f64, room_id: &str, expiry_ms: f64, link: &str, edit: bool) -> RelayCode {
     RelayCode {
         ts,
@@ -17,13 +21,21 @@ fn rc(ts: f64, room_id: &str, expiry_ms: f64, link: &str, edit: bool) -> RelayCo
     }
 }
 
-fn link(link: &str, edit: bool) -> Option<ReconnectLink> {
-    Some(ReconnectLink {
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "expected-value builder mirrors the TS `{ link, edit }` literal"
+)]
+fn link(link: &str, edit: bool) -> ReconnectLink {
+    ReconnectLink {
         link: link.into(),
         edit,
-    })
+    }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "mirrors the TS opts literal `{ allowEdit, lastWasEdit, fullLink, viewLink }`"
+)]
 fn opts(
     allow_edit: bool,
     last_was_edit: bool,
@@ -42,7 +54,7 @@ fn opts(
 fn ts_drive_relay_codes_view_link_by_default() {
     assert_eq!(
         choose_reconnect_link(&opts(false, false, Some("F"), Some("V"))),
-        link("V", false)
+        Some(link("V", false))
     );
 }
 
@@ -50,7 +62,7 @@ fn ts_drive_relay_codes_view_link_by_default() {
 fn ts_drive_relay_codes_edit_link_when_the_share_is_an_edit_share() {
     assert_eq!(
         choose_reconnect_link(&opts(true, false, Some("F"), Some("V"))),
-        link("F", true)
+        Some(link("F", true))
     );
 }
 
@@ -58,7 +70,7 @@ fn ts_drive_relay_codes_edit_link_when_the_share_is_an_edit_share() {
 fn ts_drive_relay_codes_edit_link_when_the_last_session_link_was_edit() {
     assert_eq!(
         choose_reconnect_link(&opts(false, true, Some("F"), Some("V"))),
-        link("F", true)
+        Some(link("F", true))
     );
 }
 
@@ -66,7 +78,7 @@ fn ts_drive_relay_codes_edit_link_when_the_last_session_link_was_edit() {
 fn ts_drive_relay_codes_falls_back_to_whatever_link_exists_null_when_none() {
     assert_eq!(
         choose_reconnect_link(&opts(true, false, None, Some("V"))),
-        link("V", false)
+        Some(link("V", false))
     ); // wanted edit, only view exists
     assert_eq!(choose_reconnect_link(&ReconnectOpts::default()), None);
 }
@@ -81,7 +93,7 @@ fn ts_drive_relay_codes_appends_and_caps_to_the_newest_n() {
                 &format!("L{i}"),
                 false,
                 "r",
-                (i + 1) as f64,
+                f64::from(i + 1),
                 DEFAULT_CODE_TTL_MS,
             ),
             20,
@@ -258,7 +270,7 @@ fn ts_drive_relay_codes_empty_no_codes_or_an_unreadable_body() {
     );
 }
 
-/// Not a TS test: interop. A PIN envelope made by the TS (diff/drive_relay_codes.ts) decrypts in Rust.
+/// Not a TS test: interop. A PIN envelope made by the TS (`diff/drive_relay_codes.ts`) decrypts in Rust.
 #[test]
 fn envelope_fixture_from_ts_decrypts_in_rust() {
     let text = std::fs::read_to_string(concat!(

@@ -1,4 +1,4 @@
-//! Port of desktop/collab/fleet_status.test.ts.
+//! Port of `desktop/collab/fleet_status.test.ts`.
 use std::collections::{BTreeSet, HashSet};
 
 use lucid_relay_client::fleet_status::{
@@ -18,11 +18,15 @@ fn statuses(r: &LaneRollup) -> Vec<&str> {
     r.counts.iter().map(|c| c.status.as_str()).collect()
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "builds the expected `LaneStatusCount`, whose `attention` field is a bool"
+)]
 fn count(status: &str, n: usize, names: &[&str], attention: bool) -> LaneStatusCount {
     LaneStatusCount {
         status: status.into(),
         count: n,
-        names: names.iter().map(|s| s.to_string()).collect(),
+        names: names.iter().map(ToString::to_string).collect(),
         attention,
     }
 }

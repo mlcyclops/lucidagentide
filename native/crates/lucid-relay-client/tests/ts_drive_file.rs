@@ -1,4 +1,4 @@
-//! Port of desktop/collab/drive_file.test.ts: the Drive REST client over a mock fetch.
+//! Port of `desktop/collab/drive_file.test.ts`: the Drive REST client over a mock fetch.
 use lucid_relay_client::drive_file::{
     ShareRole, create_relay_file, ensure_relay_file, find_relay_file, read_relay_file,
     share_relay_file, update_relay_file,

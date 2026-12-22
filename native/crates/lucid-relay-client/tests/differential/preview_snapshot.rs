@@ -12,7 +12,7 @@ fn num(v: &Value) -> f64 {
         Some("-Infinity") => f64::NEG_INFINITY,
         Some("-0") => -0.0,
         Some(t) => panic!("unknown tag {t}"),
-        None => v.as_f64().unwrap(),
+        None => v.as_f64().expect("fixture number is an f64"),
     }
 }
 
@@ -20,9 +20,9 @@ fn same(a: f64, b: f64) -> bool {
     (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
 }
 
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     for (i, c) in cases.iter().enumerate() {
-        let f = c["fn"].as_str().unwrap();
+        let f = c["fn"].as_str().expect("case.fn is a string");
         let inp = &c["input"];
         let out = &c["output"];
         let ctx = format!("preview_snapshot {f} case {i}: input {inp}");

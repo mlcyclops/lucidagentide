@@ -2,47 +2,70 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::fmt;
 use std::rc::Rc;
 
+/// An SDP description, the plain-data shape of `RTCSessionDescriptionInit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SdpDescription {
     /// TS `type`: "offer" or "answer".
     pub kind: String,
+    /// The opaque SDP blob.
     pub sdp: String,
 }
 
+/// One ICE candidate, trickled as gathered; the plain-data subset of `RTCIceCandidateInit`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IceCandidate {
+    /// The `candidate:` attribute line.
     pub candidate: String,
+    /// Media stream identification tag the candidate belongs to, when known.
     pub sdp_mid: Option<String>,
+    /// Index of the `m=` line the candidate belongs to, when known.
     pub sdp_m_line_index: Option<i64>,
+    /// ICE username fragment that scopes the candidate to one ICE session.
     pub username_fragment: Option<String>,
 }
 
+/// A message the two peers exchange over the untrusted signaling channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SignalMessage {
+    /// An offer or answer.
     Sdp(SdpDescription),
+    /// A trickled ICE candidate.
     Ice(IceCandidate),
+    /// The sender is leaving; the peer tears the connection down.
     Bye,
 }
 
+/// Whether `m` carries an SDP offer or answer.
 pub fn is_sdp(m: &SignalMessage) -> bool {
     matches!(m, SignalMessage::Sdp(_))
 }
 
+/// Whether `m` carries an ICE candidate.
 pub fn is_ice(m: &SignalMessage) -> bool {
     matches!(m, SignalMessage::Ice(_))
 }
 
+/// The transport-agnostic channel the WebRTC transport drives: the relay in production, a loopback in tests.
 pub trait SignalingChannel {
+    /// Send `msg` to the peer; a no-op after [`close`](Self::close).
     fn send(&mut self, msg: SignalMessage);
+    /// Register the handler for messages from the peer, replacing any earlier one.
     fn on_message(&mut self, cb: Box<dyn FnMut(SignalMessage)>);
+    /// Stop sending and delivering for good.
     fn close(&mut self);
 }
 
+/// Which end of a [`LoopbackSignaling`] hub an endpoint is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Side {
+    /// The first endpoint; its messages go to `B`.
     A,
+    /// The second endpoint; its messages go to `A`.
     B,
 }
 
@@ -72,11 +95,23 @@ pub struct LoopbackSignaling {
     hub: Rc<RefCell<Hub>>,
 }
 
+impl fmt::Debug for LoopbackSignaling {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let h = self.hub.borrow();
+        f.debug_struct("LoopbackSignaling")
+            .field("closed", &h.closed)
+            .field("queued", &h.queue.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl LoopbackSignaling {
+    /// An open hub with no handlers and nothing queued.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// The endpoint for `side`; endpoints share this hub, so closing one closes both.
     pub fn endpoint(&self, side: Side) -> LoopbackEndpoint {
         LoopbackEndpoint {
             hub: self.clone(),
@@ -107,6 +142,8 @@ impl LoopbackSignaling {
     }
 }
 
+/// One end of a [`LoopbackSignaling`] hub.
+#[derive(Debug)]
 pub struct LoopbackEndpoint {
     hub: LoopbackSignaling,
     side: Side,
@@ -144,6 +181,16 @@ pub struct RelaySignaling {
     closed: bool,
 }
 
+impl fmt::Debug for RelaySignaling {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelaySignaling")
+            .field("target_peer", &self.target_peer)
+            .field("has_handler", &self.cb.is_some())
+            .field("closed", &self.closed)
+            .finish_non_exhaustive()
+    }
+}
+
 impl RelaySignaling {
     /// `send_signal` puts a signal on the wire to `target_peer` (host = 0).
     pub fn new(send_signal: SendSignal, target_peer: u32) -> Self {
@@ -155,6 +202,7 @@ impl RelaySignaling {
         }
     }
 
+    /// The relay peer id this channel sends to (host = 0).
     pub fn peer(&self) -> u32 {
         self.target_peer
     }

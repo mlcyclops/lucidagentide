@@ -1,6 +1,6 @@
-//! Port of desktop/collab/relay_presence.test.ts (4 tests). The Rust port drains on `flush()` (API.md),
-//! which every TS test already awaits after each hook. The fourth TS test also starts a real relay_server
-//! WebSocket broker; that half is not portable here (see tests/MAPPING_relay_presence.md).
+//! Port of `desktop/collab/relay_presence.test.ts` (4 tests). The Rust port drains on `flush()` (API.md),
+//! which every TS test already awaits after each hook. The fourth TS test also starts a real `relay_server`
+//! WebSocket broker; that half is not portable here (see `tests/MAPPING_relay_presence.md`).
 use lucid_relay_client::relay_presence::{
     FirestoreRelayPresence, FirestoreRelayPresenceConfig, OnLog, RelayPresenceActivity,
     RelayPresenceHooks, RelayPresencePrincipal, RelayPresenceRole, hash_relay_room_id,
@@ -17,7 +17,10 @@ struct Recording(Arc<Mutex<Vec<HttpRequest>>>);
 
 impl Fetch for Recording {
     fn fetch(&self, req: &HttpRequest) -> Result<HttpResponse, String> {
-        self.0.lock().unwrap().push(req.clone());
+        self.0
+            .lock()
+            .expect("request log lock poisoned")
+            .push(req.clone());
         if req.url.starts_with("http://metadata.google.internal/") {
             return Ok(HttpResponse {
                 status: 200,
@@ -105,14 +108,18 @@ fn decode_uri_component(s: &str) -> String {
 
 /// `Date.parse` for the `YYYY-MM-DDTHH:MM:SS.mmmZ` form `toISOString` produces.
 fn iso_ms(s: &str) -> i64 {
-    let n = |r: std::ops::Range<usize>| s[r].parse::<i64>().unwrap();
-    let (y, m, d) = (n(0..4), n(5..7), n(8..10));
+    let num = |range: std::ops::Range<usize>| {
+        s[range.clone()]
+            .parse::<i64>()
+            .unwrap_or_else(|_| panic!("ISO timestamp {s}: bad number at {range:?}"))
+    };
+    let (y, m, day) = (num(0..4), num(5..7), num(8..10));
     let y2 = if m <= 2 { y - 1 } else { y };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;
-    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + day - 1;
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    ((days * 24 + n(11..13)) * 60 + n(14..16)) * 60_000 + n(17..19) * 1000 + n(20..23)
+    ((days * 24 + num(11..13)) * 60 + num(14..16)) * 60_000 + num(17..19) * 1000 + num(20..23)
 }
 
 fn collect_keys(v: &Value, keys: &mut Vec<String>) {
@@ -143,9 +150,13 @@ fn ts_relay_presence_hashes_a_room_id_to_the_stable_prefixed_sha_256_document_id
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "1:1 port of one TS test; splitting it would diverge from the source being pinned"
+)]
 fn ts_relay_presence_serializes_only_the_exact_schema_and_records_lifecycle_transitions_with() {
     let now = Arc::new(AtomicI64::new(iso_ms("2026-07-17T12:00:00.000Z")));
-    let clock_now = now.clone();
+    let clock_now = Arc::clone(&now);
     let requests = Arc::new(Mutex::new(Vec::new()));
     let mut presence = FirestoreRelayPresence::new(
         FirestoreRelayPresenceConfig {
@@ -155,7 +166,7 @@ fn ts_relay_presence_serializes_only_the_exact_schema_and_records_lifecycle_tran
             now: Some(Arc::new(move || clock_now.load(Ordering::SeqCst))),
             ..config("test-project")
         },
-        Box::new(Recording(requests.clone())),
+        Box::new(Recording(Arc::clone(&requests))),
     )
     .expect("valid config");
     let raw_room_id = "raw-room-id-must-never-leave-memory";
@@ -348,10 +359,10 @@ fn ts_relay_presence_swallows_firestore_adc_failures_so_authenticated_admission_
     // and reports exactly one aggregate after the drain. The relay_server half (a real WebSocket host is
     // admitted with auth-ok and its socket stays OPEN) needs relay_server.ts and is not ported.
     let aggregates = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let sink = aggregates.clone();
+    let sink = Arc::clone(&aggregates);
     let on_log: OnLog = Box::new(move |_message: &str, detail: Option<&Value>| {
         sink.lock()
-            .unwrap()
+            .expect("aggregate sink lock poisoned")
             .push(detail.cloned().unwrap_or(Value::Null));
     });
     let mut presence = FirestoreRelayPresence::new(

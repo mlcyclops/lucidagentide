@@ -1,12 +1,25 @@
 //! In-memory cache of the pushed relay auth token, expired early by a skew.
 
 use crate::support::{Clock, system_clock};
+use std::fmt;
 
+/// Holds the relay auth token the app last pushed, so connects can attach it until it nears expiry.
 pub struct RelayTokenCache {
     token: Option<String>,
     expires_at: i64,
     now: Clock,
     skew_ms: i64,
+}
+
+/// Redacts the token: debug output shows only whether one is cached.
+impl fmt::Debug for RelayTokenCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelayTokenCache")
+            .field("has_token", &self.token.is_some())
+            .field("expires_at", &self.expires_at)
+            .field("skew_ms", &self.skew_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 impl RelayTokenCache {
@@ -30,6 +43,7 @@ impl RelayTokenCache {
         self.expires_at = expires_at;
     }
 
+    /// Forgets the token, so `get` returns `None` until the next `set`.
     pub fn clear(&mut self) {
         self.token = None;
         self.expires_at = 0;
@@ -44,6 +58,7 @@ impl RelayTokenCache {
         Some(t.clone())
     }
 
+    /// Whether `get` would return a token right now.
     pub fn present(&self) -> bool {
         self.get().is_some()
     }

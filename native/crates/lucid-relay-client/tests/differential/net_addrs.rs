@@ -39,7 +39,7 @@ fn from_json(v: &Value) -> Vec<BindAddress> {
         .collect()
 }
 
-pub fn run(cases: &[Value]) {
+pub(crate) fn run(cases: &[Value]) {
     for (i, c) in cases.iter().enumerate() {
         let f = c["fn"].as_str().expect("fn");
         let want = &c["output"];

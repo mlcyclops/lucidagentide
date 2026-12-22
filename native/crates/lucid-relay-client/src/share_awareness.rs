@@ -1,16 +1,26 @@
 //! The trusted awareness preamble telling the agent how many remote guests are watching.
 
+/// How many remote guests watch a shared session, split by access level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShareCounts {
+    /// Guests who can only watch.
     pub view: i64,
+    /// Guests who can drive the session.
     pub edit: i64,
 }
 
 /// Reduce a roster to access counts (anything that is not an edit guest counts as view-only).
+///
+/// # Panics
+///
+/// Panics if the roster holds more than `i64::MAX` entries, which no slice can.
+#[must_use]
 pub fn access_counts(access: &[Option<&str>]) -> ShareCounts {
-    let edit = access.iter().filter(|a| **a == Some("edit")).count() as i64;
+    let edit = i64::try_from(access.iter().filter(|a| **a == Some("edit")).count())
+        .expect("a slice length fits in i64");
+    let total = i64::try_from(access.len()).expect("a slice length fits in i64");
     ShareCounts {
-        view: access.len() as i64 - edit,
+        view: total - edit,
         edit,
     }
 }

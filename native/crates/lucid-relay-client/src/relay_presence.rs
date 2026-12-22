@@ -7,11 +7,15 @@ use crate::support::{
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
+/// Which side of a relay room a connection plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RelayPresenceRole {
+    /// The connection that created the room and owns its session.
     Host,
+    /// A peer that joined an existing room.
     Guest,
 }
 
@@ -24,9 +28,13 @@ impl RelayPresenceRole {
     }
 }
 
+/// Kind of traffic seen on a connection; each kind is throttled separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RelayPresenceActivity {
+    /// A keep-alive ping; counted in the session's `heartbeatCount`.
     Heartbeat,
+    /// A binary data frame; refreshes last-seen times only.
     Binary,
 }
 
@@ -42,21 +50,36 @@ impl RelayPresenceActivity {
 /// Authenticated identity retained by the relay only. `user_agent` is never serialized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayPresencePrincipal {
+    /// Firebase user id, written as the participant's `uid`.
     pub uid: String,
+    /// Account email, written as the participant's `email`.
     pub email: String,
+    /// Whether the account holds the admin claim.
     pub admin: bool,
+    /// Whether the account has a paid premium plan.
     pub premium: bool,
+    /// Premium after admin and trial grants are applied (`effectivePremium`).
     pub effective_premium: bool,
+    /// Client user agent; kept in memory only, never written to Firestore.
     pub user_agent: String,
 }
 
+/// Lifecycle callbacks the relay fires for each room. Implementations must never fail the relay:
+/// every hook is fail-soft.
 pub trait RelayPresenceHooks {
+    /// A host opened a new room; starts a fresh session record.
     fn host_started(&mut self, room_id: &str, host: &RelayPresencePrincipal);
+    /// A host reconnected to a room still open; the session becomes active again.
     fn host_reclaimed(&mut self, room_id: &str, host: &RelayPresencePrincipal);
+    /// The host dropped and the room entered its reconnect grace period.
     fn host_grace(&mut self, room_id: &str);
+    /// The room closed; open participants are marked left and the session is finalized.
     fn host_closed(&mut self, room_id: &str);
+    /// A guest joined as `peer_id`; re-joining the same peer id replaces its record in place.
     fn guest_joined(&mut self, room_id: &str, peer_id: u32, guest: &RelayPresencePrincipal);
+    /// The guest `peer_id` left; ignored when it already left or never joined.
     fn guest_left(&mut self, room_id: &str, peer_id: u32);
+    /// Traffic from one connection, throttled per room, role, peer and kind.
     fn activity(
         &mut self,
         room_id: &str,
@@ -64,22 +87,52 @@ pub trait RelayPresenceHooks {
         peer_id: u32,
         kind: RelayPresenceActivity,
     );
+    /// Sends every queued write. Hooks only enqueue; the default does nothing.
     fn flush(&mut self) {}
 }
 
+/// Log sink: a message plus optional structured detail.
 pub type OnLog = Box<dyn FnMut(&str, Option<&Value>)>;
 
+/// Settings for [`FirestoreRelayPresence::new`]; `None` takes the TS default.
 pub struct FirestoreRelayPresenceConfig {
+    /// Google Cloud project holding the Firestore database; must be non-blank.
     pub project_id: String,
+    /// Firestore database id; blank or `None` means `(default)`.
     pub database_id: Option<String>,
+    /// Days a document lives after its session ends (`expireAt`); default 30, must be positive.
     pub retention_days: Option<f64>,
+    /// Most rooms with an unsent write; the oldest is dropped beyond this. Default 128, must be positive.
     pub max_pending_rooms: Option<usize>,
+    /// Minimum gap between recorded activity of one kind on one connection; default 30 000.
     pub activity_throttle_ms: Option<f64>,
+    /// Timeout for each metadata and Firestore request; default 5 000, must be positive.
     pub request_timeout_ms: Option<f64>,
+    /// GCE metadata endpoint that issues the access token; blank means the standard one.
     pub metadata_token_url: Option<String>,
+    /// Firestore REST base URL; blank means the public endpoint. Trailing slashes are dropped.
     pub firestore_url: Option<String>,
+    /// Millisecond clock; defaults to the system clock.
     pub now: Option<Clock>,
+    /// Receives aggregated write-failure reports.
     pub on_log: Option<OnLog>,
+}
+
+impl fmt::Debug for FirestoreRelayPresenceConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FirestoreRelayPresenceConfig")
+            .field("project_id", &self.project_id)
+            .field("database_id", &self.database_id)
+            .field("retention_days", &self.retention_days)
+            .field("max_pending_rooms", &self.max_pending_rooms)
+            .field("activity_throttle_ms", &self.activity_throttle_ms)
+            .field("request_timeout_ms", &self.request_timeout_ms)
+            .field("metadata_token_url", &self.metadata_token_url)
+            .field("firestore_url", &self.firestore_url)
+            .field("now", &self.now.as_ref().map(|_| "<clock>"))
+            .field("on_log", &self.on_log.as_ref().map(|_| "<fn>"))
+            .finish()
+    }
 }
 
 /// Display text equals the TS `Error.message`.
@@ -141,6 +194,8 @@ struct PendingWrite {
     terminal: bool,
 }
 
+/// Firestore-backed [`RelayPresenceHooks`]: one `remote_sessions` document per room, keyed by the
+/// room id hash.
 pub struct FirestoreRelayPresence {
     project_id: String,
     database_id: String,
@@ -162,24 +217,60 @@ pub struct FirestoreRelayPresence {
     dropped_writes: u64,
 }
 
+/// Counts only: room ids and the access token stay out of debug output.
+impl fmt::Debug for FirestoreRelayPresence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FirestoreRelayPresence")
+            .field("project_id", &self.project_id)
+            .field("database_id", &self.database_id)
+            .field("firestore_url", &self.firestore_url)
+            .field("sessions", &self.sessions.len())
+            .field("pending", &self.pending.len())
+            .field("has_token", &self.token.is_some())
+            .field("failed_writes", &self.failed_writes)
+            .field("dropped_writes", &self.dropped_writes)
+            .finish_non_exhaustive()
+    }
+}
+
+/// JS number of an integer millisecond value. Values past 2^53 round, exactly as in the TS.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::as_conversions,
+    reason = "ports JS number semantics: i64 -> f64 rounds like the TS arithmetic"
+)]
+fn js_num(n: i64) -> f64 {
+    n as f64
+}
+
+/// f64 -> i64 toward zero; `as` saturates out-of-range values and maps NaN to 0.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::as_conversions,
+    reason = "truncation toward zero is the ported TS behavior (new Date(x), ms arithmetic)"
+)]
+fn trunc_i64(x: f64) -> i64 {
+    x as i64
+}
+
 /// Stable Firestore document id. The raw room id never leaves the process.
 pub fn hash_relay_room_id(room_id: &str) -> String {
     let digest = Sha256::digest(room_id.as_bytes());
     let mut hex = String::with_capacity(71);
     hex.push_str("sha256:");
     for b in digest {
-        hex.push_str(&format!("{b:02x}"));
+        write!(hex, "{b:02x}").expect("writing to a String cannot fail");
     }
     hex
 }
 
 fn timestamp(ms: f64) -> Option<Value> {
     // `new Date(value)` truncates toward zero; `toISOString` throws outside its range.
-    iso_from_ms(ms.trunc() as i64).map(|t| json!({ "timestampValue": t }))
+    iso_from_ms(trunc_i64(ms.trunc())).map(|t| json!({ "timestampValue": t }))
 }
 
 fn ts(ms: i64) -> Result<Value, ()> {
-    timestamp(ms as f64).ok_or(())
+    timestamp(js_num(ms)).ok_or(())
 }
 
 fn identity_fields(i: &RelayPresencePrincipal) -> Map<String, Value> {
@@ -231,7 +322,7 @@ fn serialize_session(s: &Session, retention_ms: f64) -> Result<Value, ()> {
     f.insert("lastSeenAt".into(), ts(s.last_seen_at)?);
     f.insert(
         "expireAt".into(),
-        timestamp(expiry_base as f64 + retention_ms).ok_or(())?,
+        timestamp(js_num(expiry_base) + retention_ms).ok_or(())?,
     );
     f.insert("guestActiveCount".into(), int(active));
     f.insert("guestPeakCount".into(), int(s.guest_peak_count));
@@ -248,6 +339,13 @@ fn serialize_session(s: &Session, retention_ms: f64) -> Result<Value, ()> {
 }
 
 impl FirestoreRelayPresence {
+    /// Validates `config` and builds an idle writer; nothing is sent until [`RelayPresenceHooks::flush`].
+    ///
+    /// # Errors
+    ///
+    /// [`PresenceError`] with the TS message when the project id is blank, `retention_days` or
+    /// `request_timeout_ms` is not a positive finite number, `max_pending_rooms` is 0, or
+    /// `activity_throttle_ms` is negative or not finite.
     pub fn new(
         config: FirestoreRelayPresenceConfig,
         fetch: Box<dyn Fetch>,
@@ -309,6 +407,17 @@ impl FirestoreRelayPresence {
         })
     }
 
+    /// Request timeout as whole milliseconds; validated positive and finite in `new`.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::as_conversions,
+        reason = "fractional timeouts truncate (huge ones saturate), matching the TS setTimeout delay"
+    )]
+    fn timeout_ms(&self) -> u64 {
+        self.request_timeout_ms as u64
+    }
+
     /// Fail-soft wrapper: a failing operation is counted, never surfaced to the hook caller.
     fn soft(&mut self, op: impl FnOnce(&mut Self) -> Result<(), ()>) {
         if op(self).is_err() {
@@ -364,7 +473,7 @@ impl FirestoreRelayPresence {
                 ("content-type".into(), "application/json".into()),
             ],
             body: Some(json!({ "fields": write.fields }).to_string()),
-            timeout_ms: Some(self.request_timeout_ms as u64),
+            timeout_ms: Some(self.timeout_ms()),
         };
         let resp = self.fetch.fetch(&req).map_err(|_| ())?;
         if resp.ok() { Ok(()) } else { Err(()) }
@@ -379,7 +488,7 @@ impl FirestoreRelayPresence {
         }
         let req = HttpRequest {
             headers: vec![("metadata-flavor".into(), "Google".into())],
-            timeout_ms: Some(self.request_timeout_ms as u64),
+            timeout_ms: Some(self.timeout_ms()),
             ..HttpRequest::get(&self.metadata_token_url)
         };
         let resp = self.fetch.fetch(&req).map_err(|_| ())?;
@@ -397,7 +506,7 @@ impl FirestoreRelayPresence {
             .get("expires_in")
             .and_then(Value::as_f64)
             .unwrap_or(300.0);
-        let refresh_at = now + ((expires_sec - 60.0).max(1.0) * 1000.0) as i64;
+        let refresh_at = now + trunc_i64((expires_sec - 60.0).max(1.0) * 1000.0);
         self.token = Some((access.clone(), refresh_at));
         Ok(access)
     }
@@ -509,11 +618,13 @@ impl RelayPresenceHooks for FirestoreRelayPresence {
                     }
                     x.last_seen_at = now;
                     x.guest_join_count += 1;
-                    let active = x
-                        .participants
-                        .iter()
-                        .filter(|(_, p)| p.left_at.is_none())
-                        .count() as i64;
+                    let active = i64::try_from(
+                        x.participants
+                            .iter()
+                            .filter(|(_, p)| p.left_at.is_none())
+                            .count(),
+                    )
+                    .expect("participant count fits in i64");
                     x.guest_peak_count = x.guest_peak_count.max(active);
                 }
                 _ => return Ok(()),
@@ -562,7 +673,7 @@ impl RelayPresenceHooks for FirestoreRelayPresence {
             }
             let key = format!("{room_id}\0{}\0{peer_id}\0{}", role.as_str(), kind.as_str());
             if let Some(prev) = s.last_activity.get(&key)
-                && ((now - prev) as f64) < throttle
+                && js_num(now - prev) < throttle
             {
                 return Ok(());
             }
@@ -587,15 +698,24 @@ impl RelayPresenceHooks for FirestoreRelayPresence {
     }
 }
 
+/// Outcome of [`relay_presence_from_env`]: the writer when telemetry is on, plus a log line.
+#[derive(Debug)]
 pub struct RelayPresenceEnvResult {
+    /// The Firestore writer, or `None` when telemetry is off.
     pub presence: Option<FirestoreRelayPresence>,
+    /// One-line startup summary of the telemetry mode.
     pub summary: String,
 }
 
 /// Telemetry is off unless explicitly selected. Bad telemetry config disables only telemetry (an error
 /// here, never an open relay).
-pub fn relay_presence_from_env(
-    env: &HashMap<String, String>,
+///
+/// # Errors
+///
+/// [`PresenceError`] when `RELAY_TELEMETRY` names a mode other than `off` or `firestore`, or when
+/// the Firestore settings fail [`FirestoreRelayPresence::new`] validation.
+pub fn relay_presence_from_env<S: std::hash::BuildHasher>(
+    env: &HashMap<String, String, S>,
     fetch: Box<dyn Fetch>,
     on_log: Option<OnLog>,
 ) -> Result<RelayPresenceEnvResult, PresenceError> {

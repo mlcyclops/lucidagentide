@@ -3,15 +3,22 @@
 
 use crate::support::js_trim;
 
+/// A modifier held while the key is pressed, as Electron's `sendInputEvent` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyModifier {
+    /// Ctrl (aliases `ctrl`, `control`).
     Control,
+    /// Alt (aliases `alt`, `option`).
     Alt,
+    /// Shift.
     Shift,
+    /// Cmd on macOS, the Windows key elsewhere (aliases `meta`, `cmd`, `command`, `super`, `win`).
     Meta,
 }
 
 impl KeyModifier {
+    /// The lowercase Electron modifier name (`"control"`, `"alt"`, `"shift"`, `"meta"`).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Control => "control",
@@ -22,9 +29,12 @@ impl KeyModifier {
     }
 }
 
+/// A parsed combo ready for Electron input events.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyCombo {
+    /// Electron `keyCode`: a canonical named key (`"Escape"`), `F1`..`F24`, or the single character given.
     pub key_code: String,
+    /// Deduplicated modifiers in Control, Alt, Shift, Meta order.
     pub modifiers: Vec<KeyModifier>,
 }
 
@@ -84,14 +94,20 @@ const CANONICAL_KEYS: [&str; 15] = [
     "Up",
 ];
 
+/// The key names quoted in the unknown-key error: canonical names, then the F-key and character forms.
 pub fn supported_key_names() -> Vec<String> {
-    let mut v: Vec<String> = CANONICAL_KEYS.iter().map(|s| s.to_string()).collect();
+    let mut v: Vec<String> = CANONICAL_KEYS.iter().copied().map(String::from).collect();
     v.push("F1 to F24".into());
     v.push("any single character".into());
     v
 }
 
-/// `Err(message)` is the TS `{ error }` result.
+/// Parse a combo such as `"Control+a"`, `"Shift+Tab"` or `"Escape"`; a trailing `+` is the plus key itself.
+///
+/// # Errors
+///
+/// Returns the TS `{ error }` message when the input is empty, longer than 60 UTF-16 units,
+/// has no key, or names an unknown modifier or key (fail-closed).
 pub fn parse_key_combo(input: &str) -> Result<KeyCombo, String> {
     let raw = js_trim(input);
     if raw.is_empty() {
