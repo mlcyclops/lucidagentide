@@ -180,10 +180,10 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     let view = (boards.as_ref(), current.as_str());
     let keys: Vec<&str> = live.iter().map(|a| a.key.as_str()).collect();
     let board = find_board(view.0, view.1);
-    let shown: Vec<&Lane> = agents_on(board, &keys)
-        .iter()
-        .filter_map(|k| st.lanes.iter().find(|l| &l.id == k))
-        .collect();
+    // The board decides which cards show, the grid order decides where (`applyOrder` filters
+    // `layout.order` by the shown set), so cards never follow the board's own order.
+    let on = agents_on(board, &keys);
+    let shown: Vec<&Lane> = st.lanes.iter().filter(|l| on.contains(&l.id)).collect();
     // `paintEmpty`: an open New agent form hides the empty text.
     let empty = if f.spawn.is_open() {
         None

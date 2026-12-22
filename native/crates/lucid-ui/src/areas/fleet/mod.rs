@@ -75,6 +75,8 @@ struct Fleet {
     lanes: lane::Lanes,
     /// Spin-up walkers over starting lanes.
     spinups: activate::spinup::Spinups,
+    /// When the area was last drawn, to tell a return from another area.
+    drawn_at: Option<f64>,
 }
 
 #[derive(Debug, Default)]
@@ -156,7 +158,8 @@ impl FleetArea {
             self.fleet
                 .acts
                 .keep_drained(&mut st, asked, self.fleet.last.as_ref());
-            self.fleet.lanes.status_landed();
+            self.fleet.lanes.status_landed(Some(asked));
+            dock::status_landed(&mut self.fleet, &st.lanes);
             self.fleet.last = Some(st);
             self.fleet.offline = false;
         }
@@ -176,6 +179,19 @@ impl Area for FleetArea {
             EVERYTHING.clone_into(&mut self.fleet.current);
         }
         let now = ui.input(|i| i.time);
+        // Back from another area: nothing polled meanwhile, so the last cards may be stale.
+        // Electron builds the dock fresh and shows no cards until a poll answers; do the same.
+        // A shown area repaints at least every POLL, so a longer gap means it was hidden.
+        if self
+            .fleet
+            .drawn_at
+            .is_some_and(|t| now - t > 2.0 * POLL.as_secs_f64())
+        {
+            self.fleet.last = None;
+            self.fleet.offline = false;
+            self.fleet.status_at = None;
+        }
+        self.fleet.drawn_at = Some(now);
         self.poll(now, ctx);
         self.land();
         if self.fleet.spawn.pump(now, ctx) {
@@ -196,6 +212,9 @@ impl Area for FleetArea {
             self.agents.lanes_loaded = agents::LanesLoaded::Yes;
         }
         self.agents.ui(ui, ctx, self.fleet.last.as_ref());
+        if let Some(lane) = self.agents.take_reveal() {
+            dock::reveal(&mut self.fleet, &lane);
+        }
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {
             dock::pill(ui, ctx.palette(), &mut self.fleet);

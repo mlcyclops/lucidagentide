@@ -48,6 +48,8 @@ enum Act {
 /// gutter "+", `drag` starts a drag.
 #[derive(Debug, Clone, Copy)]
 struct Press {
+    /// The diff the press was on (`Open::shown`).
+    shown: u64,
     at: (usize, usize, usize),
     shift: bool,
     plus: bool,
@@ -283,7 +285,7 @@ fn diff_row(
         painter.rect_filled(rect, 0, c(p, "accent").gamma_multiply(0.22));
     }
     let body = Rect::from_min_max(rect.min + vec2(PLUS_W + 4.0, 0.0), rect.max);
-    let row_id = ui.scope_id().with(("dnr-row", hi, ri));
+    let row_id = ui.scope_id().with(("dnr-row", op.shown, hi, ri));
     let resp = ui.interact(body, row_id, Sense::CLICK | Sense::DRAG);
     let font = FontId::monospace(11.5);
     let y = rect.center().y;
@@ -307,6 +309,7 @@ fn diff_row(
     let shift = ui.input(|i| i.modifiers.shift);
     if resp.drag_started() && shift {
         acts.push(Act::Press(Press {
+            shown: op.shown,
             at,
             shift,
             plus: false,
@@ -314,6 +317,7 @@ fn diff_row(
         }));
     } else if resp.clicked() {
         acts.push(Act::Press(Press {
+            shown: op.shown,
             at,
             shift,
             plus: false,
@@ -352,7 +356,7 @@ fn gutter(
     let key_here = op.key_row == Some((fi, hi, ri));
     if hovered || key_here || ri == 0 {
         let plus_rect = Rect::from_min_size(rect.min, vec2(PLUS_W, ROW_H));
-        let id = plus_id(at);
+        let id = plus_id(op.shown, at);
         let plus = ui.interact(plus_rect, id, Sense::click_and_drag());
         plus.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add a note on this line"));
         let on = plus.hovered() || plus.has_focus();
@@ -384,6 +388,7 @@ fn gutter(
         }
         if plus.drag_started() {
             acts.push(Act::Press(Press {
+                shown: op.shown,
                 at,
                 shift,
                 plus: true,
@@ -391,6 +396,7 @@ fn gutter(
             }));
         } else if plus.clicked() {
             acts.push(Act::Press(Press {
+                shown: op.shown,
                 at,
                 shift,
                 plus: true,
@@ -401,8 +407,8 @@ fn gutter(
 }
 
 /// The id of row `at`'s gutter "+", the same in every scope.
-fn plus_id(at: (usize, usize, usize)) -> Id {
-    Id::unique(("dnr-plus", at))
+fn plus_id(shown: u64, at: (usize, usize, usize)) -> Id {
+    Id::unique(("dnr-plus", shown, at))
 }
 
 /// The next or previous row's "+" across hunks and files, as Up and Down walk every "+".
@@ -503,7 +509,8 @@ fn note_box(ui: &mut Ui, p: &Palette, o: &mut Open, loc: &str, acts: &mut Vec<Ac
 fn draft_field(ui: &mut Ui, o: &mut Open, label: &str, hint: Option<&str>, acts: &mut Vec<Act>) {
     let id = ui.scope_id().with("dnr-input");
     if ui.memory(|m| m.has_focus(id))
-        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+        // `consume_key` with no modifiers also matches Shift held: Shift+Enter is a new line.
+        && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter))
     {
         acts.push(Act::SaveBox);
     }
@@ -650,7 +657,7 @@ fn apply(ui: &Ui, ctx: &AreaCtx<'_>, rv: &mut Review, a: Act) {
             let Some(o) = &mut rv.open else { return };
             if let Some(next) = step_row(o, at, dir) {
                 o.key_row = Some(next);
-                ui.memory_mut(|m| m.request_focus(plus_id(next)));
+                ui.memory_mut(|m| m.request_focus(plus_id(o.shown, next)));
             }
         }
         Act::Delete(id) => {
@@ -709,13 +716,14 @@ fn apply(ui: &Ui, ctx: &AreaCtx<'_>, rv: &mut Review, a: Act) {
 /// A press on a row picks it, Shift extends; a "+" press opens the box, a drag starts one.
 fn on_press(rv: &mut Review, press: Press) {
     let Press {
+        shown,
         at: (f, h, r),
         shift,
         plus,
         drag,
     } = press;
     let Some(o) = &mut rv.open else { return };
-    if matches!(o.note_box, Some(NoteBox::New(_))) {
+    if o.shown != shown || matches!(o.note_box, Some(NoteBox::New(_))) {
         return;
     }
     let Some(len) = o
@@ -746,5 +754,57 @@ fn on_press(rv: &mut Review, press: Press) {
         o.drag = Some(plus);
     } else if plus && !shift {
         rv.open_box();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::model::{File, Hunk, ReviewView, Row, RowKind};
+    use super::*;
+
+    #[test]
+    fn a_press_on_a_diff_that_was_reloaded_since_is_dropped() {
+        let row = Row {
+            kind: RowKind::Add,
+            old: None,
+            new: Some(1),
+            text: "x".into(),
+        };
+        let review = ReviewView {
+            base_label: String::new(),
+            truncated: false,
+            files: vec![File {
+                path: "a".into(),
+                status: "modified".into(),
+                note: None,
+                hunks: vec![Hunk {
+                    header: "@@".into(),
+                    rows: vec![row.clone(), row],
+                }],
+            }],
+        };
+        let mut rv = Review {
+            open: Some(Open {
+                shown: 2,
+                review: Some(review),
+                ..Open::default()
+            }),
+            ..Review::default()
+        };
+        let press = |shown| Press {
+            shown,
+            at: (0, 0, 1),
+            shift: false,
+            plus: true,
+            drag: false,
+        };
+        on_press(&mut rv, press(1));
+        assert!(
+            rv.open
+                .as_ref()
+                .is_some_and(|o| o.sel.is_none() && o.note_box.is_none())
+        );
+        on_press(&mut rv, press(2));
+        assert!(rv.open.as_ref().is_some_and(|o| o.note_box.is_some()));
     }
 }

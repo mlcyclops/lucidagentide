@@ -18,6 +18,11 @@ Each PR stays under about 1,500 added Rust lines (plan density: about 10,700 TS 
 
 12 rows: FLEET-001, FLEET-017..FLEET-020, FLEET-036..FLEET-037, FLEET-044, FLEET-060, FLEET-676, FLEET-681, FLEET-683
 
+Partial or missing after the grid read-side PR (finished in later PRs of this chain):
+- FLEET-683 partial: "Next that needs you (N)" shows the count but is always disabled; the jump arrives with PR3.
+- FLEET-676 missing: the Fleet button has no caller yet; the rail opens the area, nothing else does.
+- FLEET-060 partial: the repo chip shows the codebase name but not its `--repo-hue` color.
+
 ### PR2: lane transcript, streaming and liveness (lane_view, lane_transcript, lane_thread, lane_runtime, lane_holder, progress strip)
 
 64 rows: FLEET-069..FLEET-071, FLEET-080, FLEET-083, FLEET-085..FLEET-087, FLEET-103, FLEET-112, FLEET-651..FLEET-655, FLEET-677..FLEET-679, FLEET-709..FLEET-737, FLEET-740, FLEET-742..FLEET-752, FLEET-754, FLEET-874, FLEET-877, FLEET-883..FLEET-884
@@ -86,9 +91,9 @@ Each PR stays under about 1,500 added Rust lines (plan density: about 10,700 TS 
 - Quirks to keep: any TS behavior that looks wrong (stale optimistic staged chip until next poll FLEET-741, busy decided from the lane's own status word FLEET-739) is ported as is with `// PORT-QUIRK:`.
 - localStorage keys `lucid.fleetDock.v1` and `lucid.fleetLayout.v1` (FLEET-003) map to the shell's persisted UI state.
 
-## PR1 as built (grid read side)
+## PR1 as built (grid read side, stacked PR #960)
 
-Code: `areas/fleet/{mod,view,wire,headroom,status}.rs`.
+This section describes the stacked PR #960, not this model PR. Code: `areas/fleet/{mod,view,wire,headroom,status}.rs`, which land with #960.
 
 PORT-QUIRKs kept:
 

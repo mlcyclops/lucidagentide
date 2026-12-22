@@ -37,10 +37,13 @@ const CHANGES: &str = "Review and commit this agent's changes";
 const PLUS: &str = "Add a note on this line";
 
 /// Answers from a route table (path without query, method) and records every call.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct FakeEngine {
     routes: Mutex<HashMap<(&'static str, &'static str), &'static str>>,
     calls: Mutex<Vec<(Method, String, Option<String>)>>,
+    /// Paths whose answers wait for [`FakeEngine::release`], to land out of order.
+    hold: Mutex<Vec<&'static str>>,
+    held: Mutex<Vec<(String, EngineReply)>>,
 }
 
 impl Engine for FakeEngine {
@@ -62,6 +65,13 @@ impl Engine for FakeEngine {
             .lock()
             .expect("lock")
             .push((call.method, call.path, call.body));
+        if self.hold.lock().expect("lock").iter().any(|p| *p == path) {
+            self.held
+                .lock()
+                .expect("lock")
+                .push((body.unwrap_or_default(), reply));
+            return;
+        }
         reply(body.ok_or(EngineError::Failed("offline".into())));
     }
 
@@ -70,7 +80,19 @@ impl Engine for FakeEngine {
     }
 }
 
+impl std::fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeEngine")
+    }
+}
+
 impl FakeEngine {
+    /// Answers the `i`th held call now.
+    fn release(&self, i: usize) {
+        let (body, reply) = self.held.lock().expect("lock").remove(i);
+        reply(Ok(body));
+    }
+
     fn set(&self, path: &'static str, method: &'static str, body: &'static str) {
         self.routes
             .lock()
@@ -501,4 +523,82 @@ fn review_failed_prefs_read_never_drops_stored_notes() {
         .pop()
         .expect("saved");
     assert!(saved.contains("Why does b exist?"), "{saved}");
+}
+
+#[test]
+fn review_shift_enter_adds_a_line_instead_of_saving() {
+    let mut h = opened("lucid-dark", WIDE, REVIEW, PREFS_NONE);
+    h.get_all_by_label(PLUS).next().expect("plus").click();
+    h.run();
+    h.get_by_label("Note for the agent").focus();
+    h.run();
+    h.get_by_label("Note for the agent").type_text("first");
+    h.run();
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    h.run();
+    h.get_by_label("Note for the agent");
+    h.get_by_label("Send 0 notes to agent");
+}
+
+#[test]
+fn review_answers_land_with_their_own_lane() {
+    let mut h = opened("lucid-dark", WIDE, REVIEW, PREFS);
+    h.state()
+        .engine
+        .hold
+        .lock()
+        .expect("lock")
+        .push("/api/fleet/review/send");
+    h.state().engine.set("/api/fleet/review/send", "POST", SENT);
+    // Lane 1 sends its note, the dialog closes, lane 2 writes and sends one.
+    h.get_by_label("Send 1 note to agent").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_all_by_label(CHANGES).nth(1).expect("lane 2").click();
+    h.run();
+    h.get_all_by_label(PLUS).next().expect("plus").click();
+    h.run();
+    h.get_by_label("Note for the agent").focus();
+    h.run();
+    h.get_by_label("Note for the agent")
+        .type_text("lane two note");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("Send 1 note to agent").click();
+    h.run();
+    // Lane 1's answer lands: lane 2's note stays and lane 2 is still sending.
+    h.state().engine.release(0);
+    h.run();
+    assert_eq!(h.state().toasts, ["Sent 1 note to api-server"]);
+    h.get_by_label("lane two note");
+    h.get_by_label("Sending...");
+    h.state().engine.release(0);
+    h.run();
+    assert_eq!(h.state().toasts.len(), 2);
+    assert!(h.query_by_label("lane two note").is_none());
+}
+
+#[test]
+fn review_an_older_read_landing_last_never_leaves_the_dialog_loading() {
+    let mut h = harness("lucid-dark", WIDE, REVIEW, PREFS_NONE);
+    h.state()
+        .engine
+        .hold
+        .lock()
+        .expect("lock")
+        .push("/api/fleet/review");
+    h.get_all_by_label(CHANGES).next().expect("lane 1").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_all_by_label(CHANGES).nth(1).expect("lane 2").click();
+    h.run();
+    h.get_by_label("Reading the agent's changes...");
+    // Lane 2's answer first, then the closed lane 1's.
+    h.state().engine.release(1);
+    h.state().engine.release(0);
+    h.run();
+    h.get_by_label("3 files: changes since it branched from main (1a2b3c4).");
 }
