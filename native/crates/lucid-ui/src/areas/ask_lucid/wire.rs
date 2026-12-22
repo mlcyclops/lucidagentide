@@ -283,7 +283,7 @@ pub fn bare_model(id: &str) -> &str {
 pub fn phase_line(phase: &str, model: &str) -> String {
     let m = if model.is_empty() { "the model" } else { model };
     match phase {
-        "reading" => "Reading your screen, the fleet and the knowledge graph".to_owned(),
+        "reading" => "Reading the fleet and the knowledge graph".to_owned(),
         "scanning" => "Checking what he read with the security scanner".to_owned(),
         "queued" => "Waiting for another Lucid task to finish".to_owned(),
         "starting" => format!("Starting {m}"),
