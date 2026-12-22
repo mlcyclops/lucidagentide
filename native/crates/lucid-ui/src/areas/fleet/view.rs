@@ -82,9 +82,10 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
         .show(ui, |ui| body(ui, p, f, &live));
 }
 
-fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     ui.horizontal(|ui| {
         ui.add(Label::new(RichText::new("LUCID Fleet").strong().size(14.0)).selectable(false));
+        f.spawn.add_button(ui);
         let hr = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             if f.offline {
@@ -212,7 +213,9 @@ fn tabs(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     }
 }
 
-fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
+    f.spawn
+        .card(ui, p, f.last.as_ref().map_or(0, |s| s.lanes.len()));
     // PORT-QUIRK: an offline first poll paints no empty text and no cards, only "fleet
     // offline" in the header: `refresh()` returns before `paintEmpty`.
     let Some(st) = &f.last else { return };
@@ -222,7 +225,10 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
         .iter()
         .filter_map(|k| st.lanes.iter().find(|l| &l.id == k))
         .collect();
-    let empty = if st.lanes.is_empty() {
+    // `paintEmpty`: an open New agent form hides the empty text.
+    let empty = if f.spawn.is_open() {
+        None
+    } else if st.lanes.is_empty() {
         Some(EMPTY_NONE)
     } else if board.is_some() && shown.is_empty() {
         Some(EMPTY_BOARD)

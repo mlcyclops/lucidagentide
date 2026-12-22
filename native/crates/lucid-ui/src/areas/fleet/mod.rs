@@ -10,6 +10,7 @@
 
 mod headroom;
 mod model;
+mod spawn;
 pub mod status;
 mod view;
 mod wire;
@@ -56,6 +57,8 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// The New agent form.
+    spawn: spawn::SpawnForm,
 }
 
 #[derive(Debug, Default)]
@@ -152,6 +155,9 @@ impl Area for FleetArea {
         let now = ui.input(|i| i.time);
         self.poll(now, ctx);
         self.land();
+        if self.fleet.spawn.pump(now, ctx) {
+            self.fleet.status_at = None;
+        }
         ui.ctx().request_repaint_after(POLL);
         view::draw(ui, ctx.palette(), &mut self.fleet);
     }
