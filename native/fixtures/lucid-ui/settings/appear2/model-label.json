@@ -1,0 +1,86 @@
+{
+ "clean": [
+  [
+   "Claude Opus 5.5",
+   "Claude Opus 5.5"
+  ],
+  [
+   "GPT-6 · AskSage Gov",
+   "GPT-6"
+  ],
+  [
+   "GPT-6 · AskSage",
+   "GPT-6"
+  ],
+  [
+   "GPT-6 · Gov",
+   "GPT-6"
+  ],
+  [
+   "GPT-6 · asksage gov",
+   "GPT-6"
+  ],
+  [
+   "GPT-6·GOV  ",
+   "GPT-6"
+  ],
+  [
+   "GPT-6  ·  AskSage   Gov  ",
+   "GPT-6"
+  ],
+  [
+   "GPT-6 · AskSageGov",
+   "GPT-6 · AskSageGov"
+  ],
+  [
+   "GPT-6 AskSage",
+   "GPT-6 AskSage"
+  ],
+  [
+   "GPT-6 · Mini",
+   "GPT-6 · Mini"
+  ],
+  [
+   " · Gov",
+   " · Gov"
+  ],
+  [
+   "· AskSage",
+   "· AskSage"
+  ],
+  [
+   "  Padded name  ",
+   "Padded name"
+  ],
+  [
+   "",
+   ""
+  ]
+ ],
+ "pretty": [
+  [
+   "anthropic/claude-opus-5-5",
+   "claude-opus-5-5"
+  ],
+  [
+   "openai/gpt-6",
+   "openai/gpt-6"
+  ],
+  [
+   "asksage-openai/gpt-6",
+   "asksage-openai/gpt-6"
+  ],
+  [
+   "claude-anthropic/x",
+   "claude-anthropic/x"
+  ],
+  [
+   "anthropic/anthropic/x",
+   "anthropic/x"
+  ],
+  [
+   "",
+   ""
+  ]
+ ]
+}
