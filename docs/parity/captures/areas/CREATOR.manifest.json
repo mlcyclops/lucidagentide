@@ -332,24 +332,24 @@
           "seconds": 1.5
         }
       ],
-      "still_at": "end",
+      "still_at": 3,
       "annotate": {
         "target": {
           "role": "button",
-          "name": "New"
+          "name": "Cancel"
         },
-        "caption": "New on an open document offers Cancel; Cancel returns to the tool options"
+        "caption": "New on an open document shows the New document form, now with a Cancel button"
       },
       "stills": [
         {
-          "after_step": 3,
-          "name": "form",
+          "after_step": 5,
+          "name": "closed",
           "annotate": {
             "target": {
               "role": "button",
-              "name": "Cancel"
+              "name": "New"
             },
-            "caption": "With a document open, the New document form adds Cancel"
+            "caption": "Cancel closed the form; the tool options are back"
           }
         }
       ]
@@ -3076,6 +3076,18 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "img",
+            "name": "Design canvas",
+            "selector": "[data-dsn-overlay]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
         }
       ],
       "still_at": "end",
@@ -3085,7 +3097,20 @@
           "name": "Decompose"
         },
         "caption": "DGX vision: posture line (allowed, enclave, default endpoint) and its six actions"
-      }
+      },
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "upscale-tip",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Upscale"
+            },
+            "caption": "Upscale tooltip: sends the pixels to the dgx-vision service (posture enclave)"
+          }
+        }
+      ]
     },
     {
       "id": "CREATOR-DESIGNA-EXPORT-OPTIONS",
@@ -3193,6 +3218,19 @@
           "seconds": 1
         },
         {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "Studio body",
+            "selector": "#studioBody"
+          },
+          "dy": 220
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
           "do": "click",
           "target": {
             "role": "combobox",
@@ -3221,7 +3259,7 @@
           "seconds": 1.5
         }
       ],
-      "still_at": "end",
+      "still_at": 7,
       "annotate": {
         "target": {
           "role": "combobox",
@@ -3229,7 +3267,21 @@
           "selector": "[data-dsn-export-kind]"
         },
         "caption": "Export: GIF shows Max side, Dither, Palette and \"30 fps from the timeline\""
-      }
+      },
+      "stills": [
+        {
+          "after_step": 13,
+          "name": "apng",
+          "annotate": {
+            "target": {
+              "role": "combobox",
+              "name": "Export format",
+              "selector": "[data-dsn-export-kind]"
+            },
+            "caption": "Export: APNG shows Max side only"
+          }
+        }
+      ]
     },
     {
       "id": "CREATOR-DESIGNA-EXPORT-PNG",
@@ -3669,6 +3721,17 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "checkbox",
+            "name": "Auto-key moves at the playhead"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
         }
       ],
       "still_at": 3,
@@ -5167,18 +5230,6 @@
       },
       "stills": [
         {
-          "after_step": 1,
-          "name": "two",
-          "annotate": {
-            "target": {
-              "role": "img",
-              "name": "Layers panel",
-              "selector": "[data-dsn-layers]"
-            },
-            "caption": "New vector layer: Vector 2 on top, thumbnails per row"
-          }
-        },
-        {
           "after_step": 5,
           "name": "hidden-locked",
           "annotate": {
@@ -5891,21 +5942,7 @@
           "selector": "[data-dsn-overlay]"
         },
         "caption": "Discard trace erased the mask and closed the hint form"
-      },
-      "stills": [
-        {
-          "after_step": 1,
-          "name": "traced",
-          "annotate": {
-            "target": {
-              "role": "img",
-              "name": "Hints panel",
-              "selector": "[data-dsn-hints]"
-            },
-            "caption": "Traced mask pending: label form with Create hint and Discard trace"
-          }
-        }
-      ]
+      }
     },
     {
       "id": "CREATOR-DESIGNB-DGX",
@@ -6325,33 +6362,7 @@
           "selector": "[data-dsn-status]"
         },
         "caption": "Second Export click while busy: An export is already running"
-      },
-      "stills": [
-        {
-          "after_step": 3,
-          "name": "options",
-          "annotate": {
-            "target": {
-              "role": "img",
-              "name": "Export section",
-              "selector": "[data-dsn-export-sec]"
-            },
-            "caption": "Animated GIF: max side, dither, palette, fps and loop note"
-          }
-        },
-        {
-          "after_step": 5,
-          "name": "busy",
-          "annotate": {
-            "target": {
-              "role": "img",
-              "name": "Progress strip",
-              "selector": "[data-dsn-progress]"
-            },
-            "caption": "GIF export runs in the worker: progress strip with Cancel"
-          }
-        }
-      ]
+      }
     },
     {
       "id": "CREATOR-DESIGNB-EXPORT-APNG",
@@ -6622,6 +6633,22 @@
         {
           "do": "key",
           "keys": "End"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Export format",
+            "selector": "[data-dsn-export-kind]"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
         },
         {
           "do": "settle",
@@ -7179,7 +7206,7 @@
           "name": "Export section",
           "selector": "[data-dsn-export-sec]"
         },
-        "caption": "HyperFrames export writes the project and starts the renderer"
+        "caption": "HyperFrames export refused: no HyperFrames executable is declared"
       }
     },
     {
@@ -7783,6 +7810,19 @@
           "seconds": 0.8
         },
         {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "Studio body",
+            "selector": "#studioBody"
+          },
+          "dy": 220
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
           "do": "drag",
           "target": {
             "role": "img",
@@ -7802,6 +7842,19 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "Studio body",
+            "selector": "#studioBody"
+          },
+          "dy": 220
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
@@ -7815,7 +7868,7 @@
       },
       "stills": [
         {
-          "after_step": 3,
+          "after_step": 5,
           "name": "editor",
           "annotate": {
             "target": {
@@ -8527,14 +8580,38 @@
           "seconds": 1.5
         }
       ],
-      "still_at": "end",
+      "still_at": 6,
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Integrations"
+          "name": "Render"
         },
-        "caption": "Creator Studio tab strip, with the CUI lockdown off banner under it"
-      }
+        "caption": "Tab strip switches panes: Render selected, 'CUI lockdown is off' banner under it"
+      },
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "images",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Images"
+            },
+            "caption": "Images tab selected: the Images pane replaces Integrations"
+          }
+        },
+        {
+          "after_step": 10,
+          "name": "integrations",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Integrations"
+            },
+            "caption": "Back on Integrations"
+          }
+        }
+      ]
     },
     {
       "id": "CREATOR-STUDIO-INTEGRATIONS",
@@ -8612,7 +8689,7 @@
           "seconds": 1.5
         }
       ],
-      "still_at": 2,
+      "still_at": "end",
       "annotate": {
         "target": {
           "role": "generic",
@@ -8870,7 +8947,7 @@
           "name": "Unreal Engine",
           "selector": "[data-creator-provider=unreal]"
         },
-        "caption": "Game engines: Unreal Engine needs an executable; build, test and log feedback"
+        "caption": "Game engines: Unreal Engine needs an endpoint; build, test and runtime-feedback chips"
       },
       "stills": [
         {
@@ -10537,10 +10614,10 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "heading",
-          "name": "Recent jobs"
+          "role": "button",
+          "name": "Add audio"
         },
-        "caption": "Play streams the track in LUCID; Remove takes it out of the Library"
+        "caption": "After Play and Remove the Library is empty again, with Add audio in its header"
       }
     },
     {
@@ -10650,7 +10727,20 @@
         "APPA-505"
       ],
       "title": "Inspector Resources tab: CPU and GPU pressure chips (Creator flavor)",
-      "setup": [],
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Expand panel",
+            "selector": "#railExpand"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
       "steps": [
         {
           "do": "click",
@@ -10684,6 +10774,17 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
         }
       ],
       "still_at": "end",
@@ -10714,7 +10815,20 @@
         "APPD-299"
       ],
       "title": "Clicking a chip opens the Creator resources detail flyout (Creator flavor)",
-      "setup": [],
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Expand panel",
+            "selector": "#railExpand"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
       "steps": [
         {
           "do": "click",
@@ -10748,16 +10862,43 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "Inspector body",
+            "selector": "#inspBody"
+          },
+          "dy": 1200
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
-      "still_at": "end",
+      "still_at": 5,
       "annotate": {
         "target": {
           "role": "button",
           "name": "Refresh"
         },
-        "caption": "Creator resources flyout: history, per-core grid, GPU note, processes, threshold"
-      }
+        "caption": "Creator resources flyout: history, per-core grid, GPU note, top processes"
+      },
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "threshold",
+          "annotate": {
+            "target": {
+              "role": "paragraph",
+              "name": "Flyout footer",
+              "selector": ".cod-foot"
+            },
+            "caption": "Flyout footer: jobs are refused only when a reading holds at the threshold"
+          }
+        }
+      ]
     },
     {
       "id": "CREATOR-STUDIO-IMAGES",
@@ -10970,7 +11111,7 @@
         {
           "do": "wait_for",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "timeout_s": 15,
@@ -10989,7 +11130,7 @@
         {
           "do": "type",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "text": "Local Providers"
@@ -11069,7 +11210,7 @@
         {
           "do": "click",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           }
         },
@@ -11084,7 +11225,7 @@
         {
           "do": "type",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "text": "CUI lockdown"
@@ -11295,25 +11436,42 @@
           "seconds": 1.2
         },
         {
-          "do": "click",
+          "do": "type",
           "target": {
-            "role": "button",
-            "name": "Render",
-            "nth": 1
-          }
+            "role": "textbox",
+            "name": "title for the saved mix",
+            "selector": "#cmxTitle"
+          },
+          "text": "Fox mix"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
         },
         {
           "do": "settle",
-          "seconds": 1
+          "seconds": 3
         },
         {
           "do": "wait_for",
           "target": {
             "role": "checkbox",
-            "name": "Apply headroom"
+            "name": "Apply headroom, opt in"
           },
-          "timeout_s": 60,
           "state": "visible"
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "Studio body",
+            "selector": "#studioBody"
+          },
+          "dy": 600
         },
         {
           "do": "settle",
@@ -11350,7 +11508,7 @@
         {
           "do": "wait_for",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "timeout_s": 15,
@@ -11363,7 +11521,7 @@
         {
           "do": "type",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "text": "Local Providers"
@@ -11443,7 +11601,7 @@
         {
           "do": "click",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           }
         },
@@ -11458,7 +11616,7 @@
         {
           "do": "type",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "text": "CUI lockdown"
@@ -12642,6 +12800,18 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "paragraph",
+            "name": "Open a PDF to start marking it up.",
+            "selector": ".cmk-stage .cst-empty"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
         }
       ],
       "still_at": "end",
@@ -12651,7 +12821,20 @@
           "name": "Open PDF"
         },
         "caption": "Markup, no PDF: Open PDF, tools (Rectangle on), color, 2 pt, pages, zoom, XFDF, BAX"
-      }
+      },
+      "stills": [
+        {
+          "after_step": 6,
+          "name": "bax-tip",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "BAX (not supported)"
+            },
+            "caption": "BAX tooltip: Bluebeam BAX is not supported; use XFDF"
+          }
+        }
+      ]
     },
     {
       "id": "CREATOR-PANES-EDITOR",
@@ -13888,7 +14071,8 @@
           "do": "type",
           "target": {
             "role": "textbox",
-            "name": "title for the saved mix"
+            "name": "title for the saved mix",
+            "selector": "#cmxTitle"
           },
           "text": "Fox mix"
         },
@@ -13913,7 +14097,8 @@
       "annotate": {
         "target": {
           "role": "textbox",
-          "name": "title for the saved mix"
+          "name": "title for the saved mix",
+          "selector": "#cmxTitle"
         },
         "caption": "Mixer: Solo, Mute (silence warning), Ramp, headroom opt-in, Render report"
       }
@@ -15637,6 +15822,18 @@
         {
           "do": "settle",
           "seconds": 4
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "generic",
+            "name": "Layers list",
+            "selector": "[data-dsn-layer-list]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
         },
         {
           "do": "hover",
@@ -17410,7 +17607,7 @@
           "name": "Timeline",
           "selector": "[data-dsn-timeline]"
         },
-        "caption": "Key dragged from 1.5 s to 2.4 s; the editor reads X @ 2.400 s"
+        "caption": "Dragging the key toward 2.4 s does not move it: the editor still reads X @ 1.500 s"
       },
       "stills": [
         {
@@ -18435,7 +18632,8 @@
           "do": "click",
           "target": {
             "role": "textbox",
-            "name": "title for the saved mix"
+            "name": "title for the saved mix",
+            "selector": "#cmxTitle"
           }
         },
         {
@@ -18494,7 +18692,8 @@
           "annotate": {
             "target": {
               "role": "textbox",
-              "name": "title for the saved mix"
+              "name": "title for the saved mix",
+              "selector": "#cmxTitle"
             },
             "caption": "Render with an empty title: give the saved mix a title first"
           }
@@ -18791,11 +18990,29 @@
           "seconds": 3
         },
         {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Mixer",
-            "exact": true
+            "name": "Creator Studio"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Mixer"
           }
         },
         {
@@ -18822,7 +19039,7 @@
           "role": "combobox",
           "name": "Add track"
         },
-        "caption": "Three 48 kHz WAVs outvote the 16 kHz one: the mix is rebuilt empty at 48000Hz, mono"
+        "caption": "After a reload, three 48 kHz WAVs outvote the 16 kHz one: the mix runs at 48000Hz"
       }
     },
     {
@@ -19196,7 +19413,7 @@
           "role": "heading",
           "name": "Recent jobs"
         },
-        "caption": "The declared executable fails at lint: status line and Recent jobs show the failed job"
+        "caption": "Render starts a job (status line), but Recent jobs still lists no jobs"
       }
     },
     {
@@ -19220,7 +19437,7 @@
         {
           "do": "wait_for",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "timeout_s": 15,
@@ -19233,7 +19450,7 @@
         {
           "do": "type",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "text": "Local Providers"
@@ -19313,7 +19530,7 @@
         {
           "do": "click",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           }
         },
@@ -19328,7 +19545,7 @@
         {
           "do": "type",
           "target": {
-            "role": "textbox",
+            "role": "searchbox",
             "name": "Search settings"
           },
           "text": "CUI lockdown"
@@ -21305,7 +21522,8 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Close"
+            "name": "Close Creator Studio",
+            "selector": "#studioClose"
           }
         },
         {
@@ -21328,7 +21546,8 @@
           "annotate": {
             "target": {
               "role": "button",
-              "name": "Close"
+              "name": "Close Creator Studio",
+              "selector": "#studioClose"
             },
             "caption": "Creator Studio open, with Close in its header"
           }
