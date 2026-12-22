@@ -67,13 +67,6 @@ pub(crate) fn parse(text: &str) -> Option<Value> {
 }
 
 /// `s` as a JSON string literal, quotes included.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "request bodies; the card in the next PR of the chain sends them"
-    )
-)]
 pub(crate) fn quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');

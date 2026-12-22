@@ -1,16 +1,18 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `vault` area. [`view`] is the pure layer of the Settings "Credential vault" card
-//! (`desktop/renderer/vault_settings_view.ts`): list shape, parser and texts. The card itself is not
-//! drawn yet, so [`area`] still shows the shared "not ported yet" state.
+//! The `vault` area: the Settings "Credential vault" card (`desktop/renderer/vault_settings.ts`).
+//! [`view`] is the pure layer (list shape, parser, texts); [`VaultArea`] draws the card.
 
+mod card;
 mod json;
 pub mod view;
 
-use super::{Area, AreaId, NotPorted};
+pub use card::VaultArea;
+
+use super::Area;
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
-    Box::new(NotPorted::new(AreaId::Vault))
+    Box::new(VaultArea::new())
 }
