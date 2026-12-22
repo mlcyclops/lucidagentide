@@ -476,7 +476,11 @@ fn ts_kgw_url_fetch_a_body_read_error_is_refused_not_a_cut_page() {
             status: 200,
             headers: vec![("content-type".into(), "text/plain".into())],
             body: Box::new(
-                [Ok(b"first half".to_vec()), Err("connection reset".to_string())].into_iter(),
+                [
+                    Ok(b"first half".to_vec()),
+                    Err("connection reset".to_string()),
+                ]
+                .into_iter(),
             ),
         })
     });
