@@ -1431,6 +1431,36 @@
    ]
   },
   {
+   "name": "idn",
+   "input": [
+    {
+     "name": "Bücher",
+     "url": "https://bücher.example.com/mcp",
+     "docsUrl": "https://bücher.example.com/docs"
+    }
+   ],
+   "output": [
+    {
+     "id": "b-cher",
+     "name": "Bücher",
+     "vendor": "Bücher",
+     "category": "saas",
+     "url": "https://bücher.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "https://bücher.example.com/docs",
+     "officialDomains": [
+      "xn--bcher-kva.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    }
+   ],
+   "official": [
+    true
+   ]
+  },
+  {
    "name": "over_cap",
    "input": [
     {

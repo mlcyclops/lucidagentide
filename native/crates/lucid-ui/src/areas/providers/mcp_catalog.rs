@@ -746,7 +746,8 @@ pub fn catalog_entry_is_official(e: &McpCatalogEntry) -> bool {
     under(&url_host) && under(&docs_host)
 }
 
-/// Scheme and host lowercased, path kept, trailing slashes dropped (`normalizeUrl`).
+/// Scheme and host lowercased, default port and fragment dropped, path and query kept, trailing
+/// slashes of the path dropped (`normalizeUrl`).
 fn normalize_url(raw: &str) -> String {
     match parse_url(raw.trim()) {
         Some(u) => {
@@ -766,7 +767,8 @@ fn normalize_url(raw: &str) -> String {
     }
 }
 
-/// The index of the first configured server whose URL matches the entry's (`configuredFor`).
+/// The first configured server whose URL matches the entry's after normalizing both
+/// (`configuredFor`).
 pub fn configured_for<'a, T>(
     e: &McpCatalogEntry,
     servers: &'a [T],

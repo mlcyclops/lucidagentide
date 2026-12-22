@@ -130,6 +130,17 @@ struct TokenState {
     text: String,
     /// The entry whose connect is in flight.
     connecting: Option<String>,
+    /// Focus the field on its first frame.
+    focus: bool,
+}
+
+/// What a tile shows that depends on engine replies, worked out when they land.
+#[derive(Debug, Clone, Copy)]
+struct TileFacts {
+    /// Passes the official-domain check.
+    official: bool,
+    /// Configured: `Some(enabled)`.
+    conn: Option<bool>,
 }
 
 /// The MCP screen: Quick connect over MCP connectors.
@@ -141,6 +152,8 @@ pub struct McpScreen {
     community: Vec<McpCatalogEntry>,
     category: Option<McpCategory>,
     tok: TokenState,
+    /// One per entry of [`McpScreen::entries`], in order.
+    facts: Vec<TileFacts>,
     jump: bool,
     form_name: String,
     form_url: String,
@@ -173,20 +186,43 @@ fn reply_data(res: Result<String, EngineError>) -> Result<Value, String> {
 impl McpScreen {
     /// A screen that loads `/api/mcp` and `/api/managed` on its first frame.
     pub fn new() -> Self {
-        Self {
+        let mut s = Self {
             servers: Load::Loading,
             started: false,
             managed: Managed::default(),
             community: community_catalog(),
             category: None,
             tok: TokenState::default(),
+            facts: Vec::new(),
             jump: false,
             form_name: String::new(),
             form_url: String::new(),
             form_sse: false,
             form_token: String::new(),
             inbox: Arc::default(),
-        }
+        };
+        s.refresh_facts();
+        s
+    }
+
+    /// Recomputes the tile facts; called when the list or the servers change, not per frame.
+    fn refresh_facts(&mut self) {
+        let servers = match &self.servers {
+            Load::Ready(s) => s.as_slice(),
+            _ => &[],
+        };
+        let entries = if self.managed.catalog.is_empty() {
+            &self.community
+        } else {
+            &self.managed.catalog
+        };
+        self.facts = entries
+            .iter()
+            .map(|e| TileFacts {
+                official: catalog_entry_is_official(e),
+                conn: configured_for(e, servers, |x| x.url.as_str()).map(|c| c.enabled),
+            })
+            .collect();
     }
 
     fn sink(&self) -> impl Fn(Msg) + Send + 'static {
@@ -254,7 +290,9 @@ impl McpScreen {
     fn drain(&mut self, ctx: &AreaCtx<'_>) -> bool {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut reload = false;
+        let mut stale = false;
         for m in msgs {
+            stale |= matches!(m, Msg::Servers(..) | Msg::Managed(_));
             match m {
                 Msg::Servers(Ok(list), _) => self.servers = Load::Ready(list),
                 Msg::Servers(Err(_), Started::No) => self.servers = Load::NotRunning,
@@ -297,6 +335,9 @@ impl McpScreen {
                     ctx.toast(t);
                 }
             }
+        }
+        if stale {
+            self.refresh_facts();
         }
         reload
     }
@@ -371,6 +412,7 @@ impl McpScreen {
             if self.tok.for_id != id {
                 id.clone_into(&mut self.tok.for_id);
                 self.tok.text.clear();
+                self.tok.focus = true;
                 return;
             }
             let token = self.tok.text.trim().to_owned();
@@ -491,13 +533,10 @@ impl McpScreen {
         });
         ui.add_space(8.0);
 
-        let servers = match &self.servers {
-            Load::Ready(s) => Some(s.as_slice()),
-            _ => None,
-        };
-        let shown: Vec<&McpCatalogEntry> = entries
+        let shown: Vec<(&McpCatalogEntry, TileFacts)> = entries
             .iter()
-            .filter(|e| cat.is_none_or(|c| e.category == c))
+            .zip(self.facts.iter().copied())
+            .filter(|(e, _)| cat.is_none_or(|c| e.category == c))
             .collect();
         if shown.is_empty() {
             ui.label(RichText::new("Nothing in this category.").color(col("txt-3")));
@@ -515,13 +554,12 @@ impl McpScreen {
         for row in shown.chunks(n) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                for e in row {
-                    let conn = servers.and_then(|s| configured_for(e, s, |x| x.url.as_str()));
+                for &(e, facts) in row {
                     let tok = &mut self.tok;
                     ui.allocate_ui_with_layout(
                         vec2(tile_w, 0.0),
                         egui::Layout::top_down(Align::Min),
-                        |ui| tile(ui, ctx, tok, e, conn.map(|c| c.enabled), tile_w, act),
+                        |ui| tile(ui, ctx, tok, e, facts, tile_w, act),
                     );
                 }
             });
@@ -545,13 +583,13 @@ fn tile(
     ctx: &AreaCtx<'_>,
     tok: &mut TokenState,
     e: &McpCatalogEntry,
-    conn: Option<bool>,
+    facts: TileFacts,
     w: f32,
     act: &mut Option<Action>,
 ) {
     let p = ctx.palette();
     let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
-    let official = catalog_entry_is_official(e);
+    let TileFacts { official, conn } = facts;
     Frame::new()
         .fill(col("bg-2"))
         .stroke(Stroke::new(1.0, col("line")))
@@ -628,6 +666,10 @@ fn tile(
                         ui.spacing_mut().text_edit_width = (ui.available_width() - 80.0).max(60.0);
                         let label = format!("{} token", e.name);
                         let r = secret_field(ui, &mut tok.text, &label);
+                        if std::mem::take(&mut tok.focus) {
+                            r.request_focus();
+                        }
+                        hint(ui, &r, &tok.text, &label, col("txt-4"));
                         if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             *act = Some(Action::Connect(e.id.clone()));
                         }
@@ -703,11 +745,25 @@ impl McpScreen {
                     (ui.available_width() - 140.0).clamp(120.0, 420.0);
                 ui.horizontal(|ui| {
                     one_line_label(ui, "Name");
-                    text_field(ui, &mut self.form_name, "Name");
+                    let r = text_field(ui, &mut self.form_name, "Name");
+                    hint(
+                        ui,
+                        &r,
+                        &self.form_name,
+                        "e.g. Linear, internal-tools",
+                        col("txt-4"),
+                    );
                 });
                 ui.horizontal(|ui| {
                     one_line_label(ui, "Server URL");
-                    text_field(ui, &mut self.form_url, "Server URL");
+                    let r = text_field(ui, &mut self.form_url, "Server URL");
+                    hint(
+                        ui,
+                        &r,
+                        &self.form_url,
+                        "e.g. https://mcp.example.com/mcp (or /sse)",
+                        col("txt-4"),
+                    );
                     egui::ComboBox::from_id_salt("mcp-transport")
                         .selected_text(if self.form_sse { "SSE" } else { "HTTP" })
                         .show_ui(ui, |ui| {
@@ -721,7 +777,8 @@ impl McpScreen {
                 });
                 ui.horizontal(|ui| {
                     one_line_label(ui, "Bearer token");
-                    secret_field(ui, &mut self.form_token, "Bearer token");
+                    let r = secret_field(ui, &mut self.form_token, "Bearer token");
+                    hint(ui, &r, &self.form_token, "Optional", col("txt-4"));
                     if button(ui, "Connect").clicked() {
                         *act = Some(Action::Add);
                     }
@@ -752,6 +809,19 @@ fn named(resp: egui::Response, role: Role, name: &str) -> egui::Response {
     let enabled = resp.enabled();
     resp.widget_info(|| egui::WidgetInfo::labeled(role, enabled, name));
     resp
+}
+
+/// Paints placeholder text over an empty field (as `hub_ui`'s fields do).
+fn hint(ui: &Ui, r: &egui::Response, value: &str, text: &str, c: Color32) {
+    if value.is_empty() {
+        ui.painter().text(
+            r.rect.left_center() + vec2(6.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            text,
+            egui::FontId::proportional(12.5),
+            c,
+        );
+    }
 }
 
 /// A small pill on one line.

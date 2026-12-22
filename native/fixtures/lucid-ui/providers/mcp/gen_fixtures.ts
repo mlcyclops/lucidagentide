@@ -77,6 +77,8 @@ const orgInputs: Record<string, unknown> = {
     { name: "Long", url: `https://long.example.com/${"a".repeat(2100)}` },
     { name: "N".repeat(100), vendor: "V".repeat(130), note: "z".repeat(250), url: "https://caps.example.com/mcp", verifiedOn: "2026-10-01T00:00" },
   ],
+  // IDN host: the TS URL parser punycodes it; the Rust port rejects it (pinned divergence).
+  idn: [{ name: "B\u00fccher", url: "https://b\u00fccher.example.com/mcp", docsUrl: "https://b\u00fccher.example.com/docs" }],
   over_cap: Array.from({ length: 205 }, (_, i) => ({ name: `S${i}`, url: `https://s${i}.example.com/mcp` })),
 };
 const org = Object.entries(orgInputs).map(([name, input]) => ({ name, input, output: normalizeOrgCatalog(input) }));
