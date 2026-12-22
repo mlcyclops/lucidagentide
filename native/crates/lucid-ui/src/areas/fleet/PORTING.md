@@ -86,9 +86,9 @@ Each PR stays under about 1,500 added Rust lines (plan density: about 10,700 TS 
 - Quirks to keep: any TS behavior that looks wrong (stale optimistic staged chip until next poll FLEET-741, busy decided from the lane's own status word FLEET-739) is ported as is with `// PORT-QUIRK:`.
 - localStorage keys `lucid.fleetDock.v1` and `lucid.fleetLayout.v1` (FLEET-003) map to the shell's persisted UI state.
 
-## PR1 as built (grid read side)
+## PR1 as built (grid read side, stacked PR #960)
 
-Code: `areas/fleet/{mod,view,wire,headroom,status}.rs`.
+This section describes the stacked PR #960, not this model PR. Code: `areas/fleet/{mod,view,wire,headroom,status}.rs`, which land with #960.
 
 PORT-QUIRKs kept:
 
