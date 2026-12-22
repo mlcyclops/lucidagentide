@@ -33,6 +33,10 @@ lucid-scene = { path = "crates/lucid-scene" }
 lucid-ui-kit = { path = "crates/lucid-ui-kit" }
 lucid-ui = { path = "crates/lucid-ui" }
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+getrandom = { version = "0.3", features = ["std"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+url = "2"
 
 # Copied from ~/.agents/skills/rust/lints/lints.toml.
 [workspace.lints.rust]
