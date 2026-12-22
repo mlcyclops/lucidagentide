@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { pointIn, runEntry, runStep, runSteps } from "./driver.mjs";
 // @ts-ignore .mjs without types
 import { SCROLLER, SCROLL_PLAN, createElectronBackend, engineHref, pollTarget, resolveTarget, revealTarget } from "./electron_backend.mjs";
 // @ts-ignore .mjs without types
-import { assertMemory, assertPortFree, clearStaleProfileLock, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
+import { assertMemory, assertPortFree, clearStaleProfileLock, engineState, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
 // @ts-ignore .mjs without types
 import { createNativeBackend } from "./native_backend.mjs";
 // @ts-ignore .ts helper next to the tests
@@ -285,7 +285,7 @@ describe("in-page scroll plan (headless Chromium)", () => {
   const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
   testNeeding([CHROMIUM], "finds the pane to scroll, by how much, and ends with the control in view", async () => {
     const puppeteer = createRequire(join(import.meta.dir, "..", "..", "..", "package.json"))("puppeteer-core");
-    const browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, userDataDir: join(dir, "chromium-plan"), args: ["--disable-gpu", "--no-first-run", "--window-size=800,600"] });
+    const browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, pipe: true, userDataDir: join(dir, "chromium-plan"), args: ["--disable-gpu", "--no-first-run", "--window-size=800,600"] });
     try {
       const page = await browser.newPage();
       await page.setViewport({ width: 800, height: 600 });
@@ -335,6 +335,20 @@ describe("run hygiene (lifecycle)", () => {
     expect(() => assertMemory(8, info(7.9))).toThrow(/only 7 GB .* under the 8 GB/);
     expect(() => assertMemory(8, info(8))).not.toThrow();
     expect(() => assertMemory(8, info(41.3))).not.toThrow();
+  });
+  test("runs on two ports that share a work dir each get their own engine state back", () => {
+    const work = profileDir("shared-work");
+    const run = (port: number, says: string) => {
+      const root = profileDir(`engine-${port}`);
+      writeFileSync(join(root, "settings.json"), says);
+      return { root, state: engineState(root, work, port) };
+    };
+    const a = run(7841, "a"), b = run(7842, "b");
+    a.state.save();
+    b.state.save();
+    writeFileSync(join(a.root, "settings.json"), "changed by an entry");
+    a.state.load();
+    expect(readFileSync(join(a.root, "settings.json"), "utf8")).toBe("a");
   });
   testNeeding(["true", "symlinks"], "a lock whose process is gone is cleared", () => {
     const p = profileDir("prof-stale");
@@ -543,13 +557,15 @@ describe("resize restores the default size after the entry's stills (F)", () => 
   });
 });
 
+// puppeteer.launch here and above uses pipe: true. Over the DevTools websocket, Bun loses the connection (close 1006,
+// Chromium still alive) in about a third of runs, and every later test fails with "detached Frame".
 describe("target resolution (headless Chromium)", () => {
   const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
   let browser: any, page: any, cdp: any;
   beforeAll(async () => {
     if (!existsSync(CHROMIUM)) return;
     const puppeteer = createRequire(join(import.meta.dir, "..", "..", "..", "package.json"))("puppeteer-core");
-    browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, userDataDir: join(dir, "chromium-resolve"), args: ["--disable-gpu", "--no-first-run"] });
+    browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, pipe: true, userDataDir: join(dir, "chromium-resolve"), args: ["--disable-gpu", "--no-first-run"] });
     page = await browser.newPage();
     cdp = await page.createCDPSession();
     await cdp.send("DOM.enable");
@@ -631,4 +647,49 @@ describe("web storage of the app origin (headless Chromium, a stand-in engine)",
       expect(await stored(backend)).toBe(first);
     } finally { await backend.close(); server.stop(true); }
   }, 180_000);
+});
+
+describe("paste and inspect in a real page (headless Chromium, a stand-in engine)", () => {
+  const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
+  // Each heading shows what a field holds, so the accessible tree reports it. "Own" takes over its paste, as a composer
+  // does with files; "Plain" lets the browser do it.
+  const APP = `<!doctype html><input aria-label="Plain"><input aria-label="Own"><p role="button">Label</p><h1></h1><h2></h2><script>
+    const [plain, own] = document.querySelectorAll("input"), show = () => { document.querySelector("h1").textContent = "plain=" + plain.value; document.querySelector("h2").textContent = "own=" + own.value; };
+    plain.oninput = own.oninput = show;
+    own.onpaste = (e) => { e.preventDefault(); own.value += "handled:" + e.clipboardData.getData("text/plain"); show(); };
+    show();
+  </script>`;
+  let server: any, backend: any;
+  beforeAll(async () => {
+    if (!existsSync(CHROMIUM)) return;
+    server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(APP, { headers: { "content-type": "text/html" } }) });
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const cdpPort = free.port;
+    free.stop(true);
+    backend = createElectronBackend();
+    await backend.open({ workDir: join(dir, "paste-run"), width: 800, height: 600, fps: 30, theme: "dark", fixedTime: "2026-01-02T03:04:05Z", port: cdpPort - 1500, engineUrl: server.url.href, log: () => {} });
+  }, 60_000);
+  afterAll(async () => { await backend?.close(); server?.stop(true); });
+  const box = (name: string) => ({ role: "textbox", name });
+  const paste = (target: object, text: string) => backend.runSetup([{ do: "navigate", to: "/" }, { do: "paste", target, text }]);
+  const headings = async () => (await backend.inspectEntry({ steps: [] })).tree.filter((n: any) => n.role === "heading").map((n: any) => n.name);
+
+  testNeeding([CHROMIUM], "a text paste nobody cancels lands in the field", async () => {
+    await paste(box("Plain"), "pasted words");
+    expect(await headings()).toEqual(["plain=pasted words", "own="]);
+  }, 60_000);
+  testNeeding([CHROMIUM], "a text paste the page handles itself is not inserted a second time", async () => {
+    await paste(box("Own"), "words");
+    expect(await headings()).toEqual(["plain=", "own=handled:words"]);
+  }, 60_000);
+  testNeeding([CHROMIUM], "a text paste into something that cannot take focus fails and types nowhere else", async () => {
+    await backend.runSetup([{ do: "navigate", to: "/" }, { do: "click", target: box("Plain") }]);
+    await expect(backend.runSetup([{ do: "paste", target: { role: "button", name: "Label" }, text: "words" }])).rejects.toThrow(/did not take focus/);
+    expect(await headings()).toEqual(["plain=", "own="]);
+  }, 60_000);
+  testNeeding([CHROMIUM], "inspect runs a live entry's steps on the live stage: the page has no virtual clock", async () => {
+    await backend.runSetup([{ do: "navigate", to: "/" }]);
+    const { failed } = await backend.inspectEntry({ steps: [{ do: "settle", seconds: 0.1 }], live: "clock" });
+    expect(failed).toBeNull();
+  }, 60_000);
 });

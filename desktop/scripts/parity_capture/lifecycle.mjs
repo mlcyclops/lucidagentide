@@ -4,11 +4,19 @@
 // Process hygiene for a capture run: what an earlier killed run left behind, and stopping what this run started.
 // Nothing here signals a PID the run did not start: leftovers that are still alive are reported by PID, never killed.
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, readlinkSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { childEnv } from "./env.mjs";
+
+/** The QA engine's saved state: save() copies its folder aside, load() puts that copy back. One copy per port, so runs
+ *  that share a work dir (the same --out) each get their own state back. */
+export function engineState(root, workDir, port) {
+  const snap = join(workDir, `engine-snapshot-${port}`);
+  const copy = (from, to) => { rmSync(to, { recursive: true, force: true }); cpSync(from, to, { recursive: true, verbatimSymlinks: true }); };
+  return { save: () => copy(root, snap), load: () => copy(snap, root) };
+}
 
 export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
