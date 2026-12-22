@@ -13,8 +13,13 @@ lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-scene.workspace = true
 egui.workspace = true
-syntect.workspace = true
-two-face.workspace = true
+syntect = { workspace = true, optional = true }
+two-face = { workspace = true, optional = true }
+
+[features]
+# The IDE editor spike (ADR in PR #931): rejected as the editing surface, kept for its
+# highlighter. Off by default so syntect and two-face stay out of the app build.
+ide-spike = ["dep:syntect", "dep:two-face"]
 
 [dev-dependencies]
 egui_kittest.workspace = true
