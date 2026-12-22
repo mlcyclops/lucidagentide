@@ -533,7 +533,7 @@ mod tests {
             "../../../../../fixtures/lucid-ui/chat/answer.json"
         ))
         .expect("golden parses");
-        let arr = |j: &Json, k: &str| j.get(k).and_then(Json::as_array).expect(k).to_vec();
+        let arr = |j: &Json, k: &str| j.get(k).and_then(Json::as_array).expect(k).clone();
         let st = |j: &Json, k: &str| j.get(k).and_then(Json::as_str).map(str::to_owned);
         for c in arr(&g, "sections") {
             let md = st(&c, "md").expect("md");
