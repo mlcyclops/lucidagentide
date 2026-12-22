@@ -327,3 +327,69 @@ fn theme_ts_golden() {
         .collect();
     assert_eq!(groups, want);
 }
+
+const THEME_TS: &str = include_str!("../../../../../desktop/renderer/theme.ts");
+
+fn quoted<'a>(chunk: &'a str, key: &str) -> Option<&'a str> {
+    let rest = &chunk[chunk.find(key)? + key.len()..];
+    rest.split('"').next()
+}
+
+/// `(id, label, scheme, special)` per theme.ts `THEMES` entry, in order.
+fn ts_themes(ts: &str) -> Vec<(String, String, String, bool)> {
+    let start = ts.find("export const THEMES").expect("THEMES in theme.ts");
+    let body = &ts[start..];
+    let body = &body[..body.find("\n];").expect("THEMES end")];
+    body.split("id: \"")
+        .skip(1)
+        .map(|chunk| {
+            let get = |k| quoted(chunk, k).unwrap_or_default().to_owned();
+            (
+                chunk.split('"').next().unwrap_or_default().to_owned(),
+                get("label: \""),
+                get("scheme: \""),
+                chunk.contains("special: true"),
+            )
+        })
+        .collect()
+}
+
+fn themes_drift(ts: &str) -> Option<String> {
+    let rust: Vec<_> = THEMES
+        .iter()
+        .map(|t| {
+            let scheme = match t.scheme {
+                Scheme::Dark => "dark",
+                Scheme::Light => "light",
+            };
+            (
+                t.id.to_owned(),
+                t.label.to_owned(),
+                scheme.to_owned(),
+                t.special,
+            )
+        })
+        .collect();
+    let parsed = ts_themes(ts);
+    (rust != parsed).then(|| {
+        format!(
+            "tokens.rs THEMES differs from desktop/renderer/theme.ts; rerun \
+             native/fixtures/lucid-ui-kit/theme/gen_tokens.ts\n rust: {rust:?}\n ts:   {parsed:?}"
+        )
+    })
+}
+
+#[test]
+fn themes_match_theme_ts() {
+    assert_eq!(ts_themes(THEME_TS).len(), THEMES.len());
+    if let Some(msg) = themes_drift(THEME_TS) {
+        panic!("{msg}");
+    }
+}
+
+#[test]
+fn themes_check_catches_renamed_label() {
+    let mutated = THEME_TS.replacen("label: \"Midnight\"", "label: \"Midnite\"", 1);
+    assert_ne!(mutated, THEME_TS);
+    assert!(themes_drift(&mutated).is_some_and(|m| m.contains("gen_tokens.ts")));
+}

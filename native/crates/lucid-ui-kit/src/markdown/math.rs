@@ -274,7 +274,11 @@ impl std::error::Error for Unsupported {}
 /// character with no Unicode super/subscript form, unbalanced braces, ...).
 pub fn tex_to_unicode(tex: &str) -> Result<String, Unsupported> {
     let chars: Vec<char> = tex.chars().collect();
-    let mut p = Tex { c: &chars, i: 0 };
+    let mut p = Tex {
+        c: &chars,
+        i: 0,
+        depth: 0,
+    };
     let out = p.seq(Close::End, Ctx::Normal)?;
     if p.i < chars.len() {
         return Err(Unsupported("}".into()));
@@ -288,6 +292,9 @@ pub fn tex_to_unicode(tex: &str) -> Result<String, Unsupported> {
     }
     Ok(s)
 }
+
+/// Deepest `{..}` nesting `tex_to_unicode` renders; deeper falls back to raw TeX.
+const MAX_GROUP_DEPTH: u32 = 64;
 
 /// Spacing context: scripts get no operator padding.
 #[derive(Clone, Copy)]
@@ -313,6 +320,8 @@ enum Close {
 struct Tex<'a> {
     c: &'a [char],
     i: usize,
+    /// Open `{` groups; capped at [`MAX_GROUP_DEPTH`] so nested braces cannot overflow the stack.
+    depth: u32,
 }
 
 impl Tex<'_> {
@@ -379,7 +388,13 @@ impl Tex<'_> {
 
     /// After a consumed `{`: the group's content up to its `}`.
     fn group_body(&mut self, ctx: Ctx) -> Result<String, Unsupported> {
-        let s = self.seq(Close::Brace, ctx)?;
+        if self.depth >= MAX_GROUP_DEPTH {
+            return Err(Unsupported("nesting too deep".into()));
+        }
+        self.depth += 1;
+        let s = self.seq(Close::Brace, ctx);
+        self.depth -= 1;
+        let s = s?;
         self.i += 1; // the `}`
         Ok(s)
     }

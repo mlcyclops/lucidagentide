@@ -15,6 +15,10 @@ Source: `desktop/renderer/styles.css` lines 36-969 (palette blocks, `@derived`, 
 - The drift test re-parses styles.css at test time with a Rust twin of the generator's parser
   (`src/theme/css.rs`) and lists every missing, extra or changed palette, token and shared
   token. `drift_check_catches_added_token_and_palette` proves it fails on a modified copy.
+- `themes_match_theme_ts` reads theme.ts itself with `include_str!` and checks each `THEMES`
+  entry's id, label, scheme, `special` flag and order against `THEMES` in tokens.rs, so an edit
+  to theme.ts alone fails until gen_tokens.ts is rerun. `themes_check_catches_renamed_label`
+  proves it fails on a copy with one label renamed.
 - `resolveTheme(id, prefersLight: boolean)` becomes `resolve_theme(Option<&str>, Scheme)`: the
   workspace lints forbid bool parameters, so the OS preference is a `Scheme`.
 
@@ -26,6 +30,10 @@ Source: `desktop/renderer/styles.css` lines 36-969 (palette blocks, `@derived`, 
 - Ids are case-sensitive: `LUCID-DARK` resolves to the default. Kept.
 - The swatch triplet is hand-maintained in theme.ts. It currently matches each palette's
   `--bg-0`, `--accent`, `--txt`; `swatches_match_palettes` would flag a future drift.
+
+### Deliberate differences
+
+- `apply` maps egui `widgets.active` to `bg-4` fill, `accent` stroke and `txt` text, not `accent-deep` with `on-fill`: egui draws strong text (headings, bold, table headers) in `widgets.active` text color, and `on-fill` is white, which vanished on Lucid Light (seen in the first gallery snapshot).
 
 ### Does not port
 
@@ -46,7 +54,7 @@ was not needed.
 
 ## Audit (`src/audit.rs`, feature `kittest`)
 
-Spec: `auditBoxes` in `desktop/scripts/demo_p_spacing_1.mjs` (ADR-0633). Same thresholds: `MIN_GAP` 6, `gap < minGap - 0.5`, 2 px axis overlap, width rule 2 px left-edge and width tolerance with a 64 px stack distance, rhythm 1 px spread, 8 px minimum box side. Messages are byte-identical to the TS.
+Spec: `auditBoxes` in `desktop/scripts/demo_p_spacing_1.mjs` (ADR-0633). Same thresholds: `MIN_GAP` 6, `gap < minGap - 0.5`, 2 px axis overlap, width rule 2 px left-edge and width tolerance with a 64 px stack distance, rhythm 1 px spread, 8 px minimum box side. Message templates are byte-identical to the TS; box names differ: `collect_boxes` names accesskit nodes as `textinput "Name"`, not the DOM `input#id.cls "text"` form.
 
 Golden: `native/fixtures/lucid-ui-kit/audit/gen.mjs` imports the real `auditBoxes` and runs it over a fake DOM (rects, tags, parents, card groups); `cases.json` holds inputs and the TS output, and `audit_matches_ts_golden` asserts the same strings.
 
@@ -111,6 +119,12 @@ There are no other `md_*.ts` files and no `svg_sanitize` test file.
   punctuation and an unbalanced `)` trimmed. Bare email autolinks do not.
 - `target="_blank"`/`rel` hardening: egui hyperlinks open in the OS browser.
 - Table cells marked compact (`.md-num`) do not wrap; tabular numerals are not available in egui.
+- Nesting is capped (deliberate difference; TS has no cap and the browser copes). Past 32 levels
+  of quote or list, `show` draws the remaining content as one plain-text label instead of nested
+  frames. `Doc` drops iteratively, so thousands of `> ` or `- ` cannot overflow the stack.
+  `tex_to_unicode` refuses `{..}` nesting deeper than 64 groups, so that math shows as raw TeX.
+- Attribute names are ASCII-lowercased before the SVG allowlist lookup, as DOMPurify does under
+  its default `text/html` parser (`transformCaseFunc`): `HREF` is judged exactly as `href`.
 
 ### Math
 
@@ -196,6 +210,7 @@ Every `*.test.ts` case has a Rust test with a matching name in the module's `tes
 
 ### Deliberate differences
 
+- `palette_rank` splits on Rust `char::is_whitespace`; JS `\s` also matches U+FEFF. A palette query never carries one.
 - `spliceText` offsets are UTF-16 indices that may be NaN or negative. `splice_text` takes char indices as `usize` (egui cursors count chars), so NaN has no equivalent and negatives cannot occur. The fixture maps its negative offsets to 0, which the TS clamps to anyway. Astral characters (emoji) count once in Rust and twice in TS.
 - `popoverLayer` takes `Option<i32>` per ancestor (`None` is `auto`) instead of parsed `NaN`.
 - `loadColor` and `goodColor` return the palette token name (`"red"`, `"amber"`, `"green"`), not `"var(--red)"`, so callers resolve it with `Palette::color`. The fixture wraps it back for comparison.

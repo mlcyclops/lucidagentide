@@ -15,7 +15,7 @@ pulldown-cmark.workspace = true
 egui_kittest = { workspace = true, optional = true }
 
 [features]
-# `audit` exposes the box audit over an egui_kittest harness.
+# `kittest` exposes the `audit` module: the box audit over an egui_kittest harness.
 kittest = ["dep:egui_kittest"]
 
 [dev-dependencies]

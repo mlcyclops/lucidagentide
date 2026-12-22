@@ -334,3 +334,55 @@ fn markdown_kittest_transcript_renders() {
     harness.get_by_label("\\begin{pmatrix}1&0\\end{pmatrix}");
     harness.get_by_label("docs");
 }
+
+// ── Review hardening ────────────────────────────────────────────────────────
+
+/// Run `f` on a thread with the default 2 MiB stack, so a deep recursion fails here as it would in the app.
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(2 * 1024 * 1024)
+        .spawn(f)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn markdown_deep_tex_braces_fall_back_without_overflow() {
+    on_small_stack(|| {
+        let tex = format!("{}x{}", "{".repeat(10_000), "}".repeat(10_000));
+        assert!(tex_to_unicode(&tex).is_err());
+        assert_eq!(
+            tex_to_unicode(&format!("{}x{}", "{".repeat(64), "}".repeat(64))).as_deref(),
+            Ok("x")
+        );
+        let doc = parse(&format!("a ${tex}$ b"));
+        let mut harness = Harness::new_ui(|ui| show(ui, &doc));
+        harness.run();
+    });
+}
+
+#[test]
+fn markdown_deep_quote_and_list_render_without_overflow() {
+    on_small_stack(|| {
+        for src in [
+            format!("{}deep", "> ".repeat(10_000)),
+            format!("{}deep", "- ".repeat(10_000)),
+        ] {
+            let doc = parse(&src);
+            let mut harness = Harness::new_ui(|ui| show(ui, &doc));
+            harness.run();
+            harness.get_by_label_contains("deep");
+        }
+    });
+}
+
+/// `DOMPurify` (text/html parser) lowercases attribute names before its allowlist lookup, so `HREF`
+/// is judged exactly as `href`.
+#[test]
+fn markdown_svg_attr_name_case_folds() {
+    assert!(svg_attr_allowed("rect", "HREF", "#a"));
+    assert!(!svg_attr_allowed("rect", "HREF", "javascript:x"));
+    assert!(!svg_attr_allowed("rect", "XLINK:HREF", "javascript:x"));
+    assert!(!svg_attr_allowed("rect", "STYLE", "#a"));
+}

@@ -39,6 +39,21 @@ pub struct Doc {
     pub blocks: Vec<Block>,
 }
 
+/// Iterative teardown: the derived drop recurses once per nested quote/list level, so a reply of
+/// thousands of `> ` or `- ` would overflow the stack.
+impl Drop for Doc {
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.blocks);
+        while let Some(b) = stack.pop() {
+            match b {
+                Block::Quote(inner) => stack.extend(inner),
+                Block::List { items, .. } => stack.extend(items.into_iter().flatten()),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A block-level element.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -583,16 +598,24 @@ fn autolinks(t: &str) -> Vec<(String, Option<String>)> {
 /// Draw a parsed reply.
 pub fn show(ui: &mut Ui, doc: &Doc) {
     let root = ui.scope_id().with("lucid-md");
-    ui.vertical(|ui| blocks(ui, &doc.blocks, root));
+    ui.vertical(|ui| blocks(ui, &doc.blocks, root, 0));
 }
 
-fn blocks(ui: &mut Ui, bs: &[Block], salt: Id) {
+/// Deepest quote/list nesting drawn as widgets; deeper content shows as plain text so the
+/// recursion (and egui's nested frames) stays bounded.
+const MAX_RENDER_DEPTH: u32 = 32;
+
+fn blocks(ui: &mut Ui, bs: &[Block], salt: Id, depth: u32) {
+    if depth >= MAX_RENDER_DEPTH {
+        ui.label(plain_text(bs));
+        return;
+    }
     for (i, b) in bs.iter().enumerate() {
-        block(ui, b, salt.with(i));
+        block(ui, b, salt.with(i), depth);
     }
 }
 
-fn block(ui: &mut Ui, b: &Block, id: Id) {
+fn block(ui: &mut Ui, b: &Block, id: Id, depth: u32) {
     match b {
         Block::Heading { level, spans } => {
             let scale = match level {
@@ -631,7 +654,7 @@ fn block(ui: &mut Ui, b: &Block, id: Id) {
                         "•".to_owned()
                     };
                     ui.label(marker);
-                    ui.vertical(|ui| blocks(ui, item, id.with(n)));
+                    ui.vertical(|ui| blocks(ui, item, id.with(n), depth + 1));
                 });
             }
         }
@@ -643,7 +666,7 @@ fn block(ui: &mut Ui, b: &Block, id: Id) {
                     top: 2,
                     bottom: 2,
                 })
-                .show(ui, |ui| blocks(ui, inner, id));
+                .show(ui, |ui| blocks(ui, inner, id, depth + 1));
             let rect = r.response.rect;
             ui.painter().vline(
                 rect.left() + 2.0,
@@ -659,6 +682,45 @@ fn block(ui: &mut Ui, b: &Block, id: Id) {
             ui.label(RichText::new(h.trim_end()).monospace());
         }
     }
+}
+
+/// The text of `bs`, one block per line, walked with an explicit stack (no recursion).
+fn plain_text(bs: &[Block]) -> String {
+    let mut out = String::new();
+    let mut stack: Vec<&Block> = bs.iter().rev().collect();
+    let push_spans = |out: &mut String, spans: &[Span]| {
+        for s in spans {
+            out.push_str(&s.text);
+        }
+        out.push('\n');
+    };
+    while let Some(b) = stack.pop() {
+        match b {
+            Block::Heading { spans, .. } | Block::Paragraph(spans) => push_spans(&mut out, spans),
+            Block::Code { text, .. } | Block::Html(text) => {
+                out.push_str(text.trim_end());
+                out.push('\n');
+            }
+            Block::List { items, .. } => {
+                stack.extend(items.iter().rev().flat_map(|i| i.iter().rev()));
+            }
+            Block::Quote(inner) => stack.extend(inner.iter().rev()),
+            Block::Table(t) => {
+                for row in std::iter::once(&t.head).chain(&t.rows) {
+                    for cell in row {
+                        for s in cell {
+                            out.push_str(&s.text);
+                        }
+                        out.push('\t');
+                    }
+                    out.push('\n');
+                }
+            }
+            Block::Rule => {}
+        }
+    }
+    out.truncate(out.trim_end().len());
+    out
 }
 
 fn table(ui: &mut Ui, t: &Table, id: Id) {
