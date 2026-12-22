@@ -15,14 +15,15 @@ test("isOverlayScript matches only the frame-step headers", () => {
   expect(isOverlayScript("(() => { window.__vclock = null; })();")).toBe(false);
 });
 
+const exe = process.execPath; // exists on every OS; quoted so a Windows path's backslashes stay literal
 test("parseCommand splits quotes without a shell", () => {
-  expect(parseCommand('sh --title "Parity stand-in" --text \'a b\'')).toEqual(["sh", "--title", "Parity stand-in", "--text", "a b"]);
+  expect(parseCommand(`"${exe}" --title "Parity stand-in" --text 'a b'`)).toEqual([exe, "--title", "Parity stand-in", "--text", "a b"]);
   // metacharacters inside quotes stay one literal argument
-  expect(parseCommand('sh "x; rm -rf / $(id) `id` | cat"')).toEqual(["sh", "x; rm -rf / $(id) `id` | cat"]);
+  expect(parseCommand(`"${exe}" "x; rm -rf / $(id) \`id\` | cat"`)).toEqual([exe, "x; rm -rf / $(id) `id` | cat"]);
 });
 
 test("parseCommand refuses unquoted shell syntax, empty input and unknown programs", () => {
-  for (const bad of ["sh; rm -rf /", "sh && id", "sh $(id)", "sh `id`", "sh | cat", "sh > /tmp/x", "sh 'open", "", "   "]) {
+  for (const bad of [`"${exe}"; rm -rf /`, `"${exe}" && id`, `"${exe}" $(id)`, `"${exe}" \`id\``, `"${exe}" | cat`, `"${exe}" > /tmp/x`, `"${exe}" 'open`, "", "   "]) {
     expect(() => parseCommand(bad)).toThrow();
   }
   expect(() => parseCommand("no-such-program-xyz")).toThrow(/not found/);

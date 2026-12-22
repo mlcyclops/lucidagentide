@@ -106,7 +106,8 @@ describe("runStep", () => {
   });
 });
 
-describe("runEntry", () => {
+// runEntry renders real clips: skipped, not failed, without ffmpeg and ffprobe on PATH (the Windows runner).
+describe.skipIf(!Bun.which("ffmpeg") || !Bun.which("ffprobe"))("runEntry", () => {
   test("defaults.setup runs before entry.setup, both before record", async () => {
     const f = fake();
     await run(f.backend, entry(), "before", { fps: 30, setup: [{ do: "click", target: T("Default") }] });

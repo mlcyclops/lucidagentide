@@ -22,7 +22,10 @@ const dims = (png: string) => {
   return { w, h };
 };
 
+// These tests render real clips: without ffmpeg and ffprobe on PATH (the Windows runner) they are skipped, not failed.
+const NO_FFMPEG = !Bun.which("ffmpeg") || !Bun.which("ffprobe");
 beforeAll(() => {
+  if (NO_FFMPEG) return;
   dir = mkdtempSync(join(tmpdir(), "parity-post-"));
   run(["-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "small.mp4")]);
   run(["-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "blank.mp4")]);
@@ -30,9 +33,9 @@ beforeAll(() => {
   run(["-f", "lavfi", "-i", "color=c=0x202020:s=640x360", "-frames:v", "1", join(dir, "blank.png")]);
   run(["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=3,noise=alls=100:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "4", "-pix_fmt", "yuv420p", join(dir, "big.mp4")]);
 });
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => dir && rmSync(dir, { recursive: true, force: true }));
 
-describe("probeClip", () => {
+describe.skipIf(NO_FFMPEG)("probeClip", () => {
   test("reports frames fps size codec pix_fmt bytes seconds", async () => {
     const p = await post.probeClip(join(dir, "small.mp4"));
     expect(p.frames).toBe(60);
@@ -46,7 +49,7 @@ describe("probeClip", () => {
   });
 });
 
-describe("isBlank", () => {
+describe.skipIf(NO_FFMPEG)("isBlank", () => {
   test("true for uniform clip and png", async () => {
     expect(await post.isBlank(join(dir, "blank.mp4"))).toBe(true);
     expect(await post.isBlank(join(dir, "blank.png"))).toBe(true);
@@ -57,7 +60,7 @@ describe("isBlank", () => {
   });
 });
 
-describe("fitSize", () => {
+describe.skipIf(NO_FFMPEG)("fitSize", () => {
   test("brings an oversized clip under 10 MB, same frames and fps", async () => {
     const f = join(dir, "big.mp4");
     const before = await post.probeClip(f);
@@ -77,7 +80,7 @@ describe("fitSize", () => {
   });
 });
 
-describe("annotateStill", () => {
+describe.skipIf(NO_FFMPEG)("annotateStill", () => {
   const box = { x: 100, y: 80, w: 200, h: 100 };
   test("draws the box border and a caption strip", async () => {
     const out = join(dir, "ann.png");
@@ -114,7 +117,7 @@ describe("annotateStill", () => {
   });
 });
 
-describe("writeIndex", () => {
+describe.skipIf(NO_FFMPEG)("writeIndex", () => {
   test("merges entries across calls and keeps the side", async () => {
     const ev = join(dir, "ev-index");
     mkdirSync(ev, { recursive: true });
@@ -135,7 +138,7 @@ describe("writeIndex", () => {
   });
 });
 
-describe("compare and contactSheet", () => {
+describe.skipIf(NO_FFMPEG)("compare and contactSheet", () => {
   const mk = (name: string) => {
     const ev = join(dir, name);
     mkdirSync(ev, { recursive: true });

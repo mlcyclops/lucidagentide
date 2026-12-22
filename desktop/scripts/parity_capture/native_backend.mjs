@@ -34,7 +34,7 @@ export function parseCommand(cmd, pathEnv = process.env.PATH ?? "") {
   if (cur !== null) argv.push(cur);
   if (!argv.length) throw new Error("--cmd is empty");
   const f = argv[0];
-  const found = f.includes("/") ? existsSync(f) : pathEnv.split(path.delimiter).some((d) => d && existsSync(path.join(d, f)));
+  const found = f.includes("/") || path.isAbsolute(f) ? existsSync(f) : pathEnv.split(path.delimiter).some((d) => d && existsSync(path.join(d, f)));
   if (!found) throw new Error(`--cmd: program not found: ${f}`);
   return argv;
 }
