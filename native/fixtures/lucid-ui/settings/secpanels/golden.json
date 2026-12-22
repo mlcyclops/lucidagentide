@@ -4395,6 +4395,26 @@
   {
    "url": "https://user:pw@h.io/p",
    "out": "h.io"
+  },
+  {
+   "url": "https://API.Anthropic.com:443/v1",
+   "out": "api.anthropic.com"
+  },
+  {
+   "url": "http://Probe.example:80/x",
+   "out": "probe.example"
+  },
+  {
+   "url": "https://h.io:80/",
+   "out": "h.io:80"
+  },
+  {
+   "url": "http://h.io:443",
+   "out": "h.io:443"
+  },
+  {
+   "url": "HTTPS://Up.IO:443",
+   "out": "up.io"
   }
  ],
  "gpuNames": [

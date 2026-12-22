@@ -119,7 +119,7 @@ const probes = [
   ["gpt-5", {}], ["openai/o3", {}], ["o4-mini", {}], ["codex-mini", {}], ["proto1", {}], ["llama3", {}], ["asksage/gpt-4o", { asksageBase: "https://api.civ.asksage.ai/server" }], ["asksage/gpt-4o", {}],
   ["claude", { override: "https://probe.example/x" }], ["foo-o9", {}], ["foo/o1", {}], ["xo1", {}],
 ].map(([model, opts]) => ({ model, opts, out: probeTargetFor(model as string, opts as never) }));
-const hosts = ["https://api.anthropic.com", "http://www.msftconnecttest.com/connecttest.txt", "https://Probe.Example:8443/x?y", "not a url", "https://user:pw@h.io/p"].map((u) => ({ url: u, out: hostOf(u) }));
+const hosts = ["https://api.anthropic.com", "http://www.msftconnecttest.com/connecttest.txt", "https://Probe.Example:8443/x?y", "not a url", "https://user:pw@h.io/p", "https://API.Anthropic.com:443/v1", "http://Probe.example:80/x", "https://h.io:80/", "http://h.io:443", "HTTPS://Up.IO:443"].map((u) => ({ url: u, out: hostOf(u) }));
 
 // ── gpu_probe ──
 const renderers = ["Google SwiftShader", "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)", "llvmpipe (LLVM 15.0.7, 256 bits)",

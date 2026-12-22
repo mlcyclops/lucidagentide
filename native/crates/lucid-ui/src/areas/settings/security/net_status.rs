@@ -622,7 +622,9 @@ pub fn probe_target_for(
     host.to_owned()
 }
 
-/// Display host for a probe URL (no scheme, no path, no credentials); the input when it is not a URL.
+/// Display host for a probe URL, as `new URL(url).host`: no scheme, path or credentials, the
+/// host lowercased, and the default port of `http` (80) or `https` (443) dropped. The input
+/// comes back unchanged when it is not a URL. Deviation: IDN hosts are not converted to punycode.
 pub fn host_of(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.to_owned();
@@ -634,10 +636,19 @@ pub fn host_of(url: &str) -> String {
     {
         return url.to_owned();
     }
-    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let auth = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
     let host = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
     if host.is_empty() || host.contains(' ') {
         return url.to_owned();
     }
-    host.to_lowercase()
+    let host = host.to_lowercase();
+    let default = match scheme.to_lowercase().as_str() {
+        "http" => Some(":80"),
+        "https" => Some(":443"),
+        _ => None,
+    };
+    match default.and_then(|d| host.strip_suffix(d)) {
+        Some(h) => h.to_owned(),
+        None => host,
+    }
 }
