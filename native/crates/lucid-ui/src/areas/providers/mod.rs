@@ -12,6 +12,7 @@ pub mod auth;
 pub mod hub;
 pub mod hub_ui;
 pub mod relogin;
+pub mod role_icons;
 
 /// The providers area: draws the Provider Hub.
 #[derive(Debug, Default)]
