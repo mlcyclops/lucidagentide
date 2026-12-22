@@ -293,6 +293,11 @@ impl<'a> AreaCtx<'a> {
         self.requests.toasts.borrow_mut().push(opts);
     }
 
+    /// Dismisses the toasts shown under `key` ([`ToastOpts::key`]) after this frame.
+    pub fn dismiss_toast(&self, key: &'static str) {
+        self.requests.dismissed.borrow_mut().push(key);
+    }
+
     /// Opens `id` after this frame, as a rail press on it would (an overlay area opens over the
     /// main area). The last request of a frame wins.
     pub fn open(&self, id: AreaId) {
@@ -363,6 +368,7 @@ fn is_external_http_url(url: &str) -> bool {
 #[derive(Debug, Default)]
 pub struct Requests {
     toasts: RefCell<Vec<ToastOpts>>,
+    dismissed: RefCell<Vec<&'static str>>,
     open: Cell<Option<AreaId>>,
     external: RefCell<Vec<String>>,
 }
@@ -371,6 +377,11 @@ impl Requests {
     /// Takes every queued toast, oldest first.
     pub fn take_toasts(&self) -> Vec<ToastOpts> {
         self.toasts.take()
+    }
+
+    /// Takes the toast keys to dismiss.
+    pub fn take_dismissed(&self) -> Vec<&'static str> {
+        self.dismissed.take()
     }
 
     /// Takes the area to open, if one was asked for.

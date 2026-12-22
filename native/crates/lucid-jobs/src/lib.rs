@@ -3,4 +3,10 @@
 
 //! `lucid-jobs`: background jobs, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
 //!
-//! Empty until its port unit lands.
+//! Port of `desktop/cron.ts`, `goal_verdict.ts`, `loop_budget.ts` and `loop_estimate.ts`.
+
+pub mod cron;
+pub mod goal_verdict;
+mod js;
+pub mod loop_budget;
+pub mod loop_estimate;

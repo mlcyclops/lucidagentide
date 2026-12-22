@@ -2,5 +2,19 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! `lucid-models`: model and provider records, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
-//!
-//! Empty until its port unit lands.
+
+/// ACP client capability constants (port of `desktop/acp_client_caps.ts`).
+pub mod acp_client_caps;
+/// Engine executable naming and spawn resolution (port of `desktop/engine_launch.ts`).
+pub mod engine_launch;
+mod js;
+/// Lane review model: unified diff parsing and review rows (port of `desktop/lane_review_model.ts`).
+pub mod lane_review_model;
+/// Local provider records and omp config overlay (port of `desktop/local_providers.ts`).
+pub mod local_providers;
+/// Market boot config (port of `desktop/market_config.ts`).
+pub mod market_config;
+/// Model price lookup and cache rates (port of `desktop/model_pricing.ts`).
+pub mod model_pricing;
+/// Model roles overlay (port of `desktop/model_roles.ts`).
+pub mod model_roles;

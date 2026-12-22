@@ -84,7 +84,7 @@ const linkOut = hrefProbes.map((href) => {
 
 const lists = (() => {
   const src = readFileSync(join(dirname(Bun.resolveSync("dompurify", process.cwd())), "purify.es.mjs"), "utf8");
-  const arr = (name: string) => { const m = src.match(new RegExp(`const ${name.replace("$", "\\$")} = freeze\\(\\[([\\s\\S]*?)\\]\\)`)); if (!m) throw new Error(name); return JSON.parse(`[${m[1]}]`) as string[]; };
+  const arr = (name: string) => { const m = src.match(new RegExp(`const ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} = freeze\\(\\[([\\s\\S]*?)\\]\\)`)); if (!m) throw new Error(name); return JSON.parse(`[${m[1]}]`) as string[]; };
   return { svgTags: arr("svg$1"), svgAttrs: arr("svg"), xmlAttrs: arr("xml") };
 })();
 

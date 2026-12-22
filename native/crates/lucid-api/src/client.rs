@@ -43,6 +43,10 @@ impl std::fmt::Debug for Client {
     }
 }
 
+/// How an `Unknown` enum value looks in a serialized body. The quotes keep typed text out: a backslash typed by the
+/// user is written as two, so it never follows the opening quote alone.
+const UNKNOWN_ON_WIRE: &[u8] = br#""\u0000unknown""#;
+
 /// The `{ ok, data, error }` envelope most routes answer with. Unknown fields are ignored.
 #[derive(serde::Deserialize)]
 struct Envelope<T> {
@@ -105,6 +109,14 @@ impl Client {
         body: &impl Serialize,
     ) -> Result<reqwest::RequestBuilder, ApiError> {
         let bytes = serde_json::to_vec(body).map_err(ApiError::Decode)?;
+        // Every `Unknown` enum variant serializes as `\0unknown`. The engine would not refuse it (it picks a
+        // default, e.g. Agent mode for an unknown composer mode), so the client must.
+        if bytes
+            .windows(UNKNOWN_ON_WIRE.len())
+            .any(|w| w == UNKNOWN_ON_WIRE)
+        {
+            return Err(ApiError::unknown_value());
+        }
         Ok(self.post_bytes(path, bytes))
     }
 
@@ -146,7 +158,7 @@ impl Client {
     pub async fn read_reply<T: DeserializeOwned>(res: reqwest::Response) -> Result<T, ApiError> {
         const NO_ANSWER: &str = "The engine did not answer. Try again in a moment.";
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let r: Reply = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let r: Reply = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
         match r {
             Reply {
                 ok: Some(true),
@@ -255,7 +267,7 @@ impl Client {
                 .map_err(ApiError::from_reqwest)?,
         )
         .await?;
-        serde_json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
+        crate::json::from_slice(&res.bytes().await.map_err(ApiError::from_reqwest)?)
             .map_err(ApiError::Decode)
     }
 
@@ -273,7 +285,7 @@ impl Client {
             .bytes()
             .await
             .ok()
-            .and_then(|b| serde_json::from_slice::<ErrorBody>(&b).ok())
+            .and_then(|b| crate::json::from_slice::<ErrorBody>(&b).ok())
             .and_then(|b| b.error);
         Err(ApiError::Status { status, error })
     }
@@ -287,7 +299,7 @@ impl Client {
         res: reqwest::Response,
     ) -> Result<Option<T>, ApiError> {
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        Ok(serde_json::from_slice::<Envelope<T>>(&bytes)
+        Ok(crate::json::from_slice::<Envelope<T>>(&bytes)
             .map_err(ApiError::Decode)?
             .data)
     }
