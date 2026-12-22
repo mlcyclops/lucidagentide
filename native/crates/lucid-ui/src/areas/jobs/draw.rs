@@ -24,7 +24,7 @@ fn color(ctx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {
     ctx.palette().color(token).unwrap_or(fallback)
 }
 
-/// Shown while times are drawn at UTC (no local time zone yet; PORTING.md), since the engine
+/// Shown while times are drawn at UTC (the system zone cannot be read), since the engine
 /// fires cron at local time and the two can disagree by hours.
 pub(super) const UTC_NOTE: &str = "Times are shown in UTC.";
 /// Added to the form while [`UTC_NOTE`] shows: what is typed is not a UTC time.

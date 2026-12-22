@@ -462,6 +462,23 @@ fn huge_wire_times_do_not_panic() {
     }
 }
 
+/// The offset agrees with the system's own `date +%z` (both read `TZ` and `/etc/localtime`).
+#[test]
+#[cfg(unix)]
+fn local_offset_matches_date() {
+    let ms = super::wall_ms();
+    let out = std::process::Command::new("date")
+        .arg("+%z")
+        .output()
+        .expect("date runs");
+    let z = String::from_utf8(out.stdout).expect("utf8");
+    let z = z.trim();
+    let sign = if z.starts_with('-') { -1 } else { 1 };
+    let hh: i32 = z[1..3].parse().expect("hours");
+    let mm: i32 = z[3..5].parse().expect("minutes");
+    assert_eq!(super::local_offset_min(ms), Some(sign * (hh * 60 + mm)));
+}
+
 /// Whitespace follows JavaScript's `\s`, the engine's rule: U+FEFF separates, U+0085 does not.
 #[test]
 fn cron_whitespace_matches_js() {
