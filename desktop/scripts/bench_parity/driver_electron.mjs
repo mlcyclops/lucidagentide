@@ -7,7 +7,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { VIEWS } from "./views_electron.mjs";
+import { VIEWS, vizStateError } from "./views_electron.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`timeout after ${ms} ms: ${what}`)), ms))]);
@@ -290,6 +290,14 @@ export function createDriver(options = {}) {
             t0 = await page().evaluate(() => window.__ov.t0);
           }
           if (t0 == null) throw new Error(`${view.id}: the opening click was not seen by the page`);
+          if (view.viz) {
+            const reported = await page().evaluate(() => ({
+              view: document.querySelector("#vizView [data-viz-view][aria-pressed=true]")?.dataset.vizView ?? null,
+              style: document.querySelector("#vizView [data-viz-style][aria-pressed=true]")?.dataset.vizStyle ?? null,
+            }));
+            const err = vizStateError(view, reported);
+            if (err) throw new Error(err);
+          }
           return { openMs: t1 - t0 };
         },
 
