@@ -30,10 +30,11 @@ Logs and PNGs: `docs/parity/evidence/WEBVIEW-*`.
 | Placement, scroll, resize | egui 0.38 `EmbeddedView` reports each view's visible rect after the pass (`PlatformOutput::embedded_views`); `App::output_hook` calls `set_bounds`. Scroll and a window resize to 700x380 clip and move the views in the same frame. |
 | Z-order against egui popups | A child X window is always above the GL surface: an egui window drawn over views A to C is hidden behind them. GTK `shape_combine_region` on wry's GTK toplevel had no visible effect (wry's own X container window is not reachable through its API). Hiding the view while `egui_paint_areas` is non-empty works. |
 | Focus and keyboard | Click into a view, type: page gets `abc`. Click the egui text field, type: egui gets `xyz`. Needs a window manager; under bare Xvfb neither got keys. |
-| Navigation outside the allowlist | Blocked by `NavGate` in `with_navigation_handler`: `location.href`, form posts and `about:blank` iframe loads all logged `-> Block`; the page stays put. |
+| Navigation outside the allowlist | Blocked by `NavGate` in `with_navigation_handler`. Views C to F logged `location.href`, form posts and `about:blank` iframe loads as `-> Block`; the page stays put. Views A and B (`allow-modals`) reached only the `about:blank` iframe load: the test page's `alert` holds them before the other two steps, so those two paths are not measured there. |
+| Server redirects | Not measured (the test server sends none). `NavGate` lets an announced host load redirect within its own origin until the view commits (`committed()` from `PageLoadEvent::Started`); a cross-origin redirect is blocked. Electron's `will-redirect` lets a host-initiated frame load redirect anywhere. |
 | New-window requests | `with_new_window_req_handler` sees every `window.open` and returns `Deny`. |
 | Storage isolation | `with_incognito(true)` gives each view its own ephemeral store (B never sees A's write). Views without incognito share storage only when handed the same `WebContext`; with wry's default each view got a separate context (D saw C's write only with the shared context). |
-| Sandbox features | JS off via WebKit settings; dialogs blocked by an all-frames init script (also inside a child iframe the page creates); `form.submit()` and `requestSubmit()` stubbed; downloads refused in `with_download_started_handler`. With `allow-modals`, `alert` shows a real dialog drawn inside the view. |
+| Sandbox features | Dialogs blocked by an all-frames init script (also inside a child iframe the page creates); `form.submit()` and `requestSubmit()` stubbed. With `allow-modals`, `alert` shows a real dialog drawn inside the view. Not measured: JS off (all six sandboxes allow scripts, so `Sandbox` turning JavaScript off never ran) and download refusal (the test page starts no download; `with_download_started_handler` is wired but logged nothing). |
 | Messages, both ways | Page `parent.postMessage` reaches the host through `BRIDGE_SCRIPT` and `window.ipc`; host to page through `evaluate_script` with a JSON payload; round trip under 10 ms. |
 | Memory | PSS of the host plus all WebKit processes: 389 MB with 1 view, 647 MB with 3, 965 MB with 6, so about 110 to 130 MB per extra view; each view is its own `WebKitWebProcess` (RSS about 280 MB each, mostly shared pages). Host before any view: 136 MB PSS. |
 | First paint | Cold, view created to the page's second `requestAnimationFrame`: 1.0 to 1.2 s on Xvfb, 1.4 to 1.6 s on XWayland (the page itself reports 0.67 to 0.97 s). A reload in a live view: 19 ms. |
@@ -57,7 +58,8 @@ It solves nothing the child view does not.
    outside the view rect. The panel shows a placeholder (or a last-frame snapshot) while hidden.
 4. Security policy lives in `lucid-webview` (toolkit-free, tested against golden fixtures from the
    TypeScript): `NavGate` allows only URLs the host announced with `host_load`, plus plugin
-   self-navigation, and denies every new window; `Sandbox` maps a `sandbox` attribute to engine
+   self-navigation (plus same-origin redirects of an announced load), and denies every new window;
+   only a new-window request may go to the OS browser, never a page-initiated navigation; `Sandbox` maps a `sandbox` attribute to engine
    settings and an all-frames init script. The init script is a second line, never the boundary.
 5. Each untrusted view without `allow-same-origin` is incognito. Views with it share one
    `WebContext` per trust group (plugins, Trainer), as one Electron partition does.
