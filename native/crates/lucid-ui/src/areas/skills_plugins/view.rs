@@ -12,7 +12,7 @@ use egui::{
 use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
 
 use super::dir::{SkillDirRow, counts, findings_text, groups};
-use super::gov::{Trust, readiness_checklist, trust_enableable, trust_tip};
+use super::gov::{Trust, readiness_checklist, trust_tip};
 use super::{Candidate, Inspect, InspectView, Load, Studio, StudioBody, Window};
 use crate::areas::AreaCtx;
 
@@ -410,13 +410,9 @@ fn inspect_body(ui: &mut Ui, ctx: &AreaCtx<'_>, v: &InspectView) -> bool {
     if let Some(p) = &v.provenance {
         ui.label(RichText::new(p.as_str()).small().color(muted(ctx)));
     }
-    if !trust_enableable(trust) {
-        ui.label(
-            RichText::new(trust_tip(trust))
-                .small()
-                .color(tok(ctx, "red", Color32::RED)),
-        );
-    }
+    // What the engine's label means, shown for every label: this crate does not decide which
+    // labels lock enabling (ADR-R001 amendment 1).
+    ui.label(RichText::new(trust_tip(trust)).small().color(muted(ctx)));
     // The TS passes an empty description here, so the description check always fails (kept).
     for item in readiness_checklist(&v.name, "", trust, v.body.as_deref()) {
         let (mark, color) = if item.ok {
