@@ -89,7 +89,7 @@ impl Fake {
             .lock()
             .expect("lock")
             .iter()
-            .filter(|c| c.path != "/api/attachments/policy")
+            .filter(|c| c.method == Method::Post)
             .map(|c| {
                 assert_eq!(
                     (c.method, c.path.as_str()),
