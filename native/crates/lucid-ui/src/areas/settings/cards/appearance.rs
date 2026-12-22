@@ -113,7 +113,7 @@ impl Card for Appearance {
                 .on_disabled_hover_text("Choosing a file is not ported to the Rust app yet.");
                 if has_image
                     && ui
-                        .add_enabled_ui(!busy, |ui| button(ui, "Remove"))
+                        .add_enabled_ui(!self.save.busy(), |ui| button(ui, "Remove"))
                         .inner
                         .clicked()
                 {
@@ -126,7 +126,14 @@ impl Card for Appearance {
             .iter()
             .find(|(v, _)| *v == s(&cur, "mode"))
             .map_or("off", |(v, _)| *v);
-        if select_row(ui, "Display", &mut mode, MODES) {
+        // One save at a time: `Call::send` replaces an action in flight, so the select waits for
+        // a Remove (or an earlier mode change) to land before it can send again.
+        let changed = ui
+            .add_enabled_ui(!self.save.busy(), |ui| {
+                select_row(ui, "Display", &mut mode, MODES)
+            })
+            .inner;
+        if changed {
             self.post(ctx, &json!({ "mode": mode }));
             if let Some(c) = self.cur.as_mut().and_then(Value::as_object_mut) {
                 c.insert("mode".to_owned(), json!(mode));

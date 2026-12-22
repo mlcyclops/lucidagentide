@@ -438,3 +438,14 @@ fn trivia_chosen_model_wins_over_last() {
     recycle(&mut h);
     assert_eq!(body(&h, "/api/trivia/reseed", 0)["model"], "gpt-picked");
 }
+
+#[test]
+fn developer_mode_shows_the_post_reply_before_the_re_read() {
+    // The re-read still says off (dev-off.json); the POST reply's developerMode wins.
+    let e = engine().post("/api/dev", &fixture("appear2/dev-post.json"));
+    let mut h = harness(lucid_dark(), WIDE, e, open("developer", "developer"));
+    h.get_by_role_and_label(Role::CheckBox, "Developer mode")
+        .click();
+    h.run();
+    assert!(checked(&h, "Developer mode"));
+}
