@@ -31,6 +31,9 @@ fn engine() -> FakeEngine {
         .post("/api/settings", &fixture("appear1/settings.json"))
         .get("/api/chat-bg", &fixture("appear1/chat-bg.json"))
         .post("/api/chat-bg", &fixture("appear1/chat-bg-empty.json"))
+        // desktop/dev.ts:7065 (/api/ui/prefs): GET and POST both answer {prefs}.
+        .get("/api/ui/prefs", &fixture("appear1/ui-prefs-empty.json"))
+        .post("/api/ui/prefs", &fixture("appear1/ui-prefs-empty.json"))
 }
 
 fn open(
@@ -203,6 +206,15 @@ fn special_themes_status_pin_and_theme_pick_turns_off() {
     assert_eq!(toasts[0].title, "Halloween theme turned off");
     // Christmas is live, so the calendar switch went off too (seasonPrefsAfterThemePick).
     assert!(h.query_by_label(today).is_some());
+    assert_eq!(
+        body(&h, "/api/ui/prefs"),
+        [
+            r#"{"key":"lucid.season.auto","value":"1"}"#,
+            r#"{"key":"lucid.season.pick","value":"halloween"}"#,
+            r#"{"key":"lucid.season.auto","value":null}"#,
+            r#"{"key":"lucid.season.pick","value":null}"#,
+        ]
+    );
 }
 
 #[test]
@@ -239,6 +251,44 @@ fn special_themes_listbox_keys_and_backdrop_selects() {
     assert_eq!(
         h.get_by_label("Show it").value().as_deref(),
         Some("Behind every chat")
+    );
+    assert_eq!(
+        body(&h, "/api/ui/prefs"),
+        [
+            r#"{"key":"lucid.season.scene","value":"snow"}"#,
+            r#"{"key":"lucid.season.where","value":"everywhere"}"#,
+        ]
+    );
+}
+
+#[test]
+fn special_themes_read_engine_kept_prefs() {
+    let e = engine().get("/api/ui/prefs", &fixture("appear1/ui-prefs-season.json"));
+    let mut h = open(lucid_dark(), WIDE, "theme", e);
+    let auto = "Change with U.S. holidays and events";
+    h.get_by_label(auto).scroll_to_me();
+    h.run();
+    assert_eq!(
+        h.get_by_label(auto).accesskit_node().toggled(),
+        Some(Toggled::True)
+    );
+    assert!(h.query_by_label("Today: Christmas (Dec 1 - 26)").is_some());
+    assert_eq!(
+        h.get_by_label("Backdrop").value().as_deref(),
+        Some("Snowy night")
+    );
+    assert_eq!(
+        h.get_by_label("Show it").value().as_deref(),
+        Some("Behind every chat")
+    );
+    // Back to the default place is a removal.
+    h.get_by_label("Show it").click();
+    h.run();
+    h.get_by_label("On the LUCID Agent stage").click();
+    h.run();
+    assert_eq!(
+        body(&h, "/api/ui/prefs"),
+        [r#"{"key":"lucid.season.where","value":null}"#]
     );
 }
 
