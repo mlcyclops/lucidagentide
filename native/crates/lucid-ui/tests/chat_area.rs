@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::accesskit::Role;
 use egui::{Key, Vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::{
@@ -22,6 +22,8 @@ use lucid_ui_kit::audit::audit_harness;
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
 const STREAM: &str = include_str!("../../../fixtures/lucid-ui/chat/stream_basic.ndjson");
+const POLICY_ON: &str =
+    r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#;
 
 /// Records every call. Answers it at once with `body`, or (`body` is `None`) holds the reply
 /// until the test releases it.
@@ -56,10 +58,10 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
-        // The composer asks for the attachment policy on its first frame; these tests are about
-        // the chat routes (tests/chat_attach.rs covers the policy), so it reads as no answer.
+        // The composer asks for the attachment policy on its first frame; these tests count only
+        // the chat routes (tests/chat_attach.rs covers the policy). It answers enabled, as shipped.
         if call.path == "/api/attachments/policy" {
-            return reply(Err(EngineError::NotStarted));
+            return reply(Ok(POLICY_ON.to_owned()));
         }
         self.calls.lock().expect("calls lock").push(call);
         match self.body {
@@ -120,6 +122,30 @@ fn enter_sends_and_answer_appears() {
     assert!(
         h.query_by_label("Send").is_some(),
         "turn settled, button back to Send"
+    );
+}
+
+#[test]
+fn send_is_disabled_until_the_composer_has_text() {
+    // APPA-402
+    let mut h = harness(Box::new(FakeEngine::default()), "lucid-dark", WIDE);
+    assert!(
+        h.get_by_label("Send").accesskit_node().is_disabled(),
+        "empty composer"
+    );
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.get_by_role(Role::MultilineTextInput).type_text("   ");
+    h.run();
+    assert!(
+        h.get_by_label("Send").accesskit_node().is_disabled(),
+        "whitespace only"
+    );
+    h.get_by_role(Role::MultilineTextInput).type_text("hi");
+    h.run();
+    assert!(
+        !h.get_by_label("Send").accesskit_node().is_disabled(),
+        "text enables Send"
     );
 }
 

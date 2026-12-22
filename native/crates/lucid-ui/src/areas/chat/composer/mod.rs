@@ -443,17 +443,26 @@ impl Composer {
                         + 12.0,
                 )
                 .show(ui, |ui| ui.add(field));
+            // Read after the field, so this frame's typing counts (app.ts: Send disabled when empty).
+            let has = extras || !self.text.trim().is_empty();
             let pressed = if running {
                 tooltip(button(ui, "Stop"), "Stop|Interrupt the reply + tool calls").clicked()
             } else {
                 let b = ui
-                    .add_enabled_ui(!self.paused, |ui| button(ui, "Send"))
+                    .add_enabled_ui(!self.paused && has, |ui| button(ui, "Send"))
                     .inner;
                 if self.paused {
                     // A disabled control shows only its disabled-hover tip.
                     b.on_disabled_hover_ui(|ui| {
                         ui.strong("Checking connection");
                         ui.label("Sending is paused until session status is confirmed");
+                    })
+                    .clicked()
+                } else if !has {
+                    // Same tip as the enabled button; a disabled control only shows this one.
+                    b.on_disabled_hover_ui(|ui| {
+                        ui.strong("Send");
+                        ui.label("Enter");
                     })
                     .clicked()
                 } else {
@@ -463,7 +472,7 @@ impl Composer {
             let enter = enter && !self.paused;
             act = match (running, pressed, enter) {
                 (true, true, _) => Some(ComposerAction::Stop),
-                (false, true, _) | (false, _, true) if extras || !self.text.trim().is_empty() => {
+                (false, true, _) | (false, _, true) if has => {
                     Some(ComposerAction::Send(std::mem::take(&mut self.text)))
                 }
                 _ => None,

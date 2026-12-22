@@ -25,17 +25,6 @@ pub const NOT_SENT_BUSY: &str =
 pub const BACK_IN_COMPOSER: &str =
     "Your message is back in the composer. Send it again when you are ready.";
 
-/// JS `toFixed(1)`: exact ties round up.
-#[expect(clippy::float_cmp, reason = "detects an exact binary tie")]
-fn to_fixed1(v: f64) -> String {
-    let t = v * 10.0;
-    if t.fract() == 0.5 {
-        format!("{:.1}", (t.floor() + 1.0) / 10.0)
-    } else {
-        format!("{v:.1}")
-    }
-}
-
 /// The reasoning head once settled: "Thought for 4.2s", "Thought for 12s", or "Thinking" with no
 /// known length (a replayed transcript).
 #[must_use]
@@ -45,7 +34,7 @@ pub fn thought_label(ms: Option<f64>) -> String {
         Some(ms) => {
             let s = ms / 1000.0;
             if s < 10.0 {
-                format!("Thought for {}s", to_fixed1(s))
+                format!("Thought for {}s", super::jsnum::to_fixed(s, 1))
             } else {
                 format!("Thought for {}s", s.round())
             }

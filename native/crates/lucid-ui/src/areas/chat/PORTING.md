@@ -112,7 +112,7 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 - APPA-321: done, tests/chat_area.rs::enter_sends_and_answer_appears, tests/chat_attach.rs::pick_stage_send_and_settle
 - APPA-361: done, chat/transcript.rs::tokens_build_the_live_turn_and_done_settles (cursor and stick-to-bottom scroll are drawn, not asserted)
 - APPA-363: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
-- APPA-402: left, Send is never drawn disabled for an empty composer; pressing it does nothing (APPA-097)
+- APPA-402: done, tests/chat_area.rs::send_is_disabled_until_the_composer_has_text
 - APPA-405: done, tests/chat_area.rs::stop_then_late_reply_adds_no_turn (lane turns are the fleet plan)
 
 ### PR 2
@@ -206,7 +206,7 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 - CHAT-189: done, tests/chat_views.rs::settled_turn_views, chat/subagent.rs::settled_live_while_working
 - CHAT-190: done, chat/subagent.rs::eta_with_history_or_estimating, chat/subagent.rs::eta_finished_and_silent (model; the experimental ETA setting is the settings area)
 - CHAT-191: done, tests/chat_views.rs::settled_turn_views
-- APPA-209: left, answer sections are done (chat/answer.rs::splits_on_atx_headings_with_intro); user prompts still render as plain text
+- APPA-209: done, tests/chat_views.rs::chips_between_prose_replace_the_window
 - APPA-267: done, tests/chat_views.rs::settled_turn_views
 - APPA-268: done, tests/chat_views.rs::settled_turn_views
 - APPA-269: done, tests/chat_views.rs::settled_turn_views

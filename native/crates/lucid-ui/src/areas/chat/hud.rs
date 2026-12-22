@@ -746,9 +746,9 @@ impl Hud {
         Some((p.line(), alive))
     }
 
-    /// The Check-in card's lines.
+    /// The Check-in card's lines; `staged` is the count of prompts staged behind the turn.
     #[must_use]
-    pub fn checkin_lines(&self, now: f64) -> Vec<String> {
+    pub fn checkin_lines(&self, now: f64, staged: usize) -> Vec<String> {
         let mut out = vec![if self.ended.is_none() {
             format!("Elapsed: {}", fmt_clock(self.elapsed_ms(now)))
         } else {
@@ -775,12 +775,12 @@ impl Hud {
                     .map(|p| format!("{} \u{b7} {}", p.label, fmt_clock(p.elapsed_ms))),
             );
         }
-        out.push("Staged prompts: 0".to_owned());
+        out.push(format!("Staged prompts: {staged}"));
         out
     }
 
     /// Draws the HUD line, the strip and the Check-in card. Ticks once a second while running.
-    pub fn ui(&mut self, ui: &mut Ui) -> Option<HudAction> {
+    pub fn ui(&mut self, ui: &mut Ui, staged: usize) -> Option<HudAction> {
         let now = ui.input(|i| i.time);
         let mut act = None;
         let running = self.ended.is_none();
@@ -856,7 +856,7 @@ impl Hud {
             });
         }
         if self.checkin_open {
-            act = self.checkin_ui(ui, now);
+            act = self.checkin_ui(ui, now, staged);
         }
         act
     }
@@ -876,8 +876,8 @@ impl Hud {
         }
     }
 
-    fn checkin_ui(&mut self, ui: &mut Ui, now: f64) -> Option<HudAction> {
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    fn checkin_ui(&mut self, ui: &mut Ui, now: f64, staged: usize) -> Option<HudAction> {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.checkin_open = false;
             return None;
         }
@@ -891,7 +891,7 @@ impl Hud {
                     }
                 });
             });
-            for l in self.checkin_lines(now) {
+            for l in self.checkin_lines(now, staged) {
                 one_line_label(ui, &l);
             }
             if button(ui, "Ask agent for a status update").clicked() {
@@ -957,6 +957,29 @@ mod tests {
             "npm test",
             "an informative title is the doing line"
         );
+    }
+
+    #[test]
+    fn checkin_counts_staged_and_consumes_esc() {
+        let mut h = Hud::new("x", 0, 0.0);
+        assert_eq!(
+            h.checkin_lines(0.0, 2).last().map(String::as_str),
+            Some("Staged prompts: 2")
+        );
+        h.checkin_open = true;
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, (h, left): &mut (Hud, bool)| {
+                h.ui(ui, 0);
+                *left |= ui.input(|i| i.key_pressed(egui::Key::Escape));
+            },
+            (h, false),
+        );
+        harness.run();
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        let (h, left) = harness.state();
+        assert!(!h.checkin_open);
+        assert!(!left, "Esc consumed by the card");
     }
 
     #[test]

@@ -85,9 +85,10 @@ impl RouteEngine {
 impl Engine for RouteEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.clone();
-        // The composer's attachment policy fetch is not what these tests count.
+        // The composer's attachment policy fetch is not what these tests count; it answers
+        // enabled, as shipped, so the evidence shows the "+".
         if path == "/api/attachments/policy" {
-            reply(Err(EngineError::Failed("no policy".to_owned())));
+            reply(Ok(r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#.to_owned()));
             return;
         }
         self.calls.lock().expect("calls").push(call);

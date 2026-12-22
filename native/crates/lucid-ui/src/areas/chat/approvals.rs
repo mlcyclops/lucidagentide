@@ -102,6 +102,10 @@ enum Verdict {
 }
 
 /// app.ts `isAllowOpt`: `/allow|approve|grant|accept|yes/i` over `kind optionId`.
+///
+/// PORTING: the Allowed / Denied label and toast are this TS heuristic only; the engine acts on
+/// the option id it gets back. app.ts docked cards test `kind === "reject"` instead, which labels
+/// `reject_always` as allowed; the port uses this one test for docked and inline cards alike.
 #[must_use]
 pub fn is_allow_opt(kind: Option<&str>, option_id: &str) -> bool {
     let s = format!("{} {option_id}", kind.unwrap_or_default()).to_lowercase();
@@ -114,6 +118,8 @@ pub fn is_allow_opt(kind: Option<&str>, option_id: &str) -> bool {
 #[derive(Debug, Default)]
 pub struct Approvals {
     cards: Vec<PermCard>,
+    /// Ids already answered, so a replayed event does not reopen a docked card that left.
+    answered: std::collections::HashSet<String>,
 }
 
 impl Approvals {
@@ -123,13 +129,14 @@ impl Approvals {
         &self.cards
     }
 
-    /// Adds the ask in a `permission` event line for `turn`. A replay of a known id adds nothing.
+    /// Adds the ask in a `permission` event line for `turn`. A replay of a known or answered id,
+    /// or an ask with no id, adds nothing.
     pub fn add(&mut self, raw: &str, turn: usize, options: Vec<PermOption>) {
         let v: Json = serde_json::from_str(raw).unwrap_or_default();
         let s = |k: &str| v.get(k).and_then(Json::as_str).map(str::to_owned);
         let b = |k: &str| v.get(k).and_then(Json::as_bool) == Some(true);
         let id = s("id").unwrap_or_default();
-        if self.cards.iter().any(|c| c.id == id) {
+        if id.is_empty() || self.answered.contains(&id) || self.cards.iter().any(|c| c.id == id) {
             return;
         }
         let detail = s("detail").unwrap_or_default();
@@ -172,11 +179,7 @@ impl Approvals {
             None => false,
             Some(oid) => {
                 let opt = card.options.iter().find(|o| o.option_id == oid)?;
-                if card.docked() {
-                    opt.kind.as_deref() != Some("reject")
-                } else {
-                    is_allow_opt(opt.kind.as_deref(), &opt.option_id)
-                }
+                is_allow_opt(opt.kind.as_deref(), &opt.option_id)
             }
         };
         self.choose(
@@ -202,6 +205,7 @@ impl Approvals {
             .cards
             .iter()
             .position(|c| c.id == id && c.result.is_none())?;
+        self.answered.insert(id.to_owned());
         let toast = if self.cards[i].docked() {
             let card = self.cards.remove(i);
             let desc = match (&card.kind, ok) {
@@ -435,5 +439,22 @@ mod tests {
             ("Allowed", "The agent can run the command.")
         );
         assert!(!a.has_dock(), "dock removed when empty");
+    }
+
+    #[test]
+    fn reject_always_is_denied_and_replays_stay_closed() {
+        let mut a = Approvals::default();
+        let ev = r#"{"id":"e","tool":"fetch","egress":true,"url":"https://x.dev"}"#;
+        let opts = || vec![opt("never", "Never", "reject_always")];
+        a.add(r#"{"id":"","tool":"fetch","egress":true}"#, 1, opts());
+        assert!(!a.has_dock(), "empty id skipped");
+        a.add(ev, 1, opts());
+        let t = a
+            .pick("e", Some("never"))
+            .and_then(|x| x.toast)
+            .expect("toast");
+        assert_eq!(t.title, "Blocked");
+        a.add(ev, 1, opts());
+        assert!(!a.has_dock(), "answered id not reopened");
     }
 }

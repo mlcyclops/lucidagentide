@@ -732,6 +732,7 @@ impl Area for ChatArea {
         let download;
         {
             let (turns, approvals, banner) = (&mut self.turns, &self.approvals, &self.banner);
+            let staged = self.staged.len();
             download = self
                 .transcript
                 .ui_with(ui, epoch_ms(), &mut |ui, slot| match slot {
@@ -756,7 +757,7 @@ impl Area for ChatArea {
                         if let Some(p) = approvals.inline_ui(ui, i) {
                             picked = Some(p);
                         }
-                        if v.hud.ui(ui) == Some(HudAction::AskStatus) {
+                        if v.hud.ui(ui, staged) == Some(HudAction::AskStatus) {
                             ask = true;
                         }
                         v.notes.retain(|n| !turn_end::note_chip_ui(ui, n));
@@ -822,14 +823,16 @@ impl Area for ChatArea {
             let mut radar = false;
             let picked = self.approvals.dock_ui(ui, &mut |_| radar = true);
             if radar {
-                let _ = ctx.open_external(RADAR_URL);
-                ctx.toast(
-                    ToastOpts::new(
-                        "URL copied \u{b7} Radar opened",
-                        "Paste the URL into Cloudflare Radar to vet the site before allowing.",
-                    )
-                    .timeout(4000.0),
-                );
+                match ctx.open_external(RADAR_URL) {
+                    Ok(()) => ctx.toast(
+                        ToastOpts::new(
+                            "URL copied \u{b7} Radar opened",
+                            "Paste the URL into Cloudflare Radar to vet the site before allowing.",
+                        )
+                        .timeout(4000.0),
+                    ),
+                    Err(e) => ctx.toast(ToastOpts::new("Link not opened", format!("{e}."))),
+                }
             }
             if let Some((id, oid)) = picked
                 && let Some(a) = self.approvals.pick(&id, Some(&oid))
