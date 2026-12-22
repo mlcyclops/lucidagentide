@@ -89,7 +89,7 @@ Rust tests use scripted `Resolver` and `Transport` in `tests/common/mod.rs`. Two
 
 ## Differential check
 
-`bun crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total). All equal. Regeneration leaves `git diff` clean.
+`bun native/crates/lucid-skills/diff/gen.ts` imports the TS modules and writes `tests/fixtures/differential.json`; `tests/differential.rs` runs the Rust port on every input. Fetch cases script identical responses on both sides. Cases: guides 33, ports 26, mcp 17, blocked_address 85, html_to_text 57, safe_fetch_text 69 (287 total). All equal. Regeneration leaves `git diff` clean.
 
 Not differentially checkable: wall-clock deadline behavior (timing), covered by the ported unit test instead.
 

@@ -1,10 +1,10 @@
 // Regenerates tests/fixtures/differential.json from the original TS modules.
-// Run from the repo root: bun crates/lucid-skills/diff/gen.ts
+// Run from the repo root: bun native/crates/lucid-skills/diff/gen.ts
 import { writeFileSync } from "node:fs";
-import { GUIDE_FILES } from "../../../desktop/guides_manifest.ts";
-import { blockedAddress, htmlToText, safeFetchText } from "../../../desktop/kgw_url_fetch.ts";
-import { pluginMcpServers, removePluginMcp, setPluginMcp, type PluginMcpServer } from "../../../desktop/plugins/mcp.ts";
-import { pluginOrigin } from "../../../desktop/plugins/ports.ts";
+import { GUIDE_FILES } from "../../../../desktop/guides_manifest.ts";
+import { blockedAddress, htmlToText, safeFetchText } from "../../../../desktop/kgw_url_fetch.ts";
+import { pluginMcpServers, removePluginMcp, setPluginMcp, type PluginMcpServer } from "../../../../desktop/plugins/mcp.ts";
+import { pluginOrigin } from "../../../../desktop/plugins/ports.ts";
 
 // ---- guides_manifest ----
 const guideIds = [
