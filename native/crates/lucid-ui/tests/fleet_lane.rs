@@ -58,6 +58,11 @@ impl Engine for FakeEngine {
     }
 }
 
+/// A fixed wall clock (epoch ms), so the quiet chip and other ages stay put.
+fn clock() -> f64 {
+    1_766_300_430_000.0
+}
+
 struct State {
     area: Box<dyn Area>,
     engine: FakeEngine,
@@ -68,7 +73,7 @@ struct State {
 fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
-        area: fleet::area(),
+        area: fleet::area_at(clock),
         engine: FakeEngine::default(),
         palette,
         applied: false,

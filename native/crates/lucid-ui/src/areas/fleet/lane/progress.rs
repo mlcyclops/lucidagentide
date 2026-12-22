@@ -127,10 +127,6 @@ pub(crate) struct Strip {
     pub(crate) pill: Option<(String, String, String)>,
     /// "signal just now" / "last signal 12 s ago", or empty.
     pub(crate) signal: String,
-    /// "Restart this agent" shows (shown disabled here; respawn is a card action).
-    pub(crate) restart: bool,
-    /// "Stop command" shows.
-    pub(crate) stop_call: bool,
     /// "Waiting for X to finish with F".
     pub(crate) wait: Option<String>,
 }
@@ -150,8 +146,6 @@ pub(crate) fn strip(p: Option<&Progress>, w: Option<&Wait>, detail: Detail) -> O
             indeterminate: false,
             pill: full.then(|| ("waiting".into(), "waiting for a file".into(), String::new())),
             signal: String::new(),
-            restart: false,
-            stop_call: false,
             wait,
         });
     };
@@ -184,8 +178,6 @@ pub(crate) fn strip(p: Option<&Progress>, w: Option<&Wait>, detail: Detail) -> O
         indeterminate: full && running && w.is_none(),
         pill,
         signal,
-        restart: urgent,
-        stop_call: p.state == "stuck" && p.can_stop_call,
         wait,
     })
 }
@@ -251,7 +243,7 @@ mod tests {
         assert!(strip(Some(&p("working")), None, Detail::Quiet).is_none());
         assert!(strip(None, None, Detail::Full).is_none());
         let dead = strip(Some(&p("dead")), None, Detail::Quiet).expect("shown");
-        assert!(dead.restart && dead.signal.is_empty());
+        assert_eq!(dead.signal, "");
         assert_eq!(dead.pill.as_ref().map(|x| x.0.as_str()), Some("dead"));
         let mut f = p("working");
         f.flat = true;
@@ -269,13 +261,6 @@ mod tests {
             Some("Waiting for docs to finish with a.ts")
         );
         assert!(waiting.pill.is_none() && waiting.est.is_empty());
-        let mut stuck = p("stuck");
-        stuck.can_stop_call = true;
-        assert!(
-            strip(Some(&stuck), None, Detail::Quiet)
-                .expect("shown")
-                .stop_call
-        );
     }
 
     #[test]

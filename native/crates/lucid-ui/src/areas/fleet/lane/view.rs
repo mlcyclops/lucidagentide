@@ -472,7 +472,8 @@ fn progress_strip(ui: &mut Ui, p: &Palette, lane: &Lane) {
             if !s.est.is_empty() {
                 line(ui, mono(&s.est, 10.5, c(p, "txt-3")), "");
             }
-            if s.pill.is_some() || !s.signal.is_empty() || s.restart || s.stop_call {
+            // Stop command and Restart this agent live in the card's liveness bar (`actions`).
+            if s.pill.is_some() || !s.signal.is_empty() {
                 ui.horizontal(|ui| {
                     if let Some((state, text, tip)) = &s.pill {
                         let tone = match state.as_str() {
@@ -496,19 +497,6 @@ fn progress_strip(ui: &mut Ui, p: &Palette, lane: &Lane) {
                     }
                     if !s.signal.is_empty() {
                         line(ui, mono(&s.signal, 10.5, c(p, "txt-4")), "");
-                    }
-                });
-            }
-            if s.restart || s.stop_call {
-                // Below the pill row so the card keeps its column width (Invariant 11).
-                ui.horizontal(|ui| {
-                    // Shown as the engine reports them; ending a call or respawning is a card action.
-                    if s.stop_call {
-                        ui.add_enabled(false, egui::Button::new("Stop command"))
-                            .on_disabled_hover_text("Ends only the processes this tool call started. The agent is told why and continues.");
-                    }
-                    if s.restart {
-                        ui.add_enabled(false, egui::Button::new("Restart this agent"));
                     }
                 });
             }
