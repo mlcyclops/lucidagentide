@@ -971,6 +971,29 @@ fn gov_setup_refuses_an_empty_key_then_saves() {
 }
 
 #[test]
+fn debug_output_never_shows_the_asksage_key() {
+    let plan = plan_gov_setup("k-secret-123", "");
+    assert!(
+        !format!("{plan:?}").contains("k-secret-123"),
+        "plan Debug redacts the key"
+    );
+    assert!(
+        !format!("{:?}", GovSetupOutcome::Save(plan)).contains("k-secret-123"),
+        "outcome Debug redacts the key"
+    );
+    let mut h = harness(Surface::Gov, lucid_dark(), WIDE);
+    h.get_by_role_and_label(Role::PasswordInput, "AskSage API key")
+        .click();
+    h.get_by_role_and_label(Role::PasswordInput, "AskSage API key")
+        .type_text("k-secret-123");
+    h.run();
+    assert!(
+        !format!("{:?}", h.state().gov).contains("k-secret-123"),
+        "dialog Debug redacts the key"
+    );
+}
+
+#[test]
 fn standby_resends_once_the_link_is_stable() {
     let h = harness(Surface::Standby, lucid_dark(), WIDE);
     assert!(

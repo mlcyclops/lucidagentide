@@ -76,7 +76,7 @@ pub fn decide_gov_onboarding(input: GovOnboardingInput) -> GovOnboardingStep {
 }
 
 /// The saves "Set up CUI mode" performs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GovSetupPlan {
     /// Trimmed key to save, or `None` to leave it.
     pub key: Option<String>,
@@ -84,6 +84,17 @@ pub struct GovSetupPlan {
     pub base_url: String,
     /// Turn lockdown on (only with a key).
     pub enable_lockdown: bool,
+}
+
+impl std::fmt::Debug for GovSetupPlan {
+    /// Never prints the key: only whether one is present.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GovSetupPlan")
+            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("base_url", &self.base_url)
+            .field("enable_lockdown", &self.enable_lockdown)
+            .finish()
+    }
 }
 
 /// Resolves the plan from what the user typed.
@@ -154,11 +165,28 @@ pub enum GovSetupOutcome {
 
 /// The "Set up CUI (gov) mode" dialog (`promptGovSetup`). The host persists the endpoint when it
 /// opens it, as the original does.
-#[derive(Debug)]
 pub struct GovSetupDialog {
     key: String,
     base: String,
     error: bool,
+}
+
+impl std::fmt::Debug for GovSetupDialog {
+    /// Never prints the typed key: only whether the field holds one.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GovSetupDialog")
+            .field(
+                "key",
+                &if self.key.is_empty() {
+                    "<empty>"
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field("base", &self.base)
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 impl Default for GovSetupDialog {
@@ -209,6 +237,7 @@ impl GovSetupDialog {
         ui.add_sized([w, 24.0], |ui: &mut Ui| {
             text_field(ui, &mut self.base, "Gov (CIV) routing endpoint")
         });
+        // The original draws U+2192 arrows here; the kit font has no arrow glyph, so ">" stands in.
         ui.label(format!("This lives in Settings > AskSage gov gateway > \"{LOCKDOWN_LABEL}\". We'll take you there so you know where it is."));
         if self.error {
             ui.colored_label(ui.visuals().error_fg_color, "Paste your AskSage API key to turn on lockdown, or choose \u{201c}I'll add it later\u{201d}.");
