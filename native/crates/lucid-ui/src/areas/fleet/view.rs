@@ -66,8 +66,9 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
 }
 
 fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
-    // Wrapped: on a narrow window the right-side controls drop to a second line instead of
-    // running under the Agents rail.
+    // Wrapped: on a narrow window the controls after the headroom drop to a second line as one
+    // right-aligned group (last frame's width decides) instead of running under the Agents rail
+    // or splitting.
     ui.horizontal_wrapped(|ui| {
         ui.add(Label::new(RichText::new("LUCID Fleet").strong().size(14.0)).selectable(false));
         f.spawn.add_button(ui);
@@ -80,9 +81,21 @@ fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
             }
         });
         tooltip(hr.response, HEADROOM_TIP);
-        f.jobs.header_button(ui);
-        super::builder::entry(ui, &mut f.builder);
-        dock::header_controls(ui, f, live);
+        let width_id = ui.scope_id().with("fleet-header-controls");
+        let need = ui.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(0.0);
+        if ui.max_rect().right() - ui.cursor().left() < need {
+            // Right-aligned on its own line, so More's menu opens over the grid, not the tabs.
+            ui.end_row();
+            ui.add_space((ui.max_rect().right() - ui.cursor().left() - need).max(0.0));
+        }
+        let group = ui.horizontal(|ui| {
+            f.jobs.header_button(ui);
+            super::builder::entry(ui, &mut f.builder);
+            dock::header_controls(ui, f, live);
+            ui.min_rect().width()
+        });
+        let w = group.inner;
+        ui.data_mut(|d| d.insert_temp(width_id, w));
     });
 }
 
