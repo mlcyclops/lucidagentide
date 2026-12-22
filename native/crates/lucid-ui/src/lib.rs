@@ -10,6 +10,7 @@ pub mod areas;
 pub mod creator_images;
 pub mod creator_video;
 pub mod engine;
+pub mod guides;
 pub mod kg;
 pub mod kg_picker;
 pub mod meetings;
