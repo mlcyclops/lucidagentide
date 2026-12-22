@@ -1,0 +1,1 @@
+{"ok":true,"data":[{"id":"ra-1","name":"Hermes prod","kind":"hermes","command":"hermes","args":["acp","--url","wss://hermes.example.com:18789","--token-file","/home/me/.hermes/token"],"permissionPolicy":"deny","enabled":true},{"id":"ra-2","name":"OpenClaw lab","kind":"openclaw","command":"openclaw","args":["acp"],"permissionPolicy":"allow","enabled":false}]}
