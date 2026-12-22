@@ -182,6 +182,9 @@ impl Shell {
         for t in self.requests.take_toasts() {
             self.toasts.push(t);
         }
+        for url in self.requests.take_external() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
         self.toasts.show(ui.ctx(), palette);
     }
 

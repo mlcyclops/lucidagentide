@@ -5,13 +5,17 @@
 //! to `/api/chat`, the NDJSON reply lands in the transcript, and a missing engine shows an honest
 //! notice. Snapshot evidence in both themes, wide and narrow, with a clean box audit.
 
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
-use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, Method, NoEngine};
+use lucid_ui::areas::chat::ChatArea;
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, NoEngine, Requests,
+};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 
@@ -19,16 +23,44 @@ const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
 const STREAM: &str = include_str!("../../../fixtures/lucid-ui/chat/stream_basic.ndjson");
 
-/// Answers every call with the fixture stream and records what it was asked.
-#[derive(Debug, Default, Clone)]
+/// Records every call. Answers it at once with `body`, or (`body` is `None`) holds the reply
+/// until the test releases it.
+#[derive(Default, Clone)]
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
+    body: Option<&'static str>,
+    held: Arc<Mutex<Vec<EngineReply>>>,
+}
+
+impl fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FakeEngine")
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FakeEngine {
+    fn answering(body: &'static str) -> Self {
+        Self {
+            body: Some(body),
+            ..Self::default()
+        }
+    }
+
+    /// Takes the held replies, oldest first.
+    fn take_held(&self) -> Vec<EngineReply> {
+        std::mem::take(&mut *self.held.lock().expect("held lock"))
+    }
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("calls lock").push(call);
-        reply(Ok(STREAM.to_owned()));
+        match self.body {
+            Some(body) => reply(Ok(body.to_owned())),
+            None => self.held.lock().expect("held lock").push(reply),
+        }
     }
 
     fn is_running(&self) -> bool {
@@ -46,7 +78,7 @@ fn harness(engine: Box<dyn Engine>, theme: &str, size: Vec2) -> Harness<'static,
     h
 }
 
-fn send(h: &mut Harness<'static, Shell>, prompt: &str) {
+fn send<S>(h: &mut Harness<'static, S>, prompt: &str) {
     let field = h.get_by_role(Role::MultilineTextInput);
     field.focus();
     h.run();
@@ -58,7 +90,7 @@ fn send(h: &mut Harness<'static, Shell>, prompt: &str) {
 
 #[test]
 fn enter_sends_and_answer_appears() {
-    let engine = FakeEngine::default();
+    let engine = FakeEngine::answering(STREAM);
     let calls = Arc::clone(&engine.calls);
     let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
     send(&mut h, "What is 2 + 2?");
@@ -66,9 +98,13 @@ fn enter_sends_and_answer_appears() {
     assert_eq!(calls.len(), 1, "one call: {calls:?}");
     assert_eq!(calls[0].method, Method::Post);
     assert_eq!(calls[0].path, "/api/chat");
-    let body = calls[0].body.as_deref().unwrap_or_default();
+    let body: serde_json::Value =
+        serde_json::from_str(calls[0].body.as_deref().unwrap_or_default()).expect("JSON body");
+    assert_eq!(body["text"], "What is 2 + 2?");
     assert!(
-        body.starts_with(r#"{"text":"What is 2 + 2?","requestId":"req-"#),
+        body["requestId"]
+            .as_str()
+            .is_some_and(|r| r.starts_with("req-")),
         "{body}"
     );
     drop(calls);
@@ -90,8 +126,119 @@ fn no_engine_shows_an_honest_error() {
     assert!(h.query_by_label(&msg).is_some(), "notice {msg:?} shown");
 }
 
+#[test]
+fn stop_then_late_reply_adds_no_turn() {
+    let engine = FakeEngine::default();
+    let (calls, held) = (Arc::clone(&engine.calls), engine.clone());
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "What is 2 + 2?");
+    h.get_by_label("Stop").click();
+    h.run();
+    {
+        let calls = calls.lock().expect("calls lock");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls[1].path, "/api/chat/cancel");
+        let body = calls[1].body.as_deref().unwrap_or_default();
+        assert!(body.starts_with(r#"{"requestId":"req-"#), "{body}");
+    }
+    let mut replies = held.take_held().into_iter();
+    let (chat, cancel) = (
+        replies.next().expect("chat"),
+        replies.next().expect("cancel"),
+    );
+    cancel(Ok("{}".to_owned()));
+    chat(Ok(STREAM.to_owned()));
+    h.run();
+    assert!(
+        h.query_by_label_contains("The answer is").is_none(),
+        "a stale reply after Stop adds nothing"
+    );
+    assert!(h.query_by_label("Send").is_some(), "settled by the cancel");
+}
+
+#[test]
+fn enter_while_running_leaves_text_unchanged() {
+    let engine = FakeEngine::default();
+    let calls = Arc::clone(&engine.calls);
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "first");
+    h.get_by_role(Role::MultilineTextInput).type_text("more");
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let value = h.get_by_role(Role::MultilineTextInput).value();
+    assert_eq!(value.as_deref(), Some("more"));
+    assert_eq!(calls.lock().expect("calls lock").len(), 1, "nothing sent");
+}
+
+#[test]
+fn dropped_stream_shows_a_notice_not_answer_text() {
+    let engine = FakeEngine::answering("{\"type\":\"token\",\"text\":\"partial\"}\n");
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "q");
+    assert!(
+        h.query_by_label_contains("connection to the engine dropped mid-turn")
+            .is_some(),
+        "notice shown"
+    );
+    assert!(h.query_by_label("partial").is_some(), "answer text alone");
+    assert!(h.query_by_label("Send").is_some(), "turn settled");
+}
+
+/// The chat area alone, with its own request queue, so a test reads what it asked of the shell.
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: FakeEngine,
+}
+
+#[test]
+fn transcript_links_go_through_open_external() {
+    const LINKS: &str = "{\"type\":\"done\",\"text\":\"[docs](https://techlead187.com/docs)\\n\\n[bad](https://user@evil.example/)\\n\\n[js](javascript:alert(1))\"}\n";
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: FakeEngine::answering(LINKS),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run();
+    send(&mut h, "links");
+
+    h.get_by_label("docs").click();
+    h.run();
+    assert_eq!(
+        h.state().requests.take_external(),
+        ["https://techlead187.com/docs"]
+    );
+
+    h.get_by_label("bad").click();
+    h.run();
+    assert!(
+        h.state().requests.take_external().is_empty(),
+        "userinfo refused"
+    );
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].title, "Link not opened");
+
+    // The kit drops a `javascript:` href, so the text is plain and a press opens nothing.
+    h.get_by_label("js").click();
+    h.run();
+    assert!(
+        h.state().requests.take_external().is_empty(),
+        "javascript refused"
+    );
+}
+
 fn evidence(name: &str, theme: &str, size: Vec2) {
-    let mut h = harness(Box::new(FakeEngine::default()), theme, size);
+    let mut h = harness(Box::new(FakeEngine::answering(STREAM)), theme, size);
     send(&mut h, "What is 2 + 2?");
     let report = audit_harness(&h);
     assert!(report.is_clean(), "{name}: {report:?}");

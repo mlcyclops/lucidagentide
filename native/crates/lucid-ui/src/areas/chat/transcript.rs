@@ -187,22 +187,12 @@ impl Transcript {
         }
     }
 
-    fn live_turn(&mut self) -> &mut AssistantTurn {
-        let i = if let Some(i) = self.live {
-            i
-        } else {
-            self.entries.push(Entry::Assistant(AssistantTurn {
-                live: true,
-                ..AssistantTurn::default()
-            }));
-            let i = self.entries.len() - 1;
-            self.live = Some(i);
-            i
-        };
-        let Entry::Assistant(t) = &mut self.entries[i] else {
-            unreachable!("`live` only ever indexes an assistant turn")
-        };
-        t
+    /// The streaming turn; `None` when no turn runs (a late event then has nowhere to go).
+    fn live_turn(&mut self) -> Option<&mut AssistantTurn> {
+        match self.entries.get_mut(self.live?) {
+            Some(Entry::Assistant(t)) => Some(t),
+            _ => None,
+        }
     }
 
     /// Applies one stream event. Events other modules own (progress, usage, goal, ...) are
@@ -210,22 +200,33 @@ impl Transcript {
     pub fn apply(&mut self, event: &ChatEvent) {
         match event {
             ChatEvent::Token(t) => {
-                let turn = self.live_turn();
-                turn.text.push_str(t);
-                turn.generation += 1;
+                if let Some(turn) = self.live_turn() {
+                    turn.text.push_str(t);
+                    turn.generation += 1;
+                }
             }
-            ChatEvent::Thinking(t) => self.live_turn().thinking.push_str(t),
+            ChatEvent::Thinking(t) => {
+                if let Some(turn) = self.live_turn() {
+                    turn.thinking.push_str(t);
+                }
+            }
             ChatEvent::Tool {
                 id, name, detail, ..
-            } => self.live_turn().tools.push(ToolStep {
-                id: id.clone(),
-                name: name.clone(),
-                detail: detail.clone(),
-                ok: None,
-            }),
+            } => {
+                if let Some(turn) = self.live_turn() {
+                    turn.tools.push(ToolStep {
+                        id: id.clone(),
+                        name: name.clone(),
+                        detail: detail.clone(),
+                        ok: None,
+                    });
+                }
+            }
             ChatEvent::ToolMeta { id, name, ok, .. } => {
-                let turn = self.live_turn();
-                if let Some(step) = turn.tools.iter_mut().find(|s| s.id.as_deref() == Some(id)) {
+                if let Some(step) = self
+                    .live_turn()
+                    .and_then(|t| t.tools.iter_mut().find(|s| s.id.as_deref() == Some(id)))
+                {
                     step.name.clone_from(name);
                     step.ok = *ok;
                 }
@@ -256,7 +257,9 @@ impl Transcript {
                 };
                 self.push_notice(Notice::new(
                     NoticeKind::Permission,
-                    format!("Approve tool call? {body}"),
+                    format!(
+                        "Approve tool call? {body}. Answer it in the Electron app, or press Stop."
+                    ),
                 ));
             }
             // app.ts shows the connection message as the turn's phase.
@@ -287,11 +290,10 @@ impl Transcript {
             }
             ChatEvent::Done { text, .. } => {
                 // `done.text` is the authoritative reply; it reconciles lossy streaming.
-                if let (Some(text), Some(_)) = (text, self.live) {
-                    let turn = self.live_turn();
-                    if turn.text != *text {
-                        turn.set_text(text.clone());
-                    }
+                if let (Some(text), Some(turn)) = (text, self.live_turn())
+                    && turn.text != *text
+                {
+                    turn.set_text(text.clone());
                 }
                 self.settle();
             }
@@ -345,7 +347,7 @@ fn entry_ui(ui: &mut Ui, e: &mut Entry) {
             });
         }
         Entry::Assistant(t) => {
-            if !t.thinking.is_empty() {
+            if t.live && !t.thinking.is_empty() {
                 let last = t.thinking.lines().last().unwrap_or_default();
                 one_line_label(ui, &format!("Thinking: {last}"));
             }
@@ -366,8 +368,7 @@ fn entry_ui(ui: &mut Ui, e: &mut Entry) {
             }
         }
         Entry::Notice(n) => {
-            let resp = one_line_label(ui, &n.text);
-            resp.on_hover_text(n.text.as_str());
+            one_line_label(ui, &n.text);
         }
     }
 }
@@ -455,10 +456,20 @@ mod tests {
             texts,
             [
                 "Blocked bash \u{b7} secret in args",
-                "Approve tool call? edit \u{b7} a.ts",
+                "Approve tool call? edit \u{b7} a.ts. Answer it in the Electron app, or press Stop.",
                 "Reconnecting"
             ]
         );
+    }
+
+    #[test]
+    fn late_events_without_a_live_turn_add_nothing() {
+        let mut t = Transcript::new();
+        t.apply(&tok("stale"));
+        t.apply(&ChatEvent::Thinking("x".into()));
+        t.apply(&ChatEvent::parse(r#"{"type":"tool","id":"c","name":"n","detail":"d"}"#).unwrap());
+        t.apply(&ChatEvent::parse(r#"{"type":"done","text":"late"}"#).unwrap());
+        assert!(t.entries().is_empty(), "{:?}", t.entries());
     }
 
     #[test]

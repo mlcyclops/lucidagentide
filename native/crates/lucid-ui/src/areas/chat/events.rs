@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-use super::json::{self, Json};
+use serde_json::Value as Json;
 
 /// The line a turn stream gets when it closes with no terminal event (`stream_end.ts`).
 pub const STREAM_DROPPED_NOTICE: &str = "[connection to the engine dropped mid-turn - this turn may still be running in the background. Its output is saved to this session; reopen the session to see the rest.]";
@@ -281,8 +281,8 @@ fn flag(v: &Json, k: &str) -> bool {
 }
 
 fn strs(v: &Json) -> Vec<String> {
-    v.as_arr()
-        .unwrap_or_default()
+    v.as_array()
+        .map_or(&[][..], Vec::as_slice)
         .iter()
         .filter_map(|x| x.as_str().map(str::to_owned))
         .collect()
@@ -297,7 +297,7 @@ impl ChatEvent {
     /// string `type`. An unknown type is not an error: it is [`ChatEvent::Unknown`].
     #[expect(clippy::too_many_lines, reason = "one arm per wire type of the union")]
     pub fn parse(line: &str) -> Result<Self, EventError> {
-        let v = json::parse(line).map_err(|e| EventError::Json(e.to_string()))?;
+        let v = serde_json::from_str::<Json>(line).map_err(|e| EventError::Json(e.to_string()))?;
         let ty = v
             .get("type")
             .and_then(Json::as_str)
@@ -330,8 +330,8 @@ impl ChatEvent {
             "tool-image" => Self::ToolImage {
                 images: v
                     .get("images")
-                    .and_then(Json::as_arr)
-                    .unwrap_or_default()
+                    .and_then(Json::as_array)
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .map(|i| ToolImage {
                         data_url: s(i, "dataUrl"),
@@ -364,8 +364,8 @@ impl ChatEvent {
                 detail: s(&v, "detail"),
                 options: v
                     .get("options")
-                    .and_then(Json::as_arr)
-                    .unwrap_or_default()
+                    .and_then(Json::as_array)
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .map(|o| PermOption {
                         option_id: s(o, "optionId"),
@@ -384,8 +384,8 @@ impl ChatEvent {
                 waited_ms: n(&v, "waitedMs"),
                 pending: v
                     .get("pending")
-                    .and_then(Json::as_arr)
-                    .unwrap_or_default()
+                    .and_then(Json::as_array)
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .map(|p| Pending {
                         label: s(p, "label"),
@@ -449,16 +449,27 @@ impl ChatEvent {
         let Self::TurnSnapshot(raw) = self else {
             return None;
         };
-        let v = json::parse(raw).ok()?;
+        let v: Json = serde_json::from_str(raw).ok()?;
         opt_s(v.get("snapshot")?, "turnId")
     }
 }
 
+/// The longest unterminated line [`NdjsonSplitter`] holds before it gives it up as a line.
+pub const MAX_LINE_BYTES: usize = 8 * 1024 * 1024;
+
 /// Cuts NDJSON byte chunks into complete lines. A chunk may end mid-line or mid-UTF-8 sequence;
-/// the rest waits for the next chunk.
-#[derive(Debug, Default)]
+/// the rest waits for the next chunk. An unterminated line over [`MAX_LINE_BYTES`] is flushed as
+/// it stands (it will not parse, so it is skipped) and reading resyncs on the next newline.
+#[derive(Debug)]
 pub struct NdjsonSplitter {
     buf: Vec<u8>,
+    cap: usize,
+}
+
+impl Default for NdjsonSplitter {
+    fn default() -> Self {
+        Self::with_cap(MAX_LINE_BYTES)
+    }
 }
 
 impl NdjsonSplitter {
@@ -467,16 +478,29 @@ impl NdjsonSplitter {
         Self::default()
     }
 
+    fn with_cap(cap: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            cap,
+        }
+    }
+
     /// Adds `chunk` and returns every line it completed, trimmed, blank ones skipped. Invalid
     /// UTF-8 reads as U+FFFD.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<String> {
-        self.buf.extend_from_slice(chunk);
-        let Some(last) = self.buf.iter().rposition(|b| *b == b'\n') else {
-            return Vec::new();
-        };
-        let rest = self.buf.split_off(last + 1);
-        let done = std::mem::replace(&mut self.buf, rest);
-        done.split(|b| *b == b'\n').filter_map(line).collect()
+        let mut out = Vec::new();
+        if let Some(last) = chunk.iter().rposition(|b| *b == b'\n') {
+            self.buf.extend_from_slice(&chunk[..last]);
+            let done = std::mem::take(&mut self.buf);
+            out.extend(done.split(|b| *b == b'\n').filter_map(line));
+            self.buf.extend_from_slice(&chunk[last + 1..]);
+        } else {
+            self.buf.extend_from_slice(chunk);
+        }
+        if self.buf.len() > self.cap {
+            out.extend(self.finish());
+        }
+        out
     }
 
     /// Ends the stream: the unterminated last line, if any (`flush(buf)` after the read loop).
@@ -586,6 +610,26 @@ mod tests {
         c.extend_from_slice(b"\"}\n{\"c\":2}");
         assert_eq!(sp.push(&c), vec!["{\"b\":\"\u{1F600}\"}".to_owned()]);
         assert_eq!(sp.finish().as_deref(), Some("{\"c\":2}"));
+        assert_eq!(sp.finish(), None);
+    }
+
+    #[test]
+    fn deep_nesting_errors_instead_of_crashing() {
+        let deep = format!("{{\"type\":\"token\",\"x\":{}}}", "[".repeat(10_000));
+        assert!(matches!(ChatEvent::parse(&deep), Err(EventError::Json(_))));
+        let deep = "[".repeat(10_000);
+        assert!(matches!(ChatEvent::parse(&deep), Err(EventError::Json(_))));
+    }
+
+    #[test]
+    fn splitter_caps_an_endless_line_and_resyncs() {
+        let mut sp = NdjsonSplitter::with_cap(8);
+        assert_eq!(sp.push(b"{\"a\":"), Vec::<String>::new());
+        assert_eq!(sp.push(b"123456"), vec!["{\"a\":123456".to_owned()]);
+        assert_eq!(
+            sp.push(b"7}\n{\"b\":1}\n"),
+            vec!["7}".to_owned(), "{\"b\":1}".to_owned()]
+        );
         assert_eq!(sp.finish(), None);
     }
 }
