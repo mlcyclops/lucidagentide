@@ -6,8 +6,6 @@
 //! Port of the pure half of `desktop/renderer/meetings_panel.ts` (P-MEET.1). Meeting text is untrusted room audio:
 //! it stays plain text here and the caller paints it as plain text.
 
-#![expect(clippy::todo, unused_variables, reason = "packet skeleton")]
-
 use lucid_api::voice::{
     MeetingDetailReply, MeetingDetailView, MeetingRow, MeetingTodoView, MeetingsView, UpcomingEvent,
 };
@@ -33,14 +31,46 @@ pub const NO_NOTES_NOTE: &str = "The Hub extracted no notes for this meeting.";
 pub const NO_MEETINGS_NOTE: &str =
     "No meetings recorded yet. The Hub records them; this panel reads them back.";
 
+fn section_lines<'a>(notes: &'a str, heading: &str) -> Vec<&'a str> {
+    let wanted = heading.trim().to_lowercase();
+    let mut out = Vec::new();
+    let mut in_section = false;
+    for line in notes.split('\n') {
+        let stripped = line.trim();
+        if stripped.starts_with('#') {
+            let rest = stripped.trim_start_matches('#').trim();
+            let name = rest.strip_suffix(':').unwrap_or(rest);
+            in_section = name.to_lowercase() == wanted;
+            continue;
+        }
+        if in_section {
+            out.push(line);
+        }
+    }
+    out
+}
+
 /// The decisions recorded in the Hub's notes, bullet markers removed.
 pub fn decisions_from_notes(notes: &str) -> Vec<String> {
-    todo!()
+    section_lines(notes, "Decisions")
+        .into_iter()
+        .map(|l| {
+            l.trim()
+                .trim_start_matches(['-', '*'])
+                .trim_start()
+                .trim()
+                .to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// The `## Summary` section, or an empty string.
 pub fn summary_from_notes(notes: &str) -> String {
-    todo!()
+    section_lines(notes, "Summary")
+        .join("\n")
+        .trim()
+        .to_string()
 }
 
 /// Whether an action item is still open.
@@ -71,7 +101,33 @@ pub fn detail_todos(
     meeting: &MeetingDetailView,
     open_todos: Option<&[MeetingTodoView]>,
 ) -> Vec<DetailTodo> {
-    todo!()
+    match open_todos {
+        None => meeting
+            .todos
+            .iter()
+            .map(|text| DetailTodo {
+                text: text.clone(),
+                id: None,
+                status: TodoStatus::Unknown,
+            })
+            .collect(),
+        Some(list) => meeting
+            .todos
+            .iter()
+            .map(|text| {
+                let open = list
+                    .iter()
+                    .find(|t| t.todo.trim() == text.trim() && t.meeting_file == meeting.filename);
+                let status = open.map_or(TodoStatus::Done, |_| TodoStatus::Open);
+                let id = open.map(|t| t.id.clone());
+                DetailTodo {
+                    text: text.clone(),
+                    id,
+                    status,
+                }
+            })
+            .collect(),
+    }
 }
 
 /// One row of the list.
@@ -97,7 +153,36 @@ pub struct RowCard {
 
 /// The chips of one list row.
 pub fn row_card(row: &MeetingRow, selected: Option<&str>) -> RowCard {
-    todo!()
+    let day: String = row.date.chars().take(10).collect();
+    let day = if day.is_empty() {
+        row.date.clone()
+    } else {
+        day
+    };
+    let duration = row
+        .duration
+        .as_deref()
+        .filter(|d| !d.is_empty())
+        .map(String::from);
+    let actions = if row.todos > 0 {
+        Some(format!(
+            "{} action{}",
+            row.todos,
+            if row.todos == 1 { "" } else { "s" }
+        ))
+    } else {
+        None
+    };
+    RowCard {
+        filename: row.filename.clone(),
+        title: row.title.clone(),
+        date: day,
+        app: row.app.clone(),
+        duration,
+        actions,
+        video: row.has_video,
+        selected: selected == Some(row.filename.as_str()),
+    }
 }
 
 /// The "Coming up" card.
@@ -111,7 +196,16 @@ pub struct UpcomingCard {
 
 /// The card of the next calendar event.
 pub fn upcoming_card(event: &UpcomingEvent) -> UpcomingCard {
-    todo!()
+    let when: String = event.start.chars().take(16).collect();
+    let when = if when.is_empty() {
+        None
+    } else {
+        Some(when.replace('T', " "))
+    };
+    UpcomingCard {
+        subject: event.subject.clone(),
+        when,
+    }
 }
 
 /// The populated (or honestly empty) list of a paired Hub.
@@ -139,13 +233,63 @@ pub enum ListPane {
     NotInstalled,
     /// Show [`PAIR_NOTE`] and the code field.
     Unpaired,
-    /// The list.
+    /// The library is here.
     Paired(Box<PairedList>),
 }
 
 /// The list pane for `view`, the search text and the selected row.
 pub fn list_pane(view: &MeetingsView, query: &str, selected: Option<&str>) -> ListPane {
-    todo!()
+    if !view.installed {
+        return match view.error.as_deref().filter(|e| !e.is_empty()) {
+            Some(e) => ListPane::Refused(e.to_string()),
+            None => ListPane::NotInstalled,
+        };
+    }
+    if !view.paired {
+        return ListPane::Unpaired;
+    }
+    let mut notices = Vec::new();
+    if view.locked {
+        notices.push(LOCKED_NOTE.to_string());
+    }
+    if let Some(e) = view.error.as_deref().filter(|e| !e.is_empty()) {
+        notices.push(format!("The Meeting Hub refused that request: {e}"));
+    } else if view.open_todos.is_none() {
+        notices.push(TODOS_UNREADABLE_NOTE.to_string());
+    }
+    let rows = view.rows.iter().map(|r| row_card(r, selected)).collect();
+    let upcoming = view.upcoming.as_ref().map(upcoming_card);
+    let empty = if view.rows.is_empty() {
+        let q = query.trim();
+        if q.is_empty() {
+            Some(NO_MEETINGS_NOTE.to_string())
+        } else {
+            let suffix = if view.locked {
+                " Unlock the Hub to search inside your notes."
+            } else {
+                ""
+            };
+            Some(format!("No meeting matches \"{q}\".{suffix}"))
+        }
+    } else {
+        None
+    };
+    let more = if u64::try_from(view.rows.len()).is_ok_and(|n| view.total > n) {
+        Some(format!(
+            "Showing {} of {}. Narrow the search to find an older meeting.",
+            view.rows.len(),
+            view.total
+        ))
+    } else {
+        None
+    };
+    ListPane::Paired(Box::new(PairedList {
+        notices,
+        upcoming,
+        rows,
+        empty,
+        more,
+    }))
 }
 
 /// One meeting's content.
@@ -157,13 +301,13 @@ pub struct MeetingContent {
     pub start: String,
     /// The recording app.
     pub app: String,
-    /// The summary, when there is one.
+    /// The summary text.
     pub summary: Option<String>,
-    /// The decisions.
+    /// The recorded decisions.
     pub decisions: Vec<String>,
-    /// The action items.
+    /// The action items with their status.
     pub todos: Vec<DetailTodo>,
-    /// Show [`DETAIL_UNKNOWN_NOTE`] above the action items.
+    /// The open list could not be read.
     pub todos_unknown: bool,
 }
 
@@ -171,13 +315,13 @@ pub struct MeetingContent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DetailPane {
-    /// The Hub's own reason.
+    /// The reply was refused.
     Error(String),
     /// Show [`DETAIL_LOCKED_NOTE`].
     Locked,
     /// Show [`PICK_NOTE`].
     Pick,
-    /// The meeting. With no summary, decisions or todos, show [`NO_NOTES_NOTE`] under the header.
+    /// The meeting.
     Meeting(Box<MeetingContent>),
 }
 
@@ -186,5 +330,32 @@ pub fn detail_pane(
     reply: Option<&MeetingDetailReply>,
     open_todos: Option<&[MeetingTodoView]>,
 ) -> DetailPane {
-    todo!()
+    let Some(reply) = reply else {
+        return DetailPane::Pick;
+    };
+    if let Some(e) = reply.error.as_deref().filter(|e| !e.is_empty()) {
+        return DetailPane::Error(e.to_string());
+    }
+    if reply.locked {
+        return DetailPane::Locked;
+    }
+    let Some(m) = reply.meeting.as_ref() else {
+        return DetailPane::Pick;
+    };
+    let start: String = m.start.chars().take(16).collect();
+    let summary = summary_from_notes(&m.notes);
+    let summary = if summary.is_empty() {
+        None
+    } else {
+        Some(summary)
+    };
+    DetailPane::Meeting(Box::new(MeetingContent {
+        title: m.title.clone(),
+        start: start.replace('T', " "),
+        app: m.app.clone(),
+        summary,
+        decisions: decisions_from_notes(&m.notes),
+        todos: detail_todos(m, open_todos),
+        todos_unknown: open_todos.is_none() && !m.todos.is_empty(),
+    }))
 }
