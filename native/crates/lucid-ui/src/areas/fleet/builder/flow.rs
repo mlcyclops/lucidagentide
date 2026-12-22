@@ -177,7 +177,7 @@ fn tier_provider(value: &str, provider: Option<&str>) -> String {
 fn tier_version(value: &str) -> Vec<u32> {
     let l = value.to_lowercase();
     let digits = |s: &str| s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    for i in 0..l.len() {
+    for (i, _) in l.char_indices() {
         let rest = &l[i..];
         let mut heads: Vec<usize> = Vec::new();
         if let Some(r) = rest.strip_prefix("claude-") {
@@ -773,6 +773,18 @@ mod tests {
             Some(("vault", "Set it up"))
         );
         assert_eq!(gap(good, Offer::NotYet), None);
+    }
+
+    #[test]
+    fn non_ascii_ids_do_not_panic() {
+        let o = m(&[
+            "anthropic/claude-opus-5-\u{3b2}",
+            "anthropic/claude-fable-5.1-\u{e9}t\u{e9}",
+        ]);
+        assert_eq!(
+            r(&o, &o[0].value, Max),
+            Some(s("anthropic/claude-fable-5.1-\u{e9}t\u{e9}"))
+        );
     }
 
     #[test]

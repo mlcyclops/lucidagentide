@@ -12,13 +12,23 @@ use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{icon_button, text_field};
 
 use super::super::super::AreaCtx;
-use super::cron::DOW;
+use super::cron::{DOW, FixedZone};
 use super::model::{
     Cadence, Job, Tone, cadence_to_cron, external_wake, jobs_sub_text, next_three, os_task_line,
     outcome_pill, repo_label, row_meta, row_target, run_line,
 };
 use super::{JobsSheet, Load};
 
+/// Deliberate: no local zone reaches areas yet, so clock times read in the sheet's fixed zone
+/// (UTC by default) and say which; the shell must pass the local zone (`JobsSheet::with_clock`).
+fn zone_tag(z: FixedZone) -> String {
+    let m = z.0;
+    if m == 0 {
+        return "UTC".to_owned();
+    }
+    let sign = if m < 0 { '-' } else { '+' };
+    format!("UTC{sign}{:02}:{:02}", m.abs() / 60, m.abs() % 60)
+}
 const EMPTY: &str = "No jobs yet. Add one below; it starts disarmed.";
 const AUTO_LABEL: &str = "Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)";
 
@@ -28,9 +38,7 @@ fn c(p: &Palette, token: &str) -> Color32 {
 
 /// One line, cut with an ellipsis, full text on hover.
 fn line(ui: &mut Ui, text: RichText) {
-    let full = text.text().to_owned();
-    ui.add(Label::new(text).truncate().show_tooltip_when_elided(false))
-        .on_hover_text(full);
+    ui.add(Label::new(text).truncate().show_tooltip_when_elided(true));
 }
 
 /// Gives a control with no visible text its accessible name.
@@ -112,16 +120,37 @@ fn body(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &mut JobsSheet) {
     }
     wake(ui, ctx, p, s);
     let now = (s.clock)();
-    let (jobs, running) = s
-        .data
-        .as_ref()
-        .map(|d| (d.jobs.clone(), d.running.clone()))
-        .unwrap_or_default();
-    if jobs.is_empty() {
-        line(ui, RichText::new(EMPTY).color(c(p, "txt-3")));
+    line(
+        ui,
+        RichText::new(format!("Times shown in {}.", zone_tag(s.zone)))
+            .size(11.0)
+            .color(c(p, "txt-4")),
+    );
+    // Rows read the list in place; a press is applied after the loop.
+    let mut act = None;
+    if let Some(d) = &s.data {
+        if d.jobs.is_empty() {
+            line(ui, RichText::new(EMPTY).color(c(p, "txt-3")));
+        }
+        for j in &d.jobs {
+            ui.push_id(("job", &j.id), |ui| {
+                if let Some(a) = row(ui, p, s, j, now, &d.running) {
+                    act = Some(a);
+                }
+            });
+        }
     }
-    for j in &jobs {
-        ui.push_id(("job", &j.id), |ui| row(ui, ctx, p, s, j, now, &running));
+    match act {
+        Some(Act::Arm(j)) => s.toggle_arm(ctx, &j),
+        Some(Act::Run(id)) => s.run(ctx, &id),
+        Some(Act::Edit(id, opener)) => s.start_edit(&id, opener),
+        Some(Act::History(id)) => {
+            if !s.hist_open.remove(&id) {
+                s.hist_open.insert(id);
+            }
+        }
+        Some(Act::Delete(id)) => s.delete(ctx, &id),
+        None => {}
     }
     ui.separator();
     form(ui, ctx, p, s, now);
@@ -158,15 +187,25 @@ fn pill(ui: &mut Ui, p: &Palette, text: &str, tone: Tone) {
         });
 }
 
+/// A press in a job row.
+enum Act {
+    Arm(Box<Job>),
+    Run(String),
+    Edit(String, Id),
+    History(String),
+    Delete(String),
+}
+
+/// One job row; returns the press made in it, if any.
 fn row(
     ui: &mut Ui,
-    ctx: &AreaCtx<'_>,
     p: &Palette,
-    s: &mut JobsSheet,
+    s: &JobsSheet,
     j: &Job,
     now: i64,
     running: &[String],
-) {
+) -> Option<Act> {
+    let mut act = None;
     Frame::new()
         .fill(c(p, "bg-2"))
         .stroke(Stroke::new(1.0, c(p, "line")))
@@ -204,7 +243,7 @@ fn row(
             let open = s.hist_open.contains(&j.id);
             ui.horizontal(|ui| {
                 if mini(ui, if live { "Disarm" } else { "Arm" }).clicked() {
-                    s.toggle_arm(ctx, j);
+                    act = Some(Act::Arm(Box::new(j.clone())));
                 }
                 if ui
                     .add_enabled(
@@ -213,18 +252,17 @@ fn row(
                     )
                     .clicked()
                 {
-                    s.run(ctx, &j.id);
+                    act = Some(Act::Run(j.id.clone()));
                 }
                 let edit = mini(ui, "Edit");
                 if edit.clicked() {
-                    s.start_edit(&j.id, edit.id);
+                    act = Some(Act::Edit(j.id.clone(), edit.id));
                 }
                 if ui
                     .add(Button::selectable(open, "History").min_size(vec2(0.0, 24.0)))
                     .clicked()
-                    && !s.hist_open.remove(&j.id)
                 {
-                    s.hist_open.insert(j.id.clone());
+                    act = Some(Act::History(j.id.clone()));
                 }
                 if ui
                     .add(
@@ -233,7 +271,7 @@ fn row(
                     )
                     .clicked()
                 {
-                    s.delete(ctx, &j.id);
+                    act = Some(Act::Delete(j.id.clone()));
                 }
             });
             if open {
@@ -255,6 +293,7 @@ fn row(
                 }
             }
         });
+    act
 }
 
 /// A labelled form row: a fixed label column, then the control.
@@ -389,7 +428,8 @@ fn when(ui: &mut Ui, p: &Palette, s: &mut JobsSheet, now: i64) {
         Some(cron) => {
             let three = next_three(&cron, now, &s.zone);
             format!(
-                "Next: {}",
+                "Next ({}): {}",
+                zone_tag(s.zone),
                 if three.is_empty() {
                     "never".to_owned()
                 } else {
@@ -417,6 +457,7 @@ fn options(ui: &mut Ui, p: &Palette, s: &mut JobsSheet, editing: Option<&Job>) {
         let r = ui.add(
             DragValue::new(&mut s.form.max_minutes)
                 .range(1.0..=720.0)
+                .fixed_decimals(0)
                 .speed(1.0),
         );
         named(ui, &r, "Cap in minutes");

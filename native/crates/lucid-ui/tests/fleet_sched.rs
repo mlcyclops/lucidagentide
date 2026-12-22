@@ -9,6 +9,7 @@
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
+use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::fleet::sched::JobsSheet;
@@ -567,13 +568,36 @@ fn sched_writes_are_the_bridge_posts() {
 #[test]
 fn sched_new_job_validates_then_posts_disarmed_spec() {
     let mut h = harness("lucid-dark", WIDE, Some(JOBS_EMPTY));
+    // The form's required fields refuse with the engine's sentences before any POST.
     h.get_by_label("Save job").click();
     h.run();
-    // The first agent is picked, as a select shows its first option; the cadence is valid, so
-    // the empty name goes to the engine, which refuses it.
+    assert_eq!(posts(&h), vec![]);
+    assert!(h.query_by_label("a job needs a name").is_some());
+    h.get_by_role_and_label(Role::TextInput, "Name").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .type_text("Nightly");
+    h.run();
+    h.get_by_label("Save job").click();
+    h.run();
+    assert_eq!(posts(&h), vec![]);
+    assert!(
+        h.query_by_label("a job needs the prompt it sends to the agent")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::MultilineTextInput, "Prompt")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Prompt")
+        .type_text("triage");
+    h.run();
+    h.get_by_label("Save job").click();
+    h.run();
+    // The first agent is picked, as a select shows its first option.
     let p = posts(&h);
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].0, "/api/jobs");
+    assert_eq!(p[0].1["name"], "Nightly");
     assert_eq!(p[0].1["armed"], false);
     assert_eq!(p[0].1["cron"], "0 2 * * *");
     assert_eq!(p[0].1["target"]["laneId"], "l1");
@@ -582,6 +606,27 @@ fn sched_new_job_validates_then_posts_disarmed_spec() {
         h.query_by_label("The engine refused the job (see the toast).")
             .is_some()
     );
+}
+
+#[test]
+fn sched_close_rereads_the_list_for_the_header_tile() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS));
+    let gets = |h: &Harness<'static, State>| {
+        h.state()
+            .engine
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|c| c.method == Method::Get && c.path == "/api/jobs")
+            .count()
+    };
+    assert_eq!(gets(&h), 1);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!h.state().sheet.is_open());
+    assert_eq!(gets(&h), 2);
+    assert_eq!(h.state().sheet.tile().expect("tile").0, "1 live");
 }
 
 #[test]

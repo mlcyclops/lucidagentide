@@ -645,7 +645,11 @@ pub fn external_wake(w: &ExternalWake) -> (bool, bool, String) {
             w.off_reason.as_deref().unwrap_or("unavailable")
         ),
         _ if w.on => what,
-        _ => match w.off_reason.as_deref().filter(|_| w.user_on) {
+        _ => match w
+            .off_reason
+            .as_deref()
+            .filter(|r| w.user_on && !r.is_empty())
+        {
             Some(r) => format!("Off: {r}."),
             None => "Off by default: armed jobs run only while LUCID is open.".to_owned(),
         },
@@ -705,8 +709,7 @@ pub fn cron_to_cadence(cron: &str) -> (Cadence, String, Vec<u8>, String) {
     let c = cron.trim();
     let base = FormValues::default();
     let num = |x: &str| {
-        (1..=2)
-            .contains(&x.len())
+        ((1..=2).contains(&x.len()) && x.bytes().all(|b| b.is_ascii_digit()))
             .then(|| x.parse::<u8>().ok())
             .flatten()
     };

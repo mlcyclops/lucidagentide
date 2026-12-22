@@ -57,10 +57,14 @@ fn envelope(r: Result<String, super::super::EngineError>) -> Result<Value, Strin
     let body = r.map_err(|e| e.to_string())?;
     let mut v: Value = serde_json::from_str(&body)
         .map_err(|_| "The engine sent an unreadable reply.".to_owned())?;
-    if v.get("ok").and_then(Value::as_bool) == Some(true) {
+    // The run routes answer a refusal as `{ok: false, data: {blocked, reason, error}}` and the
+    // bridge keeps that `data` (`post()`), so a refused reply with a `data` object and no
+    // top-level `error` is the engine's answer, not a failure.
+    let e = text(&v, "error");
+    let refusal_with_data = v.get("data").is_some_and(Value::is_object) && e.is_empty();
+    if v.get("ok").and_then(Value::as_bool) == Some(true) || refusal_with_data {
         return Ok(v.get_mut("data").map_or(Value::Null, Value::take));
     }
-    let e = text(&v, "error");
     Err(if e.is_empty() {
         "The engine refused."
     } else {
@@ -94,6 +98,16 @@ enum Connect {
     From(String),
 }
 
+/// Whether the panel shows (`#agentBuilder` hidden or not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Shown {
+    #[default]
+    Closed,
+    Open,
+    /// Closed this frame; the header button takes focus back next frame.
+    Closing,
+}
+
 /// The builder Schedule flyout's cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Cadence {
@@ -114,7 +128,7 @@ enum Tab {
 #[derive(Debug, Default)]
 pub(super) struct Builder {
     /// The panel shows instead of the grid.
-    pub open: bool,
+    shown: Shown,
     tab: Tab,
     asked: bool,
     spec: Option<Value>,
@@ -135,6 +149,10 @@ pub(super) struct Builder {
     form: sched::Form,
     inbox: Inbox,
     repaint: Option<egui::Context>,
+    /// A text field had focus last frame.
+    text_focus: bool,
+    /// The Timeout field's text while it is edited: (step id, text).
+    timeout_edit: Option<(String, String)>,
 }
 
 fn lock(i: &Inbox) -> std::sync::MutexGuard<'_, Vec<(Key2, Result<Value, String>)>> {
@@ -158,17 +176,27 @@ fn toast(ctx: &AreaCtx<'_>, tone: ToastTone, title: &str, desc: impl Into<String
 /// The Fleet header entry (`#agentBuilder` rail button).
 pub(super) fn entry(ui: &mut Ui, b: &mut Builder) {
     let r = ui.add(Button::new("Agent Builder").min_size(vec2(0.0, 24.0)));
+    if b.shown == Shown::Closing {
+        // Focus returns to the control that opened the panel.
+        r.request_focus();
+        b.shown = Shown::Closed;
+    }
     if tooltip(
         r,
         "Agent Builder|Build a reusable agent workflow, schedule an Agent, run and share it",
     )
     .clicked()
     {
-        b.open = true;
+        b.shown = Shown::Open;
     }
 }
 
 impl Builder {
+    /// The panel shows instead of the grid.
+    pub(super) fn is_open(&self) -> bool {
+        self.shown == Shown::Open
+    }
+
     fn call(&mut self, ctx: &AreaCtx<'_>, key: Key2, call: EngineCall) {
         self.busy.push(key);
         let inbox = Arc::clone(&self.inbox);
@@ -541,19 +569,26 @@ impl Builder {
         }
         let p = ctx.palette();
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        // A dropdown closes itself on Esc, and a focused text field takes Esc to drop focus, so
+        // neither may also close a layer here.
+        let esc = ui.input(|i| i.key_pressed(Key::Escape))
+            && !egui::Popup::is_any_open(ui.ctx())
+            && !self.text_focus;
+        // egui drops focus at the start of the frame Esc arrives in, so read last frame's.
+        self.text_focus = ui.ctx().text_edit_focused();
+        if esc {
             if self.more_open {
                 self.more_open = false;
             } else if self.side != Side::None {
                 self.side = Side::None;
             } else {
-                self.open = false;
+                self.shown = Shown::Closing;
                 return;
             }
         }
         ui.horizontal(|ui| {
             if icon_button(ui, "\u{ab}", "Back to the Fleet grid").clicked() {
-                self.open = false;
+                self.shown = Shown::Closing;
             }
             ui.add(
                 Label::new(RichText::new("Agent Builder").strong().size(14.0)).selectable(false),
@@ -1077,6 +1112,7 @@ impl Builder {
     }
 
     fn node_editor(&mut self, ui: &mut Ui, p: &Palette, id: &str) {
+        let timeout_edit = &mut self.timeout_edit;
         let Some(sp) = self.spec.as_mut() else { return };
         let tools: Vec<String> = spec::tools(sp).into_iter().map(str::to_owned).collect();
         let edges = list(sp, "edges").to_vec();
@@ -1135,28 +1171,7 @@ impl Builder {
                     }
                 }
             });
-            ui.horizontal(|ui| {
-                ui.label("Timeout (s)");
-                let mut t = n
-                    .get("timeoutMs")
-                    .and_then(Value::as_f64)
-                    .map_or(String::new(), |ms| format!("{}", (ms / 1000.0).round()));
-                if ui
-                    .add(
-                        TextEdit::singleline(&mut t)
-                            .hint_text("default")
-                            .desired_width(80.0),
-                    )
-                    .changed()
-                {
-                    match t.trim().parse::<f64>() {
-                        Ok(s) => n["timeoutMs"] = json!(s * 1000.0),
-                        Err(_) => {
-                            n.as_object_mut().map(|o| o.remove("timeoutMs"));
-                        }
-                    }
-                }
-            });
+            timeout_field(ui, n, id, timeout_edit);
         }
         if tooltip(ui.button("Delete node"), "Remove this node and its edges").clicked() {
             delete = true;
@@ -1548,6 +1563,49 @@ fn add_label(l: &str) -> &'static str {
     }
 }
 
+/// The Timeout (s) field. `edit` keeps the typed text between frames; `app.ts` applies the
+/// field on change (commit), clamped to 5..600 s.
+fn timeout_field(ui: &mut Ui, n: &mut Value, id: &str, edit: &mut Option<(String, String)>) {
+    ui.horizontal(|ui| {
+        ui.label("Timeout (s)");
+        if edit.as_ref().is_none_or(|(k, _)| k != id) {
+            let stored = n
+                .get("timeoutMs")
+                .and_then(Value::as_f64)
+                .map_or(String::new(), |ms| format!("{}", (ms / 1000.0).round()));
+            *edit = Some((id.to_owned(), stored));
+        }
+        let Some((_, buf)) = edit.as_mut() else {
+            return;
+        };
+        let r = ui.add(
+            TextEdit::singleline(buf)
+                .hint_text("default")
+                .desired_width(80.0),
+        );
+        named(ui, &r, "Timeout (s)");
+        if !r.lost_focus() {
+            return;
+        }
+        if let Some(ms) = timeout_ms(buf) {
+            n["timeoutMs"] = json!(ms);
+            *buf = format!("{}", ms / 1000.0);
+        } else {
+            if let Some(o) = n.as_object_mut() {
+                o.remove("timeoutMs");
+            }
+            buf.clear();
+        }
+    });
+}
+
+/// The step timeout a Timeout entry commits (`app.ts` abTimeout): whole seconds clamped to
+/// 5..600, in ms; `None` (remove the field) when empty or not a number.
+fn timeout_ms(raw: &str) -> Option<f64> {
+    let s = raw.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
+    Some(s.round().clamp(5.0, 600.0) * 1000.0)
+}
+
 /// Gives a control with no text of its own the accessible name of its visible label.
 fn named(ui: &Ui, r: &egui::Response, name: &str) {
     ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
@@ -1703,5 +1761,29 @@ mod golden {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod review {
+    use super::*;
+
+    #[test]
+    fn run_refusal_keeps_its_reason() {
+        let body = r#"{"ok":false,"data":{"blocked":true,"reason":"This agent is untrusted."}}"#;
+        let d = envelope(Ok(body.into())).expect("refusal data is the answer");
+        assert_eq!(text(&d, "reason"), "This agent is untrusted.");
+        let failed = envelope(Ok(r#"{"ok":false,"error":"bad spec"}"#.into()));
+        assert_eq!(failed, Err("bad spec".to_owned()));
+    }
+
+    #[test]
+    fn timeout_commits_clamped_whole_seconds() {
+        assert_eq!(timeout_ms("3"), Some(5_000.0));
+        assert_eq!(timeout_ms(" 61.6 "), Some(62_000.0));
+        assert_eq!(timeout_ms("9000"), Some(600_000.0));
+        assert_eq!(timeout_ms(""), None);
+        assert_eq!(timeout_ms("inf"), None);
+        assert_eq!(timeout_ms("NaN"), None);
     }
 }
