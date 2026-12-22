@@ -2380,7 +2380,9 @@
     "x/01-ai-yi"
    ],
    "output": "anthropic/claude-opus-5-5",
-   "top": "openai/gpt-6.1-astra"
+   "top": "openai/gpt-6.1-astra",
+   "acceptNotAnthropic": "amazon-bedrock/us.anthropic.claude-opus-5",
+   "topNotAnthropic": "openai/gpt-6.1-astra"
   },
   {
    "name": "noClaude",
@@ -2458,7 +2460,9 @@
     "x/01-ai-yi"
    ],
    "output": "Anthropic/Claude-Opus-5",
-   "top": "openai/gpt-6.1-astra"
+   "top": "openai/gpt-6.1-astra",
+   "acceptNotAnthropic": "Anthropic/Claude-Opus-5",
+   "topNotAnthropic": "openai/gpt-6.1-astra"
   },
   {
    "name": "googleOnly",
@@ -2474,7 +2478,9 @@
     "google/gemini-2.5-pro"
    ],
    "output": "google/gemini-4-neon",
-   "top": "google/gemini-4-argon"
+   "top": "google/gemini-4-argon",
+   "acceptNotAnthropic": "google/gemini-4-neon",
+   "topNotAnthropic": "google/gemini-4-argon"
   },
   {
    "name": "gov",
@@ -2487,7 +2493,9 @@
     "asksage-openai/foo-rag"
    ],
    "output": "asksage-anthropic/google-claude-fable-5",
-   "top": "asksage-openai/gpt-5.6-luna"
+   "top": "asksage-openai/gpt-5.6-luna",
+   "acceptNotAnthropic": "asksage-anthropic/google-claude-fable-5",
+   "topNotAnthropic": "asksage-openai/gpt-5.6-luna"
   },
   {
    "name": "geminiSmall",
@@ -2497,7 +2505,9 @@
     "google/gemini-3-8-flash-lite"
    ],
    "output": "google/gemini-3.8-flash",
-   "top": "google/gemini-4-hydrogen"
+   "top": "google/gemini-4-hydrogen",
+   "acceptNotAnthropic": "google/gemini-3.8-flash",
+   "topNotAnthropic": "google/gemini-4-hydrogen"
   },
   {
    "name": "localOnly",
@@ -2507,7 +2517,9 @@
     "qwen/qwen3-coder"
    ],
    "output": "ollama/llama3:8b",
-   "top": "ollama/llama3:8b"
+   "top": "ollama/llama3:8b",
+   "acceptNotAnthropic": "ollama/llama3:8b",
+   "topNotAnthropic": "ollama/llama3:8b"
   },
   {
    "name": "unknown",
@@ -2517,7 +2529,9 @@
     "foo/bar"
    ],
    "output": "mistral/mixtral-8x7b",
-   "top": "mistral/mixtral-8x7b"
+   "top": "mistral/mixtral-8x7b",
+   "acceptNotAnthropic": "mistral/mixtral-8x7b",
+   "topNotAnthropic": "mistral/mixtral-8x7b"
   },
   {
    "name": "gpt6",
@@ -2527,7 +2541,9 @@
     "openai/gpt-6-mini"
    ],
    "output": "openai/gpt-6-terra",
-   "top": "openai/gpt-6-luna"
+   "top": "openai/gpt-6-luna",
+   "acceptNotAnthropic": "openai/gpt-6-terra",
+   "topNotAnthropic": "openai/gpt-6-luna"
   },
   {
    "name": "nothing",
@@ -2536,7 +2552,1487 @@
     "deepseek/deepseek-v4"
    ],
    "output": null,
-   "top": "deepseek/deepseek-v4"
+   "top": "deepseek/deepseek-v4",
+   "acceptNotAnthropic": null,
+   "topNotAnthropic": "deepseek/deepseek-v4"
+  }
+ ],
+ "labels": [
+  {
+   "id": "anthropic/claude-opus-5-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-opus-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-opus-5-mini",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-sonnet-5-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-sonnet-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-sonnet-4-6",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-haiku-4-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-opus-4-1",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-opus-4-0",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-opus-4-8",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-3-5-sonnet",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-3.7-sonnet",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-fable-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-fable-5-2",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-mythos-5.2",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-mythos-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-sonnet-4-5-20250929",
+   "out": "Anthropic"
+  },
+  {
+   "id": "anthropic/claude-opus-latest",
+   "out": "Anthropic"
+  },
+  {
+   "id": "asksage-anthropic/google-claude-fable-5",
+   "out": "anthropic"
+  },
+  {
+   "id": "openai/gpt-6-astra",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-6-sol",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-6-luna",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-6",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-6.1-astra",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-6-mini",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-6-nano",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-6-terra",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-5.6",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-5-6-sol",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-5.6-mini",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-5.5",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-5.4",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-5.3",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-4o",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-o3",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/o3-pro",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/gpt-oss-120b",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "asksage-openai/gpt-5.6-luna",
+   "out": "openai"
+  },
+  {
+   "id": "asksage-openai/gpt-o4-mini",
+   "out": "openai"
+  },
+  {
+   "id": "google/gemini-4-neon",
+   "out": "google"
+  },
+  {
+   "id": "google/gemini-4-argon",
+   "out": "google"
+  },
+  {
+   "id": "google/gemini-4-carbon",
+   "out": "google"
+  },
+  {
+   "id": "google/gemini-4-hydrogen",
+   "out": "google"
+  },
+  {
+   "id": "google/gemini-3.8-flash",
+   "out": "google"
+  },
+  {
+   "id": "google/gemini-3-8-flash-lite",
+   "out": "google"
+  },
+  {
+   "id": "antigravity-cli/gemini-3.8-flash",
+   "out": "antigravity-cli"
+  },
+  {
+   "id": "antigravity-cli/gemini-3.8-flash-lite",
+   "out": "antigravity-cli"
+  },
+  {
+   "id": "google/gemini-3.1-pro",
+   "out": "google"
+  },
+  {
+   "id": "asksage-google/gemini-3.1-pro-com",
+   "out": "google"
+  },
+  {
+   "id": "google/gemini-2.0-flash",
+   "out": "google"
+  },
+  {
+   "id": "google/gemini-2.5-pro",
+   "out": "google"
+  },
+  {
+   "id": "xai/grok-4.7",
+   "out": "API key"
+  },
+  {
+   "id": "xai/grok-4-fast",
+   "out": "API key"
+  },
+  {
+   "id": "apple/on-device",
+   "out": "apple"
+  },
+  {
+   "id": "asksage/rag",
+   "out": "asksage"
+  },
+  {
+   "id": "asksage-openai/foo-rag",
+   "out": "openai"
+  },
+  {
+   "id": "deepseek/deepseek-v4",
+   "out": "deepseek"
+  },
+  {
+   "id": "moonshot/kimi-k3",
+   "out": "moonshot"
+  },
+  {
+   "id": "zai/glm-5.3",
+   "out": "zai"
+  },
+  {
+   "id": "helmcode/glm5.3",
+   "out": "helmcode"
+  },
+  {
+   "id": "dgx-spark/glm-5.3-flash",
+   "out": "dgx-spark"
+  },
+  {
+   "id": "qwen/qwen3-coder",
+   "out": "qwen"
+  },
+  {
+   "id": "stepfun/step-3.7-flash",
+   "out": "stepfun"
+  },
+  {
+   "id": "openrouter/step-r1-v-mini",
+   "out": "openrouter"
+  },
+  {
+   "id": "foo/step-by-step",
+   "out": "foo"
+  },
+  {
+   "id": "foo/multistep-2",
+   "out": "foo"
+  },
+  {
+   "id": "foo/yi-large",
+   "out": "foo"
+  },
+  {
+   "id": "ollama/nomic-embed-text",
+   "out": "ollama"
+  },
+  {
+   "id": "ollama/bge-m3",
+   "out": "ollama"
+  },
+  {
+   "id": "ollama/all-minilm:latest",
+   "out": "ollama"
+  },
+  {
+   "id": "ollama/e5-large",
+   "out": "ollama"
+  },
+  {
+   "id": "ollama/llama3:8b",
+   "out": "ollama"
+  },
+  {
+   "id": "ollama/foo-7b",
+   "out": "ollama"
+  },
+  {
+   "id": "ollama/mxbai-rerank",
+   "out": "ollama"
+  },
+  {
+   "id": "openai/tab_flash",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "openai/codex-auto-review",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "amazon-bedrock/us.anthropic.claude-opus-5",
+   "out": "amazon-bedrock"
+  },
+  {
+   "id": "amazon-bedrock/eu.anthropic.claude-sonnet-5",
+   "out": "amazon-bedrock"
+  },
+  {
+   "id": "bedrock-mantle/claude-opus-5",
+   "out": "bedrock-mantle"
+  },
+  {
+   "id": "google-vertex/gemini-4-neon",
+   "out": "google-vertex"
+  },
+  {
+   "id": "openai/gpt-6-non-reasoning",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "local/model",
+   "out": "local"
+  },
+  {
+   "id": "lm-studio/qwen",
+   "out": "lm-studio"
+  },
+  {
+   "id": "llama.cpp/x",
+   "out": "llama.cpp"
+  },
+  {
+   "id": "mistral/mistral-large-2",
+   "out": "mistral"
+  },
+  {
+   "id": "mistral/mixtral-8x7b",
+   "out": "mistral"
+  },
+  {
+   "id": "Anthropic/Claude-Opus-5",
+   "out": "Anthropic"
+  },
+  {
+   "id": "claude-opus-5",
+   "out": ""
+  },
+  {
+   "id": "gpt-6",
+   "out": ""
+  },
+  {
+   "id": "o3",
+   "out": ""
+  },
+  {
+   "id": "openai/o4-mini",
+   "out": "OpenAI API key"
+  },
+  {
+   "id": "foo/bar",
+   "out": "foo"
+  },
+  {
+   "id": "ernie-4",
+   "out": ""
+  },
+  {
+   "id": "x/01-ai-yi",
+   "out": "x"
+  },
+  {
+   "id": "xai-oauth/grok-4.7",
+   "out": "X sign-in"
+  },
+  {
+   "id": "xai/grok-4.7",
+   "out": "API key"
+  },
+  {
+   "id": "openai-codex/gpt-6",
+   "out": "Codex"
+  },
+  {
+   "id": "github-copilot/x",
+   "out": "Copilot"
+  },
+  {
+   "id": "google-gemini-cli/g",
+   "out": "Gemini sign-in"
+  },
+  {
+   "id": "google-antigravity/c",
+   "out": "Antigravity"
+  },
+  {
+   "id": " xai/grok",
+   "out": "API key"
+  },
+  {
+   "id": "asksage-openai/gpt-5.6",
+   "out": "openai"
+  }
+ ],
+ "lockProviders": [
+  {
+   "ompProvider": "DGX-Enclave",
+   "enabled": true,
+   "enclave": true
+  },
+  {
+   "ompProvider": "lan-box",
+   "enabled": true,
+   "enclave": false
+  },
+  {
+   "ompProvider": "off-enclave",
+   "enabled": false,
+   "enclave": true
+  },
+  {
+   "ompProvider": "",
+   "enabled": true,
+   "enclave": true
+  }
+ ],
+ "lockdown": [
+  {
+   "managed": false,
+   "set": [
+    "dgx-enclave"
+   ],
+   "cases": [
+    {
+     "id": "anthropic/claude-opus-5-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-5-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-5-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-4-6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-haiku-4-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-1",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-0",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-8",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-3-5-sonnet",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-3.7-sonnet",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-fable-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-fable-5-2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-mythos-5.2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-mythos-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-4-5-20250929",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-latest",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage-anthropic/google-claude-fable-5",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "openai/gpt-6-astra",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-sol",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-luna",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6.1-astra",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-nano",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-terra",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5-6-sol",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.6-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.4",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-4o",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-o3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/o3-pro",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-oss-120b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage-openai/gpt-5.6-luna",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "asksage-openai/gpt-o4-mini",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "google/gemini-4-neon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-4-argon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-4-carbon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-4-hydrogen",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-3.8-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-3-8-flash-lite",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "antigravity-cli/gemini-3.8-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "antigravity-cli/gemini-3.8-flash-lite",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-3.1-pro",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage-google/gemini-3.1-pro-com",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "google/gemini-2.0-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-2.5-pro",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "xai/grok-4.7",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "xai/grok-4-fast",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "apple/on-device",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage/rag",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "asksage-openai/foo-rag",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "deepseek/deepseek-v4",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "moonshot/kimi-k3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "zai/glm-5.3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "helmcode/glm5.3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "dgx-spark/glm-5.3-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "qwen/qwen3-coder",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "stepfun/step-3.7-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openrouter/step-r1-v-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/step-by-step",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/multistep-2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/yi-large",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/nomic-embed-text",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/bge-m3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/all-minilm:latest",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/e5-large",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/llama3:8b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/foo-7b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/mxbai-rerank",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/tab_flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/codex-auto-review",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "amazon-bedrock/us.anthropic.claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "amazon-bedrock/eu.anthropic.claude-sonnet-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "bedrock-mantle/claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google-vertex/gemini-4-neon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-non-reasoning",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "local/model",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "lm-studio/qwen",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "llama.cpp/x",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "mistral/mistral-large-2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "mistral/mixtral-8x7b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "Anthropic/Claude-Opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "gpt-6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "o3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/o4-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/bar",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ernie-4",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "x/01-ai-yi",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "dgx-enclave/glm-5.3",
+     "routed": false,
+     "routable": true
+    },
+    {
+     "id": "DGX-ENCLAVE/x",
+     "routed": false,
+     "routable": true
+    },
+    {
+     "id": "lan-box/y",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "off-enclave/z",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "dgx/asksage-clone",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "AskSage-query/rag",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "/x",
+     "routed": false,
+     "routable": false
+    }
+   ]
+  },
+  {
+   "managed": true,
+   "set": [],
+   "cases": [
+    {
+     "id": "anthropic/claude-opus-5-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-5-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-5-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-4-6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-haiku-4-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-1",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-0",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-4-8",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-3-5-sonnet",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-3.7-sonnet",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-fable-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-fable-5-2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-mythos-5.2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-mythos-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-sonnet-4-5-20250929",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "anthropic/claude-opus-latest",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage-anthropic/google-claude-fable-5",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "openai/gpt-6-astra",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-sol",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-luna",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6.1-astra",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-nano",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-terra",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5-6-sol",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.6-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.4",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-5.3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-4o",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-o3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/o3-pro",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-oss-120b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage-openai/gpt-5.6-luna",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "asksage-openai/gpt-o4-mini",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "google/gemini-4-neon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-4-argon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-4-carbon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-4-hydrogen",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-3.8-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-3-8-flash-lite",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "antigravity-cli/gemini-3.8-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "antigravity-cli/gemini-3.8-flash-lite",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-3.1-pro",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage-google/gemini-3.1-pro-com",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "google/gemini-2.0-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google/gemini-2.5-pro",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "xai/grok-4.7",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "xai/grok-4-fast",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "apple/on-device",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage/rag",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "asksage-openai/foo-rag",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "deepseek/deepseek-v4",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "moonshot/kimi-k3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "zai/glm-5.3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "helmcode/glm5.3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "dgx-spark/glm-5.3-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "qwen/qwen3-coder",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "stepfun/step-3.7-flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openrouter/step-r1-v-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/step-by-step",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/multistep-2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/yi-large",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/nomic-embed-text",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/bge-m3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/all-minilm:latest",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/e5-large",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/llama3:8b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/foo-7b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ollama/mxbai-rerank",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/tab_flash",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/codex-auto-review",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "amazon-bedrock/us.anthropic.claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "amazon-bedrock/eu.anthropic.claude-sonnet-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "bedrock-mantle/claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "google-vertex/gemini-4-neon",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/gpt-6-non-reasoning",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "local/model",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "lm-studio/qwen",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "llama.cpp/x",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "mistral/mistral-large-2",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "mistral/mixtral-8x7b",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "Anthropic/Claude-Opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "claude-opus-5",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "gpt-6",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "o3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "openai/o4-mini",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "foo/bar",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "ernie-4",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "x/01-ai-yi",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "dgx-enclave/glm-5.3",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "DGX-ENCLAVE/x",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "lan-box/y",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "off-enclave/z",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "dgx/asksage-clone",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "asksage",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "AskSage-query/rag",
+     "routed": true,
+     "routable": true
+    },
+    {
+     "id": "",
+     "routed": false,
+     "routable": false
+    },
+    {
+     "id": "/x",
+     "routed": false,
+     "routable": false
+    }
+   ]
   }
  ],
  "sortCases": {

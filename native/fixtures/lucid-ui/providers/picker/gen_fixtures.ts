@@ -7,6 +7,8 @@
 
 import * as F from "../../../../../desktop/renderer/model_families.ts";
 import * as V from "../../../../../desktop/renderer/model_favorites.ts";
+import { enclaveProviderSet, isAsksageRouted, isLockdownRoutable } from "../../../../../desktop/lockdown_route.ts";
+import { loginLabel, providerRoute } from "../../../../../desktop/renderer/spoke_prefs.ts";
 
 const ids = [
   "anthropic/claude-opus-5-5", "anthropic/claude-opus-5", "anthropic/claude-opus-5-mini", "anthropic/claude-sonnet-5-5",
@@ -67,10 +69,31 @@ const defaults: Record<string, string[]> = {
   gpt6: ["openai/gpt-6-luna", "openai/gpt-6-terra", "openai/gpt-6-mini"],
   nothing: ["openai/tab_flash", "deepseek/deepseek-v4"],
 };
+// accept: the "this provider still holds a credential" style narrowing, here "not anthropic/".
+const notAnthropic = (v: string) => !v.startsWith("anthropic/");
 const defaultCases = Object.entries(defaults).map(([name, list]) => ({
   name, input: list, output: F.preferredDefaultModel(list.map((value) => ({ value })))?.value ?? null,
   top: F.topModel(list.map((value) => ({ value })))?.value ?? null,
+  acceptNotAnthropic: F.preferredDefaultModel(list.map((value) => ({ value })), notAnthropic)?.value ?? null,
+  topNotAnthropic: F.topModel(list.map((value) => ({ value })), notAnthropic)?.value ?? null,
 }));
+
+// app.ts providerLabel: loginLabel(providerRoute(v)) || prefix minus asksage-
+const providerLabel = (v: string) => loginLabel(providerRoute(v)) || (/^([^/]+)\//.exec(v)?.[1]?.replace(/^asksage-/, "") ?? "");
+const labelIds = [...ids, "xai-oauth/grok-4.7", "xai/grok-4.7", "openai-codex/gpt-6", "github-copilot/x", "google-gemini-cli/g", "google-antigravity/c", " xai/grok", "asksage-openai/gpt-5.6"];
+const labels = labelIds.map((v) => ({ id: v, out: providerLabel(v) }));
+
+const lockProviders = [
+  { ompProvider: "DGX-Enclave", enabled: true, enclave: true },
+  { ompProvider: "lan-box", enabled: true, enclave: false },
+  { ompProvider: "off-enclave", enabled: false, enclave: true },
+  { ompProvider: "", enabled: true, enclave: true },
+];
+const lockIds = [...ids, "dgx-enclave/glm-5.3", "DGX-ENCLAVE/x", "lan-box/y", "off-enclave/z", "dgx/asksage-clone", "asksage", "AskSage-query/rag", "", "/x"];
+const lockdown = (["user", "managed"] as const).map((who) => {
+  const set = enclaveProviderSet(lockProviders, who === "managed");
+  return { managed: who === "managed", set: [...set].sort(), cases: lockIds.map((v) => ({ id: v, routed: isAsksageRouted(v), routable: isLockdownRoutable(v, set) })) };
+});
 
 const sortCases = {
   newest: ids.slice().sort(F.cmpModelsNewestFirst),
@@ -125,7 +148,7 @@ const starred = [[], ["c", "a", "gone"]].map((favs) => ({ favs, out: V.starredOf
 const offered = [[[], "b"], [["c"], "a"], [["c"], "c"]].map(([favs, cur]) => ({ favs, current: cur, out: V.offeredModels(favModels, favs as string[], cur as string).map((m) => m.value) }));
 
 await Bun.write(`${import.meta.dir}/families.json`, JSON.stringify({
-  perId, special, defaultCases, sortCases, orderCase, filters, groups, local, platform, hints,
+  perId, special, defaultCases, labels, lockProviders, lockdown, sortCases, orderCase, filters, groups, local, platform, hints,
   favorites: { max: V.MAX_FAVS, parse, toggle, starred, offered },
 }, null, 1) + "\n");
 console.log("wrote families.json");

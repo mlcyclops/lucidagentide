@@ -12,7 +12,8 @@ use egui::Vec2;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::providers::picker::{
-    ADD_PROVIDERS, CurateOpts, ModelConfig, PickerScreen, curated_models, fallback_models,
+    ADD_PROVIDERS, CurateOpts, LOGIN_MENU, ModelConfig, PickerScreen, RESTART_HINT,
+    clean_model_name, curated_models, fallback_models,
 };
 use lucid_ui::areas::providers::picker_families as f;
 use lucid_ui::areas::providers::picker_families::{LocalProviderRef, ModelOption};
@@ -156,6 +157,11 @@ fn providers_picker_golden_ranking() {
         assert_eq!(got, g(c, "output").as_str(), "default {name}");
         let top = f::top_model(&list, &|_| true).map(|m| m.value.as_str());
         assert_eq!(top, g(c, "top").as_str(), "top {name}");
+        let not_anthropic = |v: &str| !v.starts_with("anthropic/");
+        let got = f::preferred_default_model(&list, &not_anthropic).map(|m| m.value.as_str());
+        assert_eq!(got, g(c, "acceptNotAnthropic").as_str(), "accept {name}");
+        let top = f::top_model(&list, &not_anthropic).map(|m| m.value.as_str());
+        assert_eq!(top, g(c, "topNotAnthropic").as_str(), "top accept {name}");
     }
     let sc = g(&v, "sortCases");
     let want = strs(g(sc, "newest"));
@@ -236,6 +242,7 @@ fn providers_picker_golden_groups_and_local() {
                 .iter()
                 .map(|m| s(g(m, "id")).to_owned())
                 .collect(),
+            enclave: false,
         })
         .collect();
     let prefixes = f::local_prefix_set(&lps);
@@ -340,6 +347,9 @@ enum Mode {
     Fail,
     Empty,
     NoClaude,
+    Lockdown,
+    ManagedLockdown,
+    Collide,
 }
 
 #[derive(Debug, Clone)]
@@ -401,6 +411,10 @@ impl Engine for FakeEngine {
         let r: Result<String, EngineError> = match (self.mode, path.as_str()) {
             (Mode::Fail, _) => Err(EngineError::Failed("engine said no".into())),
             (Mode::Empty, "/api/config") => ok(json!([])),
+            (Mode::Collide, "/api/config") => ok(config_json(
+                "xai/grok-4.7",
+                &["xai/grok-4.7", "xai-oauth/grok-4.7"],
+            )),
             (_, "/api/config" | "/api/config/refresh") => {
                 ok(config_json("anthropic/claude-opus-5-5", IDS))
             }
@@ -412,11 +426,20 @@ impl Engine for FakeEngine {
                 Ok(SAMPLE.replace("\"oauthActive\": true", "\"oauthActive\": false"))
             }
             (_, "/api/auth") => Ok(SAMPLE.to_owned()),
+            (Mode::Lockdown | Mode::ManagedLockdown, "/api/asksage") => {
+                ok(json!({ "configured": true, "only": true }))
+            }
             (_, "/api/asksage") => ok(json!({ "configured": true, "only": false })),
+            (Mode::ManagedLockdown, "/api/managed") => ok(json!({ "asksageOnly": true })),
+            (_, "/api/managed") => ok(json!({ "asksageOnly": false })),
+            (_, "/api/sessions") => ok(json!({ "sessions": [
+                { "model": "openai/gpt-6-sol", "updatedAt": 50 },
+                { "model": "-", "updatedAt": 99 }
+            ] })),
             (_, "/api/china-ack") => ok(json!({ "acknowledged": false })),
             (_, "/api/build-info") => ok(json!({ "platform": "linux" })),
             (_, "/api/local-providers") => ok(json!({ "providers": [
-                { "ompProvider": "dgx-spark", "enabled": true, "models": [{ "id": "glm-5.3-flash" }, { "id": "qwen-next" }] }
+                { "ompProvider": "dgx-spark", "enabled": true, "enclave": true, "models": [{ "id": "glm-5.3-flash" }, { "id": "qwen-next" }] }
             ] })),
             (_, "/api/auth/oauth") => ok(json!({ "url": "https://accounts.example.com/oauth" })),
             _ => ok(Value::Null),
@@ -538,7 +561,6 @@ fn providers_picker_sections_order_and_hidden_rows() {
         "aux hidden"
     );
     assert!(h.query_by_label("Gov").is_some(), "gov pill");
-    assert!(h.query_by_label("Favorites  1").is_none());
 }
 
 #[test]
@@ -611,18 +633,16 @@ fn providers_picker_family_collapses() {
 }
 
 #[test]
-fn providers_picker_footer_opens_hub_and_restart_toasts() {
+fn providers_picker_footer_opens_hub_and_pending_is_honest() {
     let mut h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
     h.get_by_label(ADD_PROVIDERS).click();
     h.run();
     assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
-    h.get_by_label("Restart now").click();
-    h.run();
-    let t = h.state().requests.take_toasts();
     assert!(
-        t.iter().any(|t| t.title.starts_with("Restarting LUCID")),
-        "{t:?}"
+        h.query_by_label("Restart now").is_none(),
+        "no fake relaunch"
     );
+    assert!(h.query_by_label_contains(RESTART_HINT).is_some());
 }
 
 #[test]
@@ -630,7 +650,7 @@ fn providers_picker_login_opens_oauth_page() {
     let eng = FakeEngine::new(Mode::Ok);
     let mut h = harness("lucid-dark", WIDE, Box::new(eng.clone()));
     if h.query_all_by_label("Login").next().is_none() {
-        h.get_by_label_contains("Login").click();
+        h.get_by_label(LOGIN_MENU).click();
         h.run();
     }
     h.query_all_by_label("Login")
@@ -668,8 +688,9 @@ fn providers_picker_unavailable_api_only_without_claude() {
 fn providers_picker_engine_down_shows_offline_list() {
     let h = harness("lucid-dark", WIDE, Box::new(NoEngine));
     assert!(h.query_by_label_contains("engine is not running").is_some());
-    let want = fallback_models();
-    assert_eq!(want.options.len(), 4);
+    for o in fallback_models().options {
+        assert!(h.query_all_by_label(&o.name).count() >= 1, "{}", o.name);
+    }
     assert!(h.query_all_by_label("Claude Opus 5.5").count() >= 1);
 }
 
@@ -695,4 +716,150 @@ fn providers_picker_error_and_empty_states() {
 fn providers_picker_usage_order_unused_map_is_identity() {
     let o = opts(&["a/x".into(), "b/y".into()]);
     assert_eq!(f::order_by_usage(&o, &HashMap::new()), o);
+}
+
+#[test]
+fn providers_picker_golden_lockdown_and_labels() {
+    let v = fx();
+    for c in arr(g(&v, "labels")) {
+        let id = s(g(c, "id"));
+        assert_eq!(f::provider_label(id), s(g(c, "out")), "{id:?}");
+    }
+    let lps: Vec<LocalProviderRef> = arr(g(&v, "lockProviders"))
+        .iter()
+        .map(|p| LocalProviderRef {
+            omp_provider: s(g(p, "ompProvider")).to_owned(),
+            enabled: g(p, "enabled").as_bool().expect("bool"),
+            models: Vec::new(),
+            enclave: g(p, "enclave").as_bool().expect("bool"),
+        })
+        .collect();
+    for case in arr(g(&v, "lockdown")) {
+        let lock = if g(case, "managed").as_bool().expect("bool") {
+            f::ManagedLock::On
+        } else {
+            f::ManagedLock::Off
+        };
+        let set = f::enclave_provider_set(&lps, lock);
+        let mut got: Vec<_> = set.iter().cloned().collect();
+        got.sort();
+        assert_eq!(got, strs(g(case, "set")), "{lock:?}");
+        for c in arr(g(case, "cases")) {
+            let id = s(g(c, "id"));
+            assert_eq!(
+                Value::from(f::is_asksage_routed(id)),
+                *g(c, "routed"),
+                "{id:?}"
+            );
+            assert_eq!(
+                Value::from(f::is_lockdown_routable(id, &set)),
+                *g(c, "routable"),
+                "{lock:?} {id:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn providers_picker_clean_model_name_suffixes() {
+    for (input, want) in [
+        ("GPT 5.6 \u{b7} AskSage Gov", "GPT 5.6"),
+        ("GPT 5.6  \u{b7}   asksage \t  gov  ", "GPT 5.6"),
+        ("GPT 5.6 \u{b7} Gov", "GPT 5.6"),
+        ("GPT 5.6\u{b7}AskSage", "GPT 5.6"),
+        ("GPT AskSage \u{b7} Gov", "GPT AskSage"),
+        ("Govern \u{b7} x", "Govern \u{b7} x"),
+        ("GPT 5.6 AskSageGov", "GPT 5.6 AskSageGov"),
+        ("\u{b7} Gov", "\u{b7} Gov"),
+        ("  Plain  ", "Plain"),
+    ] {
+        assert_eq!(clean_model_name(input), want, "{input:?}");
+    }
+}
+
+#[test]
+fn providers_picker_lockdown_keeps_only_routable_rows() {
+    let eng = FakeEngine::new(Mode::Lockdown);
+    let h = harness("lucid-dark", WIDE, Box::new(eng));
+    assert!(
+        h.query_by_label("GPT 5.6 Luna").is_some(),
+        "AskSage row kept"
+    );
+    assert!(
+        h.query_by_label("Glm 5.3 Flash").is_some(),
+        "enclave row kept"
+    );
+    for gone in [
+        "Grok 4.7",
+        "GPT 6 Astra",
+        "Gemini 4 Neon",
+        "Claude Sonnet 5.5",
+    ] {
+        assert!(
+            h.query_by_label(gone).is_none(),
+            "{gone} hidden under lockdown"
+        );
+    }
+    let h = harness(
+        "lucid-dark",
+        WIDE,
+        Box::new(FakeEngine::new(Mode::ManagedLockdown)),
+    );
+    assert!(h.query_by_label("GPT 5.6 Luna").is_some());
+    assert!(
+        h.query_by_label("Glm 5.3 Flash").is_none(),
+        "managed lock ignores enclaves"
+    );
+}
+
+#[test]
+fn providers_picker_colliding_names_get_a_provider_tag() {
+    let h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Collide)));
+    assert!(
+        h.query_by_label("X sign-in").is_some(),
+        "{:?}",
+        "xai-oauth tag"
+    );
+    assert!(h.query_by_label("API key").is_some(), "xai tag");
+    let h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
+    assert!(
+        h.query_by_label("API key").is_none(),
+        "no tag without a collision"
+    );
+}
+
+#[test]
+fn providers_picker_session_usage_orders_family() {
+    let h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
+    let labels: Vec<String> = h
+        .query_all_by_role(egui::accesskit::Role::Button)
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    let pos = |t: &str| {
+        labels
+            .iter()
+            .position(|l| l == t)
+            .unwrap_or_else(|| panic!("{t}"))
+    };
+    assert!(
+        pos("GPT 6 Sol") < pos("GPT 6 Astra"),
+        "recently used Sol leads: {labels:?}"
+    );
+}
+
+#[test]
+fn providers_picker_login_toggle_name_and_expanded() {
+    let mut h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
+    let expanded = |h: &Harness<'_, Rig>| {
+        h.get_by_label(LOGIN_MENU)
+            .accesskit_node()
+            .data()
+            .is_expanded()
+    };
+    let first = expanded(&h);
+    h.get_by_label(LOGIN_MENU).click();
+    h.run();
+    h.run();
+    assert_ne!(expanded(&h), first, "toggles");
+    assert!(first.is_some(), "the toggle reports its expanded state");
 }

@@ -18,11 +18,12 @@ use serde_json::{Value, json};
 use super::auth::{AuthStatus, truthy};
 use super::hub::{configured_provider_count, credentialed_provider_ids};
 use super::picker_families::{
-    ASKSAGE_FAMILY_ORDER, LocalProviderRef, ModelOption, filter_models, group_by_family,
-    is_api_only_model, is_auxiliary_model, is_china_model, is_deprecated_model, is_gov_model,
+    ASKSAGE_FAMILY_ORDER, LocalProviderRef, ManagedLock, ModelOption, ModelUsage,
+    enclave_provider_set, filter_models, group_by_family, is_api_only_model, is_auxiliary_model,
+    is_china_model, is_deprecated_model, is_gov_model, is_lockdown_routable,
     is_unconfigured_ambient_model, local_prefix_set, order_by_usage, pending_local_models,
-    provider_allowed_on_platform, provider_prefix_of, sort_gov_first_by_level, split_local_models,
-    starred_of, toggle_fav,
+    provider_allowed_on_platform, provider_label, provider_prefix_of, sort_gov_first_by_level,
+    split_local_models, starred_of, toggle_fav, usage_from_sessions,
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
@@ -107,17 +108,34 @@ pub struct CurateOpts {
     pub credentialed: HashSet<String>,
     /// The engine's platform, once known.
     pub platform: Option<String>,
+    /// Under CUI lockdown, the enclave provider set ([`enclave_provider_set`]); `None` when off.
+    pub lockdown: Option<HashSet<String>>,
+    /// Model usage from the session list ([`usage_from_sessions`]).
+    pub usage: HashMap<String, ModelUsage>,
 }
 
-/// A display name without its gov suffix (`app.ts` `cleanModelName`).
+/// A display name without its gov suffix (`app.ts` `cleanModelName`:
+/// `\s*·\s*(?:AskSage(?:\s+Gov)?|Gov)\s*$`, case-insensitive, then trimmed, else the name).
 pub fn clean_model_name(name: &str) -> &str {
-    let t = name.trim_end();
-    let lc = t.to_ascii_lowercase();
-    for suf in ["asksage gov", "asksage", "gov"] {
-        if let Some(head) = lc.strip_suffix(suf).map(str::trim_end)
-            && let Some(h) = head.strip_suffix('\u{b7}')
+    let lc = name.to_ascii_lowercase();
+    let t = lc.trim_end();
+    // Every place the suffix token may start: after "gov", after "asksage", or "asksage<ws>gov".
+    let mut heads: Vec<&str> = Vec::new();
+    if let Some(h) = t.strip_suffix("gov") {
+        heads.push(h);
+        let hh = h.trim_end();
+        if hh.len() < h.len()
+            && let Some(a) = hh.strip_suffix("asksage")
         {
-            let out = t[..h.len()].trim();
+            heads.push(a);
+        }
+    }
+    if let Some(h) = t.strip_suffix("asksage") {
+        heads.push(h);
+    }
+    for h in heads {
+        if let Some(before) = h.trim_end().strip_suffix('\u{b7}') {
+            let out = name[..before.len()].trim();
             return if out.is_empty() { name } else { out };
         }
     }
@@ -140,6 +158,11 @@ pub fn curated_models(cfg: &ModelConfig, o: &CurateOpts) -> Vec<ModelOption> {
                 && (o.gov_ok || !is_gov_model(v))
                 && (o.china_ok || o.local.contains(provider_prefix_of(v)) || !is_china_model(v))
         })
+        .filter(|m| {
+            o.lockdown
+                .as_ref()
+                .is_none_or(|enc| is_lockdown_routable(&m.value, enc))
+        })
         .cloned()
         .collect();
     let mut seen = HashSet::new();
@@ -149,24 +172,18 @@ pub fn curated_models(cfg: &ModelConfig, o: &CurateOpts) -> Vec<ModelOption> {
             let route = if is_gov_model(&m.value) {
                 "gov".to_owned()
             } else {
-                provider_tag(&m.value)
+                provider_label(&m.value)
             };
             seen.insert(format!("{route}|{}", clean_model_name(&m.name)))
         })
         .collect();
-    let mut out = order_by_usage(&deduped, &HashMap::new());
+    let mut out = order_by_usage(&deduped, &o.usage);
     if !out.iter().any(|m| m.value == cfg.current)
         && let Some(cur) = cfg.options.iter().find(|m| m.value == cfg.current)
     {
         out.insert(0, cur.clone());
     }
     out
-}
-
-/// The provider tag of a model id (its prefix, `asksage-` stripped).
-fn provider_tag(v: &str) -> String {
-    let p = provider_prefix_of(v);
-    p.strip_prefix("asksage-").unwrap_or(p).to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -182,7 +199,9 @@ enum Load {
 enum Msg {
     Config(Result<ModelConfig, EngineError>),
     Auth(AuthStatus),
-    Gov(bool),
+    Gov(GovState),
+    Managed(ManagedLock),
+    Sessions(Vec<(String, f64)>),
     China(bool),
     Local(Vec<LocalProviderRef>),
     Platform(String),
@@ -198,7 +217,6 @@ enum Action {
     Star(String),
     Toggle(String),
     Login(String),
-    Restart,
     Refresh,
 }
 
@@ -208,10 +226,15 @@ enum Action {
 pub struct PickerScreen {
     config: Option<Load>,
     auth: Option<AuthStatus>,
-    gov_ok: bool,
+    gov: GovState,
+    managed: ManagedLock,
+    usage: HashMap<String, ModelUsage>,
+    claude_ok: bool,
     china_ok: bool,
     locals: Vec<LocalProviderRef>,
     platform: Option<String>,
+    /// The curated list; `None` after anything it reads changed.
+    curated: Option<Vec<ModelOption>>,
     favs: Vec<String>,
     collapsed: HashSet<String>,
     search: String,
@@ -246,6 +269,8 @@ fn locals_of(d: &Value) -> Vec<LocalProviderRef> {
                 .unwrap_or_default()
                 .to_owned(),
             enabled: p.get("enabled").is_some_and(truthy),
+            // Fail closed: only a literal `true` attests an enclave host.
+            enclave: p.get("enclave").and_then(Value::as_bool) == Some(true),
             models: p
                 .get("models")
                 .and_then(Value::as_array)
@@ -294,8 +319,24 @@ impl PickerScreen {
             r.ok().map(|d| Msg::Auth(AuthStatus::from_json(&d)))
         });
         self.call(ctx, EngineCall::get("/api/asksage"), |r| {
-            r.ok()
-                .map(|d| Msg::Gov(d.get("configured").is_some_and(truthy)))
+            r.ok().map(|d| {
+                Msg::Gov(GovState {
+                    configured: d.get("configured").is_some_and(truthy),
+                    only: d.get("only").is_some_and(truthy),
+                })
+            })
+        });
+        self.call(ctx, EngineCall::get("/api/managed"), |r| {
+            r.ok().map(|d| {
+                Msg::Managed(if d.get("asksageOnly").is_some_and(truthy) {
+                    ManagedLock::On
+                } else {
+                    ManagedLock::Off
+                })
+            })
+        });
+        self.call(ctx, EngineCall::get("/api/sessions"), |r| {
+            r.ok().map(|d| Msg::Sessions(sessions_of(&d)))
         });
         self.call(ctx, EngineCall::get("/api/china-ack"), |r| {
             r.ok()
@@ -315,6 +356,9 @@ impl PickerScreen {
 
     fn drain(&mut self, ctx: &AreaCtx<'_>) {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
+        if !msgs.is_empty() {
+            self.curated = None;
+        }
         for m in msgs {
             match m {
                 Msg::Config(Ok(c)) | Msg::Picked(Ok(c)) => self.config = Some(Load::Ready(c)),
@@ -322,8 +366,16 @@ impl PickerScreen {
                     self.config = Some(Load::Offline(fallback_models()));
                 }
                 Msg::Config(Err(e)) => self.config = Some(Load::Failed(e.to_string())),
-                Msg::Auth(a) => self.auth = Some(a),
-                Msg::Gov(on) => self.gov_ok = on,
+                Msg::Auth(a) => {
+                    self.claude_ok = a
+                        .majors
+                        .iter()
+                        .any(|m| m.id == "anthropic" && (m.oauth_active || m.key_set));
+                    self.auth = Some(a);
+                }
+                Msg::Gov(g) => self.gov = g,
+                Msg::Managed(lock) => self.managed = lock,
+                Msg::Sessions(rows) => self.usage = usage_from_sessions(&rows),
                 Msg::China(on) => self.china_ok = on,
                 Msg::Local(l) => self.locals = l,
                 Msg::Platform(p) => self.platform = Some(p),
@@ -350,11 +402,16 @@ impl PickerScreen {
 
     fn opts(&self) -> CurateOpts {
         CurateOpts {
-            gov_ok: self.gov_ok,
+            gov_ok: self.gov.configured,
             china_ok: self.china_ok,
             local: local_prefix_set(&self.locals),
             credentialed: credentialed_provider_ids(self.auth.as_ref()),
             platform: self.platform.clone(),
+            lockdown: self
+                .gov
+                .only
+                .then(|| enclave_provider_set(&self.locals, self.managed)),
+            usage: self.usage.clone(),
         }
     }
 
@@ -383,12 +440,6 @@ impl PickerScreen {
                             .map_err(|e| e.to_string()),
                     ))
                 });
-            }
-            Action::Restart => {
-                ctx.toast(
-                    ToastOpts::new("Restarting LUCID\u{2026}", "Applying your local providers.")
-                        .timeout(2000.0),
-                );
             }
             Action::Refresh => {
                 self.config = Some(Load::Loading);
@@ -420,10 +471,14 @@ impl PickerScreen {
             Some(Load::Ready(c) | Load::Offline(c)) => Some(c.clone()),
             _ => None,
         };
-        let models = cfg
-            .as_ref()
-            .map(|c| curated_models(c, &self.opts()))
-            .unwrap_or_default();
+        if self.curated.is_none() {
+            self.curated = Some(
+                cfg.as_ref()
+                    .map(|c| curated_models(c, &self.opts()))
+                    .unwrap_or_default(),
+            );
+        }
+        let models = self.curated.clone().unwrap_or_default();
         let current = cfg.as_ref().map(|c| c.current.clone()).unwrap_or_default();
         let cur_name = cfg
             .as_ref()
@@ -475,12 +530,15 @@ impl PickerScreen {
                 *act = Some(Action::Login(c.provider.oauth_id.clone()));
             }
         }
-        if tooltip(
+        let toggle = tooltip(
             button(ui, if open { "Login v" } else { "Login >" }),
             LOGIN_TIP,
-        )
-        .clicked()
-        {
+        );
+        let enabled = toggle.enabled();
+        toggle.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, LOGIN_MENU));
+        ui.ctx()
+            .accesskit_node_builder(toggle.id, |n| n.set_expanded(open));
+        if toggle.clicked() {
             self.login_open = Some(!open);
         }
         if !open {
@@ -547,6 +605,18 @@ impl PickerScreen {
             one_line_label(ui, &format!("No models match \u{201c}{q}\u{201d}"));
             return;
         }
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for o in &filtered {
+            *counts.entry(clean_model_name(&o.name)).or_default() += 1;
+        }
+        let rows = RowCtx {
+            current,
+            colliding: counts
+                .into_iter()
+                .filter(|(_, n)| *n > 1)
+                .map(|(k, _)| k.to_owned())
+                .collect(),
+        };
         let prefixes = local_prefix_set(&self.locals);
         let (local, rest) = split_local_models(&filtered, &prefixes);
         let pending = filter_models(&pending_local_models(&self.locals, models), q);
@@ -561,29 +631,33 @@ impl PickerScreen {
             )
         {
             for m in &local {
-                self.row(ui, ctx, m, current, act);
+                self.row(ui, ctx, m, &rows, act);
             }
             for pm in &pending {
+                if culled(ui) {
+                    continue;
+                }
                 ui.horizontal(|ui| {
-                    one_line_label(ui, &format!("{} loads after a restart", pm.name))
-                        .on_hover_text(&pm.value);
-                    if button(ui, "Restart now").clicked() {
-                        *act = Some(Action::Restart);
-                    }
+                    ui.set_min_height(ROW_H);
+                    one_line_label(
+                        ui,
+                        &format!("{} loads after a restart. {RESTART_HINT}", pm.name),
+                    )
+                    .on_hover_text(&pm.value);
                 });
             }
         }
         let starred = starred_of(&filtered, &self.favs);
         if !starred.is_empty() && self.header(ui, ctx, "favs", "Favorites", starred.len(), act) {
             for m in &starred {
-                self.row(ui, ctx, m, current, act);
+                self.row(ui, ctx, m, &rows, act);
             }
         }
-        let order = self.gov_ok.then_some(&ASKSAGE_FAMILY_ORDER[..]);
+        let order = self.gov.configured.then_some(&ASKSAGE_FAMILY_ORDER[..]);
         for (fam, ms) in group_by_family(&rest, order) {
             if self.header(ui, ctx, fam.id, fam.label, ms.len(), act) {
                 for m in &ms {
-                    self.row(ui, ctx, m, current, act);
+                    self.row(ui, ctx, m, &rows, act);
                 }
             }
         }
@@ -599,11 +673,10 @@ impl PickerScreen {
         n: usize,
         act: &mut Option<Action>,
     ) -> bool {
-        let open_now = !self.search.trim().is_empty() || !self.collapsed.contains(id);
-        if culled(ui) {
-            return open_now;
-        }
         let open = !self.search.trim().is_empty() || !self.collapsed.contains(id);
+        if culled(ui) {
+            return open;
+        }
         let txt = format!("{} {label}  {n}", if open { "v" } else { ">" });
         let r = ui.add(
             egui::Button::new(
@@ -611,7 +684,8 @@ impl PickerScreen {
                     .strong()
                     .color(ctx.palette().color("txt-2").unwrap_or(Color32::GRAY)),
             )
-            .frame(false),
+            .frame(false)
+            .min_size(vec2(0.0, ROW_H)),
         );
         if r.clicked() {
             *act = Some(Action::Toggle(id.to_owned()));
@@ -624,14 +698,9 @@ impl PickerScreen {
         ui: &mut Ui,
         ctx: &AreaCtx<'_>,
         m: &ModelOption,
-        current: &str,
+        rows: &RowCtx<'_>,
         act: &mut Option<Action>,
     ) {
-        let claude_ok = self.auth.as_ref().is_some_and(|a| {
-            a.majors
-                .iter()
-                .any(|m| m.id == "anthropic" && (m.oauth_active || m.key_set))
-        });
         let p = ctx.palette();
         let col = move |t: &str| p.color(t).unwrap_or(Color32::GRAY);
         if culled(ui) {
@@ -639,8 +708,13 @@ impl PickerScreen {
         }
         let name = clean_model_name(&m.name);
         let needs_claude = is_api_only_model(&m.value) && !is_gov_model(&m.value);
+        // `app.ts` skips the tag on gov rows: the Gov pill already tells the routes apart.
+        let tag = (!is_gov_model(&m.value) && rows.colliding.contains(name))
+            .then(|| provider_label(&m.value))
+            .filter(|t| !t.is_empty());
         ui.horizontal(|ui| {
-            if needs_claude && !claude_ok {
+            ui.set_min_height(ROW_H);
+            if needs_claude && !self.claude_ok {
                 let r =
                     ui.add(egui::Label::new(RichText::new(name).color(col("txt-4"))).truncate());
                 tooltip(r, FABLE_NEEDS_AUTH);
@@ -670,21 +744,28 @@ impl PickerScreen {
                     &format!("U.S.-gov privacy notice|{FABLE_PRIVACY_WARN}"),
                 );
             }
+            if let Some(t) = &tag {
+                tooltip(
+                    ui.label(RichText::new(t).small().color(col("txt-3"))),
+                    "Login",
+                );
+            }
             if is_gov_model(&m.value) {
                 ui.label(RichText::new("Gov").small().strong().color(col("accent")));
             }
-            let sel = m.value == current;
+            let sel = m.value == rows.current;
             let w = ui.available_width();
             let r = ui
                 .add(
                     egui::Button::selectable(sel, name)
                         .right_text("")
                         .truncate()
-                        .min_size(vec2(w, 22.0)),
+                        .min_size(vec2(w, ROW_H)),
                 )
                 .on_hover_text(&m.value);
-            r.widget_info(|| WidgetInfo::selected(Role::Button, true, sel, name));
-            if r.interact(Sense::click()).clicked() {
+            let enabled = r.enabled();
+            r.widget_info(|| WidgetInfo::selected(Role::Button, enabled, sel, name));
+            if r.clicked() {
                 *act = Some(Action::Pick(m.value.clone()));
             }
         });
@@ -731,22 +812,54 @@ fn star(ui: &mut Ui, starred: Starred, color: Color32) -> egui::Response {
 
 /// Height of the footer under the list.
 const FOOTER_H: f32 = 52.0;
-/// Height of one list line with its spacing.
-const LINE_H: f32 = 30.0;
+/// Height of one list line (rows, headers, pending lines); item spacing comes on top.
+const ROW_H: f32 = 22.0;
+/// Accessible name of the Login row toggle (its text carries a chevron).
+pub const LOGIN_MENU: &str = "Login menu";
+/// What a pending local model needs; the Rust app cannot relaunch itself yet.
+pub const RESTART_HINT: &str = "Restart LUCID to load it.";
+
+/// `/api/asksage`: a key is configured; the user's CUI lockdown is on.
+#[derive(Debug, Default, Clone, Copy)]
+struct GovState {
+    configured: bool,
+    only: bool,
+}
+
+/// What every row of one list draw shares.
+struct RowCtx<'a> {
+    current: &'a str,
+    /// Display names shown more than once; those rows get a provider tag.
+    colliding: HashSet<String>,
+}
+
+fn sessions_of(d: &Value) -> Vec<(String, f64)> {
+    let rows = d.get("sessions").unwrap_or(d);
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| {
+            (
+                s.get("model")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                s.get("updatedAt")
+                    .and_then(Value::as_f64)
+                    .unwrap_or_default(),
+            )
+        })
+        .collect()
+}
 
 /// Reserves a line that is scrolled out of view instead of drawing it, so off-screen rows make
 /// no widgets (and no accessibility nodes under the footer). True when culled.
 fn culled(ui: &mut Ui) -> bool {
-    let rect = egui::Rect::from_min_size(
-        ui.next_widget_position(),
-        vec2(ui.available_width(), LINE_H),
-    );
+    let rect =
+        egui::Rect::from_min_size(ui.next_widget_position(), vec2(ui.available_width(), ROW_H));
     if ui.is_rect_visible(rect) {
         return false;
     }
-    ui.allocate_space(vec2(
-        ui.available_width(),
-        LINE_H - ui.spacing().item_spacing.y,
-    ));
+    ui.allocate_space(vec2(ui.available_width(), ROW_H));
     true
 }

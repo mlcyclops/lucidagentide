@@ -260,6 +260,8 @@ pub struct LocalProviderRef {
     pub enabled: bool,
     /// Declared model ids.
     pub models: Vec<String>,
+    /// Attested as a DGX enclave host (literally `true` in the definition).
+    pub enclave: bool,
 }
 
 /// The omp prefixes of enabled local providers.
@@ -794,4 +796,81 @@ pub fn offered_models(models: &[ModelOption], favs: &[String], current: &str) ->
         .filter(|m| favs.contains(&m.value) || m.value == current)
         .cloned()
         .collect()
+}
+
+// ---- CUI lockdown routing (desktop/lockdown_route.ts) ----
+
+/// Whether the org-managed `asksageOnly` lock is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ManagedLock {
+    /// No org-managed lock.
+    #[default]
+    Off,
+    /// The org-managed lock is on: enclave attestations do not widen it.
+    On,
+}
+
+/// A model reported under an `asksage`-prefixed provider (or a bare `asksage...` id).
+pub fn is_asksage_routed(value: &str) -> bool {
+    let head = value.split_once('/').map_or(value, |(p, _)| p);
+    lower(head).starts_with("asksage")
+}
+
+/// The lowercased omp keys of enabled, enclave-attested local providers; empty under a managed
+/// lock.
+pub fn enclave_provider_set(
+    providers: &[LocalProviderRef],
+    managed: ManagedLock,
+) -> HashSet<String> {
+    if managed == ManagedLock::On {
+        return HashSet::new();
+    }
+    providers
+        .iter()
+        .filter(|p| p.enabled && p.enclave && !p.omp_provider.is_empty())
+        .map(|p| lower(&p.omp_provider))
+        .collect()
+}
+
+/// The lockdown model predicate: `AskSage`-routed, or served by an enclave provider.
+pub fn is_lockdown_routable<S: BuildHasher>(value: &str, enclave: &HashSet<String, S>) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    if is_asksage_routed(value) {
+        return true;
+    }
+    value
+        .split_once('/')
+        .is_some_and(|(p, _)| !p.is_empty() && enclave.contains(&lower(p)))
+}
+
+// ---- login words of a provider route (spoke_prefs.ts LOGIN_LABEL, app.ts providerLabel) ----
+
+/// The login words for a provider prefix, or empty when the route has no named login.
+pub fn login_label(route: &str) -> &'static str {
+    match route {
+        "xai-oauth" => "X sign-in",
+        "xai" => "API key",
+        "anthropic" => "Anthropic",
+        "openai-codex" => "Codex",
+        "openai" => "OpenAI API key",
+        "github-copilot" => "Copilot",
+        "google-gemini-cli" => "Gemini sign-in",
+        "google-antigravity" => "Antigravity",
+        _ => "",
+    }
+}
+
+/// The provider tag on a colliding row (`app.ts` `providerLabel`): the named login, else the
+/// prefix with `asksage-` stripped, else empty.
+pub fn provider_label(value: &str) -> String {
+    let route = value.trim().split_once('/').map_or("", |(p, _)| p);
+    let named = login_label(route);
+    if !named.is_empty() {
+        return named.to_owned();
+    }
+    let prefix = value.split_once('/').map_or("", |(p, _)| p);
+    prefix.strip_prefix("asksage-").unwrap_or(prefix).to_owned()
 }
