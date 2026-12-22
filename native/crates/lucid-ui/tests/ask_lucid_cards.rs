@@ -592,7 +592,7 @@ fn a_confirmed_action_finishes_with_the_panel_closed_or_not_drawn() {
             let app = h.state_mut();
             app.engine.release();
             let ctx = AreaCtx::new(app.palette, &app.requests, &app.engine);
-            Area::background(&mut app.panel, &egui::Context::default(), &ctx);
+            Area::background(&mut app.panel, &ctx);
         }
         let calls = h.state().engine.after_ask();
         assert_eq!(calls.len(), 3, "drawn={drawn}: {calls:?}");

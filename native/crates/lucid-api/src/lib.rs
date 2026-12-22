@@ -46,6 +46,7 @@ pub use health::{
     EngineHealth, HealthLast, HealthTick, LaneHealth, LaneTick, MasterHealth, MasterTick,
     SessionHealth,
 };
+pub use json::parse_json;
 pub use ndjson::{Reattach, StreamOptions};
 pub use settings::{Attribution, AttributionSource, ProfileSettings, SettingsUpdate, UserRole};
 

@@ -95,6 +95,8 @@ pub struct AskLucid {
     recs: Recs,
     /// The dock window around the panel (`window.rs`).
     pub(super) window: super::window::DockWindow,
+    /// Kept from the last draw: [`Area::background`] gets no `egui` to ask for a repaint.
+    egui: Option<egui::Context>,
 }
 
 impl Default for AskLucid {
@@ -107,6 +109,7 @@ impl AskLucid {
     /// An empty panel, shown, with the welcome.
     pub fn new() -> Self {
         Self {
+            egui: None,
             turns: Vec::new(),
             log: Vec::new(),
             input: String::new(),
@@ -623,11 +626,14 @@ impl Area for AskLucid {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.egui.get_or_insert_with(|| ui.ctx().clone());
         super::window::show(self, ui, ctx);
     }
 
-    fn background(&mut self, egui: &egui::Context, ctx: &AreaCtx<'_>) {
-        if self.poll_hidden(ctx) {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if self.poll_hidden(ctx)
+            && let Some(egui) = &self.egui
+        {
             egui.request_repaint_after(TICK);
         }
     }
