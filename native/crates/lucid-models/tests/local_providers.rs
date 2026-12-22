@@ -1091,3 +1091,21 @@ fn characterization_overlay_duplicate_and_label_fallback() {
         ("http://x/v1/", None, None)
     );
 }
+
+#[test]
+fn debug_output_redacts_the_api_key_and_header_values() {
+    let entry = OmpProviderEntry {
+        base_url: "http://h/v1".into(),
+        api: LocalProviderApi::OpenaiCompletions,
+        auth: None,
+        api_key: Some("sk-secret-key".into()),
+        headers: Some(std::collections::BTreeMap::from([(
+            "x-api-key".to_string(),
+            "sk-secret-header".to_string(),
+        )])),
+        models: vec![],
+    };
+    let out = format!("{entry:?}");
+    assert!(!out.contains("sk-secret"), "{out}");
+    assert!(out.contains("x-api-key"), "{out}");
+}

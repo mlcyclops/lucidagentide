@@ -695,7 +695,7 @@ pub struct OmpModelEntry {
 }
 
 /// One provider in an omp config overlay.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct OmpProviderEntry {
     /// Endpoint base URL.
     pub base_url: String,
@@ -709,6 +709,25 @@ pub struct OmpProviderEntry {
     pub headers: Option<BTreeMap<String, String>>,
     /// Models offered.
     pub models: Vec<OmpModelEntry>,
+}
+
+/// Keeps the secret out of logs: the key and every header value print as `<redacted>`.
+impl std::fmt::Debug for OmpProviderEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const HIDDEN: &str = "<redacted>";
+        let headers: Option<BTreeMap<&str, &str>> = self
+            .headers
+            .as_ref()
+            .map(|h| h.keys().map(|k| (k.as_str(), HIDDEN)).collect());
+        f.debug_struct("OmpProviderEntry")
+            .field("base_url", &self.base_url)
+            .field("api", &self.api)
+            .field("auth", &self.auth)
+            .field("api_key", &self.api_key.as_ref().map(|_| HIDDEN))
+            .field("headers", &headers)
+            .field("models", &self.models)
+            .finish()
+    }
 }
 
 /// `providers` keyed by provider id; `BTreeMap` order == sorted keys (TS object insertion order is kept in `included`).
