@@ -23,9 +23,10 @@ use super::wire::{
 use crate::areas::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 
 /// The header's status line when nothing is happening (`stateLine("idle")`).
-pub const IDLE_LINE: &str = "A side conversation. He can see your screen and your fleet.";
+// Screen context is not sent yet, so "your screen" is left out until it is (review #965).
+pub const IDLE_LINE: &str = "A side conversation. He can see your fleet.";
 /// The welcome's description, word for word.
-pub const WELCOME_TEXT: &str = "A side conversation that does not interrupt your session. Lucid can see what is on your screen, every fleet agent and what it last did, your recent sessions, the Fleet Orbit and the knowledge graph. He can propose things, and nothing changes until you confirm it.";
+pub const WELCOME_TEXT: &str = "A side conversation that does not interrupt your session. Lucid can see every fleet agent and what it last did, your recent sessions, the Fleet Orbit and the knowledge graph. He can propose things, and nothing changes until you confirm it.";
 /// How long "Answered" or "Something went wrong" stays before the idle line returns (s).
 const FLASH_S: f64 = 1.6;
 /// How long a Copy button reads "Copied" (s).
@@ -280,7 +281,9 @@ impl AskLucid {
                     let focused = ui.memory(|m| m.has_focus(input_id));
                     let enter = focused
                         && ui.input_mut(|i| {
-                            !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter)
+                            // Any Enter without Shift sends, Ctrl/Cmd/Alt included (Electron).
+                            let m = i.modifiers;
+                            !m.shift && i.consume_key(m, Key::Enter)
                         });
                     let w = ui.available_width() - ASK_W - ui.spacing().item_spacing.x;
                     ScrollArea::vertical()

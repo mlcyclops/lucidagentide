@@ -258,6 +258,16 @@ fn shift_enter_is_a_newline_and_blank_input_sends_nothing() {
 }
 
 #[test]
+fn ctrl_enter_sends_like_enter() {
+    // Electron sends on any Enter without Shift.
+    let mut h = harness(Fake::answering("answered"));
+    type_in(&mut h, "Ctrl sends");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    h.run();
+    assert_eq!(h.state().engine.bodies().len(), 1);
+}
+
+#[test]
 fn ask_is_disabled_while_busy_and_error_lands() {
     let mut h = harness(Fake::default());
     ask(&mut h, "Is anything waiting on me?");
@@ -265,7 +275,7 @@ fn ask_is_disabled_while_busy_and_error_lands() {
     assert!(h.state().panel.is_working());
     assert!(has(
         &h,
-        "Reading your screen, the fleet and the knowledge graph"
+        "Reading the fleet and the knowledge graph"
     ));
     // A second Enter while busy does not post again.
     ask(&mut h, "again");
