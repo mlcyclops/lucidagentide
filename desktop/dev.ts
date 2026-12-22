@@ -242,6 +242,12 @@ import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui,
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
 // route reports (both flavors resolve it through the same seam).
 import { listCreatorEndpoints, listCreatorTargets, personalBaseDir, removeCreatorEndpoint, removeCreatorTarget, upsertCreatorEndpoint, upsertCreatorTarget, type CreatorRemoteTargetDef } from "./settings_store.ts";
+import { migrateLegacySettings, settingsFile } from "./settings_store.ts"; // ADR-0837
+
+// ADR-0837: the settings file lives in the data root. Electron main copies it there before spawning this engine;
+// an engine `lucid job wake` started (no main) copies it here, before anything below reads a setting. The Creator
+// build never kept settings in ~/.omp.
+if (!flavorInfo(resolveBuildFlavor(process.env)).creatorBuild) migrateLegacySettings();
 
 // ADR-0088/0089: the /api/settings payload — profile + attribution + the cosmetic role/tour state.
 // `role` is null until the user has EXPLICITLY chosen one (so the renderer can fire the first-run role
@@ -4937,7 +4943,7 @@ return Bun.serve({
           port: ENGINE_PORT,
           dataRoot: process.env.LUCID_DATA_ROOT || "",
           crashDumpDir: reportedCrashDumpDir(process.env.LUCID_CRASH_DUMP_DIR), // set by main only when its reporter started
-          settingsFile: process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"),
+          settingsFile: settingsFile(),
           personalDir: personalBaseDir(),
           platform: process.platform,
           capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0829): the renderer hides what this build lacks

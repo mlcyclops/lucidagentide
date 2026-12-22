@@ -41,7 +41,7 @@ import { incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.
 import { logTail } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385): one line-aligned tail reader
 import type { IncidentEvent, IncidentInput, IncidentProcess } from "./incident_report.ts";
 import { backfillCanonicalFromInstance, seedInstanceFromCanonical } from "./oscrypt_seed.ts"; // one safeStorage key across port-keyed instances
-import { listLocalProviders, embeddingsConfig, personalBaseDir, personalProtectorsPath } from "./settings_store.ts";
+import { listLocalProviders, embeddingsConfig, migrateLegacySettings, personalBaseDir, personalProtectorsPath, setSettingsDataRoot } from "./settings_store.ts";
 import { DeviceUnlockError, helperSepRunner, KgDeviceUnlock, macSecureEnclaveProvider, windowsHelloProvider } from "./kg_device_unlock.ts"; // P-KGBIO.1 (ADR-0454)
 import { parseKeyCombo } from "./browser_keys.ts"; // P-BROWSER.2: agent key combos, parsed by one shared rule
 import { BROWSER_POLICY_WORLD, SNAPSHOT_JS, freshnessJs, isBrowserAction, isBrowserPageShape, settleJs, targetJs, type BrowserAction, type BrowserFreshness } from "./browser_snapshot.ts"; // P-JEV.4 (ADR-0379): the Jev policy's page scripts
@@ -121,6 +121,11 @@ let PORT = IDENTITY_PORT;
 app.commandLine.appendSwitch("ignore-connections-limit", "127.0.0.1,localhost");
 const CANONICAL_USER_DATA = app.getPath("userData"); // the unsuffixed install identity - owns the one true safeStorage key
 if (IDENTITY_PORT !== DEFAULT_PORT) app.setPath("userData", `${app.getPath("userData")}-${IDENTITY_PORT}`);
+// ADR-0837: the GUI settings live in userData (the engine's LUCID_DATA_ROOT), not in ~/.omp, which the contained
+// agent can write. Main reads them too (local providers, embeddings), so it names the same root, and copies an
+// existing ~/.omp/lucid-gui.json there once before anything reads it. The Creator build already kept its own file.
+setSettingsDataRoot(app.getPath("userData"));
+if (!BUILD.creatorBuild) migrateLegacySettings();
 // P-CRASHDUMP.1 (ADR-0748, issue #764): keep a local minidump when a process dies, under <userData>/crash-dumps
 // (Windows: %LOCALAPPDATA%\<userData name>\crash-dumps, never the Roaming profile), owner-only (0700),
 // capped at CRASH_DUMP_KEEP and CRASH_DUMP_MAX_AGE_MS, newest main-process dump always kept. Local only: uploadToServer false, no submitURL. Must follow the userData suffix
