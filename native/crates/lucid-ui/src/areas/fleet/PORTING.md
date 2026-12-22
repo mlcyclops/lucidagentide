@@ -85,3 +85,24 @@ Each PR stays under about 1,500 added Rust lines (plan density: about 10,700 TS 
 - Board name rules: empty refused, 40 chars max, new board takes lowest free "Board N" (FLEET-684, FLEET-685). "Everything" is a virtual board (FLEET-681).
 - Quirks to keep: any TS behavior that looks wrong (stale optimistic staged chip until next poll FLEET-741, busy decided from the lane's own status word FLEET-739) is ported as is with `// PORT-QUIRK:`.
 - localStorage keys `lucid.fleetDock.v1` and `lucid.fleetLayout.v1` (FLEET-003) map to the shell's persisted UI state.
+
+## PR1 as built (grid read side)
+
+Code: `areas/fleet/{mod,view,wire,json,headroom,status}.rs`.
+
+PORT-QUIRKs kept:
+
+- `headroom.rs`: `sustainMs` 0 paints every known meter red (over means held >= `sustainMs`).
+- `view.rs`: a first poll that fails shows only "fleet offline" in the header, with no cards and no empty text (`refresh()` returns before `paintEmpty`). A later failed poll keeps the last cards, as in TS.
+- `json.rs`: a lone surrogate escape reads as U+FFFD (JSON.parse keeps it; a Rust `String` cannot).
+
+Deliberate differences:
+
+- One status poll in flight at a time (TS overlaps polls and orders them by ask time, P-FLEET.DRAIN1).
+- Board tab row always open with no handle; board options and "+ Board" omitted; a tab click filters locally only (no storage).
+- Displayed status shown as a label under the lane name; TS shows it only through LED, border and tooltip.
+- Approval text and Allow/Session/Deny on two lines; buttons disabled with tooltip "Arrives in the next fleet PR". "Next that needs you (N)" disabled.
+- Prompt slot: disabled single-line field and disabled send (glyph », the test font lacks U+27A4); the chat unit's composer replaces it later.
+- Not drawn yet: recovery bar, progress strip and ring, model select, header card buttons, usage/health/quiet chips, remote lanes, group chips, pill.
+
+Snapshots: FLEET-001 populated, FLEET-017 offline, FLEET-019 empty (dark and light, wide 1320x860 and narrow 940x600), FLEET-020 board empty (dark, wide).
