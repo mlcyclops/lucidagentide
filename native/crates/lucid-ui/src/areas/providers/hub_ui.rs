@@ -1182,6 +1182,13 @@ impl HubUi {
             });
     }
 
+    /// Opens one provider's card, as `openProviderHub(_, focusId)` (a picker Login whose sign-in
+    /// needs the card's own boxes).
+    pub fn open_card(&mut self, provider_id: String) {
+        self.close_tile();
+        self.open_tile = Some(provider_id);
+    }
+
     fn close_tile(&mut self) {
         self.open_tile = None;
         self.key_text.clear();

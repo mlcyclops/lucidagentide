@@ -73,6 +73,9 @@ impl Area for ProvidersArea {
         if self.picker.take_manage() {
             self.screen = Screen::Hub;
         }
+        if let Some(id) = self.picker.take_focus() {
+            self.hub.open_card(id);
+        }
     }
 }
 
