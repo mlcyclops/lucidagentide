@@ -124,31 +124,14 @@ impl Lanes {
         self.cards.retain(|id, _| lanes.iter().any(|l| &l.id == id));
         let fresh = polled.is_some() && polled != self.seen;
         self.seen = polled;
-        let cands: Vec<FollowCandidate> = lanes
-            .iter()
-            .filter(|l| {
-                should_follow(FollowState {
-                    card: true,
-                    streaming: false,
-                    promoted: l.card.promoted,
-                    status: &l.status,
-                })
-            })
-            .map(|l| FollowCandidate {
-                id: l.id.clone(),
-                promoted: l.card.promoted,
-                // Deliberate: every shown card counts as visible; the TS measures the dock's scroll box.
-                visible: true,
-                following: false,
-                last_activity_at: l.card.last_activity_at,
-            })
-            .collect();
-        let follows = pick_follows(&cands, FOLLOW_MAX);
+        // Follows are read once per poll, so they are ranked only then.
+        let follows = if fresh { follows(lanes) } else { Vec::new() };
         for l in lanes {
             let c = self.cards.entry(l.id.clone()).or_default();
-            let followed = fresh && follows.contains(&l.id);
+            let followed = follows.contains(&l.id);
+            // `changed` clears itself on the read below, so it needs no poll gate.
             let changed = c.turns != l.turns || c.status != l.status;
-            let want = !c.read_once || followed || (fresh && changed) || (c.again && !c.seeding);
+            let want = !c.read_once || followed || changed || (c.again && !c.seeding);
             if !want {
                 continue;
             }
@@ -175,6 +158,30 @@ impl Lanes {
             );
         }
     }
+}
+
+/// `pickFollows` over the lanes that want a follow (`shouldFollow`).
+fn follows(lanes: &[Lane]) -> Vec<String> {
+    let cands: Vec<FollowCandidate> = lanes
+        .iter()
+        .filter(|l| {
+            should_follow(FollowState {
+                card: true,
+                streaming: false,
+                promoted: l.card.promoted,
+                status: &l.status,
+            })
+        })
+        .map(|l| FollowCandidate {
+            id: l.id.clone(),
+            promoted: l.card.promoted,
+            // Deliberate: every shown card counts as visible; the TS measures the dock's scroll box.
+            visible: true,
+            following: false,
+            last_activity_at: l.card.last_activity_at,
+        })
+        .collect();
+    pick_follows(&cands, FOLLOW_MAX)
 }
 
 /// `encodeURIComponent`.

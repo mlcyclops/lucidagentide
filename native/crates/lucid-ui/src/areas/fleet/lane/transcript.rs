@@ -64,6 +64,10 @@ pub(crate) struct ToolRow {
     pub(crate) elapsed_ms: Option<u64>,
     /// The chevron is open.
     pub(crate) open: bool,
+    /// The glance line and doing line, built once when the row is seeded (rows never change after).
+    pub(crate) glance: Option<(Chip, String)>,
+    /// The drilldown, built the first time the chevron opens.
+    pub(crate) body: Option<ChipBody>,
 }
 
 /// One settled turn (`LaneTurnRow`).
@@ -693,6 +697,7 @@ impl LaneLog {
                 .iter()
                 .map(|t| ToolRow {
                     id: self.next_id("c"),
+                    glance: Some((lane_chip(t), lane_tool_doing(t))),
                     ..t.clone()
                 })
                 .collect();
@@ -718,6 +723,9 @@ impl LaneLog {
             .find(|t| t.id == id)
         {
             t.open = !t.open;
+            if t.open && t.body.is_none() {
+                t.body = lane_chip_body(t);
+            }
         }
     }
 }
