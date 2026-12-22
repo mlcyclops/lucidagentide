@@ -47,20 +47,20 @@ export function parseImports(src: string): { spec: string; typeOnly: boolean }[]
   const out: { spec: string; typeOnly: boolean }[] = [];
   const stat = /(?:^|[\n;])\s*(import|export)\s+(type\s+)?([\s\S]*?)\s*from\s*["']([^"']+)["']/g;
   for (let m = stat.exec(src); m; m = stat.exec(src)) {
-    const clause = m[3];
+    const clause = m[3]!;
     if (m[1] === "export" && !/^[{*]/.test(clause)) continue; // `export const x = ...` text that happens to say from
     let typeOnly = !!m[2];
     const braces = /^\{([\s\S]*)\}$/.exec(clause.trim());
     if (!typeOnly && braces) {
-      const names = braces[1].split(",").map((s) => s.trim()).filter(Boolean);
+      const names = braces[1]!.split(",").map((s) => s.trim()).filter(Boolean);
       typeOnly = names.length > 0 && names.every((n) => n.startsWith("type "));
     }
-    out.push({ spec: m[4], typeOnly });
+    out.push({ spec: m[4]!, typeOnly });
   }
   const bare = /(?:^|[\n;])\s*import\s*["']([^"']+)["']/g;
-  for (let m = bare.exec(src); m; m = bare.exec(src)) out.push({ spec: m[1], typeOnly: false });
+  for (let m = bare.exec(src); m; m = bare.exec(src)) out.push({ spec: m[1]!, typeOnly: false });
   const dyn = /\bimport\(\s*["']([^"']+)["']\s*\)/g;
-  for (let m = dyn.exec(src); m; m = dyn.exec(src)) out.push({ spec: m[1], typeOnly: false });
+  for (let m = dyn.exec(src); m; m = dyn.exec(src)) out.push({ spec: m[1]!, typeOnly: false });
   return out;
 }
 
@@ -210,7 +210,7 @@ export function rewrite(md: string, a: Analysis): string {
   const kept: string[] = [];
   for (const l of lines) {
     const m = ROW.exec(l);
-    if (m && a.stays.has(m[1]) && !l.includes("native/")) continue; // drop rows of modules that stay
+    if (m && a.stays.has(m[1]!) && !l.includes("native/")) continue; // drop rows of modules that stay
     kept.push(l);
   }
   // Recount the crate summary table from the rows left under each "### <crate>" heading.
@@ -218,7 +218,7 @@ export function rewrite(md: string, a: Analysis): string {
   let crate = "";
   for (const l of kept) {
     const h = /^### (lucid-[a-z-]+)$/.exec(l);
-    if (h) { crate = h[1]; per.set(crate, { n: 0, lines: 0 }); continue; }
+    if (h) { crate = h[1]!; per.set(crate, { n: 0, lines: 0 }); continue; }
     if (/^## /.test(l)) crate = "";
     const m = ROW.exec(l);
     if (crate && m) {
@@ -230,7 +230,7 @@ export function rewrite(md: string, a: Analysis): string {
   let body = kept
     .map((l) => {
       const s = /^\| `(lucid-[a-z-]+)` \| \d+ \| \d+ \|/.exec(l);
-      const c = s && per.get(s[1]);
+      const c = s && per.get(s[1]!);
       return c ? l.replace(/^(\| `lucid-[a-z-]+` \| )\d+ \| \d+ \|/, `$1${c.n} | ${c.lines} |`) : l;
     })
     .join("\n");
