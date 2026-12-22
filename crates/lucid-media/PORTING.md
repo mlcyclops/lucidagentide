@@ -62,7 +62,7 @@ Behavior notes:
 Kept quirks and ambiguities (flagged):
 - TS `createJob` maps an unknown `kind` to `image`; the Rust enum cannot hold an unknown kind, so that branch is unreachable.
 - Typed fold: the TS fold spreads whatever object the ledger holds, so a hand-edited `create` record with an unknown `kind`/`state` or a missing field still folds in TS. Rust deserializes into `CreatorJob` and such a record would be skipped. Same for non-integer `at` (Rust times are `i64`). Not exercised by the fixture; a real Creator ledger only ever holds records this module wrote.
-- Splitting a surrogate pair at the 200/40/500 boundary gives a lone surrogate in JS (serialized as `\udXXX`); Rust `String` cannot hold it, so Impl should drop the dangling half. The fixture avoids that boundary on purpose.
+- Splitting a surrogate pair at the 200/40/500 boundary gives a lone surrogate in JS (serialized as `\udXXX`); Rust `String` cannot hold it, so the dangling half is dropped (jsutil::slice_utf16). The fixture avoids that boundary on purpose.
 - `f64` percentages serialize as `22.0` in a Rust-written ledger where TS writes `22`; both read back the same. Impl may emit integral floats as integers for byte parity, not required by the tests.
 
 Not ported: nothing (the module is pure plus injected IO). New deps: none.
@@ -131,7 +131,7 @@ Behavior notes:
 Kept quirks and ambiguities (flagged):
 - TS `addTrack` does not catch a throw from `removeFile` during the oversize rollback (it would escape as an exception). Rust `remove_file` returns `io::Result`; the Rust contract is to return the same over-limit error and ignore the rollback failure. Deliberate, untested divergence on an error-only path.
 - Typed inputs: TS accepts `unknown` patch values from JSON (`clampText` turns a non-string into "", so `{"prompt": 5}` clears the prompt; a non-number rating keeps the old one). Rust `TrackPatch` is typed, so such a ledger record fails to deserialize and the whole update is skipped. Same for `add` records with missing or mistyped fields, and for an unknown `origin` (TS `addTrack` maps an unknown origin to `local`; the Rust enum cannot hold one). Not exercised by the fixture.
-- Lone surrogates from a JS slice landing inside a surrogate pair cannot exist in a Rust `String`; Impl should drop the dangling half. The fixture avoids that boundary.
+- Lone surrogates from a JS slice landing inside a surrogate pair cannot exist in a Rust `String`; the dangling half is dropped (jsutil::slice_utf16). The fixture avoids that boundary.
 - `rating` is `f64`: a Rust-written ledger stores `9.0` where TS stores `9`; both fold the same.
 - `LibraryResult.tracks` is never set by any function; kept for API parity.
 
@@ -727,3 +727,4 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 - `looks_like_whisper_model`: `Math.max(1e6, NaN)` is NaN in JS (accepts any size), `f64::max` ignores NaN in Rust (fail-closed). Unreachable: catalog sizes are never NaN.
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
 - Open review should-fix items (not blocking, left for the human reviewers): basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS). `join` and `slice_utf16` now live once in `src/jsutil.rs`.
+- `slice_utf16` split-pair boundary (e.g. 11 ASCII chars then an emoji cut at 12 units): TS yields a lone surrogate, Rust drops the half because a `String` cannot hold one. Not fixture-checkable (serde_json rejects the lone surrogate).
