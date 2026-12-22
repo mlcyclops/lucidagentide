@@ -1,0 +1,11 @@
+# egui_kittest config, found by walking up from each crate's test cwd.
+# Baselines are rendered on the Linux CI row, so pixel comparison is enforced
+# there only. macOS and Windows render through other wgpu backends whose
+# antialiasing differs by a few pixels; those rows still render every snapshot
+# and run the test assertions but never fail on pixel diffs.
+
+[mac]
+max_failed_pixels = 9223372036854775807
+
+[windows]
+max_failed_pixels = 9223372036854775807
