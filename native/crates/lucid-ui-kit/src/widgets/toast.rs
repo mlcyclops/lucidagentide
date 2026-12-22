@@ -60,6 +60,8 @@ pub struct ToastOpts {
     pub timeout_ms: Option<f64>,
     /// Its tone.
     pub tone: ToastTone,
+    /// A toast replaces the earlier one with the same key.
+    pub key: Option<&'static str>,
 }
 
 impl ToastOpts {
@@ -76,6 +78,13 @@ impl ToastOpts {
     #[must_use]
     pub fn timeout(mut self, ms: f64) -> Self {
         self.timeout_ms = Some(ms);
+        self
+    }
+
+    /// Set the replace key.
+    #[must_use]
+    pub fn key(mut self, key: &'static str) -> Self {
+        self.key = Some(key);
         self
     }
 
@@ -110,6 +119,9 @@ pub struct ToastStack {
 impl ToastStack {
     /// Show a toast; returns its id for [`ToastStack::dismiss`]. Past the cap the oldest goes.
     pub fn push(&mut self, opts: ToastOpts) -> u64 {
+        if let Some(key) = opts.key {
+            self.dismiss_key(key);
+        }
         let id = self.next_id;
         self.next_id += 1;
         let life = Life::start(opts.timeout_ms);
@@ -134,6 +146,13 @@ impl ToastStack {
             t.life = t.life.close();
         }
         id
+    }
+
+    /// Dismiss every toast shown under `key`.
+    pub fn dismiss_key(&mut self, key: &str) {
+        for t in self.toasts.iter_mut().filter(|t| t.opts.key == Some(key)) {
+            t.life = t.life.close();
+        }
     }
 
     /// Dismiss a toast (it fades out over `CLOSE_MS`).
@@ -306,4 +325,24 @@ fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> 
             });
         });
     (area.response.rect, closed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keyed_toast_replaces_the_one_before_it() {
+        let mut s = ToastStack::default();
+        s.push(ToastOpts::new("a", "").key("k"));
+        s.push(ToastOpts::new("other", ""));
+        s.push(ToastOpts::new("b", "").key("k"));
+        let open: Vec<&str> = s
+            .toasts
+            .iter()
+            .filter(|t| t.life.phase != Phase::Closing)
+            .map(|t| t.opts.title.as_str())
+            .collect();
+        assert_eq!(open, ["other", "b"]);
+    }
 }

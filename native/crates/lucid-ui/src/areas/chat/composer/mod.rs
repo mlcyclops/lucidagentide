@@ -1,0 +1,542 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The composer: a multi-line prompt field and its Send / Stop button (`#input` in app.ts).
+//! Enter sends, Shift+Enter adds a line. Reused by any bar that sends a prompt (fleet lane,
+//! worlds panel, Ask Lucid). A bar built [`ComposerOpts::with_attachments`] also gets the "+"
+//! menu, the file tray, the image strip, drag and drop and Ctrl+U ([`Composer::ui_with`]).
+
+pub mod attach_menu;
+pub mod attachments;
+pub mod kinds;
+pub mod tray;
+
+use egui::{Color32, Frame, Id, Key, Modifiers, Stroke, TextEdit, Ui};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, tooltip};
+
+use self::attach_menu::{PlusEvent, PlusItemId, PlusMenu, PlusMenuConfig};
+use self::attachments::{
+    Attachment, ImageBlock, MAX_ATTACHMENT_BYTES, REMOVE_IMAGE_LABEL, accept_attachment,
+    prompt_image_blocks, thumb_tip,
+};
+use self::kinds::StagedAttachment;
+use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
+use super::super::{AreaCtx, AreaId};
+
+/// The drop highlight's label (`bindFileDrop`).
+pub const DROP_LABEL: &str = "Drop files to attach";
+
+/// The prompt field's placeholder in app.ts (`#input`).
+pub const PLACEHOLDER: &str = "Ask the agent\u{2026} every tool call is scanned";
+
+/// How a composer is set up.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ComposerOpts {
+    /// Placeholder of the empty field.
+    pub placeholder: String,
+    /// Rows shown before the field scrolls (app.ts `autosize` grows to 3).
+    pub max_rows: usize,
+    /// egui id salt; give each composer on screen its own.
+    pub id_salt: String,
+    /// The "+" menu rows when this bar takes files; `None` = text only.
+    pub attachments: Option<PlusMenuConfig>,
+}
+
+impl Default for ComposerOpts {
+    fn default() -> Self {
+        Self {
+            placeholder: PLACEHOLDER.to_owned(),
+            max_rows: 3,
+            id_salt: "lucid-composer".to_owned(),
+            attachments: None,
+        }
+    }
+}
+
+impl ComposerOpts {
+    /// The defaults with `placeholder`.
+    pub fn with_placeholder(placeholder: impl Into<String>) -> Self {
+        Self {
+            placeholder: placeholder.into(),
+            ..Self::default()
+        }
+    }
+
+    /// These options with the "+" menu, file tray and image strip ([`PlusMenuConfig::full`] for
+    /// the main composer, [`PlusMenuConfig::ask_lucid`] for Ask Lucid).
+    #[must_use]
+    pub fn with_attachments(mut self, menu: PlusMenuConfig) -> Self {
+        self.attachments = Some(menu);
+        self
+    }
+}
+
+/// What goes with a send besides its text.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Outgoing {
+    /// Image blocks of the strip (`images` in the `/api/chat` body).
+    pub images: Vec<ImageBlock>,
+    /// Staged files now marked sending (their ids are `attachments`).
+    pub files: Vec<StagedAttachment>,
+}
+
+/// What the user asked for this frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ComposerAction {
+    /// Send this prompt (the field is cleared).
+    Send(String),
+    /// Stop the running turn.
+    Stop,
+}
+
+/// A prompt field with its Send / Stop button.
+#[derive(Debug)]
+pub struct Composer {
+    opts: ComposerOpts,
+    text: String,
+    tray: Tray,
+    menu: PlusMenu,
+    images: Vec<Attachment>,
+    img_seq: u64,
+    had_focus: bool,
+    policy_asked: bool,
+    /// The bar row's height last frame (centers the "+" button on it).
+    row_h: f32,
+    paused: bool,
+}
+
+impl Composer {
+    /// An empty composer.
+    pub fn new(opts: ComposerOpts) -> Self {
+        let menu = PlusMenu::new(&opts.id_salt);
+        Self {
+            opts,
+            text: String::new(),
+            tray: Tray::new(),
+            menu,
+            images: Vec::new(),
+            img_seq: 0,
+            had_focus: false,
+            policy_asked: false,
+            row_h: 0.0,
+            paused: false,
+        }
+    }
+
+    /// Pauses Send while the session status is checked (app.ts `recoveryChecking`).
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    /// Ends [`Composer::pause`].
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+
+    /// The file tray (queued prompts take and restore its files).
+    pub fn tray_mut(&mut self) -> &mut Tray {
+        &mut self.tray
+    }
+
+    /// The staged images of the strip.
+    #[must_use]
+    pub fn images(&self) -> &[Attachment] {
+        &self.images
+    }
+
+    /// Takes what goes with the send just made: the strip's images (cleared) and the ready
+    /// files (held as sending until a [`Settler`] settles them).
+    pub fn take_outgoing(&mut self) -> Outgoing {
+        let images = prompt_image_blocks(&self.images);
+        self.images.clear();
+        Outgoing {
+            images,
+            files: self.tray.hold(),
+        }
+    }
+
+    /// Settles held files from an engine reply.
+    #[must_use]
+    pub fn settler(&self) -> Settler {
+        self.tray.settler()
+    }
+
+    /// Stages an image file into the strip (`stageImageFiles`, `addPastedImage`): toasts
+    /// "Image attached", "Couldn't attach image" or "Image too large".
+    fn stage_image(&mut self, f: &PickedFile, ctx: &AreaCtx<'_>) {
+        if usize::try_from(f.size).map_or(true, |s| s > MAX_ATTACHMENT_BYTES) {
+            let name = if f.name.is_empty() { "image" } else { &f.name };
+            ctx.toast(
+                ToastOpts::new("Image too large", format!("{name} exceeds the limit."))
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        }
+        let Ok(bytes) = f.read() else {
+            ctx.toast(
+                ToastOpts::new("Couldn't attach image", "The file could not be read.")
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        };
+        let url = format!("data:{};base64,{}", mime_of(&f.name), base64(&bytes));
+        self.img_seq += 1;
+        let id = format!("att_{}", self.img_seq);
+        match accept_attachment(&self.images, &url, &id, Some(&f.name)) {
+            Ok(a) => {
+                self.images.push(a);
+                ctx.toast(
+                    ToastOpts::new(
+                        "Image attached",
+                        "Add instructions, then press Enter to send.",
+                    )
+                    .timeout(1800.0),
+                );
+            }
+            Err(e) => ctx.toast(
+                ToastOpts::new("Couldn't attach image", e.to_string()).tone(ToastTone::Warn),
+            ),
+        }
+    }
+
+    /// Hands `files` to the bar as a pick or drop would (images to the strip, the rest staged).
+    pub fn add_files(&mut self, files: Vec<PickedFile>, from: AddFrom, ctx: &AreaCtx<'_>) {
+        self.tray.set_image_count(self.images.len());
+        self.tray.add(files, from, ctx.engine());
+        self.land(ctx);
+    }
+
+    fn land(&mut self, ctx: &AreaCtx<'_>) {
+        for f in self.tray.take_images() {
+            self.stage_image(&f, ctx);
+        }
+        for note in self.tray.take_notes() {
+            ctx.toast(
+                ToastOpts::new("Folder added", note)
+                    .tone(ToastTone::Info)
+                    .timeout(7000.0),
+            );
+        }
+    }
+
+    /// The image strip (`renderComposerThumbs`), hidden when empty.
+    fn strip_ui(&mut self, ui: &mut Ui) {
+        if self.images.is_empty() {
+            return;
+        }
+        let mut remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for a in &self.images {
+                let v = ui.visuals().clone();
+                Frame::new()
+                    .fill(v.faint_bg_color)
+                    .stroke(Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color))
+                    .corner_radius(6)
+                    .inner_margin(4)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            tray::file_icon(ui, kinds::AttachKind::Image, "");
+                            ui.scope(|ui| {
+                                ui.set_max_width(120.0);
+                                tooltip(one_line_label(ui, thumb_tip(a)), thumb_tip(a));
+                            });
+                            if lucid_ui_kit::widgets::icon_button(ui, "\u{d7}", REMOVE_IMAGE_LABEL)
+                                .clicked()
+                            {
+                                remove = Some(a.id.clone());
+                            }
+                        });
+                    });
+            }
+        });
+        if let Some(id) = remove {
+            self.images.retain(|a| a.id != id);
+        }
+    }
+
+    /// Draws the bar with ctx: as [`Self::ui`], plus (for a bar built
+    /// [`ComposerOpts::with_attachments`]) the image strip, the file tray, the "+" menu, the path
+    /// field, drag and drop with its highlight, and Ctrl+U. Menu rows for Knowledge, Skills and
+    /// Connectors open their areas. A bar with files or images sends with no text.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the shared composer contract other bars code against is `running: bool`"
+    )]
+    pub fn ui_with(
+        &mut self,
+        ui: &mut Ui,
+        running: bool,
+        ctx: &AreaCtx<'_>,
+    ) -> Option<ComposerAction> {
+        let Some(cfg) = self.opts.attachments.clone() else {
+            return self.ui(ui, running);
+        };
+        let engine = ctx.engine();
+        let id = self.field_id();
+        // The policy is asked once, and again when the field takes focus after a failed ask.
+        let focused = ui.memory(|m| m.has_focus(id));
+        if self.tray.policy().is_none() && (!self.policy_asked || focused && !self.had_focus) {
+            self.policy_asked = true;
+            self.tray.ensure_policy(engine);
+        }
+        self.had_focus = focused;
+        self.tray.set_image_count(self.images.len());
+        if self.tray.drain(engine) || self.tray.has_replies() {
+            ui.ctx().request_repaint();
+        }
+        self.land(ctx);
+        let enabled = self.tray.policy().is_some_and(|p| p.enabled);
+        // Ctrl+U (Cmd+U) on the focused field opens Add files (`isAttachShortcut`).
+        if enabled && focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::U)) {
+            self.menu.pick_files();
+        }
+        let top = ui.cursor().min;
+        self.strip_ui(ui);
+        if !self.tray.items().is_empty()
+            && let Some(key) = self.tray.ui(ui)
+        {
+            self.tray.remove(&key, engine);
+        }
+        if let Some(PlusEvent::Add(files, from)) = self.menu.path_ui(ui) {
+            self.add_files(files, from, ctx);
+        }
+        // A large file is read on its own thread: keep drawing until it lands.
+        if self.tray.pending() > 0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let (mut act, pick) = self.bar(ui, running, enabled.then_some(&cfg));
+        match pick {
+            Some(PlusEvent::Open(PlusItemId::Knowledge)) => ctx.open(AreaId::KnowledgeFlat),
+            Some(PlusEvent::Open(PlusItemId::Skills)) => ctx.open(AreaId::SkillsPlugins),
+            Some(PlusEvent::Open(PlusItemId::Connectors)) => ctx.open(AreaId::Providers),
+            Some(PlusEvent::Add(files, from)) => self.add_files(files, from, ctx),
+            _ => {}
+        }
+        self.drop_ui(
+            ui,
+            egui::Rect::from_min_max(top, ui.min_rect().max),
+            &cfg,
+            ctx,
+        );
+        if matches!(act, Some(ComposerAction::Send(_))) && self.tray.pending() > 0 {
+            ctx.toast(
+                ToastOpts::new(
+                    "Files are still being scanned",
+                    "Send again in a moment: a file goes with a prompt only after LUCID has copied and scanned it.",
+                )
+                .tone(ToastTone::Warn)
+                .timeout(4000.0),
+            );
+            if let Some(ComposerAction::Send(t)) = act.take() {
+                self.text = t;
+            }
+        }
+        act
+    }
+
+    /// Takes files dropped on the window; highlights `rect` with [`DROP_LABEL`] while files hover.
+    fn drop_ui(&mut self, ui: &mut Ui, rect: egui::Rect, cfg: &PlusMenuConfig, ctx: &AreaCtx<'_>) {
+        let (hovering, dropped) =
+            ui.input(|i| (!i.raw.hovered_files.is_empty(), i.raw.dropped_files.clone()));
+        if !hovering && dropped.is_empty() {
+            return;
+        }
+        // A drop over an overlay or another window (Settings, the Timeline) is not the chat's.
+        let layer = ui.layer_id();
+        let modal = ui.ctx().memory(egui::Memory::top_modal_layer);
+        let over = ui
+            .input(|i| i.pointer.latest_pos())
+            .and_then(|p| ui.ctx().layer_id_at(p));
+        if modal.into_iter().chain(over).any(|l| l != layer) {
+            return;
+        }
+        if hovering {
+            let accent = ui.visuals().selection.stroke.color;
+            let p = ui.painter();
+            p.rect(
+                rect.expand(2.0),
+                8,
+                accent.gamma_multiply(0.12),
+                Stroke::new(1.5, accent),
+                egui::StrokeKind::Outside,
+            );
+            p.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                DROP_LABEL,
+                egui::FontId::proportional(14.0),
+                if ui.visuals().dark_mode {
+                    Color32::WHITE
+                } else {
+                    accent
+                },
+            );
+        }
+        if dropped.is_empty() {
+            return;
+        }
+        let mut folders = 0u64;
+        let mut files = Vec::new();
+        for d in dropped {
+            let p = d.path();
+            if p.is_dir() {
+                folders += 1;
+            } else {
+                files.extend(PickedFile::from_path(p));
+            }
+        }
+        let note = folder_drop_note(folders, cfg.has_folder());
+        if !note.is_empty() {
+            ctx.toast(
+                ToastOpts::new("Folder not added", note)
+                    .tone(ToastTone::Info)
+                    .timeout(6000.0),
+            );
+        }
+        self.add_files(files, AddFrom::Files, ctx);
+    }
+
+    /// The prompt as typed.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Images on the strip plus files on the tray (staging or ready).
+    #[must_use]
+    pub fn draft_atts(&self) -> usize {
+        self.images.len() + self.tray.count()
+    }
+
+    /// app.ts composerHasDraft: text, images or files the user is putting together.
+    #[must_use]
+    pub fn has_draft(&self) -> bool {
+        !self.text.trim().is_empty() || self.draft_atts() > 0
+    }
+
+    /// Replaces the prompt.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+    }
+
+    /// The egui id of the text field (focus checks by callers).
+    pub fn field_id(&self) -> Id {
+        Id::unique(&self.opts.id_salt)
+    }
+
+    /// Draws the field and button. While `running` (a turn streams) the button is Stop and
+    /// Enter does not send. A blank prompt never sends.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the shared composer contract other bars code against is `running: bool`"
+    )]
+    pub fn ui(&mut self, ui: &mut Ui, running: bool) -> Option<ComposerAction> {
+        self.bar(ui, running, None).0
+    }
+
+    /// The bar's one row: the "+" button when `plus` is given, the field, Send or Stop.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the shared composer contract other bars code against is `running: bool`"
+    )]
+    fn bar(
+        &mut self,
+        ui: &mut Ui,
+        running: bool,
+        plus: Option<&PlusMenuConfig>,
+    ) -> (Option<ComposerAction>, Option<PlusEvent>) {
+        let id = self.field_id();
+        // Any non-Shift Enter (plain, Ctrl or Cmd) in the focused field is taken before the field
+        // sees it, so only Shift+Enter reaches it as a newline. While a turn runs it does nothing.
+        let enter = ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| {
+                let mods = i.modifiers;
+                !mods.shift && i.consume_key(mods, Key::Enter)
+            });
+        let mut act = None;
+        let mut pick = None;
+        // Staged images or files are a prompt too (app.ts send: text, images or files).
+        let extras = !self.images.is_empty() || self.tray.count() > 0;
+        let row = ui.horizontal(|ui| {
+            if let Some(cfg) = plus {
+                pick = self.menu.button_ui(ui, cfg, self.row_h);
+            }
+            let btn_w = 72.0;
+            let field = TextEdit::multiline(&mut self.text)
+                .id(id)
+                .hint_text(self.opts.placeholder.as_str())
+                .desired_rows(1)
+                .desired_width(ui.available_width() - btn_w - ui.spacing().item_spacing.x);
+            egui::ScrollArea::vertical()
+                .id_salt(("composer-scroll", &self.opts.id_salt))
+                .max_height(
+                    ui.text_style_height(&egui::TextStyle::Body) * row_count(self.opts.max_rows)
+                        + 12.0,
+                )
+                .show(ui, |ui| ui.add(field));
+            // Read after the field, so this frame's typing counts (app.ts: Send disabled when empty).
+            let has = extras || !self.text.trim().is_empty();
+            let pressed = if running {
+                tooltip(button(ui, "Stop"), "Stop|Interrupt the reply + tool calls").clicked()
+            } else {
+                let b = ui
+                    .add_enabled_ui(!self.paused && has, |ui| button(ui, "Send"))
+                    .inner;
+                if self.paused {
+                    // A disabled control shows only its disabled-hover tip.
+                    b.on_disabled_hover_ui(|ui| {
+                        ui.strong("Checking connection");
+                        ui.label("Sending is paused until session status is confirmed");
+                    })
+                    .clicked()
+                } else if !has {
+                    // Same tip as the enabled button; a disabled control only shows this one.
+                    b.on_disabled_hover_ui(|ui| {
+                        ui.strong("Send");
+                        ui.label("Enter");
+                    })
+                    .clicked()
+                } else {
+                    tooltip(b, "Send|Enter").clicked()
+                }
+            };
+            let enter = enter && !self.paused;
+            act = match (running, pressed, enter) {
+                (true, true, _) => Some(ComposerAction::Stop),
+                (false, true, _) | (false, _, true) if has => {
+                    // app.ts send() trims the prompt.
+                    let text = self.text.trim().to_owned();
+                    self.text.clear();
+                    Some(ComposerAction::Send(text))
+                }
+                _ => None,
+            };
+        });
+        self.row_h = row.response.rect.height();
+        (act, pick)
+    }
+}
+
+fn row_count(rows: usize) -> f32 {
+    u16::try_from(rows).map_or(f32::from(u16::MAX), f32::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placeholder_is_the_app_ts_text() {
+        assert_eq!(
+            Composer::new(ComposerOpts::default()).opts.placeholder,
+            "Ask the agent\u{2026} every tool call is scanned"
+        );
+        let mut c = Composer::new(ComposerOpts::with_placeholder("Ask Lucid"));
+        c.set_text("hi");
+        assert_eq!(c.text(), "hi");
+        assert_eq!(c.opts.placeholder, "Ask Lucid");
+    }
+}

@@ -390,5 +390,19 @@ mod tests {
             SaveOutcome::Saved(other)
         );
         assert_eq!(std::fs::read(&src).expect("src"), b"img");
+        #[cfg(unix)]
+        {
+            let link = dir.0.join("link.webp");
+            std::os::unix::fs::symlink(&src, &link).expect("symlink");
+            let via_link = Fake {
+                answer: Some(link.clone()),
+                asked: RefCell::default(),
+            };
+            assert_eq!(
+                save_edited_image_as(&via_link, &src, Path::new("/pics")),
+                SaveOutcome::Saved(link)
+            );
+            assert_eq!(std::fs::read(&src).expect("src"), b"img", "symlink");
+        }
     }
 }
