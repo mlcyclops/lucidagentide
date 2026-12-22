@@ -30,6 +30,8 @@ pub(crate) struct Lane {
     pub(crate) cwd: String,
     /// The codebase chip's words (`spokeRepo(v).name`).
     pub(crate) chip: String,
+    /// The codebase's identity (`spokeRepo(v).key`): "By repo" sections on it.
+    pub(crate) repo_key: String,
     /// The engine's status.
     pub(crate) status: String,
     /// The status shown ([`display_status`]).
@@ -129,6 +131,29 @@ fn chip_name(v: &Json) -> String {
     }
 }
 
+/// `spokeRepo(v).key`: `host/owner/repo` of the push target, else the repo root (or the folder),
+/// slashes forward, trailing ones dropped, lowercased.
+fn repo_key(v: &Json) -> String {
+    let repo = v.get("repo").and_then(|r| r.get("repo"));
+    if let Some(p) = repo.and_then(|r| r.get("push"))
+        && !str_of(p, "host").is_empty()
+        && !str_of(p, "repo").is_empty()
+    {
+        let owner = str_of(p, "owner");
+        let owner = if owner.is_empty() {
+            String::new()
+        } else {
+            format!("{owner}/")
+        };
+        return format!("{}/{owner}{}", str_of(p, "host"), str_of(p, "repo")).to_lowercase();
+    }
+    let root = repo
+        .map(|r| str_of(r, "root"))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(str_of(v, "cwd"));
+    root.replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
 /// One `LaneView`.
 pub(crate) fn lane(v: &Json) -> Lane {
     let status = str_of(v, "status");
@@ -148,6 +173,7 @@ pub(crate) fn lane(v: &Json) -> Lane {
         name: str_of(v, "name").to_owned(),
         cwd: str_of(v, "cwd").to_owned(),
         chip: chip_name(v),
+        repo_key: repo_key(v),
         status: status.to_owned(),
         shown,
         turns: count(v, "turns"),
