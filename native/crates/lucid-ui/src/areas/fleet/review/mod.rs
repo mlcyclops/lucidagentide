@@ -88,6 +88,8 @@ struct Open {
     opener: Option<Id>,
     /// The review read this dialog waits for.
     seq: u64,
+    /// The read whose diff is shown: row ids carry it, so a press never lands on a reloaded row.
+    shown: u64,
     /// The notes are not read back yet; the review read starts once they are.
     wait_prefs: bool,
     /// The line under the title: loading, the summary or why nothing shows.
@@ -119,7 +121,8 @@ struct Inbox {
     prefs: Option<Result<Option<String>, ()>>,
     review: Option<(u64, Loaded)>,
     /// `Ok` or the engine's reason (`None`: it did not answer).
-    sent: Option<Result<(), Option<String>>>,
+    /// Each answered batch with its own lane and note ids.
+    sent: Vec<(InFlight, Result<(), Option<String>>)>,
 }
 
 /// A batch the engine is staging: lane, lane name and the note ids sent.
@@ -140,7 +143,8 @@ pub(super) struct Review {
     live_before: Option<Vec<String>>,
     next_id: u64,
     open: Option<Open>,
-    in_flight: Option<InFlight>,
+    /// Lanes whose notes the engine is staging: one batch per lane at a time.
+    sending: Vec<String>,
     /// The opener to focus once the modal layer is gone, and frames left to try.
     refocus: Option<(Id, u8)>,
     inbox: Arc<Mutex<Inbox>>,
@@ -291,7 +295,11 @@ impl Review {
             EngineCall::get(format!("/api/fleet/review?laneId={}", encode(&o.lane))),
             Box::new(move |r| {
                 let loaded = r.map_or(Loaded::NoAnswer, |b| model::parse_review(&b));
-                lock(&inbox).review = Some((seq, loaded));
+                let mut i = lock(&inbox);
+                // Only the newest read counts: an older answer landing later never replaces it.
+                if i.review.as_ref().is_none_or(|(s, _)| *s < seq) {
+                    i.review = Some((seq, loaded));
+                }
             }),
         );
     }
@@ -327,9 +335,9 @@ impl Review {
             self.open(lane, name, Some(opener), ctx);
         }
         self.land(ui, ctx);
-        // One batch in flight per area: a dialog reopened during a send shows it sending too.
+        // A dialog reopened during its lane's send shows it sending too.
         if let Some(o) = &mut self.open {
-            o.sending = self.in_flight.is_some();
+            o.sending = self.sending.contains(&o.lane);
         }
         if let Some((id, left)) = self.refocus.take()
             && left > 0
@@ -347,7 +355,7 @@ impl Review {
     fn land(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let (prefs, review, sent) = {
             let mut i = lock(&self.inbox);
-            (i.prefs.take(), i.review.take(), i.sent.take())
+            (i.prefs.take(), i.review.take(), std::mem::take(&mut i.sent))
         };
         if let Some(Ok(raw)) = &prefs {
             self.hydrate(raw.as_deref(), ctx);
@@ -358,8 +366,8 @@ impl Review {
         if let Some((seq, loaded)) = review {
             self.land_review(seq, loaded, ctx);
         }
-        if let Some(r) = sent {
-            self.land_sent(r, ui, ctx);
+        for (flight, r) in sent {
+            self.land_sent(&flight, r, ui, ctx);
         }
     }
 
@@ -422,6 +430,7 @@ impl Review {
         let ids: Vec<u64> = notes.iter().map(|n| n.id).collect();
         let Some(o) = &mut self.open else { return };
         o.review = Some(view);
+        o.shown = seq;
         if removed > 0 {
             if let Some(NoteBox::Edit(id)) = o.note_box
                 && !ids.contains(&id)
@@ -514,7 +523,7 @@ impl Review {
     /// Sends the open lane's notes as one prompt (`send`).
     fn send(&mut self, ctx: &AreaCtx<'_>) {
         let Some(o) = &self.open else { return };
-        if self.in_flight.is_some() || o.note_box.is_some() {
+        if self.sending.contains(&o.lane) || o.note_box.is_some() {
             return;
         }
         let lane = o.lane.clone();
@@ -554,11 +563,12 @@ impl Review {
         o.stage = Some((payload, stage));
         o.sending = true;
         o.msg.clear();
-        self.in_flight = Some(InFlight {
+        self.sending.push(lane.clone());
+        let flight = InFlight {
             lane,
             name: o.name.clone(),
             ids,
-        });
+        };
         let inbox = Arc::clone(&self.inbox);
         // Deliberate: one call. The TS bridge retries with growing timeouts; the Engine owns timing.
         ctx.engine().call(
@@ -570,15 +580,19 @@ impl Review {
                     Some(d) if d.get("ok").and_then(Json::as_bool) == Some(true) => Ok(()),
                     Some(d) => Err(d.get("reason").and_then(Json::as_str).map(str::to_owned)),
                 };
-                lock(&inbox).sent = Some(got);
+                lock(&inbox).sent.push((flight, got));
             }),
         );
     }
 
-    fn land_sent(&mut self, r: Result<(), Option<String>>, ui: &Ui, ctx: &AreaCtx<'_>) {
-        let Some(flight) = self.in_flight.take() else {
-            return;
-        };
+    fn land_sent(
+        &mut self,
+        flight: &InFlight,
+        r: Result<(), Option<String>>,
+        ui: &Ui,
+        ctx: &AreaCtx<'_>,
+    ) {
+        self.sending.retain(|l| *l != flight.lane);
         let here = self.open.as_ref().is_some_and(|o| o.lane == flight.lane);
         if let Some(o) = self.open.as_mut().filter(|_| here) {
             o.sending = false;
