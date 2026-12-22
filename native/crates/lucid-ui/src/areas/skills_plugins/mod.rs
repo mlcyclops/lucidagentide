@@ -115,18 +115,20 @@ impl InspectView {
             resources: v
                 .get("resources")
                 .and_then(Value::as_array)
+                .map(Vec::as_slice)
                 .unwrap_or_default()
                 .iter()
                 .map(|r| {
                     let files = r
                         .get("files")
                         .and_then(Value::as_array)
+                        .map(Vec::as_slice)
                         .unwrap_or_default()
                         .iter()
                         .filter_map(Value::as_str)
                         .map(str::to_owned)
                         .collect();
-                    (r.str_or_empty("dir"), files)
+                    (json::str_or_empty(r, "dir"), files)
                 })
                 .collect(),
             provenance: opt("provenance").filter(|p| !p.is_empty()),
@@ -244,7 +246,7 @@ impl SkillsArea {
         let body = self.overrides.native_body();
         if self.synced.as_deref() == Some(body.as_str()) {
             self.send(ctx, EngineCall::get("/api/skills"), |r| {
-                Msg::Skills(r.map(|b| Value::envelope_data(&b)))
+                Msg::Skills(r.map(|b| json::envelope_data(&b)))
             });
         } else {
             self.send(ctx, EngineCall::post("/api/skills", body), |r| {
@@ -267,7 +269,7 @@ impl SkillsArea {
                 self.synced = Some(self.overrides.native_body());
                 self.toggling = None;
                 self.send(ctx, EngineCall::get("/api/skills"), |r| {
-                    Msg::Skills(r.map(|b| Value::envelope_data(&b)))
+                    Msg::Skills(r.map(|b| json::envelope_data(&b)))
                 });
             }
             Msg::Saved(Err(why)) => {
@@ -523,7 +525,7 @@ fn name_call(path: &str, name: &str) -> EngineCall {
 
 /// The renderer's `post()`: the envelope's `data`, `None` on any failure.
 fn data_of(r: Result<String, EngineError>) -> Option<Value> {
-    r.ok().and_then(|b| Value::envelope_data(&b))
+    r.ok().and_then(|b| json::envelope_data(&b))
 }
 
 /// `saveNativeSkillOverrides`: ok only on `{ ok: true }`; otherwise the engine's `error`, else
@@ -532,7 +534,7 @@ fn save_result(r: Result<String, EngineError>) -> Result<(), String> {
     const FALLBACK: &str = "Could not save native skill settings";
     match r {
         Ok(body) => {
-            let v = json::parse(&body);
+            let v = serde_json::from_str::<Value>(&body).ok();
             if v.as_ref()
                 .and_then(|v| v.get("ok"))
                 .and_then(Value::as_bool)
@@ -583,17 +585,18 @@ fn studio_body(v: Option<&Value>) -> StudioBody {
     let cands: Vec<Candidate> = v
         .and_then(|v| v.get("candidates"))
         .and_then(Value::as_array)
+        .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
         .map(|c| Candidate {
-            name: c.str_or_empty("name"),
-            description: c.str_or_empty("description"),
+            name: json::str_or_empty(c, "name"),
+            description: json::str_or_empty(c, "description"),
             rationale: c
                 .get("rationale")
                 .and_then(Value::as_str)
                 .filter(|r| !r.is_empty())
                 .map(str::to_owned),
-            body: c.str_or_empty("body"),
+            body: json::str_or_empty(c, "body"),
             codified: false,
             busy: false,
         })
@@ -663,14 +666,14 @@ mod tests {
     fn rescan_toast_keeps_undefined_trust() {
         let t = rescan_toast(
             "x",
-            &json::parse(r#"{"blocked":true,"findings":2}"#).expect("json"),
+            &serde_json::from_str::<Value>(r#"{"blocked":true,"findings":2}"#).expect("json"),
         );
         assert_eq!(t.title, "Re-scanned: x");
         assert_eq!(t.desc, "trust = undefined · flagged · 2 finding(s)");
         assert_eq!(t.tone, ToastTone::Warn);
         let t = rescan_toast(
             "x",
-            &json::parse(r#"{"trust":"trusted","findings":0}"#).expect("json"),
+            &serde_json::from_str::<Value>(r#"{"trust":"trusted","findings":0}"#).expect("json"),
         );
         assert_eq!(t.desc, "trust = trusted");
     }

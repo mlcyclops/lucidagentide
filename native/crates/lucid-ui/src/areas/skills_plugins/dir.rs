@@ -9,7 +9,8 @@ use std::collections::HashMap;
 
 use super::bundled::{Flavor, installed_skills};
 use super::gov::{ROOT_ORDER, SkillRoot, Trust, effective_enabled, skill_key, trust_enableable};
-use super::json::{Value, write_str};
+use super::json::{Value, str_or_empty};
+use serde_json::json;
 
 /// One discovered skill as `/api/skills` sends it (`SkillView`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,15 +37,16 @@ impl SkillView {
     /// renderer would draw it with no group (an unknown root matches no `ROOT_ORDER` entry).
     pub(crate) fn list_from(data: &Value) -> Vec<Self> {
         data.as_array()
+            .map(Vec::as_slice)
             .unwrap_or_default()
             .iter()
             .filter_map(|v| {
                 Some(Self {
-                    name: v.str_or_empty("name"),
-                    description: v.str_or_empty("description"),
+                    name: str_or_empty(v, "name"),
+                    description: str_or_empty(v, "description"),
                     root: SkillRoot::parse(v.get("root")?.as_str()?)?,
                     trust: Trust::parse(v.get("trust")?.as_str()?)?,
-                    invocation: v.str_or_empty("invocation"),
+                    invocation: str_or_empty(v, "invocation"),
                     removable: v.get("removable").and_then(Value::as_bool) == Some(true),
                     findings: v
                         .get("scanned")
@@ -150,16 +152,11 @@ impl Overrides {
             .filter(|k| k.starts_with("builtin:"))
             .collect();
         keys.sort();
-        let mut out = String::from("{\"overrides\":{");
-        for (i, k) in keys.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            write_str(&mut out, k);
-            out.push_str(if self.0[*k] { ":true" } else { ":false" });
-        }
-        out.push_str("}}");
-        out
+        let map: serde_json::Map<String, Value> = keys
+            .into_iter()
+            .map(|k| (k.clone(), Value::Bool(self.0[k])))
+            .collect();
+        json!({ "overrides": map }).to_string()
     }
 }
 
@@ -250,28 +247,25 @@ pub(crate) fn findings_text(findings: Option<u32>) -> Option<String> {
 
 /// `skillsDirSig`: a stable signature of everything the directory draws, byte-equal to the TS.
 pub fn dir_sig(rows: &[SkillDirRow]) -> String {
-    let mut out = String::from("[");
-    for (i, r) in rows.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        out.push('[');
-        for s in [&r.key, &r.name, &r.description, &r.invocation] {
-            write_str(&mut out, s);
-            out.push(',');
-        }
-        write_str(&mut out, r.root.as_str());
-        out.push(',');
-        write_str(&mut out, r.trust.as_str());
-        for b in [r.enabled, r.enableable, r.removable, r.file_backed] {
-            out.push_str(if b { ",true" } else { ",false" });
-        }
-        out.push(',');
-        out.push_str(&r.findings.unwrap_or(0).to_string());
-        out.push(']');
-    }
-    out.push(']');
-    out
+    let sig: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!([
+                r.key,
+                r.name,
+                r.description,
+                r.invocation,
+                r.root.as_str(),
+                r.trust.as_str(),
+                r.enabled,
+                r.enableable,
+                r.removable,
+                r.file_backed,
+                r.findings.unwrap_or(0)
+            ])
+        })
+        .collect();
+    Value::Array(sig).to_string()
 }
 
 #[cfg(test)]
