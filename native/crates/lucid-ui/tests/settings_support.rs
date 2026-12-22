@@ -101,6 +101,8 @@ pub(crate) struct St {
     pub(crate) requests: Requests,
     /// The fake engine.
     pub(crate) engine: FakeEngine,
+    /// Skip drawing the area, as the shell does while the overlay is closed.
+    pub(crate) closed: bool,
 }
 
 /// A harness drawing the area like the shell's overlay does (12 px margin).
@@ -117,10 +119,14 @@ pub(crate) fn harness(
         palette,
         requests: Requests::default(),
         engine,
+        closed: false,
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, st: &mut St| {
             lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
+            if st.closed {
+                return;
+            }
             let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine);
             egui::Frame::new()
                 .inner_margin(12)
