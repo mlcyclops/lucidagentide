@@ -9,9 +9,11 @@ import { promisify } from "node:util";
 import { mkdtemp, readFile, readlink, writeFile, readdir, rename, rm, stat, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { childEnv } from "./env.mjs";
 import { pidAlive } from "./lifecycle.mjs";
 
-const run = promisify(execFile);
+const execFileP = promisify(execFile);
+const run = (file, args, opts) => execFileP(file, args, { ...opts, env: childEnv() }); // allow list only (env.mjs)
 const BIN = { maxBuffer: 64 * 1024 * 1024 };
 
 async function ff(args) {

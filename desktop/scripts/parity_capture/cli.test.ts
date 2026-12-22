@@ -56,6 +56,14 @@ export function capture(name: string, appScript: string, { env = process.env as 
   const exit = once(child, "exit").then(([code]) => code as number | null);
   return { child, exit, pids, out, text: () => ({ stdout, stderr }) };
 }
+/** Ends a run a test is done with: SIGTERM so the CLI stops what it started, SIGKILL only when it does not exit. */
+async function stop(run: ReturnType<typeof capture>) {
+  if (run.child.exitCode !== null || run.child.signalCode !== null) return;
+  run.child.kill("SIGTERM");
+  const t = setTimeout(() => run.child.kill("SIGKILL"), 10_000);
+  await run.exit;
+  clearTimeout(t);
+}
 const readPids = (f: string) => readFileSync(f, "utf8").trim().split(/\s+/).map(Number);
 
 describe("a capture run leaves no process behind", () => {
@@ -81,7 +89,7 @@ describe("a capture run leaves no process behind", () => {
         run.child.kill(sig);
         expect(await run.exit).toBe(code);
         expect(await goneSoon(started)).toEqual([]);
-      } finally { run.child.kill("SIGKILL"); }
+      } finally { await stop(run); }
     }, 60_000);
   }
 });
@@ -95,4 +103,27 @@ describe("spawnGroup", () => {
     if (c.exitCode === null) await once(c, "exit");
     expect(await goneSoon([grandchild])).toEqual([]);
   });
+});
+
+describe("the recorder's environment stays out of the run", () => {
+  const SECRETS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN", "FOO_SECRET"];
+  const envNames = (pid: number) => { try { return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").map((kv) => kv.slice(0, kv.indexOf("="))).filter(Boolean); } catch { return []; } }; // names only, never values
+  testNeeding([...NATIVE, "env", "sed"], "no process of a native run, the app included, carries a secret of the caller", async () => {
+    const env = { ...process.env, ...Object.fromEntries(SECRETS.map((k) => [k, "value-that-must-not-travel"])), LUCID_DATA_ROOT: "/nowhere", OMP_CONFIG: "/nowhere" };
+    const run = capture("env", 'env | sed "s/=.*//" > "$1.env"\nsleep 300 &\necho $$ $! > "$1"\nwait\n', { env });
+    try {
+      await until("the app to start", () => existsSync(run.pids) && readPids(run.pids).length === 2);
+      const app = readFileSync(`${run.pids}.env`, "utf8").trim().split("\n");
+      expect(app).toContain("DISPLAY"); // the app did get what the harness sets for it
+      expect(app).toContain("DBUS_SESSION_BUS_ADDRESS");
+      expect(app.filter((n) => SECRETS.includes(n) || /^(LUCID_|OMP_)/.test(n))).toEqual([]);
+      const started = descendants(run.child.pid!);
+      expect(started.length).toBeGreaterThanOrEqual(5);
+      const carried = started.flatMap((pid) => envNames(pid).filter((n) => SECRETS.includes(n)).map((n) => `${n} in PID ${pid}`));
+      expect(carried).toEqual([]);
+      run.child.kill("SIGTERM");
+      await run.exit;
+      expect(await goneSoon(started)).toEqual([]);
+    } finally { await stop(run); }
+  }, 60_000);
 });

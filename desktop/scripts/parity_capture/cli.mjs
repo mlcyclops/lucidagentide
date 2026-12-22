@@ -18,6 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { cpSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { childEnv } from "./env.mjs";
 import { DEFAULT_MANIFEST, ID_RE, loadManifest, manifestDefaults } from "./manifest.mjs";
 import { runEntry } from "./driver.mjs";
 import { assertMemory, assertPortFree, killStarted, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
@@ -55,7 +56,7 @@ function evidenceDir(out) {
 }
 
 function commit() {
-  try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO, encoding: "utf8" }).trim(); } catch { return "unknown"; }
+  try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO, encoding: "utf8", env: childEnv() }).trim(); } catch { return "unknown"; }
 }
 
 /** A PATH dir of symlinks to every tool on the current PATH except bwrap. The engine contains the agent in bwrap when it
@@ -84,10 +85,10 @@ function toolFarm(dir) {
 async function startEngine(port, workDir) {
   mkdirSync(workDir, { recursive: true });
   const logFile = join(workDir, "engine.log");
-  const bunBin = execFileSync("which", ["bun"], { encoding: "utf8" }).trim();
+  const bunBin = execFileSync("which", ["bun"], { encoding: "utf8", env: childEnv() }).trim();
   const farm = join(workDir, "path");
   toolFarm(farm);
-  const env = { ...process.env, PATH: `${farm}:${dirname(bunBin)}` }; // also the scripted fake agent runs `env bun`
+  const env = childEnv({ PATH: `${farm}:${dirname(bunBin)}` }); // allow list only (env.mjs); the PATH also serves the scripted fake agent, which runs `env bun`
   const root = join(tmpdir(), `lucid-qa-fleet-${port}`);
   const snap = join(workDir, "engine-snapshot");
   const url = `http://127.0.0.1:${port}/`;

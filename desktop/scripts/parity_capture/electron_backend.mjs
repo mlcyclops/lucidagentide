@@ -13,9 +13,11 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { pointIn, runSteps } from "./driver.mjs";
+import { childEnv } from "./env.mjs";
 import { assertPortFree, clearStaleProfileLock, track, untrack } from "./lifecycle.mjs";
 
-const sh = promisify(execFile);
+const execFileP = promisify(execFile);
+const sh = (file, args, opts) => execFileP(file, args, { ...opts, env: childEnv() });
 const REPO = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FSC_DIR = () => process.env.LUCID_FSC_DIR ?? join(homedir(), ".agents/skills/frame-stepped-capture/scripts");
@@ -278,7 +280,7 @@ export function createElectronBackend(opts = {}) {
         "--headless=new", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, `--window-size=${c.width},${c.height}`,
         "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--force-color-profile=srgb", "--disable-gpu", "--disable-dev-shm-usage",
         "--force-prefers-color-scheme=" + (c.theme === "light" ? "light" : "dark"), "about:blank",
-      ], { stdio: ["ignore", "ignore", "ignore"] }));
+      ], { stdio: ["ignore", "ignore", "ignore"], env: childEnv() })); // allow list only (env.mjs)
       chrome.once("exit", () => untrack(chrome));
       const puppeteer = createRequire(join(c.repoRoot ?? REPO, "package.json"))("puppeteer-core");
       for (let i = 0; ; i++) {
@@ -367,7 +369,7 @@ export function createElectronBackend(opts = {}) {
     writeFileSync(join(dir, "list.txt"), list + `\nfile '${shots.at(-1).f}'\n`);
     await sh("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "list.txt"), "-vf", "fps=" + o.fps + ",pad=ceil(iw/2)*2:ceil(ih/2)*2," + TV,
       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", String(o.fps), "-movflags", "+faststart", outMp4], { maxBuffer: 1 << 24 });
-    await sh("rm", ["-rf", dir]);
+    await rm(dir, { recursive: true, force: true });
     return { frames: 0, fps: o.fps, seconds: end / 1000, frameStepped: false };
   }
   function liveStage() {

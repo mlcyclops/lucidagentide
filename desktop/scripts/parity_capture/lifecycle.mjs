@@ -8,6 +8,7 @@ import { readFileSync, readlinkSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { childEnv } from "./env.mjs";
 
 export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
@@ -51,7 +52,7 @@ export function clearStaleProfileLock(profile) {
 /** Who listens on a local TCP port: null when it is free, else { pid } (pid null when it cannot be read). */
 export async function portHolder(port) {
   try {
-    const out = execFileSync("ss", ["-H", "-ltnp", `sport = :${port}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const out = execFileSync("ss", ["-H", "-ltnp", `sport = :${port}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: childEnv() });
     if (!out.trim()) return null;
     const pid = /pid=(\d+)/.exec(out)?.[1];
     return { pid: pid ? Number(pid) : null };

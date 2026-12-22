@@ -10,6 +10,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { createAtspi, startSession } from "./atspi.mjs";
 import { pointIn, runSteps } from "./driver.mjs";
+import { childEnv } from "./env.mjs";
 import { spawnGroup, stopStarted, track, untrack } from "./lifecycle.mjs";
 
 const exec = promisify(execFile);
@@ -29,7 +30,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   async function startXvfb() {
     for (let n = 90; n < 190; n++) {
       if (existsSync(`/tmp/.X11-unix/X${n}`) || existsSync(`/tmp/.X${n}-lock`)) continue;
-      const x = track(spawn("Xvfb", [`:${n}`, "-screen", "0", `${ctx.width}x${ctx.height}x24`, "-nolisten", "tcp"], { stdio: "ignore" }));
+      const x = track(spawn("Xvfb", [`:${n}`, "-screen", "0", `${ctx.width}x${ctx.height}x24`, "-nolisten", "tcp"], { stdio: "ignore", env: childEnv() }));
       let dead = false; x.once("exit", () => { dead = true; untrack(x); });
       for (let i = 0; i < 50 && !dead && !existsSync(`/tmp/.X11-unix/X${n}`); i++) await sleep(100);
       if (dead || !existsSync(`/tmp/.X11-unix/X${n}`)) { try { x.kill(); } catch {} continue; }
@@ -225,7 +226,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       mkdirSync(ctx.workDir, { recursive: true });
       await startXvfb();
       sess = await startSession(path.join(ctx.workDir, "native"), display);
-      recordingEnv = { ...process.env, DISPLAY: display };
+      recordingEnv = childEnv({ DISPLAY: display });
       at = createAtspi(sess.a11y);
       log(`display ${display}`);
     },
@@ -244,7 +245,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       try {
         mkdirSync(path.dirname(outMp4), { recursive: true });
         ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "x11grab", "-framerate", String(fps), "-video_size", `${ctx.width}x${ctx.height}`, "-i", `${display}.0`,
-          "-vf", "format=yuv420p", "-r", String(fps), "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", outMp4], { stdio: ["pipe", "ignore", "pipe"] });
+          "-vf", "format=yuv420p", "-r", String(fps), "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", outMp4], { stdio: ["pipe", "ignore", "pipe"], env: recordingEnv });
         let err = ""; ff.stderr.on("data", (d) => { err += d; });
         const done = new Promise((res) => ff.once("exit", res));
         await sleep(500);
@@ -252,7 +253,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
         try { await script(stage); await sleep(400); }
         finally { ff.stdin.write("q"); ff.stdin.end(); const code = await done; if (code !== 0) throw new Error(`ffmpeg exited ${code}: ${err.slice(-300)}`); }
         const seconds = (Date.now() - t0) / 1000;
-        const { stdout } = await exec("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", outMp4]);
+        const { stdout } = await exec("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", outMp4], { env: recordingEnv });
         const frames = parseInt(stdout, 10);
         return { frames, fps, seconds: frames / fps, frameStepped: false };
       } finally { if (ff?.exitCode === null) ff.kill("SIGKILL"); release(slot); }
