@@ -1,0 +1,174 @@
+[
+  {
+    "env": {},
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "4242"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 4242,
+      "intervalMs": 2000
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": ""
+    },
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "not-a-pid"
+    },
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "0"
+    },
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "-7"
+    },
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "12.5"
+    },
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "99"
+    },
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": " 0x10 "
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 16,
+      "intervalMs": 2000
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "1e3"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 1000,
+      "intervalMs": 2000
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "9007199254740993"
+    },
+    "selfPid": 99,
+    "config": null
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": "250"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 250
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": "1"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 100
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": "999999"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 60000
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": "250.9"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 250
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": "-5"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 2000
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": "x"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 2000
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": "Infinity"
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 2000
+    }
+  },
+  {
+    "env": {
+      "LUCID_MAIN_PID": "7",
+      "LUCID_PARENT_WATCH_MS": ""
+    },
+    "selfPid": 99,
+    "config": {
+      "pid": 7,
+      "intervalMs": 2000
+    }
+  }
+]

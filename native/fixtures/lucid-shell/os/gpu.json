@@ -1,0 +1,1371 @@
+{
+ "decisions": [
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #2 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #6 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": -1073741790
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0xC0000022 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #2 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #6 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "launch-failed"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=launch-failed death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #2 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #6 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "abnormal-exit",
+    "exitCode": 1
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=abnormal-exit exitCode=1 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "killed"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "clean-exit",
+    "exitCode": 0
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "Utility",
+    "reason": "crashed"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {},
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 0,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 1,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU"
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "ignore",
+   "deaths": 5,
+   "log": null
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 0,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 0,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 1,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #1 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #2 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 1,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 1,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 2,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #2 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": false,
+   "action": "relaunch",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #6 -> relaunching with --disable-gpu-sandbox (zombie-SID mitigation, electron/electron#51761; renderer sandbox stays ON)\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 5,
+   "window_rendered": false,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": false,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #6 -> logged\n"
+  },
+  {
+   "details": {
+    "type": "GPU",
+    "reason": "crashed",
+    "exitCode": 70000
+   },
+   "deaths_before": 5,
+   "window_rendered": true,
+   "sandbox_off": true,
+   "action": "log",
+   "deaths": 6,
+   "log": "[gpu-watchdog] 2026-01-02T03:04:05.000Z GPU child gone reason=crashed exitCode=0x11170 death #6 -> logged\n"
+  }
+ ],
+ "exit_codes": [
+  {
+   "code": 0,
+   "text": "0"
+  },
+  {
+   "code": 1,
+   "text": "1"
+  },
+  {
+   "code": 65535,
+   "text": "65535"
+  },
+  {
+   "code": 65536,
+   "text": "0x10000"
+  },
+  {
+   "code": -1,
+   "text": "0xFFFFFFFF"
+  },
+  {
+   "code": -1073741790,
+   "text": "0xC0000022"
+  },
+  {
+   "code": 3221225506,
+   "text": "0xC0000022"
+  },
+  {
+   "code": 1.5,
+   "text": "1.5"
+  }
+ ],
+ "relaunch": [
+  {
+   "argv": [],
+   "out": [
+    "--disable-gpu-sandbox"
+   ]
+  },
+  {
+   "argv": [
+    "a"
+   ],
+   "out": [
+    "a",
+    "--disable-gpu-sandbox"
+   ]
+  },
+  {
+   "argv": [
+    "--disable-gpu-sandbox"
+   ],
+   "out": [
+    "--disable-gpu-sandbox"
+   ]
+  },
+  {
+   "argv": [
+    "x",
+    "--disable-gpu-sandbox",
+    "y"
+   ],
+   "out": [
+    "x",
+    "--disable-gpu-sandbox",
+    "y"
+   ]
+  }
+ ]
+}
