@@ -329,6 +329,8 @@ impl JobsSheet {
     /// Draws the sheet when open, and handles its replies.
     pub fn show(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         if !self.open {
+            // The close-time read lands here, so the header count follows it.
+            self.land(ctx);
             return;
         }
         if self.load == Load::Idle {
@@ -341,6 +343,8 @@ impl JobsSheet {
         let close = view::sheet(ui, ctx, self);
         if close {
             self.open = false;
+            // `close` reads the list again (`refreshJobs`) for the header tile.
+            self.refresh(ctx);
             if let Some(id) = self.opener.take() {
                 ui.ctx().memory_mut(|m| m.request_focus(id));
             }
@@ -397,6 +401,22 @@ impl JobsSheet {
     }
 
     fn save(&mut self, ctx: &AreaCtx<'_>) {
+        // The form's `required` fields, with the sentences the engine refuses them with
+        // (`normalizeJobSpec`), so the reason shows before any POST.
+        let prompt = self.form.prompt.trim();
+        let refusal = if self.form.name.trim().is_empty() {
+            Some("a job needs a name")
+        } else if prompt.is_empty() {
+            Some("a job needs the prompt it sends to the agent")
+        } else if prompt.encode_utf16().count() > 8000 {
+            Some("the prompt is longer than 8000 characters")
+        } else {
+            None
+        };
+        if let Some(r) = refusal {
+            r.clone_into(&mut self.err);
+            return;
+        }
         let editing = self.editing.as_ref().map(|id| {
             self.data
                 .as_ref()
