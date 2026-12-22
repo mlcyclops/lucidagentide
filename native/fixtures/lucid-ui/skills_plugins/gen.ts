@@ -128,12 +128,7 @@ const keyIn: [string, string][] = [
 ];
 const keys = keyIn.map(([r, n]) => [r, n, gov.skillKey(r as any, n)] as const);
 
-const trustRows: [string, string | null, string][] = [];
-for (const r of gov.ROOT_ORDER) for (const t of [null, ...TRUSTS]) trustRows.push([r, t, gov.rootTrust(r, t as any)]);
-const enabledRows: [boolean | null, string, boolean][] = [];
-for (const o of [null, true, false]) for (const t of TRUSTS) enabledRows.push([o, t, gov.effectiveEnabled(o ?? undefined, t)]);
 const removable = gov.ROOT_ORDER.map((r) => [r, gov.rootRemovable(r)] as const);
-const enableable = TRUSTS.map((t) => [t, gov.trustEnableable(t)] as const);
 const labels = gov.ROOT_ORDER.map((r) => [r, gov.ROOT_LABEL[r]] as const);
 
 const cmds = (b: boolean) => installedSkills(b).map((s: any) => s.command as string);
@@ -171,18 +166,7 @@ const SKILL_KEYS: &[(&str, &str, &str)] = &[
 ${keys.map(([r, n, k]) => `    (${rs(r)}, ${rs(n)}, ${rs(k)}),`).join("\n")}
 ];
 
-/// (root, scanned, rootTrust)
-const ROOT_TRUST: &[(&str, Option<&str>, &str)] = &[
-${trustRows.map(([r, t, o]) => `    (${rs(r)}, ${t === null ? "None" : `Some(${rs(t)})`}, ${rs(o)}),`).join("\n")}
-];
-
-/// (override, trust, effectiveEnabled)
-const EFFECTIVE_ENABLED: &[(Option<bool>, &str, bool)] = &[
-${enabledRows.map(([o, t, e]) => `    (${optBool(o)}, ${rs(t)}, ${bool(e)}),`).join("\n")}
-];
-
 const ROOT_REMOVABLE: &[(&str, bool)] = &[${removable.map(([r, b]) => `(${rs(r)}, ${bool(b)})`).join(", ")}];
-const TRUST_ENABLEABLE: &[(&str, bool)] = &[${enableable.map(([t, b]) => `(${rs(t)}, ${bool(b)})`).join(", ")}];
 const ROOT_ORDER_LABELS: &[(&str, &str)] = &[${labels.map(([r, l]) => `(${rs(r)}, ${rs(l)})`).join(", ")}];
 
 const INSTALLED_CREATOR: &[&str] = ${arr(cmds(true).map(rs))};

@@ -45,9 +45,14 @@ PLUGINS-063 ("Request a quote") goes with PR 6. No add-on price is ever drawn.
 ## PRs 1a and 1b: what maps where
 
 - `gov.rs`: `skills_gov.ts` (`Trust`, `SkillRoot`, `ROOT_ORDER`, `ROOT_LABEL`, `skillKey`,
-  `rootTrust`, `trustEnableable`, `effectiveEnabled`, `rootRemovable`, `readinessChecklist`) and
-  `TRUST_TIP` from `skills_dir.ts`. The three `SECRET_HINTS` regexes are hand-ported (no regex
-  crate in `lucid-ui`).
+  `rootRemovable`, `readinessChecklist`) and `TRUST_TIP` from `skills_dir.ts`. The three
+  `SECRET_HINTS` regexes are hand-ported (no regex crate in `lucid-ui`).
+- Not ported (ADR-R001 amendment 1, rule d): `rootTrust`, `trustEnableable`, `effectiveEnabled`.
+  They decide trust and whether a skill may be enabled; the UI reads `trust` and `enableable`
+  per skill from `/api/skills` instead. A missing or non-boolean `enableable` means not
+  enableable. Engine follow-up: `listSkills()` in `desktop/skills_data.ts` must add
+  `enableable: trustEnableable(trust)` to each row; until it does, every discovered skill shows
+  locked in the Rust UI. The Electron renderer still computes it locally (`app.ts` skillRowsFrom).
 - `bundled.rs` and the generated `bundled_table.rs`: `INSTALLED_SKILLS`, `installedSkills`,
   `taskProforma`. Regenerate with `bun native/fixtures/lucid-ui/skills_plugins/gen.ts` after
   editing skills.ts; the golden test fails until you do.
@@ -59,8 +64,8 @@ PLUGINS-063 ("Request a quote") goes with PR 6. No add-on price is ever drawn.
 - `mod.rs` (1b): `SkillsArea`, the engine calls and toasts of app.ts.
 
 Golden fixtures: `native/fixtures/lucid-ui/skills_plugins/gen.ts` imports the real TS and writes
-`tests/skills_plugins_golden/data.rs` (readiness 50 vectors, keys 14, rootTrust 35,
-effectiveEnabled 12, proforma 4, `skillsDirSig` 8 with control characters and astral text).
+`tests/skills_plugins_golden/data.rs` (readiness 50 vectors, keys 14, proforma 4, `skillsDirSig`
+8 with control characters and astral text).
 Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_data.ts` and the
 `/api/skills*` and `/api/skill-studio/*` handlers in `desktop/dev.ts`.
 
