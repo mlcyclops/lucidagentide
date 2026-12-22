@@ -2455,6 +2455,7 @@ dependencies = [
  "lucid-api",
  "lucid-audio",
  "lucid-scene",
+ "lucid-skills",
  "lucid-ui-kit",
  "lucid-webview",
  "serde_json",
