@@ -88,6 +88,11 @@ impl Fetch {
         &self.state
     }
 
+    /// The current state without polling.
+    pub(super) fn state(&self) -> &Load {
+        &self.state
+    }
+
     /// Asks again; the old value stays until the new one lands.
     pub(super) fn reload(&mut self, ctx: &AreaCtx<'_>) {
         if self.state == Load::Idle {
