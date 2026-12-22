@@ -3,8 +3,9 @@
 
 //! The skill governance rules the directory draws with, ported from `desktop/skills_gov.ts`.
 //!
-//! These decide only what the directory SHOWS (labels, the locked pill, the readiness badge). The
-//! engine stays the authority: it classifies roots, records scan verdicts and refuses actions.
+//! These decide only what the directory SHOWS (labels, the readiness badge). The engine stays the
+//! authority: it assigns trust, decides whether a skill may be enabled and refuses actions; this
+//! crate carries those results and never recomputes them from a trust label (ADR-R001 amendment 1).
 
 /// A skill's trust label: the closed set of `harness/contracts.ts` (invariant 7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -128,24 +129,6 @@ pub fn skill_key(root: SkillRoot, name: &str) -> String {
         tail
     };
     format!("builtin:{id}")
-}
-
-/// A skill's trust from its root and scan verdict (`rootTrust`).
-pub fn root_trust(root: SkillRoot, scanned: Option<Trust>) -> Trust {
-    match root {
-        SkillRoot::Bundled | SkillRoot::Builtin | SkillRoot::Agents => Trust::Trusted,
-        _ => scanned.unwrap_or(Trust::Untrusted),
-    }
-}
-
-/// Whether a trust label may ever be enabled (`trustEnableable`).
-pub fn trust_enableable(trust: Trust) -> bool {
-    matches!(trust, Trust::Trusted | Trust::Untrusted)
-}
-
-/// Whether a skill is on, given the user's explicit override (`effectiveEnabled`).
-pub fn effective_enabled(over: Option<bool>, trust: Trust) -> bool {
-    trust_enableable(trust) && over.unwrap_or(true)
 }
 
 /// Whether the directory offers Remove for a root (`rootRemovable`).
