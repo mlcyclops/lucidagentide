@@ -511,13 +511,6 @@ pub(crate) fn add_agent(
 }
 
 /// How a folder change carries an Agent (`FolderMode`).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Change folder form (FLEET-332..339) is not ported yet"
-    )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Relocate {
     /// Point at another folder.
@@ -529,13 +522,6 @@ pub(crate) enum Relocate {
 }
 
 /// The Agent `id` now lives in `path` (`relocateAgent`).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Change folder form (FLEET-332..339) is not ported yet"
-    )
-)]
 pub(crate) fn relocate_agent(doc: &AgentsDoc, id: &str, path: &str, mode: Relocate) -> AgentsDoc {
     let to = norm_folder(path);
     let Some(a) = doc.agents.iter().find(|a| a.id == id) else {

@@ -327,6 +327,10 @@ impl Review {
             self.open(lane, name, Some(opener), ctx);
         }
         self.land(ui, ctx);
+        // One batch in flight per area: a dialog reopened during a send shows it sending too.
+        if let Some(o) = &mut self.open {
+            o.sending = self.in_flight.is_some();
+        }
         if let Some((id, left)) = self.refocus.take()
             && left > 0
             && !ui.memory(|m| m.has_focus(id))
@@ -361,6 +365,9 @@ impl Review {
 
     /// Reads the stored notes back. Lanes this window changed meanwhile keep this window's notes.
     fn hydrate(&mut self, raw: Option<&str>, ctx: &AreaCtx<'_>) {
+        // Only a lane with notes was changed here: an empty entry (a review read before the
+        // stored notes landed) must not hide that lane's stored notes.
+        self.lanes.retain(|(_, n)| !n.is_empty());
         let touched = !self.lanes.is_empty();
         let mut stored = store::parse(raw, &mut self.next_id);
         stored.retain(|(id, _)| !self.lanes.iter().any(|(l, _)| l == id));
@@ -507,7 +514,7 @@ impl Review {
     /// Sends the open lane's notes as one prompt (`send`).
     fn send(&mut self, ctx: &AreaCtx<'_>) {
         let Some(o) = &self.open else { return };
-        if o.sending || o.note_box.is_some() {
+        if self.in_flight.is_some() || o.note_box.is_some() {
             return;
         }
         let lane = o.lane.clone();
@@ -596,6 +603,8 @@ impl Review {
         if here {
             self.close(ui);
         }
+        // PORT-QUIRK: the TS then calls `deps.revealLane` to bring the lane's card up; the Rust
+        // grid cannot scroll a card into view yet, so the toast is all that shows.
         ctx.toast(
             ToastOpts::new(
                 format!(
