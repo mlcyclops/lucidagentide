@@ -3494,16 +3494,22 @@
        ]
       }
      ],
-     "imports": {
-      "helper": {
-       "module": "./util.ts",
-       "imported": "helper"
-      },
-      "PI": {
-       "module": "./util.ts",
-       "imported": "PI"
-      }
-     }
+     "imports": [
+      [
+       "helper",
+       {
+        "module": "./util.ts",
+        "imported": "helper"
+       }
+      ],
+      [
+       "PI",
+       {
+        "module": "./util.ts",
+        "imported": "PI"
+       }
+      ]
+     ]
     },
     "src/util.ts": {
      "decls": [
@@ -3534,7 +3540,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -3816,7 +3822,7 @@
        "refs": []
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -4002,7 +4008,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -4482,6 +4488,143 @@
    }
   },
   {
+   "name": "proto_import_binding",
+   "tree": {
+    "name": "proto_import_binding",
+    "files": {
+     "lib.ts": "export function g() { return 1; }",
+     "use.ts": "import { g as __proto__ } from \"./lib.ts\";\nexport function f() { return __proto__(); }"
+    }
+   },
+   "unavailable": false,
+   "table": {
+    "use.ts": {
+     "decls": [
+      {
+       "name": "f",
+       "kind": "function",
+       "refs": [
+        "__proto__"
+       ]
+      }
+     ],
+     "imports": [
+      [
+       "__proto__",
+       {
+        "module": "./lib.ts",
+        "imported": "g"
+       }
+      ]
+     ]
+    },
+    "lib.ts": {
+     "decls": [
+      {
+       "name": "g",
+       "kind": "function",
+       "refs": []
+      }
+     ],
+     "imports": []
+    }
+   },
+   "built": {
+    "level": "symbol",
+    "nodes": [
+     {
+      "id": "lib.ts#g",
+      "name": "g",
+      "kind": "function",
+      "trust": "trusted",
+      "count": 1
+     },
+     {
+      "id": "use.ts#f",
+      "name": "f",
+      "kind": "function",
+      "trust": "trusted",
+      "count": 1
+     }
+    ],
+    "edges": [
+     {
+      "from": "use.ts#f",
+      "to": "lib.ts#g",
+      "relation": "references"
+     }
+    ],
+    "root": "<ROOT>",
+    "fileCount": 2,
+    "symbolCount": 2,
+    "edgeCount": 1,
+    "updatedAt": 1700000000000
+   },
+   "ingested": {
+    "level": "symbol",
+    "nodes": [
+     {
+      "id": "lib.ts#g",
+      "name": "g",
+      "kind": "function",
+      "trust": "trusted",
+      "count": 1
+     },
+     {
+      "id": "use.ts#f",
+      "name": "f",
+      "kind": "function",
+      "trust": "trusted",
+      "count": 1
+     }
+    ],
+    "edges": [
+     {
+      "from": "use.ts#f",
+      "to": "lib.ts#g",
+      "relation": "references"
+     }
+    ],
+    "root": "<ROOT>",
+    "fileCount": 2,
+    "symbolCount": 2,
+    "edgeCount": 1,
+    "updatedAt": 1700000000000
+   },
+   "persistedText": "{\"level\":\"symbol\",\"nodes\":[{\"id\":\"use.ts#f\",\"name\":\"f\",\"kind\":\"function\",\"trust\":\"trusted\",\"count\":1},{\"id\":\"lib.ts#g\",\"name\":\"g\",\"kind\":\"function\",\"trust\":\"trusted\",\"count\":1}],\"edges\":[{\"from\":\"use.ts#f\",\"to\":\"lib.ts#g\",\"relation\":\"references\"}],\"root\":\"<ROOT>\",\"fileCount\":2,\"symbolCount\":2,\"edgeCount\":1,\"updatedAt\":1700000000000}",
+   "loaded": {
+    "level": "symbol",
+    "nodes": [
+     {
+      "id": "lib.ts#g",
+      "name": "g",
+      "kind": "function",
+      "trust": "trusted",
+      "count": 1
+     },
+     {
+      "id": "use.ts#f",
+      "name": "f",
+      "kind": "function",
+      "trust": "trusted",
+      "count": 1
+     }
+    ],
+    "edges": [
+     {
+      "from": "use.ts#f",
+      "to": "lib.ts#g",
+      "relation": "references"
+     }
+    ],
+    "root": "<ROOT>",
+    "fileCount": 2,
+    "symbolCount": 2,
+    "edgeCount": 1,
+    "updatedAt": 1700000000000
+   }
+  },
+  {
    "name": "import_forms",
    "tree": {
     "name": "import_forms",
@@ -4513,28 +4656,43 @@
        ]
       }
      ],
-     "imports": {
-      "dflt": {
-       "module": "./lib.ts",
-       "imported": "default"
-      },
-      "ns": {
-       "module": "./lib.ts",
-       "imported": "*"
-      },
-      "renamed": {
-       "module": "./lib",
-       "imported": "named"
-      },
-      "other": {
-       "module": "./lib",
-       "imported": "other"
-      },
-      "ext": {
-       "module": "pkg",
-       "imported": "default"
-      }
-     }
+     "imports": [
+      [
+       "dflt",
+       {
+        "module": "./lib.ts",
+        "imported": "default"
+       }
+      ],
+      [
+       "ns",
+       {
+        "module": "./lib.ts",
+        "imported": "*"
+       }
+      ],
+      [
+       "renamed",
+       {
+        "module": "./lib",
+        "imported": "named"
+       }
+      ],
+      [
+       "other",
+       {
+        "module": "./lib",
+        "imported": "other"
+       }
+      ],
+      [
+       "ext",
+       {
+        "module": "pkg",
+        "imported": "default"
+       }
+      ]
+     ]
     },
     "lib.ts": {
      "decls": [
@@ -4556,7 +4714,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -4783,12 +4941,15 @@
        ]
       }
      ],
-     "imports": {
-      "a": {
-       "module": "./a",
-       "imported": "a"
-      }
-     }
+     "imports": [
+      [
+       "a",
+       {
+        "module": "./a",
+        "imported": "a"
+       }
+      ]
+     ]
     },
     "a.ts": {
      "decls": [
@@ -4800,12 +4961,15 @@
        ]
       }
      ],
-     "imports": {
-      "b": {
-       "module": "./b",
-       "imported": "b"
-      }
-     }
+     "imports": [
+      [
+       "b",
+       {
+        "module": "./b",
+        "imported": "b"
+       }
+      ]
+     ]
     }
    },
    "built": {
@@ -4977,7 +5141,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -5273,7 +5437,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -5485,7 +5649,7 @@
        "refs": []
       }
      ],
-     "imports": {}
+     "imports": []
     },
     "m.mjs": {
      "decls": [
@@ -5497,12 +5661,15 @@
        ]
       }
      ],
-     "imports": {
-      "c": {
-       "module": "./c.cjs",
-       "imported": "c"
-      }
-     }
+     "imports": [
+      [
+       "c",
+       {
+        "module": "./c.cjs",
+        "imported": "c"
+       }
+      ]
+     ]
     },
     "w.jsx": {
      "decls": [
@@ -5514,7 +5681,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     },
     "v.tsx": {
      "decls": [
@@ -5527,12 +5694,15 @@
        ]
       }
      ],
-     "imports": {
-      "w": {
-       "module": "./w.jsx",
-       "imported": "w"
-      }
-     }
+     "imports": [
+      [
+       "w",
+       {
+        "module": "./w.jsx",
+        "imported": "w"
+       }
+      ]
+     ]
     }
    },
    "built": {
@@ -5709,12 +5879,15 @@
        ]
       }
      ],
-     "imports": {
-      "idx": {
-       "module": "./pkg",
-       "imported": "idx"
-      }
-     }
+     "imports": [
+      [
+       "idx",
+       {
+        "module": "./pkg",
+        "imported": "idx"
+       }
+      ]
+     ]
     },
     "pkg/deep/x.ts": {
      "decls": [
@@ -5727,16 +5900,22 @@
        ]
       }
      ],
-     "imports": {
-      "idx": {
-       "module": "..",
-       "imported": "idx"
-      },
-      "i2": {
-       "module": "../index",
-       "imported": "idx"
-      }
-     }
+     "imports": [
+      [
+       "idx",
+       {
+        "module": "..",
+        "imported": "idx"
+       }
+      ],
+      [
+       "i2",
+       {
+        "module": "../index",
+        "imported": "idx"
+       }
+      ]
+     ]
     },
     "pkg/index.ts": {
      "decls": [
@@ -5746,7 +5925,7 @@
        "refs": []
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -5903,16 +6082,22 @@
        ]
       }
      ],
-     "imports": {
-      "n": {
-       "module": "../node_modules/x/index.ts",
-       "imported": "n"
-      },
-      "z": {
-       "module": "zod",
-       "imported": "default"
-      }
-     }
+     "imports": [
+      [
+       "n",
+       {
+        "module": "../node_modules/x/index.ts",
+        "imported": "n"
+       }
+      ],
+      [
+       "z",
+       {
+        "module": "zod",
+        "imported": "default"
+       }
+      ]
+     ]
     }
    },
    "built": {
@@ -6028,7 +6213,7 @@
        "refs": []
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -6251,7 +6436,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     }
    },
    "built": {
@@ -6442,7 +6627,7 @@
        ]
       }
      ],
-     "imports": {}
+     "imports": []
     },
     "t.ts": {
      "decls": [
@@ -6464,12 +6649,15 @@
        ]
       }
      ],
-     "imports": {
-      "Opts": {
-       "module": "./o.ts",
-       "imported": "Opts"
-      }
-     }
+     "imports": [
+      [
+       "Opts",
+       {
+        "module": "./o.ts",
+        "imported": "Opts"
+       }
+      ]
+     ]
     }
    },
    "built": {
@@ -18296,6 +18484,18 @@
    {
     "in": 0.5,
     "out": "under a minute"
+   },
+   {
+    "in": 1e+27,
+    "out": "about 1.6666666666666666e+22 min"
+   },
+   {
+    "in": 1e+30,
+    "out": "about 1.6666666666666667e+25 min"
+   },
+   {
+    "in": 1e+300,
+    "out": "about 1.6666666666666668e+295 min"
    }
   ],
   "cpu_busy": [
@@ -18979,6 +19179,83 @@
      "b": "1.2.3-x\n.z"
     },
     "out": -1
+   },
+   {
+    "in": {
+     "a": "1.--2.0",
+     "b": "1.0.0"
+    },
+    "out": -1
+   },
+   {
+    "in": {
+     "a": "1.0.0",
+     "b": "1.--2.0"
+    },
+    "out": 1
+   },
+   {
+    "in": {
+     "a": "-+1",
+     "b": "0"
+    },
+    "out": 0
+   },
+   {
+    "in": {
+     "a": "-+1",
+     "b": "-1"
+    },
+    "out": 1
+   },
+   {
+    "in": {
+     "a": "+-1",
+     "b": "1"
+    },
+    "out": -1
+   },
+   {
+    "in": {
+     "a": "--2",
+     "b": "2"
+    },
+    "out": -1
+   },
+   {
+    "in": {
+     "a": "1.+-2.0",
+     "b": "1.0.0"
+    },
+    "out": 0
+   },
+   {
+    "in": {
+     "a": "0x200000000000011",
+     "b": "0x200000000000010"
+    },
+    "out": 1
+   },
+   {
+    "in": {
+     "a": "0x200000000000011",
+     "b": "0x200000000000012"
+    },
+    "out": 0
+   },
+   {
+    "in": {
+     "a": "0x20000000000001",
+     "b": "0x20000000000002"
+    },
+    "out": -1
+   },
+   {
+    "in": {
+     "a": "1.0.0-111111111111111111111111",
+     "b": "1.0.0-a"
+    },
+    "out": -1
    }
   ],
   "scripts": [
@@ -19251,6 +19528,38 @@
      true,
      false,
      "2.10.0"
+    ]
+   },
+   {
+    "in": {
+     "start": 1000000,
+     "ops": [
+      [
+       "offerPending",
+       "1.0.0-10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      [
+       "offerPending",
+       "1.0.0-20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      [
+       "pending"
+      ],
+      [
+       "offerPending",
+       "1.0.0-30000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      [
+       "pending"
+      ]
+     ]
+    },
+    "out": [
+     true,
+     true,
+     "1.0.0-20000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     true,
+     "1.0.0-30000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
     ]
    },
    {
@@ -22507,6 +22816,34 @@
       "track": null,
       "paths": []
      }
+    }
+   },
+   {
+    "in": {
+     "argv": [
+      "add",
+      "\\\\?\\C:\\ws\\..\\..\\x"
+     ],
+     "cwd": "C:\\ws",
+     "workspace": "C:\\ws"
+    },
+    "out": {
+     "ok": false,
+     "reason": "\\\\?\\C:\\ws\\..\\..\\x is outside the workspace, and git here runs with your full file access"
+    }
+   },
+   {
+    "in": {
+     "argv": [
+      "add",
+      "\\\\.\\C:\\ws\\..\\..\\x"
+     ],
+     "cwd": "C:\\ws",
+     "workspace": "C:\\ws"
+    },
+    "out": {
+     "ok": false,
+     "reason": "\\\\.\\C:\\ws\\..\\..\\x is outside the workspace, and git here runs with your full file access"
     }
    }
   ],

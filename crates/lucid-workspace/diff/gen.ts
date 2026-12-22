@@ -128,15 +128,15 @@ function refsOf(node: any, ownName: string): string[] {
 }
 function parseTable(rel: string, content: string) {
   const sf = ts.createSourceFile(rel, content, ts.ScriptTarget.Latest, true, scriptKind(rel));
-  const imports: Record<string, { module: string; imported: string }> = {};
+  const imports = new Map<string, { module: string; imported: string }>();
   const decls: { name: string; kind: string; refs: string[] }[] = [];
   for (const st of sf.statements) {
     if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
       const mod = st.moduleSpecifier.text; const b = st.importClause;
-      if (b?.name) imports[b.name.text] = { module: mod, imported: "default" };
+      if (b?.name) imports.set(b.name.text, { module: mod, imported: "default" });
       const nb = b?.namedBindings;
-      if (nb && ts.isNamespaceImport(nb)) imports[nb.name.text] = { module: mod, imported: "*" };
-      if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) imports[e.name.text] = { module: mod, imported: (e.propertyName ?? e.name).text };
+      if (nb && ts.isNamespaceImport(nb)) imports.set(nb.name.text, { module: mod, imported: "*" });
+      if (nb && ts.isNamedImports(nb)) for (const e of nb.elements) imports.set(e.name.text, { module: mod, imported: (e.propertyName ?? e.name).text });
       continue;
     }
     const add = (name: string, kind: string, node: any) => decls.push({ name, kind, refs: refsOf(node, name) });
@@ -153,13 +153,14 @@ function parseTable(rel: string, content: string) {
       add(d.name.text, isFn ? "function" : "const", st);
     }
   }
-  return { decls, imports };
+  return { decls, imports: [...imports] };
 }
 const symTrees: (Tree & { unavailable?: boolean })[] = [
   { name: "ts_fixture", files: { "src/util.ts": "export function helper() { return 1; }\nexport const PI = 3.14;\nexport class Box { open() { return helper(); } }", "src/app.ts": 'import { helper, PI } from "./util.ts";\nexport function run() { return helper() + PI; }\nfunction local() { return run(); }\nexport interface Opts { x: number }' } },
   { name: "unavailable_compiler", unavailable: true, files: { "a.ts": "export const a = 1;" } },
   { name: "empty" },
   { name: "kinds", files: { "k.ts": "export enum E { A, B }\nexport type T = E | string;\nexport interface I { e: E }\nexport const arrow = () => helper();\nexport const fe = function () { return arrow(); };\nconst plain = 5;\nfunction helper() { return plain; }\nclass C { get g() { return plain; } set g(v) { helper(); } static s() { return new C(); } constructor() { helper(); } }\nconst { destructured } = { destructured: 1 };\nlet a = 1, b = a;" } },
+  { name: "proto_import_binding", files: { "lib.ts": "export function g() { return 1; }", "use.ts": 'import { g as __proto__ } from "./lib.ts";\nexport function f() { return __proto__(); }' } },
   { name: "import_forms", files: { "lib.ts": "export default function dflt() { return 1; }\nexport const named = 2;\nexport function other() { return named; }", "use.ts": 'import dflt, * as ns from "./lib.ts";\nimport { named as renamed, other } from "./lib";\nimport ext from "pkg";\nexport function f() { return dflt() + renamed + other() + ns.named + ext; }\nexport function g() { return ns; }' } },
   { name: "cycle_cross_file", files: { "a.ts": 'import { b } from "./b";\nexport function a() { return b(); }', "b.ts": 'import { a } from "./a";\nexport function b() { return a(); }' } },
   { name: "overloads_and_dups", files: { "o.ts": "export function o(a: string): string;\nexport function o(a: number): number;\nexport function o(a: any) { return a; }\nvar dup = 1;\nfunction dup2() {}\nconst dup3 = 1; function useAll() { return [o, dup, dup2, dup3]; }" } },
@@ -257,7 +258,7 @@ const up_out = {
     seq(W, 5000, [["download", 1, 900, 5000, 0], ["download", 2, 900, 5500, 0], ["download", 3, 900, 6500, 0], ["download", 4, 900, 7500, 0], ["download", 5, 900, 8500, 0], ["download", 6, 900, 10000, 1]]),
     seq({ download: 1e9, verify: 5e8, ready: 0 }, 0, [["download", 3e8, 1e9, 1000, 0], ["verify", 1e8, 5e8, 2000, 0], ["verify", 2.5e8, 5e8, 3000.5, 0]]),
   ],
-  eta_text: [0, 1, 999.5, 30000, 59000, 59999, 59999.999, 60000, 60001, 89999, 90000, 150000, 170000, 180000, 190000, 600000, 3600000, 5400000, 1e9, -1, -60000, 0.5].map((ms) => rec(ms, up.etaText(ms))),
+  eta_text: [0, 1, 999.5, 30000, 59000, 59999, 59999.999, 60000, 60001, 89999, 90000, 150000, 170000, 180000, 190000, 600000, 3600000, 5400000, 1e9, -1, -60000, 0.5, 1e27, 1e30, 1e300].map((ms) => rec(ms, up.etaText(ms))),
   cpu_busy: ((): Rec[] => {
     const c = (user: number, sys: number, idle: number, nice = 0, irq = 0) => ({ times: { user, nice, sys, idle, irq } });
     const cases: [any[], any[]][] = [
@@ -287,7 +288,7 @@ const us_out = {
   compare_versions: ((): Rec[] => {
     const pairs: [string, string][] = [["1.0.0-alpha", "1.0.0-alpha.1"], ["1.0.0-alpha.1", "1.0.0-alpha.beta"], ["1.0.0-alpha.beta", "1.0.0-beta"], ["1.0.0-beta", "1.0.0-beta.2"], ["1.0.0-beta.2", "1.0.0-beta.11"], ["1.0.0-beta.11", "1.0.0-rc.1"], ["1.0.0-rc.1", "1.0.0"], ["2.9.0", "2.10.0"], ["1", "1.0.1"], ["1", "1.0.0"],
       ["v1.2.3", "1.2.3"], ["1.2.3+build5", "1.2.3+other"], ["1.2.3-beta+x", "1.2.3-beta"], ["1.a.3", "1.0.3"], ["", "0"], ["1.2.3-", "1.2.3"], ["1.2.3-a-b", "1.2.3-a-c"], ["1.5e1.0", "1.50.0"], ["1.0x10.0", "1.16.0"], ["2.8.1-beta.3", "2.8.1"], ["2.7.2-beta.7", "2.8.1"],
-      ["10.0.0", "9.99.99"], ["1.2", "1.2.0.0"], ["1.2.0.1", "1.2"], ["01.02.03", "1.2.3"], ["1.2.3", "1.2.3-0"], ["1.2.3-0", "1.2.3-a"], ["1.2.3-1.2", "1.2.3-1.10"], ["1.2.3-a.b", "1.2.3-a"], ["1.2.3-A", "1.2.3-a"], ["vv1.0.0", "1.0.0"], ["1.0.0 ", "1.0.0"], [" 1.0.0", "1.0.0"], ["1.-1.0", "1.0.0"], ["1..2", "1.0.2"], ["1.2.3-\u00e9", "1.2.3-z"], ["1.1e400.0", "1.0.0"], ["+", ""], ["-", ""], ["1.2.3-+x", "1.2.3"], ["1e1", "10"], ["0b11", "3"], ["0o7", "7"], [".5", "0.5"], ["1.2.3-x\n.y", "1.2.3-x\n.z"]];
+      ["10.0.0", "9.99.99"], ["1.2", "1.2.0.0"], ["1.2.0.1", "1.2"], ["01.02.03", "1.2.3"], ["1.2.3", "1.2.3-0"], ["1.2.3-0", "1.2.3-a"], ["1.2.3-1.2", "1.2.3-1.10"], ["1.2.3-a.b", "1.2.3-a"], ["1.2.3-A", "1.2.3-a"], ["vv1.0.0", "1.0.0"], ["1.0.0 ", "1.0.0"], [" 1.0.0", "1.0.0"], ["1.-1.0", "1.0.0"], ["1..2", "1.0.2"], ["1.2.3-\u00e9", "1.2.3-z"], ["1.1e400.0", "1.0.0"], ["+", ""], ["-", ""], ["1.2.3-+x", "1.2.3"], ["1e1", "10"], ["0b11", "3"], ["0o7", "7"], [".5", "0.5"], ["1.2.3-x\n.y", "1.2.3-x\n.z"], ["1.--2.0", "1.0.0"], ["1.0.0", "1.--2.0"], ["-+1", "0"], ["-+1", "-1"], ["+-1", "1"], ["--2", "2"], ["1.+-2.0", "1.0.0"], ["0x200000000000011", "0x200000000000010"], ["0x200000000000011", "0x200000000000012"], ["0x20000000000001", "0x20000000000002"], ["1.0.0-111111111111111111111111", "1.0.0-a"]];
     return pairs.map(([a, b]) => rec({ a, b }, us.compareVersions(a, b)));
   })(),
   scripts: [
@@ -297,6 +298,7 @@ const us_out = {
     script([["shouldCheck", "timer"], ["nextCheckInMs"], ["advance", 100 * H], ["shouldCheck", "timer"], ["nextCheckInMs"]]),
     script([["noteChecked"], ["nextCheckInMs"], ["advance", H], ["nextCheckInMs"], ["advance", 10 * H], ["nextCheckInMs"], ["shouldCheck", "timer"]]),
     script([["pending"], ["offerPending", "2.7.2-beta.7"], ["pending"], ["offerPending", "2.8.1"], ["offerPending", "2.8.1"], ["offerPending", "2.7.2-beta.7"], ["offerPending", "2.8.1-beta.3"], ["pending"], ["offerPending", "2.9.0"], ["offerPending", "2.10.0"], ["offerPending", "2.9.9"], ["pending"]]),
+    script([["offerPending", "1.0.0-1" + "0".repeat(400)], ["offerPending", "1.0.0-2" + "0".repeat(400)], ["pending"], ["offerPending", "1.0.0-3" + "0".repeat(400)], ["pending"]]),
     script([["offerPending", "v2.0.0"], ["offerPending", "2.0.0"], ["pending"], ["offerPending", "2.0.1-rc.1"], ["pending"]]),
     script([["canPrompt"], ["promptOpened"], ["canPrompt"], ["canPrompt", true], ["promptClosed", "dismiss"], ["canPrompt"]]),
     script([["downloadStarted"], ["canPrompt"], ["canPrompt", true], ["downloadEnded"], ["canPrompt"]]),
@@ -328,7 +330,7 @@ const argvs: [string[], string?, string?][] = [
   [["push", "-u", "origin", "feature"]], [["push", "-u"]], [["push", "-fu", "origin"]], [["push", "--set-upstream"]], [["push", "--set-upstream", "-o", "ci.skip", "origin", "feat:dev"]], [["push", "--set-upstream", "origin", "a:b"]], [["push", "-ou", "origin"]], [["push", "origin"]], [["push", "-u", "--repo", "x", "origin", "main"]], [["push", "-u", "origin", "HEAD", "+x:y"]],
   [["checkout", "-b", "x", "origin/x"]], [["checkout", "--track", "origin/foo"]], [["checkout", "-t", "refs/remotes/up/dev"]], [["checkout", "--track"]], [["checkout", "--", "file"]], [["checkout", "a", "b"]], [["checkout", "--no-track", "-b", "q"]], [["checkout", "-B", "r", "origin/r"]], [["checkout", "main"]], [["checkout", "--track=direct", "origin/z"]],
   [["switch", "feature"]], [["switch", "-c", "y", "--no-track", "origin/y"]], [["switch", "-c", "n"]], [["switch", "--track", "origin/foo"]], [["switch", "--create", "k", "origin/k"]], [["switch", "-"]], [["switch", "--force-create", "f"]], [["switch", "-C"]], [["checkout", "-b"]],
-  [["diff"]], [["rev-parse", "HEAD"]], [["ls-remote", "origin"]], [["init"]], [["status"], `${WS}\\sub\\deep`], [["status"], "C:\\Users\\U\\other"], [["status"], "relative"], [["add", "x"], `${WS}\\..\\ws\\a`],
+  [["diff"]], [["rev-parse", "HEAD"]], [["ls-remote", "origin"]], [["init"]], [["status"], `${WS}\\sub\\deep`], [["status"], "C:\\Users\\U\\other"], [["status"], "relative"], [["add", "x"], `${WS}\\..\\ws\\a`], [["add", "\\\\?\\C:\\ws\\..\\..\\x"], "C:\\ws", "C:\\ws"], [["add", "\\\\.\\C:\\ws\\..\\..\\x"], "C:\\ws", "C:\\ws"],
 ];
 const gb_out: any = {};
 gb_out.plan_git_call = argvs.map(([argv, cwd, ws2]) => { const c = cwd ?? WS, w = ws2 ?? WS; const r = gb.planGitCall(argv, c, w); return rec({ argv, cwd: c, workspace: w }, r.ok ? { ok: true, plan: r.plan } : r); });

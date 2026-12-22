@@ -298,7 +298,17 @@ fn diff_symbol_graph_build_ingest_load() {
     for c in trees {
         let name = st(&c["name"]);
         let (t, root) = build(&c["tree"]);
-        let table = c["table"].as_object().unwrap().clone();
+        // TS emits `imports` as Map entries (later binding wins); fold into an object here.
+        let mut table = c["table"].as_object().unwrap().clone();
+        for v in table.values_mut() {
+            let entries = v["imports"].as_array().unwrap().clone();
+            v["imports"] = Value::Object(
+                entries
+                    .iter()
+                    .map(|e| (e[0].as_str().unwrap().to_string(), e[1].clone()))
+                    .collect(),
+            );
+        }
         let parse = |rel: &str, _content: &str| {
             table
                 .get(rel)

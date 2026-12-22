@@ -306,3 +306,48 @@ fn char_update_schedule_timer_before_any_check_even_after_time_passes_and_manual
     assert!(s.should_check(Timer));
     assert_eq!(s.next_check_in_ms(), 0);
 }
+
+// ---- characterization: JS `Number()` corners (verified against desktop/update_schedule.ts with bun) ----
+
+#[test]
+fn char_update_schedule_compare_versions_stacked_signs() {
+    // TS splits the prerelease at the FIRST "-", so stacked signs land in a prerelease/empty core (verified with bun):
+    // "1.--2.0" is 1.0 with prerelease "-2.0" (below 1.0.0).
+    assert_eq!(compare_versions("1.--2.0", "1.0.0"), -1);
+    assert_eq!(compare_versions("1.0.0", "1.--2.0"), 1);
+    assert_eq!(compare_versions("-+1", "0"), 0);
+    assert_eq!(compare_versions("-+1", "-1"), 1);
+    assert_eq!(compare_versions("+-1", "1"), -1);
+    assert_eq!(compare_versions("--2", "2"), -1);
+    assert_eq!(compare_versions("1.+-2.0", "1.0.0"), 0);
+}
+
+#[test]
+fn char_update_schedule_compare_versions_hex_beyond_2_pow_53_rounds_once() {
+    // JS parses hex exactly then rounds once: 0x200000000000011 == 2^57+32, 0x...012 == 2^57+32.
+    assert_eq!(
+        compare_versions("0x200000000000011", "0x200000000000010"),
+        1
+    );
+    assert_eq!(
+        compare_versions("0x200000000000011", "0x200000000000012"),
+        0
+    );
+    assert_eq!(compare_versions("0x20000000000001", "0x20000000000002"), -1);
+}
+
+#[test]
+fn char_update_schedule_offer_pending_with_nan_prerelease_order_replaces_pending() {
+    // Two overflowing digit-only ids compare NaN in TS; `NaN <= 0` is false so the offer replaces pending.
+    let t = Rc::new(Cell::new(0i64));
+    let c = t.clone();
+    let mut s = UpdateSchedule::new(move || c.get());
+    let a = format!("1.0.0-1{}", "0".repeat(400));
+    let b = format!("1.0.0-2{}", "0".repeat(400));
+    let d = format!("1.0.0-3{}", "0".repeat(400));
+    assert!(s.offer_pending(&a));
+    assert!(s.offer_pending(&b));
+    assert_eq!(s.pending(), Some(b.as_str()));
+    assert!(s.offer_pending(&d));
+    assert_eq!(s.pending(), Some(d.as_str()));
+}

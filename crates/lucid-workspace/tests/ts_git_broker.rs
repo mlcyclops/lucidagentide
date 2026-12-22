@@ -1143,3 +1143,17 @@ fn char_git_broker_prototype_names_are_refused_unlike_ts() {
         );
     }
 }
+
+// ---- characterization: win32 device-path prefixes never escape the workspace via `..` ----
+
+#[test]
+fn char_git_broker_device_paths_with_dotdot_are_outside_the_workspace() {
+    for p in [r"\\?\C:\ws\..\..\x", r"\\.\C:\ws\..\..\x"] {
+        assert_eq!(arg_path(p, r"C:\ws").as_deref(), Some(p), "{p}");
+        let r = plan_in(&["add", p], r"C:\ws");
+        assert_eq!(
+            r.unwrap_err(),
+            format!("{p} is outside the workspace, and git here runs with your full file access")
+        );
+    }
+}

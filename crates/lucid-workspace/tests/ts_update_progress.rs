@@ -430,3 +430,15 @@ fn char_update_progress_cpu_busy_edges() {
     };
     close(cpu_busy(&[a], &[b]), 0.5);
 }
+
+// ---- characterization: JS number formatting (verified with bun against desktop/update_progress.ts) ----
+
+#[test]
+fn char_update_progress_eta_text_uses_js_exponent_and_infinity_formatting() {
+    use lucid_workspace::update_progress::eta_text;
+    assert_eq!(eta_text(1e27), "about 1.6666666666666666e+22 min");
+    assert_eq!(eta_text(1e30), "about 1.6666666666666667e+25 min");
+    assert_eq!(eta_text(1e300), "about 1.6666666666666668e+295 min");
+    assert_eq!(eta_text(6e26), "about 1e+22 min");
+    assert_eq!(eta_text(f64::INFINITY), "about Infinity min");
+}
