@@ -37,7 +37,8 @@ enum Key2 {
     Restore,
     Templates,
     TemplateUse,
-    Run,
+    /// A run or approval reply, tagged with the run it belongs to (`run_seq`).
+    Run(u64),
     Export,
     Share,
     N8n,
@@ -149,6 +150,12 @@ pub(super) struct Builder {
     form: sched::Form,
     inbox: Inbox,
     repaint: Option<egui::Context>,
+    /// The spec as of the last frame, to notice edits (`touch`).
+    baseline: Option<Value>,
+    /// Which run a result must belong to; moves on every agent switch.
+    run_seq: u64,
+    /// An automation to create once the save before it succeeds.
+    sched_pending: Option<Value>,
     /// A text field had focus last frame.
     text_focus: bool,
     /// The Timeout field's text while it is edited: (step id, text).
@@ -255,7 +262,7 @@ impl Builder {
             | Key2::Trace
             | Key2::History
             | Key2::Templates
-            | Key2::Run
+            | Key2::Run(_)
             | Key2::Approve => self.land_state(ctx, key, r),
             _ => self.land_toast(ctx, key, r),
         }
@@ -294,7 +301,7 @@ impl Builder {
                     {
                         self.trust = None;
                     }
-                    self.spec = Some(s);
+                    self.set_spec(s);
                 }
                 Ok(None) => self.fresh(),
                 Err(e) => self.load_error = Some(e),
@@ -304,7 +311,7 @@ impl Builder {
             }
             Key2::Restore => match r.map(|d| d.get("spec").cloned().filter(Value::is_object)) {
                 Ok(Some(s)) => {
-                    self.spec = Some(s);
+                    self.set_spec(s);
                     toast(
                         ctx,
                         Good,
@@ -323,17 +330,21 @@ impl Builder {
             Key2::TemplateUse => match r {
                 Ok(d) => {
                     if let Some(s) = d.get("spec").cloned().filter(Value::is_object) {
-                        self.spec = Some(s);
+                        self.set_spec(s);
                     }
-                    let label = text(&d, "trust_label");
-                    self.trust = (!label.is_empty() && label != "trusted")
-                        .then(|| (label.to_owned(), text(&d, "trust_reason").to_owned()));
+                    // `gatedAgentImport` answers `trustLabel` and `reason`; no label is untrusted.
+                    let label = Some(text(&d, "trustLabel"))
+                        .filter(|l| !l.is_empty())
+                        .unwrap_or("untrusted");
+                    self.trust = (label != "trusted")
+                        .then(|| (label.to_owned(), text(&d, "reason").to_owned()));
                     self.side = Side::None;
                     toast(ctx, Good, "Template loaded", "Review it before running.");
                 }
                 Err(e) => toast(ctx, Danger, "Template failed", e),
             },
-            Key2::Run => self.run_out = Some(r),
+            // A reply for an earlier run, or for an agent no longer shown, is dropped.
+            Key2::Run(seq) if seq == self.run_seq => self.run_out = Some(r),
             Key2::Approve => match r {
                 Ok(_) => {
                     self.trust = None;
@@ -362,17 +373,24 @@ impl Builder {
             Key2::Save => match r {
                 Ok(d) if d.get("saved").and_then(Value::as_bool) == Some(true) => {
                     toast(ctx, Good, "Agent saved", format!("\"{name}\""));
+                    if let Some(body) = self.sched_pending.take() {
+                        self.post(ctx, Key2::Automation, "/api/automations", &body);
+                    }
                 }
-                Ok(d) => toast(
-                    ctx,
-                    Danger,
-                    "Save failed",
-                    list(&d, "errors")
-                        .first()
-                        .and_then(Value::as_str)
-                        .unwrap_or("The server refused the spec."),
-                ),
-                Err(e) => toast(ctx, Danger, "Save failed", e),
+                Ok(d) => {
+                    self.sched_pending = None;
+                    let why = list(&d, "errors").first().and_then(Value::as_str);
+                    toast(
+                        ctx,
+                        Danger,
+                        "Save failed",
+                        why.unwrap_or("The server refused the spec."),
+                    );
+                }
+                Err(e) => {
+                    self.sched_pending = None;
+                    toast(ctx, Danger, "Save failed", e);
+                }
             },
             Key2::Export => export_toast(ctx, r),
             Key2::Share | Key2::N8n => {
@@ -447,9 +465,30 @@ impl Builder {
         }
     }
 
+    /// Shows another agent: an earlier run's result no longer applies to it.
+    fn set_spec(&mut self, s: Value) {
+        self.run_seq += 1;
+        self.run_out = None;
+        self.baseline = Some(s.clone());
+        self.spec = Some(s);
+    }
+
+    /// `markAbDirty`: an edit since last frame moves `updated_at`, which names the revision a
+    /// save writes, so two saves with an edit between keep both versions.
+    fn touch(&mut self) {
+        let Some(sp) = self.spec.as_mut() else { return };
+        if self.baseline.as_ref() == Some(sp) {
+            return;
+        }
+        let before = sp.get("updated_at").and_then(Value::as_i64).unwrap_or(0);
+        sp["updated_at"] = json!(now_ms().max(before + 1));
+        self.baseline = Some(sp.clone());
+    }
+
     fn fresh(&mut self) {
         self.nonce += 1;
-        self.spec = Some(spec::new_spec("New agent", now_ms(), self.nonce));
+        let s = spec::new_spec("New agent", now_ms(), self.nonce);
+        self.set_spec(s);
     }
 
     fn open_side(&mut self, ctx: &AreaCtx<'_>, side: Side) {
@@ -561,6 +600,7 @@ impl Builder {
     /// Draws the panel; Esc (with no flyout open) or Back sets `open` to false.
     pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.repaint = Some(ui.ctx().clone());
+        self.touch();
         self.land(ctx);
         if !self.asked {
             self.asked = true;
@@ -781,9 +821,12 @@ impl Builder {
                                 ),
                             ] {
                                 if tooltip(ui.button(label), tip).clicked() {
+                                    // The card goes at once: the engine reuses the run id for the
+                                    // next checkpoint, so a second press would answer an unseen one.
+                                    self.run_out = None;
                                     self.post(
                                         ctx,
-                                        Key2::Run,
+                                        Key2::Run(self.run_seq),
                                         "/api/agent/run/approve",
                                         &json!({ "runId": run_id, "approve": approve }),
                                     );
@@ -1220,11 +1263,12 @@ impl Builder {
             return;
         }
         ui.label("Task each run");
-        ui.add(
+        let task = ui.add(
             TextEdit::multiline(&mut self.sched_task)
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
+        named(ui, &task, "Task each run");
         ui.horizontal(|ui| {
             ui.label("Cadence");
             let cb = egui::ComboBox::from_id_salt("ab-sched-kind")
@@ -1267,7 +1311,11 @@ impl Builder {
                 json!({ "kind": "interval", "everyMin": v.parse::<f64>().ok().map(f64::round) })
             };
             let body = json!({ "goal": format!("Run agent: {name}"), "cadence": cadence, "kind": "agent", "agentSpecId": id, "agentPrompt": prompt });
-            self.post(ctx, Key2::Automation, "/api/automations", &body);
+            // The automation runs the saved spec, so the one on screen is saved first and the
+            // schedule is created only once that save succeeds.
+            self.sched_pending = Some(body);
+            let spec = self.spec.clone().unwrap_or_default();
+            self.post(ctx, Key2::Save, "/api/agent", &json!({ "spec": spec }));
         }
     }
 
@@ -1342,13 +1390,14 @@ impl Builder {
     fn run_side(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
         ui.label(RichText::new("Run agent").strong());
         ui.label("Task for the agent");
-        ui.add(
+        let task = ui.add(
             TextEdit::multiline(&mut self.run_task)
                 .hint_text("e.g. What is the capital of France?")
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
-        let running = self.busy.contains(&Key2::Run);
+        named(ui, &task, "Task for the agent");
+        let running = self.busy.iter().any(|k| matches!(k, Key2::Run(_)));
         if tooltip(
             ui.add_enabled(!running, Button::new("Run agent")),
             "Run this agent on the task",
@@ -1369,7 +1418,7 @@ impl Builder {
                 // composer model state).
                 self.post(
                     ctx,
-                    Key2::Run,
+                    Key2::Run(self.run_seq),
                     "/api/agent/run",
                     &json!({ "spec": sp, "prompt": task }),
                 );
