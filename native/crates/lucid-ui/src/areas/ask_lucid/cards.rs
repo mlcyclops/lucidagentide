@@ -445,6 +445,7 @@ enum Step {
     ArchiveRead,
     ArchiveSave,
     ResultWindow,
+    Pref,
     Edit,
 }
 
@@ -500,7 +501,23 @@ fn start(a: &Action, model: Option<&str>, images: &[String], ctx: &AreaCtx<'_>) 
                         json!({"setting": setting}),
                     )
                 }
-                // ponytail: these live in the renderer's localStorage, which has no Rust store yet.
+                // The engine-kept prefs (`ui_pref_keys.ts`), written as `setSeasonPref` and
+                // `setSuggestEnabled` write them; null removes the key.
+                // quirk: a holiday theme id is not checked against the app's list here (no list in
+                // Rust); the engine checks its shape.
+                "season.follow" | "season.theme" | "suggest.enabled" => {
+                    let (pref, v) = match key {
+                        "season.follow" => ("lucid.season.auto", (value == "on").then_some("1")),
+                        "season.theme" => ("lucid.season.pick", (value != "none").then_some(value)),
+                        _ => ("lucid.suggest.enabled", (value == "off").then_some("0")),
+                    };
+                    call(
+                        Step::Pref,
+                        "/api/ui/prefs",
+                        json!({"key": pref, "value": v}),
+                    )
+                }
+                // ponytail: theme and mini.presence live in the renderer's localStorage, no Rust store yet.
                 _ => Next::Done(fail(format!(
                     "{} cannot be changed from here yet. Change it in Settings.",
                     setting_label(key)
@@ -613,6 +630,11 @@ fn advance(a: &Action, step: Step, r: Result<String, EngineError>, ctx: &AreaCtx
             setting_done()
         } else {
             fail("The archive rule could not be saved.")
+        }),
+        Step::Pref => Next::Done(if d.is_some() {
+            setting_done()
+        } else {
+            fail(format!("{} could not be saved.", setting_label(a.p("key"))))
         }),
         Step::ResultWindow => Next::Done(if d.is_some() {
             setting_done()

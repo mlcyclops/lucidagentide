@@ -18,7 +18,7 @@ use lucid_ui::areas::ask_lucid::cards::{
     self, Action, Cards, ImageState, Kind, NO_IMAGE_MODEL_LINE, Risk, details, dropped_line,
     image_for_action, image_state,
 };
-use lucid_ui::areas::ask_lucid::wire::parse_answer;
+use lucid_ui::areas::ask_lucid::wire::{Reply, parse_answer};
 use lucid_ui::areas::{
     AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
 };
@@ -444,9 +444,22 @@ struct Alone {
 }
 
 fn alone(engine: Fake, palette: &'static Palette, size: Vec2) -> Harness<'static, Alone> {
-    let reply = parse_answer(&body("edit_image")).reply.expect("reply");
+    alone_with(
+        &parse_answer(&body("edit_image")).reply.expect("reply"),
+        engine,
+        palette,
+        size,
+    )
+}
+
+fn alone_with(
+    reply: &Reply,
+    engine: Fake,
+    palette: &'static Palette,
+    size: Vec2,
+) -> Harness<'static, Alone> {
     let app = Alone {
-        cards: Cards::new(&reply, vec![PNG.to_owned()]).expect("cards"),
+        cards: Cards::new(reply, vec![PNG.to_owned()]).expect("cards"),
         engine,
         requests: Requests::default(),
         palette,
@@ -547,4 +560,46 @@ fn evidence_snapshots() {
         }
     }
     results.unwrap();
+}
+
+#[test]
+fn ui_pref_settings_post_engine_prefs() {
+    let set = |key: &str, value: &str| json!({"id": "a1", "kind": "set_setting", "label": "Set", "why": "", "risk": "setting", "params": {"key": key, "value": value}});
+    let reply = Reply {
+        actions: vec![
+            set("season.follow", "off"),
+            set("season.theme", "halloween"),
+            set("suggest.enabled", "off"),
+            set("theme", "dark"),
+        ],
+        ..Reply::default()
+    };
+    let fake = Fake::default().data("/api/ui/prefs", &json!({"prefs": {}}));
+    let mut h = alone_with(&reply, fake, theme::lucid_dark(), WIDE);
+    for _ in 0..4 {
+        click_nth(&mut h, "Confirm", 0);
+    }
+    let bodies: Vec<Json> = h
+        .state()
+        .engine
+        .after_ask()
+        .into_iter()
+        .map(|c| c.2)
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"key": "lucid.season.auto", "value": null}),
+            json!({"key": "lucid.season.pick", "value": "halloween"}),
+            json!({"key": "lucid.suggest.enabled", "value": "0"})
+        ]
+    );
+    assert!(has(
+        &h,
+        "Holiday theme is now halloween. You can change it back in Settings."
+    ));
+    assert!(has(
+        &h,
+        "Color theme cannot be changed from here yet. Change it in Settings."
+    ));
 }
