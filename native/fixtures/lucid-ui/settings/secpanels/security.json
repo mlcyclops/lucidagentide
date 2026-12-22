@@ -1,0 +1,65 @@
+{
+  "ok": true,
+  "data": {
+    "findings": [],
+    "sandbox": {
+      "state": {
+        "backend": "appcontainer",
+        "isolated": true,
+        "disclosed": false,
+        "platform": "linux",
+        "execBlocked": null,
+        "proxied": true,
+        "at": "t"
+      },
+      "egressBlocks": [
+        {
+          "host": "evil.example",
+          "channel": "dns",
+          "type": "txt",
+          "reason": "not in egress policy",
+          "at": "t"
+        }
+      ],
+      "grants": [
+        {
+          "path": "C:\\Users\\a\\Data",
+          "mode": "rx",
+          "grantedAt": "2026-11-02T10:00:00Z",
+          "reason": "added by you in the Security panel"
+        },
+        {
+          "path": "D:\\Out <x>",
+          "mode": "rw",
+          "grantedAt": "2026-11-03T10:00:00Z",
+          "reason": ""
+        },
+        {
+          "path": "E:\\Old",
+          "mode": "rx",
+          "grantedAt": "2025-01-01T00:00:00Z",
+          "reason": "legacy",
+          "unconfirmed": true
+        }
+      ],
+      "control": {
+        "available": true,
+        "userOff": false,
+        "policyLocked": false,
+        "registered": false
+      },
+      "runtimeFolders": [
+        {
+          "path": "C:\\work",
+          "mode": "rw",
+          "why": "the workspace"
+        },
+        {
+          "path": "C:\\Program Files\\LUCID",
+          "mode": "rx",
+          "why": "LUCID's runtime"
+        }
+      ]
+    }
+  }
+}
