@@ -43,3 +43,15 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - Request bodies are written by `serde_json` without `preserve_order`, so keys come out sorted, not in the TS's order. The engine reads them by name.
 - Wire timestamps are clamped to +-1e15 ms on read so time arithmetic cannot overflow on a hostile or corrupt store.
 - The Name field is a plain egui `TextEdit` (it needs the "Nightly ticket triage" placeholder, which the kit's `text_field` cannot show), so it lacks the kit's Cut/Copy/Paste context menu.
+
+### Quirks kept: Needs you bell and Notifications card
+
+- `ArrowUp` with no row focused goes to the second-to-last row (`(-1 + n - 1) % n`), not the last. Kept.
+- The Notifications switches send `/api/ui/prefs` with the JSON string `{enabled, sound, kinds}` in the TS key order (`Prefs::serialize` writes it by hand, since `serde_json` sorts keys).
+- The bell icon is painted (dome, rim, clapper) and each row's kind icon is a dot in the kind's tone: the bundled fonts have no bell, shield, chat or clock glyph. The two card notes lose their bell and info icons.
+- egui has no z-index: the dropdown is a kit `Popover` on `Order::Foreground`, the toast layer too, so "above toasts" (z 315) holds only by draw order. The shell should draw the bell after the toast stack.
+- `attentionSettingChange` saved silently. The card says "The change was not saved: ..." and reads the engine's value back when `/api/ui/prefs` refuses, and shows a read error with Retry instead of defaults when the engine is down.
+- `promoteLane` is the chat area's; the bell posts `/api/fleet/promote` itself, opens the Fleet area and toasts the engine's refusal (falling back to `promoteRefusal("")`). The chat area should also reattach its composer when it owns that call.
+- Window focus refresh reads egui's `viewport().focused`; unknown counts as focused.
+- SECURITY-197 (clicking an OS notification) is Electron main plus the preload's `onAttentionOpen`: no engine route carries it. Not ported; the native app has no OS notifier yet.
+
