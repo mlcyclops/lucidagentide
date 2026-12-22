@@ -42,12 +42,13 @@ enum Load {
 /// A write's answer, landed from the engine.
 #[derive(Debug)]
 enum Landed {
-    /// `POST /api/jobs` saved the job; its OS task, from an engine with P-WAKE.1.
-    Created(Option<model::OsTask>, JobSpec),
-    /// `POST /api/jobs` refused.
-    Refused,
-    /// `/api/jobs/update` from the form: accepted or not.
-    Updated(bool, JobSpec),
+    /// `POST /api/jobs` from form number `.0` saved the job; its OS task, from an engine with
+    /// P-WAKE.1.
+    Created(u64, Option<model::OsTask>, JobSpec),
+    /// `POST /api/jobs` from form number `.0` refused.
+    Refused(u64),
+    /// `/api/jobs/update` from form number `.0`: accepted or not.
+    Updated(u64, bool, JobSpec),
     /// `/api/jobs/run`: started or not.
     Ran(bool),
     /// Arm, disarm, delete or the wake switch: just redraw.
@@ -59,6 +60,10 @@ struct Inbox {
     jobs: Option<JobsData>,
     jobs_failed: bool,
     targets: Option<Vec<TargetView>>,
+    /// The newest read number whose list landed here; older answers are dropped.
+    jobs_seq: u64,
+    /// The same for the targets read.
+    targets_seq: u64,
     landed: Vec<Landed>,
 }
 
@@ -87,6 +92,11 @@ pub struct JobsSheet {
     data: Option<JobsData>,
     targets: Vec<TargetView>,
     form: FormValues,
+    /// Bumped each time the form is swapped (new, edit, reset), so a save's answer only
+    /// touches the form it came from.
+    form_gen: u64,
+    /// Bumped per list read, so only the newest read's answer lands.
+    read_seq: u64,
     /// The id of the job the form edits.
     editing: Option<String>,
     /// The Edit button to focus when the edit ends.
@@ -123,6 +133,8 @@ impl JobsSheet {
             data: None,
             targets: Vec::new(),
             form: FormValues::default(),
+            form_gen: 0,
+            read_seq: 0,
             editing: None,
             edit_opener: None,
             focus_to: None,
@@ -143,7 +155,7 @@ impl JobsSheet {
         self.opener = opener;
         self.focus_in = true;
         self.load = Load::Idle;
-        self.form = FormValues::default();
+        self.new_form(FormValues::default());
         self.editing = None;
         self.err.clear();
         self.hist_open.clear();
@@ -179,16 +191,29 @@ impl JobsSheet {
         }
     }
 
+    /// Swaps in a new form; answers to saves from the old one no longer touch it.
+    fn new_form(&mut self, v: FormValues) {
+        self.form = v;
+        self.form_gen += 1;
+    }
+
     /// Reads the list and the targets.
     fn refresh(&mut self, ctx: &AreaCtx<'_>) {
         if self.load != Load::Ready {
             self.load = Load::Loading;
         }
+        self.read_seq += 1;
+        let seq = self.read_seq;
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/jobs"),
             Box::new(move |r| {
                 let mut i = lock(&inbox);
+                // Reads can answer out of order; an older one never replaces a newer list.
+                if seq < i.jobs_seq {
+                    return;
+                }
+                i.jobs_seq = seq;
                 match r.ok().as_deref().and_then(parse_jobs) {
                     Some(d) => {
                         i.jobs = Some(d);
@@ -202,8 +227,13 @@ impl JobsSheet {
         ctx.engine().call(
             EngineCall::get("/api/jobs/targets"),
             Box::new(move |r| {
+                let mut i = lock(&inbox);
+                if seq < i.targets_seq {
+                    return;
+                }
+                i.targets_seq = seq;
                 // A failed targets read is an empty list, as `targets?.targets ?? []`.
-                lock(&inbox).targets = Some(
+                i.targets = Some(
                     r.ok()
                         .as_deref()
                         .and_then(parse_targets)
@@ -245,6 +275,15 @@ impl JobsSheet {
             self.targets = t;
         }
         if let Some(d) = jobs {
+            // An edit whose job is gone (deleted here or elsewhere) ends, so the form saves
+            // as New job again.
+            if self
+                .editing
+                .as_ref()
+                .is_some_and(|id| !d.jobs.iter().any(|j| &j.id == id))
+            {
+                self.end_edit();
+            }
             self.data = Some(d);
             self.load = Load::Ready;
         } else if failed && self.load != Load::Ready {
@@ -255,14 +294,18 @@ impl JobsSheet {
         for l in landed {
             redraw = true;
             match l {
-                Landed::Refused => {
+                Landed::Refused(g) => {
                     // PORT-QUIRK: `post()` drops the engine's `error`, so the reason never
                     // reaches the user and "see the toast" points at no toast.
-                    "The engine refused the job (see the toast).".clone_into(&mut self.err);
+                    if g == self.form_gen {
+                        "The engine refused the job (see the toast).".clone_into(&mut self.err);
+                    }
                 }
-                Landed::Created(os, spec) => {
-                    self.err.clear();
-                    self.form = FormValues::default();
+                Landed::Created(g, os, spec) => {
+                    if g == self.form_gen {
+                        self.err.clear();
+                        self.new_form(FormValues::default());
+                    }
                     let (title, desc) = if spec.armed {
                         (
                             "Job armed",
@@ -284,11 +327,15 @@ impl JobsSheet {
                     };
                     ctx.toast(ToastOpts::new(title, desc).timeout(5000.0));
                 }
-                Landed::Updated(false, _) => {
-                    "The engine refused the change (see the toast).".clone_into(&mut self.err);
+                Landed::Updated(g, false, _) => {
+                    if g == self.form_gen {
+                        "The engine refused the change (see the toast).".clone_into(&mut self.err);
+                    }
                 }
-                Landed::Updated(true, spec) => {
-                    self.end_edit();
+                Landed::Updated(g, true, spec) => {
+                    if g == self.form_gen {
+                        self.end_edit();
+                    }
                     ctx.toast(
                         ToastOpts::new(
                             "Job updated",
@@ -320,7 +367,7 @@ impl JobsSheet {
 
     /// Swaps the blank New job form back and focuses the Edit button that opened the edit.
     fn end_edit(&mut self) {
-        self.form = FormValues::default();
+        self.new_form(FormValues::default());
         self.editing = None;
         self.err.clear();
         self.focus_to = self.edit_opener.take();
@@ -393,7 +440,8 @@ impl JobsSheet {
         else {
             return;
         };
-        self.form = model::job_form_values(j);
+        let v = model::job_form_values(j);
+        self.new_form(v);
         self.editing = Some(id.to_owned());
         self.edit_opener = Some(opener);
         self.focus_name = true;
@@ -434,22 +482,25 @@ impl JobsSheet {
                 return;
             }
         };
+        let g = self.form_gen;
         if let Some(j) = editing {
             let patch = model::job_patch(&j, &spec);
             if patch.is_empty() {
-                lock(&self.inbox).landed.push(Landed::Updated(true, spec));
+                lock(&self.inbox)
+                    .landed
+                    .push(Landed::Updated(g, true, spec));
                 return;
             }
             let body = json!({ "id": j.id, "patch": patch });
             self.post(ctx, "/api/jobs/update", &body, move |d| {
-                Landed::Updated(d.is_some(), spec)
+                Landed::Updated(g, d.is_some(), spec)
             });
             return;
         }
         let body = model::spec_json(&spec);
         self.post(ctx, "/api/jobs", &body, move |d| {
-            d.map_or(Landed::Refused, |d| {
-                Landed::Created(model::parse_job(&d).os_task, spec)
+            d.map_or(Landed::Refused(g), |d| {
+                Landed::Created(g, model::parse_job(&d).os_task, spec)
             })
         });
     }

@@ -868,3 +868,11 @@ pub fn job_patch(j: &Job, s: &JobSpec) -> Map<String, Json> {
     }
     out
 }
+
+/// Caps a job name at the 80 UTF-16 units the engine keeps (`normalizeJobSpec` slices a JS
+/// string), dropping whole chars so an emoji is never split into a lone surrogate.
+pub fn cap_name(name: &mut String) {
+    while name.encode_utf16().count() > 80 {
+        name.pop();
+    }
+}

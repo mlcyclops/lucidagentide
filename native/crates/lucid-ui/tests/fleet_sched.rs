@@ -10,17 +10,17 @@ use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::fleet::sched::JobsSheet;
 use lucid_ui::areas::fleet::sched::cron::{
     FixedZone, Zone, describe_cron, fires_between, instant, next_fire, parse_cron, wall,
 };
 use lucid_ui::areas::fleet::sched::model::{
-    Cadence, ExternalWake, FormValues, OsTask, TargetView, cadence_to_cron, cron_to_cadence,
-    external_wake, fmt_next, job_form_values, job_patch, job_spec_from, jobs_sub_text, jobs_tile,
-    os_task_line, os_task_toast, outcome_pill, parse_jobs, repo_label, row_meta, run_line,
-    stay_open_note,
+    Cadence, ExternalWake, FormValues, OsTask, TargetView, cadence_to_cron, cap_name,
+    cron_to_cadence, external_wake, fmt_next, job_form_values, job_patch, job_spec_from,
+    jobs_sub_text, jobs_tile, os_task_line, os_task_toast, outcome_pill, parse_jobs, repo_label,
+    row_meta, run_line, stay_open_note,
 };
 use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests};
 use lucid_ui_kit::audit::audit_harness;
@@ -351,28 +351,48 @@ fn cadence_builder_and_edit_patch() {
 }
 
 /// Answers the jobs routes from fixtures and records every call.
-#[derive(Debug)]
 struct FakeEngine {
-    jobs: Option<&'static str>,
+    /// The `/api/jobs` body as of each call; `None` fails the read.
+    jobs: Mutex<Option<&'static str>>,
+    /// The `/api/jobs/targets` body as of each call.
+    targets: Mutex<&'static str>,
+    /// The `POST /api/jobs` answer.
+    create: Mutex<&'static str>,
     calls: Arc<Mutex<Vec<EngineCall>>>,
+    /// While set, replies wait in `held` until [`release`] answers them, so a test can order them.
+    hold: Mutex<bool>,
+    held: Mutex<Vec<Held>>,
+}
+
+type Held = (EngineReply, Result<String, EngineError>);
+
+impl std::fmt::Debug for FakeEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeEngine")
+    }
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("lock").push(call.clone());
         let body = match (call.method, call.path.as_str()) {
-            (Method::Get, "/api/jobs") => self.jobs.map(str::to_owned),
-            (Method::Get, "/api/jobs/targets") => Some(TARGETS.to_owned()),
+            (Method::Get, "/api/jobs") => self.jobs.lock().expect("lock").map(str::to_owned),
+            (Method::Get, "/api/jobs/targets") => {
+                Some((*self.targets.lock().expect("lock")).to_owned())
+            }
             (Method::Post, "/api/jobs/run") => {
                 Some(r#"{"ok":true,"data":{"started":true}}"#.into())
             }
-            (Method::Post, "/api/jobs") => {
-                Some(r#"{"ok":false,"error":"a job needs a name"}"#.into())
-            }
+            (Method::Post, "/api/jobs") => Some((*self.create.lock().expect("lock")).to_owned()),
             (Method::Post, _) => Some(r#"{"ok":true,"data":{}}"#.into()),
             (_, other) => panic!("unexpected call {other}"),
         };
-        reply(body.ok_or(EngineError::Failed("offline".into())));
+        let answer = body.ok_or(EngineError::Failed("offline".into()));
+        if *self.hold.lock().expect("lock") {
+            self.held.lock().expect("lock").push((reply, answer));
+        } else {
+            reply(answer);
+        }
     }
 
     fn is_running(&self) -> bool {
@@ -394,8 +414,12 @@ fn harness(theme_id: &str, size: Vec2, jobs: Option<&'static str>) -> Harness<'s
     let state = State {
         sheet,
         engine: FakeEngine {
-            jobs,
+            jobs: Mutex::new(jobs),
+            targets: Mutex::new(TARGETS),
+            create: Mutex::new(r#"{"ok":false,"error":"a job needs a name"}"#),
             calls: Arc::default(),
+            hold: Mutex::new(false),
+            held: Mutex::default(),
         },
         palette,
         applied: false,
@@ -639,4 +663,130 @@ fn sched_failed_read_says_so_and_esc_closes() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(!h.state().sheet.is_open());
+}
+
+/// Focuses the text field `label` (by `role`) and types `text`, as the other fleet tests do.
+fn type_into(h: &mut Harness<'static, State>, role: Role, label: &str, text: &str) {
+    h.get_by_role_and_label(role, label).focus();
+    h.run();
+    h.get_by_role_and_label(role, label).type_text(text);
+    h.run();
+}
+
+/// Answers every held reply, in the order `order` leaves them.
+fn release(h: &mut Harness<'static, State>, order: impl FnOnce(&mut Vec<Held>)) {
+    *h.state().engine.hold.lock().expect("lock") = false;
+    let mut held = std::mem::take(&mut *h.state().engine.held.lock().expect("lock"));
+    order(&mut held);
+    for (reply, answer) in held {
+        reply(answer);
+    }
+    h.run();
+}
+
+fn name_value(h: &Harness<'static, State>) -> String {
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .value()
+        .unwrap_or_default()
+}
+
+const TARGETS_NO_L1: &str = r#"{"ok":true,"data":{"targets":[{"laneId":"l2","name":"Docs site","cwd":"/home/ana/docs","live":true}]}}"#;
+
+#[test]
+fn sched_chosen_agent_that_leaves_the_list_is_not_swapped() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS_EMPTY));
+    // The form picked l1, the first agent. A refresh (after the wake switch) drops l1.
+    *h.state().engine.targets.lock().expect("lock") = TARGETS_NO_L1;
+    h.get_by_label("Run armed jobs while LUCID is closed")
+        .click();
+    h.run();
+    type_into(&mut h, Role::TextInput, "Name", "Nightly");
+    type_into(&mut h, Role::MultilineTextInput, "Prompt", "triage");
+    h.get_by_label("Save job").click();
+    h.run();
+    assert!(posts(&h).iter().all(|(path, _)| path != "/api/jobs"));
+    assert!(
+        h.query_by_label("Pick an agent (start one in Fleet first).")
+            .is_some()
+    );
+}
+
+#[test]
+fn sched_name_is_cut_by_utf16_units_without_splitting_an_emoji() {
+    // 79 letters and an emoji are 81 UTF-16 units: the emoji goes whole.
+    let mut long = format!("{}\u{1f600}", "a".repeat(79));
+    cap_name(&mut long);
+    assert_eq!(long, "a".repeat(79));
+    let mut fits = format!("{}\u{1f600}", "a".repeat(78));
+    cap_name(&mut fits);
+    assert_eq!(fits.encode_utf16().count(), 80);
+}
+
+#[test]
+fn sched_save_answer_leaves_a_newer_form_alone() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS));
+    *h.state().engine.create.lock().expect("lock") = r#"{"ok":true,"data":{"id":"j9","name":"Nightly","cron":"0 2 * * *","target":{"cwd":"/x"}}}"#;
+    type_into(&mut h, Role::TextInput, "Name", "Nightly");
+    type_into(&mut h, Role::MultilineTextInput, "Prompt", "triage");
+    *h.state().engine.hold.lock().expect("lock") = true;
+    h.get_by_label("Save job").click();
+    h.run();
+    h.get_all_by_label("Edit").nth(1).expect("edit j2").click();
+    h.run();
+    release(&mut h, |_| {});
+    assert_eq!(name_value(&h), "Weekly dependency sweep");
+    assert!(h.query_by_label("Cancel").is_some());
+}
+
+#[test]
+fn sched_older_list_read_never_replaces_a_newer_one() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS));
+    *h.state().engine.hold.lock().expect("lock") = true;
+    // Close (read 2 answers JOBS), then reopen (read 3 answers no jobs); they land newest first.
+    h.key_press(egui::Key::Escape);
+    h.run();
+    *h.state().engine.jobs.lock().expect("lock") = Some(JOBS_EMPTY);
+    h.state_mut().sheet.open(None);
+    // The sheet shows its spinner until the held reads answer.
+    h.run_steps(2);
+    release(&mut h, |v| v.reverse());
+    assert!(
+        h.state().sheet.tile().is_none(),
+        "the newest read had no jobs"
+    );
+}
+
+#[test]
+fn sched_edit_ends_when_its_job_is_gone() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS));
+    h.get_all_by_label("Edit").next().expect("edit j1").click();
+    h.run();
+    *h.state().engine.jobs.lock().expect("lock") = Some(JOBS_EMPTY);
+    // Edit scrolled the form into view; bring the switch back to press it.
+    h.get_by_label("Run armed jobs while LUCID is closed")
+        .scroll_to_me();
+    h.run();
+    h.get_by_label("Run armed jobs while LUCID is closed")
+        .click();
+    h.run();
+    h.get_by_label("Save job").click();
+    h.run();
+    assert!(h.query_by_label("This job no longer exists.").is_none());
+    assert!(h.query_by_label("a job needs a name").is_some());
+}
+
+#[test]
+fn sched_each_form_has_its_own_text_ids_for_undo() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS));
+    let before = h
+        .get_by_role_and_label(Role::MultilineTextInput, "Prompt")
+        .accesskit_node()
+        .id();
+    h.get_all_by_label("Edit").next().expect("edit j1").click();
+    h.run();
+    let after = h
+        .get_by_role_and_label(Role::MultilineTextInput, "Prompt")
+        .accesskit_node()
+        .id();
+    assert_ne!(before, after);
 }
