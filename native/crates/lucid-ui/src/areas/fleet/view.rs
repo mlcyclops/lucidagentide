@@ -66,7 +66,9 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
 }
 
 fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
-    ui.horizontal(|ui| {
+    // Wrapped: on a narrow window the right-side controls drop to a second line instead of
+    // running under the Agents rail.
+    ui.horizontal_wrapped(|ui| {
         ui.add(Label::new(RichText::new("LUCID Fleet").strong().size(14.0)).selectable(false));
         f.spawn.add_button(ui);
         let hr = ui.horizontal(|ui| {
@@ -78,8 +80,8 @@ fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
             }
         });
         tooltip(hr.response, HEADROOM_TIP);
-        dock::header_controls(ui, f, live);
         super::builder::entry(ui, &mut f.builder);
+        dock::header_controls(ui, f, live);
     });
 }
 
