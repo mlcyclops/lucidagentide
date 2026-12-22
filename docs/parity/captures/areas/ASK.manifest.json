@@ -379,10 +379,10 @@
           "seconds": 1
         },
         {
-          "do": "hover",
+          "do": "scroll",
           "target": {
             "role": "checkbox",
-            "name": "Show the Lucid mascot"
+            "name": "Lucid may suggest things"
           }
         },
         {
@@ -394,10 +394,23 @@
       "annotate": {
         "target": {
           "role": "checkbox",
-          "name": "Show the Lucid mascot"
+          "name": "Lucid may suggest things"
         },
-        "caption": "Mini Lucid card: mascot, prompt-bar presence, size and suggestions"
-      }
+        "caption": "Mini Lucid card, scrolled: presence, size and the suggestion toggle"
+      },
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "top",
+          "annotate": {
+            "target": {
+              "role": "checkbox",
+              "name": "Show the Lucid mascot"
+            },
+            "caption": "Mini Lucid card, top: the mascot toggle and prompt-bar presence"
+          }
+        }
+      ]
     },
     {
       "id": "ASK-SETTINGS-BACKDROP",
@@ -811,7 +824,7 @@
           "role": "button",
           "name": "Copy this answer"
         },
-        "caption": "Chip click sent the question; follow-up chips replace the set"
+        "caption": "Chip click sent its question; the answer is in the panel"
       }
     },
     {
@@ -2531,7 +2544,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -2542,12 +2555,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -2564,8 +2585,8 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Arcade"
+          "role": "region",
+          "name": "LUCID run arcade"
         },
         "caption": "Arcade panel: game picker, ninja picker, score, Start and Exit"
       }
@@ -2609,7 +2630,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -2620,12 +2641,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -2783,24 +2812,92 @@
           "keys": "Shift+Enter"
         },
         {
-          "do": "type",
-          "target": {
-            "role": "textbox",
-            "name": "Ask Lucid"
-          },
-          "text": "Second line"
+          "do": "key",
+          "keys": "S"
+        },
+        {
+          "do": "key",
+          "keys": "e"
+        },
+        {
+          "do": "key",
+          "keys": "c"
+        },
+        {
+          "do": "key",
+          "keys": "o"
+        },
+        {
+          "do": "key",
+          "keys": "n"
+        },
+        {
+          "do": "key",
+          "keys": "d"
+        },
+        {
+          "do": "key",
+          "keys": " "
+        },
+        {
+          "do": "key",
+          "keys": "l"
+        },
+        {
+          "do": "key",
+          "keys": "i"
+        },
+        {
+          "do": "key",
+          "keys": "n"
+        },
+        {
+          "do": "key",
+          "keys": "e"
         },
         {
           "do": "key",
           "keys": "Shift+Enter"
         },
         {
-          "do": "type",
-          "target": {
-            "role": "textbox",
-            "name": "Ask Lucid"
-          },
-          "text": "Third line"
+          "do": "key",
+          "keys": "T"
+        },
+        {
+          "do": "key",
+          "keys": "h"
+        },
+        {
+          "do": "key",
+          "keys": "i"
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "key",
+          "keys": "d"
+        },
+        {
+          "do": "key",
+          "keys": " "
+        },
+        {
+          "do": "key",
+          "keys": "l"
+        },
+        {
+          "do": "key",
+          "keys": "i"
+        },
+        {
+          "do": "key",
+          "keys": "n"
+        },
+        {
+          "do": "key",
+          "keys": "e"
         },
         {
           "do": "settle",
@@ -2863,23 +2960,24 @@
       "rows": [
         "ASK-023"
       ],
-      "title": "Explain chip for the open Settings surface",
+      "title": "Explain chip for the open Fleet Orbit surface",
       "setup": [],
       "steps": [
+        {
+          "do": "key",
+          "keys": "Control+Alt+ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
         {
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Settings"
+            "name": "Ask Lucid",
+            "exact": true
           }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
-        },
-        {
-          "do": "key",
-          "keys": "Control+Shift+L"
         },
         {
           "do": "wait_for",
@@ -2891,17 +2989,16 @@
         },
         {
           "do": "settle",
-          "seconds": 1.5
+          "seconds": 2
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Explain:",
-          "optional": true
+          "name": "Explain: "
         },
-        "caption": "Open Settings makes the first chip Explain: Settings"
+        "caption": "With Fleet Orbit open, the first chip offers to explain it"
       }
     },
     {
@@ -3265,7 +3362,7 @@
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Something else"
+          "name": "Try: "
         },
         "caption": "After three misses the suggestions fall back to Try: features"
       }
@@ -3375,7 +3472,7 @@
           "do": "type",
           "target": {
             "role": "textbox",
-            "name": "Ask the agent"
+            "name": "Message the agent"
           },
           "text": "hello"
         },
@@ -3454,10 +3551,10 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "textbox",
-          "name": "Ask Lucid"
+          "role": "button",
+          "name": "Explain: "
         },
-        "caption": "Chips about the fleet agents"
+        "caption": "With the Fleet panel open the chips follow it: Explain: Fleet grid"
       }
     },
     {
@@ -6186,7 +6283,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -6197,7 +6294,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
@@ -6208,28 +6305,54 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "themes · light",
-            "optional": true
+            "name": "Appearance"
           }
         },
         {
           "do": "settle",
-          "seconds": 0.5
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Change with U.S. holidays"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "key",
           "keys": "Escape"
         },
         {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Enter the stage"
-          }
+            "name": "Later"
+          },
+          "optional": true
         },
         {
           "do": "settle",
-          "seconds": 4
+          "seconds": 5
         }
       ],
       "still_at": "end",
@@ -6298,7 +6421,7 @@
         },
         {
           "do": "key",
-          "keys": "ArrowDown"
+          "keys": "End"
         },
         {
           "do": "key",
@@ -6447,6 +6570,18 @@
           "seconds": 1
         },
         {
+          "do": "scroll",
+          "container": {
+            "role": "combobox",
+            "name": "Backdrop"
+          },
+          "dy": 360
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
           "do": "hover",
           "target": {
             "role": "option",
@@ -6505,7 +6640,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -6516,12 +6651,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -6614,7 +6757,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -6625,12 +6768,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -6727,7 +6878,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -6738,12 +6889,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -6842,7 +7001,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -6853,12 +7012,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -6940,7 +7107,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -6951,12 +7118,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -7038,7 +7213,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -7049,12 +7224,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -7082,7 +7265,7 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "output",
+          "role": "status",
           "name": "Arcade score"
         },
         "caption": "Score readout after the run ends"
@@ -7123,7 +7306,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -7134,12 +7317,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -7185,7 +7376,7 @@
           "do": "type",
           "target": {
             "role": "textbox",
-            "name": "Ask the agent"
+            "name": "Message the agent"
           },
           "text": "suggest next steps that a SECOND agent could do in parallel"
         },
@@ -7496,7 +7687,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Profile"
+            "name": "PROFILE"
           }
         },
         {
@@ -7507,12 +7698,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "immersive stage"
           }
         },
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
@@ -7539,8 +7738,8 @@
         {
           "do": "click",
           "target": {
-            "role": "button",
-            "name": "Search LUCID"
+            "role": "textbox",
+            "name": "Message the agent"
           }
         },
         {
