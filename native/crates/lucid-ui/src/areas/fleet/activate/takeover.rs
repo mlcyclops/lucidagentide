@@ -289,6 +289,8 @@ pub fn busy_sheet(ui: &mut Ui, p: &Palette, from: &str, to: &str) -> Option<Busy
     let copy = sheet_copy(from, to);
     let col = |t: &str| p.color(t).unwrap_or_default();
     let mut out = None;
+    // Focus moves to "After this turn" once per showing, whatever held it (app.ts askTakeover).
+    let focused_once = ui.make_persistent_id("takeover-sheet-focused");
     if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         out = Some(BusyChoice::Stay);
     }
@@ -304,8 +306,9 @@ pub fn busy_sheet(ui: &mut Ui, p: &Palette, from: &str, to: &str) -> Option<Busy
             let choice = |ui: &mut Ui, label: &str, hint: &str, first: bool| {
                 ui.horizontal(|ui| {
                     let b = ui.add(egui::Button::new(label).min_size(vec2(120.0, 26.0)));
-                    if first && ui.memory(|m| m.focused().is_none()) {
+                    if first && !ui.data(|d| d.get_temp::<bool>(focused_once).unwrap_or(false)) {
                         b.request_focus();
+                        ui.data_mut(|d| d.insert_temp(focused_once, true));
                     }
                     ui.add(
                         Label::new(RichText::new(hint).size(11.5).color(col("txt-3"))).truncate(),
@@ -326,6 +329,9 @@ pub fn busy_sheet(ui: &mut Ui, p: &Palette, from: &str, to: &str) -> Option<Busy
                 }
             });
         });
+    if out.is_some() {
+        ui.data_mut(|d| d.remove::<bool>(focused_once));
+    }
     out
 }
 

@@ -224,7 +224,7 @@ impl Spinups {
                 started: now,
                 phase: Phase::Start,
             });
-            if w.name != name {
+            if w.lines.is_empty() || w.name != name {
                 name.clone_into(&mut w.name);
                 w.lines = spinup_lines(name);
             }
@@ -543,6 +543,15 @@ mod tests {
         s.sync(&[lane("a", "idle")], 2000.0);
         s.sync(&[lane("a", "idle")], 2000.0 + READY_MS + FADE_MS);
         assert!(s.walkers.is_empty());
+        let mut bare = lane("d", "starting");
+        bare.cwd = String::new();
+        s.sync(&[bare], 0.0);
+        assert_eq!(
+            s.walkers["d"].lines.len(),
+            15,
+            "no name, no folder: still has lines"
+        );
+        s.walkers.clear();
         s.sync(&[lane("c", "starting")], 0.0);
         s.sync(&[], 10.0);
         assert!(s.walkers.is_empty(), "a gone card drops its walker");

@@ -90,10 +90,13 @@ fn grouped(n: u64) -> String {
 fn size(n: f64) -> String {
     const G: f64 = 1024.0 * 1024.0 * 1024.0;
     const M: f64 = 1024.0 * 1024.0;
+    // JS `toFixed(1)` takes the larger neighbour on an exact tie (1.25 GB is "1.3 GB"); `{:.1}`
+    // rounds those to even, while `f64::round` goes away from zero like `toFixed` does.
+    let tenths = |v: f64| (v * 10.0).round() / 10.0;
     if n >= G {
-        format!("{:.1} GB", n / G)
+        format!("{:.1} GB", tenths(n / G))
     } else if n >= M {
-        format!("{:.1} MB", n / M)
+        format!("{:.1} MB", tenths(n / M))
     } else {
         format!("{} KB", (n / 1024.0).ceil())
     }
@@ -234,6 +237,14 @@ pub enum FolderOutcome {
     Open,
     /// Back or Esc: the form closed with nothing changed.
     Closed,
+    /// A change finished this frame (`folderChanged`): the host relocates the Agent record
+    /// (`relocateAgent`) and keeps the form, showing its result, on the new folder's tile.
+    Changed {
+        /// The folder the Agent uses now, as the engine resolved it.
+        path: String,
+        /// How it got there: Copy adds a new Agent, Point and Move repoint this one.
+        mode: FolderMode,
+    },
 }
 
 /// Where the form's go row is.
@@ -243,11 +254,15 @@ enum Stage {
     Idle,
     /// A Move asks "Remove old folder?" first.
     Confirm,
-    /// A change runs; Stop shows while the engine can still stop it.
-    Running { cancellable: bool },
+    /// A change runs; Stop shows while the engine can still stop it, disabled once pressed.
+    Running { cancellable: bool, cancelling: bool },
 }
 
 /// The Change folder form for one Agent.
+///
+/// Deliberate: `foldHtml`'s "Choose a folder" / "Choose where it goes" picker button is left
+/// out (the kit has no native folder dialog yet; the path is typed), and so is the field
+/// placeholder (the Agent's path, or that path with `-copy`): the field's label names it.
 #[derive(Debug)]
 pub struct FolderForm {
     from: String,
@@ -261,6 +276,10 @@ pub struct FolderForm {
     msg: Option<(String, bool)>,
     warn: Vec<String>,
     focus: bool,
+    /// Enter was pressed in the folder field: press go (or the confirm) this frame.
+    enter: bool,
+    /// The new folder of a change that just landed, handed to the host once.
+    changed: Option<String>,
     inbox: Arc<Mutex<Inbox>>,
 }
 
@@ -278,6 +297,8 @@ impl FolderForm {
             msg: None,
             warn: Vec::new(),
             focus: true,
+            enter: false,
+            changed: None,
             inbox: Arc::default(),
         }
     }
@@ -295,7 +316,10 @@ impl FolderForm {
             self.focus = true;
             return;
         }
-        self.stage = Stage::Running { cancellable: false };
+        self.stage = Stage::Running {
+            cancellable: false,
+            cancelling: false,
+        };
         self.warn.clear();
         let busy = match self.mode {
             FolderMode::Point => "Pointing the Agent at that folder...",
@@ -381,8 +405,16 @@ impl FolderForm {
             if let Some(t) = progress_text(p) {
                 self.msg = Some((t, true));
             }
+            let cancelling = matches!(
+                self.stage,
+                Stage::Running {
+                    cancelling: true,
+                    ..
+                }
+            );
             self.stage = Stage::Running {
                 cancellable: p.get("cancellable").and_then(Json::as_bool) == Some(true),
+                cancelling,
             };
         }
         if let Some(res) = i.result.take() {
@@ -392,6 +424,7 @@ impl FolderForm {
                     let (text, warn) = done_text(self.mode, self.rewrite, &v);
                     if let Some(path) = v.get("path").and_then(Json::as_str) {
                         path.clone_into(&mut self.from);
+                        self.changed = Some(path.to_owned());
                     }
                     self.msg = Some((text, true));
                     self.warn = warn;
@@ -433,7 +466,13 @@ impl FolderForm {
                     .color(col("txt-2"));
                 ui.add(Label::new(head).selectable(false));
                 ui.add_enabled_ui(!running, |ui| self.fields(ui, p));
-                let out = ui.horizontal(|ui| self.actions(ui, ctx)).inner;
+                let mut out = ui.horizontal(|ui| self.actions(ui, ctx)).inner;
+                if let Some(path) = self.changed.take() {
+                    out = FolderOutcome::Changed {
+                        path,
+                        mode: self.mode,
+                    };
+                }
                 if let Some((m, good)) = &self.msg {
                     let c = if *good { col("txt-2") } else { col("red-txt") };
                     ui.add(Label::new(RichText::new(m).size(11.5).color(c)).wrap());
@@ -475,6 +514,14 @@ impl FolderForm {
             if std::mem::take(&mut self.focus) {
                 f.request_focus();
             }
+            // An edited path needs a new confirm (agents_rail.ts input handler).
+            if f.changed() && self.stage == Stage::Confirm {
+                self.stage = Stage::Idle;
+            }
+            // Enter in the field presses go, or the Move confirm when it shows.
+            if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.enter = true;
+            }
         });
         ui.checkbox(
             &mut self.rewrite,
@@ -485,8 +532,18 @@ impl FolderForm {
     /// The Back and go row, the Move confirm in its place, or Stop while a copy can stop.
     fn actions(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> FolderOutcome {
         match self.stage {
-            Stage::Running { cancellable } => {
-                if cancellable && button(ui, "Stop").clicked() {
+            Stage::Running {
+                cancellable,
+                cancelling,
+            } => {
+                let stop = ui.add_enabled_ui(!cancelling, |ui| {
+                    cancellable && button(ui, "Stop").clicked()
+                });
+                if stop.inner {
+                    self.stage = Stage::Running {
+                        cancellable,
+                        cancelling: true,
+                    };
                     let body = json!({ "from": self.from }).to_string();
                     ctx.engine().call(
                         EngineCall::post("/api/agents/folder/cancel", body),
@@ -496,7 +553,7 @@ impl FolderForm {
             }
             Stage::Confirm => {
                 ui.add(Label::new("Remove old folder?").truncate());
-                if button(ui, "Move").clicked() {
+                if button(ui, "Move").clicked() || std::mem::take(&mut self.enter) {
                     self.stage = Stage::Idle;
                     self.start(ctx, ui);
                 }
@@ -508,7 +565,7 @@ impl FolderForm {
                 if button(ui, "Back").clicked() {
                     return FolderOutcome::Closed;
                 }
-                if button(ui, self.mode.go()).clicked() {
+                if button(ui, self.mode.go()).clicked() || std::mem::take(&mut self.enter) {
                     if self.mode == FolderMode::Move && !self.to.trim().is_empty() {
                         self.stage = Stage::Confirm;
                     } else {
@@ -557,5 +614,7 @@ mod tests {
             "The Agent now uses this folder. No instruction file named the old folder."
         );
         assert_eq!(grouped(1_234_567), "1,234,567");
+        // `toFixed(1)` on an exact tie: 1.25 GB reads "1.3 GB" in the TS.
+        assert_eq!(size(1_342_177_280.0), "1.3 GB");
     }
 }

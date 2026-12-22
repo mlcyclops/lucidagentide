@@ -70,6 +70,8 @@ impl Engine for FakeEngine {
 enum Screen {
     Grid(Box<dyn Area>),
     Sheet(Option<BusyChoice>),
+    /// A rail item takes focus first; the sheet shows from the next frame on.
+    RailThenSheet(bool, Option<BusyChoice>),
     Folder(Box<FolderForm>, FolderOutcome),
 }
 
@@ -116,6 +118,17 @@ fn harness(
                         Screen::Sheet(got) => {
                             ui.set_max_width(560.0);
                             if let Some(c) =
+                                busy_sheet(ui, s.palette, "web-frontend", "api-gateway")
+                            {
+                                *got = Some(c);
+                            }
+                        }
+                        Screen::RailThenSheet(shown, got) => {
+                            let item = ui.button("Rail item");
+                            if !*shown {
+                                item.request_focus();
+                                *shown = true;
+                            } else if let Some(c) =
                                 busy_sheet(ui, s.palette, "web-frontend", "api-gateway")
                             {
                                 *got = Some(c);
@@ -359,4 +372,74 @@ fn folder_stop_posts_cancel_while_cancellable() {
         .find(|a| a.1 == "/api/agents/folder/cancel")
         .expect("cancel");
     assert_eq!(cancel.2, r#"{"from":"/home/alex/projects/api"}"#);
+}
+
+#[test]
+fn takeover_sheet_takes_focus_from_the_rail() {
+    let mut h = harness(
+        "lucid-dark",
+        WIDE,
+        Screen::RailThenSheet(false, None),
+        FakeEngine::default(),
+    );
+    h.key_press(Key::Enter);
+    h.run_steps(6);
+    assert!(
+        matches!(
+            h.state().screen,
+            Screen::RailThenSheet(_, Some(BusyChoice::After))
+        ),
+        "Enter answers the sheet, not the rail item that held focus"
+    );
+}
+
+#[test]
+fn folder_enter_in_field_presses_go() {
+    let mut h = harness("lucid-dark", WIDE, folder(), FakeEngine::default());
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Point, "/x");
+    }
+    h.run_steps(6);
+    h.key_press(Key::Enter);
+    h.run_steps(6);
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    assert!(
+        asked.iter().any(|a| a.1 == "/api/agents/folder"),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn folder_edited_path_needs_a_new_confirm() {
+    let mut h = harness("lucid-dark", WIDE, folder(), FakeEngine::default());
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Move, "/srv/a");
+    }
+    h.run_steps(6);
+    h.get_all_by_label("Move").last().expect("go").click();
+    h.run_steps(6);
+    assert!(
+        h.query_by_label("Remove old folder?").is_some(),
+        "asks first"
+    );
+    h.get_all_by_label("New folder (LUCID makes it)")
+        .last()
+        .expect("field")
+        .focus();
+    h.run_steps(2);
+    h.key_press(Key::End);
+    h.get_all_by_label("New folder (LUCID makes it)")
+        .last()
+        .expect("field")
+        .type_text("b");
+    h.run_steps(6);
+    assert!(
+        h.query_by_label("Remove old folder?").is_none(),
+        "the edit drops the confirm"
+    );
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    assert!(
+        !asked.iter().any(|a| a.1 == "/api/agents/folder"),
+        "{asked:?}"
+    );
 }

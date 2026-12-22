@@ -26,6 +26,8 @@ const WORKSPACE: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/wo
 const BUSY: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/busy.json");
 const SPAWN_REFUSED: &str =
     include_str!("../../../fixtures/lucid-ui/fleet/agents/spawn_refused.json");
+/// `/api/agents/folder` after a Move of the api Agent.
+const FOLDER_MOVED: &str = r#"{"ok":true,"data":{"path":"/home/alex/projects/api-moved","mode":"move","files":[],"unchanged":[],"worktrees":null,"removedOld":true,"mainMoved":false,"jobsMoved":0,"sessionsMoved":0}}"#;
 
 /// Answers each route from a fixed table, synchronously, and records every call.
 #[derive(Debug)]
@@ -43,6 +45,7 @@ impl Engine for FakeEngine {
             (Method::Get, "/api/workspace") => WORKSPACE,
             (Method::Get, "/api/session/busy") => BUSY,
             (Method::Post, "/api/fleet/spawn") => SPAWN_REFUSED,
+            (Method::Post, "/api/agents/folder") => FOLDER_MOVED,
             (_, other) => {
                 reply(Err(EngineError::Failed(format!("unexpected {other}"))));
                 return;
@@ -366,4 +369,44 @@ fn agents_change_folder_opens_the_folder_form() {
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert!(h.query_by_label("Point here").is_none());
+}
+
+#[test]
+fn agents_folder_move_relocates_the_agent() {
+    let mut h = harness("lucid-dark", WIDE);
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Change folder").click();
+    h.run_steps(3);
+    h.get_by_label("Move").click();
+    h.run_steps(2);
+    let field = "New folder (LUCID makes it)";
+    h.query_all_by_label(field).last().expect("field").focus();
+    h.run_steps(1);
+    h.query_all_by_label(field)
+        .last()
+        .expect("field")
+        .type_text("/home/alex/projects/api-moved");
+    h.run_steps(2);
+    h.get_all_by_label("Move").last().expect("go").click();
+    h.run_steps(2);
+    h.get_all_by_label("Move").last().expect("confirm").click();
+    h.run_steps(4);
+    let doc = stored_doc(&h);
+    let doc: serde_json::Value = serde_json::from_str(&doc).expect("doc");
+    let ids: Vec<&str> = doc["agents"]
+        .as_array()
+        .expect("agents")
+        .iter()
+        .filter_map(|a| a["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"/home/alex/projects/api-moved"), "{ids:?}");
+    assert!(
+        !ids.contains(&"/home/alex/projects/api"),
+        "a move repoints: {ids:?}"
+    );
+    assert!(
+        h.query_by_label_contains("Moved.").is_some(),
+        "the result shows"
+    );
 }
