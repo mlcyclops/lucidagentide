@@ -104,15 +104,24 @@
           "seconds": 2
         },
         {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          }
+        },
+        {
           "do": "settle",
-          "seconds": 1
+          "seconds": 8
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Knowledge graph"
+          "role": "region",
+          "name": "-",
+          "selector": ".kg-empty"
         },
         "caption": "Create the store and the graph shows Nothing learned yet"
       }
@@ -431,13 +440,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -458,6 +467,14 @@
           "optional": true
         },
         {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
+        },
+        {
           "do": "settle",
           "seconds": 4
         },
@@ -470,23 +487,20 @@
           "text": "p"
         },
         {
-          "do": "click",
+          "do": "hover",
           "target": {
-            "role": "textbox",
-            "name": "Message the agent"
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.5,
+            "y": 0.93
           }
         },
         {
           "do": "settle",
           "seconds": 1.5
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "settle",
-          "seconds": 1
         },
         {
           "do": "key",
@@ -500,11 +514,26 @@
       "still_at": 8,
       "annotate": {
         "target": {
-          "role": "combobox",
-          "name": "Find a node"
+          "role": "listbox",
+          "name": "Matching nodes",
+          "selector": "#kgResults"
         },
-        "caption": "Search lists ranked hits; Enter selects the node"
-      }
+        "caption": "Search lists ranked hits"
+      },
+      "stills": [
+        {
+          "after_step": 10,
+          "name": "selected",
+          "annotate": {
+            "target": {
+              "role": "complementary",
+              "name": "Knowledge graph",
+              "selector": "#kgSide"
+            },
+            "caption": "Enter selects the top hit and opens its facts"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-LENS",
@@ -973,13 +1002,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -998,6 +1027,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -1020,7 +1057,7 @@
             "role": "combobox",
             "name": "Find a node"
           },
-          "text": "p"
+          "text": "postgres"
         },
         {
           "do": "settle",
@@ -1031,10 +1068,15 @@
           "keys": "Enter"
         },
         {
-          "do": "click",
+          "do": "hover",
           "target": {
-            "role": "textbox",
-            "name": "Message the agent"
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.75,
+            "y": 0.75
           }
         },
         {
@@ -1045,8 +1087,9 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "combobox",
-          "name": "Find a node"
+          "role": "region",
+          "name": "-",
+          "selector": ".orb-hud"
         },
         "caption": "Selecting a node lights its lineage and opens the HUD"
       }
@@ -1171,13 +1214,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -1196,6 +1239,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -1228,11 +1279,26 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Knowledge graph"
+          "role": "status",
+          "name": "-",
+          "selector": ".toast"
         },
-        "caption": "Forgetting a fact removes it from the node"
-      }
+        "caption": "Forgotten: the rust over go node leaves the graph"
+      },
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "before-forget",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "forget",
+              "selector": ".kg-forget"
+            },
+            "caption": "The selected fact offers forget"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-RELATE",
@@ -1363,13 +1429,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -1388,6 +1454,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -1530,13 +1604,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -1636,13 +1710,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -1736,13 +1810,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -1852,13 +1926,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -1976,13 +2050,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -2042,7 +2116,7 @@
         "APPC-152",
         "APPC-149"
       ],
-      "title": "New KG and its page graph",
+      "title": "New KG adds an empty graph to the picker",
       "setup": [
         {
           "do": "click",
@@ -2100,13 +2174,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -2148,7 +2222,8 @@
           "do": "type",
           "target": {
             "role": "textbox",
-            "name": "New knowledge graph"
+            "name": "e.g. Data Scientist",
+            "selector": ".prompt-in"
           },
           "text": "Demo KG"
         },
@@ -2159,15 +2234,38 @@
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Compiled KB"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Knowledge graph"
+          "role": "listbox",
+          "name": "Knowledge graphs",
+          "selector": "#kgPickList"
         },
-        "caption": "A new empty KG opens as a page graph"
+        "caption": "New KG adds Demo KG to the picker"
       }
     },
     {
@@ -2236,13 +2334,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -2286,7 +2384,7 @@
         "KNOWLEDGE-084",
         "APPB-427"
       ],
-      "title": "Import files from outside home is refused",
+      "title": "Folder import refused: no chat export or markdown",
       "setup": [
         {
           "do": "click",
@@ -2344,13 +2442,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -2392,8 +2490,16 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Import from here"
+            "name": "Use this folder"
           }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
         },
         {
           "do": "settle",
@@ -2403,10 +2509,11 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Knowledge graph"
+          "role": "status",
+          "name": "-",
+          "selector": ".toast"
         },
-        "caption": "Folder import refused outside the home folder"
+        "caption": "Folder import that cannot start says why in a toast"
       }
     },
     {
@@ -2479,13 +2586,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -2575,13 +2682,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -2685,13 +2792,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -2708,7 +2815,7 @@
           "seconds": 1.5
         }
       ],
-      "still_at": 0,
+      "still_at": 1,
       "annotate": {
         "target": {
           "role": "button",
@@ -2718,7 +2825,7 @@
       },
       "stills": [
         {
-          "after_step": 2,
+          "after_step": 3,
           "name": "after-click",
           "annotate": {
             "box": [
@@ -2852,13 +2959,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -2877,6 +2984,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -2902,14 +3017,15 @@
         },
         {
           "do": "settle",
-          "seconds": 3
+          "seconds": 1.5
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Knowledge graph"
+          "role": "status",
+          "name": "-",
+          "selector": ".toast"
         },
         "caption": "Vault export toast"
       }
@@ -2978,13 +3094,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -3015,8 +3131,9 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Knowledge graph"
+          "role": "status",
+          "name": "-",
+          "selector": ".toast"
         },
         "caption": "CUI archive asks for confirmation"
       }
@@ -3047,7 +3164,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -3199,13 +3329,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -3221,7 +3351,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -3301,13 +3444,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -3323,7 +3466,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -3334,12 +3490,24 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "CUI"
+            "name": "CUI compartment tab",
+            "selector": ".seg-btn[data-pscope=\"cui\"]"
           }
         },
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Switch to CUI"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
         }
       ],
       "still_at": "end",
@@ -3416,13 +3584,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -3438,7 +3606,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -3449,7 +3630,8 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Change passphrase"
+            "name": "Change passphrase",
+            "selector": ".ppass[data-which=\"main\"] > summary"
           }
         },
         {
@@ -3472,7 +3654,8 @@
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Change passphrase"
+          "name": "Change passphrase",
+          "selector": ".ppass[data-which=\"main\"] > summary"
         },
         "caption": "Change passphrase validates empty fields"
       }
@@ -3552,6 +3735,13 @@
           "do": "click",
           "target": {
             "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
             "name": "Settings"
           }
         },
@@ -3563,7 +3753,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -3582,11 +3785,19 @@
           "seconds": 2
         },
         {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
           "do": "settle",
-          "seconds": 7
+          "seconds": 1
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -3766,13 +3977,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -3796,14 +4007,28 @@
           "seconds": 3
         }
       ],
-      "still_at": "end",
+      "still_at": 2,
       "annotate": {
         "target": {
           "role": "button",
           "name": "Render anyway"
         },
         "caption": "Minimal performance tier pauses the graph until Render anyway"
-      }
+      },
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "rendered",
+          "annotate": {
+            "target": {
+              "role": "img",
+              "name": "Graph nodes",
+              "selector": ".kg-nodes"
+            },
+            "caption": "Render anyway draws the graph at minimal fidelity"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-RESIZE",
@@ -4048,17 +4273,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -4077,6 +4298,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -4102,7 +4331,7 @@
             "selector": "#knowledge .kg-main"
           },
           "at": {
-            "x": 0.668,
+            "x": 0.664,
             "y": 0.5
           },
           "to": {
@@ -4118,7 +4347,7 @@
       ],
       "stills": [
         {
-          "after_step": 5,
+          "after_step": 7,
           "name": "before-drag",
           "annotate": {
             "target": {
@@ -4258,17 +4487,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -4287,6 +4512,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -4327,11 +4560,27 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.5,
+            "y": 0.93
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "stills": [
         {
-          "after_step": 7,
+          "after_step": 9,
           "name": "blurred",
           "annotate": {
             "target": {
@@ -4657,17 +4906,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -4688,6 +4933,14 @@
           "optional": true
         },
         {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
+        },
+        {
           "do": "settle",
           "seconds": 4
         },
@@ -4701,14 +4954,31 @@
         {
           "do": "settle",
           "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
         }
       ],
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "World"
+          "role": "group",
+          "name": "Where",
+          "selector": ".viz-seg"
         },
-        "caption": "World button opens the Knowledge World"
+        "caption": "World opens the Knowledge World grove of the personal graph (tour closed)"
       },
       "still_at": "end"
     },
@@ -4781,6 +5051,13 @@
           "do": "click",
           "target": {
             "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
             "name": "Settings"
           }
         },
@@ -4792,7 +5069,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -4811,11 +5101,19 @@
           "seconds": 2
         },
         {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
           "do": "settle",
-          "seconds": 7
+          "seconds": 1
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -4974,17 +5272,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -5003,6 +5297,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -5038,12 +5340,12 @@
             "selector": "#kgCanvas"
           },
           "at": {
-            "x": 0.4575,
-            "y": 0.382
+            "x": 0.457,
+            "y": 0.405
           },
           "to": {
             "x": 0.605,
-            "y": 0.459
+            "y": 0.487
           },
           "seconds": 1
         },
@@ -5055,12 +5357,26 @@
       "annotate": {
         "target": {
           "role": "img",
-          "name": "Graph node 1",
-          "selector": ".kg-node:nth-child(1)"
+          "name": "Graph nodes",
+          "selector": ".kg-nodes"
         },
         "caption": "Dragging a node onto another authors a relationship"
       },
-      "still_at": "end"
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "before-drag",
+          "annotate": {
+            "target": {
+              "role": "img",
+              "name": "Graph nodes",
+              "selector": ".kg-nodes"
+            },
+            "caption": "Relate mode before the drag"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-RELATE-LABEL",
@@ -5187,17 +5503,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -5216,6 +5528,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -5356,7 +5676,7 @@
       ],
       "stills": [
         {
-          "after_step": 9,
+          "after_step": 11,
           "name": "one-picked",
           "annotate": {
             "target": {
@@ -5368,7 +5688,7 @@
           }
         },
         {
-          "after_step": 11,
+          "after_step": 13,
           "name": "two-picked",
           "annotate": {
             "target": {
@@ -5380,7 +5700,7 @@
           }
         },
         {
-          "after_step": 13,
+          "after_step": 15,
           "name": "cleared",
           "annotate": {
             "target": {
@@ -5391,7 +5711,7 @@
           }
         },
         {
-          "after_step": 19,
+          "after_step": 21,
           "name": "related-toast",
           "annotate": {
             "box": [
@@ -5535,17 +5855,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -5564,6 +5880,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -5596,7 +5920,7 @@
       ],
       "stills": [
         {
-          "after_step": 5,
+          "after_step": 7,
           "name": "before-remove",
           "annotate": {
             "box": [
@@ -5740,17 +6064,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -5769,6 +6089,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -5800,7 +6128,7 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Close",
+            "name": "Close knowledge panel",
             "selector": "#kgClose"
           }
         },
@@ -5822,7 +6150,7 @@
       ],
       "stills": [
         {
-          "after_step": 7,
+          "after_step": 9,
           "name": "relate-on",
           "annotate": {
             "target": {
@@ -5836,7 +6164,8 @@
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Personal"
+          "name": "graph view menu",
+          "selector": "#kgViews"
         },
         "caption": "Reopened: relate mode is off and the bar is gone"
       },
@@ -5959,17 +6288,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -5988,6 +6313,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -6025,16 +6358,31 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "region",
+            "name": "Knowledge graph canvas",
+            "selector": "#kgCanvas"
+          },
+          "at": {
+            "x": 0.75,
+            "y": 0.75
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "annotate": {
-        "box": [
-          630,
-          128,
-          800,
-          60
-        ],
-        "caption": "Orbit shows the hint: relate needs the Flat view"
+        "caption": "Orbit shows the hint: relate needs the Flat view",
+        "target": {
+          "role": "region",
+          "name": "-",
+          "selector": ".orb-hint"
+        }
       },
       "still_at": "end"
     },
@@ -6046,7 +6394,7 @@
         "APPC-168",
         "APPD-199"
       ],
-      "title": "Code graph node panel and open-in-editor",
+      "title": "Code node panel and the path click",
       "setup": [
         {
           "do": "click",
@@ -6104,17 +6452,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -6174,31 +6518,30 @@
         },
         {
           "do": "settle",
-          "seconds": 3
+          "seconds": 1.5
         }
       ],
       "stills": [
         {
-          "after_step": 8,
+          "after_step": 9,
           "name": "node-panel",
           "annotate": {
-            "box": [
-              1170,
-              130,
-              255,
-              330
-            ],
-            "caption": "Code node panel: Imports and Imported by lists"
+            "target": {
+              "role": "button",
+              "name": "Open the file in the editor",
+              "selector": ".cg-side-path"
+            },
+            "caption": "A code node lists its path, imports and importers"
           }
         }
       ],
       "annotate": {
         "target": {
-          "role": "generic",
-          "name": "Monaco",
-          "selector": ".monaco-editor"
+          "role": "status",
+          "name": "-",
+          "selector": ".toast"
         },
-        "caption": "Clicking the path opens the file in the editor"
+        "caption": "Path click here fails: the QA workspace is outside the home folder"
       },
       "still_at": "end"
     },
@@ -6267,17 +6610,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -6318,8 +6657,9 @@
       ],
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Personal"
+          "role": "img",
+          "name": "Graph nodes",
+          "selector": ".kg-nodes"
         },
         "caption": "Symbol graph: functions and classes with their references"
       },
@@ -6389,17 +6729,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -6510,17 +6846,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -6624,17 +6956,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -6649,18 +6977,6 @@
         {
           "do": "settle",
           "seconds": 2
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Get pack"
-          },
-          "nth": 0
-        },
-        {
-          "do": "settle",
-          "seconds": 3
         }
       ],
       "annotate": {
@@ -6669,7 +6985,7 @@
           "name": "Get pack",
           "nth": 0
         },
-        "caption": "Get pack: sign in, buy or open the product page"
+        "caption": "Each role pack offers Get pack"
       },
       "still_at": "end"
     },
@@ -6806,17 +7122,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -6837,25 +7149,11 @@
           "optional": true
         },
         {
-          "do": "settle",
-          "seconds": 4
-        },
-        {
           "do": "click",
+          "optional": true,
           "target": {
             "role": "button",
-            "name": "Data"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Export Obsidian vault"
+            "name": "Flat"
           }
         },
         {
@@ -6899,9 +7197,9 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": ".omp"
-          },
-          "optional": true
+            "name": "Up one folder",
+            "selector": ".fb [data-fb=\"up\"]"
+          }
         },
         {
           "do": "settle",
@@ -6911,9 +7209,21 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "lucid-vault"
-          },
-          "optional": true
+            "name": "workspace folder row",
+            "selector": ".fb-item[data-go$=\"/workspace\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "sample platform folder row",
+            "selector": ".fb-item[data-go$=\"/sample-platform\"]"
+          }
         },
         {
           "do": "settle",
@@ -6973,20 +7283,10 @@
           "annotate": {
             "target": {
               "role": "textbox",
-              "name": "KG name"
+              "name": "e.g. Backend Engineer",
+              "selector": ".prompt-in"
             },
             "caption": "Name this knowledge graph"
-          }
-        },
-        {
-          "after_step": 21,
-          "name": "pill",
-          "annotate": {
-            "target": {
-              "role": "button",
-              "name": "Cancel"
-            },
-            "caption": "Compiling knowledge graph pill with progress and Cancel"
           }
         },
         {
@@ -7151,17 +7451,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -7182,25 +7478,11 @@
           "optional": true
         },
         {
-          "do": "settle",
-          "seconds": 4
-        },
-        {
           "do": "click",
+          "optional": true,
           "target": {
             "role": "button",
-            "name": "Data"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Export Obsidian vault"
+            "name": "Flat"
           }
         },
         {
@@ -7244,9 +7526,9 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": ".omp"
-          },
-          "optional": true
+            "name": "Up one folder",
+            "selector": ".fb [data-fb=\"up\"]"
+          }
         },
         {
           "do": "settle",
@@ -7256,9 +7538,21 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "lucid-vault"
-          },
-          "optional": true
+            "name": "workspace folder row",
+            "selector": ".fb-item[data-go$=\"/workspace\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "sample platform folder row",
+            "selector": ".fb-item[data-go$=\"/sample-platform\"]"
+          }
         },
         {
           "do": "settle",
@@ -7287,9 +7581,9 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "lucid-vault"
-          },
-          "selector": "#kgViews"
+            "name": "sample-platform",
+            "selector": "#kgViews"
+          }
         },
         {
           "do": "settle",
@@ -7461,17 +7755,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -7487,7 +7777,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -7579,17 +7882,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -7605,7 +7904,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -7616,8 +7928,8 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Work",
-            "exact": true
+            "name": "Work compartment tab",
+            "selector": ".seg-btn[data-pscope=\"work\"]"
           }
         },
         {
@@ -7627,11 +7939,11 @@
       ],
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Work",
-          "exact": true
+          "role": "status",
+          "name": "-",
+          "selector": ".toast"
         },
-        "caption": "Switching the compartment asks to confirm and shows a note"
+        "caption": "Switching the compartment asks to confirm with a note"
       },
       "still_at": "end"
     },
@@ -7699,17 +8011,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -7725,7 +8033,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -7818,17 +8139,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -7844,7 +8161,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -7942,17 +8272,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -7968,7 +8294,20 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Personalization"
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Expand card",
+            "selector": "[data-sec=\"personal\"]:not(.open) > .set-coll-h"
           }
         },
         {
@@ -7979,13 +8318,24 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "CUI",
-            "exact": true
+            "name": "CUI compartment tab",
+            "selector": ".seg-btn[data-pscope=\"cui\"]"
           }
         },
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Switch to CUI"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
         },
         {
           "do": "type",
@@ -8031,7 +8381,7 @@
       ],
       "stills": [
         {
-          "after_step": 8,
+          "after_step": 13,
           "name": "unlocked",
           "annotate": {
             "target": {
@@ -8042,7 +8392,7 @@
           }
         },
         {
-          "after_step": 10,
+          "after_step": 15,
           "name": "locked",
           "annotate": {
             "target": {
@@ -8058,7 +8408,7 @@
           1080,
           48,
           345,
-          120
+          190
         ],
         "caption": "Destroy CUI records asks for an irreversible confirmation"
       },
@@ -8078,8 +8428,18 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Knowledge",
-            "selector": "#ctDataset"
+            "name": "Add files and more"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Knowledge"
           }
         },
         {
@@ -8093,7 +8453,7 @@
           "name": "Knowledge menu",
           "selector": ".cfg-sec"
         },
-        "caption": "Knowledge menu: add a vault or open the panel"
+        "caption": "Composer + > Knowledge: add a vault or folder, or open the panel"
       },
       "still_at": "end"
     },
@@ -8215,17 +8575,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -8234,8 +8590,12 @@
           }
         },
         {
-          "do": "settle",
-          "seconds": 0.1
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Render anyway"
+          }
         }
       ],
       "annotate": {
@@ -8317,15 +8677,12 @@
           "seconds": 1
         },
         {
-          "do": "settle",
-          "seconds": 7
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
         },
-        {
-          "do": "settle",
-          "seconds": 7
-        }
-      ],
-      "steps": [
         {
           "do": "settle",
           "seconds": 1
@@ -8336,7 +8693,7 @@
             "role": "textbox",
             "name": "Message the agent"
           },
-          "text": "I prefer Rust over Go. I use vim and tmux. I decided to go with Postgres."
+          "text": "I prefer Rust over Go."
         },
         {
           "do": "click",
@@ -8363,30 +8720,118 @@
         },
         {
           "do": "settle",
-          "seconds": 9
+          "seconds": 4
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Later"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "click",
           "target": {
             "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
             "name": "Render anyway"
-          },
-          "optional": true
+          }
         },
         {
           "do": "settle",
           "seconds": 3
         }
       ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "I decided to go with Postgres. Remember that I deploy with Kubernetes."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Block"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          },
+          "timeout_s": 120,
+          "state": "visible"
+        },
+        {
+          "do": "settle",
+          "seconds": 9
+        }
+      ],
       "annotate": {
         "target": {
           "role": "region",
-          "name": "Knowledge graph canvas",
-          "selector": "#kgCanvas"
+          "name": "-",
+          "selector": ".kg-nodes"
         },
-        "caption": "Facts learned in chat appear in the open graph without reopening it"
+        "caption": "Postgres and Kubernetes join the open graph without reopening it"
       },
-      "still_at": "end"
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "before-chat",
+          "annotate": {
+            "target": {
+              "role": "region",
+              "name": "-",
+              "selector": ".kg-nodes"
+            },
+            "caption": "Before the second message the open graph has one fact"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-PACKS-IMPORT",
@@ -8453,17 +8898,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -8478,17 +8919,6 @@
         {
           "do": "settle",
           "seconds": 2
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Import a pack you own"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 2.5
         }
       ],
       "annotate": {
@@ -8496,7 +8926,7 @@
           "role": "button",
           "name": "Import a pack you own"
         },
-        "caption": "Import a pack you own asks for the pack file"
+        "caption": "Role KG Packs offers Import a pack you own"
       },
       "still_at": "end"
     },
@@ -8564,17 +8994,13 @@
         {
           "do": "settle",
           "seconds": 1
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "settle",
           "seconds": 1
@@ -8741,17 +9167,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -8772,6 +9194,14 @@
           "optional": true
         },
         {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
+        },
+        {
           "do": "settle",
           "seconds": 4
         },
@@ -8783,12 +9213,12 @@
             "selector": "#kgCanvas"
           },
           "at": {
-            "x": 0.4575,
-            "y": 0.382
+            "x": 0.458,
+            "y": 0.383
           },
           "to": {
-            "x": 0.3,
-            "y": 0.6
+            "x": 0.2,
+            "y": 0.8
           },
           "seconds": 1
         },
@@ -8798,14 +9228,30 @@
         }
       ],
       "annotate": {
-        "target": {
-          "role": "region",
-          "name": "Knowledge graph canvas",
-          "selector": "#kgCanvas"
-        },
-        "caption": "Dragging a node moves it and the layout settles around it"
+        "caption": "Dragging a node moves it and the layout follows",
+        "box": [
+          825,
+          575,
+          140,
+          62
+        ]
       },
-      "still_at": "end"
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "before-drag",
+          "annotate": {
+            "box": [
+              928,
+              374,
+              144,
+              54
+            ],
+            "caption": "Flat view before the drag: the postgres node"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-ORBIT-DRAG",
@@ -8924,17 +9370,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -8953,6 +9395,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -8997,9 +9447,23 @@
           "name": "Knowledge graph canvas",
           "selector": "#kgCanvas"
         },
-        "caption": "Dragging the Orbit canvas rotates the graph"
+        "caption": "After dragging the Orbit canvas the graph is rotated"
       },
-      "still_at": "end"
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "before-drag",
+          "annotate": {
+            "target": {
+              "role": "region",
+              "name": "Knowledge graph canvas",
+              "selector": "#kgCanvas"
+            },
+            "caption": "Orbit view before the drag"
+          }
+        }
+      ]
     },
     {
       "id": "KNOWLEDGE-ORBIT-HOVER",
@@ -9118,17 +9582,13 @@
             "name": "Later"
           },
           "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 7
-        },
-        {
-          "do": "settle",
-          "seconds": 7
         }
       ],
       "steps": [
+        {
+          "do": "settle",
+          "seconds": 8
+        },
         {
           "do": "click",
           "target": {
@@ -9147,6 +9607,14 @@
             "name": "Render anyway"
           },
           "optional": true
+        },
+        {
+          "do": "click",
+          "optional": true,
+          "target": {
+            "role": "button",
+            "name": "Flat"
+          }
         },
         {
           "do": "settle",
@@ -9171,8 +9639,8 @@
             "selector": "#kgCanvas"
           },
           "at": {
-            "x": 0.74,
-            "y": 0.171
+            "x": 0.451,
+            "y": 0.496
           }
         },
         {
@@ -9181,12 +9649,13 @@
         }
       ],
       "annotate": {
-        "target": {
-          "role": "region",
-          "name": "Knowledge graph canvas",
-          "selector": "#kgCanvas"
-        },
-        "caption": "Hovering an Orbit node rings it and shows the pointer"
+        "caption": "Hovering an Orbit node rings it",
+        "box": [
+          955,
+          468,
+          80,
+          44
+        ]
       },
       "still_at": "end"
     },
