@@ -26,18 +26,41 @@ const T_D: &str = include_str!("../../../fixtures/lucid-ui/fleet/lane/transcript
 const T_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/lane/transcript_empty.json");
 const BOARDS_NONE: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
 
-const EDIT_CHIP: &str = "edit: Editing src/routes/users.ts";
+const EDIT_CHIP: &str = "bash: Running the route tests";
 
-/// Answers each GET from the fixtures, synchronously, and records the paths asked.
+const ITEM: &str = r#"{"ok":true,"data":{"ok":true,"item":{"text":"Write the docs for the users route, all of them","images":[]}}}"#;
+const OK: &str = r#"{"ok":true,"data":{"ok":true}}"#;
+const SPAWNED: &str = r#"{"ok":true,"data":{"ok":true,"lane":{"id":"lane-p","cwd":"/home/alex/projects/api.lucid-worktrees/api-server-push-1"},"worktree":{"branch":"lucid/api-server-push-1","path":"/home/alex/projects/api.lucid-worktrees/api-server-push-1"}}}"#;
+const STREAM: &str = "{\"type\":\"token\",\"text\":\"On it.\"}\n{\"type\":\"done\"}\n";
+
+/// Answers each GET from the fixtures and each POST from the route table above, synchronously, and records
+/// the paths asked and the POST bodies.
 #[derive(Debug, Default)]
 struct FakeEngine {
     asked: Arc<Mutex<Vec<String>>>,
+    posts: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
-        assert_eq!(call.method, Method::Get, "the lane card only reads");
         self.asked.lock().expect("lock").push(call.path.clone());
+        if call.method == Method::Post {
+            let body =
+                serde_json::from_str(call.body.as_deref().unwrap_or("null")).expect("json body");
+            self.posts
+                .lock()
+                .expect("lock")
+                .push((call.path.clone(), body));
+            let r = match call.path.as_str() {
+                "/api/fleet/queue/peek" | "/api/fleet/queue/take" => ITEM,
+                "/api/fleet/spawn" => SPAWNED,
+                "/api/fleet/prompt" => STREAM,
+                "/api/interject" => r#"{"ok":true,"data":{"pending":1}}"#,
+                _ => OK,
+            };
+            reply(Ok(r.to_owned()));
+            return;
+        }
         let body = match call.path.as_str() {
             "/api/fleet/status" => Some(STATUS),
             "/api/fleet/boards" => Some(BOARDS_NONE),
@@ -167,21 +190,19 @@ fn lane_states_show_as_the_engine_reports_them() {
 #[test]
 fn lane_chip_open_survives_polls_and_nothing_paints_twice() {
     let mut h = harness("lucid-dark", WIDE);
+    let prompts = h.query_all_by_label("Copy this prompt").count();
     assert_eq!(h.query_all_by_label("Copy this reply").count(), 2);
     h.get_by_label(EDIT_CHIP).click();
     h.run();
-    h.get_by_label("export const PAGE = 50;");
+    // FLEET-721: a chip with no code shows its command once opened.
+    h.get_by_label("bun test routes");
     // 10 s of polls: followed lanes are read again, the open chevron stays open, no turn is added twice.
     for _ in 0..40 {
         h.step();
     }
-    h.get_by_label("export const PAGE = 50;");
+    h.get_by_label("bun test routes");
     assert_eq!(h.query_all_by_label("Copy this reply").count(), 2);
-    assert_eq!(h.query_all_by_label("Copy this prompt").count(), 3);
-    // A chip with no code shows its command (FLEET-721) once opened.
-    h.get_by_label("bash: Running the route tests").click();
-    h.run();
-    assert!(h.query_all_by_label("bun test routes").count() >= 1);
+    assert_eq!(h.query_all_by_label("Copy this prompt").count(), prompts);
 }
 
 #[test]
@@ -233,4 +254,195 @@ fn lane_copy_buttons_copy_plain_text() {
     assert!(all.starts_with("[user]\nAdd a users route"), "{all}");
     assert!(all.contains("[ran: edit] src/routes/users.ts\n  -export const routes = [posts];"));
     assert!(all.contains("[thinking]\n  The router lives"));
+}
+
+fn posts(h: &Harness<'_, State>) -> Vec<(String, serde_json::Value)> {
+    h.state().engine.posts.lock().expect("lock").clone()
+}
+
+/// Scrolls lane-a's transcript up by `px` with the mouse wheel over it.
+fn scroll_up(h: &mut Harness<'_, State>, px: f32) {
+    let at = h.get_by_label("api-server").rect().center() + egui::vec2(60.0, 120.0);
+    h.hover_at(at);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, px),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    for _ in 0..8 {
+        h.step();
+    }
+}
+
+#[test]
+fn lane_catch_up_buttons_show_only_when_scrolled_up() {
+    let mut h = harness("lucid-dark", WIDE);
+    assert!(
+        h.query_by_label("Jump to the end").is_none(),
+        "at the bottom"
+    );
+    scroll_up(&mut h, 400.0);
+    h.get_by_label("Jump to the end");
+    h.hover_at(egui::pos2(2.0, 2.0));
+    for _ in 0..3 {
+        h.step();
+    }
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "scrolled pane: {report:?}");
+    h.snapshot_options(
+        "FLEET-086-after-lucid-dark-wide",
+        &SnapshotOptions::new().output_path(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../docs/parity/evidence"
+        )),
+    );
+    h.get_by_label("Down one page").click();
+    for _ in 0..8 {
+        h.step();
+    }
+    scroll_up(&mut h, 400.0);
+    h.get_by_label("Jump to the end").click();
+    for _ in 0..4 {
+        h.step();
+    }
+    assert!(
+        h.query_by_label("Jump to the end").is_none(),
+        "back at the bottom"
+    );
+}
+
+#[test]
+fn lane_queue_remove_and_reorder_post_and_update_optimistically() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.get_by_label("Move staged prompt 1 down").click();
+    h.run();
+    // Away from the button, so its tooltip does not cover the next one.
+    h.hover_at(egui::pos2(2.0, 2.0));
+    h.run();
+    h.get_by_label("Remove staged prompt 2").click();
+    h.run();
+    let p = posts(&h);
+    assert_eq!(p[0].0, "/api/fleet/queue/move");
+    assert_eq!(
+        p[0].1,
+        serde_json::json!({ "laneId": "lane-a", "index": 0, "dir": 1 })
+    );
+    assert_eq!(p[1].0, "/api/fleet/queue/remove");
+    assert_eq!(
+        p[1].1,
+        serde_json::json!({ "laneId": "lane-a", "index": 1 })
+    );
+    assert!(
+        h.query_by_label("Remove staged prompt 2").is_none(),
+        "optimistic until the next poll"
+    );
+}
+
+#[test]
+fn lane_update_loads_the_composer_and_never_overwrites_a_draft() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.get_by_label("Update staged prompt 1").click();
+    h.run();
+    assert_eq!(posts(&h)[0].0, "/api/fleet/queue/take");
+    let field = h
+        .get_all_by_label("Prompt this agent")
+        .next()
+        .expect("field");
+    assert_eq!(
+        field.value().as_deref(),
+        Some("Write the docs for the users route, all of them")
+    );
+    h.get_by_label("Update staged prompt 1").click();
+    h.run();
+    h.get_by_label("Update never overwrites a draft. Send, stage or clear this agent's composer, then press Update.");
+    assert_eq!(posts(&h).len(), 1, "refused before any POST");
+}
+
+#[test]
+fn lane_push_now_spawns_prompts_then_unstages() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.get_by_label("Push staged prompt 1 to a new parallel agent on its own worktree")
+        .click();
+    for _ in 0..6 {
+        h.step();
+    }
+    let p = posts(&h);
+    let paths: Vec<&str> = p.iter().map(|(a, _)| a.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/fleet/queue/peek",
+            "/api/fleet/spawn",
+            "/api/fleet/prompt",
+            "/api/fleet/queue/remove"
+        ]
+    );
+    assert_eq!(p[1].1["cwd"], "/home/alex/projects/api");
+    assert_eq!(p[1].1["name"], "api-server-push-1");
+    assert_eq!(p[1].1["model"], "claude-sonnet");
+    let prompt = p[2].1["text"].as_str().expect("text");
+    assert!(
+        prompt.starts_with("[LUCID parallel push] Another agent (agent \"api-server\")"),
+        "{prompt}"
+    );
+    assert!(prompt.ends_with("\n\nWrite the docs for the users route, all of them"));
+    assert_eq!(
+        p[3].1["expect"],
+        "Write the docs for the users route, all of them"
+    );
+    h.get_by_label_contains(
+        "by a new agent, api-server-push-1, in its own worktree (branch lucid/api-server-push-1).",
+    );
+}
+
+/// Opens the staged item menu on `label` and picks `item`.
+fn menu_pick(h: &mut Harness<'_, State>, label: &str, item: &str) {
+    h.hover_at(egui::pos2(2.0, 2.0));
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label_contains(label).click_secondary();
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label(item).click();
+    for _ in 0..4 {
+        h.step();
+    }
+}
+
+#[test]
+fn lane_staged_menu_copies_and_steers() {
+    let mut h = harness("lucid-dark", WIDE);
+    menu_pick(&mut h, "Write the docs", "Copy prompt");
+    h.get_by_label("Copied. Paste it into any prompt bar.");
+    // The item with images offers no steer (text only).
+    h.hover_at(egui::pos2(2.0, 2.0));
+    h.step();
+    h.get_by_label_contains("Add rate limiting")
+        .click_secondary();
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("Copy prompt");
+    assert!(h.query_by_label("Steer running turn").is_none());
+    h.key_press(egui::Key::Escape);
+    menu_pick(&mut h, "Write the docs", "Steer running turn");
+    let p = posts(&h);
+    let paths: Vec<&str> = p.iter().map(|(a, _)| a.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/fleet/queue/peek",
+            "/api/fleet/queue/peek",
+            "/api/interject",
+            "/api/fleet/queue/remove"
+        ]
+    );
+    assert_eq!(
+        p[2].1,
+        serde_json::json!({ "target": "lane-a", "text": "Write the docs for the users route, all of them", "live": true })
+    );
 }

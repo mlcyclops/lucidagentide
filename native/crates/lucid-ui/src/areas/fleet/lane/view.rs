@@ -18,16 +18,20 @@ use lucid_ui_kit::widgets::scroll_jump::{
 use lucid_ui_kit::widgets::tip_text::tip_name;
 
 use super::super::model::dock::Role;
+use super::super::model::lane_view_model::QueueDir;
 use super::super::wire::{Lane, base_name};
 use super::progress::{Detail, ring as ring_view, strip};
+use super::queue::Action;
 use super::transcript::{
     ChipBody, ChipKind, ToolRow, ToolStatus, TurnRow, human_ms, lane_chip, lane_chip_body,
     lane_tool_doing, transcript_copy_text, turn_reply_text,
 };
-use super::{Card, Lanes, idle_label};
+use super::{Card, Lanes, idle_label, push};
 
 /// The transcript pane's height on a card.
-const OUT_H: f32 = 290.0;
+const OUT_H: f32 = 170.0;
+/// `setLaneNote`'s life, s.
+const NOTE_S: f64 = 6.0;
 /// `copyOut`: the "copied" beat.
 const COPIED_S: f64 = 0.9;
 /// The lane font's line height, for the page step's overlap.
@@ -44,10 +48,12 @@ fn mono(text: &str, size: f32, color: Color32) -> RichText {
 }
 
 /// A one-line label cut with an ellipsis, the full text on hover (Invariant 11).
-fn line(ui: &mut Ui, text: RichText, tip: &str) {
+fn line(ui: &mut Ui, text: RichText, tip: &str) -> egui::Response {
     let r = ui.add(Label::new(text).truncate().show_tooltip_when_elided(false));
-    if !tip.is_empty() {
-        r.on_hover_text(tip);
+    if tip.is_empty() {
+        r
+    } else {
+        r.on_hover_text(tip)
     }
 }
 
@@ -56,21 +62,38 @@ fn line(ui: &mut Ui, text: RichText, tip: &str) {
 enum Glyph {
     Copy,
     Check,
+    Up,
     Down,
     End,
+    Close,
 }
 
 /// An icon-only button drawn with the painter: 24 px, framed on hover, named by its tip's title for
 /// screen readers and tests (as the kit's `icon_button`).
 fn paint_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-    let name = tip_name(tip);
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &name));
+    named_button(ui, glyph, &tip_name(tip), tip)
+}
+
+/// [`paint_button`] with its own accessible name; off inside a disabled ui.
+fn named_button(ui: &mut Ui, glyph: Glyph, name: &str, tip: &str) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), sense);
+    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, name));
     let vis = ui.style().interact(&resp);
     if resp.hovered() {
         ui.painter().rect_filled(rect, 4, vis.bg_fill);
     }
-    let stroke = Stroke::new(1.3, vis.fg_stroke.color);
+    let ink = if enabled {
+        vis.fg_stroke.color
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let stroke = Stroke::new(1.3, ink);
     let mid = rect.center();
     let pt = |x: f32, y: f32| mid + vec2(x, y);
     let pa = ui.painter();
@@ -84,6 +107,13 @@ fn paint_button(ui: &mut Ui, glyph: Glyph, tip: &str) -> egui::Response {
         }
         Glyph::Check => {
             pa.line(vec![pt(-4.0, 0.0), pt(-1.0, 3.5), pt(4.5, -3.5)], stroke);
+        }
+        Glyph::Up => {
+            pa.line(vec![pt(-4.0, 2.0), pt(0.0, -2.0), pt(4.0, 2.0)], stroke);
+        }
+        Glyph::Close => {
+            pa.line_segment([pt(-3.5, -3.5), pt(3.5, 3.5)], stroke);
+            pa.line_segment([pt(-3.5, 3.5), pt(3.5, -3.5)], stroke);
         }
         Glyph::Down => {
             pa.line(vec![pt(-4.0, -2.0), pt(0.0, 2.0), pt(4.0, -2.0)], stroke);
@@ -145,12 +175,20 @@ pub(in super::super) fn ring(ui: &mut Ui, p: &Palette, lane: &Lane) {
 
 /// The transcript pane and the progress strip of one card.
 pub(in super::super) fn lane_body(ui: &mut Ui, p: &Palette, lanes: &mut Lanes, lane: &Lane) {
-    let card = lanes.cards.entry(lane.id.clone()).or_default();
+    if let Some(t) = lanes.copy_out.take() {
+        ui.ctx().copy_text(t);
+    }
+    let Lanes { cards, actions, .. } = lanes;
+    let card = cards.entry(lane.id.clone()).or_default();
     pane(ui, p, card, lane);
     progress_strip(ui, p, lane);
+    queue_strip(ui, p, card, lane, actions);
 }
 
+/// The transcript pane. Turns outside the viewport are skipped by their measured height, and a control only
+/// counts while wholly in view (the catch-up corner excluded), so nothing scrolled away is clickable.
 fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
+    let now = ui.input(|x| x.time);
     Frame::new()
         .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
@@ -164,8 +202,14 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
             if let Some(y) = card.jump.take() {
                 area = area.vertical_scroll_offset(y);
             }
-            let out = area.show(ui, |ui| {
+            let out = area.show_viewport(ui, |ui, vp| {
                 ui.spacing_mut().item_spacing.y = 6.0;
+                let gap = ui.spacing().item_spacing.y;
+                let mut safe = ui.clip_rect();
+                if card.jump_shown {
+                    safe.max.y -= 32.0;
+                }
+                let origin = ui.cursor().top();
                 if card.log.turns.is_empty() {
                     ui.add(
                         Label::new(
@@ -175,135 +219,420 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                         )
                         .wrap(),
                     );
-                    return;
                 }
                 let mut toggle = None;
                 let mut copy = None;
                 for (i, t) in card.log.turns.iter().enumerate() {
-                    ui.push_id(&t.id, |ui| {
-                        turn(ui, p, card, i, t, &mut toggle, &mut copy);
-                    });
+                    let top = ui.cursor().top() - origin;
+                    if let Some(&h) = card.heights.get(&t.id)
+                        && (top + h < vp.top() || top > vp.bottom())
+                    {
+                        ui.add_space(h + gap);
+                        continue;
+                    }
+                    let h = ui
+                        .push_id(&t.id, |ui| {
+                            turn(ui, p, card, i, t, safe, &mut toggle, &mut copy);
+                        })
+                        .response
+                        .rect
+                        .height();
+                    card.heights.insert(t.id.clone(), h);
                 }
-                if super::lane_busy(&lane.status) {
+                if !card.log.turns.is_empty() && super::lane_busy(&lane.status) {
                     // Deliberate: the TS live block streams tokens; a polled card says it is working instead.
                     ui.label(mono("working \u{258d}", 11.0, c(p, "cyan")));
                 }
+                note_line(ui, p, card, now);
                 if let Some(id) = toggle {
                     card.log.toggle_chip(&id);
+                    card.heights.remove(&id);
                 }
                 if let Some(i) = copy
                     && let Some(t) = card.log.turns.get(i)
                 {
-                    let text = turn_reply_text(t);
-                    let id = t.id.clone();
-                    let now = ui.input(|x| x.time);
-                    ui.ctx().copy_text(text);
-                    card.copied = Some((id, now));
+                    ui.ctx().copy_text(turn_reply_text(t));
+                    card.copied = Some((t.id.clone(), now));
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs_f64(COPIED_S));
                 }
             });
-            let m = ScrollMetrics::new(
-                out.content_size.y,
-                out.state.clamped_offset().y,
-                out.inner_rect.height(),
-            );
-            // The catch-up pair shows only while scrolled away from the bottom (`syncLaneJump`).
-            if should_show_jump(m, LANE_JUMP_SHOW_PX) {
-                let r = out.inner_rect;
-                let at = r.right_bottom() - vec2(4.0, 4.0);
-                let bottom = (out.content_size.y - r.height()).max(0.0);
-                let page = page_down_target(m, LINE_H, 80.0).min(bottom);
-                let mut pick = None;
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(egui::Rect::from_two_pos(at - vec2(64.0, 28.0), at)),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            if paint_button(ui, Glyph::Down, "Down one page").clicked() {
-                                pick = Some(page);
-                            }
-                            if paint_button(ui, Glyph::End, "Jump to the end").clicked() {
-                                pick = Some(bottom);
-                            }
-                        });
-                    },
-                );
-                if pick.is_some() {
-                    card.jump = pick;
-                    ui.ctx().request_repaint();
-                }
+            if card.note.as_ref().is_some_and(|(_, at)| now - at >= NOTE_S) {
+                card.note = None;
             }
+            jump_pair(ui, card, &out);
         });
 }
 
+/// FLEET-087: a refused action's note, after the transcript and never part of it (`setLaneNote`).
+fn note_line(ui: &mut Ui, p: &Palette, card: &Card, now: f64) {
+    let Some((text, at)) = card.note.as_ref().filter(|(_, at)| now - at < NOTE_S) else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.label(mono("!", 11.0, c(p, "red")));
+        line(ui, RichText::new(text).size(11.5).color(c(p, "red")), text);
+    });
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64(NOTE_S - (now - at)));
+}
+
+/// The catch-up pair (`syncLaneJump`, `onLaneJumpClick`): shown only while scrolled away from the bottom, pinned
+/// over the pane's bottom-right. A page down keeps a line of overlap; the end is instant.
+fn jump_pair(ui: &mut Ui, card: &mut Card, out: &egui::scroll_area::ScrollAreaOutput<()>) {
+    let m = ScrollMetrics::new(
+        out.content_size.y,
+        out.state.clamped_offset().y,
+        out.inner_rect.height(),
+    );
+    card.jump_shown = should_show_jump(m, LANE_JUMP_SHOW_PX);
+    if !card.jump_shown {
+        return;
+    }
+    let r = out.inner_rect;
+    let at = r.right_bottom() - vec2(4.0, 2.0);
+    let bottom = (out.content_size.y - r.height()).max(0.0);
+    let page = page_down_target(m, LINE_H, 80.0).min(bottom);
+    let mut pick = None;
+    let pad = egui::Rect::from_two_pos(at - vec2(62.0, 26.0), at);
+    // A backing so the pair reads over the text it floats on.
+    ui.painter()
+        .rect_filled(pad.expand(2.0), 6, ui.visuals().extreme_bg_color);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(pad)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    child.spacing_mut().item_spacing.x = 8.0;
+    if paint_button(&mut child, Glyph::Down, "Down one page").clicked() {
+        pick = Some(page);
+    }
+    if paint_button(&mut child, Glyph::End, "Jump to the end").clicked() {
+        pick = Some(bottom);
+    }
+    if pick.is_some() {
+        card.jump = pick;
+        ui.ctx().request_repaint();
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one turn's draw: the card, its index, the visible rect and the two out-params"
+)]
 fn turn(
     ui: &mut Ui,
     p: &Palette,
     card: &Card,
     index: usize,
-    t: &TurnRow,
+    turn_row: &TurnRow,
+    safe: egui::Rect,
     toggle: &mut Option<String>,
     copy: &mut Option<usize>,
 ) {
+    let t = turn_row;
     let now = ui.input(|x| x.time);
-    ui.horizontal_top(|ui| {
-        let w = ui.available_width() - 40.0;
-        ui.vertical(|ui| {
-            ui.set_width(w);
-            match t.role {
-                Role::User => {
-                    let r = Frame::new()
-                        .fill(c(p, "bg-1"))
-                        .corner_radius(6)
-                        .inner_margin(Margin::symmetric(8, 4))
-                        .show(ui, |ui| {
-                            ui.add(
-                                Label::new(RichText::new(&t.text).size(12.0).color(c(p, "txt")))
-                                    .wrap(),
+    let w = ui.available_width() - 40.0;
+    let col = ui.vertical(|ui| {
+        ui.set_width(w);
+        // Room for the copy button and the gap to the next turn's.
+        ui.set_min_height(24.0);
+        match t.role {
+            Role::User => {
+                let r = Frame::new()
+                    .fill(c(p, "bg-1"))
+                    .corner_radius(6)
+                    .inner_margin(Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.add(
+                            Label::new(RichText::new(&t.text).size(12.0).color(c(p, "txt"))).wrap(),
+                        );
+                    });
+                r.response.on_hover_text(&t.text);
+            }
+            Role::Assistant => {
+                if let Some(th) = &t.thinking {
+                    ui.add(
+                        Label::new(RichText::new(th).italics().size(11.0).color(c(p, "txt-4")))
+                            .wrap(),
+                    );
+                }
+                for tool in &t.tools {
+                    chip(ui, p, tool, safe, toggle);
+                }
+                if !t.text.trim().is_empty() {
+                    match card.docs.get(&t.id) {
+                        Some(doc) => markdown::show(ui, doc),
+                        None => markdown::show(ui, &markdown::parse(&t.text)),
+                    }
+                }
+                if let Some(e) = &t.error {
+                    ui.horizontal(|ui| {
+                        ui.label(mono("!", 11.0, c(p, "red")));
+                        line(ui, RichText::new(e).size(11.5).color(c(p, "red")), e);
+                    });
+                }
+            }
+        }
+    });
+    // The copy button rides a sticky strip: at the top of the turn's visible part (`.fleet-turn-acts`), and only
+    // while it fits wholly in view.
+    let rect = col.response.rect;
+    let y = rect
+        .top()
+        .max(safe.top() + 2.0)
+        .min(rect.bottom() - 24.0)
+        .max(rect.top());
+    let btn = egui::Rect::from_min_size(egui::pos2(rect.right() + 8.0, y), vec2(24.0, 24.0));
+    if !safe.contains_rect(btn) {
+        return;
+    }
+    let lit = card
+        .copied
+        .as_ref()
+        .is_some_and(|(k, at)| k == &t.id && now - at < COPIED_S);
+    let tip = if t.role == Role::Assistant {
+        "Copy this reply|The reply as the agent wrote it, tables and all"
+    } else {
+        "Copy this prompt"
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(btn));
+    if paint_button(
+        &mut child,
+        if lit { Glyph::Check } else { Glyph::Copy },
+        tip,
+    )
+    .clicked()
+    {
+        *copy = Some(index);
+    }
+}
+
+/// The staged-prompt strip (`paintQueueStrip`): one chip per queued prompt, in run order, ellipsized on one line,
+/// with Update, Push now, reorder and remove; right-click opens Copy prompt, Copy and remove and Steer.
+fn queue_strip(
+    ui: &mut Ui,
+    p: &Palette,
+    card: &Card,
+    lane: &Lane,
+    actions: &mut Vec<(String, Action)>,
+) {
+    let shown = card.queued.as_ref().unwrap_or(&lane.card.queued);
+    if shown.is_empty() {
+        return;
+    }
+    let running = super::queue::busy(lane) == push::Source::Busy;
+    let mut act = None;
+    Frame::new()
+        .inner_margin(Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for (i, s) in shown.iter().enumerate() {
+                let n = i + 1;
+                Frame::new()
+                    .fill(c(p, "bg-1"))
+                    .stroke(Stroke::new(1.0, c(p, "line")))
+                    .corner_radius(6)
+                    .inner_margin(Margin::symmetric(6, 3))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                        // Deliberate: two lines on a 300 px card (the TS chip is one line on a resizable card);
+                        // the text still ellipsizes on its own line.
+                        let mut text = None;
+                        ui.horizontal(|ui| {
+                            ui.label(mono(&n.to_string(), 11.0, c(p, "txt")).strong());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    staged_counts(ui, p, s);
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            // Senses clicks even when cut short, so the menu opens on any of it.
+                                            text = Some(
+                                                ui.add(
+                                                    Label::new(
+                                                        RichText::new(&s.text)
+                                                            .size(11.5)
+                                                            .color(c(p, "txt-2")),
+                                                    )
+                                                    .truncate()
+                                                    .sense(Sense::click()),
+                                                )
+                                                .on_hover_text(&s.text),
+                                            );
+                                        },
+                                    );
+                                },
                             );
                         });
-                    r.response.on_hover_text(&t.text);
-                }
-                Role::Assistant => {
-                    if let Some(th) = &t.thinking {
-                        ui.add(
-                            Label::new(RichText::new(th).italics().size(11.0).color(c(p, "txt-4")))
-                                .wrap(),
-                        );
-                    }
-                    for tool in &t.tools {
-                        chip(ui, p, tool, toggle);
-                    }
-                    if !t.text.trim().is_empty() {
-                        match card.docs.get(&t.id) {
-                            Some(doc) => markdown::show(ui, doc),
-                            None => markdown::show(ui, &markdown::parse(&t.text)),
+                        // `openStagedMenu`: the item menu on right-click of the chip's text.
+                        if let Some(r) = text {
+                            r.context_menu(|ui| {
+                                if ui.button("Copy prompt").clicked() {
+                                    act = Some(Action::Copy(i, false));
+                                    ui.close();
+                                }
+                                if ui.button("Copy and remove").clicked() {
+                                    act = Some(Action::Copy(i, true));
+                                    ui.close();
+                                }
+                                // `canSteer`: text only, while a turn runs.
+                                if running
+                                    && s.images + s.files == 0
+                                    && ui.button("Steer running turn").clicked()
+                                {
+                                    act = Some(Action::Steer(i));
+                                    ui.close();
+                                }
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if let Some(a) = staged_controls(ui, card, i, shown.len()) {
+                                        act = Some(a);
+                                    }
+                                },
+                            );
+                        });
+                    });
+            }
+        });
+    if let Some(a) = act {
+        actions.push((lane.id.clone(), a));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// A staged chip's image and file counts.
+fn staged_counts(ui: &mut Ui, p: &Palette, s: &super::queue::Staged) {
+    if s.files > 0 {
+        let f = if s.files == 1 { "" } else { "s" };
+        ui.label(mono(&format!("{} file{f}", s.files), 10.5, c(p, "txt-3")))
+            .on_hover_text(format!("{} file{f} ride with this prompt", s.files));
+    }
+    if s.images > 0 {
+        let im = if s.images == 1 { "" } else { "s" };
+        ui.label(mono(&format!("{} img", s.images), 10.5, c(p, "txt-3")))
+            .on_hover_text(format!("{} image{im} ride with this prompt", s.images));
+    }
+}
+
+/// A staged chip's controls, laid out right to left: remove, later, earlier, Push now, Update.
+fn staged_controls(ui: &mut Ui, card: &Card, i: usize, len: usize) -> Option<Action> {
+    let n = i + 1;
+    let mut act = None;
+    if named_button(
+        ui,
+        Glyph::Close,
+        &format!("Remove staged prompt {n}"),
+        "Remove",
+    )
+    .clicked()
+    {
+        act = Some(Action::Remove(i));
+    }
+    let down = &format!("Move staged prompt {n} down");
+    if ui
+        .add_enabled_ui(n < len, |ui| {
+            named_button(ui, Glyph::Down, down, "Run later")
+        })
+        .inner
+        .clicked()
+    {
+        act = Some(Action::Move(i, QueueDir::Later));
+    }
+    let up = &format!("Move staged prompt {n} up");
+    if ui
+        .add_enabled_ui(i > 0, |ui| named_button(ui, Glyph::Up, up, "Run earlier"))
+        .inner
+        .clicked()
+    {
+        act = Some(Action::Move(i, QueueDir::Earlier));
+    }
+    let (label, name, tip) = if card.pushing {
+        (
+            "Pushing\u{2026}",
+            "Push in progress".to_owned(),
+            "Pushing|A new agent on its own worktree is starting for a prompt from this one",
+        )
+    } else {
+        (
+            "Push now",
+            format!("Push staged prompt {n} to a new parallel agent on its own worktree"),
+            "Push now|Run this in parallel in a new agent on its own worktree while this one keeps working",
+        )
+    };
+    if ui
+        .add_enabled_ui(!card.pushing, |ui| text_button(ui, label, &name, tip))
+        .inner
+        .clicked()
+    {
+        act = Some(Action::Push(i));
+    }
+    if text_button(
+        ui,
+        "Update",
+        &format!("Update staged prompt {n}"),
+        "Update|Pull this prompt, its images and its files back into the composer to edit",
+    )
+    .clicked()
+    {
+        act = Some(Action::Update(i));
+    }
+    act
+}
+
+/// A text button with its own accessible name and tip; off inside a disabled ui.
+fn text_button(ui: &mut Ui, label: &str, name: &str, tip: &str) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let r = ui.add(egui::Button::new(RichText::new(label).size(11.0)).min_size(vec2(0.0, 22.0)));
+    r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, enabled, name));
+    lucid_ui_kit::widgets::tooltip(r, tip)
+}
+
+/// The pasted-image strip over the composer (`paintAttachStrip`): the images an Update brought back ride the
+/// next prompt the card actions' composer sends.
+pub(in super::super) fn attach_strip(ui: &mut Ui, p: &Palette, lanes: &mut Lanes, lane: &Lane) {
+    let card = lanes.cards.entry(lane.id.clone()).or_default();
+    if card.images.is_empty() {
+        return;
+    }
+    Frame::new()
+        .inner_margin(Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            {
+                let mut drop = None;
+                ui.horizontal_wrapped(|ui| {
+                    for (i, im) in card.images.iter().enumerate() {
+                        let kind = im.mime_type.trim_start_matches("image/");
+                        ui.label(mono(
+                            &format!("image {} ({kind})", i + 1),
+                            10.5,
+                            c(p, "txt-2"),
+                        ));
+                        if named_button(
+                            ui,
+                            Glyph::Close,
+                            &format!("Remove pasted image {}", i + 1),
+                            "Remove this image",
+                        )
+                        .clicked()
+                        {
+                            drop = Some(i);
                         }
                     }
-                    if let Some(e) = &t.error {
-                        ui.horizontal(|ui| {
-                            ui.label(mono("!", 11.0, c(p, "red")));
-                            line(ui, RichText::new(e).size(11.5).color(c(p, "red")), e);
-                        });
-                    }
+                });
+                if let Some(i) = drop {
+                    card.images.remove(i);
                 }
             }
         });
-        let reply = t.role == Role::Assistant;
-        let lit = card
-            .copied
-            .as_ref()
-            .is_some_and(|(k, at)| k == &t.id && now - at < COPIED_S);
-        let tip = if reply {
-            "Copy this reply|The reply as the agent wrote it, tables and all"
-        } else {
-            "Copy this prompt"
-        };
-        if paint_button(ui, if lit { Glyph::Check } else { Glyph::Copy }, tip).clicked() {
-            *copy = Some(index);
-        }
-    });
 }
 
 /// The state mark's tooltip.
@@ -331,7 +660,7 @@ fn kind_glyph(k: ChipKind) -> &'static str {
 
 /// One tool call (`chipRow`): icon, tool word, doing line, file, diffstat, state mark, chevron; then the
 /// drilldown when open.
-fn chip(ui: &mut Ui, p: &Palette, t: &ToolRow, toggle: &mut Option<String>) {
+fn chip(ui: &mut Ui, p: &Palette, t: &ToolRow, safe: egui::Rect, toggle: &mut Option<String>) {
     let ch = lane_chip(t);
     let tone = if ch.failed {
         c(p, "amber")
@@ -401,7 +730,8 @@ fn chip(ui: &mut Ui, p: &Palette, t: &ToolRow, toggle: &mut Option<String>) {
         _ if !ch.detail.is_empty() => ch.detail.clone(),
         _ => ch.k.clone(),
     };
-    let resp = if ch.has_body {
+    // Only a chip wholly in view is a control: one scrolled half out is drawn, not offered.
+    let resp = if ch.has_body && safe.contains_rect(frame.response.rect) {
         let r = frame.response.interact(Sense::click());
         let open = t.open;
         let name = format!("{}: {}", ch.k, lane_tool_doing(t));

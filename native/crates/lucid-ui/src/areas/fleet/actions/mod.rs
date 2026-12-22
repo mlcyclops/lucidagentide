@@ -120,8 +120,6 @@ enum Ask {
 pub(crate) struct Run {
     view: CardView,
     ask: Ask,
-    /// The composer's text.
-    draft: String,
     /// The card note line (`setLaneNote`).
     note: Option<String>,
     /// A stage request is in flight.
@@ -159,10 +157,6 @@ pub(crate) enum Act {
     Model(String, String),
     StatusAsk(String),
     StopCall(String),
-    QueueRemove(String, usize),
-    QueueMove(String, usize, i8),
-    QueueTake(String, usize),
-    QueueCopy(String, usize, bool),
     BoardAdd(String, String),
     BoardDrop(String, String),
     BoardNew(String),
@@ -179,12 +173,10 @@ enum Landed {
     NotRemoved(String, Option<Json>),
     Respawned(String, Option<Json>),
     Stream(String, Result<String, String>),
-    Staged(String, String, Option<Json>),
+    Staged(String, String, usize, Option<Json>),
     Model(String, String, Option<Json>),
     Asked(String, Option<Json>),
     CallStopped(String, Option<Json>),
-    Taken(String, Option<Json>),
-    Peeked(String, usize, bool, Option<Json>),
     BoardMade(String, Option<Json>),
     Boards,
 }
@@ -211,6 +203,22 @@ pub(crate) struct Actions {
     pub(crate) focus: Option<(String, f64)>,
     /// Wakes the frame loop when a reply lands.
     repaint: Option<egui::Context>,
+}
+
+/// Shows a prompt the engine just staged until the next poll: on the drain's list and on the
+/// staged strip (`lane::queue`) alike.
+fn stage_local(lane: &mut Lane, text: &str, images: usize) {
+    let chip = staged_chip(text, images, 0);
+    lane.acts.queued.push(Queued {
+        text: chip.text.clone(),
+        images: u64::try_from(images).unwrap_or(u64::MAX),
+        files: 0,
+    });
+    lane.card.queued.push(super::lane::Staged {
+        text: chip.text,
+        images,
+        files: 0,
+    });
 }
 
 fn lane_mut<'a>(f: &'a mut Fleet, id: &str) -> Option<&'a mut Lane> {
@@ -268,7 +276,7 @@ impl Actions {
         let landed =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for l in landed {
-            self.land(l, f, ctx, egui);
+            self.land(l, f, ctx);
         }
         let ids: Vec<String> = f
             .last
@@ -292,13 +300,7 @@ impl Actions {
             | Act::Cancel(_)
             | Act::Retry(_)
             | Act::Respawn(_) => self.lane_act(act, f, ctx),
-            Act::Send(_)
-            | Act::StatusAsk(_)
-            | Act::StopCall(_)
-            | Act::QueueRemove(..)
-            | Act::QueueMove(..)
-            | Act::QueueTake(..)
-            | Act::QueueCopy(..) => self.queue_act(act, f, ctx),
+            Act::Send(_) | Act::StatusAsk(_) | Act::StopCall(_) => self.queue_act(act, f, ctx),
             _ => self.view_act(act, f, ctx, now),
         }
     }
@@ -410,7 +412,6 @@ impl Actions {
 
     /// The composer, model, Check in and staged-strip writes.
     fn queue_act(&mut self, act: Act, f: &mut Fleet, ctx: &AreaCtx<'_>) {
-        let none = |_reply| None;
         match act {
             Act::Send(id) => self.send(&id, f, ctx),
             Act::StatusAsk(id) => {
@@ -434,73 +435,6 @@ impl Actions {
                     move |reply| {
                         Some(Landed::CallStopped(
                             key,
-                            reply.ok().as_deref().and_then(data),
-                        ))
-                    },
-                );
-            }
-            Act::QueueRemove(id, i) => {
-                if let Some(lane) = lane_mut(f, &id)
-                    && i < lane.acts.queued.len()
-                {
-                    lane.acts.queued.remove(i);
-                }
-                self.post(
-                    ctx,
-                    "/api/fleet/queue/remove",
-                    &json!({ "laneId": id, "index": i }),
-                    none,
-                );
-            }
-            Act::QueueMove(id, i, dir) => {
-                let Some(lane) = lane_mut(f, &id) else { return };
-                let j = if dir < 0 {
-                    i.checked_sub(1)
-                } else {
-                    Some(i + 1)
-                };
-                let Some(j) =
-                    j.filter(|j| *j < lane.acts.queued.len() && i < lane.acts.queued.len())
-                else {
-                    return;
-                };
-                lane.acts.queued.swap(i, j);
-                self.post(
-                    ctx,
-                    "/api/fleet/queue/move",
-                    &json!({ "laneId": id, "index": i, "dir": dir }),
-                    none,
-                );
-            }
-            Act::QueueTake(id, i) => {
-                // `editStaged`: Update never overwrites a draft.
-                if !self.run_of(&id).draft.trim().is_empty() {
-                    self.note(&id, "Update never overwrites a draft. Send, stage or clear this agent's composer, then press Update.");
-                    return;
-                }
-                let Some(lane) = lane_mut(f, &id).filter(|lane| i < lane.acts.queued.len()) else {
-                    return;
-                };
-                lane.acts.queued.remove(i);
-                let key = id.clone();
-                self.post(
-                    ctx,
-                    "/api/fleet/queue/take",
-                    &json!({ "laneId": id, "index": i }),
-                    move |reply| Some(Landed::Taken(key, reply.ok().as_deref().and_then(data))),
-                );
-            }
-            Act::QueueCopy(id, i, remove) => {
-                let key = id.clone();
-                self.post(
-                    ctx,
-                    "/api/fleet/queue/peek",
-                    &json!({ "laneId": id, "index": i }),
-                    move |reply| {
-                        Some(Landed::Peeked(
-                            key,
-                            i,
-                            remove,
                             reply.ok().as_deref().and_then(data),
                         ))
                     },
@@ -621,10 +555,15 @@ impl Actions {
 
     /// `sendPrompt` for the text this port's composer holds.
     fn send(&mut self, id: &str, f: &mut Fleet, ctx: &AreaCtx<'_>) {
+        // The composer's draft and images live with the lane card (`lane::Lanes`), where an
+        // Update loads a staged prompt.
+        let (draft, images, _) = f.lanes.composer(id);
+        let text = draft.trim().to_owned();
+        let pics = super::lane::images_json(images);
+        let n_pics = images.len();
         let Some(lane) = lane_mut(f, id) else { return };
         let status = lane.status.clone();
         let run = self.runs.entry(id.to_owned()).or_default();
-        let text = run.draft.trim().to_owned();
         if text.is_empty() {
             return;
         }
@@ -637,7 +576,10 @@ impl Actions {
         }
         let key = rules::stage_key_for(run.stage_key.take(), text.clone(), rules::new_stage_id);
         run.stage_key = Some(key.clone());
-        let body = json!({ "laneId": id, "text": text, "stageId": key.id });
+        let mut body = json!({ "laneId": id, "text": text, "stageId": key.id });
+        if n_pics > 0 {
+            body["images"] = pics;
+        }
         let key = id.to_owned();
         if lane_stages(LaneActivity {
             streaming: run.streaming,
@@ -648,15 +590,18 @@ impl Actions {
                 Some(Landed::Staged(
                     key,
                     text,
+                    n_pics,
                     reply.ok().as_deref().and_then(data),
                 ))
             });
             return;
         }
-        run.draft.clear();
         run.streaming = true;
         run.note = None;
         set_status(lane, "working");
+        let (draft, images, _) = f.lanes.composer(id);
+        draft.clear();
+        images.clear();
         let chip_text = text;
         self.post(ctx, "/api/fleet/prompt", &body, move |r| {
             Some(Landed::Stream(key, r.map(|b| format!("{chip_text}\n{b}"))))
@@ -678,6 +623,7 @@ impl Actions {
                 .filter(|_| drained)
             {
                 lane.acts.queued.clone_from(&l.acts.queued);
+                lane.card.queued.clone_from(&l.card.queued);
                 lane.status.clone_from(&l.status);
                 lane.shown.clone_from(&l.shown);
             }
@@ -697,6 +643,9 @@ impl Actions {
             return;
         }
         let next = lane.acts.queued.remove(0);
+        if !lane.card.queued.is_empty() {
+            lane.card.queued.remove(0);
+        }
         run.drain_at = now;
         run.streaming = true;
         run.note = Some(format!(
@@ -714,7 +663,7 @@ impl Actions {
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm per reply kind, each short")]
-    fn land(&mut self, l: Landed, f: &mut Fleet, ctx: &AreaCtx<'_>, egui: &egui::Context) {
+    fn land(&mut self, l: Landed, f: &mut Fleet, ctx: &AreaCtx<'_>) {
         let reason = |d: &Option<Json>, dflt: &str| {
             d.as_ref()
                 .and_then(|d| d.get("reason")?.as_str().map(str::to_owned))
@@ -767,13 +716,8 @@ impl Actions {
                                 Some("staged") => {
                                     run.stage_key = None;
                                     run.note = Some("This agent was still busy, so your prompt was staged. It runs when the current turn ends.".into());
-                                    let chip = staged_chip(sent, 0, 0);
                                     if let Some(lane) = lane_mut(f, &id) {
-                                        lane.acts.queued.push(Queued {
-                                            text: chip.text,
-                                            images: 0,
-                                            files: 0,
-                                        });
+                                        stage_local(lane, sent, 0);
                                     }
                                     break;
                                 }
@@ -789,7 +733,7 @@ impl Actions {
                 }
                 f.status_at = None;
             }
-            Landed::Staged(id, text, d) => {
+            Landed::Staged(id, text, n_pics, d) => {
                 let run = self.run_of(&id);
                 run.staging = false;
                 if !ok(&d) {
@@ -800,17 +744,14 @@ impl Actions {
                     return;
                 }
                 run.stage_key = None;
-                if run.draft.trim() == text {
-                    run.draft.clear();
+                let (draft, images, _) = f.lanes.composer(&id);
+                if draft.trim() == text {
+                    draft.clear();
+                    images.clear();
                 }
                 let dup = d.as_ref().and_then(|d| d.get("duplicate")?.as_bool()) == Some(true);
                 if !dup && let Some(lane) = lane_mut(f, &id) {
-                    let c = staged_chip(&text, 0, 0);
-                    lane.acts.queued.push(Queued {
-                        text: c.text,
-                        images: 0,
-                        files: 0,
-                    });
+                    stage_local(lane, &text, n_pics);
                 }
             }
             Landed::Model(id, next, d) => {
@@ -852,63 +793,6 @@ impl Actions {
                 let run = self.run_of(&id);
                 run.stopping_call = false;
                 run.note = Some(reason(&d, "Stop command: the engine did not answer."));
-            }
-            Landed::Taken(id, d) => {
-                let item = d.as_ref().filter(|_| ok(&d)).and_then(|d| d.get("item"));
-                if let Some(it) = item {
-                    let text = it
-                        .get("text")
-                        .and_then(Json::as_str)
-                        .unwrap_or("")
-                        .to_owned();
-                    if self.run_of(&id).draft.trim().is_empty() {
-                        self.run_of(&id).draft = text;
-                    } else {
-                        // `editStaged`: typed into while the take was in flight, so the item goes
-                        // back on the end of the queue rather than over the draft.
-                        self.post(
-                            ctx,
-                            "/api/fleet/queue",
-                            &json!({ "laneId": id, "text": text, "stageId": rules::new_stage_id() }),
-                            |_reply| Some(Landed::Boards),
-                        );
-                        self.note(&id, "Your composer got a draft first, so the staged prompt went back on the end of the queue.");
-                        f.status_at = None;
-                    }
-                } else {
-                    self.note(
-                        &id,
-                        format!("Not updated: {}.", reason(&d, "the engine did not answer")),
-                    );
-                    f.status_at = None;
-                }
-            }
-            Landed::Peeked(id, i, remove, d) => {
-                let Some(text) = d
-                    .as_ref()
-                    .filter(|_| ok(&d))
-                    .and_then(|d| d.get("item")?.get("text")?.as_str().map(str::to_owned))
-                else {
-                    self.note(
-                        &id,
-                        format!("Not copied: {}.", reason(&d, "the engine did not answer")),
-                    );
-                    return;
-                };
-                egui.copy_text(text.clone());
-                if remove {
-                    if let Some(lane) = lane_mut(f, &id)
-                        && i < lane.acts.queued.len()
-                    {
-                        lane.acts.queued.remove(i);
-                    }
-                    self.post(
-                        ctx,
-                        "/api/fleet/queue/remove",
-                        &json!({ "laneId": id, "index": i, "expect": text }),
-                        |_| None,
-                    );
-                }
             }
             Landed::BoardMade(lane, d) => {
                 let made = d.as_ref().and_then(|d| {

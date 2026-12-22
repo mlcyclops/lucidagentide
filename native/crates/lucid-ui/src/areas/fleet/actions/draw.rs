@@ -6,15 +6,14 @@
 //! approval and recovery bars, the staged strip (`lane_view.ts` `paintQueueStrip`), the composer,
 //! and the full auto-mode risk modal (`autoRiskModal`).
 
-use std::fmt::Write as _;
-
 use egui::{
-    Align, Button, Color32, ComboBox, Frame, Id, Key, Label, Layout, Margin, Modal, Popup,
-    RichText, Stroke, TextEdit, Ui, vec2,
+    Align, Button, Color32, ComboBox, Frame, Id, Key, Label, Margin, Modal, Popup, RichText,
+    Stroke, TextEdit, Ui, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{icon_button, tooltip};
 
+use super::super::lane::Lanes;
 use super::super::model::boards::{BOARD_LAYOUTS, BoardsView, EVERYTHING, find_board};
 use super::super::model::lane_view_model::{LaneActivity, lane_stages};
 use super::super::wire::Lane;
@@ -252,6 +251,7 @@ pub(crate) fn card_body(
     lane: &Lane,
     now_ms: f64,
     (start, target): (f32, f32),
+    lanes: &mut Lanes,
 ) -> f32 {
     let id = lane.id.clone();
     if a.run_of(&id).view.collapsed {
@@ -302,9 +302,6 @@ pub(crate) fn card_body(
             });
         });
     }
-    if !lane.acts.queued.is_empty() {
-        queue_strip(ui, p, a, lane);
-    }
     if let Some(note) = a.run_of(&id).note.clone() {
         Frame::new()
             .inner_margin(Margin::symmetric(9, 4))
@@ -323,7 +320,8 @@ pub(crate) fn card_body(
     }
     let top = ui.cursor().top() - start;
     ui.add_space((target - top).max(0.0));
-    compose(ui, p, a, lane);
+    super::super::lane::attach_strip(ui, p, lanes, lane);
+    compose(ui, p, a, lanes, lane);
     top
 }
 
@@ -402,71 +400,9 @@ fn approval(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane) {
     });
 }
 
-/// `paintQueueStrip` with the `push` go button left out (see the port notes).
-fn queue_strip(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane) {
-    let id = &lane.id;
-    let n = lane.acts.queued.len();
-    Frame::new().inner_margin(Margin::symmetric(9, 4)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for (i, q) in lane.acts.queued.iter().enumerate() {
-            let row = ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{}", i + 1)).strong().size(11.0));
-                let has_media = q.images > 0 || q.files > 0;
-                let mut media = String::new();
-                if q.images > 0 {
-                    let _ = write!(media, " {} img", q.images);
-                }
-                if q.files > 0 {
-                    let _ = write!(media, " {} file{}", q.files, if q.files == 1 { "" } else { "s" });
-                }
-                let w = (ui.available_width() - 4.0 * 28.0 - 4.0 * 6.0).max(40.0);
-                ui.scope(|ui| {
-                    ui.set_max_width(w);
-                    ui.add(Label::new(RichText::new(format!("{}{media}", q.text)).size(11.5).color(c(p, "txt-2"))).truncate().show_tooltip_when_elided(false))
-                        .on_hover_text(&q.text);
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_button(ui, "\u{d7}", &format!("Remove staged prompt {}", i + 1)).clicked() {
-                        a.push(Act::QueueRemove(id.clone(), i));
-                    }
-                    // Deliberate: this composer holds text only, so a prompt with images or files
-                    // is not pulled back into it, where they would be lost.
-                    let upd_tip = if has_media {
-                        "Update|This prompt carries images or files; this composer holds text only, so it stays staged"
-                    } else {
-                        "Update|Pull this prompt back into the composer to edit"
-                    };
-                    ui.add_enabled_ui(!has_media, |ui| {
-                        if icon_button(ui, "E", upd_tip).clicked() {
-                            a.push(Act::QueueTake(id.clone(), i));
-                        }
-                    });
-                    ui.add_enabled_ui(i + 1 < n, |ui| {
-                        if icon_button(ui, "v", &format!("Move staged prompt {} later", i + 1)).clicked() {
-                            a.push(Act::QueueMove(id.clone(), i, 1));
-                        }
-                    });
-                    ui.add_enabled_ui(i > 0, |ui| {
-                        if icon_button(ui, "^", &format!("Move staged prompt {} earlier", i + 1)).clicked() {
-                            a.push(Act::QueueMove(id.clone(), i, -1));
-                        }
-                    });
-                });
-            });
-            row.response.interact(egui::Sense::click()).on_hover_text("Right-click to copy").context_menu(|ui| {
-                if ui.button("Copy").clicked() {
-                    a.push(Act::QueueCopy(id.clone(), i, false));
-                }
-                if ui.button("Copy and remove").clicked() {
-                    a.push(Act::QueueCopy(id.clone(), i, true));
-                }
-            });
-        }
-    });
-}
-
-/// The lane composer: Enter sends (or stages on a busy lane), Shift+Enter is a newline.
-fn compose(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane) {
+/// The lane composer: Enter sends (or stages on a busy lane), Shift+Enter is a newline. Its draft
+/// and images are the lane card's (`lane::Lanes::composer`), where an Update loads a staged prompt.
+fn compose(ui: &mut Ui, p: &Palette, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
     let stopped = lane.status == "stopped";
     let id = lane.id.clone();
     Frame::new()
@@ -499,9 +435,10 @@ fn compose(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane) {
                 } else {
                     "Prompt this agent\u{2026}"
                 };
+                let (draft, _, focus) = lanes.composer(&id);
                 let field = ui.add_enabled(
                     !stopped,
-                    TextEdit::multiline(&mut a.run_of(&id).draft)
+                    TextEdit::multiline(draft)
                         .id(field_id)
                         .desired_rows(1)
                         .desired_width(w)
@@ -509,6 +446,9 @@ fn compose(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane) {
                 );
                 ui.ctx()
                     .accesskit_node_builder(field.id, |n| n.set_label("Prompt this agent"));
+                if std::mem::take(focus) {
+                    field.request_focus();
+                }
                 let tip = if in_flight {
                     "Staging\u{2026}|Waiting for the engine to confirm"
                 } else if staging {
