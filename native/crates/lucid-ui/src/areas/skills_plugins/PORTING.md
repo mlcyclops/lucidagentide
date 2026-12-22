@@ -53,7 +53,7 @@ PLUGINS-063 ("Request a quote") goes with PR 6. No add-on price is ever drawn.
   editing skills.ts; the golden test fails until you do.
 - `dir.rs`: `SkillView`, `SkillDirRow`, `skillRowsFrom`, the enable overrides
   (`setSkillEnabled`, `syncNativeSkillOverrides` body), grouping, `skillsDirSig`.
-- `json.rs`: a private JSON reader and string writer for `{ ok, data }` envelopes.
+- `json.rs`: `serde_json` helpers that read `{ ok, data }` envelopes the way `getData` and `post` do.
 - `view.rs` (1b): the drawing of `renderSkillsDirectory`, `renderSkillInspect`,
   `renderStudioCandidate` and the two scrim modals.
 - `mod.rs` (1b): `SkillsArea`, the engine calls and toasts of app.ts.

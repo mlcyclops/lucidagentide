@@ -16,9 +16,12 @@ pub mod bundled;
 )]
 pub mod dir;
 pub mod gov;
-#[expect(
-    dead_code,
-    reason = "the area UI that reads these lands in the next PR of the stack"
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the area UI that reads these lands in the next PR of the stack"
+    )
 )]
 mod json;
 
