@@ -305,6 +305,11 @@ impl Automations {
         );
     }
 
+    /// The panel shows.
+    pub(in crate::areas::fleet) fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Draws the panel when open: a modal Esc or a press outside closes, focus returning to the
     /// button.
     pub(in crate::areas::fleet) fn show(&mut self, ui: &Ui, p: &Palette, ctx: &AreaCtx<'_>) {
@@ -483,6 +488,11 @@ impl Automations {
                             Some(r) => {
                                 meta.push_str(" \u{b7} last: ");
                                 meta.extend(r.chars().take(60));
+                                // Deliberate: the TS `slice(0, 60)` cuts mid-word silently; an
+                                // ellipsis says there is more (the tip has it all).
+                                if r.chars().nth(60).is_some() {
+                                    meta.push('\u{2026}');
+                                }
                             }
                             None => meta.push_str(" \u{b7} not run yet"),
                         }
