@@ -52,6 +52,8 @@ struct FakeEngine {
     defer: bool,
     /// Hold transcript replies too (a test lands them on a frame of its choosing).
     defer_reads: bool,
+    /// Holds status reads.
+    defer_status: bool,
     deferred: Deferred,
     /// Spawns so far: the n-th new lane is `lane-p` then `lane-p2`, `lane-p3`.
     spawns: Mutex<usize>,
@@ -117,6 +119,15 @@ impl Engine for FakeEngine {
             return;
         }
         let status = self.status.as_deref().unwrap_or(STATUS);
+        if self.defer_status && call.path == "/api/fleet/status" {
+            let body = status.to_owned();
+            self.deferred
+                .0
+                .lock()
+                .expect("lock")
+                .push(Box::new(move |_| reply(Ok(body))));
+            return;
+        }
         let body = match call.path.as_str() {
             "/api/fleet/status" => Some(status),
             "/api/fleet/boards" => Some(BOARDS_FREE),
@@ -164,6 +175,11 @@ fn unsettled(theme_id: &str, size: Vec2) -> Harness<'static, State> {
 
 /// [`unsettled`] over a given engine.
 fn with_engine(theme_id: &str, size: Vec2, engine: FakeEngine) -> Harness<'static, State> {
+    stepped(theme_id, size, engine, 0.25)
+}
+
+/// [`with_engine`] with `dt` seconds between frames.
+fn stepped(theme_id: &str, size: Vec2, engine: FakeEngine, dt: f32) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area: fleet::area_at(clock),
@@ -172,25 +188,28 @@ fn with_engine(theme_id: &str, size: Vec2, engine: FakeEngine) -> Harness<'stati
         applied: false,
         opened: Vec::new(),
     };
-    Harness::builder().with_size(size).build_ui_state(
-        |ui, s: &mut State| {
-            let requests = Requests::default();
-            if !s.applied {
-                theme::apply(ui.ctx(), s.palette);
-                s.applied = true;
-            }
-            let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
-            egui::Frame::new()
-                .fill(s.palette.color("bg-1").unwrap_or_default())
-                .inner_margin(12)
-                .show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    s.area.ui(ui, &ctx);
-                });
-            s.opened.extend(requests.take_external());
-        },
-        state,
-    )
+    Harness::builder()
+        .with_size(size)
+        .with_step_dt(dt)
+        .build_ui_state(
+            |ui, s: &mut State| {
+                let requests = Requests::default();
+                if !s.applied {
+                    theme::apply(ui.ctx(), s.palette);
+                    s.applied = true;
+                }
+                let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
+                egui::Frame::new()
+                    .fill(s.palette.color("bg-1").unwrap_or_default())
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        s.area.ui(ui, &ctx);
+                    });
+                s.opened.extend(requests.take_external());
+            },
+            state,
+        )
 }
 
 fn reads(h: &Harness<'_, State>, lane: &str) -> usize {
@@ -788,4 +807,23 @@ fn lane_click_lands_on_the_frame_a_card_resizes() {
         "the row above grew and moved Remove"
     );
     assert_eq!(removes(&h), 1, "{:?}", posts(&h));
+}
+
+#[test]
+fn lane_queue_hold_outlives_a_status_asked_before_the_remove_went_out() {
+    // Every frame is due for a status read, so one goes out in the click's own frame.
+    let mut h = stepped("lucid-dark", WIDE, FakeEngine::default(), 3.0);
+    h.run_steps(6);
+    h.state_mut().engine.defer_status = true;
+    // A pointer click held for a whole step is a long press to egui.
+    h.get_by_label("Remove staged prompt 2").click_accesskit();
+    h.run_steps(2);
+    assert_eq!(posts(&h).len(), 1, "the remove went out");
+    let held = std::mem::take(&mut *h.state().engine.deferred.0.lock().expect("lock"));
+    assert_eq!(held.len(), 1, "one status read is out");
+    for r in held {
+        r(Ok(String::new()));
+    }
+    h.run_steps(1);
+    assert!(h.query_by_label("Remove staged prompt 2").is_none());
 }

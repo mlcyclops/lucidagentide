@@ -570,3 +570,25 @@ fn a_late_save_answer_keeps_the_newer_draft() {
         Some("two")
     );
 }
+
+#[test]
+fn a_schedule_waits_for_its_own_save_not_an_earlier_one() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    use_template(&mut h);
+    h.get_by_label("Approve after review").click();
+    h.run();
+    hold(&h, "/api/agent");
+    h.get_by_label("Save").click();
+    h.run();
+    press(&mut h, "Schedule");
+    h.get_by_label("Create schedule (disarmed)").click();
+    h.run();
+    assert_eq!(count(&calls, "/api/agent"), 3, "a load and two saves");
+    // Only the earlier, plain save answers.
+    let (body, reply) = h.state().engine.held.0.lock().expect("lock").remove(0);
+    reply(Ok(body));
+    h.run();
+    assert_eq!(count(&calls, "/api/automations"), 0);
+    release(&mut h);
+    assert_eq!(count(&calls, "/api/automations"), 1);
+}

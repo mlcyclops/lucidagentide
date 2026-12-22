@@ -253,6 +253,10 @@ impl Lanes {
                 continue;
             };
             let card = self.cards.entry(id.clone()).or_default();
+            // Hold from the send, not the click: a status asked in between may still list the item.
+            if !matches!(act, Action::Copy(_, false)) {
+                card.held_at = Some(now);
+            }
             let shown = card
                 .queued
                 .clone()

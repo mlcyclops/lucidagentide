@@ -215,7 +215,7 @@ impl Lanes {
     pub(super) fn status_landed(&mut self, asked: Option<f64>) {
         self.landed = true;
         for c in self.cards.values_mut() {
-            if c.held_at.is_some_and(|h| asked.is_none_or(|a| a < h)) {
+            if c.held_at.is_some_and(|h| asked.is_none_or(|a| a <= h)) {
                 continue;
             }
             c.held_at = None;

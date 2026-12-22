@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
 use egui_kittest::kittest::Queryable;
-use egui_kittest::{Harness, OsThreshold, SnapshotOptions};
+use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
 };
@@ -109,11 +109,6 @@ fn harness(
     h
 }
 
-/// Windows rasterizes a few pixels differently (#950 review); Linux CI stays exact.
-fn snapshot_opts() -> SnapshotOptions {
-    SnapshotOptions::new().max_failed_pixels(OsThreshold::new(0).windows(256))
-}
-
 fn evidence(
     row: &str,
     theme_id: &str,
@@ -125,7 +120,7 @@ fn evidence(
     let name = format!("FLEET-{row}-after-{theme_id}-{tag}");
     let mut h = harness(theme_id, size, status, boards);
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
-    h.snapshot_options(&name, &snapshot_opts().output_path(out));
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
     let report = audit_harness(&h);
     assert!(report.is_clean(), "{name}: {report:?}");
 }
@@ -266,7 +261,7 @@ fn fleet_board_tab_filters_and_says_when_empty() {
     assert!(report.is_clean(), "board-empty: {report:?}");
     h.snapshot_options(
         "FLEET-020-after-lucid-dark-wide",
-        &snapshot_opts().output_path(concat!(
+        &SnapshotOptions::new().output_path(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../docs/parity/evidence"
         )),

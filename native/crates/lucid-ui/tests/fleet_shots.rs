@@ -514,3 +514,16 @@ fn a_long_automation_list_scrolls_to_its_last_row() {
         "the last row sits below the window: {last:?}"
     );
 }
+
+#[test]
+fn a_long_goal_keeps_save_inside_the_window() {
+    let mut h = harness("lucid-dark", NARROW, Some(AUTOMATIONS));
+    open_panel(&mut h);
+    h.get_by_label("Goal").focus();
+    h.run();
+    h.get_by_label("Goal")
+        .type_text(&"one more step\n".repeat(60));
+    h.run();
+    let save = h.get_by_label("Save automation").rect();
+    assert!(save.bottom() <= NARROW.y, "{save:?}");
+}

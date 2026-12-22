@@ -232,7 +232,8 @@ impl Agents {
             self.doc = store::load_doc(doc.as_deref());
             self.shown = geom::read_view(view.as_deref());
         }
-        if self.shown {
+        // A queued take over waits for Main's turn to end, with the rail hidden too.
+        if self.shown || self.queued.pending().is_some() {
             self.poll(now, ctx);
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
@@ -598,9 +599,7 @@ impl Agents {
         let name = self.name_of(&a.id);
         let id = a.id.clone();
         let path = a.path.clone();
-        if kind == Activate::Takeover
-            && self.main.as_deref().map(store::norm_folder).as_deref() == Some(id.as_str())
-        {
+        if kind == Activate::Takeover && same_folder(self.main.as_deref(), Some(&path)) {
             // Electron only brings Main forward here; a switch would restart it.
             ctx.toast(
                 ToastOpts::new(format!("Main is already in {name}"), "")
@@ -870,11 +869,7 @@ fn activate_outcome(body: &str, kind: Activate, asked: &str) -> Outcome {
     let d = v.get("data").unwrap_or(&Json::Null);
     match kind {
         Activate::Takeover => {
-            let now = d
-                .get("current")
-                .and_then(Json::as_str)
-                .map(store::norm_folder);
-            if now.as_deref() == Some(store::norm_folder(asked).as_str()) {
+            if same_folder(d.get("current").and_then(Json::as_str), Some(asked)) {
                 Ok(None)
             } else {
                 Err(reason(d))
@@ -911,9 +906,20 @@ mod tests {
             activate_outcome(no, Activate::Fleet, "/w"),
             Err("No room".into())
         );
-        let moved = r#"{"ok":true,"data":{"current":"/W/A/"}}"#;
+        let moved = r#"{"ok":true,"data":{"current":"/w/a/"}}"#;
         assert_eq!(
             activate_outcome(moved, Activate::Takeover, "/w/a"),
+            Ok(None)
+        );
+        // Another folder where paths are case-sensitive; the same one on a Windows drive.
+        let other = r#"{"ok":true,"data":{"current":"/W/A"}}"#;
+        assert_eq!(
+            activate_outcome(other, Activate::Takeover, "/w/a"),
+            Err(String::new())
+        );
+        let drive = r#"{"ok":true,"data":{"current":"C:/W/A/"}}"#;
+        assert_eq!(
+            activate_outcome(drive, Activate::Takeover, "c:\\w\\a"),
             Ok(None)
         );
         // A bad path: the engine answers ok with the old folder.

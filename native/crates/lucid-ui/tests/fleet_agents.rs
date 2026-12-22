@@ -825,3 +825,19 @@ fn agents_focus_follows_the_folder_when_one_is_added_above() {
         "{doc}"
     );
 }
+
+#[test]
+fn agents_queued_take_over_runs_while_the_rail_is_hidden() {
+    let mut h = harness("lucid-dark", WIDE);
+    tile(&h, "web").click();
+    h.run_steps(2);
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    h.get_by_label("After this turn").click();
+    h.run_steps(2);
+    h.get_by_label("Show metrics").click();
+    h.run_steps(2);
+    h.state_mut().engine.idle = true;
+    h.run_steps(30);
+    assert_eq!(calls_to(&h, Method::Post, "/api/workspace").len(), 1);
+}

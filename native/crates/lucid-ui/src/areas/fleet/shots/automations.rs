@@ -9,7 +9,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{
-    Align, Button, Color32, ComboBox, Id, Label, Layout, Modal, RichText, TextEdit, Ui, vec2,
+    Align, Button, Color32, ComboBox, Id, Label, Layout, Modal, RichText, ScrollArea, TextEdit, Ui,
+    vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, icon_button, tooltip};
@@ -141,6 +142,9 @@ fn is_ok(body: &str) -> bool {
         .and_then(|v| v.get("ok").and_then(Json::as_bool))
         == Some(true)
 }
+
+/// The goal box grows to here, then scrolls.
+const GOAL_H: f32 = 96.0;
 
 /// The schedule picker (`#goalCadKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -407,13 +411,20 @@ impl Automations {
     }
 
     fn form(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
-        let goal = ui.add(
-            // A text area, as `#goalGoal`: pasted line breaks reach the engine.
-            TextEdit::multiline(&mut self.form.goal)
-                .desired_rows(2)
-                .hint_text("Goal for the loop to pursue")
-                .desired_width(ui.available_width()),
-        );
+        // A long goal scrolls inside its box, so Save stays in the window.
+        let goal = ScrollArea::vertical()
+            .id_salt("fleet-auto-goal")
+            .max_height(GOAL_H)
+            .show(ui, |ui| {
+                // A text area, as `#goalGoal`: pasted line breaks reach the engine.
+                ui.add(
+                    TextEdit::multiline(&mut self.form.goal)
+                        .desired_rows(2)
+                        .hint_text("Goal for the loop to pursue")
+                        .desired_width(ui.available_width()),
+                )
+            })
+            .inner;
         ui.ctx()
             .accesskit_node_builder(goal.id, |n| n.set_label("Goal"));
         if std::mem::take(&mut self.focus_in) {

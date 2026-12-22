@@ -31,6 +31,8 @@ enum Key2 {
     List,
     Load,
     Save,
+    /// The save a schedule waits for (`sched_pending`).
+    ScheduleSave,
     Traces,
     Trace,
     History,
@@ -223,6 +225,13 @@ impl Builder {
         self.call(ctx, key, EngineCall::post(path, body.to_string()));
     }
 
+    /// A failed save drops the schedule that waited for it, and only for it.
+    fn drop_schedule(&mut self, save: Key2) {
+        if save == Key2::ScheduleSave {
+            self.sched_pending = None;
+        }
+    }
+
     fn id(&mut self, pre: &str) -> String {
         self.nonce += 1;
         format!("{pre}_{:x}{:x}", now_ms(), self.nonce)
@@ -370,15 +379,17 @@ impl Builder {
             .map(|s| text(s, "name").to_owned())
             .unwrap_or_default();
         match key {
-            Key2::Save => match r {
+            Key2::Save | Key2::ScheduleSave => match r {
                 Ok(d) if d.get("saved").and_then(Value::as_bool) == Some(true) => {
                     toast(ctx, Good, "Agent saved", format!("\"{name}\""));
-                    if let Some(body) = self.sched_pending.take() {
+                    if key == Key2::ScheduleSave
+                        && let Some(body) = self.sched_pending.take()
+                    {
                         self.post(ctx, Key2::Automation, "/api/automations", &body);
                     }
                 }
                 Ok(d) => {
-                    self.sched_pending = None;
+                    self.drop_schedule(key);
                     let why = list(&d, "errors").first().and_then(Value::as_str);
                     toast(
                         ctx,
@@ -388,7 +399,7 @@ impl Builder {
                     );
                 }
                 Err(e) => {
-                    self.sched_pending = None;
+                    self.drop_schedule(key);
                     toast(ctx, Danger, "Save failed", e);
                 }
             },
@@ -1315,7 +1326,12 @@ impl Builder {
             // schedule is created only once that save succeeds.
             self.sched_pending = Some(body);
             let spec = self.spec.clone().unwrap_or_default();
-            self.post(ctx, Key2::Save, "/api/agent", &json!({ "spec": spec }));
+            self.post(
+                ctx,
+                Key2::ScheduleSave,
+                "/api/agent",
+                &json!({ "spec": spec }),
+            );
         }
     }
 
