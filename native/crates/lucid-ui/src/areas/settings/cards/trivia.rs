@@ -5,10 +5,12 @@
 //! switch (default off), the re-seed sources and the generated pack live in the original's
 //! localStorage and here in the card's memory (no prefs store yet). The role comes from
 //! `/api/settings` (`state.userRole`, "developer" when none). The model stands in for
-//! `state.model`: the sticky pick from `/api/model/chosen`, else `/api/model/last`, as the
-//! renderer's boot default does.
+//! `state.model`: the session model option's `currentValue` from `/api/config`, else the sticky
+//! pick from `/api/model/chosen`, else `/api/model/last`, as the renderer's boot default does.
 //! The tooltip names the model as `modelLabel` does: its option name from `/api/config`, cleaned,
 //! else the id without an `anthropic/` prefix.
+
+use std::borrow::Cow;
 
 use egui::{Button, Ui};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
@@ -117,6 +119,15 @@ fn model_label(config: &Load, value: &str) -> String {
         )
 }
 
+/// The session's model option `currentValue` in a `/api/config` reply, if loaded.
+fn active_model(config: &Load) -> &str {
+    let Load::Ready(v) = config else { return "" };
+    v.get("data")
+        .and_then(Value::as_array)
+        .and_then(|a| a.iter().find(|c| s(c, "id") == "model"))
+        .map_or("", |c| s(c, "currentValue"))
+}
+
 /// A string reply's `data`, if loaded.
 fn data_str(load: &Load) -> &str {
     match load {
@@ -217,6 +228,11 @@ impl Trivia {
 }
 
 impl Card for Trivia {
+    fn sub(&self) -> Option<Cow<'static, str>> {
+        // `secTrivia`: " · on-device" joins the header once the game is on.
+        self.on
+            .then_some(Cow::Borrowed("status-bar game \u{b7} on-device"))
+    }
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if let Some(r) = self.reseed.poll() {
             self.landed(ctx, r);
@@ -253,12 +269,16 @@ impl Card for Trivia {
             _ => "",
         };
         let role = if role.is_empty() { "developer" } else { role }.to_owned();
-        let chosen = data_str(self.chosen.poll(ctx)).to_owned();
-        let model = if chosen.is_empty() {
-            data_str(self.last.poll(ctx)).to_owned()
-        } else {
-            chosen
-        };
+        // `state.model`: the session's model option as it is now (`currentValue` in
+        // `/api/config`), so the sources go to the provider in use. Before the config is in,
+        // the sticky pick, else the last model, as the renderer's boot default does.
+        let mut model = active_model(self.config.poll(ctx)).to_owned();
+        if model.is_empty() {
+            data_str(self.chosen.poll(ctx)).clone_into(&mut model);
+        }
+        if model.is_empty() {
+            data_str(self.last.poll(ctx)).clone_into(&mut model);
+        }
 
         group(ui, "Personalize from your context");
         let rows: [(&str, &str); 3] = [
