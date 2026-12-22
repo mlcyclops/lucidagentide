@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "STANDIN-ENTRY",
+      "rows": [],
+      "rows_pending": "stand-in fixture, not an inventory row",
+      "title": "zenity entry dialog: type a name and confirm",
+      "setup": [],
+      "steps": [
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Name"
+          },
+          "state": "visible",
+          "timeout_s": 15
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Cancel"
+          },
+          "at": {
+            "x": 0.3,
+            "y": 0.5
+          }
+        },
+        {
+          "do": "key_down",
+          "keys": "Shift"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.3
+        },
+        {
+          "do": "key_up",
+          "keys": "Shift"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Name"
+          },
+          "text": "Parity stand-in"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Name"
+          },
+          "text": "Parity stand-in"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Name"
+          },
+          "state": "gone",
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "still_at": 7,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "OK",
+          "exact": true
+        },
+        "caption": "Dialog accepts typed text and closes on OK"
+      }
+    }
+  ]
+}
