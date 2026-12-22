@@ -1,9 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `fleet` area. Not ported yet: shows the shared "not ported yet" state.
-//!
-//! Its port unit replaces [`area`] with its own [`Area`] and owns this folder.
+//! The `fleet` area. The pure rules of the Fleet grid are ported in `model`; the grid itself is
+//! not drawn yet, so the area shows the shared "not ported yet" state. The chain of PRs that ports
+//! the rest is planned in `PORTING.md` next to this file.
+
+mod model;
 
 use super::{Area, AreaId, NotPorted};
 
