@@ -1412,15 +1412,15 @@ mod tests {
     }
 
     mod golden {
-        use super::super::super::json::{Json, parse};
         use super::*;
+        use serde_json::Value as Json;
 
         fn fx(k: &str) -> Vec<Json> {
-            let fx = parse(include_str!(
+            let fx: Json = serde_json::from_str(include_str!(
                 "../../../../../fixtures/lucid-ui/chat/queue.json"
             ))
             .expect("fixture");
-            fx.get(k).and_then(Json::as_arr).expect(k).to_vec()
+            fx.get(k).and_then(Json::as_array).expect(k).clone()
         }
         fn st(j: &Json, k: &str) -> Option<String> {
             j.get(k).and_then(Json::as_str).map(str::to_owned)
@@ -1435,7 +1435,7 @@ mod tests {
         }
         fn strs<'a>(j: &'a Json, k: &str) -> Vec<&'a str> {
             j.get(k)
-                .and_then(Json::as_arr)
+                .and_then(Json::as_array)
                 .expect(k)
                 .iter()
                 .filter_map(Json::as_str)
@@ -1586,7 +1586,7 @@ mod tests {
             for c in fx("sig") {
                 let images: Vec<ImageBlock> = c
                     .get("images")
-                    .and_then(Json::as_arr)
+                    .and_then(Json::as_array)
                     .expect("images")
                     .iter()
                     .map(|i| ImageBlock {

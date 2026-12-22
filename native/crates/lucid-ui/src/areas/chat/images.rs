@@ -7,7 +7,7 @@
 //! [`parse_image_data_url`]: only `image/(png|jpeg|jpg|webp|gif)`, base64, and the base64 alphabet. SVG is
 //! excluded (script).
 
-use super::json::Json;
+use serde_json::Value as Json;
 
 /// The image mime types an attachment or tool image may carry.
 pub const ALLOWED_IMAGE_MIME: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -167,7 +167,7 @@ fn as_image_block(item: &Json) -> Option<&Json> {
 )]
 pub(crate) fn extract_tool_images(content: &Json) -> Vec<ChatImage> {
     let mut out = Vec::new();
-    for item in content.as_arr().unwrap_or_default() {
+    for item in content.as_array().map_or(&[][..], Vec::as_slice) {
         if out.len() >= MAX_TOOL_IMAGES {
             break;
         }
@@ -243,7 +243,7 @@ pub fn preview_image_html(data_url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::json::parse;
+
     use super::*;
 
     const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -265,7 +265,7 @@ mod tests {
     }
 
     fn json(s: &str) -> Json {
-        parse(s).expect("fixture json")
+        serde_json::from_str(s).expect("fixture json")
     }
 
     // image_data_url (exercised by composer_attachments.test.ts)
@@ -417,7 +417,7 @@ mod tests {
         let fx = json(include_str!(
             "../../../../../fixtures/lucid-ui/chat/images.json"
         ));
-        for case in fx.get("dataUrl").and_then(Json::as_arr).expect("dataUrl") {
+        for case in fx.get("dataUrl").and_then(Json::as_array).expect("dataUrl") {
             let input = case.get("in").and_then(Json::as_str).expect("in");
             let want = case.get("out");
             let got = parse_image_data_url(input);
@@ -433,15 +433,19 @@ mod tests {
                 None => assert_eq!(got, None, "{input}"),
             }
         }
-        for case in fx.get("fileName").and_then(Json::as_arr).expect("fileName") {
+        for case in fx
+            .get("fileName")
+            .and_then(Json::as_array)
+            .expect("fileName")
+        {
             let s = |k: &str| case.get(k).and_then(Json::as_str).expect(k);
             let idx = case.get("idx").and_then(Json::as_f64).expect("idx").floor();
             let idx = format!("{idx}").parse::<i64>().expect("integral idx");
             assert_eq!(image_file_name(s("mime"), idx, s("stem")), s("out"));
         }
-        for case in fx.get("extract").and_then(Json::as_arr).expect("extract") {
+        for case in fx.get("extract").and_then(Json::as_array).expect("extract") {
             let out = extract_tool_images(case.get("in").expect("in"));
-            let want = case.get("out").and_then(Json::as_arr).expect("out");
+            let want = case.get("out").and_then(Json::as_array).expect("out");
             assert_eq!(out.len(), want.len());
             for (g, w) in out.iter().zip(want) {
                 assert_eq!(
