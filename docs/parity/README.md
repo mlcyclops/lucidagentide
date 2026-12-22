@@ -66,6 +66,6 @@ updates the rows the change touches, so a feature that shipped during the port c
 
 ## What the gate does not cover
 
-The engine (`desktop/dev.ts` and the modules that import omp or the harness) stays TypeScript on Bun and is not
-a row. The Rust app talks to it over the same loopback HTTP API as the Electron renderer. Herd, the relay and
+The engine (`desktop/dev.ts` and the modules listed under "Stays in TypeScript" in `modules.md`, by ADR-R001
+amendment 1) stays TypeScript on Bun and is not a row. The Rust app talks to it over the same loopback HTTP API as the Electron renderer. Herd, the relay and
 the lane holder are separate programs and are out of scope.
