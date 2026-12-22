@@ -201,4 +201,8 @@ Notes:
 - A drop with no known pointer position counts as the panel's (winit reports none while an OS drag is over the
   window).
 - The "+" tooltip says `Ctrl+U` on every platform (the TS uses `modCombo`).
-- File bytes are read on the UI thread when dropped.
+- File bytes are read on the UI thread, and only for a file whose name, size and the policy let it through
+  (the size comes from the file system).
+- An image is attached with the managed policy off, as `attach_ui.ts` routes images past the `enabled` check;
+  only the engine can enforce the policy on images.
+- A send while files wait on the policy read says "Ask again in a moment" (the TS would send without them).

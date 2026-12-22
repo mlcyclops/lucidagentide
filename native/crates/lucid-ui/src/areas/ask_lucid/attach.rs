@@ -348,7 +348,7 @@ pub struct Attached {
     /// Chip id.
     pub id: String,
     /// The data URL that goes with the question.
-    pub data_url: String,
+    pub data_url: Arc<str>,
     /// Its MIME type.
     pub mime_type: String,
     /// The file name, when it had one.
@@ -405,7 +405,7 @@ pub fn accept_attachment(
         mime_type,
         name: (!name.is_empty()).then(|| name.to_owned()),
         bytes,
-        data_url,
+        data_url: data_url.into(),
         pixels: None,
         tex: None,
     })
@@ -762,7 +762,8 @@ impl Sent {
         if self.images.is_empty() && self.files.is_empty() {
             return body;
         }
-        let tail = ",\"stream\":true}";
+        let tail = super::wire::STREAM_TAIL;
+        debug_assert!(body.ends_with(tail), "a question body ends with {tail}");
         let Some(head) = body.strip_suffix(tail) else {
             return body;
         };
@@ -770,9 +771,7 @@ impl Sent {
         let mut out = head.to_owned();
         if !self.images.is_empty() {
             out.push_str(",\"images\":");
-            out.push_str(&list(
-                self.images.iter().map(|a| a.data_url.as_str()).collect(),
-            ));
+            out.push_str(&list(self.images.iter().map(|a| &*a.data_url).collect()));
         }
         if !self.files.is_empty() {
             out.push_str(",\"attachments\":");
@@ -783,20 +782,75 @@ impl Sent {
     }
 }
 
-/// A file the user added, read.
+/// A file the user added. Its bytes are read only once the checks on its name and size let it
+/// through, as the TS reads a `File` only to stage it.
 #[derive(Debug)]
 pub struct Incoming {
     /// File name.
     pub name: String,
-    /// Its bytes, or why they could not be read.
-    pub bytes: Result<Vec<u8>, String>,
+    /// Size in bytes.
+    pub size: f64,
     /// Where it came from.
     pub source_path: Option<String>,
+    data: Data,
+}
+
+#[derive(Debug)]
+enum Data {
+    /// Already in memory, or why it could not be read.
+    Bytes(Result<Vec<u8>, String>),
+    /// A dropped file, read when needed.
+    Dropped(egui::DroppedFileHandle),
 }
 
 impl Incoming {
+    /// Bytes already in memory.
+    pub fn from_bytes(name: String, bytes: Vec<u8>, source_path: Option<String>) -> Self {
+        Self {
+            name,
+            size: num(bytes.len()),
+            source_path,
+            data: Data::Bytes(Ok(bytes)),
+        }
+    }
+
+    /// A dropped file: its size from the file system, its bytes later. Where the size cannot be
+    /// read (no real path), the bytes are read now to learn it.
+    pub fn dropped(d: egui::DroppedFileHandle) -> Self {
+        let path = d.path().to_path_buf();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let source_path = path
+            .is_absolute()
+            .then(|| path.to_string_lossy().into_owned());
+        let (size, data) = if let Ok(m) = std::fs::metadata(&path) {
+            (
+                f64::from(u32::try_from(m.len()).unwrap_or(u32::MAX)),
+                Data::Dropped(d),
+            )
+        } else {
+            let b = d.bytes();
+            (b.as_ref().map_or(0.0, |b| num(b.len())), Data::Bytes(b))
+        };
+        Self {
+            name,
+            size,
+            source_path,
+            data,
+        }
+    }
+
+    fn read(&self) -> Result<Vec<u8>, String> {
+        match &self.data {
+            Data::Bytes(b) => b.clone(),
+            Data::Dropped(d) => d.bytes(),
+        }
+    }
+
     fn size(&self) -> f64 {
-        self.bytes.as_ref().map_or(0.0, |b| num(b.len()))
+        self.size
     }
 }
 
@@ -917,8 +971,21 @@ impl Attach {
             let Some((key, f)) = self.queue.pop_front() else {
                 return;
             };
-            let Ok(bytes) = &f.bytes else { continue };
-            let body = stage_request(&f.name, bytes, "", f.source_path.as_deref());
+            let Ok(bytes) = f.read() else {
+                self.staged(
+                    key,
+                    Some(Err("The file could not be read.".to_owned())),
+                    ctx,
+                );
+                continue;
+            };
+            // The chip's name ("Pasted file" for a nameless one), as the TS posts `item.name`.
+            let name = self
+                .tray
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or(f.name.as_str(), |(_, c)| c.name.as_str());
+            let body = stage_request(name, &bytes, "", f.source_path.as_deref());
             self.staging = Some((key, call(ctx, EngineCall::post(STAGE_PATH, body))));
         }
     }
@@ -997,6 +1064,8 @@ impl Attach {
             (*seq, c)
         };
         let full = format!("Up to {} files per message, images included.", pol.files);
+        // quirk: an image passes with attachments off (`pol.enabled` gates only the count), as
+        // attach_ui.ts:312-316 does; only the engine can enforce the policy on images.
         if is_routed_image(&name, image_mime_of(&name)) {
             if pol.enabled && self.used() >= pol.files {
                 let c = blocked(&mut self.seq, full);
@@ -1026,13 +1095,7 @@ impl Attach {
             return;
         }
         self.seq += 1;
-        let mut c = Chip::of_name(&name, f.size(), f.source_path.clone());
-        if f.bytes.is_err() {
-            c.state = ChipState::Blocked;
-            c.reason = Some("The file could not be read.".to_owned());
-            self.tray.push((self.seq, c));
-            return;
-        }
+        let c = Chip::of_name(&name, f.size(), f.source_path.clone());
         self.tray.push((self.seq, c));
         self.queue.push_back((self.seq, f));
     }
@@ -1051,13 +1114,13 @@ impl Attach {
             ));
             return;
         }
-        let Ok(b) = &f.bytes else {
+        let Ok(b) = f.read() else {
             self.notes.push(format!(
                 "\"{shown}\" was not attached: it could not be read."
             ));
             return;
         };
-        let url = format!("data:{};base64,{}", image_mime_of(&f.name), base64(b));
+        let url = format!("data:{};base64,{}", image_mime_of(&f.name), base64(&b));
         self.image_seq += 1;
         match accept_attachment(
             self.images.len(),
@@ -1114,6 +1177,8 @@ impl Attach {
     }
 
     /// Files still being copied and scanned.
+    // quirk: also counts files waiting on the policy read. The TS adds no chip until the policy
+    // answers, so a send in that gap goes without them; here it says "Ask again in a moment".
     pub fn pending(&self) -> usize {
         self.tray
             .iter()
@@ -1208,16 +1273,7 @@ impl Attach {
                     folders += 1;
                     continue;
                 }
-                files.push(Incoming {
-                    name: path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    bytes: d.bytes(),
-                    source_path: path
-                        .is_absolute()
-                        .then(|| path.to_string_lossy().into_owned()),
-                });
+                files.push(Incoming::dropped(d));
             }
             let note = folder_drop_note(folders);
             if !note.is_empty() {

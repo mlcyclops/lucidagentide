@@ -762,3 +762,48 @@ fn evidence_snapshots() {
     }
     results.unwrap();
 }
+
+/// A dropped file whose bytes must never be read.
+#[derive(Debug)]
+struct Unread(PathBuf);
+
+impl DroppedFile for Unread {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        panic!("{} was read before its checks", self.0.display());
+    }
+}
+
+#[test]
+fn refused_and_oversize_files_are_never_read() {
+    let dir = std::env::temp_dir().join(format!("al-unread-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut paths = Vec::new();
+    for name in ["big.zip", "huge.md", "huge.png"] {
+        let p = dir.join(name);
+        let f = std::fs::File::create(&p).expect("file");
+        f.set_len(30 * 1024 * 1024).expect("sparse"); // over 25 MB and 12 MB, no real bytes
+        paths.push(p);
+    }
+    let mut h = harness(engine());
+    for p in &paths {
+        h.input_mut()
+            .dropped_files
+            .push(Arc::new(Unread(p.clone())));
+    }
+    h.run();
+    assert!(has_label(&h, "big.zip, Blocked"));
+    assert!(has_label(&h, "huge.md, Blocked"));
+    assert!(has_label(
+        &h,
+        "\"huge.png\" was not attached: each image must be under 12 MB."
+    ));
+    assert_eq!(
+        h.state().engine.calls_to(Method::Post, STAGE_PATH),
+        Vec::<String>::new()
+    );
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
