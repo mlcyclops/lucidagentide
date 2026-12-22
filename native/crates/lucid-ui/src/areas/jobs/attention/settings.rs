@@ -60,6 +60,8 @@ pub struct NotificationsCard {
     load: Load,
     /// Why the last save failed, shown under the switches until the next change.
     save_err: Option<String>,
+    /// Saves sent so far; a failure of any but the latest is ignored.
+    saves: u64,
     inbox: Arc<Mutex<Vec<Reply>>>,
 }
 
@@ -67,7 +69,7 @@ pub struct NotificationsCard {
 #[derive(Debug)]
 enum Reply {
     Read(Result<Prefs, String>),
-    Saved(Result<Prefs, String>),
+    Saved(u64, Result<Prefs, String>),
 }
 
 impl NotificationsCard {
@@ -77,6 +79,7 @@ impl NotificationsCard {
             host,
             load: Load::Idle,
             save_err: None,
+            saves: 0,
             inbox: Arc::default(),
         }
     }
@@ -94,7 +97,7 @@ impl NotificationsCard {
         ui: &Ui,
         ctx: &AreaCtx<'_>,
         call: EngineCall,
-        wrap: fn(Result<Prefs, String>) -> Reply,
+        wrap: impl FnOnce(Result<Prefs, String>) -> Reply + Send + 'static,
     ) {
         let inbox = Arc::clone(&self.inbox);
         let repaint = ui.ctx().clone();
@@ -114,13 +117,20 @@ impl NotificationsCard {
 
     /// Draws the switches and notes; reads the stored switches on first draw.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        for rep in std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner)) {
+        // Taken before the loop: a reply handled below may call the engine, which may answer
+        // at once and lock the inbox again.
+        let replies =
+            std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
+        for rep in replies {
             match rep {
                 Reply::Read(Ok(p)) => self.load = Load::Ready(p),
                 // A reply to an older save must not undo a newer click: local state wins.
-                Reply::Saved(Ok(_)) => {}
+                // An older save's failure needs no reload: every save posts all switches, so
+                // the newer one carries them, and a reload now could return the older state.
+                Reply::Saved(n, Err(_)) if n != self.saves => {}
+                Reply::Saved(_, Ok(_)) => {}
                 Reply::Read(Err(e)) => self.load = Load::Failed(e),
-                Reply::Saved(Err(e)) => {
+                Reply::Saved(_, Err(e)) => {
                     // What the engine holds is the truth: read it back.
                     self.save_err = Some(format!("The change was not saved: {e}"));
                     self.load = Load::Loading;
@@ -172,12 +182,11 @@ impl NotificationsCard {
             self.save_err = None;
             self.load = Load::Ready(p);
             let body = json!({ "key": PREFS_KEY, "value": p.serialize() }).to_string();
-            self.call(
-                ui,
-                ctx,
-                EngineCall::post("/api/ui/prefs", body),
-                Reply::Saved,
-            );
+            self.saves += 1;
+            let n = self.saves;
+            self.call(ui, ctx, EngineCall::post("/api/ui/prefs", body), move |r| {
+                Reply::Saved(n, r)
+            });
         }
     }
 }
@@ -191,8 +200,8 @@ fn toggle(ui: &mut Ui, on: &mut bool, label: &str, note: &str) {
 /// The stored switches in a `/api/ui/prefs` reply (`{ ok, data: { prefs } }`); a missing key is
 /// the defaults, a reply with no `prefs` object is an error.
 fn prefs_of(body: &str) -> Result<Prefs, String> {
-    let j: Json =
-        serde_json::from_str(body).map_err(|_| "the engine sent an unreadable reply".to_owned())?;
+    let j = lucid_api::parse_json(body)
+        .map_err(|_| "the engine sent an unreadable reply".to_owned())?;
     match j
         .get("data")
         .and_then(|d| d.get("prefs"))

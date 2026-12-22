@@ -30,13 +30,19 @@ const BELL_W: f32 = 16.0;
 /// What an engine reply lands as.
 #[derive(Debug)]
 enum Ev {
-    /// A `/api/attention` reply: the items, or `None` when it held none (the bell keeps its list).
+    /// A `/api/attention` reply: the items, or `None` when it could not be read (the bell keeps
+    /// its list and says so).
     Items(Option<Vec<Item>>),
+    /// The engine was not reached; the offline banner reports that.
+    Unreached,
     /// An ack landed.
     Acked(After),
     /// The engine refused to attach the composer to the lane: its reason.
     PromoteRefused(String),
 }
+
+/// Shown while the last reply held no readable list.
+const UNREADABLE_TEXT: &str = "The list could not be read.";
 
 /// The title-bar "Needs you" bell (P-ATTN.1, ADR-0781).
 ///
@@ -65,6 +71,10 @@ pub struct AttentionBell {
     focus_next: Option<Focus>,
     /// The bell button's id, from the last frame it was drawn.
     bell_id: Option<Id>,
+    /// The last reply held no readable list.
+    unreadable: bool,
+    /// Clear all's id, from the last frame it was drawn: arrows there return to the rows.
+    clear_id: Option<Id>,
     /// Replies landed by engine callbacks, drained each frame.
     inbox: Arc<Mutex<Vec<Ev>>>,
 }
@@ -146,7 +156,8 @@ impl AttentionBell {
         ctx.engine().call(
             EngineCall::get("/api/attention?names=app"),
             Box::new(move |r| {
-                Self::push(&inbox, Ev::Items(r.ok().as_deref().and_then(items_of)));
+                let ev = r.map_or(Ev::Unreached, |b| Ev::Items(items_of(&b)));
+                Self::push(&inbox, ev);
                 repaint.request_repaint();
             }),
         );
@@ -195,8 +206,10 @@ impl AttentionBell {
         let evs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for ev in evs {
             match ev {
+                Ev::Unreached => self.loading = false,
                 Ev::Items(next) => {
                     self.loading = false;
+                    self.unreadable = next.is_none();
                     let Some(next) = next else { continue };
                     self.items = next;
                     if let Some(lane) = self.viewing.clone()
@@ -237,7 +250,12 @@ impl AttentionBell {
         let bell_focused = self
             .bell_id
             .is_some_and(|id| ui.memory(|m| m.has_focus(id)));
-        if n == 0 && !self.open && !bell_focused && self.focus_next != Some(Focus::Bell) {
+        if n == 0
+            && !self.unreadable
+            && !self.open
+            && !bell_focused
+            && self.focus_next != Some(Focus::Bell)
+        {
             self.bell_id = None;
             return;
         }
@@ -306,7 +324,9 @@ impl AttentionBell {
         } else {
             ui.visuals().weak_text_color()
         };
-        if n > 0 {
+        if n == 0 && self.unreadable {
+            job.append("!", BELL_W, TextFormat::simple(font, amber));
+        } else if n > 0 {
             // `.attn-count`: an amber pill after the bell, room for the bell kept as leading space.
             let on = pal.color("on-amber").unwrap_or(Color32::BLACK);
             let fmt = TextFormat {
@@ -320,13 +340,17 @@ impl AttentionBell {
             b = b.stroke(Stroke::new(1.0, amber.gamma_multiply(0.55)));
         }
         let resp = ui.add(b);
-        let c = if n > 0 {
+        let c = if n > 0 || self.unreadable {
             egui::pos2(resp.rect.left() + 4.0 + BELL_W / 2.0, resp.rect.center().y)
         } else {
             resp.rect.center()
         };
         paint_bell(ui.painter(), c, ink);
-        let label = bell_label(n);
+        let label = if self.unreadable {
+            "Needs you: the list could not be read".to_owned()
+        } else {
+            bell_label(n)
+        };
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
         let open = self.open;
         ui.ctx().accesskit_node_builder(resp.id, |node| {
@@ -367,9 +391,14 @@ impl AttentionBell {
         });
         inside.push(menu_id);
         ui.add_space(8.0);
+        if self.unreadable {
+            ui.weak(UNREADABLE_TEXT);
+        }
         if n == 0 {
             ui.add_space(4.0);
-            ui.weak(EMPTY_TEXT);
+            if !self.unreadable {
+                ui.weak(EMPTY_TEXT);
+            }
             ui.add_space(4.0);
             // Only Clear all focuses the dropdown; opening an empty one leaves focus on the bell.
             if self.focus_next.take() == Some(Focus::Menu) {
@@ -383,7 +412,8 @@ impl AttentionBell {
         let focus = ui.memory(egui::Memory::focused);
         let at = focus.and_then(|f| rows.iter().position(|r| *r == f));
         // The keydown listener sits on the dropdown: keys count only while focus is inside it.
-        let within = at.is_some() || focus == Some(menu_id);
+        let within =
+            at.is_some() || focus.is_some_and(|f| f == menu_id || Some(f) == self.clear_id);
         for (key, step) in [(Key::ArrowDown, 1), (Key::ArrowUp, n - 1)] {
             if within && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
                 let from = at.unwrap_or(n - 1);
@@ -412,6 +442,7 @@ impl AttentionBell {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let clear = ui.button("Clear all");
                 inside.push(clear.id);
+                self.clear_id = Some(clear.id);
                 if clear.clicked() {
                     pick = Some(Pick::ClearAll);
                 }
@@ -512,7 +543,7 @@ fn one_line(ui: &Ui, text: &str, width: f32, font: &FontId, color: Color32) -> A
 /// reason verbatim, else `promoteRefusal("")`. `None` when it attached.
 fn promote_refusal(body: Option<&str>) -> Option<String> {
     let data = body
-        .and_then(|b| serde_json::from_str::<Json>(b).ok())
+        .and_then(|b| lucid_api::parse_json(b).ok())
         .and_then(|j| j.get("data").cloned());
     let ok = data.as_ref().is_some_and(|d| {
         d.get("ok") == Some(&Json::Bool(true)) && d.get("lane").is_some_and(Json::is_object)

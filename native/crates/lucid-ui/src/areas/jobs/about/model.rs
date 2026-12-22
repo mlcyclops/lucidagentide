@@ -194,12 +194,13 @@ fn locale_numeric_cmp(a: &str, b: &str) -> Ordering {
         }
     }
     ca.len().cmp(&cb.len()).then_with(|| {
-        // Tertiary: the first case difference, lowercase first.
-        a.bytes()
-            .zip(b.bytes())
-            .find(|(x, y)| x != y)
+        // Tertiary: the first case difference, lowercase first. Chunk-wise, so digit runs that
+        // differ only in leading zeros stay equal.
+        ca.iter()
+            .zip(&cb)
+            .find(|(x, y)| x != y && x.as_bytes()[0].is_ascii_alphabetic())
             .map_or(Ordering::Equal, |(x, _)| {
-                if x.is_ascii_lowercase() {
+                if x.as_bytes()[0].is_ascii_lowercase() {
                     Ordering::Less
                 } else {
                     Ordering::Greater

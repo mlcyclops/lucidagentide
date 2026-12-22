@@ -27,6 +27,8 @@ fn color(ctx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {
 /// Shown while times are drawn at UTC (no local time zone yet; PORTING.md), since the engine
 /// fires cron at local time and the two can disagree by hours.
 pub(super) const UTC_NOTE: &str = "Times are shown in UTC.";
+/// Added to the form while [`UTC_NOTE`] shows: what is typed is not a UTC time.
+const SCHEDULE_NOTE: &str = "The schedule you enter is in this computer's local time, not UTC.";
 
 /// The whole area: a heading, the tile (or its honest empty and error states), the sheet.
 pub(super) fn area(
@@ -260,7 +262,7 @@ fn sheet(
             }
             sh.focus_edit = None;
             ui.add_space(8.0);
-            form(ui, ctx, sh, now, tz, out);
+            form(ui, ctx, sh, now, tz, zone, out);
         });
 }
 
@@ -386,7 +388,15 @@ fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// The New job / Edit job form (`jobFormHtml`).
-fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out: &mut Vec<Action>) {
+fn form(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    sh: &mut Sheet,
+    now: i64,
+    tz: i32,
+    zone: Option<&str>,
+    out: &mut Vec<Action>,
+) {
     let opts = view::form_options(&sh.targets, &sh.form, sh.editing_job());
     let editing = sh.editing.is_some();
     let v = &mut sh.form;
@@ -450,6 +460,9 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out: 
             name_node(ui, &r, "Prompt");
         });
         field_row(ui, "When", |ui| when(ui, v, now, tz));
+        if zone.is_some() {
+            ui.label(RichText::new(SCHEDULE_NOTE).weak());
+        }
         options(ui, v, if editing { "Armed" } else { "Arm now" });
         ui.horizontal(|ui| {
             let save = if editing { "Save changes" } else { "Save job" };

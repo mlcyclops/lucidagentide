@@ -585,3 +585,32 @@ fn shell_304_replay_with_nothing_to_show_returns_focus() {
         "focus returns"
     );
 }
+
+#[test]
+fn shell_146_card_keeps_its_width_over_hundreds_of_frames() {
+    let mut h = harness("lucid-dark", WIDE, |s| s.card.set_state(Some(ready())));
+    let width =
+        |h: &Harness<'static, State>| h.get_by_label("Install when lanes finish").rect().width();
+    let first = width(&h);
+    h.run_steps(600);
+    assert!(
+        (width(&h) - first).abs() < 0.5,
+        "{} then {first}",
+        width(&h)
+    );
+}
+
+#[test]
+fn shell_311_escape_closing_about_does_not_postpone_the_update() {
+    let mut h = harness("lucid-dark", WIDE, |s| {
+        s.card.set_state(Some(manual(ready())));
+    });
+    h.run();
+    assert!(h.get_by_label("Later").is_focused());
+    open_about(&mut h);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!has(&h, "AGENT IDE"), "About closed");
+    assert!(h.state().shell.choices.is_empty(), "Later was not picked");
+    assert!(has(&h, "ready to install"), "the card is back");
+}

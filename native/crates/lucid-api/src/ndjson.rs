@@ -165,12 +165,23 @@ fn envelope(line: &[u8]) -> Option<Value> {
     if s.is_empty() {
         return None;
     }
-    let v: Value = match serde_json::from_str(s) {
-        Ok(v) => v,
-        Err(_) => serde_json::from_str(&lone_surrogates_to_fffd(s)?).ok()?,
-    };
+    let v = parse_json(s).ok()?;
     v.get("type")?.as_str()?;
     Some(v)
+}
+
+/// Parses JSON as the engine's `JSON.parse` peers would: like [`serde_json::from_str`], but an
+/// unpaired surrogate escape (a string cut mid-emoji) reads as U+FFFD instead of refusing the
+/// whole document.
+///
+/// # Errors
+///
+/// The `serde_json` error when `s` is not JSON for any other reason.
+pub fn parse_json(s: &str) -> serde_json::Result<Value> {
+    serde_json::from_str(s).or_else(|e| match lone_surrogates_to_fffd(s) {
+        Some(fixed) => serde_json::from_str(&fixed),
+        None => Err(e),
+    })
 }
 
 /// `JSON.parse` accepts an unpaired `\uD800`-`\uDFFF` escape (the engine cuts text mid-emoji); `serde_json` does

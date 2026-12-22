@@ -632,6 +632,13 @@ fn wall_clock_says_times_are_utc() {
         h.query_all_by_label("Times are shown in UTC.").count() >= 2,
         "sheet note too"
     );
+    assert!(
+        has_text(
+            &h,
+            "The schedule you enter is in this computer's local time, not UTC."
+        ),
+        "the form says the schedule is local"
+    );
 }
 
 #[test]

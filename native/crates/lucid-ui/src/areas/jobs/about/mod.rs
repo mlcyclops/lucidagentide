@@ -349,16 +349,23 @@ impl UpdateCard {
     /// Call instead of [`Self::ui`] while a modal is open (About included): the card hides
     /// like it does behind a blocking dialog, and the rail is not flagged.
     pub fn ui_behind_modal(&mut self, ui: &mut Ui) {
+        self.announce_region(ui);
+        self.held = false;
+        // A hidden card has no focus, so the Esc that closes the modal is not its Later.
+        self.had_focus = false;
+    }
+
+    fn announce_region(&self, ui: &mut Ui) {
         if let Some(text) = &self.announce {
             draw::live_region(ui, text);
         }
-        self.held = false;
     }
 
     /// Draws the card parked clear of `avoid` (Ask Lucid, the composer, the rail, in window
     /// coordinates), or holds it when no spot clears them all.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, avoid: &[Rect]) {
-        self.ui_behind_modal(ui);
+        self.announce_region(ui);
+        self.held = false;
         let Some(s) = &self.state else {
             return;
         };
@@ -366,7 +373,10 @@ impl UpdateCard {
         let size = draw::card_size(ui, s);
         let spot = model::place_card(size, view, avoid);
         self.held = spot.is_none();
-        let Some(spot) = spot else { return };
+        let Some(spot) = spot else {
+            self.had_focus = false;
+            return;
+        };
         if self.focus.is_some() && self.prior.is_none() {
             self.prior = ui.memory(egui::Memory::focused);
         }

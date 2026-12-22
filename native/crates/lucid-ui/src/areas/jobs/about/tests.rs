@@ -228,3 +228,11 @@ fn shell_312_held_with_no_room_or_overlay() {
     let hidden = Rect::from_min_size(pos2(1000.0, 700.0), vec2(0.0, 0.0));
     assert!(place_card(CARD, VIEW, &[hidden]).is_some());
 }
+
+#[test]
+fn prerelease_leading_zero_is_neither_newer() {
+    let (a, b) = ("2.9.0-beta.07", "2.9.0-beta.7");
+    assert!(!is_newer_version(a, b) && !is_newer_version(b, a));
+    // Case still breaks a tie, lowercase first.
+    assert!(is_newer_version("2.9.0-Beta.07", "2.9.0-beta.7"));
+}

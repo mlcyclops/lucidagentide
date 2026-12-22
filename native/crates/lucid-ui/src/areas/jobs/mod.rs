@@ -136,7 +136,7 @@ enum Ev {
 /// The `{ok, data}` / `{ok: false, error}` envelope to its data or the error text.
 fn envelope(r: Result<String, EngineError>) -> Result<Json, String> {
     let body = r.map_err(|e| e.to_string())?;
-    let j: Json = serde_json::from_str(&body)
+    let j = lucid_api::parse_json(&body)
         .map_err(|_| "the engine sent an unreadable reply".to_owned())?;
     if j.get("ok").and_then(Json::as_bool) == Some(true) {
         // `post()` answers `data ?? null`, and every caller reads null as a failure.

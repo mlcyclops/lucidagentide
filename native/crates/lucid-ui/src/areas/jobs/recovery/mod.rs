@@ -15,7 +15,8 @@
 //! - calls [`RecoverySupervisor::ui`] at the tail of the thread every frame, with the frame's
 //!   clock and whether the run's turn view is still the current one (`hooks.alive()`);
 //! - acts on the [`RecoveryRequest`]s it returns (reattach, resync, `Done`, `Retry`) and reports
-//!   back through [`RecoverySupervisor::remedy_result`]. `RestartEngine`, `ReloadWindow` and
+//!   back through [`RecoverySupervisor::remedy_result`], naming the [`RunId`] the request
+//!   carried (an answer for an older run is ignored). `RestartEngine`, `ReloadWindow` and
 //!   `ShowInFolder` are Electron-main work the shell does; it reports back through
 //!   [`RecoverySupervisor::engine_restart_result`] and [`RecoverySupervisor::report_reveal`];
 //! - while [`RecoverySupervisor::is_active`] it holds its own manual Reconnect banner, as
@@ -26,7 +27,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Align, Layout, Modal, RichText, ScrollArea, Ui};
+use egui::accesskit::{Live, Role};
+use egui::{Align, Layout, Modal, RichText, ScrollArea, Ui, UiBuilder};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
@@ -58,18 +60,29 @@ const PROBE_TIMEOUT_MS: i64 = 5_000;
 const RECOVER_TIMEOUT_MS: i64 = 90_000;
 /// `getTimed("/api/incidents", 10_000)`: unanswered is an empty list.
 const INCIDENTS_TIMEOUT_MS: i64 = 10_000;
+/// `bridge.restartEngine` gives up after this long (`bridge.ts:3233`): unanswered is
+/// `unavailable`.
+const RESTART_TIMEOUT_MS: i64 = 120_000;
+/// `getTimed("/api/incidents/report", 10_000)`: unanswered is "Report unavailable".
+const REPORT_TIMEOUT_MS: i64 = 10_000;
+
+/// One run's number. Requests carry it and answers name it, so a late answer for a run that
+/// was dropped never counts for a newer one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RunId(u64);
 
 /// What the supervisor asks its host to do after a frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RecoveryRequest {
     /// Follow the running turn again; answer with [`RecoverySupervisor::remedy_result`].
-    Reattach,
+    Reattach(RunId),
     /// Reload the thread from the session; answer with [`RecoverySupervisor::remedy_result`].
-    Resync,
+    Resync(RunId),
     /// Shell: restart the engine (`window.lucid.restartEngine`); answer with
-    /// [`RecoverySupervisor::engine_restart_result`].
-    RestartEngine,
+    /// [`RecoverySupervisor::engine_restart_result`] within 120 s, after which the run counts
+    /// it as `unavailable`.
+    RestartEngine(RunId),
     /// Shell: reload the window (the engine behind it was replaced).
     ReloadWindow,
     /// The run ended well (`hooks.onDone`).
@@ -139,7 +152,7 @@ fn take(slot: &Slot) -> Option<Result<String, EngineError>> {
 
 /// The envelope's `data` (`null` when absent); `None` for an error or a non-JSON body.
 fn data(r: Result<String, EngineError>) -> Option<Json> {
-    let j = serde_json::from_str::<Json>(&r.ok()?).ok()?;
+    let j = lucid_api::parse_json(&r.ok()?).ok()?;
     Some(j.get("data").cloned().unwrap_or(Json::Null))
 }
 
@@ -154,11 +167,28 @@ enum Phase {
         deadline: i64,
     },
     Host(Option<Remedy>),
+    /// Waiting for the shell's restart answer until this deadline.
+    Restart(i64),
     Recover(Slot, i64),
+}
+
+impl Phase {
+    /// Whether the run goes on when the user moves on. `driveRecovery` checks `alive()` only
+    /// before a step, so an engine restart that is out, an answer that is in, and an ending
+    /// already reached are seen through whatever the view does (the window must reload once the
+    /// engine was replaced, `app.ts:2644`).
+    fn survives_move(&self) -> bool {
+        match self {
+            Self::Restart(_) | Self::Host(Some(_)) => true,
+            Self::Apply(x) => x.is_terminal(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug)]
 struct Active {
+    id: RunId,
     run: Run,
     phase: Phase,
     started_at: i64,
@@ -199,7 +229,8 @@ struct Submit {
     can_reveal: bool,
     focused: bool,
     return_focus: egui::Id,
-    report: Option<Slot>,
+    /// The full report read and its deadline.
+    report: Option<(Slot, i64)>,
 }
 
 /// The recovery supervisor, its thread-tail notices and the incident Submit dialog. See the
@@ -207,6 +238,7 @@ struct Submit {
 #[derive(Debug, Default)]
 pub struct RecoverySupervisor {
     starts: Vec<i64>,
+    runs: u64,
     engine_restart_used: bool,
     active: Option<Active>,
     /// An ended run waiting for `GET /api/incidents` to pick its report.
@@ -254,7 +286,9 @@ impl RecoverySupervisor {
                 engine_restart_used: self.engine_restart_used,
             },
         );
+        self.runs += 1;
         self.active = Some(Active {
+            id: RunId(self.runs),
             run,
             phase: Phase::Apply(first),
             started_at: now_ms,
@@ -269,10 +303,12 @@ impl RecoverySupervisor {
         self.active.is_some()
     }
 
-    /// The host's answer to [`RecoveryRequest::Reattach`] or [`RecoveryRequest::Resync`].
-    pub fn remedy_result(&mut self, outcome: Outcome) {
+    /// The host's answer to [`RecoveryRequest::Reattach`] or [`RecoveryRequest::Resync`] of
+    /// run `run`; ignored unless that run is still waiting for it.
+    pub fn remedy_result(&mut self, run: RunId, outcome: Outcome) {
         let ok = outcome == Outcome::Worked;
         if let Some(a) = self.active.as_mut()
+            && a.id == run
             && let Phase::Host(slot @ None) = &mut a.phase
         {
             *slot = Some(match a.run.last {
@@ -283,12 +319,12 @@ impl RecoverySupervisor {
     }
 
     /// The shell's answer to [`RecoveryRequest::RestartEngine`]; `None` when main could not be
-    /// asked (`reason: "unavailable"`).
-    pub fn engine_restart_result(&mut self, r: Option<EngineRestart>) {
+    /// asked (`reason: "unavailable"`). Ignored unless run `run` is still waiting for it.
+    pub fn engine_restart_result(&mut self, run: RunId, r: Option<EngineRestart>) {
         let Some(a) = self.active.as_mut() else {
             return;
         };
-        if !matches!(a.run.last, Action::RestartEngine) {
+        if a.id != run || !matches!(a.phase, Phase::Restart(_)) {
             return;
         }
         let (ok, reason) = match r {
@@ -377,10 +413,11 @@ impl RecoverySupervisor {
         self.notices
             .retain(|n| n.hide_at.is_none_or(|t| now_ms < t));
         self.draw_notices(ui);
-        self.draw_submit(ui, ctx);
+        self.draw_submit(ui, ctx, now_ms);
         if self.active.is_some()
             || self.finishing.is_some()
             || self.reload_at.is_some()
+            || self.submit.as_ref().is_some_and(|s| s.report.is_some())
             || self.notices.iter().any(|n| n.hide_at.is_some())
         {
             ui.ctx()
@@ -412,7 +449,7 @@ impl RecoverySupervisor {
             let Some(a) = self.active.as_mut() else {
                 return;
             };
-            if turn == Turn::MovedOn {
+            if turn == Turn::MovedOn && !a.phase.survives_move() {
                 // The user moved on: stop quietly.
                 self.active = None;
                 self.clear(RUN_NOTICE);
@@ -465,6 +502,15 @@ impl RecoverySupervisor {
                     a.run = run;
                     a.phase = Phase::Apply(x);
                 }
+                Phase::Restart(deadline) => {
+                    if now < *deadline {
+                        return;
+                    }
+                    a.phase = Phase::Host(Some(Remedy::RestartEngine {
+                        ok: false,
+                        reason: Some("unavailable".to_owned()),
+                    }));
+                }
                 Phase::Recover(slot, deadline) => {
                     let reply = take(slot);
                     if reply.is_none() && now < *deadline {
@@ -499,11 +545,11 @@ impl RecoverySupervisor {
         a.phase = match x {
             Action::Probe { delay_ms } => Phase::Sleep(now + delay_ms),
             Action::Reattach => {
-                self.out.push(RecoveryRequest::Reattach);
+                self.out.push(RecoveryRequest::Reattach(a.id));
                 Phase::Host(None)
             }
             Action::Resync => {
-                self.out.push(RecoveryRequest::Resync);
+                self.out.push(RecoveryRequest::Resync(a.id));
                 Phase::Host(None)
             }
             Action::RecoverAgent => Phase::Recover(
@@ -512,8 +558,8 @@ impl RecoverySupervisor {
             ),
             _ => {
                 self.engine_restart_used = true;
-                self.out.push(RecoveryRequest::RestartEngine);
-                Phase::Host(None)
+                self.out.push(RecoveryRequest::RestartEngine(a.id));
+                Phase::Restart(now + RESTART_TIMEOUT_MS)
             }
         };
         self.notice(RUN_NOTICE.to_owned(), text, Vec::new(), None, None);
@@ -596,7 +642,13 @@ impl RecoverySupervisor {
     fn draw_notices(&mut self, ui: &mut Ui) {
         let mut pressed = Vec::new();
         for n in &self.notices {
-            ui.horizontal(|ui| {
+            // A polite status region, as `incident_notice.ts:33` marks it.
+            let region = UiBuilder::new()
+                .id_salt(&n.id)
+                .accessibility_role(Role::Status);
+            ui.scope_builder(region, |ui| {
+                ui.ctx()
+                    .accesskit_node_builder(ui.unique_id(), |node| node.set_live(Live::Polite));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     for &act in n.acts.iter().rev() {
                         let label = if act == Act::Submit {
@@ -644,13 +696,22 @@ impl RecoverySupervisor {
         }
     }
 
-    fn draw_submit(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    fn draw_submit(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, now: i64) {
         let Some(s) = self.submit.as_mut() else {
             return;
         };
-        if let Some(r) = s.report.as_ref().and_then(take) {
-            s.report = None;
-            let md = data(r).and_then(|d| d.get("markdown")?.as_str().map(str::to_owned));
+        if let Some((slot, deadline)) = &s.report {
+            let reply = take(slot);
+            let late = now >= *deadline;
+            if reply.is_some() || late {
+                // Past the deadline the read is dropped, so a late answer never reaches the
+                // clipboard.
+                s.report = None;
+            }
+            let md = reply
+                .filter(|_| !late)
+                .and_then(data)
+                .and_then(|d| d.get("markdown")?.as_str().map(str::to_owned));
             match md {
                 Some(md) => {
                     ui.ctx().copy_text(md);
@@ -659,11 +720,12 @@ impl RecoverySupervisor {
                             .timeout(3000.0),
                     );
                 }
-                None => ctx.toast(
+                None if s.report.is_none() => ctx.toast(
                     ToastOpts::new("Report unavailable", "The full report could not be read.")
                         .tone(ToastTone::Warn)
                         .timeout(5000.0),
                 ),
+                None => {}
             }
         }
         let mut pressed = None;
@@ -702,9 +764,12 @@ impl RecoverySupervisor {
                 .out
                 .push(RecoveryRequest::ShowInFolder(s.inc.report_path.clone())),
             Some("copy") if is_incident_id(&s.inc.id) => {
-                s.report = Some(send(
-                    ctx,
-                    EngineCall::get(format!("/api/incidents/report?id={}", s.inc.id)),
+                s.report = Some((
+                    send(
+                        ctx,
+                        EngineCall::get(format!("/api/incidents/report?id={}", s.inc.id)),
+                    ),
+                    now + REPORT_TIMEOUT_MS,
                 ));
             }
             Some("copy") => ctx.toast(

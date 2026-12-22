@@ -45,7 +45,7 @@ pub use health::{
     EngineHealth, HealthLast, HealthTick, LaneHealth, LaneTick, MasterHealth, MasterTick,
     SessionHealth,
 };
-pub use ndjson::{Reattach, StreamOptions};
+pub use ndjson::{Reattach, StreamOptions, parse_json};
 pub use settings::{Attribution, AttributionSource, ProfileSettings, SettingsUpdate, UserRole};
 
 /// Re-exported so callers can stop a stream without naming `tokio-util` themselves.

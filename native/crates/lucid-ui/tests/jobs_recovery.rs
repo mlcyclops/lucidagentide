@@ -10,11 +10,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::accesskit::Role;
 use egui::{Event, Pos2, Vec2};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::jobs::recovery::machine::{IncidentView, Trigger};
 use lucid_ui::areas::jobs::recovery::{
-    EngineRestart, Outcome, RecoveryRequest, RecoverySupervisor, RunOpts, Turn,
+    EngineRestart, Outcome, RecoveryRequest, RecoverySupervisor, RunId, RunOpts, Turn,
 };
 use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests};
 use lucid_ui_kit::audit::audit_harness;
@@ -191,6 +191,27 @@ fn take_out(h: &mut Harness<'static, State>) -> Vec<RecoveryRequest> {
     std::mem::take(&mut h.state_mut().out)
 }
 
+fn reattach(h: &mut Harness<'static, State>) -> RunId {
+    match take_out(h)[..] {
+        [RecoveryRequest::Reattach(run)] => run,
+        ref o => panic!("want one Reattach, got {o:?}"),
+    }
+}
+
+fn resync(h: &mut Harness<'static, State>) -> RunId {
+    match take_out(h)[..] {
+        [RecoveryRequest::Resync(run)] => run,
+        ref o => panic!("want one Resync, got {o:?}"),
+    }
+}
+
+fn restart(h: &mut Harness<'static, State>) -> RunId {
+    match take_out(h)[..] {
+        [RecoveryRequest::RestartEngine(run)] => run,
+        ref o => panic!("want one RestartEngine, got {o:?}"),
+    }
+}
+
 fn toasts(h: &Harness<'static, State>) -> Vec<(String, String, ToastTone)> {
     h.state()
         .toasts
@@ -247,9 +268,9 @@ fn workspace_629_632_probes_every_3s_reattaches_twice_then_gives_up() {
         "probe at once"
     );
     assert_eq!(h.state().calls("/api/chat/status").len(), 1);
-    assert_eq!(take_out(&mut h), [RecoveryRequest::Reattach]);
+    let run = reattach(&mut h);
     assert!(has(&h, "Reconnecting to the running turn\u{2026}"));
-    h.state_mut().sup.remedy_result(Outcome::Failed);
+    h.state_mut().sup.remedy_result(run, Outcome::Failed);
     h.run_steps(2);
     assert!(has(&h, "Checking the engine\u{2026}"));
     step(&mut h, 2999);
@@ -260,8 +281,8 @@ fn workspace_629_632_probes_every_3s_reattaches_twice_then_gives_up() {
         2,
         "probes at 3 s"
     );
-    assert_eq!(take_out(&mut h), [RecoveryRequest::Reattach]);
-    h.state_mut().sup.remedy_result(Outcome::Failed);
+    let run = reattach(&mut h);
+    h.state_mut().sup.remedy_result(run, Outcome::Failed);
     h.run_steps(2);
     step(&mut h, 3000);
     assert!(take_out(&mut h).is_empty(), "no third reattach");
@@ -283,12 +304,12 @@ fn workspace_629_633_resync_then_success_auto_hides_after_10s() {
     h.state()
         .route("/api/chat/status", r#"{"ok":true,"data":null}"#);
     trigger(&mut h, Trigger::Reconnecting, WAIT);
-    assert_eq!(take_out(&mut h), [RecoveryRequest::Resync]);
+    let run = resync(&mut h);
     assert!(has(
         &h,
         "Reloading the conversation from the session\u{2026}"
     ));
-    h.state_mut().sup.remedy_result(Outcome::Worked);
+    h.state_mut().sup.remedy_result(run, Outcome::Worked);
     h.run_steps(2);
     assert_eq!(take_out(&mut h), [RecoveryRequest::Done]);
     let done = "The turn is no longer running. The conversation was reloaded from the session.";
@@ -333,8 +354,8 @@ fn workspace_630_recovers_the_agent_once_and_offers_the_report() {
             Some("{}".into())
         )]
     );
-    assert_eq!(take_out(&mut h), [RecoveryRequest::Resync]);
-    h.state_mut().sup.remedy_result(Outcome::Worked);
+    let run = resync(&mut h);
+    h.state_mut().sup.remedy_result(run, Outcome::Worked);
     h.run_steps(3);
     assert_eq!(take_out(&mut h), [RecoveryRequest::Done]);
     assert!(has(
@@ -365,13 +386,16 @@ fn workspace_631_engine_restart_once_per_page_then_reload() {
         "two unreachable probes: keep probing"
     );
     step(&mut h, 3000);
-    assert_eq!(take_out(&mut h), [RecoveryRequest::RestartEngine]);
+    let run = restart(&mut h);
     assert!(has(&h, "Restarting the engine\u{2026}"));
-    h.state_mut().sup.engine_restart_result(Some(EngineRestart {
-        ok: true,
-        reason: "restarted".into(),
-        incident_id: None,
-    }));
+    h.state_mut().sup.engine_restart_result(
+        run,
+        Some(EngineRestart {
+            ok: true,
+            reason: "restarted".into(),
+            incident_id: None,
+        }),
+    );
     h.run_steps(2);
     assert!(has(&h, "The engine was restarted. Reloading the window."));
     step(&mut h, 1199);
@@ -397,11 +421,15 @@ fn workspace_634_rate_limited_restart_text() {
     trigger(&mut h, Trigger::Reconnecting, WAIT);
     step(&mut h, 3000);
     step(&mut h, 3000);
-    h.state_mut().sup.engine_restart_result(Some(EngineRestart {
-        ok: false,
-        reason: "rate-limited".into(),
-        incident_id: None,
-    }));
+    let run = restart(&mut h);
+    h.state_mut().sup.engine_restart_result(
+        run,
+        Some(EngineRestart {
+            ok: false,
+            reason: "rate-limited".into(),
+            incident_id: None,
+        }),
+    );
     h.run_steps(3);
     assert!(has(
         &h,
@@ -744,7 +772,10 @@ fn workspace_629_unanswered_probe_counts_as_unreached_after_5s() {
         step(&mut h, 1000);
         out.extend(take_out(&mut h));
     }
-    assert_eq!(out, [RecoveryRequest::RestartEngine]);
+    assert!(
+        matches!(out[..], [RecoveryRequest::RestartEngine(_)]),
+        "{out:?}"
+    );
     assert_eq!(h.state().calls("/api/session-health").len(), 3);
 }
 
@@ -771,7 +802,8 @@ fn workspace_634_unanswered_incidents_is_an_empty_list_and_blocks_a_new_run() {
     h.state().route("/api/chat/status", IDLE);
     h.state().route("/api/incidents", HANG);
     trigger(&mut h, Trigger::Reconnecting, WAIT);
-    h.state_mut().sup.remedy_result(Outcome::Failed);
+    let run = resync(&mut h);
+    h.state_mut().sup.remedy_result(run, Outcome::Failed);
     h.run_steps(2);
     assert!(!h.state().sup.is_active());
     assert!(
@@ -787,6 +819,171 @@ fn workspace_634_unanswered_incidents_is_an_empty_list_and_blocks_a_new_run() {
     ));
     assert!(h.query_by_label("Submit report").is_none(), "no report");
     assert!(trigger(&mut h, Trigger::Reconnecting, WAIT));
+}
+
+/// Two unreachable probes then a third: the restart is asked for.
+fn to_restart(h: &mut Harness<'static, State>) -> RunId {
+    trigger(h, Trigger::Reconnecting, WAIT);
+    step(h, 3000);
+    step(h, 3000);
+    restart(h)
+}
+
+#[test]
+fn workspace_631_restart_answer_reloads_even_after_the_user_moved_on() {
+    let mut h = harness();
+    let run = to_restart(&mut h);
+    h.state_mut().turn = Turn::MovedOn;
+    step(&mut h, 5000);
+    assert!(h.state().sup.is_active(), "still waiting for the restart");
+    h.state_mut().sup.engine_restart_result(
+        run,
+        Some(EngineRestart {
+            ok: true,
+            reason: "restarted".into(),
+            incident_id: None,
+        }),
+    );
+    h.run_steps(2);
+    assert!(has(&h, "The engine was restarted. Reloading the window."));
+    step(&mut h, 1200);
+    assert_eq!(take_out(&mut h), [RecoveryRequest::ReloadWindow]);
+}
+
+#[test]
+fn workspace_629_a_late_answer_for_a_dropped_run_is_ignored() {
+    let mut h = harness();
+    h.state().route("/api/session-health", IDLE_HEALTH);
+    h.state().route("/api/chat/status", RUNNING);
+    trigger(&mut h, Trigger::Reconnecting, WAIT);
+    let a = reattach(&mut h);
+    h.state_mut().turn = Turn::MovedOn;
+    h.run_steps(2);
+    assert!(!h.state().sup.is_active(), "run A dropped");
+    h.state_mut().turn = Turn::Current;
+    h.state()
+        .route("/api/chat/status", r#"{"ok":true,"data":null}"#);
+    trigger(&mut h, Trigger::Reconnecting, WAIT);
+    let b = resync(&mut h);
+    assert_ne!(a, b);
+    h.state_mut().sup.remedy_result(a, Outcome::Worked);
+    h.run_steps(2);
+    assert!(take_out(&mut h).is_empty(), "A's answer does not end B");
+    assert!(has(
+        &h,
+        "Reloading the conversation from the session\u{2026}"
+    ));
+    h.state_mut().sup.remedy_result(b, Outcome::Worked);
+    h.run_steps(2);
+    assert_eq!(take_out(&mut h), [RecoveryRequest::Done]);
+}
+
+#[test]
+fn workspace_631_unanswered_restart_is_unavailable_after_120s() {
+    let mut h = harness();
+    h.state().route("/api/incidents", NO_INCIDENTS);
+    let run = to_restart(&mut h);
+    step(&mut h, 119_999);
+    assert!(h.state().sup.is_active(), "still waiting");
+    step(&mut h, 1);
+    step(&mut h, 1);
+    assert!(!h.state().sup.is_active(), "gave up");
+    assert!(has(&h, "could not be restarted automatically"));
+    // The answer that finally arrives changes nothing.
+    h.state_mut().sup.engine_restart_result(
+        run,
+        Some(EngineRestart {
+            ok: true,
+            reason: "restarted".into(),
+            incident_id: None,
+        }),
+    );
+    step(&mut h, 2000);
+    assert!(take_out(&mut h).is_empty(), "no reload");
+}
+
+#[test]
+fn security_224_unanswered_copy_gives_up_after_10s_and_ignores_the_late_answer() {
+    let mut h = open_dialog(GOOD_URL, RecoverySupervisor::desktop());
+    let path = format!("/api/incidents/report?id={ID}");
+    h.state().route(&path, HANG);
+    h.get_by_role_and_label(Role::Button, "Copy full report")
+        .click();
+    h.run_steps(2);
+    step(&mut h, 9_999);
+    assert!(toasts(&h).is_empty(), "still waiting");
+    step(&mut h, 1);
+    assert_eq!(
+        toasts(&h),
+        [(
+            "Report unavailable".into(),
+            "The full report could not be read.".into(),
+            ToastTone::Warn
+        )]
+    );
+    let held = std::mem::take(
+        &mut *h
+            .state()
+            .engine
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+    for reply in held {
+        reply(Ok(r##"{"ok":true,"data":{"markdown":"# late"}}"##.into()));
+    }
+    let mut copied = false;
+    for _ in 0..3 {
+        h.run_steps(1);
+        copied |= h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(_)));
+    }
+    assert!(!copied, "a late answer never reaches the clipboard");
+    assert_eq!(toasts(&h).len(), 1);
+}
+
+#[test]
+fn security_224_an_answer_past_the_deadline_with_no_frame_between_is_not_copied() {
+    let mut h = open_dialog(GOOD_URL, RecoverySupervisor::desktop());
+    let path = format!("/api/incidents/report?id={ID}");
+    h.state().route(&path, HANG);
+    h.get_by_role_and_label(Role::Button, "Copy full report")
+        .click();
+    h.run_steps(2);
+    let held = std::mem::take(
+        &mut *h
+            .state()
+            .engine
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+    for reply in held {
+        reply(Ok(r##"{"ok":true,"data":{"markdown":"# late"}}"##.into()));
+    }
+    step(&mut h, 60_000);
+    assert_eq!(
+        toasts(&h).first().map(|t| t.0.as_str()),
+        Some("Report unavailable")
+    );
+}
+
+#[test]
+fn workspace_633_notice_is_a_polite_status_region() {
+    let mut h = harness();
+    h.state_mut()
+        .sup
+        .show_incident_notice(incident(GOOD_URL), None);
+    h.run_steps(2);
+    let region = h.get_by_role(Role::Status);
+    assert_eq!(
+        region.accesskit_node().live(),
+        egui::accesskit::Live::Polite
+    );
 }
 
 #[test]

@@ -366,74 +366,70 @@ pub(super) fn card(
         .order(Order::Foreground)
         .fixed_pos(rect.min)
         .show(ui.ctx(), |ui| {
-            Frame::popup(ui.style())
+            let frame = Frame::popup(ui.style())
                 .stroke(Stroke::new(1.0, tone))
-                .inner_margin(14.0)
-                .show(ui, |ui| {
-                    ui.set_width(rect.width() - 28.0);
-                    let title = ui.add(
-                        egui::Label::new(RichText::new(s.title()).strong().color(tone_h))
-                            .truncate(),
-                    );
-                    title.widget_info(|| WidgetInfo::labeled(Role::Label, true, s.title()));
-                    ui.add_space(10.0);
-                    ui.columns(3, |cols| {
-                        for ((p, label), col) in UpdatePhase::ALL.into_iter().zip(cols) {
-                            let on = p == s.phase;
-                            let text = RichText::new(label).small().strong();
-                            let f = if on {
-                                Frame::new().fill(tint)
-                            } else {
-                                Frame::new()
-                            };
-                            f.corner_radius(CornerRadius::same(6)).show(col, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.vertical_centered(|ui| {
-                                    let r =
-                                        ui.label(if on { text.color(tone_h) } else { text.weak() });
-                                    let name = if on {
-                                        format!("{label}, current step")
-                                    } else {
-                                        label.to_owned()
-                                    };
-                                    r.widget_info(|| {
-                                        WidgetInfo::labeled(Role::ListItem, true, &name)
-                                    });
-                                });
+                .inner_margin(14.0);
+            // Fixed outer width: deriving it from the last frame's size would grow every frame.
+            let inner = CARD_W - frame.total_margin().sum().x;
+            frame.show(ui, |ui| {
+                ui.set_width(inner);
+                let title = ui.add(
+                    egui::Label::new(RichText::new(s.title()).strong().color(tone_h)).truncate(),
+                );
+                title.widget_info(|| WidgetInfo::labeled(Role::Label, true, s.title()));
+                ui.add_space(10.0);
+                ui.columns(3, |cols| {
+                    for ((p, label), col) in UpdatePhase::ALL.into_iter().zip(cols) {
+                        let on = p == s.phase;
+                        let text = RichText::new(label).small().strong();
+                        let f = if on {
+                            Frame::new().fill(tint)
+                        } else {
+                            Frame::new()
+                        };
+                        f.corner_radius(CornerRadius::same(6)).show(col, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.vertical_centered(|ui| {
+                                let r = ui.label(if on { text.color(tone_h) } else { text.weak() });
+                                let name = if on {
+                                    format!("{label}, current step")
+                                } else {
+                                    label.to_owned()
+                                };
+                                r.widget_info(|| WidgetInfo::labeled(Role::ListItem, true, &name));
                             });
-                        }
-                    });
-                    ui.add_space(10.0);
-                    let bar = ui.add(
-                        egui::ProgressBar::new(f32::from(pct) / 100.0)
-                            .desired_height(6.0)
-                            .fill(tone),
-                    );
-                    bar.widget_info(|| {
-                        let mut w =
-                            WidgetInfo::labeled(Role::ProgressIndicator, true, "Update progress");
-                        w.value = Some(f64::from(pct));
-                        w
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{pct}%")).small().weak());
-                        if let Some(eta) = &s.eta {
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.add(
-                                    egui::Label::new(RichText::new(eta).small().weak()).truncate(),
-                                );
-                            });
-                        }
-                    });
-                    if let Some(d) = &s.detail {
-                        ui.add_space(10.0);
-                        ui.label(RichText::new(d).small());
-                    }
-                    if !s.choices.is_empty() {
-                        ui.add_space(12.0);
-                        picked = choices(ui, &s.choices, tint, focus, had_focus);
+                        });
                     }
                 });
+                ui.add_space(10.0);
+                let bar = ui.add(
+                    egui::ProgressBar::new(f32::from(pct) / 100.0)
+                        .desired_height(6.0)
+                        .fill(tone),
+                );
+                bar.widget_info(|| {
+                    let mut w =
+                        WidgetInfo::labeled(Role::ProgressIndicator, true, "Update progress");
+                    w.value = Some(f64::from(pct));
+                    w
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{pct}%")).small().weak());
+                    if let Some(eta) = &s.eta {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(eta).small().weak()).truncate());
+                        });
+                    }
+                });
+                if let Some(d) = &s.detail {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(d).small());
+                }
+                if !s.choices.is_empty() {
+                    ui.add_space(12.0);
+                    picked = choices(ui, &s.choices, tint, focus, had_focus);
+                }
+            });
         });
     picked
 }

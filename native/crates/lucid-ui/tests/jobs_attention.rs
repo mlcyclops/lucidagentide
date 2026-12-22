@@ -43,6 +43,9 @@ struct FakeEngine {
     prefs: Arc<Mutex<String>>,
     promote: &'static str,
     fail: bool,
+    /// Holds prefs saves in [`FakeEngine::held`] until a test answers them.
+    hold_saves: bool,
+    held: Arc<Mutex<Vec<EngineReply>>>,
     calls: Arc<Mutex<Vec<Call>>>,
 }
 
@@ -79,6 +82,10 @@ impl Engine for FakeEngine {
             }
             ("POST", "/api/fleet/promote") => self.promote.into(),
             ("GET", "/api/ui/prefs") => lock(&self.prefs).clone(),
+            ("POST", "/api/ui/prefs") if self.hold_saves => {
+                lock(&self.held).push(reply);
+                return;
+            }
             ("POST", "/api/ui/prefs") => {
                 let b: serde_json::Value =
                     serde_json::from_str(call.body.as_deref().unwrap_or("")).expect("json");
@@ -635,4 +642,79 @@ fn security_175_arrows_ignored_outside_the_dropdown() {
     h.key_press(egui::Key::ArrowDown);
     h.run();
     assert!(!h.get_by_label_contains("Dependency auditor").is_focused());
+}
+
+#[test]
+fn settings_failed_older_save_does_not_undo_a_newer_click() {
+    let mut h = card(engine(NONE), Host::Desktop);
+    h.state_mut().engine.hold_saves = true;
+    let on = |h: &Harness<'static, State>, l| {
+        h.get_by_role_and_label(Role::CheckBox, l)
+            .accesskit_node()
+            .toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    h.get_by_role_and_label(Role::CheckBox, "Play a sound")
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::CheckBox, "Likely stuck")
+        .click();
+    h.run();
+    let held = std::mem::take(&mut *lock(&h.state().engine.held));
+    let mut held = held.into_iter();
+    // The first save fails; the engine still holds the state from before both clicks.
+    (held.next().expect("first save"))(Err(EngineError::Failed("disk full".into())));
+    h.run();
+    assert!(
+        on(&h, "Play a sound"),
+        "the newer click survives the older failure"
+    );
+    assert!(
+        !on(&h, "Likely stuck"),
+        "the newer click survives the older failure"
+    );
+    h.state_mut().engine.hold_saves = false;
+    drop(held);
+}
+
+#[test]
+fn security_175_arrows_from_clear_all_return_to_the_rows() {
+    let mut h = harness(THREE);
+    open_menu(&mut h);
+    h.get_by_label("Clear all").focus();
+    h.run();
+    assert!(h.get_by_label("Clear all").is_focused());
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    assert!(
+        h.get_by_label("Release notes writer, Needs approval \u{b7} now")
+            .is_focused(),
+        "ArrowDown from Clear all goes to the first row"
+    );
+    assert!(
+        !h.state().calls().contains(&(
+            "POST".into(),
+            "/api/attention/ack".into(),
+            Some(r#"{"all":true}"#.into())
+        )),
+        "nothing cleared"
+    );
+}
+
+#[test]
+fn security_165_an_agent_name_cut_mid_emoji_does_not_hide_the_list() {
+    let h = harness(
+        r#"{"ok":true,"data":{"items":[{"seq":1,"lane_id":"l1","lane_name":"Triage \ud83d","kind":"needs-approval","at":1791467990000}]}}"#,
+    );
+    h.get_by_role_and_label(Role::Button, "Needs you: 1 open");
+}
+
+#[test]
+fn security_165_an_unreadable_list_shows_an_error() {
+    let mut h = harness("{not json");
+    h.get_by_role_and_label(Role::Button, "Needs you: the list could not be read")
+        .click();
+    h.run();
+    h.get_by_label("The list could not be read.");
+    assert!(h.query_by_label("Nothing needs you right now.").is_none());
 }
