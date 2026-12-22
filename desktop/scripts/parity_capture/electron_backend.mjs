@@ -22,6 +22,8 @@ const execFileP = promisify(execFile);
 const sh = (file, args, opts) => execFileP(file, args, { ...opts, env: childEnv() });
 const REPO = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The external frame-stepped-capture init scripts (vclock.js, overlay.js, a --video run) both open with this header line.
+export const isOverlayScript = (src) => /^\/\/ (?:Virtual clock|Demo overlay) for frame-stepped capture\b/.test(src);
 const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
 
 // In-page, no DOM writes: a unique CSS path for the element.
@@ -188,7 +190,7 @@ export function createElectronBackend(opts = {}) {
   async function setMode(live) {
     const want = live ? "live" : "stepped";
     if (mode === want) return;
-    if (mode) for (const [id, src] of [...ids]) if (isPageClockScript(src)) await tab.removeInitScript(id);
+    if (mode) for (const [id, src] of [...ids]) if (isPageClockScript(src) || isOverlayScript(src)) await tab.removeInitScript(id);
     if (!live) await installPageClock(tab, { width: ctx.width, height: ctx.height });
     mode = want;
   }

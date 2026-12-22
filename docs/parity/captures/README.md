@@ -102,6 +102,9 @@ node desktop/scripts/parity_capture/cli.mjs sheet --side after --out /home/me/pa
 node desktop/scripts/parity_capture/cli.mjs compare --id SHELL-BOOT --out /home/me/parity-out
 ```
 
+`--cmd` runs without a shell. Quotes group words; pipes, redirects, variables, `~` and `VAR=value` prefixes are
+refused, so put those in a script and pass the script.
+
 The native backend starts its own Xvfb display (numbered from :90, 1440x900), its own D-Bus session and
 accessibility bus, and a private HOME, then launches the command there. It finds controls by role and name in the
 AT-SPI tree, which is where egui's AccessKit tree and WebKitGTK webview content both appear on Linux. Input goes
