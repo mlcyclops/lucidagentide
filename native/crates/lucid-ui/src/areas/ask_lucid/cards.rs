@@ -589,6 +589,9 @@ enum State {
 /// One card.
 #[derive(Debug)]
 struct Card {
+    /// Its place in the reply: the widget ids carry it, so a dismissed card's focus never moves on
+    /// to the next one.
+    id: usize,
     action: Action,
     state: State,
     models: Models,
@@ -616,7 +619,9 @@ impl Cards {
             .actions
             .iter()
             .filter_map(Action::from_json)
-            .map(|action| Card {
+            .enumerate()
+            .map(|(id, action)| Card {
+                id,
                 models: Models::Unasked,
                 action,
                 state: State::Open,
@@ -654,7 +659,7 @@ impl Cards {
         let red = color("red-txt", ui.visuals().error_fg_color);
         let saved = ui.data(|d| d.get_temp::<String>(Id::unique(IMAGE_MODEL_KEY)));
         let mut notes = Vec::new();
-        for (i, card) in self.list.iter_mut().enumerate() {
+        for card in &mut self.list {
             card.saved.clone_from(&saved);
             card.poll(ctx);
             let stroke = match &card.state {
@@ -662,7 +667,7 @@ impl Cards {
                 State::Done(_) => red,
                 _ => line,
             };
-            ui.push_id(i, |ui| {
+            ui.push_id(card.id, |ui| {
                 Frame::new()
                     .stroke((1.0, stroke))
                     .corner_radius(10.0)
