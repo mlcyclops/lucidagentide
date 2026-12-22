@@ -306,8 +306,7 @@ pub fn expand_policy_path(
     if out == "~" || out.starts_with("~\\") || out.starts_with("~/") {
         out = format!("{home}{}", &out[1..]);
     }
-    let t = bs_trim(&out);
-    if t.is_empty() { None } else { Some(t) }
+    Some(bs_trim(&out))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -342,9 +341,12 @@ pub fn policy_folder_plan(i: PolicyFolderPlanInput) -> PolicyFolderPlan {
                 why: why.to_string(),
             })
         };
-        let Some(path) = expand_policy_path(entry, &i.env, &i.home) else {
-            skip(plan, "an environment variable in it is not set");
-            return;
+        let path = match expand_policy_path(entry, &i.env, &i.home) {
+            Some(p) if !p.is_empty() => p,
+            _ => {
+                skip(plan, "an environment variable in it is not set");
+                return;
+            }
         };
         if let Some(refused) = refuse_grant_path(&path, &i.home, i.data_root.as_deref()) {
             skip(plan, &refused);
