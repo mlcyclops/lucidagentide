@@ -1130,3 +1130,16 @@ fn char_git_broker_refused_git_call_sub_is_first_arg_or_empty() {
 fn r_paths(argv: &[&str]) -> Vec<String> {
     ok(argv).paths
 }
+
+// Deviation from the TS original: JS object-prototype names (`constructor`, `__proto__`, `toString`) resolve on the
+// SUBCOMMANDS object in TS and yield a plan; the Rust port only knows own keys and refuses them.
+#[test]
+fn char_git_broker_prototype_names_are_refused_unlike_ts() {
+    for name in ["constructor", "__proto__", "toString"] {
+        let e = plan(&[name]).unwrap_err();
+        assert!(
+            e.contains("is not one of the git subcommands"),
+            "{name}: {e}"
+        );
+    }
+}

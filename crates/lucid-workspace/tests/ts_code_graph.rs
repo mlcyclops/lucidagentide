@@ -70,7 +70,7 @@ fn ts_code_graph_ingest_persists_status_reports_ingested_with_counts_load_round_
 #[test]
 fn char_code_graph_root_level_files_get_kind_root_and_name_is_basename() {
     let t = Tmp::new("cg");
-    t.write("a.ts", "import \"./b\";");
+    t.write("a.ts", "import x from \"./b\";");
     t.write("b.js", "");
     let g = build_code_graph(t.path(), 7);
     let a = g.nodes.iter().find(|n| n.id == "a.ts").unwrap();

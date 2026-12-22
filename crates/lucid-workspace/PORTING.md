@@ -121,6 +121,10 @@ Not differentially checkable:
 - update_schedule: `compare_versions` parses core parts with JS `Number(...) || 0`.
 - design_doc: clip counts UTF-16 units, trim follows JS whitespace.
 
+## Deliberate deviations
+
+- git_broker: `plan_git_call` refuses JS prototype names (`constructor`, `__proto__`, `toString`) as unknown subcommands. TS looks them up on a plain object and returns a plan with `repo` undefined. Pinned by `char_git_broker_prototype_names_are_refused_unlike_ts`; the diff fixtures do not include such names.
+
 ## Behavior notes
 
 - Shared JS semantics live in `src/js.rs` (crate private): `trim` whitespace set, `Number(string)`, NaN-propagating `Math.max/min`, `Math.round` (ties up), `Math.sign`, POSIX `normalize/join/dirname`.

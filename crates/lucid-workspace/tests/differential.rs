@@ -140,7 +140,7 @@ fn canon(mut g: Value) -> Value {
     }
     let key = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
     if let Some(n) = g["nodes"].as_array_mut() {
-        n.sort_by(|a, b| key(a, "id").cmp(&key(b, "id")));
+        n.sort_by_key(|a| key(a, "id"));
     }
     if let Some(e) = g["edges"].as_array_mut() {
         e.sort_by(|a, b| {
