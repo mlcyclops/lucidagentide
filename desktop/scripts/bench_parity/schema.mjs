@@ -12,7 +12,7 @@ export function REQUIRED_METRICS(driverName, viewIds = []) {
   const startup = (kinds) => ["cold", "warm"].flatMap((t) => kinds.map((k) => "startup." + t + "." + k));
   if (driverName !== "electron") return [...startup(["window_shown_ms", "engine_ready_ms"]), ...IDLE_METRICS];
   const views = viewIds.flatMap((v) =>
-    ["open_ms", "frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames", "pss_open_delta_kb", "pss_close_delta_kb", "cpu_pct", "gpu_cpu_pct"].map((m) => "view." + v + "." + m),
+    ["open_ms", "frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames", "frames", "pss_open_delta_kb", "pss_close_delta_kb", "cpu_pct", "gpu_cpu_pct"].map((m) => "view." + v + "." + m),
   );
   return [
     ...startup(STARTUP),
@@ -23,6 +23,7 @@ export function REQUIRED_METRICS(driverName, viewIds = []) {
     "scroll.frame_p95_ms",
     "scroll.frame_p99_ms",
     "scroll.dropped_frames",
+    "scroll.frames",
   ];
 }
 
@@ -42,7 +43,8 @@ export function validateResult(obj, requiredDriver) {
   const skipped = Array.isArray(obj.skipped) ? obj.skipped : [];
   const skipIds = skipped.map((s) => s && s.id);
   for (const s of skipped) if (!s || !s.id || !s.reason) p.push("skipped entry needs id and reason: " + JSON.stringify(s));
-  const isSkipped = (id) => skipIds.some((s) => s === id || id.startsWith(s + "."));
+  const alias = { views: "view" }; // a skipped phase name covers its metric ids
+  const isSkipped = (id) => skipIds.some((s) => s === id || id.startsWith((alias[s] ?? s) + "."));
   if (!Number.isInteger(run.runs) || run.runs < 1) p.push("run.runs invalid");
   const w = run.window;
   if (!(w && w.verified === true && fin(w.width) && fin(w.height)) && !isSkipped("run.window")) p.push("run.window not verified");

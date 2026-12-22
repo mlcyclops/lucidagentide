@@ -22,3 +22,10 @@ export function summarize(samples) {
     p99: percentile(sorted, 99),
   };
 }
+
+/** Frames the display missed: sum of round(interval / period) - 1 over intervals above 1.5 periods. */
+export function droppedFrames(intervals, periodMs) {
+  let n = 0;
+  for (const x of intervals) if (x > 1.5 * periodMs) n += Math.round(x / periodMs) - 1;
+  return n;
+}

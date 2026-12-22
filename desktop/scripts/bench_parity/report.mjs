@@ -20,6 +20,12 @@ const PHASES = [
   ["scroll", "Scroll"],
 ];
 
+const NOTES = [
+  "Views phase: the views of one launch are opened one after another. A view's memory deltas are taken against the memory just before it opened, so pss_close_delta_kb of a view includes whatever earlier views of the same launch left behind and depends on the catalog order.",
+  "The window is floated and resized right after the compositor maps it, while the app is still painting. That is the same for every app measured, but first_paint and interactive include the effect.",
+  "Idle numbers are taken with the automation client detached; the app's debugging port, if any, stays open.",
+];
+
 export function render(r) {
   const out = [];
   out.push("# Parity bench: " + r.label + " (driver " + r.driver + ")", "");
@@ -33,6 +39,15 @@ export function render(r) {
       return [id, m.unit, m.n, fmt(m.min), fmt(m.median), fmt(m.p95), fmt(m.max), fmt(m.p99)];
     })), "");
   }
+  out.push("## Run", "");
+  const rn = r.run;
+  out.push(table(["field", "value"], [
+    ["offline", String(rn.offline)],
+    ["refreshHz", String(rn.refreshHz ?? "unknown")],
+    ["droppedFrameThresholdMs", String(rn.droppedFrameThresholdMs ?? "unknown")],
+    ...Object.entries(rn.definitions ?? {}).map(([k, v]) => ["definition " + k, v]),
+  ]), "");
+  if (r.app.coldEviction?.length) out.push("## Cold start eviction", "", table(["run", "warmup", "cached before", "cached after"], r.app.coldEviction.map((e) => [String(e.run), String(e.warmup), fmt(e.cachedFractionBefore), fmt(e.cachedFraction)])), "");
   out.push("## Host", "");
   out.push(table(["field", "value"], Object.entries(r.host).map(([k, v]) => [k, String(v)])), "");
   out.push("## App", "");
@@ -46,6 +61,7 @@ export function render(r) {
     ["window", w ? w.width + "x" + w.height + (w.verified ? " verified" : " unverified") + (w.xwayland ? ", XWayland" : ", native Wayland") : "none"],
   ]), "");
   if (r.views?.length) out.push("## Views", "", table(["id", "label", "evidence"], r.views.map((v) => [v.id, v.label, v.evidence])), "");
+  out.push("## Notes", "", NOTES.map((n) => "- " + n).join("\n"), "");
   out.push("## Skipped", "");
   out.push(r.skipped?.length ? r.skipped.map((s) => "- " + s.id + ": " + s.reason).join("\n") : "Nothing skipped.", "");
   return clean(out.join("\n"));

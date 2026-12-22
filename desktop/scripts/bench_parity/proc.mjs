@@ -27,7 +27,9 @@ export function parseStat(text) {
     ppid: Number(f[1]),
     utime: Number(f[11]),
     stime: Number(f[12]),
+    pgrp: Number(f[2]),
     threads: Number(f[17]),
+    startTime: f[19],
   };
 }
 
@@ -83,7 +85,7 @@ export function isGpuProcess(argv) {
 
 function isGpuPid(pid) {
   const c = tryRead("/proc/" + pid + "/cmdline");
-  return !!c && isGpuProcess(c.split("\0"));
+  return !!c && isGpuProcess(c.split(/[\0 ]/)); // Chromium children rewrite argv as one space-joined string
 }
 
 /** Pids of root and all descendants in a [{pid, ppid}] table. */
@@ -108,18 +110,22 @@ export async function liveTree(rootPid) {
 /** Sum of Rss and Pss over the tree, plus process and thread counts. */
 export function snapshot(rootPid) {
   const pids = listTree(rootPid);
-  let rssKb = 0, pssKb = 0, threads = 0, processes = 0;
+  let rssKb = 0, pssKb = 0, threads = 0, processes = 0, unreadable = 0;
   for (const pid of pids) {
-    const sm = tryRead("/proc/" + pid + "/smaps_rollup");
     const st = tryRead("/proc/" + pid + "/stat");
-    if (!sm || !st) continue;
+    if (!st) continue; // exited since the listing
+    const sm = tryRead("/proc/" + pid + "/smaps_rollup");
+    if (!sm) {
+      if (parseStat(st).state !== "Z") unreadable++; // alive but unreadable: the numbers would undercount
+      continue;
+    }
     const m = parseSmapsRollup(sm);
     rssKb += m.rssKb;
     pssKb += m.pssKb;
     threads += parseStat(st).threads;
     processes++;
   }
-  return { rssKb, pssKb, threads, processes, gpuPids: pids.filter(isGpuPid) };
+  return { rssKb, pssKb, threads, processes, unreadable, gpuPids: pids.filter(isGpuPid) };
 }
 
 /**
@@ -139,12 +145,17 @@ export class TreeSampler {
     this.t0 = Date.now();
   }
   tick() {
-    for (const pid of listTree(this.root)) {
+    const baseline = !this.started;
+    this.started = true;
+    const tree = listTree(this.root);
+    if (!tree.length) this.emptyTicks = (this.emptyTicks ?? 0) + 1;
+    for (const pid of tree) {
       const st = tryRead("/proc/" + pid + "/stat");
       if (!st) continue;
       const s = parseStat(st);
       const total = s.utime + s.stime;
-      const d = total - (this.ticks.get(pid) ?? 0);
+      // the first tick is the baseline: ticks a pid burned before the window are not the window's. A pid first seen later was born inside the window, so its whole total counts.
+      const d = baseline ? 0 : total - (this.ticks.get(pid) ?? 0);
       this.ticks.set(pid, total);
       this.cpuTicks += d;
       if (isGpuPid(pid)) {
@@ -171,9 +182,27 @@ export class TreeSampler {
     const hz = clockTicks();
     return {
       seconds: sec,
+      emptyTicks: this.emptyTicks ?? 0,
       cpuPct: (this.cpuTicks / hz / sec) * 100,
       gpuCpuPct: this.sawGpu ? (this.gpuTicks / hz / sec) * 100 : null,
       voluntaryCtxPerS: this.ctxTotal / sec,
     };
+  }
+}
+
+/** Start time (clock ticks since boot, as a string) of a pid; null when it is gone. Tells a pid from a later reuse of it. */
+export function startTimeOf(pid) {
+  const t = tryRead("/proc/" + pid + "/stat");
+  return t ? parseStat(t).startTime : null;
+}
+
+/** Signal pid only when its start time is still the one recorded. Returns whether the signal was sent. */
+export function killIfSame(pid, startTime, signal) {
+  if (startTime == null || startTimeOf(pid) !== String(startTime)) return false;
+  try {
+    process.kill(pid, signal);
+    return true;
+  } catch {
+    return false;
   }
 }

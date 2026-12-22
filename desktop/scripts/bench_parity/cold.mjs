@@ -43,6 +43,7 @@ export function evictDir(dir) {
     xargsExit: r.status,
     cachedFractionBefore: before ? before.fraction : null,
     cachedFractionAfter: after ? after.fraction : null,
+    cachedFraction: after ? after.fraction : null,
     fincore: !!after,
   };
 }
