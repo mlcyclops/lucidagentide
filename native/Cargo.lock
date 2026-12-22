@@ -1830,6 +1830,7 @@ dependencies = [
  "lucid-scene",
  "lucid-ui-kit",
  "lucid-webview",
+ "serde_json",
 ]
 
 [[package]]
