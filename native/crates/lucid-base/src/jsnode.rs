@@ -101,6 +101,7 @@ pub(crate) mod posix {
     }
 
     /// Node `posix.dirname`.
+    #[cfg(any(unix, test))]
     pub(crate) fn dirname(path: &str) -> String {
         let b = path.as_bytes();
         if b.is_empty() {
