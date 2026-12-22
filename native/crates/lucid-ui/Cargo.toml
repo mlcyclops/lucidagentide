@@ -12,6 +12,12 @@ lucid-api.workspace = true
 lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-scene.workspace = true
+egui.workspace = true
+syntect.workspace = true
+two-face.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
 
 [lints]
 workspace = true
