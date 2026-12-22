@@ -574,6 +574,44 @@ fn blocked_reasons() {
 }
 
 #[test]
+fn drop_outside_the_chat_or_under_an_overlay_is_not_taken() {
+    let eng = Eng::new(POLICY_ON);
+    let mut h = shell(eng.clone(), "lucid-dark", WIDE);
+    let d = tmp("drop-elsewhere");
+    // Over the inspector on the right.
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(WIDE.x - 20.0, 300.0)));
+    h.run();
+    drop_paths(&mut h, &[file(&d, "side.txt", b"x")]);
+    assert!(
+        h.query_all_by_label_contains("side.txt").next().is_none(),
+        "not taken"
+    );
+    // Settings open over the chat.
+    h.get_by_label("Settings").click();
+    h.run();
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(egui::pos2(WIDE.x / 2.0, 300.0)));
+    h.run();
+    drop_paths(&mut h, &[file(&d, "under.txt", b"x")]);
+    assert!(
+        h.query_all_by_label_contains("under.txt").next().is_none(),
+        "not taken"
+    );
+    assert!(
+        eng.calls_to("/api/attachments").is_empty(),
+        "nothing staged"
+    );
+    // Closed again, a drop over the chat lands.
+    h.key_press(Key::Escape);
+    h.run();
+    drop_paths(&mut h, &[file(&d, "chat.txt", b"x")]);
+    assert!(h.query_by_label("chat.txt, 1 B").is_some(), "taken");
+}
+
+#[test]
 fn unreadable_file_is_blocked() {
     // CHAT-021: the file is gone by the time it is read.
     let eng = Eng::new(POLICY_ON);

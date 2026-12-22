@@ -822,6 +822,7 @@ impl Area for ChatArea {
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
         self.tick(ui, ctx, now);
+        self.composer.set_drop_zone(ui.max_rect());
         // Areas never open links themselves. Take the `OpenUrl` commands the transcript emitted this
         // draw and hand each to the shell's checked opener instead.
         self.poll_runs(ui, ctx);
