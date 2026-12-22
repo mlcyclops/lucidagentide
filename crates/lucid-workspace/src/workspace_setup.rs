@@ -308,6 +308,8 @@ fn sources_md() -> &'static str {
 }
 
 /// Never overwrites (create_new); existing files land in `skipped`. Result paths are workspace-relative, '/'-separated.
+/// `today` MUST be the UTC date `YYYY-MM-DD` (TS: `new Date().toISOString().slice(0, 10)`).
+/// A failed scaffold's `error` is Rust io text ("Permission denied (os error 13)"), not Node's "EACCES: ...".
 pub fn scaffold_agents_framework(path: &Path, opts: ScaffoldOpts, today: &str) -> AgentsInitResult {
     let mut created = Vec::new();
     let mut skipped = Vec::new();

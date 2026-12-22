@@ -55,7 +55,14 @@ fn is_digits(s: &str) -> bool {
 }
 
 /// Semver-ish order: -1, 0 or 1. Mirrors the TS parsing quirks (see PORTING.md).
+/// TS can also return NaN (two huge digit-only prerelease ids that overflow to
+/// Infinity); that maps to 0 here, while `offer_pending` sees the raw NaN.
 pub fn compare_versions(a: &str, b: &str) -> i32 {
+    let r = compare_raw(a, b);
+    if r.is_nan() { 0 } else { r as i32 }
+}
+
+fn compare_raw(a: &str, b: &str) -> f64 {
     let (x, y) = (split(a), split(b));
     for i in 0..x.core.len().max(y.core.len()) {
         let d = x.core.get(i).copied().unwrap_or(0.0) - y.core.get(i).copied().unwrap_or(0.0);
@@ -65,16 +72,16 @@ pub fn compare_versions(a: &str, b: &str) -> i32 {
     }
     if x.pre.is_empty() || y.pre.is_empty() {
         return match y.pre.len().cmp(&x.pre.len()) {
-            Ordering::Less => -1,
-            Ordering::Equal => 0,
-            Ordering::Greater => 1,
+            Ordering::Less => -1.0,
+            Ordering::Equal => 0.0,
+            Ordering::Greater => 1.0,
         };
     }
     for i in 0..x.pre.len().max(y.pre.len()) {
         let (p, q) = (x.pre.get(i), y.pre.get(i));
         let (p, q) = match (p, q) {
             (Some(p), Some(q)) => (*p, *q),
-            (p, _) => return if p.is_none() { -1 } else { 1 },
+            (p, _) => return if p.is_none() { -1.0 } else { 1.0 },
         };
         if p == q {
             continue;
@@ -84,15 +91,15 @@ pub fn compare_versions(a: &str, b: &str) -> i32 {
             return js_sign(js_number(p) - js_number(q));
         }
         if pn != qn {
-            return if pn { -1 } else { 1 };
+            return if pn { -1.0 } else { 1.0 };
         }
         return if p.encode_utf16().lt(q.encode_utf16()) {
-            -1
+            -1.0
         } else {
-            1
+            1.0
         };
     }
-    0
+    0.0
 }
 
 pub struct UpdateSchedule {
@@ -130,7 +137,7 @@ impl UpdateSchedule {
     }
     pub fn offer_pending(&mut self, version: &str) -> bool {
         if let Some(p) = &self.pending
-            && compare_versions(version, p) <= 0
+            && compare_raw(version, p) <= 0.0
         {
             return false;
         }

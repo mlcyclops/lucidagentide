@@ -41,14 +41,21 @@ pub(crate) fn js_number(s: &str) -> f64 {
             if rest.is_empty() {
                 return f64::NAN;
             }
-            let mut v = 0.0f64;
+            // Exact u128 accumulation, rounded once (JS rounds the exact value). Past u128
+            // (> ~38 hex digits) it falls back to per-digit f64 accumulation, which can
+            // differ from JS by an ulp or two; no real version string reaches that.
+            let mut exact: Option<u128> = Some(0);
+            let mut approx = 0.0f64;
             for ch in rest.chars() {
-                match ch.to_digit(radix) {
-                    Some(d) => v = v * f64::from(radix) + f64::from(d),
-                    None => return f64::NAN,
-                }
+                let Some(d) = ch.to_digit(radix) else {
+                    return f64::NAN;
+                };
+                exact = exact
+                    .and_then(|v| v.checked_mul(u128::from(radix)))
+                    .and_then(|v| v.checked_add(u128::from(d)));
+                approx = approx * f64::from(radix) + f64::from(d);
             }
-            return v;
+            return exact.map_or(approx, |v| v as f64);
         }
     }
     let (sign, body) = match t.as_bytes()[0] {
@@ -56,6 +63,10 @@ pub(crate) fn js_number(s: &str) -> f64 {
         b'+' => (1.0, &t[1..]),
         _ => (1.0, t),
     };
+    // A second sign is NaN in JS; Rust's f64 parser would accept it.
+    if body.starts_with(['+', '-']) {
+        return f64::NAN;
+    }
     if body == "Infinity" {
         return sign * f64::INFINITY;
     }
@@ -85,14 +96,31 @@ pub(crate) fn js_min(a: f64, b: f64) -> f64 {
     }
 }
 
-/// `Math.sign`.
-pub(crate) fn js_sign(x: f64) -> i32 {
+/// `Math.sign`: NaN stays NaN, zero stays zero.
+pub(crate) fn js_sign(x: f64) -> f64 {
     if x.is_nan() || x == 0.0 {
-        0
+        x
     } else if x > 0.0 {
-        1
+        1.0
     } else {
-        -1
+        -1.0
+    }
+}
+
+/// `String(n)` for a number: `Infinity`, `NaN`, plain digits below 1e21, else `d.ddde+N`.
+pub(crate) fn js_number_to_string(x: f64) -> String {
+    if x.is_nan() {
+        "NaN".into()
+    } else if x.is_infinite() {
+        if x > 0.0 { "Infinity" } else { "-Infinity" }.into()
+    } else if x.abs() >= 1e21 {
+        let e = format!("{x:e}");
+        match e.split_once('e') {
+            Some((m, ex)) if !ex.starts_with('-') => format!("{m}e+{ex}"),
+            _ => e,
+        }
+    } else {
+        format!("{x}")
     }
 }
 

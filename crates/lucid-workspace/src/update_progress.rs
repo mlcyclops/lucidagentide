@@ -3,7 +3,7 @@
 
 // Port of desktop/update_progress.ts (clock injected, as in TS).
 
-use crate::js::{js_max, js_min, js_round};
+use crate::js::{js_max, js_min, js_number_to_string, js_round};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -135,7 +135,7 @@ pub fn eta_text(ms: f64) -> String {
     if ms < 60_000.0 {
         "under a minute".to_string()
     } else {
-        format!("about {} min", js_round(ms / 60_000.0))
+        format!("about {} min", js_number_to_string(js_round(ms / 60_000.0)))
     }
 }
 
