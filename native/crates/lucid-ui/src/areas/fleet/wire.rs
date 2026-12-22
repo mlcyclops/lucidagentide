@@ -6,9 +6,9 @@
 //! `desktop/fleet_boards.ts`), each wrapped in the engine's `{ ok, data }` envelope
 //! (`desktop/dev.ts`). Only the fields the grid draws are read.
 
-use super::json::Json;
 use super::model::boards::{Board, BoardLayout, BoardsView, LayoutState};
 use super::status::{StatusIn, display_status};
+use serde_json::Value as Json;
 
 /// A pending approval on a lane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,16 +68,19 @@ pub(crate) struct FleetStatus {
     pub(crate) resources: Resources,
 }
 
-/// The `data` of an `{ ok: true, data }` reply; `None` for anything else.
+/// The `data` of an `{ ok: true, data }` reply; `None` for anything else. A repeated key reads
+/// as its last value, as `JSON.parse` keeps it.
 fn data(body: &str) -> Option<Json> {
-    let mut v = Json::parse(body).ok()?;
+    let mut v: Json = serde_json::from_str(body).ok()?;
     if v.get("ok").and_then(Json::as_bool) != Some(true) {
         return None;
     }
-    let Json::Obj(m) = &mut v else { return None };
-    // The last duplicate wins, as `JSON.parse` and `Json::get` read it.
-    let i = m.iter().rposition(|(k, _)| k == "data")?;
-    Some(m.swap_remove(i).1)
+    v.get_mut("data").map(Json::take)
+}
+
+/// `v[key]` as a string, or "".
+fn str_of<'a>(v: &'a Json, key: &str) -> &'a str {
+    v.get(key).and_then(Json::as_str).unwrap_or("")
 }
 
 fn num(v: &Json, key: &str) -> f64 {
@@ -111,19 +114,19 @@ fn chip_name(v: &Json) -> String {
     let repo = v.get("repo").and_then(|r| r.get("repo"));
     let push = repo.and_then(|r| r.get("push"));
     if let Some(p) = push
-        && !p.str_of("host").is_empty()
-        && !p.str_of("repo").is_empty()
+        && !str_of(p, "host").is_empty()
+        && !str_of(p, "repo").is_empty()
     {
-        return p.str_of("repo").to_owned();
+        return str_of(p, "repo").to_owned();
     }
-    match repo.map(|r| r.str_of("name")) {
+    match repo.map(|r| str_of(r, "name")) {
         Some(n) if !n.is_empty() => n.to_owned(),
-        _ => base_name(v.str_of("cwd")).to_owned(),
+        _ => base_name(str_of(v, "cwd")).to_owned(),
     }
 }
 
 fn lane(v: &Json) -> Lane {
-    let status = v.str_of("status");
+    let status = str_of(v, "status");
     let shown = display_status(StatusIn {
         status,
         stuck: v.get("stuck").and_then(Json::as_bool),
@@ -136,17 +139,17 @@ fn lane(v: &Json) -> Lane {
     })
     .to_owned();
     Lane {
-        id: v.str_of("id").to_owned(),
-        name: v.str_of("name").to_owned(),
-        cwd: v.str_of("cwd").to_owned(),
+        id: str_of(v, "id").to_owned(),
+        name: str_of(v, "name").to_owned(),
+        cwd: str_of(v, "cwd").to_owned(),
         chip: chip_name(v),
         status: status.to_owned(),
         shown,
         turns: count(v, "turns"),
         respawns: count(v, "respawns"),
         approval: v.get("pendingApproval").map(|a| Approval {
-            summary: a.str_of("summary").to_owned(),
-            kind: a.str_of("kind").to_owned(),
+            summary: str_of(a, "summary").to_owned(),
+            kind: str_of(a, "kind").to_owned(),
         }),
     }
 }
@@ -156,7 +159,13 @@ pub(crate) fn parse_status(body: &str) -> Option<FleetStatus> {
     let d = data(body)?;
     let r = d.get("resources")?;
     Some(FleetStatus {
-        lanes: d.get("lanes")?.items().iter().map(lane).collect(),
+        lanes: d
+            .get("lanes")?
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(lane)
+            .collect(),
         resources: Resources {
             cpu_pct: r.get("cpuPct").and_then(Json::as_f64),
             mem_pct: r.get("memPct").and_then(Json::as_f64),
@@ -169,7 +178,7 @@ pub(crate) fn parse_status(body: &str) -> Option<FleetStatus> {
 }
 
 fn layout(v: &Json) -> LayoutState {
-    let id = v.str_of("layout");
+    let id = str_of(v, "layout");
     LayoutState {
         layout: BoardLayout::from_id(id).unwrap_or(BoardLayout::Side),
         focus: v.get("focus").and_then(Json::as_str).map(str::to_owned),
@@ -181,18 +190,19 @@ pub(crate) fn parse_boards(body: &str) -> Option<BoardsView> {
     let d = data(body)?;
     let boards = d
         .get("boards")?
-        .items()
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
         .iter()
         .map(|b| {
             let LayoutState { layout, focus } = layout(b);
             Board {
-                id: b.str_of("id").to_owned(),
-                name: b.str_of("name").to_owned(),
+                id: str_of(b, "id").to_owned(),
+                name: str_of(b, "name").to_owned(),
                 agents: b
                     .get("agents")
-                    .map(Json::items)
-                    .unwrap_or_default()
-                    .iter()
+                    .and_then(Json::as_array)
+                    .into_iter()
+                    .flatten()
                     .filter_map(Json::as_str)
                     .map(str::to_owned)
                     .collect(),
@@ -242,7 +252,7 @@ mod tests {
         assert_eq!(base_name("C:\\work\\tools"), "tools");
         assert_eq!(base_name("/"), "/");
         assert_eq!(base_name(""), "");
-        let v = Json::parse(r#"{"cwd":"/x/y","repo":{"repo":{"name":"lucid","push":{"host":"github.com","repo":"lucidagentide"}}}}"#).expect("ok");
+        let v = serde_json::from_str::<Json>(r#"{"cwd":"/x/y","repo":{"repo":{"name":"lucid","push":{"host":"github.com","repo":"lucidagentide"}}}}"#).expect("ok");
         assert_eq!(chip_name(&v), "lucidagentide");
     }
 

@@ -9,7 +9,6 @@
 //! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
 mod headroom;
-mod json;
 mod model;
 pub mod status;
 mod view;
