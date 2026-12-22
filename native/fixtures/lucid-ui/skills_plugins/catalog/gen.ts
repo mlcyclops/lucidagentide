@@ -212,7 +212,8 @@ const TIE_NAMES = ["beta", "Alpha", "alpha", "Beta", "a-b", "ab", "a b", "Zed", 
 const tieSorted = C.sortFree(TIE_NAMES.map((name, i) => ({ ...C.FREE_PLUGINS[1]!, id: `t${i}`, name }))).map((p) => rs(p.name));
 
 const DL = [null, 0, -5, 1, 999, 1_000, 1_499, 1_500, 412_000, 999_499, 999_500, 999_999, 1_000_000, 1_049_999, 1_050_000,
-  1_250_000, 1_350_000, 6_487_654, 2_008_001, 10_000_000, 123_456_789];
+  1_250_000, 1_350_000, 1_150_000, 1_450_000, 2_150_000, 3_150_000, 6_487_654, 2_008_001, 10_000_000, 123_456_789,
+  ...Array.from({ length: 581 }, (_, i) => 1_000_000 + i * 50_000)];
 const dl = DL.filter((n) => n === null || n >= 0).map((n) => `(${n === null ? "None" : `Some(${num(n)})`}, ${rs(C.fmtDownloads(n))}),`);
 
 const TIERS = [null, "", "FREE", "free", "installed", "private", "premium"];
@@ -273,6 +274,7 @@ ${query.join("\n")}
 const SORTED_FREE: &[&str] = &[${sorted.join(", ")}];
 const TIE_NAMES: &[&str] = &[${TIE_NAMES.map(rs).join(", ")}];
 const TIE_SORTED: &[&str] = &[${tieSorted.join(", ")}];
+#[rustfmt::skip]
 const DOWNLOADS: &[(Option<u64>, &str)] = &[
 ${dl.join("\n")}
 ];
