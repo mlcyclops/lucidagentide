@@ -2,5 +2,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! `lucid-media`: media files, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
-//!
-//! Empty until its port unit lands.
+
+pub mod creator_jobs;
+pub mod creator_library;
+pub mod creator_preamble;
+pub mod figma_client;
+mod jsutil;
+pub mod voice_flags;
+pub mod whisper_binaries;
+pub mod whisper_capability;
+pub mod whisper_install;
+pub mod whisper_manager;
+pub mod whisper_runtime;
+pub mod whistle_assets;

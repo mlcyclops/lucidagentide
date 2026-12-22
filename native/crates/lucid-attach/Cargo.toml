@@ -1,13 +1,18 @@
 [package]
 name = "lucid-attach"
+description = "Attachment kinds, folder browser, preview relay and Visualize artifact gate, ported from desktop/*.ts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dependencies]
-lucid-base.workspace = true
-
 [lints]
 workspace = true
+
+[dependencies]
+getrandom = "0.4"
+lucid-base.workspace = true
+
+[dev-dependencies]
+serde_json = "1"

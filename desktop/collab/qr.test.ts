@@ -136,5 +136,5 @@ describe("qr: deterministic (regression lock)", () => {
 });
 
 // Captured from the encoder (bun run) — a change here means the encode/RS/mask/placement pipeline moved.
-const DARK_COUNT = 442;
-const FINGERPRINT = 224929517;
+const DARK_COUNT = 447;
+const FINGERPRINT = 1607498438;

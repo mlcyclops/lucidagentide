@@ -185,6 +185,9 @@ impl Shell {
         if let Some(id) = self.requests.take_open() {
             self.nav = self.nav.open(id);
         }
+        for key in self.requests.take_dismissed() {
+            self.toasts.dismiss_key(key);
+        }
         for t in self.requests.take_toasts() {
             self.toasts.push(t);
         }

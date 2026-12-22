@@ -1,0 +1,493 @@
+# lucid-relay-client porting notes
+
+Rust port of the relay client modules of `desktop/`. Library only, no async runtime. Source shas are
+`git rev-parse HEAD:<path>` at the base commit this branch was cut from.
+
+## Modules
+
+| TS source | blob sha | Rust module |
+|---|---|---|
+| `desktop/browser_keys.ts` | `2c0c14a90548e47f3024472b48e41bdfa3d2fb3a` | `src/browser_keys.rs` |
+| `desktop/cli_forwarder.ts` | `d61ac433b030ea53a53fa5c011a7614930cfb794` | `src/cli_forwarder.rs` |
+| `desktop/collab/device_stt_policy.ts` | `21b5bae8b78b08a0df2d609fe01e5d0dd4a00262` | `src/device_stt_policy.rs` |
+| `desktop/collab/drive_file.ts` | `055d26d31f1fbc4d7cfed9c5ffaa7fd9e7cb078b` | `src/drive_file.rs` |
+| `desktop/collab/drive_relay_codes.ts` | `f13b7b8e05895c4e18035bad9cf275922ac44746` | `src/drive_relay_codes.rs` |
+| `desktop/collab/fleet_status.ts` | `4c2d82a542636cf4ff3d770d25fc066282b6fd75` | `src/fleet_status.rs` |
+| `desktop/collab/link.ts` | `c32cd881b7ef8b52dbe15d82571955e219726fdb` | `src/link.rs` |
+| `desktop/collab/net_addrs.ts` | `dce507aed4cfaa0c0b754b80e529090f1b7b407e` | `src/net_addrs.rs` |
+| `desktop/collab/preview_snapshot.ts` | `4fb5cef9261db8818fae43fec2d7b3b517c9a5c6` | `src/preview_snapshot.rs` |
+| `desktop/collab/qr.ts` | `663b269a095af483af74fc2a8f237cb9afa162cf` | `src/qr.rs` |
+| `desktop/collab/relay_auth.ts` | `832031acbd6883fc586f97bb4bac40472bb3ce55` | `src/relay_auth.rs` |
+| `desktop/collab/relay_presence.ts` | `3c74235b54e2a2cec869a2707b928ca617776ef4` | `src/relay_presence.rs` |
+| `desktop/collab/relay_token_cache.ts` | `33aee60ecbaedc4284bbdca8a4dde77e4e9b73bf` | `src/relay_token_cache.rs` |
+| `desktop/collab/share_awareness.ts` | `afdda37ac34dc78432673626ce902d2ca0d617a7` | `src/share_awareness.rs` |
+| `desktop/collab/signaling.ts` | `3fb2255c8c336a72d61d24224d8544ad4124ca89` | `src/signaling.rs` |
+| `desktop/controller/store.ts` | `103d2463c5f823d82c1b44ed873b5a4a8d05d0e8` | `src/store.rs` |
+| `desktop/headed_browser_reveal.ts` | `b58294ac0548750b413b1ff7fbc820c4cbae87bc` | `src/headed_browser_reveal.rs` |
+
+`src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
+for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
+`Number(string)`, `toISOString`).
+
+## Dependencies
+
+| Crate | Why |
+|---|---|
+| `serde_json` (`preserve_order`) | JSON bodies and file shapes; key order must match `JSON.stringify` output the TS sends. |
+| `sha2` | `hash_relay_room_id` (SHA-256) and the RS256 digest. |
+| `ring` | RS256 signature verification of Firebase ID tokens (WebCrypto `RSASSA-PKCS1-v1_5` in the TS). Replaces `rsa` (RUSTSEC-2023-0071). |
+| `aes-gcm`, `pbkdf2`, `hmac` | The PIN-encrypted Drive envelope: PBKDF2-HMAC-SHA256 (210000 iterations) then AES-256-GCM. |
+| `base64` | Standard and URL-safe base64 for the envelope and share links. |
+| `argon2` | Pairing token hashes; PHC strings interoperate with `Bun.password` (Argon2id, m=65536, t=2, p=1). |
+| `getrandom` | OS randomness for room ids, salts, ivs, tokens. |
+
+## Behavior notes
+
+- Async TS (`fetch`, WebCrypto, microtasks) is synchronous here. `Fetch` returns `Err` for a transport failure, which the TS
+  sees as a rejected fetch. `LoopbackSignaling::pump` stands in for the microtask queue, and delivers to the callback that was
+  registered when the message was sent (as the TS closure does).
+- `relay_presence`: hooks enqueue, `flush` drains (the TS drains on a microtask after each hook). The queue still
+  coalesces per room, drops the oldest at `max_pending_rooms` and counts it. Write failures never reach the hook caller.
+- `drive_relay_codes` numbers are `f64`; integral values serialize without a fraction like `JSON.stringify`. An
+  encrypted body is never written in clear: if the OS RNG fails, `build_file_content` returns an empty string.
+- `link::generate_room_id` panics if the OS RNG is unavailable rather than return a predictable id.
+- `net_addrs`: `localeCompare` is approximated (`:` < `.` < digits < letters, lowercase before uppercase). Exact for
+  the IPv4 and plain IPv6 addresses the module sees; ICU collation of exotic strings is not reproduced.
+- `relay_auth`: a JWT header or payload that is a JSON array is treated as an empty object (JS arrays pass `typeof ===
+  "object"` and none of the claims read exist on them). JWK import follows WebCrypto: `kty` RSA, `alg` RS256 if present,
+  `use` sig if present, `key_ops` must allow verify. `Number()` env parsing handles empty, `0x`/`0o`/`0b`, `Infinity`.
+- `store`: a path under a regular file is "unreadable" on every OS. Windows reports it as not found, which
+  `store.ts` there takes for "no pairings yet"; the port fails closed.
+- `store`: files are rewritten in the canonical key order. Save drops unknown top-level fields, which matches the
+  TS (it writes only `{pairings}`). Unknown fields on a pairing, on `remote` and on `remote.crl` round-trip (the `extra` maps), written with the known
+  fields; the TS keeps its original key order instead. Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns
+  `Err(<io message>)` where the TS `#save` throws; none swallows a failed save. I/O error texts are Rust's, not Node's.
+- `cli_forwarder`: file contents are read as lossy UTF-8, like `readFileSync(..., "utf8")`.
+
+- `relay_auth` (deviation): `ring` verifies RS256 only for 2048 to 8192 bit keys; the TS (`importKey`/`verify`, `relay_auth.ts` ~165-180, no size check) also accepts smaller keys, so a 1024-bit JWK is accepted by TS and refused by Rust ("bad signature", fail-closed). Firebase signing keys are 2048-bit. The old `rsa` crate capped the modulus at 4096 bits, so 4097 to 8192 bit keys were refused before and are verified now (closer to TS). `ring` also requires an odd exponent of at most 33 bits (at least 3); other exponents are refused as "bad signature", where WebCrypto accepts them. Characterized in `tests/char_rsa_1024.rs`. A malformed key (for example an even modulus) is now also reported as "bad signature" rather than a JWK import error; both refuse.
+
+## Kept bugs and ambiguities
+
+- `parse_key_combo("constructor+a")` and `"toString"` resolve inherited `Object.prototype` members in the TS
+  (`MODIFIER_ALIASES[...]`, `NAMED_KEYS[...]`). Not reproduced: both are refused as unknown. Decision for the owner.
+- `link::parse_share_link` accepts both base64 alphabets in the secret (the TS only maps `-`/`_` then calls `atob`).
+- `relay_auth`: `iat` missing is "issued in the future"; kept.
+- `browser_keys`: `trim` follows JS whitespace (U+FEFF stripped, U+0085 not).
+
+## Not ported
+
+- `net_addrs.localBindAddresses`: reads `os.networkInterfaces()`; std has no interface enumeration. The pure tail is
+  `with_loopback_fallback`.
+- `headed_browser_reveal`: `HeadedBrowserRevealer`, the user32, kernel32 and ntdll bindings (`bun:ffi`, Windows only, timers).
+  `is_headed_omp_browser`, `windows_to_reveal` and the constants are ported.
+- `@oh-my-pi/pi-wire`: only the two size constants used by `link` (32 and 16) are mirrored.
+- `relay_auth_gate.test.ts`: its 13 tests drive `relay_server` and `CollabSocket` (other crate).
+- Not differentially checkable: see the per-module mapping below (random output, clocks, the WebSocket gate).
+
+## Test mapping
+
+
+# browser_keys mapping
+
+Source: desktop/browser_keys.test.ts (14 tests) -> tests/ts_browser_keys.rs (14 tests), one `ts_browser_keys_*` per TS test.
+`{ error }` results map to `Err(String)`; messages are compared byte for byte in the differential.
+
+Differential (diff/browser_keys.ts): supportedKeyNames 1, parseKeyCombo 85 (empty, whitespace, unicode, astral
+chars over the 60 UTF-16 unit limit, BOM, NBSP, literal plus forms, F-key edges, every alias).
+
+TS oddities:
+- Prototype keys: `MODIFIER_ALIASES["constructor"]` and `NAMED_KEYS["toString"]` resolve to inherited functions, so
+  "constructor+a" parses as `a` with no modifiers and "toString" yields a function as keyCode. Excluded from the
+  differential; the port should refuse both (not a bug worth keeping).
+- `raw.length > 60` counts UTF-16 units, not chars (31 emoji are "too long"). Covered by the differential.
+- `trim()` strips U+FEFF; Rust `str::trim` does not. "\uFEFFa" must parse as `a` (differential case 77).
+
+# cli_forwarder mapping
+
+Source: desktop/cli_forwarder.test.ts (4 tests) -> tests/ts_cli_forwarder.rs (4 tests). `mkdtempSync` is a unique
+dir under `std::env::temp_dir()`.
+
+Differential (diff/cli_forwarder.ts): FORWARDER_MARKER 1, forwarderScript 10, forwarderAction 16,
+installCliForwarder 11. Install cases are scenarios (exe present, existing file, `Microsoft` as a file, `lucid.cmd`
+as a dir) replayed in a fresh temp dir on both sides; the root path is written as `<ROOT>` in the fixture.
+The two failure scenarios assume a non-root user (root ignores nothing here, but a dir-as-file still fails).
+
+# device_stt_policy mapping
+
+Source: desktop/collab/device_stt_policy.test.ts (27 tests) -> tests/ts_device_stt_policy.rs (27 tests).
+`message(d)` reads the one string field of each `SttDecision` variant.
+
+Differential (diff/device_stt_policy.ts): isStrict 4 (the whole domain), decideSttMode 640 (every posture x
+supported x provable x status, plus 14 reasons for the unsupported branch: none, empty, blanks, known tokens,
+prose, padded prose, tab, unicode, wrong case).
+
+TS oddity: `UNSUPPORTED_COPY[cap.reason]` with reason "toString"/"constructor" returns an inherited function, so
+`reason` becomes a function, not a sentence. Excluded from the differential; the port should use the generic copy.
+
+# drive_file mapping
+
+Source: desktop/collab/drive_file.test.ts (10 tests) -> tests/ts_drive_file.rs (10 tests).
+The TS mock `FetchLike` is a `support::Fetch` that records each `HttpRequest`. `rejects.toThrow(/403/)` ->
+`unwrap_err().to_string().contains("403")`.
+
+Gap: `shareRelayFile` defaults `role` to "writer"; Rust has no default argument, so the test passes
+`ShareRole::Writer` explicitly.
+
+Differential (diff/drive_file.ts): scripted replies (status/body or a fetch rejection) replayed through `Fetch`;
+both the result (value or error message) and every recorded request (method, url, sorted headers, body) are
+compared. The random multipart boundary is scrubbed to `<BOUNDARY>` on both sides. A GET without a TS `method`
+is recorded as "GET". Cases: findRelayFile 15, createRelayFile 11, readRelayFile 10, updateRelayFile 10,
+shareRelayFile 10, ensureRelayFile 11.
+
+# drive_relay_codes mapping
+
+Source: desktop/collab/drive_relay_codes.test.ts (19 tests) -> tests/ts_drive_relay_codes.rs (19 tests plus
+`envelope_fixture_from_ts_decrypts_in_rust`, which decrypts tests/fixtures/drive_envelope.json made by the TS).
+TS optional `ttlMs` and `cap` defaults are passed explicitly (`DEFAULT_CODE_TTL_MS`, 20).
+
+Differential (diff/drive_relay_codes.ts): while cases() runs, `crypto.getRandomValues` is swapped for a seeded
+LCG so the TS PIN envelopes (and drive_envelope.json, written by the same file) are commit-stable. Rust must
+decrypt every TS envelope (readFileContent, resolveReconnect cases). Rust `buildFileContent` with a PIN is checked
+by round trip, wrong-PIN refusal and envelope shape, since its salt/iv are random; without a PIN (or with "")
+the bytes must equal the TS output, including JS number formatting (`1700000000000`, not `1700000000000.0`).
+Cases: chooseReconnectLink 12, buildCode 10, appendCode 10, latestValidCode 11, parseCodes 11,
+buildFileContent 10, readFileContent 24, fileIsEncrypted 11, resolveReconnect 12.
+
+Note: chooseReconnectLink cases include `fullLink: ""` / `viewLink: ""`; the TS treats "" as absent (falsy), so
+`Some("")` must too. API.md states this only for `pin`.
+Cost: PBKDF2 210000 iterations in a debug build makes the PIN cases slow (about 50 s for the differential).
+
+# fleet_status mapping
+
+Source: desktop/collab/fleet_status.test.ts (11 tests) -> tests/ts_fleet_status.rs (11 tests).
+`LANE_STATUS_WORDS[s]` -> `lane_status_word(s)`; `progress.liveness.state` -> `liveness_state`; the TS `live()`
+lanes are `StuckLane`. `newlyStuck(...).now` is a `BTreeSet`, fed back as a `HashSet`.
+
+Differential (diff/fleet_status.ts): LANE_STATUS_ORDER 1, laneStatusWord 14, laneIsAttention 14, displayStatus 105,
+newlyStuck 11 (`now` sorted), laneRollup 19.
+
+TS oddity: record lookups on prototype keys (`LANE_STATUS_WORDS["constructor"]`, `"__proto__"`, `"toString"`) return
+inherited values, so a lane with status "constructor" prints "1 function Object() { [native code] }". Excluded
+from the differential; the port should print the raw status.
+
+# headed_browser_reveal mapping
+
+Source: desktop/headed_browser_reveal.test.ts (3 tests) -> tests/ts_headed_browser_reveal.rs (3 tests). The third
+test records `is_headed` calls through a `RefCell` closure.
+
+Differential (diff/headed_browser_reveal.ts): constants 1, isHeadedOmpBrowser 16 (tab/newline/NBSP before
+`--type=`, case, unicode), windowsToReveal 11 (output plus the pids asked, in order; u32-max-ish pid, hwnd > 2^32).
+Not ported: HeadedBrowserRevealer (Windows FFI, timers).
+Note: JS `\s` matches NBSP, Rust `char::is_whitespace` also does; the differential pins it.
+
+# link: TS test mapping
+
+Source: `desktop/collab/link.test.ts` (13 tests) -> `tests/ts_link.rs` (13 tests), names `ts_link_<test name>`.
+
+- `generateRoomKey` / `generateWriteToken` (collab/crypto.ts) are not part of this crate; the Rust tests use fixed,
+  distinct 32-byte and 16-byte patterns. Every assertion is otherwise the same.
+- Differential (`diff/link.ts`, `tests/differential/link.rs`), 115 cases: generateRoomId 10 (shape only: 22 chars
+  base64url), formatShareLink 13, formatBrowserLink 10, formatRelayLink 10, formatPwaLink 10, mintRoomLinks 27,
+  parseShareLink 35. Error messages are compared except where atob throws (DOMException, recorded as `{error:true}`).
+
+TS oddities kept (atob semantics): `parseShareLink` accepts standard base64 `+` and `/` in the secret, `=` padding, and
+ASCII whitespace inside the secret (atob strips it); a `#` later in the fragment ends up inside the room id
+(`https://r/#a#room.x` gives room id `a#room`); `ftp://x/#...` keeps `ftp://x` as the relay.
+
+# net_addrs: TS test mapping
+
+Source: `desktop/collab/net_addrs.test.ts` (5 tests) -> `tests/ts_net_addrs.rs` (5 tests).
+
+- `RawIface.family` is a string in Rust; the TS numeric `family: 4` case passes `"4"`. A TS `undefined` interface list
+  is an empty Vec.
+- Differential, 30 cases: classifyBindAddresses 15, withLoopbackFallback 15. The fallback cases run the real
+  `localBindAddresses` body with its `node:os` import swapped for a stub (Bun's mock.module does not intercept builtins
+  outside `bun test`), so no host address reaches the fixture.
+- Inputs are recorded in `Object.entries` order (integer-like interface names first, ascending), matching the Rust slice.
+- Ordering uses ICU `localeCompare`, not byte order: `fe80::1 < fe80::a < FE80::A < fe80::b < fe80:0::2` and
+  `2001:db8::1 < 2001:DB8::2 < 2001:db8:0:1::1` (punctuation before digits, case folded, lowercase first on ties).
+  Cases pin this.
+
+TS oddities kept: family `"inet6"`/`"IP6"` count as IPv6 (any `6`), an empty family is IPv4; an address on a tunnel
+interface named like `tail/scale` is not a tunnel (the regex needs `tailscale`).
+
+# preview_snapshot mapping
+
+Source: desktop/collab/preview_snapshot.test.ts (9 tests) -> tests/ts_preview_snapshot.rs (9 tests).
+Gap: "defaults to MAX_SNAPSHOT_EDGE" has no default argument in Rust; it asserts
+`fit_within(4000, 2000, MAX_SNAPSHOT_EDGE) == {1280, 640}` instead of comparing with the defaulted call.
+
+Differential (diff/preview_snapshot.ts): MAX_SNAPSHOT_EDGE 1, fitWithin 22, toNormPoint 12, penWidthFor 13.
+Non-JSON numbers are tagged `{"$num": "NaN"|"Infinity"|"-Infinity"|"-0"}`; equality is bitwise except NaN.
+
+TS oddities kept as behavior: `Math.max`/`Math.min` propagate NaN, unlike Rust `f64::max`/`min`:
+`fitWithin(Infinity, 100)` is `{ w: NaN, h: 1 }`, `toNormPoint(NaN, ...)` gives `x: NaN`, `penWidthFor(NaN)` is NaN
+and `penWidthFor(Infinity)` is Infinity.
+
+# qr: TS test mapping
+
+Source: `desktop/collab/qr.test.ts` (12 tests) -> `tests/ts_qr.rs` (12 tests).
+
+- The fingerprint test uses `u32` wrapping math, equal to the TS `(fp * 31 + x) >>> 0`.
+- `qrSvg(text, opts)`: Rust takes a full `QrSvgOptions`; TS `{}` maps to `QrSvgOptions::default()`.
+- Differential, 305 cases: FORMAT_M 1, gfMultiply 169 (13x13 grid incl. 0 and 255), rsGenerator 31 (degree 0..30),
+  rsEncode 56 (8 blocks incl. empty x ecLen 0..30), encodeQr 36 (empty, unicode 2/3/4-byte, NUL, every version capacity
+  and capacity+1, the over-capacity error message), qrSvg 12 (margins 0/1/2/4/10, light null and "", custom colors,
+  over capacity). Matrices are compared row by row as "0"/"1" strings.
+
+# relay_auth: TS test to Rust test mapping
+
+Source: `desktop/collab/relay_auth.ts`, tests `desktop/collab/relay_auth.test.ts` (22 `it`) and
+`desktop/collab/relay_auth_gate.test.ts` (13 `it`, not portable). Rust: `tests/ts_relay_auth.rs` (22 `#[test]`),
+`tests/differential/relay_auth.rs`, generator `diff/relay_auth.ts`.
+
+## Token fixtures
+
+The TS test signs with a fresh random 2048-bit RSA key per run. The port signs once, deterministically
+(RSASSA-PKCS1-v1_5), with committed test-only keys: `diff/test_rsa_private.pem` (the JWKS key, kid `test-kid`)
+and `diff/test_rsa_rogue.pem` (the "wrong key"). `diff/relay_auth.ts` writes `tests/fixtures/relay_auth_tokens.json`
+(`tokens` name to JWT, `jwks`, `nowMs`, `project`), which `ts_relay_auth.rs` loads. Token names follow the TS
+`mint()` calls: `premium`, `admin`, `plain`, `expired`, `future`, `wrong_aud`, `wrong_iss`, `unverified`,
+`password_provider`, `rogue_premium`, `forged_swap`, `hs256`, `unknown_kid`, `premium_uid2`.
+
+## relay_auth.test.ts (22 of 22 ported)
+
+| TS test | Rust test |
+| --- | --- |
+| admits a premium-claim token | `ts_relay_auth_admits_a_premium_claim_token` |
+| admits an admin-claim token (admin implies premium ...) | `ts_relay_auth_admits_an_admin_claim_token_admin_implies_premium_the_host_rides_free` |
+| admits an allowlisted email without any claim (self-host mode) | `ts_relay_auth_admits_an_allowlisted_email_without_any_claim_self_host_mode` |
+| refuses a verified sign-in with no claim and no allowlist entry, 4403 not 4401 | `ts_relay_auth_refuses_a_verified_sign_in_with_no_claim_and_no_allowlist_entry_4403_not_440` |
+| refuses an expired token | `ts_relay_auth_refuses_an_expired_token` |
+| refuses a future-issued token | `ts_relay_auth_refuses_a_future_issued_token` |
+| refuses a wrong audience | `ts_relay_auth_refuses_a_wrong_audience` |
+| refuses a wrong issuer | `ts_relay_auth_refuses_a_wrong_issuer` |
+| refuses an unverified email | `ts_relay_auth_refuses_an_unverified_email` |
+| refuses a non-Google sign-in provider (ADR-0227) | `ts_relay_auth_refuses_a_non_google_sign_in_provider_the_google_oauth_only_rule_adr_0227` |
+| refuses a signature from the wrong key | `ts_relay_auth_refuses_a_signature_from_the_wrong_key` |
+| refuses a token whose payload was swapped after signing | `ts_relay_auth_refuses_a_token_whose_payload_was_swapped_after_signing` |
+| refuses non-RS256 algorithms outright (alg-confusion) | `ts_relay_auth_refuses_non_rs256_algorithms_outright_alg_confusion` |
+| refuses an unknown signing kid | `ts_relay_auth_refuses_an_unknown_signing_kid` |
+| refuses garbage tokens | `ts_relay_auth_refuses_garbage_tokens` |
+| FAILS CLOSED when the JWKS endpoint is unreachable (invariant #3) | `ts_relay_auth_fails_closed_when_the_jwks_endpoint_is_unreachable_never_a_pass_invariant_3` |
+| caches the JWKS across verifications (Cache-Control max-age honored) | `ts_relay_auth_caches_the_jwks_across_verifications_cache_control_max_age_honored` |
+| no subject 4401; claims and allowlist admit; otherwise 4403 | `ts_relay_auth_no_subject_4401_claims_and_allowlist_admit_otherwise_4403` |
+| defaults to anonymous mode | `ts_relay_auth_defaults_to_anonymous_mode` |
+| fails LOUD on firebase mode without a project id | `ts_relay_auth_fails_loud_on_firebase_mode_without_a_project_id_never_an_open_relay` |
+| rejects unknown modes | `ts_relay_auth_rejects_unknown_modes` |
+| builds the gate with allowlist + deadline from env | `ts_relay_auth_builds_the_gate_with_allowlist_deadline_from_env` |
+
+Adaptations:
+
+- "builds the gate": the TS checks `typeof auth.verify === "function"`. In Rust the verifier is a typed field, so
+  the test instead calls `auth.verifier.verify("not-a-jwt")` and expects `Refused { 4401, "malformed token" }`
+  (no fetch happens), which proves the built verifier is live and fail-closed.
+- "rejects unknown modes": `toThrow(/firebase.*off/)` becomes "message contains `firebase`, followed later by `off`".
+
+## relay_auth_gate.test.ts (0 of 13 ported)
+
+Every test drives `startRelayServer` (relay_server.ts) over real WebSockets, several also `CollabSocket`; neither is
+in this crate (API.md: "The WebSocket gate tests ... not ported"). Not portable:
+
+1. full flow: first-frame auth, auth-ok, rooms + opaque E2E forwarding work as before
+2. refuses BINARY before auth (4401), ciphertext is not a credential
+3. refuses a non-auth string frame (4401)
+4. reaps a silent socket at the deadline (4401) and never admits it
+5. maps verdicts to close codes: invalid 4401, unentitled 4403, THROWING verifier 4401 (fail-closed)
+6. bounds rooms per uid (4429)
+7. bounds successful auths per uid per minute (4429)
+8. ANONYMOUS mode is unchanged, and a rejected duplicate host no longer nukes the room (regression)
+9. the SAME uid replaces its own lingering host connection; guests never notice
+10. a DIFFERENT uid still gets 4009 and the room survives
+11. a dropped host room is HELD in grace for its guests, and the owner resumes it
+12. grace EXPIRES: the guest is kicked (4001) when the owner never returns
+13. end to end: a real CollabSocket host survives a drop via authToken + re-claim
+
+The parts of the gate that live in this module (the `RelayAuthGate` quota fields parsed from env) are covered by
+the `authFromEnv` differential cases.
+
+## Differential (`tests/fixtures/differential.json`, key `relay_auth`): 179 cases
+
+| fn | cases | what is compared |
+| --- | --- | --- |
+| `decodeJwt` | 20 | `None` vs TS `null`; else header and payload objects, signed input text, signature bytes (hex) |
+| `admissionDecision` | 16 | full verdict |
+| `verify` | 112 | every verdict, fetch count after each step, fetched URLs, method GET |
+| `authFromEnv` | 31 | error message, or summary + the four gate quotas; for 8 cases also a `verify` through the env-built verifier and its fetched URLs |
+
+`verify` cases replay a scripted JWKS transport (reply i for fetch i, the last one repeating) and an injected
+clock. They cover every TS test token, header shapes (alg missing/null/number/float/bool/none/lowercase/array/
+object, kid missing/empty/number, header or payload JSON array, null, number, string, non-JSON), exp/iat/skew
+boundaries, aud/iss/email_verified/firebase/sub/email edge values, Unicode emails (including final sigma),
+duplicate JSON keys, invalid UTF-8, non-canonical base64url (padding, junk characters, standard alphabet),
+JWKS transport failures, HTTP errors, malformed bodies (`null`, `{}`, `keys` as string/object/null entry,
+numeric kid), JWK import refusals (alg RS512, use enc, kty EC, missing e, key_ops sign), duplicate kids
+(later wins), and cache semantics (max-age, max-age=0, uppercase `Max-Age` ignored, `s-maxage` vs `max-age`,
+non-numeric max-age, ttl fallback, the 60 s refetch floor for unknown kids, failures never cached).
+
+A TS reason `verification unavailable: <msg>` is compared by prefix only, because `<msg>` is runtime error text
+(JSON.parse, TypeError, WebCrypto); `verification unavailable: jwks fetch failed: <status>` is compared in full.
+`authFromEnv` verify cases run on the system clock (the Rust API takes no clock there), so those tokens use
+iat 1_600_000_000 and exp 4_000_000_000.
+
+## Gaps and disagreements with API.md
+
+- `max_rooms_per_user` / `max_connects_per_minute` are `Option<u32>`; the TS accepts any positive safe integer
+  (for example `"99999999999"`). No differential case exceeds `u32::MAX`.
+- `Jwt.header` / `Jwt.payload` are `serde_json::Map`, but the TS `decodeJwt` also accepts a JSON array there
+  (`typeof [] === "object"`). Array cases are left out of the `decodeJwt` differential; the `verify` differential
+  keeps them (TS reasons `alg must be RS256, got undefined` and `token expired`), so the Rust `verify` must treat a
+  JSON array like an object without named keys rather than as a malformed token.
+- The differential pins JS runtime behavior the port must reproduce: Bun's lenient `Buffer.from(s, "base64url")`
+  (skips invalid characters, stops at `=`, accepts `+` and `/`), `String(alg)` in the refusal text
+  (`[object Object]`, `RS256` for `["RS256"]`, `1.5`), `for (k of "abc")` iterating a string `keys` value to an
+  empty key set, and the WebCrypto JWK import checks listed above.
+
+## TS oddities (candidates for PORTING.md "kept bugs")
+
+- A token without `iat` is refused as `token issued in the future` (missing iat defaults to +Infinity).
+- `alg: ["RS256"]` is refused with the confusing reason `alg must be RS256, got RS256`.
+- Non-canonical encodings of a valid signature (`=` padding, junk characters, standard base64 alphabet) are
+  admitted, so one signed token has many accepted spellings.
+- `{"keys":"abc"}` from the JWKS endpoint is silently an empty key set (`unknown signing key`), not an error.
+- `admissionDecision` does not normalize its `allowedEmails` argument; only `createFirebaseVerifier` does.
+- `Cache-Control` `max-age` is matched case-sensitively (`Max-Age=` is ignored and the ttl fallback applies).
+- `authFromEnv` parses numbers with JS `Number()`: `"0x10"`, `"0b11"`, `"0o7"`, `" 7 "`, `"1e2"`, `".5"`, `"5."` are
+  accepted; `"1_000"` is not.
+
+# relay_presence: TS test to Rust test mapping
+
+Source: `desktop/collab/relay_presence.ts`, tests `desktop/collab/relay_presence.test.ts` (4 `it`).
+Rust: `tests/ts_relay_presence.rs` (4 `#[test]`), `tests/differential/relay_presence.rs`, generator
+`diff/relay_presence.ts`.
+
+## relay_presence.test.ts (4 of 4 ported, 1 partly)
+
+| TS test | Rust test |
+| --- | --- |
+| hashes a room id to the stable prefixed SHA-256 document id | `ts_relay_presence_hashes_a_room_id_to_the_stable_prefixed_sha_256_document_id` |
+| serializes only the exact schema and records lifecycle transitions with throttled activity | `ts_relay_presence_serializes_only_the_exact_schema_and_records_lifecycle_transitions_with` |
+| keeps telemetry off by default | `ts_relay_presence_keeps_telemetry_off_by_default` |
+| swallows Firestore/ADC failures so authenticated admission and the socket stay open | `ts_relay_presence_swallows_firestore_adc_failures_so_authenticated_admission_and_the_socke` (partial) |
+
+Adaptations:
+
+- Every TS test awaits `flush()` after each hook; the Rust port drains inside `flush()` (API.md), so the hook
+  sequence and every assertion carry over unchanged. `Headers.get` becomes a case-insensitive lookup over
+  `HttpRequest.headers`; `Date.parse` and `decodeURIComponent` are small local helpers.
+- The fourth test: ported is the presence half (a dead transport, `host_started` with the principal relay_server
+  builds on auth-ok, `flush()`, exactly one `on_log` aggregate `{failedWrites: 1, droppedWrites: 0}`, the hook never
+  surfaces the failure, then the `host_closed` the socket close would cause). Not portable: `startRelayServer`, the
+  WebSocket handshake, the `{"t":"auth-ok"}` frame and `socket.readyState === OPEN`; relay_server.ts and its
+  sockets are not in this crate.
+
+## Differential (`tests/fixtures/differential.json`, key `relay_presence`): 90 cases
+
+| fn | cases | what is compared |
+| --- | --- | --- |
+| `hashRelayRoomId` | 12 | exact string (empty, ASCII, Unicode, NUL, 10 000 chars, U+10FFFF) |
+| `relayPresenceFromEnv` | 25 | error message, or `presence` present + summary; for 10 cases also the request sequence of one `hostStarted` + `flush` and the `on_log` calls |
+| `presenceScript` | 53 | constructor error message, or the full request sequence and every `on_log` call |
+
+`presenceScript` runs a hook script on an injected clock against a recording transport with scripted replies
+(GET = metadata token, PATCH = Firestore; defaults when a list runs out). Every hook is followed by `flush()` in
+both TS and Rust. Each request is compared on url, method, lowercase headers (sorted), body as parsed JSON (key
+order is not part of the contract) and `timeout_ms` (TS `requestTimeoutMs`). Covered: the TS lifecycle, token
+caching and refresh (`expires_in` missing, string, short, fractional), metadata failures (HTTP 500, empty or
+non-string token, non-JSON, transport error), Firestore failures (500, 403, 304, transport error), no-op hooks on
+unknown or closed rooms, restart after close, guest re-join keeping Map insertion order, peak/join/heartbeat
+counters, per-key activity throttling and its reset on close, throttle 0, two interleaved rooms, Unicode/NUL/empty
+room ids, URL encoding of project and database ids, trailing-slash trimming of `firestore_url`, blank optional
+strings, retention 0.5/1.5/3 000 000 days (expanded ISO year `+010240-...`), retention past the JS Date range
+(serialization throws, counted as a failed write and logged), leap-day, epoch and pre-epoch clocks, and every
+constructor validation message (NaN/Infinity encoded as `{"$num": "NaN"}`).
+
+`relayPresenceFromEnv` takes no clock in the Rust API, so those requests run on the system clock: timestamp
+values are masked to `<ts>` and only `expireAt - lastSeenAt` (the retention) is compared. The TS side swaps
+`globalThis.fetch` for the recording transport while the env-built writer runs.
+
+## Gaps and disagreements with API.md
+
+- Not differentially checkable: hook sequences without a `flush()` in between. The TS starts a drain on the first
+  enqueue and takes the head entry before its first `await`, so later hooks queue behind it; the Rust port queues
+  until `flush()`. With no flush between hooks the TS writes more (less coalescing) and drops fewer rooms at
+  `maxPendingRooms`. So the `max_pending_rooms` drop path (`droppedWrites > 0`) has no differential case; the
+  `max pending rooms 1 with flushes` case only checks that a cap of 1 with flushes writes everything.
+- `max_pending_rooms` is `Option<usize>`, so the TS error for a non-integer or negative value
+  (`maxPendingRooms must be a positive integer` for 1.5 or -1) is only checked for 0.
+
+## TS oddities (candidates for PORTING.md "kept bugs")
+
+- `relayPresenceFromEnv` uses `??` for the project: `RELAY_FIRESTORE_PROJECT=""` shadows `RELAY_FIREBASE_PROJECT`
+  and fails with `Firestore relay presence requires a project id`.
+- Retention is parsed with JS `Number()`: `"0x10"` is 16 days, `" 7 "` is 7, `"1e1"` is 10.
+- A metadata token with `expires_in` under 61 s is refreshed after 1 s; a non-number `expires_in` means 300 s.
+- A retention that pushes `expireAt` past the JS Date range makes every hook fail serialization (logged as a failed
+  write); in `hostClosed` the throw happens before the session is deleted, so the closed session stays in memory.
+- A guest re-joining with the same peer id keeps its original position in the participants array (JS Map
+  insertion order), with the new principal.
+
+# relay_token_cache mapping
+
+Source: desktop/collab/relay_token_cache.test.ts (5 tests) -> tests/ts_relay_token_cache.rs (5 tests).
+Injected clock is an `Arc<AtomicI64>` read by the `Clock` closure; `present` getter -> `present()`.
+
+Gap: the TS test also calls `set("tok", NaN)`; `expires_at` is `i64`, so a non-finite expiry is not expressible
+and that assertion is dropped (the type makes the state impossible).
+
+Differential (diff/relay_token_cache.ts): 13 op scripts (clock moves, set, clear, get, present) covering skew
+edges (exactly at skew, skew 0, negative skew), empty token over a live one, past expiry over a live one, clear
+twice, and the clock moving back (a token reads null past expiry, then is served again: `get` never drops it).
+
+# share_awareness mapping
+
+Source: desktop/collab/share_awareness.test.ts (6 tests) -> tests/ts_share_awareness.rs (6 tests).
+`accessCounts([{access}...])` -> `access_counts(&[Option<&str>])` (a participant without `access` is `None`).
+
+Gaps:
+- The hostile-name test cannot pass a name (the Rust input carries access levels only); it asserts the counts.
+- `{ view: 1.9 }` is not expressible (`ShareCounts` is i64); the test passes the floored value 1.
+
+Differential (diff/share_awareness.ts): accessCounts 10 (case variants, empty, unicode, 1500 entries),
+buildShareAwareness 13 (null, zeros, singular/plural, negatives, clamp at 999, 1e12 vs -1e12).
+
+# signaling mapping
+
+Source: desktop/collab/signaling.test.ts (6 tests) -> tests/ts_signaling.rs (6 tests).
+`await tick()` -> `hub.pump()`. The relay routing test keeps each `RelaySignaling` in an `Rc<RefCell<Option<_>>>`
+and takes the sender out while it sends, so the router can borrow the other side.
+
+Not portable: the "SignalFrame narrowing" test asserts `isSignalFrame`, `isHostFrame`, `isGuestFrame` from
+desktop/collab/frames.ts (not in this crate). The Rust test keeps only the signal payload check
+(`is_sdp`/`is_ice` on the wrapped offer); the five frame assertions are not ported.
+
+Differential (diff/signaling.ts): isSdp 10, isIce 10 (plus a JSON round trip of each message), loopback 10 op
+scripts, relay 10 op scripts. ICE optional fields are absent or non-null only (Rust `Option` has no separate null).
+Loopback script 4 (case index 24) re-registers b's callback between two sends: the TS delivers the first message
+to the callback registered at send time (B1).
+
+# store (controller/store.ts): characterization mapping
+
+No TS tests exist. `tests/char_store.rs` pins the TS behavior read from source (31 `char_*` tests): predicates,
+every pair validation message and its order, broken-store messages and refusals, optional fields omitted when
+absent, file format (2-space JSON, trailing newline, 0600 file, 0700 dirs, no temp file left), save failure as Err,
+verify edge cases, lane bookkeeping and save-only-on-change, CRL forward-only and the nextUpdate rule, and the
+argon2 interop fixture.
+
+Argon2 interop: `tests/fixtures/store_argon2.json` (token, a wrong token, and the full store file) was written by the
+TS `PairingStore` with `Bun.password.hash`; `diff/store.ts` reuses it when present so regeneration is commit-stable.
+Delete it to re-mint. The reverse direction (a Rust-made hash verified by Bun) is not checked: the TS generator cannot
+run Rust deterministically. Skipped.
+
+Differential, 124 cases: isSpokeNode 10, isPairingName 17, isLaneCount 8, pair 31 (masked id/hash/createdAt/token,
+shape checks, validation messages, file contents, Rust `is_remote_policy` agreement, verify of the fresh token in 2
+cases), load 35 (broken message: exact for malformed, prefix for unreadable; byId of every id), ops 23 (sequences of
+addLane/removeLane/retainLanes/unpair/byId/pairingForLane/advanceCrl/verify on fixed files incl. the Bun-made one,
+plus the rewritten file or proof it was untouched).
+
+Gaps against the typed API (normalized out of the TS side in the differential, listed for PORTING.md):
+- TS keeps an explicit `"readOnly": false` from the file; Rust writes `readOnly` only when true.
+- TS `pair` accepts a non-integer `maxLanes` and rejects it with the range message; Rust `i64` cannot express it.
+- TS `pair` that fails to save throws after pushing the pairing into memory; Rust returns Err (state not pinned).
+- Key order in the file follows insertion in TS; compared as parsed JSON, not bytes.
+

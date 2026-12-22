@@ -1,0 +1,1 @@
+Run from the repo root: `bun native/fixtures/lucid-ui/skills_plugins/gen.ts` (regenerates native/crates/lucid-ui/src/areas/skills_plugins/bundled_table.rs and native/crates/lucid-ui/tests/skills_plugins_golden/data.rs).
