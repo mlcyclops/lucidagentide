@@ -1,7 +1,9 @@
 // Runs the Rust port against fixtures/differential.json (TS outputs).
-mod common;
+mod addon_seam;
 mod atomic_file;
 mod build_capabilities;
+mod build_flavor;
+mod common;
 mod crash_dumps;
 mod exe_path;
 mod git_url;
@@ -9,14 +11,12 @@ mod health_watch;
 mod origin_guard;
 mod parent_watch;
 mod path_guard;
+mod port_guard;
 mod process_view;
 mod repo_root;
 mod run_ledger;
 mod step_text;
 mod synced_path;
+mod system_profile;
 mod util_conn;
 mod version;
-mod addon_seam;
-mod build_flavor;
-mod port_guard;
-mod system_profile;
