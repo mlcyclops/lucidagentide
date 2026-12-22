@@ -81,7 +81,7 @@ pub fn window(steps: &[ToolStep]) -> StepWindow {
                 processing += 1.0;
                 folded.push(d.doing);
             }
-            _ => rows.push(StepRow {
+            StepFate::Row => rows.push(StepRow {
                 index,
                 doing: d.doing,
                 state,
