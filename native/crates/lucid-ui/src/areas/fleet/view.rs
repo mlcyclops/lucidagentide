@@ -306,7 +306,8 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                     .x
                     + 14.0)
                     .min(CHIP_MAX_W);
-                let name_w = (ui.available_width() - chip_w - 7.0).max(20.0);
+                let name_w = (ui.available_width() - chip_w - 7.0 - super::review::CHANGES_W - 7.0)
+                    .max(20.0);
                 let shown_name = if lane.name.is_empty() {
                     &lane.id
                 } else {
@@ -362,6 +363,7 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                         });
                     chip.response.on_hover_text(&lane.cwd);
                 }
+                super::review::changes_button(ui, &lane.id, shown_name);
             });
             // The status, in words a glance reads; the TS says it with the LED and the border
             // only, and in the name's tooltip.

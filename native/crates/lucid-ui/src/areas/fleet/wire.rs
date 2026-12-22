@@ -66,6 +66,8 @@ pub(crate) struct FleetStatus {
     pub(crate) lanes: Vec<Lane>,
     /// Headroom.
     pub(crate) resources: Resources,
+    /// The engine is still bringing its lanes back (`restoring`): a missing lane may return.
+    pub(crate) restoring: bool,
 }
 
 /// The `data` of an `{ ok: true, data }` reply; `None` for anything else. A repeated key reads
@@ -166,6 +168,7 @@ pub(crate) fn parse_status(body: &str) -> Option<FleetStatus> {
             .iter()
             .map(lane)
             .collect(),
+        restoring: d.get("restoring").and_then(Json::as_bool) == Some(true),
         resources: Resources {
             cpu_pct: r.get("cpuPct").and_then(Json::as_f64),
             mem_pct: r.get("memPct").and_then(Json::as_f64),

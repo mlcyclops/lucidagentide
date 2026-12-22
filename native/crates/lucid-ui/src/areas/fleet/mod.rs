@@ -10,6 +10,7 @@
 
 mod headroom;
 mod model;
+mod review;
 pub mod status;
 mod view;
 mod wire;
@@ -62,6 +63,7 @@ struct Fleet {
 struct FleetArea {
     fleet: Fleet,
     inbox: Arc<Mutex<Inbox>>,
+    review: review::Review,
 }
 
 fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
@@ -153,7 +155,12 @@ impl Area for FleetArea {
         self.poll(now, ctx);
         self.land();
         ui.ctx().request_repaint_after(POLL);
+        if let Some(st) = self.fleet.last.as_ref().filter(|s| !s.restoring) {
+            self.review
+                .prune(st.lanes.iter().map(|l| l.id.as_str()), ctx);
+        }
         view::draw(ui, ctx.palette(), &mut self.fleet);
+        self.review.ui(ui, ctx);
     }
 }
 
