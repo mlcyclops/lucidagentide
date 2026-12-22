@@ -1,0 +1,479 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The Ask Lucid panel body (`createAskLucid` in `desktop/renderer/ask_lucid_panel.ts`): header
+//! and status line, the welcome with its fixed questions, the conversation, the "Brief me" chip
+//! and the composer. The shell owns where it sits (`dock.rs` geometry); this draws into the `Ui`
+//! it is given.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use egui::{
+    Button, CentralPanel, Color32, Frame, Key, Margin, Modifiers, Panel, RichText, ScrollArea,
+    TextEdit, TextWrapMode, Ui, vec2,
+};
+use lucid_ui_kit::markdown::{self, Doc};
+use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
+
+use super::wire::{
+    ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Role, Turn, bare_model,
+    parse_answer, phase_line, request_body, seen_line, wait_clock,
+};
+use crate::areas::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+
+/// The header's status line when nothing is happening (`stateLine("idle")`).
+pub const IDLE_LINE: &str = "A side conversation. He can see your screen and your fleet.";
+/// The welcome's description, word for word.
+pub const WELCOME_TEXT: &str = "A side conversation that does not interrupt your session. Lucid can see what is on your screen, every fleet agent and what it last did, your recent sessions, the Fleet Orbit and the knowledge graph. He can propose things, and nothing changes until you confirm it.";
+/// How long "Answered" or "Something went wrong" stays before the idle line returns (s).
+const FLASH_S: f64 = 1.6;
+/// How long a Copy button reads "Copied" (s).
+const COPIED_S: f64 = 1.4;
+/// Width of the "Ask" button.
+const ASK_W: f32 = 56.0;
+/// How often the waiting line's timer ticks (`setInterval(.., 500)`).
+const TICK: Duration = Duration::from_millis(500);
+
+type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
+
+/// The header state (`MiniState`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Status {
+    Idle,
+    Working,
+    /// Answered at this time.
+    Done(f64),
+    /// Failed at this time.
+    Error(f64),
+}
+
+#[derive(Debug)]
+enum Entry {
+    User(String),
+    Lucid {
+        markdown: String,
+        doc: Doc,
+        meta: String,
+        copied_at: Option<f64>,
+    },
+    Error(String),
+}
+
+#[derive(Debug)]
+struct Pending {
+    slot: Slot,
+    asked_at: f64,
+}
+
+/// The Ask Lucid side conversation.
+#[derive(Debug)]
+pub struct AskLucid {
+    turns: Vec<Turn>,
+    log: Vec<Entry>,
+    input: String,
+    pending: Option<Pending>,
+    status: Status,
+    /// The live waiting line (`phaseLine`), also the status line while working.
+    phase: String,
+    /// The model the phases named, without its provider prefix.
+    model: String,
+    shown: bool,
+    unread: bool,
+    close_requested: bool,
+}
+
+impl Default for AskLucid {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AskLucid {
+    /// An empty panel, shown, with the welcome.
+    pub fn new() -> Self {
+        Self {
+            turns: Vec::new(),
+            log: Vec::new(),
+            input: String::new(),
+            pending: None,
+            status: Status::Idle,
+            phase: String::new(),
+            model: String::new(),
+            shown: true,
+            unread: false,
+            close_requested: false,
+        }
+    }
+
+    /// The panel came up: clears the unread flag.
+    pub fn open(&mut self) {
+        self.shown = true;
+        self.unread = false;
+    }
+
+    /// The panel was hidden; an answer that lands now sets the unread flag.
+    pub fn close(&mut self) {
+        self.shown = false;
+    }
+
+    /// Whether the panel is shown (as far as it was told by [`Self::open`] and [`Self::close`]).
+    pub fn is_open(&self) -> bool {
+        self.shown
+    }
+
+    /// An answer landed while the panel was hidden (the pill's unread dot).
+    pub fn is_unread(&self) -> bool {
+        self.unread
+    }
+
+    /// A question is out (the pill's working state).
+    pub fn is_working(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Takes the user's Escape inside the panel: the shell closes its dock when this is true.
+    pub fn take_close_request(&mut self) -> bool {
+        std::mem::take(&mut self.close_requested)
+    }
+
+    /// The header's status line at time `now` (egui seconds).
+    fn status_line(&self, now: f64) -> &str {
+        match self.status {
+            Status::Working => &self.phase,
+            Status::Done(t) if now - t < FLASH_S => "Answered",
+            Status::Error(t) if now - t < FLASH_S => "Something went wrong",
+            _ => IDLE_LINE,
+        }
+    }
+
+    /// Posts `raw` (`send` in the TS). Blank input or a question already out does nothing.
+    fn send(&mut self, raw: &str, ask: Ask, ctx: &AreaCtx<'_>, now: f64) {
+        let text = raw.trim();
+        if text.is_empty() || self.pending.is_some() {
+            return;
+        }
+        let text = text.to_owned();
+        self.open();
+        self.input.clear();
+        self.log.push(Entry::User(text.clone()));
+        self.status = Status::Working;
+        self.model.clear();
+        self.phase = phase_line("reading", "");
+        let body = request_body(&text, &self.turns, ask);
+        self.turns.push(Turn {
+            role: Role::User,
+            text,
+        });
+        let slot: Slot = Arc::default();
+        let sink = Arc::clone(&slot);
+        self.pending = Some(Pending {
+            slot,
+            asked_at: now,
+        });
+        ctx.engine().call(
+            EngineCall::post(ASK_PATH, body),
+            Box::new(move |r| *sink.lock().expect("lock poisoned") = Some(r)),
+        );
+        // A reply that came back before `call` returned lands this frame.
+        self.poll(now);
+    }
+
+    fn poll(&mut self, now: f64) {
+        let Some(p) = &self.pending else { return };
+        let Some(res) = p.slot.lock().expect("lock poisoned").take() else {
+            return;
+        };
+        self.pending = None;
+        // quirk: every failed call reads as "could not be reached", as the bridge's `catch` returns null.
+        let answer = res.ok().map(|b| parse_answer(&b));
+        let (phases, reply) = answer.map_or((Vec::new(), None), |a| (a.phases, a.reply));
+        for ph in &phases {
+            self.on_phase(ph);
+        }
+        match reply {
+            Some(r) if r.answer().is_some() => {
+                let text = r.answer().unwrap_or_default().to_owned();
+                // ponytail: the app names models through its picker (`modelName`); no picker here yet, so the id as sent.
+                let meta = seen_line(&r);
+                self.turns.push(Turn {
+                    role: Role::Lucid,
+                    text: text.clone(),
+                });
+                self.add_lucid(text, meta);
+                self.status = Status::Done(now);
+            }
+            r => {
+                self.turns.pop(); // a question that was never answered is not history
+                // quirk: `r?.error ?? ..`: an empty error string shows as an empty bubble.
+                let msg = r
+                    .and_then(|r| r.error)
+                    .unwrap_or_else(|| COULD_NOT_REACH.to_owned());
+                self.log.push(Entry::Error(msg));
+                self.status = Status::Error(now);
+            }
+        }
+    }
+
+    fn on_phase(&mut self, ph: &Phase) {
+        if let Some(id) = &ph.model {
+            bare_model(id).clone_into(&mut self.model);
+        }
+        self.phase = phase_line(&ph.phase, &self.model);
+    }
+
+    fn add_lucid(&mut self, markdown: String, meta: String) {
+        self.log.push(Entry::Lucid {
+            doc: markdown::parse(&markdown),
+            markdown,
+            meta,
+            copied_at: None,
+        });
+        if !self.shown {
+            self.unread = true;
+        }
+    }
+
+    /// Draws the panel into `ui`, filling it.
+    pub fn show(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        self.poll(now);
+        let pal = ctx.palette();
+        let color = |t: &str, fallback: Color32| pal.color(t).unwrap_or(fallback);
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        let input_id = ui.scope_id().with("ask-lucid-input");
+
+        // Escape inside the panel closes it (app.ts keydown on `.ald`). egui drops focus on Escape
+        // before this runs, so the input's focus is the one remembered from the last frame.
+        let had_focus_id = input_id.with("had-focus");
+        let had_focus = ui.data(|d| d.get_temp::<bool>(had_focus_id).unwrap_or_default());
+        let inside = had_focus || ui.ui_contains_pointer();
+        if inside && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.close();
+            self.close_requested = true;
+        }
+
+        Panel::top("ask-lucid-head")
+            .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Ask Lucid").strong().size(16.0));
+                one_line_label(ui, self.status_line(now));
+            });
+
+        let mut to_send: Option<(String, Ask)> = None;
+        let busy = self.pending.is_some();
+        Panel::bottom("ask-lucid-composer")
+            .frame(Frame::new().inner_margin(Margin::symmetric(0, 8)))
+            .show(ui, |ui| {
+                let brief = tooltip(
+                    button(ui, "Brief me"),
+                    "What needs you, what is running, what finished, and what Lucid would do next",
+                );
+                if brief.clicked() {
+                    to_send = Some((BRIEF_QUESTION.to_owned(), Ask::Brief));
+                }
+                // The input, then "Ask" at its right.
+                ui.horizontal(|ui| {
+                    // Enter sends, Shift+Enter is a newline (IME composition never sends Key events).
+                    let focused = ui.memory(|m| m.has_focus(input_id));
+                    if focused
+                        && ui.input_mut(|i| {
+                            !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter)
+                        })
+                    {
+                        to_send = Some((self.input.clone(), Ask::Question));
+                    }
+                    let w = ui.available_width() - ASK_W - ui.spacing().item_spacing.x;
+                    ScrollArea::vertical()
+                        .id_salt("ask-lucid-input-scroll")
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            let resp = ui.add(
+                                TextEdit::multiline(&mut self.input)
+                                    .id(input_id)
+                                    .hint_text("Ask Lucid anything")
+                                    .desired_rows(1)
+                                    .desired_width(w)
+                                    .min_size(vec2(w, 38.0)),
+                            );
+                            ui.ctx()
+                                .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
+                            let focused = resp.has_focus();
+                            ui.data_mut(|d| d.insert_temp(had_focus_id, focused));
+                        });
+                    let ask = ui.add_enabled(!busy, Button::new("Ask").min_size(vec2(ASK_W, 38.0)));
+                    if ask.clicked() {
+                        to_send = Some((self.input.clone(), Ask::Question));
+                    }
+                });
+            });
+
+        CentralPanel::no_frame().show(ui, |ui| {
+            ScrollArea::vertical()
+                .id_salt("ask-lucid-log")
+                .auto_shrink([false, false])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    if let Some(q) = self.log_ui(ui, now, &color) {
+                        to_send = Some((q.to_owned(), Ask::Question));
+                    }
+                });
+        });
+
+        if let Some((text, ask)) = to_send {
+            self.send(&text, ask, ctx, now);
+        }
+        self.schedule_repaint(ui, now);
+    }
+
+    /// The conversation; returns a welcome question the user picked.
+    fn log_ui(
+        &mut self,
+        ui: &mut Ui,
+        now: f64,
+        color: &dyn Fn(&str, Color32) -> Color32,
+    ) -> Option<&'static str> {
+        let mut picked = None;
+        let bubble = |fill: Color32| {
+            Frame::new()
+                .fill(fill)
+                .corner_radius(10.0)
+                .inner_margin(Margin::same(10))
+        };
+        if self.log.is_empty() && self.pending.is_none() {
+            ui.label(RichText::new("Ask Lucid").strong().size(15.0));
+            ui.label(WELCOME_TEXT);
+            ui.horizontal_wrapped(|ui| {
+                for s in ASK_SUGGESTIONS {
+                    let b = ui.add(
+                        Button::new(s)
+                            .wrap_mode(TextWrapMode::Truncate)
+                            .min_size(vec2(0.0, 28.0)),
+                    );
+                    if tooltip(b, s).clicked() {
+                        picked = Some(s);
+                    }
+                }
+            });
+        }
+        let bg_user = color("bg-3", ui.visuals().faint_bg_color);
+        let bg_lucid = color("bg-2", ui.visuals().extreme_bg_color);
+        let red = color("red-txt", ui.visuals().error_fg_color);
+        for e in &mut self.log {
+            match e {
+                Entry::User(t) => {
+                    bubble(bg_user).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(t.as_str());
+                    });
+                }
+                Entry::Lucid {
+                    markdown,
+                    doc,
+                    meta,
+                    copied_at,
+                } => {
+                    bubble(bg_lucid).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        markdown::show(ui, doc);
+                        let copied = copied_at.is_some_and(|at| now - at < COPIED_S);
+                        let label = if copied { "Copied" } else { "Copy" };
+                        if tooltip(button(ui, label), "Copy this answer").clicked() {
+                            // ponytail: egui's clipboard cannot report a refusal, so no "Copy blocked".
+                            ui.ctx().copy_text(markdown.clone());
+                            *copied_at = Some(now);
+                        }
+                    });
+                    if !meta.is_empty() {
+                        ui.label(RichText::new(meta.as_str()).small().weak());
+                    }
+                }
+                Entry::Error(t) => {
+                    Frame::new()
+                        .stroke((1.0, red))
+                        .corner_radius(10.0)
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(RichText::new(t.as_str()).color(red));
+                        });
+                }
+            }
+        }
+        if let Some(p) = &self.pending {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("...").weak());
+                ui.label(RichText::new(wait_clock((now - p.asked_at) * 1000.0)).weak());
+                one_line_label(ui, &self.phase);
+            });
+        }
+        picked
+    }
+
+    fn schedule_repaint(&self, ui: &Ui, now: f64) {
+        let mut next: Option<f64> = self.pending.as_ref().map(|_| TICK.as_secs_f64());
+        let mut wake = |left: f64| {
+            if left > 0.0 {
+                next = Some(next.map_or(left, |n| n.min(left)));
+            }
+        };
+        if let Status::Done(t) | Status::Error(t) = self.status {
+            wake(t + FLASH_S - now);
+        }
+        for e in &self.log {
+            if let Entry::Lucid {
+                copied_at: Some(at),
+                ..
+            } = e
+            {
+                wake(at + COPIED_S - now);
+            }
+        }
+        if let Some(s) = next {
+            ui.ctx().request_repaint_after(Duration::from_secs_f64(s));
+        }
+    }
+}
+
+impl Area for AskLucid {
+    fn id(&self) -> AreaId {
+        AreaId::AskLucid
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.show(ui, ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_flash_reverts_after_1_6_s() {
+        let mut p = AskLucid::new();
+        assert_eq!(p.status_line(0.0), IDLE_LINE);
+        p.status = Status::Done(10.0);
+        assert_eq!(p.status_line(11.5), "Answered");
+        assert_eq!(p.status_line(11.7), IDLE_LINE);
+        p.status = Status::Error(10.0);
+        assert_eq!(p.status_line(11.0), "Something went wrong");
+        assert_eq!(p.status_line(12.0), IDLE_LINE);
+    }
+
+    #[test]
+    fn phases_name_the_bare_model() {
+        let mut p = AskLucid::new();
+        p.on_phase(&Phase {
+            phase: "asking".to_owned(),
+            model: Some("anthropic/claude-haiku-4-5".to_owned()),
+        });
+        assert_eq!(p.phase, "Asking claude-haiku-4-5");
+        p.on_phase(&Phase {
+            phase: "writing".to_owned(),
+            model: None,
+        });
+        assert_eq!(p.phase, "claude-haiku-4-5 is writing");
+    }
+}

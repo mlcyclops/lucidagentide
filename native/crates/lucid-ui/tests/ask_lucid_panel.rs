@@ -1,0 +1,399 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The Ask Lucid panel driven through its widgets against a fake engine that answers with bodies
+//! captured from the real route (`native/fixtures/lucid-ui/ask_lucid/panel_golden.json`), plus
+//! snapshot evidence and a box audit of the empty, answered and error states.
+
+use std::fmt;
+use std::sync::Mutex;
+
+use egui::accesskit::Role;
+use egui::{Key, Modifiers, Vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
+use lucid_ui::areas::ask_lucid::AskLucid;
+use lucid_ui::areas::ask_lucid::json::{Json, parse_json};
+use lucid_ui::areas::ask_lucid::panel::IDLE_LINE;
+use lucid_ui::areas::ask_lucid::wire::{
+    ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Role as TurnRole, Turn,
+    request_body,
+};
+use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineReply, Method, NoEngine, Requests};
+use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::theme::{self, Palette};
+
+const GOLDEN: &str = include_str!("../../../fixtures/lucid-ui/ask_lucid/panel_golden.json");
+const WIDE: Vec2 = Vec2::new(900.0, 700.0);
+const NARROW: Vec2 = Vec2::new(360.0, 700.0);
+const EVIDENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+
+/// One string of a golden case.
+fn golden(case: &str, key: &str) -> String {
+    parse_json(GOLDEN)
+        .expect("golden parses")
+        .get(case)
+        .and_then(|c| c.get(key))
+        .and_then(Json::as_str)
+        .unwrap_or_else(|| panic!("{case}.{key}"))
+        .to_owned()
+}
+
+/// Answers every call with `body`, or holds the replies until [`Fake::release`] when it is None.
+#[derive(Default)]
+struct Fake {
+    body: Option<String>,
+    calls: Mutex<Vec<EngineCall>>,
+    held: Mutex<Vec<EngineReply>>,
+}
+
+impl fmt::Debug for Fake {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fake")
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Engine for Fake {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.calls.lock().expect("lock").push(call);
+        match &self.body {
+            Some(b) => reply(Ok(b.clone())),
+            None => self.held.lock().expect("lock").push(reply),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+impl Fake {
+    fn answering(case: &str) -> Self {
+        Self {
+            body: Some(golden(case, "body")),
+            ..Self::default()
+        }
+    }
+
+    fn release(&self, body: &str) {
+        for r in self.held.lock().expect("lock").drain(..) {
+            r(Ok(body.to_owned()));
+        }
+    }
+
+    fn bodies(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|c| {
+                assert_eq!(
+                    (c.method, c.path.as_str()),
+                    (Method::Post, ASK_PATH),
+                    "every call posts the question"
+                );
+                c.body.clone().expect("a body")
+            })
+            .collect()
+    }
+}
+
+struct App<E> {
+    panel: AskLucid,
+    engine: E,
+    requests: Requests,
+    palette: &'static Palette,
+}
+
+fn harness_with<E: Engine + 'static>(
+    engine: E,
+    palette: &'static Palette,
+    size: Vec2,
+) -> Harness<'static, App<E>> {
+    let app = App {
+        panel: AskLucid::new(),
+        engine,
+        requests: Requests::default(),
+        palette,
+    };
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, app: &mut App<E>| {
+            theme::apply(ui.ctx(), app.palette);
+            let ctx = AreaCtx::new(app.palette, &app.requests, &app.engine);
+            app.panel.show(ui, &ctx);
+        },
+        app,
+    );
+    h.run();
+    h
+}
+
+fn harness<E: Engine + 'static>(engine: E) -> Harness<'static, App<E>> {
+    harness_with(engine, theme::lucid_dark(), WIDE)
+}
+
+/// Types `text` into the composer.
+fn type_in<E>(h: &mut Harness<'_, App<E>>, text: &str) {
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .type_text(text);
+    h.run();
+}
+
+/// Types `text` into the composer and presses Enter.
+fn ask<E>(h: &mut Harness<'_, App<E>>, text: &str) {
+    type_in(h, text);
+    h.key_press(Key::Enter);
+    h.run();
+}
+
+fn has(h: &Harness<'_, App<impl Engine>>, text: &str) -> bool {
+    h.query_all_by_label_contains(text).next().is_some()
+}
+
+fn ask_button_disabled<E>(h: &Harness<'_, App<E>>) -> bool {
+    h.get_by_role_and_label(Role::Button, "Ask")
+        .accesskit_node()
+        .is_disabled()
+}
+
+#[test]
+fn empty_state_shows_welcome_and_idle_line() {
+    let h = harness(Fake::default());
+    assert!(has(&h, IDLE_LINE));
+    assert!(has(
+        &h,
+        "A side conversation that does not interrupt your session."
+    ));
+    for s in ASK_SUGGESTIONS {
+        h.get_by_role_and_label(Role::Button, s);
+    }
+    h.get_by_role_and_label(Role::Button, "Brief me");
+    assert!(!ask_button_disabled(&h));
+}
+
+#[test]
+fn enter_sends_and_answer_lands_with_meta() {
+    let mut h = harness(Fake::answering("answered"));
+    ask(&mut h, "  What now?  ");
+    assert_eq!(
+        h.state().engine.bodies(),
+        [request_body("What now?", &[], Ask::Question)]
+    );
+    assert!(has(&h, "What now?"), "user turn in the transcript");
+    assert!(has(&h, "Nothing is waiting on you."), "answer markdown");
+    assert!(has(&h, &golden("answered", "meta")), "meta line");
+    assert!(has(&h, "Answered"), "status line");
+    assert!(
+        !has(&h, "A side conversation that does not interrupt"),
+        "welcome removed on first message"
+    );
+    assert_eq!(
+        h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+            .value()
+            .as_deref(),
+        Some(""),
+        "input cleared"
+    );
+}
+
+#[test]
+fn second_question_sends_the_earlier_turns() {
+    let mut h = harness(Fake::answering("answered"));
+    ask(&mut h, "First");
+    ask(&mut h, "Second");
+    let turns = [
+        Turn {
+            role: TurnRole::User,
+            text: "First".to_owned(),
+        },
+        Turn {
+            role: TurnRole::Lucid,
+            text: golden("answered", "reply"),
+        },
+    ];
+    assert_eq!(
+        h.state().engine.bodies()[1],
+        request_body("Second", &turns, Ask::Question)
+    );
+}
+
+#[test]
+fn shift_enter_is_a_newline_and_blank_input_sends_nothing() {
+    let mut h = harness(Fake::answering("answered"));
+    h.key_press(Key::Enter);
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Ask").click();
+    h.run();
+    type_in(&mut h, "   ");
+    h.key_press(Key::Enter);
+    h.run();
+    assert!(
+        h.state().engine.bodies().is_empty(),
+        "blank input sends nothing"
+    );
+
+    type_in(&mut h, "a");
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    h.run();
+    type_in(&mut h, "b");
+    assert!(
+        h.state().engine.bodies().is_empty(),
+        "Shift+Enter does not send"
+    );
+    let value = h
+        .get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .value();
+    assert!(
+        value.as_deref().is_some_and(|v| v.contains('\n')),
+        "{value:?}"
+    );
+}
+
+#[test]
+fn ask_is_disabled_while_busy_and_error_lands() {
+    let mut h = harness(Fake::default());
+    ask(&mut h, "Is anything waiting on me?");
+    assert!(ask_button_disabled(&h));
+    assert!(h.state().panel.is_working());
+    assert!(has(
+        &h,
+        "Reading your screen, the fleet and the knowledge graph"
+    ));
+    // A second Enter while busy does not post again.
+    ask(&mut h, "again");
+    assert_eq!(h.state().engine.bodies().len(), 1);
+
+    h.state().engine.release(&golden("provider_http", "body"));
+    h.run();
+    assert!(!ask_button_disabled(&h));
+    assert!(!h.state().panel.is_working());
+    assert!(has(&h, &golden("provider_http", "error")));
+    assert!(has(&h, "Something went wrong"));
+}
+
+#[test]
+fn route_errors_show_their_own_text() {
+    for case in ["model_unavailable", "provider_rate", "blank_question"] {
+        let mut h = harness(Fake::answering(case));
+        ask(&mut h, "Hi");
+        assert!(has(&h, &golden(case, "error")), "{case}");
+    }
+    let mut h = harness(Fake::answering("stream_failed"));
+    ask(&mut h, "Hi");
+    assert!(has(&h, COULD_NOT_REACH), "no reply line");
+}
+
+#[test]
+fn no_engine_could_not_be_reached() {
+    let mut h = harness(NoEngine);
+    ask(&mut h, "Hi");
+    assert!(has(&h, COULD_NOT_REACH));
+    assert!(has(&h, "Something went wrong"));
+}
+
+#[test]
+fn copy_reads_copied() {
+    let mut h = harness(Fake::answering("answered"));
+    ask(&mut h, "Hi");
+    h.get_by_role_and_label(Role::Button, "Copy").click();
+    h.step();
+    let copied = h.output().platform_output.commands.iter().any(
+        |c| matches!(c, egui::OutputCommand::CopyText(t) if *t == golden("answered", "reply")),
+    );
+    assert!(copied, "the answer's markdown is on the clipboard");
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Copied");
+}
+
+#[test]
+fn chips_send_their_question() {
+    let mut h = harness(Fake::answering("answered"));
+    h.get_by_role_and_label(Role::Button, ASK_SUGGESTIONS[1])
+        .click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Brief me").click();
+    h.run();
+    let turns = [
+        Turn {
+            role: TurnRole::User,
+            text: ASK_SUGGESTIONS[1].to_owned(),
+        },
+        Turn {
+            role: TurnRole::Lucid,
+            text: golden("answered", "reply"),
+        },
+    ];
+    assert_eq!(
+        h.state().engine.bodies(),
+        [
+            request_body(ASK_SUGGESTIONS[1], &[], Ask::Question),
+            request_body(BRIEF_QUESTION, &turns, Ask::Brief),
+        ]
+    );
+}
+
+#[test]
+fn unread_when_answer_lands_hidden_and_escape_closes() {
+    let mut h = harness(Fake::default());
+    ask(&mut h, "Hi");
+    h.state_mut().panel.close();
+    h.state().engine.release(&golden("answered", "body"));
+    h.run();
+    assert!(h.state().panel.is_unread());
+    h.state_mut().panel.open();
+    assert!(!h.state().panel.is_unread());
+
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(!h.state().panel.is_open());
+    assert!(h.state_mut().panel.take_close_request());
+    assert!(!h.state_mut().panel.take_close_request(), "taken once");
+}
+
+/// Snapshot and box audit of one state.
+fn evidence(
+    row: &str,
+    theme_id: &str,
+    size: Vec2,
+    setup: fn(&mut Harness<'_, App<Fake>>),
+) -> SnapshotResults {
+    let palette = theme::palette(theme_id).expect("theme");
+    let case = if row == "ASK-058" {
+        "provider_http"
+    } else {
+        "answered"
+    };
+    let mut h = harness_with(Fake::answering(case), palette, size);
+    setup(&mut h);
+    let width = if size.x > 500.0 { "wide" } else { "narrow" };
+    let name = format!("{row}-after-{theme_id}-{width}");
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(EVIDENCE));
+    h.take_snapshot_results()
+}
+
+fn answered(h: &mut Harness<'_, App<Fake>>) {
+    ask(h, "What are my fleet agents doing right now?");
+}
+
+#[test]
+fn evidence_snapshots() {
+    let mut results = SnapshotResults::new();
+    for theme_id in ["lucid-dark", "lucid-light"] {
+        for size in [WIDE, NARROW] {
+            results.extend(evidence("ASK-016", theme_id, size, |_| {}));
+            results.extend(evidence("ASK-055", theme_id, size, answered));
+            results.extend(evidence("ASK-058", theme_id, size, answered));
+        }
+    }
+    results.unwrap();
+}

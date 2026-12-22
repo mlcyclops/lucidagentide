@@ -3,15 +3,19 @@
 
 //! The `ask_lucid` area: Ask Lucid, the side conversation (`desktop/renderer/ask_lucid_panel.ts`).
 //!
-//! [`dock`] holds the pure dock geometry the shell places the panel with. The panel itself is
-//! not ported yet and shows the shared "not ported yet" state.
+//! [`panel`] draws the panel body and talks to the engine through [`wire`]; [`dock`] holds the
+//! pure dock geometry the shell places it with.
 
 pub mod dock;
 pub mod json;
+pub mod panel;
+pub mod wire;
 
-use super::{Area, AreaId, NotPorted};
+pub use panel::AskLucid;
+
+use super::Area;
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
-    Box::new(NotPorted::new(AreaId::AskLucid))
+    Box::new(AskLucid::new())
 }
