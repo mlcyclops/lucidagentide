@@ -436,3 +436,161 @@ fn lockdown_toggle_is_disabled_under_an_org_lock() {
             .is_some()
     );
 }
+
+#[test]
+fn quota_strip_and_datasets_reload_after_the_key_lands() {
+    let e = engine().get("/api/asksage", &f("asksage-off"));
+    let mut h = open("asksage", e, WIDE);
+    assert!(h.query_by_label("AskSage Monthly Token Usage").is_none());
+    h.state_mut()
+        .engine
+        .routes
+        .push((Method::Get, "/api/asksage".to_owned(), Ok(f("asksage"))));
+    h.get_by_label("ASKSAGE_API_KEY").click();
+    h.run();
+    h.get_by_label("ASKSAGE_API_KEY").type_text("sk-gov-1");
+    h.run();
+    h.get_all_by_role_and_label(Role::Button, "Save")
+        .next()
+        .expect("Save")
+        .click();
+    for _ in 0..3 {
+        h.run();
+    }
+    assert!(h.query_by_label("120.0k / 200.0k").is_some());
+    assert!(
+        h.query_by_label_contains("Gov datasets & persona")
+            .is_some()
+    );
+}
+
+#[test]
+fn datasets_post_keeps_the_engine_order() {
+    let e = engine().get("/api/asksage", &f("asksage-persona"));
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label_contains("Gov datasets & persona").click();
+    h.run();
+    h.get_by_label("fed regs").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        bodies(&h, "/api/asksage"),
+        vec![
+            serde_json::json!({ "datasets": ["user_custom_7_dod-acq__policy_content", "user_custom_12_fed_regs_content"] })
+        ]
+    );
+}
+
+#[test]
+fn datasets_empty_state() {
+    // `sel.size` counts saved datasets the account no longer lists (kept): 1/0.
+    let e = engine().get("/api/asksage/datasets", &f("datasets-empty"));
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label_contains("Gov datasets & persona").click();
+    h.run();
+    assert!(h.query_by_label_contains("1/0 selected").is_some());
+    assert!(h.query_by_label("No datasets on this account.").is_some());
+}
+
+#[test]
+fn rag_persona_cleared() {
+    let e = engine().get("/api/asksage", &f("asksage-persona"));
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label_contains("Gov datasets & persona").click();
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, "RAG persona")
+        .click();
+    h.run();
+    h.get_by_label("No persona - plain grounded RAG").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        bodies(&h, "/api/asksage"),
+        vec![serde_json::json!({ "persona": "" })]
+    );
+    assert_eq!(toasts(&h)[0].title, "RAG persona cleared");
+}
+
+#[test]
+fn base_url_placeholder_when_blank() {
+    let mut h = open("asksage", engine(), WIDE);
+    assert!(
+        h.query_by_label("https://api.civ.asksage.ai/server")
+            .is_none()
+    );
+    h.get_by_label("AskSage base URL").click();
+    h.run();
+    h.get_by_label("AskSage base URL")
+        .set_text_value_accesskit("");
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("https://api.civ.asksage.ai/server")
+            .is_some()
+    );
+}
+
+#[test]
+fn judge_chain_follows_a_typesafe_key_save() {
+    let mut h = open("judgment", engine(), WIDE);
+    h.state_mut().engine.routes.push((
+        Method::Get,
+        "/api/judgment".to_owned(),
+        Ok(f("judgment-keyed")),
+    ));
+    h.get_by_label("TYPESAFE_API_KEY").click();
+    h.run();
+    h.get_by_label("TYPESAFE_API_KEY").type_text("ts-1");
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Save").click();
+    for _ in 0..3 {
+        h.run();
+    }
+    assert_eq!(
+        bodies(&h, "/api/auth/key"),
+        vec![serde_json::json!({ "env": "TYPESAFE_API_KEY", "key": "ts-1" })]
+    );
+    assert!(
+        h.query_by_label_contains("judge chain typesafe/jev -> lucid-lp-dgx/gpt-oss-120b")
+            .is_some()
+    );
+}
+
+#[test]
+fn subagents_org_model_policy_note() {
+    let e = engine().get("/api/per-call-model", &f("per-call-model-org"));
+    let h = open("subagents", e, WIDE);
+    assert!(
+        h.query_by_label_contains("Your organization limits which models can be used")
+            .is_some()
+    );
+    assert!(
+        h.query_by_label_contains("Your saved choice (eval) is kept.")
+            .is_some()
+    );
+    assert!(h.query_by_label("omp is told off (clamped).").is_some());
+}
+
+#[test]
+fn not_saved_toast_lasts_and_clear_empties_the_field() {
+    let e = engine().post("/api/auth/key", &f("key-refused"));
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label("ASKSAGE_API_KEY").click();
+    h.run();
+    h.get_by_label("ASKSAGE_API_KEY").type_text("x");
+    h.run();
+    h.get_all_by_role_and_label(Role::Button, "Save")
+        .next()
+        .expect("Save")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(toasts(&h)[0].timeout_ms, Some(6000.0));
+    h.get_by_role_and_label(Role::Button, "Clear").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        h.get_by_label("ASKSAGE_API_KEY").value().as_deref(),
+        Some("")
+    );
+}

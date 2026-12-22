@@ -9,7 +9,7 @@ use egui::{Frame, Layout, RichText, Sense, Ui, Vec2};
 use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
-use super::asksage::{ready_data, tok};
+use super::asksage::{asksage_key_gen, ready_data, tok};
 use super::{Card, CardReq};
 use crate::areas::AreaCtx;
 use crate::areas::settings::fetch::{Fetch, Load, b, ready};
@@ -23,6 +23,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Quota {
         cfg: Fetch::new("/api/asksage"),
         tokens: Fetch::new("/api/asksage/tokens"),
+        seen: asksage_key_gen(),
     })
 }
 
@@ -30,6 +31,8 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 struct Quota {
     cfg: Fetch,
     tokens: Fetch,
+    /// The key generation last read.
+    seen: u64,
 }
 
 /// `quotaDisplay`'s percent: `min(100, used / limit * 100)`, 0 without a limit.
@@ -64,6 +67,12 @@ pub(super) fn quota_color(pct: f64) -> &'static str {
 
 impl Card for Quota {
     fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
+        let g = asksage_key_gen();
+        if g != self.seen {
+            self.seen = g;
+            self.cfg.reload(ctx);
+            self.tokens = Fetch::new("/api/asksage/tokens");
+        }
         ready_data(self.cfg.poll(ctx)).is_some_and(|a| b(a, "configured"))
     }
 
@@ -119,5 +128,20 @@ impl Card for Quota {
             }
             ui.label(RichText::new(line).weak());
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{quota_color, quota_pct};
+
+    #[test]
+    fn ramp_matches_quota_display() {
+        assert_eq!(quota_color(quota_pct(50.0, 100.0)), "green");
+        assert_eq!(quota_color(quota_pct(51.0, 100.0)), "amber");
+        assert_eq!(quota_color(quota_pct(90.0, 100.0)), "amber");
+        assert_eq!(quota_color(quota_pct(91.0, 100.0)), "red");
+        assert_eq!(quota_color(quota_pct(500.0, 100.0)), "red");
+        assert_eq!(quota_pct(10.0, 0.0), 0.0);
     }
 }
