@@ -10,6 +10,7 @@
 
 mod headroom;
 mod model;
+pub mod shots;
 pub mod status;
 mod view;
 mod wire;
@@ -56,6 +57,8 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// The Goal panel's scheduled automations (opened from the header).
+    automations: shots::automations::Automations,
 }
 
 #[derive(Debug, Default)]
@@ -154,6 +157,10 @@ impl Area for FleetArea {
         self.land();
         ui.ctx().request_repaint_after(POLL);
         view::draw(ui, ctx.palette(), &mut self.fleet);
+        self.fleet.automations.show(ui, ctx.palette(), ctx);
+        if shots::take_open_preview(ui.ctx()) {
+            ctx.open(super::AreaId::Preview);
+        }
     }
 }
 
