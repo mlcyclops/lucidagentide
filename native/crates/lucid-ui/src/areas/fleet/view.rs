@@ -214,6 +214,7 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
         current,
         acts,
         clock,
+        lanes,
         ..
     } = f;
     let Some(st) = last.as_ref() else { return };
@@ -267,15 +268,27 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     )]
     let cols = (((avail + CARD_GAP) / (w + CARD_GAP)).floor() as usize).max(1);
     ui.spacing_mut().item_spacing.y = CARD_GAP;
-    for row in shown.chunks(cols) {
+    for (i, row) in shown.chunks(cols).enumerate() {
+        // Cards in a row share one height (`lane_layout.ts`): the tallest card's top part,
+        // measured last frame, pads the others so every compose bar lines up.
+        let key = ui.scope_id().with(("fleet-row-top", i, cols));
+        let target = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+        let mut tallest = 0.0_f32;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = CARD_GAP;
             for lane in row {
-                ui.push_id(("fleet-lane", &lane.id), |ui| {
-                    card(ui, p, lane, w, acts, (view, &models, now));
-                });
+                let top = ui
+                    .push_id(("fleet-lane", &lane.id), |ui| {
+                        card(ui, p, lane, w, target, acts, lanes, (view, &models, now))
+                    })
+                    .inner;
+                tallest = tallest.max(top);
             }
         });
+        if (tallest - target).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(key, tallest));
+            ui.ctx().request_discard("fleet row height");
+        }
     }
 }
 
@@ -285,15 +298,24 @@ type CardCtx<'a> = (
     (f64, f64),
 );
 
+/// Draws one card, padded so its compose bar sits `target` below its top; returns the
+/// natural height of everything above the compose bar.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the card's shared state, borrowed apart"
+)]
 fn card(
     ui: &mut Ui,
     p: &Palette,
     lane: &Lane,
     w: f32,
+    target: f32,
     acts: &mut Actions,
+    lanes: &mut super::lane::Lanes,
     (view, models, now): CardCtx<'_>,
-) {
+) -> f32 {
     let (accent, border) = lane_colors(p, &lane.shown);
+    let mut top = 0.0;
     ui.scope(|ui| {
         if lane.shown == "stopped" {
             ui.multiply_opacity(0.55);
@@ -306,21 +328,32 @@ fn card(
                 ui.vertical(|ui| {
                     ui.set_width(w - 2.0);
                     ui.set_min_height(CARD_MIN_H - 2.0);
+                    let start = ui.cursor().top();
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    card_head(ui, p, lane, accent);
+                    card_head(ui, p, lane, accent, lanes);
                     Frame::new()
                         .inner_margin(Margin::symmetric(10, 0))
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 6.0;
                             actions::card_tools(ui, p, acts, lane, view, models, now);
                         });
-                    actions::card_body(ui, p, acts, lane, now.0);
+                    // The kit audit wants 6 px between the tool row and the pane's buttons.
+                    ui.add_space(6.0);
+                    super::lane::lane_body(ui, p, lanes, lane);
+                    top = actions::card_body(ui, p, acts, lane, now.0, (start, target));
                 });
             });
     });
+    top
 }
 
-fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
+fn card_head(
+    ui: &mut Ui,
+    p: &Palette,
+    lane: &Lane,
+    accent: Color32,
+    lanes: &mut super::lane::Lanes,
+) {
     let fill = if lane.shown == "needs-approval" {
         c(p, "red").gamma_multiply(0.14)
     } else {
@@ -336,6 +369,8 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
         })
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
+            // The band spans the card, not just its buttons.
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
@@ -348,7 +383,7 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                     .x
                     + 14.0)
                     .min(CHIP_MAX_W);
-                let name_w = (ui.available_width() - chip_w - 7.0).max(20.0);
+                let name_w = (ui.available_width() - chip_w - 7.0 - 56.0).max(20.0);
                 let shown_name = if lane.name.is_empty() {
                     &lane.id
                 } else {
@@ -404,6 +439,8 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                         });
                     chip.response.on_hover_text(&lane.cwd);
                 }
+                super::lane::ring(ui, p, lane);
+                super::lane::copy_all_button(ui, lanes, lane);
             });
             // The status, in words a glance reads; the TS says it with the LED and the border
             // only, and in the name's tooltip.

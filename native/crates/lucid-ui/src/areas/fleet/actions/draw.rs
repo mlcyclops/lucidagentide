@@ -97,7 +97,10 @@ pub(crate) fn card_tools(
         let opts = rules::model_options(&x.model, models);
         let mut pick = x.model.clone();
         let w = (ui.available_width() - 5.0 * 28.0 - 5.0 * 6.0).max(60.0);
-        let combo = ComboBox::from_id_salt(("fleet-model", &lane.id))
+        // `width` is only a minimum; the combo truncates its text to the space it is given.
+        let combo = ui.scope(|ui| {
+            ui.set_max_width(w);
+            ComboBox::from_id_salt(("fleet-model", &lane.id))
             .width(w)
             .truncate()
             .selected_text(if x.model.is_empty() { "model" } else { x.model.as_str() })
@@ -105,7 +108,8 @@ pub(crate) fn card_tools(
                 for m in &opts {
                     ui.selectable_value(&mut pick, m.clone(), m.as_str());
                 }
-            });
+            })
+        }).inner;
         let cid = combo.response.id;
         ui.ctx().accesskit_node_builder(cid, |n| n.set_label("Agent model"));
         combo.response.on_hover_text(if x.model.is_empty() { "No model reported" } else { x.model.as_str() });
@@ -239,10 +243,19 @@ fn line(ui: &mut Ui, p: &Palette, text: &str, tip: &str) {
 
 /// The card body under the header: Check in card, approval bar, recovery bar, liveness actions,
 /// the staged strip, the note line and the composer. Nothing when the card is collapsed.
-pub(crate) fn card_body(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane, now_ms: f64) {
+/// `row` is the card's top and the height its compose bar sits below it, so cards in a row
+/// line up; returns the natural height above the compose bar.
+pub(crate) fn card_body(
+    ui: &mut Ui,
+    p: &Palette,
+    a: &mut Actions,
+    lane: &Lane,
+    now_ms: f64,
+    (start, target): (f32, f32),
+) -> f32 {
     let id = lane.id.clone();
     if a.run_of(&id).view.collapsed {
-        return;
+        return ui.cursor().top() - start;
     }
     // The kit audit wants 6 px between controls of stacked sections.
     ui.spacing_mut().item_spacing.y = 6.0;
@@ -308,7 +321,10 @@ pub(crate) fn card_body(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane, 
                 .on_hover_text(&note);
             });
     }
+    let top = ui.cursor().top() - start;
+    ui.add_space((target - top).max(0.0));
     compose(ui, p, a, lane);
+    top
 }
 
 fn checkin(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane, now_ms: f64) {
@@ -468,7 +484,8 @@ fn compose(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let field_id = Id::unique(("fleet-input", &id));
-                let mut w = ui.available_width() - 28.0 - 6.0;
+                // `desired_width` is the text width; the field adds its 4 px margin each side.
+                let mut w = ui.available_width() - 28.0 - 6.0 - 8.0;
                 if show_cancel {
                     w -= 70.0;
                 }

@@ -42,6 +42,8 @@ pub(crate) struct Lane {
     pub(crate) approval: Option<Approval>,
     /// The fields the card actions read.
     pub(crate) acts: super::actions::LaneActs,
+    /// The lane card's part: progress, write wait, promotion, last activity.
+    pub(crate) card: super::lane::LaneWire,
 }
 
 /// Sustained-pressure evidence (`FleetStatusView.resources`).
@@ -155,6 +157,7 @@ pub(crate) fn lane(v: &Json) -> Lane {
             kind: str_of(a, "kind").to_owned(),
         }),
         acts: super::actions::read_lane(v),
+        card: super::lane::LaneWire::read(v),
     }
 }
 
