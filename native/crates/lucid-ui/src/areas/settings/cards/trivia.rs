@@ -7,6 +7,10 @@
 //! `/api/settings` (`state.userRole`, "developer" when none). The model stands in for
 //! `state.model`: the sticky pick from `/api/model/chosen`, else `/api/model/last`, as the
 //! renderer's boot default does.
+//!
+//! Kept deviation: the Recycle tooltip names the raw model id. The original's `modelLabel`
+//! (`desktop/renderer/app.ts:474`) reads the session's config options (`state.config`), which
+//! the Settings area does not have, so it is not a pure function to port.
 
 use egui::{Button, Ui};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
