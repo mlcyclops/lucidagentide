@@ -56,6 +56,11 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        // The composer asks for the attachment policy on its first frame; these tests are about
+        // the chat routes (tests/chat_attach.rs covers the policy), so it reads as no answer.
+        if call.path == "/api/attachments/policy" {
+            return reply(Err(EngineError::NotStarted));
+        }
         self.calls.lock().expect("calls lock").push(call);
         match self.body {
             Some(body) => reply(Ok(body.to_owned())),

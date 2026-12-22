@@ -25,6 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use egui::{OutputCommand, Ui};
 use lucid_ui_kit::widgets::ToastOpts;
 
+use self::composer::attach_menu::PlusMenuConfig;
 use self::composer::{Composer, ComposerAction, ComposerOpts};
 use self::events::{ChatEvent, NdjsonSplitter, STREAM_DROPPED_NOTICE};
 use self::transcript::{Notice, NoticeKind, Transcript};
@@ -58,7 +59,9 @@ impl Default for ChatArea {
     fn default() -> Self {
         Self {
             transcript: Transcript::new(),
-            composer: Composer::new(ComposerOpts::default()),
+            composer: Composer::new(
+                ComposerOpts::default().with_attachments(PlusMenuConfig::full()),
+            ),
             inbox: Arc::default(),
             seq: 0,
             request_id: None,
@@ -172,7 +175,22 @@ impl ChatArea {
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>) {
         let id = request_id();
-        let body = serde_json::json!({ "text": text, "requestId": id }).to_string();
+        // bridge.ts streamChat: `images` and `attachments` (staged file ids) only when present.
+        let out = self.composer.take_outgoing();
+        let mut body = serde_json::json!({ "text": text, "requestId": id });
+        if !out.images.is_empty() {
+            body["images"] = out
+                .images
+                .iter()
+                .map(|b| serde_json::json!({ "data": b.data, "mimeType": b.mime_type }))
+                .collect();
+        }
+        let ids: Vec<String> = out.files.iter().map(|a| a.id.clone()).collect();
+        if !ids.is_empty() {
+            body["attachments"] = ids.clone().into();
+        }
+        let body = body.to_string();
+        let settler = self.composer.settler();
         self.seq += 1;
         self.request_id = Some(id);
         self.turn_id = None;
@@ -181,6 +199,9 @@ impl ChatArea {
         ctx.engine().call(
             EngineCall::post("/api/chat", body),
             Box::new(move |reply| {
+                // The files leave the bar once the engine took the turn; a failed send puts
+                // them back, ready (app.ts settleFiles).
+                settler.settle(ids, reply.is_ok());
                 let items = match reply {
                     Ok(body) => reply_items(&body),
                     Err(e) => vec![Incoming::Notice(failure_notice(&e)), Incoming::End],
@@ -247,7 +268,7 @@ impl Area for ChatArea {
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
-        match self.composer.ui(ui, self.transcript.is_running()) {
+        match self.composer.ui_with(ui, self.transcript.is_running(), ctx) {
             Some(ComposerAction::Send(text)) => {
                 self.send(text, ctx);
                 self.drain(ctx);
