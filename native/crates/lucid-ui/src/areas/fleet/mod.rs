@@ -189,7 +189,7 @@ impl Area for FleetArea {
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
         ui.ctx().request_repaint_after(POLL);
-        if self.fleet.builder.open {
+        if self.fleet.builder.is_open() {
             self.fleet.builder.ui(ui, ctx);
             return;
         }

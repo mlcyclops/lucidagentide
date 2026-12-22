@@ -316,3 +316,38 @@ fn escape_closes_the_flyout_then_the_builder() {
         "back on the grid"
     );
 }
+
+#[test]
+fn escape_in_a_dropdown_or_text_field_closes_only_that() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    h.get_by_label("Step Fetch issues").click();
+    h.run();
+    input(&h, "Tool").click();
+    h.run();
+    assert!(
+        h.query_by_label("In the allow-list").is_some(),
+        "the dropdown opened"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label("Delete node").is_some(),
+        "the step editor stays"
+    );
+    input(&h, "Agent name").focus();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label("Delete node").is_some(),
+        "a text field's Esc only drops focus"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.get_by_label("Agent Builder").is_focused(),
+        "focus returns to the opener"
+    );
+}
