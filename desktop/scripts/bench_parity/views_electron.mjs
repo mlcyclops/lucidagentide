@@ -36,63 +36,54 @@ const arcade = (id, name, evidence) => ({
   },
 });
 
-const vizDemo = {
+// The app remembers the last Visualize view and style, so every Visualize spec sets both explicitly in prepare and
+// the driver checks them on the opened view (vizStateError) before anything is measured.
+const viz = (id, label, evidence, view, style) => ({
+  id,
+  label,
+  evidence,
+  viz: { view, style },
   async prepare(s) {
     await s.setSearch("?vizDemo=1");
     await s.click('[data-rail="chat"]');
+    await s.click("#ctViz"); // open once to set view and style, the measured open follows
+    await s.waitSel("#vizView.open");
+    await s.click('[data-viz-view="3d"]'); // the style toggle is set in 3D, then the target view
+    await s.sleep(300);
+    await s.click(`[data-viz-style="${style}"]`);
+    await s.sleep(300);
+    await s.click(`[data-viz-view="${view}"]`);
+    await s.sleep(500);
+    await s.click('[aria-label="Close Visualize"]');
+    await s.sleep(500);
   },
-};
-const vizClose = async (s) => {
-  await s.click('[aria-label="Close Visualize"]');
-  await s.setSearch("");
-};
+  trigger: (s) => s.click("#ctViz"),
+  ready: { sel: "#vizView.open", canvas: ".viz-cv" },
+  async close(s) {
+    await s.click('[aria-label="Close Visualize"]');
+    await s.setSearch("");
+  },
+});
+
+/** Reported = the pressed [data-viz-view] and [data-viz-style] buttons of the open view. Null when it matches. */
+export function vizStateError(spec, reported) {
+  const want = spec.viz;
+  if (!want) return null;
+  const bad = ["view", "style"].filter((k) => reported?.[k] !== want[k]);
+  if (!bad.length) return null;
+  return `${spec.id}: Visualize opened in ` + bad.map((k) => `${k} ${reported?.[k] ?? "none"}, expected ${want[k]}`).join("; ");
+}
 
 export const VIEWS = [
-  {
-    id: "viz-3d-anime",
-    label: "Visualize, 3D, Anime style (demo feed)",
-    evidence: "desktop/renderer/viz_scene.ts three.js scene; render loop requestAnimationFrame at desktop/renderer/viz_view.ts:2398; feed desktop/renderer/viz_view.ts:914 (?vizDemo=1)",
-    ...vizDemo,
-    trigger: (s) => s.click("#ctViz"),
-    ready: { sel: "#vizView.open", canvas: ".viz-cv" },
-    close: vizClose,
-  },
-  {
-    id: "viz-3d-professional",
-    label: "Visualize, 3D, Professional style (demo feed)",
-    evidence: "desktop/renderer/viz_scene.ts (same scene, Professional look); loop desktop/renderer/viz_view.ts:2398",
-    ...vizDemo,
-    async prepare(s) {
-      await vizDemo.prepare(s);
-      await s.click("#ctViz"); // open once to switch the style, the measured open follows
-      await s.waitSel("#vizView.open");
-      await s.clickText(".viz-view button", "Professional");
-      await s.sleep(500);
-      await s.click('[aria-label="Close Visualize"]');
-      await s.sleep(500);
-    },
-    trigger: (s) => s.click("#ctViz"),
-    ready: { sel: "#vizView.open", canvas: ".viz-cv" },
-    close: vizClose,
-  },
-  {
-    id: "viz-2d",
-    label: "Visualize, 2D map (demo feed)",
-    evidence: "desktop/renderer/viz_view.ts:1103 (2D toggle), canvas loop desktop/renderer/viz_view.ts:2398",
-    ...vizDemo,
-    async prepare(s) {
-      await vizDemo.prepare(s);
-      await s.click("#ctViz");
-      await s.waitSel("#vizView.open");
-      await s.click('[data-viz-view="2d"]');
-      await s.sleep(500);
-      await s.click('[aria-label="Close Visualize"]');
-      await s.sleep(500);
-    },
-    trigger: (s) => s.click("#ctViz"),
-    ready: { sel: "#vizView.open", canvas: ".viz-cv" },
-    close: vizClose,
-  },
+  viz("viz-3d-anime", "Visualize, 3D, Anime style (demo feed)",
+    "desktop/renderer/viz_scene.ts three.js scene; render loop requestAnimationFrame at desktop/renderer/viz_view.ts:2398; feed desktop/renderer/viz_view.ts:914 (?vizDemo=1)",
+    "3d", "anime"),
+  viz("viz-3d-professional", "Visualize, 3D, Professional style (demo feed)",
+    "desktop/renderer/viz_scene.ts (same scene, Professional look); loop desktop/renderer/viz_view.ts:2398",
+    "3d", "professional"),
+  viz("viz-2d", "Visualize, 2D map (demo feed)",
+    "desktop/renderer/viz_view.ts:1103 (2D toggle), canvas loop desktop/renderer/viz_view.ts:2398",
+    "2d", "anime"),
   {
     id: "knowledge-world",
     label: "Knowledge World, 3D grove (demo feed)",
