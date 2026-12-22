@@ -227,6 +227,7 @@ Run 2026-12-22T05:26:42.700Z to 2026-12-22T06:27:21.557Z, 10 runs, 2 warmups.
 
 ## Notes
 
+- INVALID: the view.viz-3d-anime, view.viz-3d-professional and view.viz-2d rows. The views phase restored the template once, so every launch after the first warm-up started in the 2D view with the Professional style the warm-up left behind; viz-3d-professional measured the 2D map and viz-3d-anime started from the same wrong settings. Re-measure these rows on frmwrk with the fixed bench before comparing them.
 - Views phase: the views of one launch are opened one after another. A view's memory deltas are taken against the memory just before it opened, so pss_close_delta_kb of a view includes whatever earlier views of the same launch left behind and depends on the catalog order.
 - The window is floated and resized right after the compositor maps it, while the app is still painting. That is the same for every app measured, but first_paint and interactive include the effect.
 - Idle numbers are taken with the automation client detached; the app's debugging port, if any, stays open.
