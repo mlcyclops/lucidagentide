@@ -433,7 +433,11 @@ pub fn fmt_downloads(n: Option<u64>) -> String {
         Some(n) if n >= 1_000_000 => {
             // JS toFixed(1) on the double n / 1e6: Rust's {:.1} rounds the same exact binary value, except on an
             // exact decimal tie (x.x5 is exact only for quarters), where JS picks the larger and Rust picks even.
-            #[expect(clippy::as_conversions, clippy::cast_precision_loss, reason = "mirrors JS Number division")]
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_precision_loss,
+                reason = "mirrors JS Number division"
+            )]
             let x = n as f64 / 1_000_000.0;
             let tie = n % 250_000 == 0 && (n / 250_000) % 2 == 1;
             let s = format!("{:.1}", if tie { x + 0.01 } else { x });
