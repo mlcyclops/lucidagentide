@@ -32,6 +32,9 @@ pub const BRIEF_QUESTION: &str = "Brief me on what is going on: what needs me, w
 pub const COULD_NOT_REACH: &str =
     "Lucid could not be reached. Check that the app is still running, then try again.";
 
+/// How every question body ends; attachments are spliced in before it.
+pub const STREAM_TAIL: &str = ",\"stream\":true}";
+
 /// Who said a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -95,7 +98,7 @@ pub fn request_body(text: &str, turns: &[Turn], ask: Ask) -> String {
     if ask == Ask::Brief {
         out.push_str(",\"brief\":true");
     }
-    out.push_str(",\"stream\":true}");
+    out.push_str(STREAM_TAIL);
     out
 }
 
@@ -146,7 +149,9 @@ pub struct Reply {
     pub actions_dropped: f64,
     /// What happened to the user's images: `"sent"` or `"model-refused"`.
     pub attached: Option<String>,
-    /// Follow-up questions the engine kept (scanned), at most three.
+    /// Follow-up questions the engine kept (scanned, one line each, at most three).
+    // quirk: the renderer takes the list as sent, uncapped and unchecked; the engine's
+    // `splitFollowups` caps it at three and drops control characters (newlines).
     pub followups: Vec<String>,
 }
 

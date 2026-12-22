@@ -87,6 +87,17 @@ the engine's; the area is its client.
 - serde_json reads a float literal to within one ulp (no `float_roundtrip`), so a stored `0.9500000000000001`
   may read back as `0.95`. The golden tests compare weights to 1e-12.
 - `parseMemory` on a text with `1e400` drops that number and keeps the rest (dock's `null_overflows`).
+- The memory is read from storage once, on the panel's first frame; the TS re-reads it on every show
+  (`ask_lucid_panel.ts:519`), which matters only when another window writes the same key. Changes are written
+  the frame they happen (`Recs::flush`, also called by the window while the panel is hidden), as `saveMemory`
+  writes at once.
+- Chip labels and questions put engine strings (lane names, goal and session titles, follow-ups) in verbatim, as
+  the TS does. They are plain text to the user and to the model; scanning or cleaning them belongs in the engine.
+  The welcome folds their whitespace to one line, as HTML does in a button.
+- A `lanes` that is not an array (or holds `null`) makes the TS reading throw and the panel show no suggestions;
+  `context_from_bodies` returns None for it and the row is empty (`// quirk:` in `lanes_from_fleet`).
+- Follow-ups: the renderer takes the reply's list as sent; the engine's `splitFollowups` caps it at three and
+  drops lines with control characters. The area does the same as the renderer (`// quirk:` in `wire.rs`).
 - `streaming` comes from the engine's switch blocker (`/api/session/busy`); the app reads its own chat flag.
   `otherSessions` counts the listed sessions less the open one; the app counts the sidebar's rows.
 
@@ -201,7 +212,11 @@ Notes:
 - A drop with no known pointer position counts as the panel's (winit reports none while an OS drag is over the
   window).
 - The "+" tooltip says `Ctrl+U` on every platform (the TS uses `modCombo`).
-- File bytes are read on the UI thread when dropped.
+- File bytes are read on the UI thread, and only for a file whose name, size and the policy let it through
+  (the size comes from the file system).
+- An image is attached with the managed policy off, as `attach_ui.ts` routes images past the `enabled` check;
+  only the engine can enforce the policy on images.
+- A send while files wait on the policy read says "Ask again in a moment" (the TS would send without them).
 
 ## Action cards (`cards.rs`, PR 5)
 
@@ -221,8 +236,8 @@ Golden: `native/fixtures/lucid-ui/ask_lucid/cards_gen.ts` runs the real `answerA
 | ASK-085 | done | `open_view_opens_the_area`; views map to `AreaId` (local-models to Providers, voice to Settings). The features-found ledger (`markFeaturesSeen`) is ASK-097, onboarding's |
 | ASK-086 | partial | `sessions.autoArchive`, `toolOutput.window` call their routes; season.follow, season.theme, suggest.enabled POST `/api/ui/prefs` (engine-kept prefs) (`actions_only_reply_prompt_and_settings`, `ui_pref_settings_post_engine_prefs`). left: theme and mini.presence live in the renderer's localStorage; AreaCtx has no prefs store, so the card says it cannot change them yet |
 | ASK-087 | done | `edit_card_picks_a_model_and_shows_the_saved_file` (POST /api/image/edit, opens Preview). Each card keeps the data URLs of the images sent with its question (PR 4) |
-| ASK-088 | done | `edit_card_picks_a_model_and_shows_the_saved_file`, `edit_card_remembers_the_pick`, `image_card_states_match_ts`. The pick is remembered in egui memory for the run of the app, not across launches (needs a prefs store) |
-| ASK-089 | done | `edit_card_without_models_points_to_settings` ("Open Settings" opens `AreaId::Settings`; the TS opens Settings at its Providers card, which is `AreaId::Providers` here: switch when Settings sections are addressable). Lockdown and unread lines come from the route and `image_card_states_match_ts` |
+| ASK-088 | done | `edit_card_picks_a_model_and_shows_the_saved_file`, `edit_card_remembers_the_pick`, `image_card_rules_match_the_ts` (ask_lucid_attach). The pick is remembered in egui memory for the run of the app, not across launches (needs a prefs store) |
+| ASK-089 | done | `edit_card_without_models_points_to_settings` ("Open Settings" opens `AreaId::Settings`; the TS opens Settings at its Providers card, which is `AreaId::Providers` here: switch when Settings sections are addressable). Lockdown and unread lines come from the route and `image_card_rules_match_the_ts` (ask_lucid_attach) |
 | ASK-090 | done | `edit_card_picks_a_model_and_shows_the_saved_file` (path, Copy path, note in the conversation). The path opens the Preview area without the path (it takes none yet). No "Show in folder": it is the Electron shell's (`shell.showInFolder`), no engine route, and the TS card hides it where the shell cannot |
 | ASK-091 | done | engine (dev.ts scans and checks egress); the card shows the route's refusal text as the failed result |
 | ASK-092 | left | Preview area: its "Ask Lucid" tab and context menu |

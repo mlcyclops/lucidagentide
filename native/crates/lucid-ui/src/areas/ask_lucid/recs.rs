@@ -701,8 +701,10 @@ pub fn welcome_items(recs: &[Rec], fixed: &[&str]) -> Vec<WelcomeItem> {
         .iter()
         .take(WELCOME)
         .map(|r| WelcomeItem {
+            // HTML folds whitespace in a button's text; a lane name or title with a newline
+            // would otherwise break the button into two lines.
             text: if r.question.encode_utf16().count() <= 90 {
-                r.question.clone()
+                short(&r.question, usize::MAX)
             } else {
                 r.label.clone()
             },
@@ -751,16 +753,18 @@ fn str_of<'a>(v: &'a Json, k: &str) -> &'a str {
     v.get(k).and_then(Json::as_str).unwrap_or_default()
 }
 
-/// The lanes of a `/api/fleet/status` body.
-pub fn lanes_from_fleet(body: Option<&str>) -> Vec<RecLane> {
+/// The lanes of a `/api/fleet/status` body; None when the TS mapping would throw.
+// quirk: `(fleet?.lanes ?? []).map(..)` throws on a `lanes` that is not an array (and on a `null`
+// lane), the app's `recSignals` rejects, and the panel shows no suggestions at all.
+pub fn lanes_from_fleet(body: Option<&str>) -> Option<Vec<RecLane>> {
     let d = data(body);
-    let lanes = d
-        .as_ref()
-        .and_then(|d| d.get("lanes"))
-        .and_then(Json::as_array);
-    lanes
-        .into_iter()
-        .flatten()
+    let lanes = match d.as_ref().and_then(|d| d.get("lanes")) {
+        None | Some(Json::Null) => return Some(Vec::new()),
+        Some(Json::Array(a)) if !a.iter().any(Json::is_null) => a,
+        Some(_) => return None,
+    };
+    let lanes = lanes
+        .iter()
         .map(|l| {
             let status = str_of(l, "status").to_owned();
             let name = str_of(l, "name");
@@ -773,7 +777,8 @@ pub fn lanes_from_fleet(body: Option<&str>) -> Vec<RecLane> {
                 status,
             }
         })
-        .collect()
+        .collect();
+    Some(lanes)
 }
 
 /// The orbit goal of a `/api/fleet/goal` body.
@@ -803,8 +808,9 @@ pub fn knowledge_from_kb(body: Option<&str>) -> bool {
 }
 
 /// The context the engine can give, from the bodies of [`CONTEXT_PATHS`] (None: the call failed).
-/// Surfaces and the preview are the screen's, not the engine's: they stay empty here.
-pub fn context_from_bodies(bodies: [Option<&str>; 5]) -> RecContext {
+/// Surfaces and the preview are the screen's, not the engine's: they stay empty here. None when
+/// the app's reading would throw (see [`lanes_from_fleet`]): no suggestions then.
+pub fn context_from_bodies(bodies: [Option<&str>; 5]) -> Option<RecContext> {
     let [fleet, goal, kb, sessions, busy] = bodies;
     let rows = data(sessions)
         .and_then(|mut d| d.get_mut("sessions").map(Json::take))
@@ -820,8 +826,8 @@ pub fn context_from_bodies(bodies: [Option<&str>; 5]) -> RecContext {
         .and_then(Json::as_str)
         .filter(|s| !s.is_empty());
     let active = main.and_then(|id| rows.iter().find(|r| str_of(r, "id") == id));
-    RecContext {
-        lanes: lanes_from_fleet(fleet),
+    Some(RecContext {
+        lanes: lanes_from_fleet(fleet)?,
         orbit: orbit_from_goal(goal),
         knowledge: knowledge_from_kb(kb),
         session_title: active
@@ -833,7 +839,7 @@ pub fn context_from_bodies(bodies: [Option<&str>; 5]) -> RecContext {
         // The app counts the sidebar's rows less the active one; this counts the listed sessions.
         other_sessions: rows.len() - usize::from(active.is_some()),
         ..RecContext::default()
-    }
+    })
 }
 
 // ── the panel's state ────────────────────────────────────────────────────────────────────────
@@ -962,17 +968,13 @@ impl Recs {
     /// When a reply slot's lock was poisoned by a panicking engine callback.
     pub fn tick(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
         self.now = now;
-        let id = Id::unique(REC_MEMORY_KEY);
         if !self.loaded {
             self.loaded = true;
-            let text = ui.data_mut(|d| d.get_persisted::<String>(id));
+            let text = ui.data_mut(|d| d.get_persisted::<String>(Id::unique(REC_MEMORY_KEY)));
             self.memory = parse_memory(text.as_deref());
             self.want_refresh = true; // the panel's first show (`onShow`)
         }
-        if std::mem::take(&mut self.dirty) {
-            let text = self.memory.to_json();
-            ui.data_mut(|d| d.insert_persisted(id, text));
-        }
+        self.flush(ui);
         if std::mem::take(&mut self.want_refresh) {
             let slots: [Slot; 5] = Default::default();
             for (path, slot) in CONTEXT_PATHS.iter().zip(&slots) {
@@ -994,7 +996,10 @@ impl Recs {
         }
         self.fetch = None;
         let ok = |i: usize| bodies[i].as_ref().and_then(|r| r.as_deref().ok());
-        let mut sig = context_from_bodies([ok(0), ok(1), ok(2), ok(3), ok(4)]);
+        let Some(mut sig) = context_from_bodies([ok(0), ok(1), ok(2), ok(3), ok(4)]) else {
+            self.show_set(Vec::new()); // `if (!sig) { showRecs([]); return; }`
+            return;
+        };
         sig.surfaces.clone_from(&self.surfaces);
         sig.preview_title.clone_from(&self.preview_title);
         let set = rank(
@@ -1007,6 +1012,15 @@ impl Recs {
             },
         );
         self.show_set(set);
+    }
+
+    /// Writes changed memory to egui's persisted memory (TS `saveMemory` writes at once). The
+    /// window calls this every frame, so a miss noted on hide is kept while the panel is not drawn.
+    pub fn flush(&mut self, ui: &Ui) {
+        if std::mem::take(&mut self.dirty) {
+            let text = self.memory.to_json();
+            ui.data_mut(|d| d.insert_persisted(Id::unique(REC_MEMORY_KEY), text));
+        }
     }
 
     /// Whether context reads are still out.
