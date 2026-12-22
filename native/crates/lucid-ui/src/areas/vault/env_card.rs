@@ -87,6 +87,10 @@ enum Out {
 }
 
 /// The Settings "Import from .env" card.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent UI flags, one per control"
+)]
 pub struct EnvCard {
     open: bool,
     out: Out,
@@ -98,6 +102,7 @@ pub struct EnvCard {
     asked: HashSet<String>,
     offer: Option<usize>,
     ectx: Option<Context>,
+    rescan: bool,
 }
 
 // No field holds a value; names are left out too.
@@ -136,13 +141,16 @@ impl EnvCard {
             asked: HashSet::new(),
             offer: None,
             ectx: None,
+            rescan: false,
         }
     }
 
     /// Once per workspace this run: scan its `.env` and, when something in it would be ticked,
     /// raise the offer toast and show Review / Not now on the card. The engine always scans the
-    /// current workspace; `workspace` only keys the once-only memory.
-    pub fn offer(&mut self, ctx: &AreaCtx<'_>, workspace: &str) {
+    /// current workspace; `workspace` only keys the once-only memory. `ectx` repaints when the reply lands, even
+    /// before the card has drawn a frame.
+    pub fn offer(&mut self, ectx: &Context, ctx: &AreaCtx<'_>, workspace: &str) {
+        self.ectx = Some(ectx.clone());
         if workspace.is_empty() || !self.asked.insert(workspace.to_owned()) {
             return;
         }
@@ -192,7 +200,12 @@ impl EnvCard {
                 Landed::Done(a, res) => {
                     self.busy.remove(&a);
                     match a {
-                        Action::Scan => self.land_scan(res),
+                        Action::Scan => {
+                            self.land_scan(res);
+                            if std::mem::take(&mut self.rescan) {
+                                self.scan(ctx);
+                            }
+                        }
                         Action::Import => self.land_import(ctx, res),
                         Action::Write => land_write(ctx, res),
                         Action::Blank => land_blank(ctx, res),
@@ -258,7 +271,13 @@ impl EnvCard {
         if r.committed == Some(true) && !r.imported.is_empty() {
             ctx.toast(toast("Rotate these secrets", "This .env file was committed to git at some point. Removing it does not clean the history, so anyone with the repository can still read the old values. Issue new keys at each provider.", ToastTone::Danger, 15000.0));
         }
-        self.scan(ctx);
+        // The original always rescans after an import; a scan in flight would drop it, so it
+        // runs once that one lands.
+        if self.busy.contains(&Action::Scan) {
+            self.rescan = true;
+        } else {
+            self.scan(ctx);
+        }
     }
 
     fn import(&mut self, ctx: &AreaCtx<'_>) {
