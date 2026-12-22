@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The `compression` card, "Token compression" (`secCompression`, `desktop/renderer/app.ts:6478`,
-//! toggle handler `:20675`): the headroom toggle with its "running · :<port>" badge when headroom
+//! toggle handler `:20675`): the headroom toggle with its `running · :<port>` badge when headroom
 //! is installed, else the install hint. Reads and writes `/api/headroom` (`dev.ts:7129`).
 
 use egui::{RichText, Ui};
