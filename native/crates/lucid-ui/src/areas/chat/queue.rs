@@ -9,7 +9,7 @@
 //! Items are shared as `Arc<QueuedItem>` because Update re-stages by identity (`before`), as the TS
 //! does with object references.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 use std::sync::Arc;
 
 use super::composer::attachments::{Attachment, ImageBlock};
@@ -639,53 +639,17 @@ pub fn new_stage_id() -> String {
     format!("{:016x}{:016x}", word(1), word(2))
 }
 
-/// Append `s` as a JSON string literal (`JSON.stringify` escaping).
-fn push_json_str(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 /// P-FLEET.STAGE1: what a lane composer is about to stage, as the TS `JSON.stringify([text,
 /// ["mime:len", ...], fileIds])`. Images compare by type and base64 length, file ids exactly.
 #[must_use]
 pub fn stage_signature(text: &str, images: &[ImageBlock], file_ids: &[&str]) -> String {
-    let mut out = String::from("[");
-    push_json_str(&mut out, text);
-    out.push_str(",[");
-    for (i, im) in images.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        // Quirk kept: TS uses the UTF-16 length; base64 is ASCII so bytes match.
-        push_json_str(
-            &mut out,
-            &format!("{}:{}", im.mime_type, im.data.encode_utf16().count()),
-        );
-    }
-    out.push_str("],[");
-    for (i, id) in file_ids.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        push_json_str(&mut out, id);
-    }
-    out.push_str("]]");
-    out
+    // Quirk kept: TS uses the UTF-16 length; base64 is ASCII so bytes match.
+    let imgs: Vec<String> = images
+        .iter()
+        .map(|im| format!("{}:{}", im.mime_type, im.data.encode_utf16().count()))
+        .collect();
+    // serde_json's compact output is byte-identical to `JSON.stringify` for strings and arrays.
+    serde_json::to_string(&(text, imgs, file_ids)).unwrap_or_default()
 }
 
 /// A stage attempt's id and the draft signature it was minted for.
