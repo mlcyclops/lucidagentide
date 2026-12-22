@@ -988,21 +988,19 @@ impl StreamSink {
     /// Ends the stream with `result`; only the first call counts.
     pub fn finish(&self, result: Result<(), EngineError>) {
         let mut s = lock_stream(&self.0);
+        // The cancel hook stays: after a failed read the engine may still run the turn, and
+        // `cancelChat` still stops it then.
         if !s.ended {
             s.ended = true;
-            s.cancel = None;
             s.items.push_back(StreamItem::End(result));
         }
     }
 
-    /// What [`EngineStream::cancel`] runs. Runs at once when the area already cancelled; dropped
-    /// when the stream already ended.
+    /// What [`EngineStream::cancel`] runs, also after the stream ended. Runs at once when the area
+    /// already cancelled.
     pub fn on_cancel(&self, f: impl FnOnce() + Send + 'static) {
         {
             let mut s = lock_stream(&self.0);
-            if s.ended {
-                return;
-            }
             if !s.cancelled {
                 s.cancel = Some(Box::new(f));
                 return;
@@ -1327,18 +1325,19 @@ mod tests {
         sink.on_cancel(move || {
             h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         });
+        sink.finish(Err(EngineError::Failed("dropped".into())));
+        sink.finish(Ok(()));
+        // Stop after a failed read still reaches the engine, once.
         s.cancel();
         s.cancel();
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
-        sink.finish(Ok(()));
-        sink.finish(Err(EngineError::NotStarted));
         sink.push(lucid_api::ChatEvent::Token("late".into()));
         assert_eq!(
             s.poll(),
             [
                 StreamItem::Event(lucid_api::ChatEvent::Token("a".into())),
                 StreamItem::Event(lucid_api::ChatEvent::Token("b".into())),
-                StreamItem::End(Ok(())),
+                StreamItem::End(Err(EngineError::Failed("dropped".into()))),
             ]
         );
         assert_eq!(s.poll(), []);

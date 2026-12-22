@@ -17,7 +17,8 @@ mod prefs;
 mod screens;
 
 use std::ops::ControlFlow;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use eframe::egui;
@@ -27,7 +28,7 @@ use lucid_ui::engine::ApiEngine;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
 use lucid_updater as _;
 
-use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch};
+use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, lock};
 use screens::FailureChoice;
 
 /// The UI preferences store: the JSON file under the data folder, or memory when there is no
@@ -52,28 +53,26 @@ enum Phase {
 
 type Shared<T> = Arc<Mutex<T>>;
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The engine side of the window: the run, its client and the phase.
+/// The engine side of the window: the run, its client, the phase and the end-of-run flag.
 struct Wire {
     run: Shared<EngineRun>,
     engine: ApiEngine,
     phase: Shared<Phase>,
+    ending: Arc<AtomicBool>,
 }
 
 impl Wire {
     /// Run `step` (the first health wait, or a restart) on a worker thread, then set the phase.
-    fn settle(&self, step: fn(&mut EngineRun) -> Result<(), String>) {
-        let (run, engine, phase) = (
+    fn settle(&self, step: fn(&Mutex<EngineRun>, &AtomicBool) -> Result<(), String>) {
+        let (run, engine, phase, ending) = (
             Arc::clone(&self.run),
             self.engine.clone(),
             Arc::clone(&self.phase),
+            Arc::clone(&self.ending),
         );
         engine.mark_down();
         std::thread::spawn(move || {
-            let r = step(&mut lock(&run));
+            let r = step(&run, &ending);
             if r.is_ok() {
                 engine.mark_up();
             }
@@ -208,6 +207,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>) -> Result<Wire, Str
         run: Arc::new(Mutex::new(run)),
         engine,
         phase: Arc::new(Mutex::new(Phase::Starting)),
+        ending: Arc::default(),
     })
 }
 
@@ -221,7 +221,7 @@ fn main() -> eframe::Result {
     }
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
-    let _instance = match &launch {
+    let instance = match &launch {
         Ok(l) => match single_instance(l, &ctx_cell) {
             ControlFlow::Break(()) => return Ok(()),
             ControlFlow::Continue(lock) => lock,
@@ -234,7 +234,10 @@ fn main() -> eframe::Result {
         Err(why) => (None, Some(why)),
     };
     // Stop the engine however this function ends (window closed, error, panic).
-    let _end = wire.as_ref().map(|w| EndOnDrop(Arc::clone(&w.run)));
+    let end = wire.as_ref().map(|w| EndOnDrop {
+        run: Arc::clone(&w.run),
+        ending: Arc::clone(&w.ending),
+    });
     if let Some(w) = &wire {
         w.settle(EngineRun::wait_ready);
     }
@@ -259,8 +262,13 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_SIZE),
         ..Default::default()
     };
-    eframe::run_ui_native(WINDOW_TITLE, options, move |ui, _frame| {
+    let r = eframe::run_ui_native(WINDOW_TITLE, options, move |ui, _frame| {
         let _ = ctx_cell.set(ui.ctx().clone());
         app.frame(ui);
-    })
+    });
+    // The window is gone: free the instance lock first, so a relaunch while the engine stops
+    // becomes the new primary instead of handing its argv to this exiting process.
+    drop(instance);
+    drop(end);
+    r
 }

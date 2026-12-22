@@ -21,7 +21,9 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
@@ -32,7 +34,7 @@ use lucid_shell::engine::launch_keys::{Nonce, Token};
 use lucid_shell::engine::reaper::ProcessOps as _;
 use lucid_shell::engine::reaper::{SystemProcesses, plan_leftovers, stop_processes};
 use lucid_shell::engine::supervisor::{
-    EngineTarget, LoopbackNet, RestartReason, ServerWait, StdSpawner, Supervisor,
+    EngineTarget, LoopbackNet, RestartReason, SERVER_WAIT, ServerWait, StdSpawner, Supervisor,
     pick_free_loopback_port, port_accepting,
 };
 use lucid_shell::os::run_ledger::{
@@ -96,8 +98,8 @@ fn dev_repo(exe: &Path) -> Option<PathBuf> {
         })
 }
 
-/// Where and how the engine of this launch runs.
-#[derive(Debug, Clone)]
+/// Where and how the engine of this launch runs. `Debug` prints env keys only.
+#[derive(Clone)]
 pub(crate) struct Launch {
     /// `REPO`.
     pub(crate) repo: PathBuf,
@@ -105,12 +107,13 @@ pub(crate) struct Launch {
     pub(crate) user_data: PathBuf,
     /// `homedir()`.
     pub(crate) home: PathBuf,
-    /// Where the engine binds.
+    /// Where the engine binds, unless it is busy at start and not explicit (then it rolls).
     pub(crate) port: u16,
+    /// `PORT_EXPLICIT`: `LUCID_PORT` was set; an explicit port never rolls.
+    pub(crate) port_explicit: bool,
     /// The identity port (JS number).
     pub(crate) identity_port: f64,
-    /// The inherited env, scrubbed. May hold secrets: never printed (`Launch`'s `Debug` is only
-    /// used in tests, and the env plan prints keys only).
+    /// The inherited env, scrubbed. May hold secrets: `Debug` prints its keys only.
     pub(crate) inherited: Vec<(String, String)>,
     /// `process.resourcesPath` when packaged.
     pub(crate) resources: Option<PathBuf>,
@@ -122,6 +125,22 @@ pub(crate) struct Launch {
     pub(crate) bun: PathBuf,
     /// This process's executable (`LUCID_HOST_EXE`, `LUCID_ELECTRON_EXE`).
     pub(crate) host_exe: PathBuf,
+}
+
+impl std::fmt::Debug for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launch")
+            .field("repo", &self.repo)
+            .field("user_data", &self.user_data)
+            .field("port", &self.port)
+            .field(
+                "inherited",
+                &self.inherited.iter().map(|(k, _)| k).collect::<Vec<_>>(),
+            )
+            .field("flavor", &self.flavor.name)
+            .field("bun", &self.bun)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Launch {
@@ -171,12 +190,6 @@ impl Launch {
             )?;
             (None, repo)
         };
-        // A busy default port rolls to a free one (P-PORTGUARD.4); an explicit port never rolls.
-        let port = if !port_explicit(lucid_port.as_deref()) && port_accepting(port) {
-            pick_free_loopback_port().unwrap_or(port)
-        } else {
-            port
-        };
         let capabilities = get("LUCID_BUILD_CAPABILITIES")
             .unwrap_or_default()
             .split(',')
@@ -190,6 +203,7 @@ impl Launch {
             user_data,
             home,
             port,
+            port_explicit: port_explicit(lucid_port.as_deref()),
             identity_port: identity,
             inherited,
             resources,
@@ -198,6 +212,39 @@ impl Launch {
             bun,
             host_exe,
         })
+    }
+
+    /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
+    fn runtime_env(&self) -> Vec<(String, String)> {
+        let p = platform();
+        let omp_global = self.user_data.join("runtimes").join("bun-global");
+        let mut env = Vec::new();
+        if self.bun.is_absolute() && self.bun.is_file() {
+            env.push(("LUCID_BUN_BIN".to_owned(), self.bun.display().to_string()));
+        }
+        let omp = omp_global
+            .join("bin")
+            .join(if p == "win32" { "omp.exe" } else { "omp" });
+        if omp.is_file() {
+            env.push(("LUCID_OMP_BIN".to_owned(), omp.display().to_string()));
+        }
+        let inherited_path = self
+            .inherited
+            .iter()
+            .find(|(k, _)| k == "PATH" || (p == "win32" && k.eq_ignore_ascii_case("PATH")))
+            .map(|(_, v)| v.as_str());
+        env.push((
+            "PATH".to_owned(),
+            runtime_path(
+                self.bun.is_file().then_some(self.bun.as_path()),
+                &omp_global,
+                inherited_path,
+                &self.repo,
+                p,
+                Path::exists,
+            ),
+        ));
+        env
     }
 
     fn install(&self) -> Install {
@@ -260,41 +307,19 @@ impl EngineRun {
             let rows: Vec<_> = plan.targets.into_iter().map(|t| t.row).collect();
             stop_processes(&mut procs, &rows, p, None);
         }
+        // P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
+        // free one. An explicit port never rolls.
+        let port = if !l.port_explicit && port_accepting(l.port) {
+            pick_free_loopback_port().unwrap_or(l.port)
+        } else {
+            l.port
+        };
         let token = Token::generate()?;
         let vault_token = Token::generate()?;
         let nonce = Nonce::generate()?;
-        let client = lucid_api::Client::new(l.port, token.expose())
+        let client = lucid_api::Client::new(port, token.expose())
             .map_err(|e| io::Error::other(e.to_string()))?;
-        let runtime_env = {
-            let omp_global = l.user_data.join("runtimes").join("bun-global");
-            let mut env = Vec::new();
-            if l.bun.is_absolute() && l.bun.is_file() {
-                env.push(("LUCID_BUN_BIN".to_owned(), l.bun.display().to_string()));
-            }
-            let omp = omp_global
-                .join("bin")
-                .join(if p == "win32" { "omp.exe" } else { "omp" });
-            if omp.is_file() {
-                env.push(("LUCID_OMP_BIN".to_owned(), omp.display().to_string()));
-            }
-            let inherited_path = l
-                .inherited
-                .iter()
-                .find(|(k, _)| k == "PATH" || (p == "win32" && k.eq_ignore_ascii_case("PATH")))
-                .map(|(_, v)| v.as_str());
-            env.push((
-                "PATH".to_owned(),
-                runtime_path(
-                    l.bun.is_file().then_some(l.bun.as_path()),
-                    &omp_global,
-                    inherited_path,
-                    &l.repo,
-                    p,
-                    Path::exists,
-                ),
-            ));
-            env
-        };
+        let runtime_env = l.runtime_env();
         let inputs = EngineEnvInputs {
             inherited: &l.inherited,
             runtime_env: &runtime_env,
@@ -305,7 +330,7 @@ impl EngineRun {
             user_data: &l.user_data,
             home: &l.home,
             resources_path: l.resources.as_deref(),
-            port: f64::from(l.port),
+            port: f64::from(port),
             identity_port: l.identity_port,
             port_roll_holder: None,
             main_token: &token,
@@ -327,20 +352,20 @@ impl EngineRun {
             procs,
             EngineTarget {
                 plan,
-                port: l.port,
+                port,
                 nonce,
                 platform: p.to_owned(),
                 self_pid,
             },
         );
-        let ledger = RunLedger::fresh(self_pid, epoch_ms(), l.port, env!("CARGO_PKG_VERSION"));
+        let ledger = RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION"));
         write_ledger(&ledger_path, &ledger);
         sup.start();
         let mut run = Self {
             sup,
             ledger,
             ledger_path,
-            port: l.port,
+            port,
             log,
             product: l.flavor.product_name,
         };
@@ -384,15 +409,25 @@ impl EngineRun {
         )
     }
 
-    /// `waitForServer`: Ok once our engine answers with this launch's nonce.
+    /// `waitForServer`: Ok once our engine answers with this launch's nonce. Waits in short
+    /// slices, releasing `run` between them, so the end of the run (`ending`, set by
+    /// [`EndOnDrop`]) is not held up for the whole 30 s window.
     ///
     /// # Errors
     /// The user-facing reason it did not.
-    pub(crate) fn wait_ready(&mut self) -> Result<(), String> {
-        match self.sup.wait_for_server(None) {
-            ServerWait::Ready => Ok(()),
-            ServerWait::Foreign(_) => Err(self.foreign_why()),
-            _ => Err(self.down_why()),
+    pub(crate) fn wait_ready(run: &Mutex<Self>, ending: &AtomicBool) -> Result<(), String> {
+        let started = Instant::now();
+        loop {
+            if ending.load(Ordering::SeqCst) {
+                return Err("The app is closing.".to_owned());
+            }
+            let mut r = lock(run);
+            match r.sup.wait_for_server(Some(WAIT_SLICE)) {
+                ServerWait::Ready => return Ok(()),
+                ServerWait::Foreign(_) => return Err(r.foreign_why()),
+                _ if r.exited() || started.elapsed() >= SERVER_WAIT => return Err(r.down_why()),
+                _ => {}
+            }
         }
     }
 
@@ -401,10 +436,14 @@ impl EngineRun {
     ///
     /// # Errors
     /// The user-facing reason the restart failed or was refused.
-    pub(crate) fn restart(&mut self) -> Result<(), String> {
+    pub(crate) fn restart(run: &Mutex<Self>, _ending: &AtomicBool) -> Result<(), String> {
+        lock(run).restart_now()
+    }
+
+    fn restart_now(&mut self) -> Result<(), String> {
         let out = self.sup.restart("requested from the window");
         self.record();
-        if out.ok || self.sup.answers_health() {
+        if out.ok || out.reason == RestartReason::EngineHealthy {
             return Ok(());
         }
         match out.reason {
@@ -432,19 +471,31 @@ impl EngineRun {
     }
 }
 
-/// Stops the engine when dropped, so a panic or an early return never leaves it running.
+/// Stops the engine when dropped, so a panic or an early return never leaves it running. Sets
+/// `ending` first, so a health wait in progress gives the run up within one slice. (A restart in
+/// progress is waited out: up to 36 s, the window already closed.)
 #[derive(Debug)]
-pub(crate) struct EndOnDrop(pub(crate) std::sync::Arc<std::sync::Mutex<EngineRun>>);
+pub(crate) struct EndOnDrop {
+    /// The run to end.
+    pub(crate) run: Arc<Mutex<EngineRun>>,
+    /// Shared with the waits.
+    pub(crate) ending: Arc<AtomicBool>,
+}
 
 impl Drop for EndOnDrop {
     fn drop(&mut self) {
-        let mut run = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        run.end();
+        self.ending.store(true, Ordering::SeqCst);
+        lock(&self.run).end();
     }
 }
+
+/// A poison-tolerant lock: the run is plain state a panic elsewhere leaves usable.
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One slice of the health wait.
+const WAIT_SLICE: Duration = Duration::from_millis(500);
 
 /// How long the window waits between engine liveness checks once up.
 pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
@@ -496,6 +547,7 @@ mod tests {
             user_data: data,
             home,
             port,
+            port_explicit: true,
             identity_port: f64::from(port),
             inherited,
             resources: None,
@@ -520,9 +572,11 @@ mod tests {
             std::env::temp_dir().join(format!("lucid-app-real-engine-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let l = isolated(&root);
-        let (mut run, client) = EngineRun::start(&l).expect("start");
-        let ready = run.wait_ready();
+        let (run, client) = EngineRun::start(&l).expect("start");
+        let run = Mutex::new(run);
+        let ready = EngineRun::wait_ready(&run, &AtomicBool::new(false));
         assert_eq!(ready, Ok(()), "engine did not come up");
+        let mut run = run.into_inner().expect("run");
         let engine =
             lucid_ui::engine::ApiEngine::new(client, std::sync::Arc::new(|| {})).expect("engine");
         engine.mark_up();
@@ -574,6 +628,7 @@ mod tests {
             user_data: root.join("data"),
             home: root.join("home"),
             port: pick_free_loopback_port().expect("free port"),
+            port_explicit: true,
             identity_port: 0.0,
             inherited: Vec::new(),
             resources: None,
@@ -583,8 +638,10 @@ mod tests {
             host_exe: root.join("lucid-app"),
         };
         l.identity_port = f64::from(l.port);
-        let (mut run, _client) = EngineRun::start(&l).expect("start");
-        let why = run.wait_ready().expect_err("must fail");
+        let (run, _client) = EngineRun::start(&l).expect("start");
+        let run = Mutex::new(run);
+        let why = EngineRun::wait_ready(&run, &AtomicBool::new(false)).expect_err("must fail");
+        let mut run = run.into_inner().expect("run");
         assert!(why.contains("could not be started"), "{why}");
         assert!(why.contains("spawn failed"), "{why}");
         assert!(why.contains(&format!("Port: {}", l.port)), "{why}");

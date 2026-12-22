@@ -132,19 +132,40 @@ impl Engine for ApiEngine {
                 repaint();
             }
         };
+        // `readChat` registers the turn before its fetch, so a Stop right after Send stops that
+        // turn. `Chat::read` registers on its first poll: the cancel waits for that poll.
+        let (registered, on_registered) = tokio::sync::oneshot::channel::<()>();
         let cancel_chat = self.chat.clone();
-        let rt = Arc::clone(&self.rt);
+        // A handle, not the runtime: the hook may be dropped on a runtime thread.
+        let rt = self.rt.handle().clone();
         sink.on_cancel(move || {
             // `Chat::cancel` ends the read at once, then asks the engine to stop the same turn.
+            // CANCEL SEAM: a Stop the engine does not confirm (409, timeout) is not reported to
+            // the area yet; `cancelChat` throws "Stop was not confirmed" there.
             rt.spawn(async move {
+                let _ = on_registered.await;
                 let _ = cancel_chat.cancel().await;
             });
         });
         self.rt.spawn(async move {
-            let r = match call {
-                StreamCall::Send(p) => chat.send_prompt(&p, on_event).await,
-                StreamCall::Attach { turn_id } => chat.attach(turn_id.as_deref(), on_event).await,
-            };
+            let mut read: std::pin::Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send>> =
+                match call {
+                    StreamCall::Send(p) => {
+                        Box::pin(async move { chat.send_prompt(&p, on_event).await })
+                    }
+                    StreamCall::Attach { turn_id } => {
+                        Box::pin(async move { chat.attach(turn_id.as_deref(), on_event).await })
+                    }
+                };
+            let mut registered = Some(registered);
+            let r = std::future::poll_fn(|cx| {
+                let p = read.as_mut().poll(cx);
+                if let Some(tx) = registered.take() {
+                    let _ = tx.send(());
+                }
+                p
+            })
+            .await;
             sink.finish(r.map_err(|e| failed(&e)));
             repaint();
         });

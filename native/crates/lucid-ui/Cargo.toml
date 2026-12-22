@@ -15,7 +15,7 @@ lucid-audio.workspace = true
 lucid-scene.workspace = true
 egui.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 
 [dev-dependencies]
 lucid-ui-kit = { workspace = true, features = ["kittest"] }
