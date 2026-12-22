@@ -65,7 +65,10 @@ pub(in crate::areas::fleet) fn header_controls(ui: &mut Ui, f: &mut Fleet, live:
     let n = live.iter().filter(|a| a.needs).count();
     if n > 0
         && ui
-            .add(Button::new(format!("Next that needs you ({n})")).min_size(vec2(0.0, 24.0)))
+            .push_id("next", |ui| {
+                ui.add(Button::new(format!("Next that needs you ({n})")).min_size(vec2(0.0, 24.0)))
+            })
+            .inner
             .clicked()
     {
         jump_next(f, live);
@@ -75,7 +78,9 @@ pub(in crate::areas::fleet) fn header_controls(ui: &mut Ui, f: &mut Fleet, live:
         }
     }
     actions::ask_button(ui, &mut f.acts);
-    let more = icon_button(ui, "\u{2026}", "More");
+    let more = ui
+        .push_id("more", |ui| icon_button(ui, "\u{2026}", "More"))
+        .inner;
     if more.clicked() {
         f.dock.menu = if f.dock.menu == Menu::More {
             Menu::None
@@ -84,7 +89,11 @@ pub(in crate::areas::fleet) fn header_controls(ui: &mut Ui, f: &mut Fleet, live:
         };
     }
     more_menu(ui, f, more.rect);
-    if icon_button(ui, "\u{2212}", MIN_TIP).clicked() {
+    if ui
+        .push_id("min", |ui| icon_button(ui, "\u{2212}", MIN_TIP))
+        .inner
+        .clicked()
+    {
         f.dock.minimized = true;
     }
 }

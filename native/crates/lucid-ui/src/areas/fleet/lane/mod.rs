@@ -116,12 +116,17 @@ struct Card {
     pushing: bool,
     /// A push from this lane waiting for its new lane to take the prompt.
     accept: Option<queue::Accept>,
+    /// When a staged-prompt control last changed the queue (s): the engine works by index, so the strip
+    /// takes no other control until a status asked after it lands.
+    held_at: Option<f64>,
     /// The composer's text.
     draft: String,
     /// Images riding the next prompt (from an Update).
     images: Vec<super::model::lane_view_model::LaneImage>,
     /// Move focus into the composer next frame.
     focus: bool,
+    /// Content height last frame, to tell when new content landed and how far the reader was from the end.
+    content_h: f32,
 }
 
 /// Transcript replies by lane id: `Some` records, or `None` when the read failed.
@@ -134,6 +139,8 @@ pub(super) struct Lanes {
     inbox: Arc<Mutex<Inbox>>,
     /// A status poll landed since the last frame: follows are read once per poll, and optimistic queues drop.
     landed: bool,
+    /// Links clicked in a reply, opened through `AreaCtx::open_external` on the next frame.
+    links: Vec<String>,
     /// When the shown status landed (s), to age its progress sample.
     seen: Option<f64>,
     /// Controls pressed since the last frame, by lane id.
@@ -142,6 +149,12 @@ pub(super) struct Lanes {
     events: Arc<Mutex<Vec<(String, queue::Ev)>>>,
     /// Text a settled control wants on the clipboard (the view writes it; it holds the egui context).
     copy_out: Option<String>,
+    /// Copy and remove: the remove waits until the view has written the copy.
+    after_copy: Option<(String, usize, queue::Item)>,
+    /// The view wrote `copy_out` this frame.
+    copy_written: bool,
+    /// Numbers each push, so a late answer settles only its own.
+    push_seq: u64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -186,22 +199,39 @@ impl Lanes {
         (&mut c.draft, &mut c.images, &mut c.focus)
     }
 
+    /// The lane's staged queue must not drain now: a Push now from it is in flight, or a
+    /// staged-strip click on it has not been sent yet.
+    pub(crate) fn holds_queue(&self, id: &str) -> bool {
+        self.cards.get(id).is_some_and(|c| c.pushing) || self.actions.iter().any(|(k, _)| k == id)
+    }
+
     /// `setLaneNote` from the card actions: the card's one transient note line.
     pub(crate) fn note(&mut self, id: &str, now: f64, text: &str) {
         self.cards.entry(id.to_owned()).or_default().note(now, text);
     }
 
-    /// A status poll answered: the shown queues are the engine's again.
-    pub(super) fn status_landed(&mut self) {
+    /// A status poll answered. `asked` is when it was asked: a card whose queue a control changed after that
+    /// keeps its own view and its hold, since this answer may still list the item it acted on.
+    pub(super) fn status_landed(&mut self, asked: Option<f64>) {
         self.landed = true;
         for c in self.cards.values_mut() {
+            if c.held_at.is_some_and(|h| asked.is_none_or(|a| a < h)) {
+                continue;
+            }
+            c.held_at = None;
             c.queued = None;
         }
     }
 
-    /// Runs pressed controls, settles their replies, and asks the transcript reads due this frame.
+    /// Opens clicked links, runs pressed controls, settles their replies, and asks the transcript reads due
+    /// this frame.
     pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane], now: f64) {
+        for url in std::mem::take(&mut self.links) {
+            // The area holds no link policy: open_external decides, and a refused link opens nothing.
+            let _ = ctx.open_external(&url);
+        }
         self.land();
+        self.remove_after_copy(ctx);
         self.run_actions(ctx, lanes, now);
         self.settle(ctx, lanes, now);
         // A pushed lane's card exists before the poll that lists it.

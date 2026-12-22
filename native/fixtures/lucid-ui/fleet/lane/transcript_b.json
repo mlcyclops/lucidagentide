@@ -1,1 +1,1 @@
-{"ok":true,"data":{"turns":[{"role":"user","text":"Build the settings overlay."}]}}
+{"ok":true,"data":{"turns":[{"role":"user","text":"Build the settings overlay."},{"role":"assistant","text":"See [the guide](https://example.com/guide) or [mail us](mailto:ops@example.com)."}]}}

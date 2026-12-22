@@ -117,8 +117,8 @@ pub(crate) enum Ev {
     Readd(Item, Result<(), String>),
     /// A whole read of item n, for the action that asked.
     Peek(Action, Result<Item, String>),
-    /// Copy and remove's remove landed (`true`: the item was still there).
-    CopyRemoved(Item, bool),
+    /// Copy and remove's remove of item n landed (`true`: the item was still there).
+    CopyRemoved(Item, usize, bool),
     /// Steer's note was taken into item n's running turn, or why not.
     Steered(Item, usize, Result<(), String>),
     /// The parallel lane for item n started (id, folder, branch), or was refused (reason, code).
@@ -129,10 +129,10 @@ pub(crate) enum Ev {
         push::Source,
         Result<(String, String, String), (String, Option<String>)>,
     ),
-    /// The new lane (name) took the pushed prompt, or why not.
-    Prompted(Item, String, Result<(), String>),
-    /// The pushed item left this queue (`true`) with the notice to show.
-    PushRemoved(String, bool),
+    /// Push number n's new lane took its prompt, or why not.
+    Prompted(u64, Result<(), String>),
+    /// The pushed item n left this queue (`true`), with the notice to show.
+    PushRemoved(String, Item, usize, bool),
 }
 
 /// `{ ok: true, data }` -> data; the bridge's `post()` keeps only `data`.
@@ -219,6 +219,15 @@ fn without(shown: &[Staged], i: usize) -> Vec<Staged> {
         .filter(|(n, _)| *n != i)
         .map(|(_, s)| s.clone())
         .collect()
+}
+
+/// `shown` without the row `item` stands for (its preview is a clipped prefix of the full text), else row `i`.
+fn without_item(shown: &[Staged], item: &Item, i: usize) -> Vec<Staged> {
+    let at = shown
+        .iter()
+        .position(|s| item.text.starts_with(s.text.trim_end_matches('\u{2026}')))
+        .unwrap_or(i);
+    without(shown, at)
 }
 
 /// A `{ laneId, index, expect }` remove guarded by the item's text.
@@ -315,6 +324,10 @@ impl Lanes {
                 Ev::Peek(Action::Copy(..) | Action::Steer(_), _)
                 | Ev::CopyRemoved(..)
                 | Ev::Steered(..) => {
+                    // Copy and remove: the remove goes out once the view wrote the copy (`copyStaged`).
+                    if let Ev::Peek(Action::Copy(i, true), Ok(item)) = &ev {
+                        self.after_copy = Some((id.clone(), *i, item.clone()));
+                    }
                     let card = self.cards.entry(id).or_default();
                     if let Some(t) = on_copy_or_steer(&s, card, ev) {
                         self.copy_out = Some(t);
@@ -340,17 +353,47 @@ impl Lanes {
                     }
                     // Accepted once the new lane reports a turn on a status poll, or its prompt reply comes back
                     // clean, whichever is first; the reply alone would hold the chip for the whole pushed turn.
+                    self.push_seq += 1;
+                    let seq = self.push_seq;
                     self.cards.entry(id.clone()).or_default().accept = Some(Accept {
+                        seq,
                         new_id,
-                        item: item.clone(),
+                        full,
+                        item,
                         i,
-                        name: name.clone(),
+                        name,
                         branch,
                         src,
                     });
                     post(ctx, &events, &id, "/api/fleet/prompt", &body, move |r| {
-                        Some(Ev::Prompted(item, name, first_event(r)))
+                        Some(Ev::Prompted(seq, first_event(r)))
                     });
+                }
+                Ev::Prompted(seq, res) => {
+                    let card = self.cards.entry(id).or_default();
+                    // An answer settles only its own push: an older one's late reply is not this one's.
+                    let Some(acc) = card.accept.take_if(|a| a.seq == seq) else {
+                        continue;
+                    };
+                    match res {
+                        Ok(()) => accept(ctx, &events, lane, &acc),
+                        Err(why) => {
+                            card.pushing = false;
+                            let r = format!(
+                                "the new agent {} started but did not take the prompt: {why}",
+                                acc.name
+                            );
+                            card.note(
+                                now,
+                                &push::parallel_push_refusal(&r, None, acc.item.images.len()),
+                            );
+                            // The turn the new card showed at once was never taken: drop it, or later
+                            // transcripts would not fit the card and be dropped.
+                            if let Some(c) = self.cards.get_mut(&acc.new_id) {
+                                c.log.drop_user(&acc.full);
+                            }
+                        }
+                    }
                 }
                 _ => on_push(&s, self.cards.entry(id).or_default(), ev),
             }
@@ -444,28 +487,25 @@ fn on_copy_or_steer(s: &Step<'_, '_>, card: &mut Card, ev: Ev) -> Option<String>
             );
             return Some(item.text);
         }
-        Ev::Peek(Action::Copy(i, true), Ok(item)) => {
-            // The clipboard write comes first, and the remove is guarded by the text: nothing is lost.
-            let text = item.text.clone();
-            post(
-                s.ctx,
-                s.events,
-                id,
-                "/api/fleet/queue/remove",
-                &remove_body(id, i, &text),
-                move |r| Some(Ev::CopyRemoved(item, ok_of(data(r).as_ref()))),
-            );
-            return Some(text);
+        Ev::Peek(Action::Copy(_, true), Ok(item)) => {
+            // The clipboard write comes first; the remove follows once it is written (`remove_after_copy`).
+            return Some(item.text);
         }
-        Ev::CopyRemoved(_, false) => {
+        Ev::CopyRemoved(_, _, false) => {
             card.queued = None;
             card.note(
                 now,
                 "Copied. It had already left the queue (it ran or was removed).",
             );
         }
-        Ev::CopyRemoved(item, true) => {
-            card.queued = None;
+        Ev::CopyRemoved(item, i, true) => {
+            // Out of the shown list until a status asked after this lands (it may still list the item).
+            let shown = card
+                .queued
+                .clone()
+                .unwrap_or_else(|| s.lane.card.queued.clone());
+            card.queued = Some(without_item(&shown, &item, i));
+            card.held_at = Some(now);
             let n = item.images.len();
             let imgs = if n > 0 {
                 format!(
@@ -567,26 +607,15 @@ fn on_push(s: &Step<'_, '_>, card: &mut Card, ev: Ev) {
                 &push::parallel_push_refusal(&why, code.as_deref(), item.images.len()),
             );
         }
-        Ev::Prompted(item, name, Err(why)) => {
-            // Already accepted on a poll: the turn ran, so its later error is the new lane's own.
-            if card.accept.take().is_none() {
-                return;
-            }
+        Ev::PushRemoved(notice, item, i, gone) => {
             card.pushing = false;
-            let r = format!("the new agent {name} started but did not take the prompt: {why}");
-            card.note(
-                now,
-                &push::parallel_push_refusal(&r, None, item.images.len()),
-            );
-        }
-        Ev::Prompted(..) => {
-            if let Some(acc) = card.accept.take() {
-                accept(s.ctx, s.events, lane, &acc);
-            }
-        }
-        Ev::PushRemoved(notice, gone) => {
-            card.pushing = false;
-            card.queued = None;
+            // Out of the shown list until a status asked after this lands (it may still list the item).
+            let shown = card
+                .queued
+                .clone()
+                .unwrap_or_else(|| lane.card.queued.clone());
+            card.queued = Some(without_item(&shown, &item, i));
+            card.held_at = Some(now);
             card.note(
                 now,
                 &if gone {
@@ -606,7 +635,9 @@ fn on_push(s: &Step<'_, '_>, card: &mut Card, ev: Ev) {
 /// A pushed prompt waiting for the new lane to take it.
 #[derive(Debug)]
 pub(crate) struct Accept {
+    seq: u64,
     new_id: String,
+    full: String,
     item: Item,
     i: usize,
     name: String,
@@ -624,11 +655,33 @@ fn accept(ctx: &AreaCtx<'_>, events: &Events, lane: &Lane, a: &Accept) {
         id,
         "/api/fleet/queue/remove",
         &remove_body(id, a.i, &a.item.text),
-        move |r| Some(Ev::PushRemoved(notice, ok_of(data(r).as_ref()))),
+        {
+            let (item, i) = (a.item.clone(), a.i);
+            move |r| Some(Ev::PushRemoved(notice, item, i, ok_of(data(r).as_ref())))
+        },
     );
 }
 
 impl Lanes {
+    /// Copy and remove: once the view wrote the copy, the guarded remove goes out.
+    pub(super) fn remove_after_copy(&mut self, ctx: &AreaCtx<'_>) {
+        if !std::mem::take(&mut self.copy_written) {
+            return;
+        }
+        let Some((id, i, item)) = self.after_copy.take() else {
+            return;
+        };
+        let body = remove_body(&id, i, &item.text);
+        post(
+            ctx,
+            &self.events,
+            &id,
+            "/api/fleet/queue/remove",
+            &body,
+            move |r| Some(Ev::CopyRemoved(item, i, ok_of(data(r).as_ref()))),
+        );
+    }
+
     /// On a status poll: a pushed lane that reports a turn (working, or turns run) took its prompt.
     pub(super) fn accept_started(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane]) {
         for (id, card) in &mut self.cards {
@@ -687,10 +740,12 @@ fn spawn_reply(
 /// The new lane's prompt reply: its first NDJSON event decides whether the prompt was taken.
 fn first_event(r: Result<String, EngineError>) -> Result<(), String> {
     let body = r.map_err(|e| e.to_string())?;
+    // A heartbeat is not the turn: skip `ping` lines.
     let first = body
         .lines()
-        .find(|l| !l.trim().is_empty())
-        .and_then(|l| serde_json::from_str::<Json>(l).ok());
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str::<Json>(l).ok())
+        .find(|e| e.get("type").and_then(Json::as_str) != Some("ping"));
     match first {
         Some(e) if e.get("type").and_then(Json::as_str) == Some("error") => Err(e
             .get("message")
@@ -729,6 +784,19 @@ impl super::transcript::LaneLog {
     }
 }
 
+impl super::transcript::LaneLog {
+    /// Drops the last user turn reading `text` (a pushed prompt the new lane refused).
+    pub(crate) fn drop_user(&mut self, text: &str) {
+        if let Some(at) = self
+            .turns
+            .iter()
+            .rposition(|t| t.role == Role::User && t.text == text)
+        {
+            self.turns.remove(at);
+        }
+    }
+}
+
 impl Card {
     /// `setLaneNote`: a transient card notice, never part of the transcript or its copy text.
     pub(super) fn note(&mut self, now: f64, text: &str) {
@@ -746,6 +814,21 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_heartbeat_is_not_acceptance() {
+        let ping_then_error =
+            Ok("{\"type\":\"ping\"}\n{\"type\":\"error\",\"message\":\"file gone\"}\n".to_owned());
+        assert_eq!(first_event(ping_then_error), Err("file gone".to_owned()));
+        assert_eq!(
+            first_event(Ok("{\"type\":\"ping\"}\n".to_owned())),
+            Err("the stream closed before the turn started".to_owned())
+        );
+        assert_eq!(
+            first_event(Ok("{\"type\":\"token\",\"text\":\"x\"}".to_owned())),
+            Ok(())
+        );
+    }
 
     #[test]
     fn spawn_ok_without_lane_is_a_refusal() {

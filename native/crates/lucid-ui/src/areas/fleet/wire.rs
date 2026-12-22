@@ -304,7 +304,7 @@ mod tests {
         .expect("ok");
         assert_eq!(b.boards.len(), 2);
         assert_eq!(b.boards[0].name, "Backend");
-        assert_eq!(b.boards[0].agents, ["lane-1", "lane-4"]);
+        assert_eq!(b.boards[0].agents, ["lane-4", "lane-1"]);
         assert_eq!(b.boards[1].layout, BoardLayout::Grid4);
     }
 }
