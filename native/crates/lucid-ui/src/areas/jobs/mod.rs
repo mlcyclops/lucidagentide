@@ -467,7 +467,8 @@ impl Area for JobsArea {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(POLL_SECS));
         let (now, tz) = self.now();
-        let actions = draw::area(ui, ctx, self, now, tz);
+        let zone = self.clock.is_none().then_some(draw::UTC_NOTE);
+        let actions = draw::area(ui, ctx, self, now, tz, zone);
         for a in actions {
             self.apply(ctx, a, time);
         }
