@@ -135,6 +135,8 @@ pub struct DockWindow {
     head_h: f32,
     /// A widget in the dock or on its edge had focus at the end of last frame.
     focus_in: bool,
+    /// The question field takes the focus the next time the panel is drawn (set by `open`).
+    pub(super) focus_pending: bool,
 }
 
 /// `f64` to egui points.

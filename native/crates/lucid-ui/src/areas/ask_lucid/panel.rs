@@ -82,8 +82,6 @@ pub struct AskLucid {
     /// The model the phases named, without its provider prefix.
     model: String,
     shown: bool,
-    /// The question field takes the focus the next time the panel is drawn (set by `open`).
-    focus_pending: bool,
     unread: bool,
     close_requested: bool,
     recs: Recs,
@@ -109,7 +107,6 @@ impl AskLucid {
             phase: String::new(),
             model: String::new(),
             shown: true,
-            focus_pending: false,
             unread: false,
             close_requested: false,
             recs: Recs::default(),
@@ -128,7 +125,7 @@ impl AskLucid {
             self.recs.refresh();
         }
         self.shown = true;
-        self.focus_pending = true;
+        self.window.focus_pending = true;
         self.unread = false;
     }
 
@@ -392,7 +389,7 @@ impl AskLucid {
                             ui.ctx()
                                 .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
                             // Electron focuses the field each time the panel is shown.
-                            if std::mem::take(&mut self.focus_pending) {
+                            if std::mem::take(&mut self.window.focus_pending) {
                                 resp.request_focus();
                             }
                         });
