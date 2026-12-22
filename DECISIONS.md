@@ -30261,7 +30261,7 @@ Relates to ADR-R001.
 
 Relates to ADR-R001 and ADR-R002.
 
-## ADR-R001 amendment 1 -- One engine boundary by imports, the gate stays in the engine, and three corrections (2026-12-21)
+### ADR-R001 amendment 1 -- One engine boundary by imports, the gate stays in the engine, and three corrections (2026-12-21)
 
 **Status:** Proposed, with ADR-R001. Answers the review of PR #914 (comments 5010938957 and 5010938966). ADR-R001's text is unchanged; where this amendment and ADR-R001 disagree, this amendment holds.
 
