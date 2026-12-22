@@ -73,6 +73,11 @@ export default function cases(): Record<string, Case[]> {
     out.redact.push({ input: { text, home }, output: redact(text, home ?? undefined) });
   }
 
+  // JS regex without the u flag counts {8,} in UTF-16 units: an astral char is 2 units
+  for (const text of ["password=🔑🔑🔑🔑", "password=🔑🔑🔑", "token=𝒜𝒜𝒜𝒜 tail", "secret: \"😀😀😀😀\"", "api_key=éééééééé", "api_key=ééééééé", "passwd=a😀😀😀", "authorization=😀😀😀x", "client_secret=🔑abc🔑", "password=🔑🔑🔑🔑🔑🔑🔑🔑"]) {
+    out.redact.push({ input: { text, home: null }, output: redact(text) });
+  }
+
   out.incidentId = [
     [T0, 0], [T0, 0.5], [T0, 0.999999], [0, 0.1], [-5, 0.1], [1, 0], [1_700_000_000_123, 0.25], [253_402_300_799_999, 0.75], [T0 + 999, 1 / 36 ** 4], [T0, 0.0000001],
   ].map(([now, r]) => ({ input: { now, r }, output: incidentId(now!, () => r!) }));

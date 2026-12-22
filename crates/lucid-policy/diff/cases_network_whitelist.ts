@@ -18,7 +18,7 @@ export default function cases(): Record<string, Case[]> {
 
   const hosts = ["", "   ", "https://API.Example.com:8443/x?y=1", "example.com/path", "HTTP://10.0.0.5", "bing.com",
     "http://[::1]:80/", "https://bücher.de/x", "ftp://user:pw@host.org/f", "C:\\Users\\x", "host:22", "mailto:a@b.com",
-    "http://", "//cdn.x.com/a", "  spaced.com  "];
+    "http://", "//cdn.x.com/a", "  spaced.com  ", "[", "[]", "[::1", "localhost:3000", "host:", ":80", "HTTP://[::1]:80"];
   const ips = ["0.0.0.0", "255.255.255.255", "10.0.0.5", "256.0.0.1", "10.0.0", "example.com", " 1.2.3.4 ", "01.2.3.4",
     "1.2.3.4.5", "", "1..2.3", "1234.1.1.1", "١.٢.٣.٤"];
   const domains: [string, string][] = [["api.example.com", "api.example.com"], ["api.example.com", "www.example.com"],
@@ -28,7 +28,9 @@ export default function cases(): Record<string, Case[]> {
   const cidrs: [string, string][] = [["10.0.0.5", "10.0.0.5"], ["10.0.0.5", "10.0.0.6"], ["10.0.0.0/8", "10.255.3.9"],
     ["10.0.0.0/8", "11.0.0.1"], ["192.168.1.0/24", "192.168.1.200"], ["0.0.0.0/0", "8.8.8.8"], ["10.0.0.0/33", "10.0.0.1"],
     ["10.0.0.0/x", "10.0.0.1"], ["10.0.0.0/8", "example.com"], ["10.0.0.1/32", "10.0.0.1"], ["10.0.0.0/", "10.0.0.1"],
-    ["10.0.0.0/8.5", "10.0.0.1"], [" 10.0.0.0/8 ", "10.1.1.1"], ["x/8", "10.0.0.1"]];
+    ["10.0.0.0/8.5", "10.0.0.1"], [" 10.0.0.0/8 ", "10.1.1.1"], ["x/8", "10.0.0.1"],
+    ["10.0.0.0/0x8", "10.0.0.1"], ["10.0.0.0/1e1", "10.0.0.1"], ["10.0.0.0/+8", "10.0.0.1"], ["10.0.0.0/-1", "10.0.0.1"], ["10.0.0.0/ 8", "10.0.0.1"],
+    ["10.0.0.0/08", "10.1.1.1"], ["10.0.0.0/0", "10.0.0.1"], ["10.0.0.0/32", "10.0.0.1"], ["10.0.0.0/0b11", "10.0.0.1"], ["10.0.0.0/1_0", "10.0.0.1"]];
   const projects = ["C:/Work/App/", "C:\\Work\\App\\", "  /home/x  ", "", "/", "\\\\", "/ÄBC/déf//", "a/\\/b/", "MiXeD", "/x/ "];
   const proj = e({ id: "p", pattern: "*.example.com", scope: "project", project: "C:/work/app" });
   const loop = e({ id: "l", pattern: "*.example.com", scope: "loop" });
@@ -47,6 +49,12 @@ export default function cases(): Record<string, Case[]> {
     [st(e({ id: "x", pattern: "" }), e({ id: "ok", pattern: "example.com" })), "https://example.com", {}],
     [st(e({ id: "1", pattern: "example.com" })), "", {}],
     [st(e({ id: "1", pattern: "a.com" }), e({ id: "2", pattern: "*.a.com" })), "a.com", {}],
+    // project that normalizes to empty: never matches (TS tests !proj AFTER normProject)
+    ...["/", "  ", "\\", "//", " / "].flatMap((p): unknown[][] => [
+      [st(e({ id: "p", pattern: "*.example.com", scope: "project", project: p })), "https://api.example.com", { project: p }],
+      [st(e({ id: "p", pattern: "*.example.com", scope: "project", project: p })), "https://api.example.com", { project: "/work" }],
+      [st(e({ id: "p", pattern: "*.example.com", scope: "project", project: "/work" })), "https://api.example.com", { project: p }],
+    ]),
   ];
   const budgets: unknown[][] = [[0, null], [999, null], [0, 3], [2, 3], [3, 3], [4, 3], [0, 0], [2.5, 3], [-1, 0], [3, 2.9]];
   const raws: unknown[] = [null, {}, { entries: [] }, { entries: "x" }, [],
@@ -72,7 +80,7 @@ export default function cases(): Record<string, Case[]> {
     [base, e({ id: "7", pattern: "f.com", auth: { kind: "pem" } })], [st(), e({ id: "ü", pattern: "ü.de" })],
     [base, e({ id: "2", pattern: "b2.com", scope: "project", project: "C:\\x" })]];
   const rmIns: unknown[][] = [[base, "1"], [base, "2"], [base, "3"], [base, ""], [st(), "1"],
-    [st(e({ id: "1", pattern: "a" }), e({ id: "1", pattern: "b" })), "1"], [base, "ü"], [base, "1 "], [base, "2"],
+    [st(e({ id: "1", pattern: "a" }), e({ id: "1", pattern: "b" })), "1"], [base, "ü"], [base, "1 "], [base, " 2"], [base, "12"],
     [{ ...base, posture: { allowAll: false, allowWebSearch: false } }, "1"]];
 
   return {

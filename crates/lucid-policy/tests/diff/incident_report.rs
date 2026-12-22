@@ -20,7 +20,7 @@ fn action(v: &str) -> IncidentProcessAction {
     }
 }
 
-fn input_of(v: &Value) -> IncidentInput {
+pub fn input_of(v: &Value) -> IncidentInput {
     let events = arr(get(v, "events"))
         .iter()
         .map(|e| IncidentEvent {

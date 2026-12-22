@@ -19,7 +19,12 @@ const SHORT: StoredAccount = { id: "key:s", name: "Short", kind: "key", key: "ab
 const REN: StoredAccount = { id: "oauth:email:a@work.com", name: "Company sub", kind: "oauth", identityKey: "email:a@work.com", createdAt: 5 };
 const RENGONE: StoredAccount = { id: "oauth:email:gone@x.com", name: "Gone", kind: "oauth", identityKey: "email:gone@x.com", createdAt: 6 };
 
+const EMO: StoredAccount = { id: "key:e", name: "Emoji", kind: "key", key: "k\u{1F600}\u{1F600}\u{1F600}", createdAt: 7 };
+const EMO2: StoredAccount = { id: "key:f", name: "Emoji2", kind: "key", key: "ab\u{1F600}", createdAt: 8 };
 const deriveInputs: DeriveArgs[] = [
+  { oauthRows: [], stored: [EMO, EMO2], legacyKey: "\u{1F600}\u{1F600}\u{1F600}" },
+  { oauthRows: [], stored: [], legacyKey: "abc\u{1F600}" },
+  { oauthRows: [], stored: [{ ...W, key: "\uFEFFabcd" }, { ...Q, key: "abcd\u0085" }], legacyKey: "\uFEFFabcd" },
   { oauthRows: [], stored: [] },
   { oauthRows: [{ identityKey: "email:a@work.com", disabledCause: P }, { identityKey: "email:a@work.com", disabledCause: null }, { identityKey: "email:b@home.com", disabledCause: P }], stored: [] },
   { oauthRows: [{ identityKey: "email:a@work.com", disabledCause: null }], stored: [REN, RENGONE] },
@@ -34,7 +39,7 @@ const deriveInputs: DeriveArgs[] = [
   { oauthRows: [{ identityKey: "email:b@home.com", disabledCause: P }], stored: [W], legacyKey: "sk-other-5555", activeId: "key:legacy" },
 ];
 
-const ids: (string | null)[] = [null, "", "email:a@work.com", "account:uuid", "noprefix", ":leading", "a:b:c", "email:ü@例え.jp", "C:\\path\\x", "unknown", "a/b:c/d"];
+const ids: (string | null)[] = ["email:\u{1F600}", "oauth:x\u{1F600}", null, "", "email:a@work.com", "account:uuid", "noprefix", ":leading", "a:b:c", "email:ü@例え.jp", "C:\\path\\x", "unknown", "a/b:c/d"];
 
 
 const switchInputs: { providerId: string; accounts: AccountView[] }[] = [
@@ -61,7 +66,9 @@ const keepInputs: { active: { identityKey: string | null; updatedAt: number }[];
   { active: [{ identityKey: "", updatedAt: 1 }, L], activeId: "oauth:unknown" },
 ];
 
-const names: unknown[] = ["  Work   sub ", "a<b>", "", "x".repeat(48), "x".repeat(49), "  ", "line\tone", "ünïcödé 名前", "a>b", 42, null, "path/to\\name", " ".repeat(3) + "y".repeat(48) + " ".repeat(3)];
+const names: unknown[] = ["  Work   sub ", "a<b>", "", "x".repeat(48), "x".repeat(49), "  ", "line\tone", "ünïcödé 名前", "a>b", 42, null, "path/to\\name", " ".repeat(3) + "y".repeat(48) + " ".repeat(3),
+  // UTF-16 units: an astral char counts 2; U+FEFF and U+0085 are JS whitespace
+  "x".repeat(47) + "\u{1F600}", "x".repeat(46) + "\u{1F600}", "\u{1F600}".repeat(24), "\u{1F600}".repeat(25), "\uFEFFname\uFEFF", "a\u0085b", "\u0085", "a\u00A0\u2003b", "\u200Bz", "a\u2028b"];
 
 export default function cases(): Record<string, Case[]> {
   return {

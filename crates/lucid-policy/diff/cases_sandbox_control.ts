@@ -27,11 +27,12 @@ const DATA = "C:\\Users\\User\\AppData\\Roaming\\LUCID";
 const grantPaths = ["", "C:\\", "c:", "c:/", "C:\\Users\\User\\Pictures", "c:\\users\\user\\", "C:\\Users", "C:\\Users\\UserData",
   "C:\\Windows", "c:\\windowsapps", "C:\\Program Files (x86)\\T", "C:\\Program Files\\", "\\\\server\\share", "relative\\dir",
   "c:/users/user/appdata/roaming/lucid/", "C:\\Users\\User\\AppData", "C:\\Users\\User\\AppData\\Roaming\\LUCID\\x",
-  "C:\\Users\\User\\AppData\\Roaming\\LUCID-other", "D:\\данные\\ü", "C:\\\\\\"];
+  "C:\\Users\\User\\AppData\\Roaming\\LUCID-other", "D:\\данные\\ü", "C:\\\\\\",
+  "C:\\Windows\\System32", "c:\\windows\n", "C:\\Windows\\", "c:\\windows\\system32\\drivers", "/", "\\"];
 
 const envA: Record<string, string | undefined> = { USERPROFILE: "C:\\Users\\U", Share: "D:\\s", EMPTY: "", UNDEF: undefined, share: "E:\\later" };
 const expandRaw = ["%userprofile%\\Docs\\", "%SHARE%/ref", "~", "~\\Pictures", "~/a/b/", "~x", "%NOPE%\\x", "  ", "", "%EMPTY%\\x",
-  "%UNDEF%", "100%", "%%", "%USERPROFILE%%Share%", "  D:/ü/日本/  "];
+  "%UNDEF%", "100%", "%%", "%USERPROFILE%%Share%", "  D:/ü/日本/  ", "/", "\\", "\\\\", "//", "%EMPTY%\\", "%EMPTY%/", "~/", "~\\"];
 
 export default function cases(): Record<string, Case[]> {
   const reqs: m.ModeRequest[] = [{ mode: "off" }, { mode: "auto" }, { mode: "unregister" }];
@@ -47,6 +48,8 @@ export default function cases(): Record<string, Case[]> {
     { read: ["%a%"], readWrite: ["%A%\\x"], env: { a: "D:\\scratch" }, home: "C:\\Users\\U", dataRoot: null, existing: [...exists] },
     { read: ["C:\\Users"], readWrite: ["c:\\users\\u"], env: {}, home: "C:\\Users\\U", dataRoot: null, existing: ["c:\\users", "c:\\users\\u"] },
     { read: ["D:\\both"], readWrite: ["D:\\both"], env: {}, home: "C:\\Users\\U", dataRoot: "D:\\both\\inner", existing: [...exists] },
+    { read: ["/"], readWrite: ["\\"], env: {}, home: "C:\\Users\\U", dataRoot: null, existing: [...exists] },
+    { read: ["%EMPTY%\\"], readWrite: ["//"], env: { EMPTY: "" }, home: "C:\\Users\\U", dataRoot: null, existing: [...exists] },
   ];
   const rtInputs = [
     { workspace: "C:\\ws", grantRx: [], grantRw: [], tmpDir: "C:\\t" },

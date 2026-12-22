@@ -21,30 +21,9 @@ Contract decisions: json::Value (std-only JSON enum) for unknown-typed inputs; i
 | no account on record, a key account on record, or one that is gone: the newest login wins | ts_account_policy_no_account_on_record_a_key_account_on_record_or_one_that_is_gone_the_newest_login_wins |
 | the legacy no-identity row is an identity of its own | ts_account_policy_the_legacy_no_identity_row_is_an_identity_of_its_own |
 | one active identity (even over several rows) or none needs nothing | ts_account_policy_one_active_identity_even_over_several_rows_or_none_needs_nothing |
-| TS test | Rust test |
-| an explicit deny optionId -> 'denied by you' (your decision) | ts_gate_audit_an_explicit_deny_optionid_denied_by_you_your_decision |
-| no optionId (turn ended / disconnected while pending) -> fail-closed, NOT you | ts_gate_audit_no_optionid_turn_ended_disconnected_while_pending_fail_closed_not_you |
-| a timeout -> fail-closed (no response), NOT you, even if an optionId were present | ts_gate_audit_a_timeout_fail_closed_no_response_not_you_even_if_an_optionid_were_present |
 
 ## gate_audit
 
-| TS test | Rust test |
-| one account per OAuth identity; an active row beats a parked sibling of the same identity | ts_account_policy_one_account_per_oauth_identity_an_active_row_beats_a_parked_sibling_of_the_same_identity |
-| stored oauth record contributes ONLY a rename; identities default to a humanized label | ts_account_policy_stored_oauth_record_contributes_only_a_rename_identities_default_to_a_humanized_label |
-| legacy env key appears as its own account ONLY until a stored account holds the same value | ts_account_policy_legacy_env_key_appears_as_its_own_account_only_until_a_stored_account_holds_the_same_value |
-| persisted activeId wins; a stale activeId falls back to omp precedence (unparked oauth first) | ts_account_policy_persisted_activeid_wins_a_stale_activeid_falls_back_to_omp_precedence_unparked_oauth_first |
-| keys are last4-masked, never the value | ts_account_policy_keys_are_last4_masked_never_the_value |
-| validAccountName trims, collapses whitespace, and refuses markup or novels | ts_account_policy_validaccountname_trims_collapses_whitespace_and_refuses_markup_or_novels |
-| activate parks the others, unparks the target, and NEVER touches omp-disabled rows or other providers | ts_account_policy_activate_parks_the_others_unparks_the_target_and_never_touches_omp_disabled_rows_or_other_providers (ignored) |
-| parkAllOauth silences every active row so an env key wins omp's precedence; disconnect removes ONE identity | ts_account_policy_parkalloauth_silences_every_active_row_so_an_env_key_wins_omp_s_precedence_disconnect_removes_one_identity (ignored) |
-| missing vault fails closed: empty lists, zero-change results, never a throw | ts_account_policy_missing_vault_fails_closed_empty_lists_zero_change_results_never_a_throw (ignored) |
-| offers the OTHER subscription account before a key account, and names the one that hit the limit | ts_account_policy_offers_the_other_subscription_account_before_a_key_account_and_names_the_one_that_hit_the_limit |
-| falls back to a key account (metered) when no other subscription account exists | ts_account_policy_falls_back_to_a_key_account_metered_when_no_other_subscription_account_exists |
-| offers nothing when the provider holds only the account that hit the limit | ts_account_policy_offers_nothing_when_the_provider_holds_only_the_account_that_hit_the_limit |
-| the account on record as active wins, even when it is the older login | ts_account_policy_the_account_on_record_as_active_wins_even_when_it_is_the_older_login |
-| no account on record, a key account on record, or one that is gone: the newest login wins | ts_account_policy_no_account_on_record_a_key_account_on_record_or_one_that_is_gone_the_newest_login_wins |
-| the legacy no-identity row is an identity of its own | ts_account_policy_the_legacy_no_identity_row_is_an_identity_of_its_own |
-| one active identity (even over several rows) or none needs nothing | ts_account_policy_one_active_identity_even_over_several_rows_or_none_needs_nothing |
 | TS test | Rust test |
 | an explicit deny optionId -> 'denied by you' (your decision) | ts_gate_audit_an_explicit_deny_optionid_denied_by_you_your_decision |
 | no optionId (turn ended / disconnected while pending) -> fail-closed, NOT you | ts_gate_audit_no_optionid_turn_ended_disconnected_while_pending_fail_closed_not_you |
@@ -153,6 +132,8 @@ Contract decisions: json::Value (std-only JSON enum) for unknown-typed inputs; i
 | refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine | ts_sandbox_control_refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine |
 | a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root | ts_sandbox_control_a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root |
 | runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir | ts_sandbox_control_runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir |
+| GPO values parse into security.sandbox, and either knob keeps the switch on | not ported: exercises parseRegistryPolicy and managedSandbox* (managed_config, outside this crate; see PORTING.md not-ported list) |
+| a policy file can override one sandbox knob without wiping the registry's others | not ported: exercises mergeManaged (managed_config, outside this crate; see PORTING.md not-ported list) |
 | allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored | ts_sandbox_control_allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored |
 | lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them | ts_sandbox_control_lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them |
 | expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable | ts_sandbox_control_expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable |
@@ -162,3 +143,9 @@ Contract decisions: json::Value (std-only JSON enum) for unknown-typed inputs; i
 ## incident_store
 
 No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incident_store_*).
+
+## cross-cutting (no TS test)
+
+- tests/files.rs: bytes written by save_whitelist, write_judgment_overlay and record_incident/mark_incident_seen equal the TS output (tests/fixtures/files.json from diff/files.ts), plus 0600, BOM, directory and key-order checks.
+- tests/home_env.rs: unset HOME falls back to the passwd home like os.homedir().
+- Differential domains below 10 distinct inputs: judgment_policy.jevActive (8, the whole 4x2 domain) and network_whitelist.emptyStore (nullary).

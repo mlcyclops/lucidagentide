@@ -22,11 +22,17 @@ const provSets: [m.EnclaveProviderRef[] | null, boolean][] = [
 const routeVals = ["", "asksage", "AskSage-openai/x", "asksage-query/rag", "dgx-spark/glm", "DGX-SPARK/glm", "ollama-local/asksage-clone",
   "/asksage", "x/asksage/y", "ëncläve/m", "glm-5.3-flash", "dgx-off/m"];
 const urls = [null, "", "http://localhost:1", "HTTPS://Example.COM/a", "http://[::1]:8084", "ftp://x.y", "not a url",
-  "  http://127.0.0.1:9  ", "http://ドメイン.テスト/", "https://user:pw@h.example:8443/p", "file:///C:/x", "http://192.0.2.21:8000/v1"];
+  "  http://127.0.0.1:9  ", "http://ドメイン.テスト/", "https://user:pw@h.example:8443/p", "file:///C:/x", "http://192.0.2.21:8000/v1",
+  // hosts `new URL` rejects (finding 3), huge label (4), number forms, ports, %-escapes (17)
+  "http://xn--x.localhost/", "http://%ff.localhost/", "http://a.xn--/", "http://\uFFFD/", "http://a\u200Db.com/", "http://\u0301a.com/",
+  `http://${"a".repeat(40_000)}\u{1F600}.com/`, "http://0x7f.1/", "http://127.1:80/", "http://1.2.3.4.5/", "http://%41.com/", "http://[::1]:99999/",
+  "http://host:65536/", "http://host:0080/", "http://999.1.1.1/", "http://0300.0250.0.1/", "http://a..b/", "http://-a.com/", "file://C:/x"];
 const hosts = ["localhost", "LOCALHOST", "a.localhost", "127.0.0.1", "127.255.255.255", "127.1", "128.0.0.1", "::1", "[::1]",
-  "localhost.example", "", "127.0.0.1000"];
+  "localhost.example", "", "127.0.0.1000", "xn--x.localhost", "%ff.localhost", "a.xn--", "\uFFFD.localhost", "x.localhost.", "localhost.", "0x7f.1", "127.0.0.1:80", "[::1]:80"];
 const egress = [null, "", "http://localhost:5173/", "HTTP://127.0.0.1/", "http://192.0.2.21:8000/v1/models", "https://example.com/",
-  "localhost docs", "//localhost/x", "http://[::1]/", "https://fe80::1/", "http://10.0.0.99:8000/", "http://a.localhost:3/"];
+  "localhost docs", "//localhost/x", "http://[::1]/", "https://fe80::1/", "http://10.0.0.99:8000/", "http://a.localhost:3/",
+  "http://xn--x.localhost/", "http://%ff.localhost/", "http://a.xn--/", "http://\uFFFD.localhost/", "http://a\u200Db.localhost/", "http://\u0301a.localhost/",
+  "http://0x7f.1/", "http://127.1:80/", "http://localhost:99999/", "http://%6cocalhost/", "http://LOCALHOST./", "http://127.0.0.1%2f@evil.com/"];
 const voice: [boolean, m.VoiceKind, string, string | null][] = [
   [false, "tts", "elevenlabs", null], [true, "tts", "elevenlabs", null], [true, "stt", "elevenlabs", null], [true, "music", "elevenlabs", null],
   [true, "tts", "openai-tts", "https://api.openai.com"], [true, "stt", "whisper", "http://localhost:9000"], [true, "stt", "whisper", "not a url"],
