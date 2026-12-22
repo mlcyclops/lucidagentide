@@ -413,7 +413,10 @@ mod tests {
     fn stale_socket_is_replaced() {
         let dir = crate::os::test_dir::TempDir::new();
         let path = lock_path(&dir.0);
-        drop(std::os::unix::net::UnixListener::bind(&path).expect("stale"));
+        // Not a dropped UnixListener: macOS sets CLOEXEC after `socket()`, so a child spawned by a
+        // parallel test can inherit it and keep it accepting. A stream connect to a datagram socket
+        // fails whether or not anything still holds it.
+        drop(std::os::unix::net::UnixDatagram::bind(&path).expect("stale"));
         assert!(path.exists(), "a crashed run leaves the socket file");
         assert!(matches!(
             acquire(&dir.0, &[]).expect("acquire"),

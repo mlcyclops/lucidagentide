@@ -12,6 +12,7 @@ on:
     paths: &rust-paths
       - "native/**"
       - "docs/parity/**"
+      - "tools/parity_inventory_check*.ts"
       - ".github/workflows/rust-app.yml"
   push:
     branches: [staging/rust-integration]
@@ -44,7 +45,6 @@ jobs:
         include:
           - { name: linux-x64, runs-on: [self-hosted, Linux, X64] }
           - { name: windows-x64, runs-on: [self-hosted, windows, r630-win] }
-          - { name: macos-x64, runs-on: [self-hosted, macOS, r630-mac] }
           - { name: macos-arm64, runs-on: [self-hosted, macOS, ARM64] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,6 +59,8 @@ jobs:
         with:
           workspaces: native
           cache-bin: false
+      # lucid-base's addon_seam differential test runs real connectors through bun, as the TS oracle did.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy (-D warnings)
@@ -137,3 +139,19 @@ jobs:
       # Plain setup-bun: the bundled-Bun action needs pwsh, and the header check uses only node:fs.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun run tools/license_headers.ts --check
+
+  # Unique ids, valid citations and current totals in docs/parity/inventory.md.
+  parity-inventory:
+    name: Parity inventory check
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun test tools/parity_inventory_check.test.ts

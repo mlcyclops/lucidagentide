@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>view</title>
+<style>body{margin:0;font:28px sans-serif;color:#fff;height:100vh;display:grid;place-items:center}</style>
+<body><div><b id="l"></b><br><input id="i" style="font-size:24px" placeholder="type here"><br><span id="s"></span></div>
+<script>
+const q = new URLSearchParams(location.search), id = q.get("id");
+document.body.style.background = q.get("bg");
+document.getElementById("l").textContent = "view " + id;
+const post = (kind, o) => parent.postMessage(Object.assign({ __lucid: kind, id }, o), "*");
+let seen = null; try { seen = localStorage.getItem("k"); if (q.get("write")) localStorage.setItem("k", id); } catch (e) { seen = "error:" + e.name; }
+document.getElementById("s").textContent = "storage saw: " + seen;
+post("hello", { storage: seen, js: true });
+requestAnimationFrame(() => requestAnimationFrame(() => post("paint", { t: performance.now() })));
+document.getElementById("i").addEventListener("input", (e) => post("input", { value: e.target.value }));
+addEventListener("message", (e) => {
+  const d = e.data || {};
+  if (d.__lucid !== "probe") return;
+  post("probe-got", { echo: d.n });
+  const f = document.createElement("form"); f.action = "https://example.com/form"; document.body.append(f);
+  f.requestSubmit();
+  f.submit(); // fires no submit event: the bypass the init script must also stop
+  window.open("https://example.com/popup");
+  // With allow-modals a real alert blocks this page until dismissed, so dialogs come last.
+  const fr = document.createElement("iframe"); document.body.append(fr);
+  post("child-alert", { value: String(fr.contentWindow.alert("child frame")) });
+  setTimeout(() => { location.href = "https://example.com/away"; }, 200);
+  setTimeout(() => post("still-here", { href: location.href }), 1500);
+  setTimeout(() => post("alert-returned", { value: String(alert("modal test")) }), 1700);
+});
+</script>

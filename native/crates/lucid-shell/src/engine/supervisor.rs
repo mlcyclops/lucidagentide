@@ -1131,8 +1131,12 @@ mod tests {
             head.starts_with("GET /api/health HTTP/1.1\r\n")
                 && !head.to_ascii_lowercase().contains("x-lucid-token")
         );
-        let free = pick_free_loopback_port().expect("free port");
-        assert!(!port_accepting(free));
+        assert!(pick_free_loopback_port().is_some_and(|p| p != 0));
+        // A released listener can still accept: macOS sets CLOEXEC after `socket()`, so a child spawned
+        // by a parallel test may hold it. A connected client's port is taken and never listens.
+        let peer = TcpListener::bind((LOOPBACK, 0)).expect("bind");
+        let client = TcpStream::connect(peer.local_addr().expect("addr")).expect("connect");
+        assert!(!port_accepting(client.local_addr().expect("addr").port()));
     }
 
     /// A listener that trickles one byte at a time must not hold the check past its total timeout.
