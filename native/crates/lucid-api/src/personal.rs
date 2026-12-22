@@ -28,6 +28,9 @@ pub enum PersonalScope {
     Cui,
     /// Work and personal together.
     Combined,
+    /// A scope this client does not know. Sending it fails before any request.
+    #[serde(other, rename = "\0unknown")]
+    Unknown,
 }
 
 impl PersonalScope {
@@ -38,6 +41,7 @@ impl PersonalScope {
             Self::Personal => "personal",
             Self::Cui => "cui",
             Self::Combined => "combined",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -608,7 +612,7 @@ pub struct MemorySession {
 }
 
 /// Prompt cache counters of a [`MemorySession`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[non_exhaustive]
 pub struct MemoryCache {
     /// Tokens read from cache.
@@ -617,8 +621,8 @@ pub struct MemoryCache {
     pub write: u64,
     /// Tokens sent fresh.
     pub fresh: u64,
-    /// Cache hit count.
-    pub hit: u64,
+    /// Cache hit ratio, 0 to 1.
+    pub hit: f64,
 }
 
 /// One budget reading of a [`MemorySnapshot`].
@@ -990,6 +994,7 @@ impl Client {
     ) -> Result<Option<PersonalGraphData>, ApiError> {
         match scope {
             None => self.get_data("/api/personal/graph").await,
+            Some(PersonalScope::Unknown) => Err(ApiError::unknown_value()),
             Some(s) => {
                 self.get_data_query("/api/personal/graph", "scope", s.as_str())
                     .await

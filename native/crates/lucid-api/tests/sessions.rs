@@ -287,3 +287,33 @@ async fn ask_stream_reads_a_last_line_without_a_newline() {
         .expect("the unterminated reply");
     assert_eq!(got.reply.as_deref(), Some("tail"));
 }
+
+#[tokio::test]
+async fn an_ask_reply_and_a_resumed_transcript_keep_every_field() {
+    let s = Server::start(|r| {
+        if r.path.starts_with("/api/session?") {
+            Reply::Json(200, json!({ "data": { "messages": [{ "role": "user", "text": "q", "turn": 1 }], "total": 2,
+                "userTotal": 1, "steps": [{ "turn": 1 }] } }))
+        } else {
+            Reply::Json(200, json!({ "data": { "ok": true, "reply": "a", "withheld": ["screen"], "followups": ["next?"] } }))
+        }
+    })
+    .await;
+    let c = client(&s);
+    let a = c
+        .ask_lucid("q", &history(), &json!({}))
+        .await
+        .expect("answered")
+        .expect("data");
+    assert_eq!(a.withheld, ["screen"]);
+    assert_eq!(a.rest["followups"][0], "next?");
+    let p = c
+        .session_messages("id", 0)
+        .await
+        .expect("answered")
+        .expect("page");
+    assert_eq!(
+        (p.messages[0].turn, p.user_total, p.steps.len()),
+        (Some(1), Some(1), 1)
+    );
+}

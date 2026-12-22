@@ -94,6 +94,7 @@ pub enum RelayState {
 
 /// The policy block of [`BrowserRelayStatusView`].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct RelayPolicy {
     /// The mode.
@@ -174,9 +175,9 @@ pub struct BrowserRelayInstallView {
     pub status: BrowserRelayStatusView,
 }
 
-/// The agent-controlled browser window's status (`BrowserStatusView`). Missing fields take their defaults.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+/// The agent-controlled browser window's status (`BrowserStatusView`). Built by [`Client::browser_status`], which
+/// re-defaults missing or mistyped fields as the bridge does.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BrowserStatusView {
     /// Whether the window is open.
@@ -355,7 +356,10 @@ pub struct CollabTranscriptLine {
     pub text: String,
 }
 
-/// The frames `/api/collab/join` streams (`CollabGuestFrame`). Unknown kinds are dropped, as the bridge does.
+/// The frames `/api/collab/join` streams (`CollabGuestFrame`).
+///
+/// Deliberate difference: the bridge forwards any object with a `kind`; unknown kinds, and known kinds that do
+/// not decode, are dropped here.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 #[non_exhaustive]
@@ -464,7 +468,18 @@ impl Client {
     /// # Errors
     /// Transport, status or decode failures.
     pub async fn browser_status(&self) -> Result<Option<BrowserStatusView>, ApiError> {
-        self.get_data("/api/browser/status").await
+        let data: Option<Value> = self.get_data("/api/browser/status").await?;
+        Ok(data.and_then(|v| {
+            let active = v.get("active")?.as_bool() == Some(true);
+            let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+            Some(BrowserStatusView {
+                active,
+                title: text("title"),
+                url: text("url"),
+                started_at: v.get("startedAt").and_then(Value::as_u64),
+                shots: v.get("shots").and_then(Value::as_u64).unwrap_or(0),
+            })
+        }))
     }
 
     /// `browserShot`: the latest screenshot as a data URL, or `None` when there is none yet.
@@ -660,7 +675,13 @@ impl Client {
         struct Relay {
             relay: Option<CollabRelay>,
         }
-        let body = json!({ "url": url, "publicOptIn": public_opt_in });
+        let mut body = json!({});
+        if let Some(u) = url {
+            body["url"] = json!(u);
+        }
+        if let Some(p) = public_opt_in {
+            body["publicOptIn"] = json!(p);
+        }
         Ok(self
             .post_data::<Relay>("/api/collab/relay", &body)
             .await?
@@ -687,11 +708,14 @@ impl Client {
         host: Option<&str>,
         port: Option<u16>,
     ) -> Result<CollabRelayServeStatus, ApiError> {
-        self.post_reply(
-            "/api/collab/relay/serve",
-            &json!({ "enabled": enabled.wire(), "host": host, "port": port }),
-        )
-        .await
+        let mut body = json!({ "enabled": enabled.wire() });
+        if let Some(h) = host {
+            body["host"] = json!(h);
+        }
+        if let Some(p) = port {
+            body["port"] = json!(p);
+        }
+        self.post_reply("/api/collab/relay/serve", &body).await
     }
 
     /// `collabLeave`.
@@ -724,36 +748,54 @@ impl Client {
     /// # Errors
     /// [`ApiError::Refused`] with the policy reason, or transport failures.
     pub async fn collab_authorize_connect(&self, endpoint: &str) -> Result<(), ApiError> {
-        self.post_reply::<Value>(
-            "/api/collab/authorize-connect",
-            &json!({ "endpoint": endpoint }),
-        )
-        .await
-        .map(|_| ())
+        // A top-level `{ ok, error }` with no `data`, so `read_reply` does not fit.
+        #[derive(Deserialize)]
+        struct Authz {
+            ok: Option<bool>,
+            error: Option<String>,
+        }
+        let res = self
+            .post(
+                "/api/collab/authorize-connect",
+                &json!({ "endpoint": endpoint }),
+            )?
+            .send()
+            .await
+            .map_err(ApiError::from_reqwest)?;
+        let status = res.status().as_u16();
+        let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
+        let r: Authz = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        if r.ok == Some(true) {
+            Ok(())
+        } else {
+            Err(ApiError::Refused(
+                r.error.unwrap_or_else(|| format!("backend error {status}")),
+            ))
+        }
     }
 
-    /// `collabAudit`: the engine answers `{ ok }`, false when the action or metadata is refused.
+    /// `collabAudit`: fire-and-forget as in the bridge; the reply is ignored, so a refused audit is not an error.
     ///
     /// # Errors
-    /// Transport, status or decode failures.
-    pub async fn collab_audit(&self, action: &str, meta: &Value) -> Result<Option<bool>, ApiError> {
-        #[derive(Deserialize)]
-        struct Ok1 {
-            ok: bool,
-        }
-        Ok(self
-            .post_data::<Ok1>(
-                "/api/collab/audit",
-                &json!({ "action": action, "meta": meta }),
-            )
-            .await?
-            .map(|r| r.ok))
+    /// Transport failures.
+    pub async fn collab_audit(&self, action: &str, meta: &Value) -> Result<(), ApiError> {
+        self.post(
+            "/api/collab/audit",
+            &json!({ "action": action, "meta": meta }),
+        )?
+        .send()
+        .await
+        .map_err(ApiError::from_reqwest)?;
+        Ok(())
     }
 
     /// `collabJoin`: stream guest frames to `on_frame` until the share ends or `stop` fires.
     ///
     /// The engine answers either a JSON error envelope (malformed link, policy refusal) before any frame,
     /// or NDJSON frames. Ping lines and lines without a `kind` are skipped; an unknown `kind` is skipped.
+    ///
+    /// The caller owns `stop`: [`Client::collab_leave`] does not cancel a running join, and a new join does not
+    /// cancel the previous one (the bridge does both).
     ///
     /// # Errors
     /// [`ApiError::Refused`] for the envelope, transport failures, or a non-success status.
@@ -763,11 +805,11 @@ impl Client {
         mut on_frame: impl FnMut(CollabGuestFrame) + Send,
         stop: &CancellationToken,
     ) -> Result<(), ApiError> {
-        let mut res = self
-            .post("/api/collab/join", &json!({ "link": link }))?
-            .send()
-            .await
-            .map_err(ApiError::from_reqwest)?;
+        let req = self.post("/api/collab/join", &json!({ "link": link }))?;
+        let mut res = tokio::select! {
+            () = stop.cancelled() => return Ok(()),
+            r = req.send() => r.map_err(ApiError::from_reqwest)?,
+        };
         let json_body = res
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -877,7 +919,7 @@ impl Client {
 pub type CollabP2PConfigReply = Value;
 
 fn parse_frame(line: &[u8]) -> Option<CollabGuestFrame> {
-    let v: Value = serde_json::from_slice(line.trim_ascii()).ok()?;
+    let v: Value = crate::json::from_slice(line.trim_ascii()).ok()?;
     if v.get("type").and_then(Value::as_str) == Some("ping") {
         return None;
     }

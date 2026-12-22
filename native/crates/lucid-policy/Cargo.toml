@@ -7,8 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-lucid-base.workspace = true
-lucid-attach.workspace = true
+regex = "1"
+idna = "1.1"
 
 [lints]
 workspace = true

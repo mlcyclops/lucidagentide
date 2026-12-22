@@ -9,11 +9,11 @@
 )]
 mod support;
 
-use lucid_api::Client;
 use lucid_api::security::{
     AckOutcome, Archive, BlockStatus, BriefOptions, GrantMode, Replace, ReportKind,
     SecretCallResult, SecretManagerAnswer, SecurityAckInput,
 };
+use lucid_api::{ApiError, Client};
 use serde_json::{Value, json};
 use support::{Reply, Server};
 
@@ -200,14 +200,16 @@ async fn secret_submit_stores_metadata_and_never_echoes_the_value() {
     let s = Server::start(|_| {
         envelope(json!({
             "stored": true, "ref": "apikey/openai", "kind": "apikey",
-            "label": "OpenAI", "envName": "OPENAI_API_KEY", "last4": "9f2c"
+            "label": "OpenAI", "envName": "OPENAI_API_KEY", "last4": "9f2c",
+            "value": "sk-secret"
         }))
     })
     .await;
-    let SecretCallResult::Stored(v) = client(&s)
+    let reply = client(&s)
         .secret_submit("req-1", "sk-secret", Replace::Keep)
-        .await
-    else {
+        .await;
+    assert!(!format!("{reply:?}").contains("sk-secret"));
+    let SecretCallResult::Stored(v) = reply else {
         panic!("expected stored");
     };
     assert_eq!(v.ref_, "apikey/openai");
@@ -251,4 +253,131 @@ async fn vault_dest_returns_the_engine_envelope_even_on_refusal() {
         .await;
     assert!(!env.ok);
     assert_eq!(env.error.as_deref(), Some("locked"));
+}
+
+#[tokio::test]
+async fn secret_cancel_is_true_only_when_the_engine_says_cancelled() {
+    for cancelled in [true, false] {
+        let s = Server::start(move |_| envelope(json!({ "cancelled": cancelled }))).await;
+        let out = client(&s).secret_cancel("req-1").await.expect("ok");
+        assert_eq!(out, cancelled);
+        assert_eq!(s.paths(), ["/api/secret/cancel"]);
+        assert_eq!(s.bodies("/api/secret/cancel"), [json!({ "id": "req-1" })]);
+    }
+}
+
+#[tokio::test]
+async fn secret_pending_skips_malformed_entries_and_reads_null_as_empty() {
+    let s = Server::start(|_| envelope(json!({ "requests": [{ "id": 1 }] }))).await;
+    assert_eq!(client(&s).secret_pending().await.expect("ok"), []);
+    assert_eq!(s.paths(), ["/api/secret/pending"]);
+    let s = Server::start(|_| envelope(json!(null))).await;
+    assert_eq!(client(&s).secret_pending().await.expect("ok"), []);
+}
+
+#[tokio::test]
+async fn secret_fallback_returns_the_path() {
+    let s = Server::start(|_| envelope(json!({ "path": "/tmp/s.txt" }))).await;
+    let f = client(&s)
+        .secret_fallback("req-1", Replace::Keep)
+        .await
+        .expect("ok");
+    assert_eq!(f.path, "/tmp/s.txt");
+    assert_eq!(
+        s.bodies("/api/secret/fallback"),
+        [json!({ "id": "req-1", "confirmReplace": false })]
+    );
+}
+
+#[tokio::test]
+async fn secret_fallback_keeps_the_refusal_words_of_a_409() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            409,
+            json!({ "ok": false, "error": "already open", "code": "fallback" }),
+        )
+    })
+    .await;
+    let e = client(&s).secret_fallback("req-1", Replace::Keep).await;
+    assert!(matches!(e, Err(ApiError::Refused(ref m)) if m == "already open"));
+}
+
+#[tokio::test]
+async fn secret_store_without_error_text_names_the_status() {
+    let s = Server::start(|_| Reply::Json(500, json!({ "ok": false }))).await;
+    let r = client(&s).secret_fallback_wait("req-1").await;
+    assert_eq!(
+        r,
+        SecretCallResult::Refused {
+            error: "the engine answered 500".to_owned(),
+            code: "refused".to_owned(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn vault_dest_without_ok_names_the_status() {
+    let s = Server::start(|_| Reply::Json(502, json!("bad gateway"))).await;
+    let env = client(&s)
+        .vault_dest::<Value>("/api/vault/list", None)
+        .await;
+    assert!(!env.ok);
+    assert_eq!(env.error.as_deref(), Some("the engine answered HTTP 502"));
+}
+
+#[tokio::test]
+async fn vault_dest_transport_failure_is_did_not_answer() {
+    let s = Server::start(|_| Reply::Close).await;
+    let env = client(&s)
+        .vault_dest::<Value>("/api/vault/list", None)
+        .await;
+    assert_eq!(env.error.as_deref(), Some("the engine did not answer"));
+}
+
+#[tokio::test]
+async fn vault_dest_converts_data_and_keeps_ok_when_it_does_not_fit() {
+    let s = Server::start(|_| envelope(json!(3))).await;
+    let c = client(&s);
+    let fits = c.vault_dest::<u32>("/api/vault/list", None).await;
+    assert_eq!((fits.ok, fits.data, fits.error), (true, Some(3), None));
+    let misfit = c.vault_dest::<String>("/api/vault/list", None).await;
+    assert!(misfit.ok && misfit.data.is_none() && misfit.error.is_some());
+}
+
+#[tokio::test]
+async fn unknown_enum_values_are_an_error_not_a_panic_and_send_nothing() {
+    let s = Server::start(|_| envelope(json!(null))).await;
+    let c = client(&s);
+    assert!(matches!(
+        c.sandbox_grant_add(GrantMode::Unknown).await,
+        Err(ApiError::Decode(_))
+    ));
+    assert!(matches!(
+        c.report_delete(ReportKind::Unknown, "x.md").await,
+        Err(ApiError::Decode(_))
+    ));
+    assert!(matches!(
+        c.report_to_kg(ReportKind::Unknown, "x.md", "global", None)
+            .await,
+        Err(ApiError::Decode(_))
+    ));
+    assert_eq!(s.paths(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_report_with_a_fractional_mtime_and_half_an_emoji_is_listed() {
+    let s = Server::start(|_| {
+        Reply::Stream(vec![support::Step::Raw(
+            r#"{"data":[{"kind":"aar","id":"i","title":"cut \ud83d","outcome":"","role":"","updatedAt":1797906586851.4575,"rel":"r.md"}]}"#
+                .to_owned(),
+        )])
+    })
+    .await;
+    let list = client(&s)
+        .reports(Archive::Live)
+        .await
+        .expect("decoded")
+        .expect("data");
+    assert_eq!(list[0].title, "cut \u{fffd}");
+    assert!(list[0].updated_at > 1.0);
 }

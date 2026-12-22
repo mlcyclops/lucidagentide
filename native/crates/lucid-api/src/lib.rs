@@ -28,6 +28,7 @@ mod client;
 mod error;
 mod event;
 mod health;
+mod json;
 mod ndjson;
 mod settings;
 pub mod stream_end;

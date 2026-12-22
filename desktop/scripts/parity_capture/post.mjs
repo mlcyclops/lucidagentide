@@ -1,15 +1,19 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-// Post-processing for the parity capture harness: pure ffmpeg/ffprobe via child_process.
-// Flat evidence dir layout: <ID>-<side>.mp4|png, <ID>-compare.png|mp4, index-<side>.json,
-// contact-sheet-<side>.png.
+// Post-processing for the parity capture harness: ffmpeg/ffprobe via child_process (image filters for the stills;
+// clips only with --video). Flat evidence dir layout: <ID>-<side>.png, <ID>-<side>-<name>.png, <ID>-compare.png,
+// index-<side>.json, contact-sheet-<side>.png, and with --video <ID>-<side>.mp4, <ID>-compare.mp4.
 import { execFile } from "node:child_process";
+import { unlinkSync } from "node:fs";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readlink, writeFile, readdir, rename, rm, stat, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { childEnv } from "./env.mjs";
+import { pidAlive } from "./lifecycle.mjs";
 
-const run = promisify(execFile);
+const execFileP = promisify(execFile);
+const run = (file, args, opts) => execFileP(file, args, { ...opts, env: childEnv() }); // allow list only (env.mjs)
 const BIN = { maxBuffer: 64 * 1024 * 1024 };
 
 async function ff(args) {
@@ -145,28 +149,68 @@ export async function annotateStill(rawPng, outPng, { box, caption, id }) {
   });
 }
 
-export async function writeIndex(evidenceDir, { side, backend, commit, frameStepped, entries }) {
+// Runs with different --only sets record into one --out, some of them at the same time: the index is read, merged and
+// replaced under a lock, so no run's records are lost to another run's write. The lock is a symlink to its owner's PID
+// (created atomically, like Chromium's SingletonLock). A lock whose owner is dead is removed, and only under a second
+// "break" lock after the owner is read again, so two waiters can never remove a lock a live run just took.
+const held = new Set();
+process.on("exit", () => { for (const l of held) { try { unlinkSync(l); } catch { /* gone */ } } });
+const nap = () => new Promise((r) => setTimeout(r, 10 + Math.random() * 30));
+async function withLock(file, fn) {
+  const lock = `${file}.lock`;
+  const me = String(process.pid);
+  const ownerOf = (l) => readlink(l).catch(() => "");
+  for (let i = 0; ; i++) {
+    try { await symlink(me, lock); break; } catch (e) { if (e.code !== "EEXIST") throw e; }
+    const owner = await ownerOf(lock);
+    if (owner && !pidAlive(Number(owner))) {
+      const breaker = `${lock}.break`;
+      if (await symlink(me, breaker).then(() => true, () => false)) {
+        try { if ((await ownerOf(lock)) === owner) await unlink(lock).catch(() => {}); } finally { await unlink(breaker).catch(() => {}); }
+        continue;
+      }
+    }
+    if (i > 2400) throw new Error(`${lock} is held by PID ${owner || "unknown"}; if that capture run is gone, remove ${lock} and ${lock}.break`);
+    await nap();
+  }
+  held.add(lock);
+  try { return await fn(); } finally { held.delete(lock); await unlink(lock).catch(() => {}); }
+}
+
+/** Merges this run's records into index-<side>.json by entry id: records already there are kept, re-recorded ones are
+ *  replaced. side, backend, mode, commit and captured_at describe the latest run. A video index also carries
+ *  frame_stepped, which holds for every record; a stills index has no frame data. */
+export async function writeIndex(evidenceDir, { side, backend, commit, frameStepped, entries, mode = "video" }) {
   const file = join(evidenceDir, `index-${side}.json`);
-  let old = {};
-  try {
-    old = JSON.parse(await readFile(file, "utf8"));
-  } catch {}
-  const index = {
-    version: 1,
-    side,
-    backend,
-    commit,
-    captured_at: new Date().toISOString(),
-    frame_stepped: frameStepped,
-    entries: { ...(old.entries ?? {}), ...entries },
-  };
-  await writeFile(file, `${JSON.stringify(index, null, 2)}\n`);
-  return index;
+  return withLock(file, async () => {
+    let old = {};
+    const text = await readFile(file, "utf8").catch((e) => { if (e.code !== "ENOENT") throw e; return null; });
+    if (text !== null) {
+      try { old = JSON.parse(text); } catch { old = null; }
+      if (old === null || typeof old !== "object" || Array.isArray(old)) throw new Error(`${file} is not a JSON index; fix or remove it, its content is not overwritten`);
+    }
+    const merged = { ...(old.entries ?? {}), ...entries };
+    const index = {
+      version: 1,
+      side,
+      backend,
+      mode,
+      commit,
+      captured_at: new Date().toISOString(),
+      ...(mode === "stills" ? {} : { frame_stepped: frameStepped && Object.values(merged).every((e) => e.frame_stepped !== false) }),
+      entries: merged,
+    };
+    const tmp = `${file}.${process.pid}.tmp`;
+    await writeFile(tmp, `${JSON.stringify(index, null, 2)}\n`);
+    await rename(tmp, file); // readers never see a half-written index
+    return index;
+  });
 }
 
 const exists = (p) => stat(p).then(() => true, () => false);
 
-export async function compare(evidenceDir, id) {
+/** Before on the left, after on the right, from the two annotated stills. video: true also joins the two clips. */
+export async function compare(evidenceDir, id, { video = false } = {}) {
   const b = join(evidenceDir, `${id}-before.png`);
   const a = join(evidenceDir, `${id}-after.png`);
   const missing = [];
@@ -189,6 +233,7 @@ export async function compare(evidenceDir, id) {
       `[0:v]scale=-2:${H},pad=iw:ih+40:0:40:color=black,${lb}[l];`
       + `[1:v]scale=-2:${H},pad=iw:ih+40:0:40:color=0x202020,${la}[r];`
       + `[l][r]hstack=inputs=2`, "-frames:v", "1", out]);
+    if (!video) return; // stills mode: the side-by-side PNG is the whole comparison
     const mb = join(evidenceDir, `${id}-before.mp4`);
     const ma = join(evidenceDir, `${id}-after.mp4`);
     if (!(await exists(mb)) || !(await exists(ma))) return;
@@ -205,12 +250,15 @@ export async function compare(evidenceDir, id) {
   return out;
 }
 
+/** The contact sheet of one side: every still of that side, the extra stills (<ID>-<side>-<name>.png) included. */
 export async function contactSheet(evidenceDir, side) {
-  const suffix = `-${side}.png`;
+  const re = new RegExp(`^([A-Z][A-Z0-9-]*)-${side}(?:-([a-z0-9-]+))?\\.png$`); // ids are upper case, still names lower case: a name such as "before-drag" on the other side does not match
   const ids = (await readdir(evidenceDir))
-    .filter((f) => f.endsWith(suffix) && !f.startsWith("contact-sheet-"))
-    .map((f) => f.slice(0, -suffix.length))
-    .sort();
+    .filter((f) => !f.startsWith("contact-sheet-"))
+    .map((f) => ({ f, m: re.exec(f) }))
+    .filter((t) => t.m)
+    .map((t) => ({ file: t.f, label: t.m[2] ? `${t.m[1]} ${t.m[2]}` : t.m[1] }))
+    .sort((a, b) => (a.label < b.label ? -1 : 1));
   if (!ids.length) throw new Error(`contactSheet: no ${side} stills in ${evidenceDir}`);
   const out = join(evidenceDir, `contact-sheet-${side}.png`);
   const cols = 4, TW = 480, TH = 300, LB = 30;
@@ -218,8 +266,8 @@ export async function contactSheet(evidenceDir, side) {
     const parts = [];
     const args = [];
     for (let i = 0; i < ids.length; i++) {
-      args.push("-i", join(evidenceDir, `${ids[i]}${suffix}`));
-      const t = await textFilter(dir, `t${i}`, ids[i], "fontcolor=white:fontsize=20:x=8:y=(30-text_h)/2");
+      args.push("-i", join(evidenceDir, ids[i].file));
+      const t = await textFilter(dir, `t${i}`, ids[i].label, "fontcolor=white:fontsize=20:x=8:y=(30-text_h)/2");
       parts.push(`[${i}:v]scale=${TW}:${TH}:force_original_aspect_ratio=decrease,`
         + `pad=${TW}:${TH + LB}:(ow-iw)/2:${LB}+(${TH}-ih)/2:color=0x101010,${t}[t${i}]`);
     }

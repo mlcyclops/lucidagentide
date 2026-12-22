@@ -6,7 +6,7 @@
 
 mod support;
 
-use lucid_api::remote::{ChromeLoad, CollabGuestFrame, EditAccess};
+use lucid_api::remote::{ChromeLoad, CollabGuestFrame, EditAccess, RelayServe};
 use lucid_api::{ApiError, CancellationToken, Client};
 use serde_json::{Value, json};
 use support::{Reply, Server, Step};
@@ -190,6 +190,114 @@ async fn remote_spoke_act_posts_to_the_op_route() {
 }
 
 #[tokio::test]
+async fn authorize_connect_accepts_ok_without_data_and_surfaces_the_reason() {
+    let s = Server::start(|seen| {
+        if seen.body["endpoint"] == "wss://good" {
+            Reply::Json(200, json!({ "ok": true }))
+        } else {
+            Reply::Json(200, json!({ "ok": false, "error": "relay not allowed" }))
+        }
+    })
+    .await;
+    let c = client(&s);
+    c.collab_authorize_connect("wss://good")
+        .await
+        .expect("allowed");
+    let err = c
+        .collab_authorize_connect("wss://bad")
+        .await
+        .expect_err("refused");
+    assert!(matches!(err, ApiError::Refused(m) if m == "relay not allowed"));
+    assert_eq!(
+        s.bodies("/api/collab/authorize-connect")[0],
+        json!({ "endpoint": "wss://good" })
+    );
+}
+
+#[tokio::test]
+async fn audit_ignores_the_reply() {
+    let s = Server::start(|_| Reply::Json(200, json!({ "ok": false }))).await;
+    client(&s)
+        .collab_audit("guest_joined", &json!({ "roomId": "r" }))
+        .await
+        .expect("fire and forget");
+    assert_eq!(
+        s.bodies("/api/collab/audit")[0],
+        json!({ "action": "guest_joined", "meta": { "roomId": "r" } })
+    );
+}
+
+#[tokio::test]
+async fn relay_status_decodes_camel_case_policy() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": {
+                "supported": true, "platform": "linux", "hostName": "h", "registered": true,
+                "manifestPath": "/m", "launcherPath": "/l", "launcherTarget": ["omp"], "launcherGated": true,
+                "allowedExtensionIds": ["id"], "extensionDir": "/e", "extensionId": "id",
+                "extensionIdAllowed": true, "extensionInstalled": false, "endpoints": [],
+                "policy": { "mode": "auto", "extensionDir": "/p", "managed": true },
+                "state": "needs-repair", "problems": [],
+            } }),
+        )
+    })
+    .await;
+    let v = client(&s)
+        .browser_relay_status()
+        .await
+        .expect("status")
+        .expect("data");
+    assert_eq!(v.policy.extension_dir.as_deref(), Some("/p"));
+    assert_eq!(v.extension.extension_dir, "/e");
+}
+
+#[tokio::test]
+async fn browser_status_without_active_is_none_and_redefaults_fields() {
+    let s = Server::start(|_| Reply::Json(200, json!({ "ok": true, "data": {} }))).await;
+    assert_eq!(client(&s).browser_status().await.expect("status"), None);
+
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": { "active": true, "title": 3, "startedAt": null } }),
+        )
+    })
+    .await;
+    let v = client(&s)
+        .browser_status()
+        .await
+        .expect("status")
+        .expect("data");
+    assert!(v.active);
+    assert_eq!((v.title.as_str(), v.started_at, v.shots), ("", None, 0));
+}
+
+#[tokio::test]
+async fn relay_patches_omit_absent_keys() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": { "relay": null, "running": false, "managed": { "locked": false, "allowServe": true, "org": null } } }),
+        )
+    })
+    .await;
+    let c = client(&s);
+    c.collab_set_relay(None, Some(true)).await.expect("set");
+    c.collab_relay_serve(RelayServe::Stop, None, None)
+        .await
+        .expect("serve");
+    assert_eq!(
+        s.bodies("/api/collab/relay")[0],
+        json!({ "publicOptIn": true })
+    );
+    assert_eq!(
+        s.bodies("/api/collab/relay/serve")[0],
+        json!({ "enabled": false })
+    );
+}
+
+#[tokio::test]
 async fn posts_carry_the_token_and_use_the_right_method() {
     let s = Server::start(|_| Reply::Json(200, json!({ "ok": true, "data": { "closed": true } })))
         .await;
@@ -258,4 +366,21 @@ async fn cancelling_a_join_stops_the_stream_without_error() {
         .await
         .expect("cancelled join is not an error");
     assert_eq!(n, 0);
+}
+
+#[tokio::test]
+async fn stop_ends_a_join_that_is_still_waiting_for_headers() {
+    let s = Server::start(|_| Reply::HangHeaders).await;
+    let stop = CancellationToken::new();
+    let c = client(&s);
+    let join = c.collab_join("link", |_| {}, &stop);
+    let cancel = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        stop.cancel();
+    };
+    let done = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(join, cancel).0
+    })
+    .await;
+    assert!(matches!(done, Ok(Ok(()))), "{done:?}");
 }

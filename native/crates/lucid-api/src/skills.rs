@@ -19,7 +19,7 @@ pub enum McpTransport {
     /// Server-sent events.
     Sse,
     /// A transport this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -87,7 +87,7 @@ pub enum SkillRoot {
     /// A registry.
     Registry,
     /// A root this client does not know.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -105,7 +105,7 @@ pub enum TrustLabel {
     /// Blocked.
     Quarantined,
     /// A label this client does not know.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -242,7 +242,7 @@ pub enum SkillStudioWindow {
     /// The last week.
     Week,
     /// A window this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -327,7 +327,7 @@ pub enum PluginKind {
     /// A world.
     World,
     /// A kind this client does not know.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -781,7 +781,7 @@ pub enum WhitelistKind {
     /// An IP address or range.
     Ip,
     /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -795,7 +795,7 @@ pub enum WhitelistZone {
     /// External network.
     External,
     /// A zone this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -811,7 +811,7 @@ pub enum WhitelistScope {
     /// One loop.
     Loop,
     /// A scope this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -1006,7 +1006,7 @@ impl Client {
         let status_ok = res.status().is_success();
         let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
         // `response.json()` of a null body is null, which the bridge then reads as a failure.
-        let saved: Option<Saved> = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let saved: Option<Saved> = crate::json::from_slice(&bytes).map_err(ApiError::Decode)?;
         match saved {
             Some(Saved { ok: Some(true), .. }) if status_ok => Ok(()),
             s => Err(ApiError::Refused(

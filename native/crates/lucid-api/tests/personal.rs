@@ -234,3 +234,31 @@ async fn a_refused_call_returns_its_error_word_not_an_err() {
         "the error word is kept"
     );
 }
+
+#[tokio::test]
+async fn memory_reads_a_cache_hit_ratio() {
+    let s = Server::start(|_| {
+        ok(&json!({ "session": { "path": "p", "model": "m", "turns": 1, "window": 2, "current": 1, "peak": 1, "prompts": [],
+            "cache": { "read": 93, "write": 0, "fresh": 7, "hit": 0.93 }, "cost": 0.1, "started": "now" },
+            "compaction": null, "budgets": null, "harness": null }))
+    })
+    .await;
+    let m = client(&s).memory().await.expect("decoded").expect("data");
+    assert!(m.session.expect("session").cache.hit > 0.9);
+}
+
+#[tokio::test]
+async fn an_unknown_personal_scope_is_read_and_never_sent() {
+    let s = Server::start(|_| {
+        ok(&json!({
+            "enabled": true, "aiExtract": false, "configured": true, "unlocked": false, "scope": "later",
+            "counts": null, "cuiConfigured": false, "cuiUnlocked": false, "legacyCuiInMain": 0
+        }))
+    })
+    .await;
+    let c = client(&s);
+    let status = c.personal().await.expect("status").expect("data");
+    assert_eq!(status.scope, PersonalScope::Unknown);
+    assert!(c.personal_graph(Some(status.scope)).await.is_err());
+    assert_eq!(s.paths(), ["/api/personal"]);
+}

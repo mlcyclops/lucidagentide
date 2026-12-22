@@ -849,3 +849,21 @@ async fn kgw_groom_commit_returns_counts_or_the_refusal() {
         ]
     );
 }
+
+#[tokio::test]
+async fn kb_page_reads_the_raw_duckdb_timestamp() {
+    let s = Server::start(|_| {
+        Reply::Json(200, json!({ "ok": true, "data": {
+            "page_id": "p", "kind": "concept", "slug": "s", "title": "T", "body_md": "b",
+            "trust_label": "trusted", "classification": "u",
+            "created_at": { "micros": 1_797_888_427_327_827_i64 }, "updated_at": { "micros": 0 } } }))
+    })
+    .await;
+    let p = client(&s)
+        .kb_page("k", "p")
+        .await
+        .expect("answered")
+        .expect("data");
+    assert_eq!(p.created_at, "2026-12-21T21:27:07.327Z");
+    assert_eq!(p.updated_at, "1970-01-01T00:00:00.000Z");
+}

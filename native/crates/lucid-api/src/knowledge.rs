@@ -130,7 +130,7 @@ pub enum KbRetrieveMode {
     /// Both.
     Hybrid,
     /// A mode this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -180,6 +180,45 @@ pub struct KbRetrieveResultView {
     pub wrapped: String,
 }
 
+/// A KB time. Most routes send the raw `DuckDB` `TIMESTAMP`, which arrives as `{ "micros": n }` since the epoch;
+/// the graph snapshot sends text. Both come out as text.
+fn timestamp<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wire {
+        Text(String),
+        Micros { micros: i64 },
+    }
+    Ok(match Wire::deserialize(d)? {
+        Wire::Text(s) => s,
+        Wire::Micros { micros } => iso_utc(micros),
+    })
+}
+
+/// Microseconds since the Unix epoch as ISO 8601 UTC, to the millisecond.
+fn iso_utc(micros: i64) -> String {
+    let millis = micros.div_euclid(1000);
+    let secs = millis.div_euclid(1000);
+    let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        sod / 3600,
+        sod / 60 % 60,
+        sod % 60,
+        millis.rem_euclid(1000)
+    )
+}
+
 /// One compiled page (`GET /api/kb/page`'s `data`). Wire fields are `snake_case`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
@@ -199,8 +238,10 @@ pub struct KbPageView {
     /// Classification.
     pub classification: String,
     /// Created, ISO 8601.
+    #[serde(deserialize_with = "timestamp")]
     pub created_at: String,
     /// Updated, ISO 8601.
+    #[serde(deserialize_with = "timestamp")]
     pub updated_at: String,
 }
 
@@ -221,8 +262,10 @@ pub struct KbPageMetadataView {
     /// Classification.
     pub classification: String,
     /// Created, ISO 8601.
+    #[serde(deserialize_with = "timestamp")]
     pub created_at: String,
     /// Updated, ISO 8601.
+    #[serde(deserialize_with = "timestamp")]
     pub updated_at: String,
 }
 
@@ -776,7 +819,7 @@ pub enum CodeGraphLevel {
     /// The symbol graph.
     Symbol,
     /// A level this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -1322,7 +1365,7 @@ impl Client {
             .map_err(ApiError::from_reqwest)?;
         let status = res.status().as_u16();
         let body = res.bytes().await.map_err(ApiError::from_reqwest)?;
-        let j: ImportBody = serde_json::from_slice(&body).map_err(ApiError::Decode)?;
+        let j: ImportBody = crate::json::from_slice(&body).map_err(ApiError::Decode)?;
         if j.ok == Some(serde_json::Value::Bool(true))
             && let Some(world) = j.data.and_then(|d| d.world)
         {
@@ -1402,7 +1445,7 @@ pub enum DraftPageKind {
     /// An entity page.
     Entity,
     /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 
@@ -1505,7 +1548,7 @@ pub enum KgwAssetKind {
     /// A song or sound.
     Audio,
     /// A kind this client does not know. Sent back as `unknown`, which the engine refuses; never a panic.
-    #[serde(other)]
+    #[serde(other, rename = "\0unknown")]
     Unknown,
 }
 

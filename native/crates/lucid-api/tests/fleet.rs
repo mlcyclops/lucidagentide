@@ -349,3 +349,17 @@ fn probe_from_matches_the_typescript_goldens() {
         assert_eq!(probe_from(&health, &status), want, "{case}");
     }
 }
+
+#[test]
+fn a_tool_event_keeps_status_and_duration() {
+    let e = ChatEvent::from_value(
+        json!({ "type": "tool", "name": "bash", "detail": "d", "status": "failed", "elapsedMs": 12.0 }),
+    );
+    let ChatEvent::Tool(t) = e else {
+        panic!("not a tool event: {e:?}")
+    };
+    assert_eq!(
+        (t.status.as_deref(), t.elapsed_ms),
+        (Some("failed"), Some(12.0))
+    );
+}

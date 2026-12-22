@@ -1255,3 +1255,16 @@ async fn g6_vision_job_gate_and_unreachable() {
         Some("The DGX vision route did not answer.")
     );
 }
+
+#[tokio::test]
+async fn creator_models_under_lockdown_says_why() {
+    let s = Server::start(|_| {
+        Reply::Json(200, json!({ "ok": false, "error": "blocked by lockdown", "data": { "cui": { "allowed": false } } }))
+    })
+    .await;
+    let e = client(&s).creator_models().await;
+    assert!(
+        matches!(e, Err(ApiError::Refused(ref m)) if m == "blocked by lockdown"),
+        "{e:?}"
+    );
+}
