@@ -193,3 +193,6 @@ WORKSPACE-633: The success notice shows only after a recovery run (WORKSPACE-628
 WORKSPACE-634: The give-up notice shows only after a failed recovery run (WORKSPACE-628).
 WORKSPACE-635: The Submit report / Try again actions sit on the give-up notice (WORKSPACE-634).
 WORKSPACE-636: Startup incidents (unclean shutdown, leftover processes) are written by the Electron main process (desktop/main.ts:338); the others follow a recovery run (WORKSPACE-628).
+WORKSPACE-047: the agent reading an .html surfaces nothing; the read chip is folded into the turn summary, so no still can show the read apart from the later write.
+WORKSPACE-130: the "Checking whether the site is approved" message is replaced as soon as the local egress check returns, before a still can be taken.
+WORKSPACE-611: the Export button reads "Scanning..." only until the local engine answers, which is faster than a still can be taken.
