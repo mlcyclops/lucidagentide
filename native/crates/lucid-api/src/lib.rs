@@ -8,6 +8,21 @@
 //! `desktop/renderer/ndjson_stream.ts`; [`Chat`] holds the one-turn-at-a-time chat state of `bridge.ts`.
 //! `PORTING.md` maps every `bridge.ts` export to its Rust counterpart.
 
+// Route families of `bridge.ts`, one module each (PORTING.md). Their items are reached as `lucid_api::<family>::<Item>`.
+pub mod agents;
+pub mod app;
+pub mod creator;
+pub mod fleet;
+pub mod knowledge;
+pub mod personal;
+pub mod providers;
+pub mod remote;
+pub mod security;
+pub mod sessions;
+pub mod skills;
+pub mod voice;
+pub mod workspace;
+
 mod chat;
 mod client;
 mod error;
