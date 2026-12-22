@@ -75,7 +75,8 @@ fn data(body: &str) -> Option<Json> {
         return None;
     }
     let Json::Obj(m) = &mut v else { return None };
-    let i = m.iter().position(|(k, _)| k == "data")?;
+    // The last duplicate wins, as `JSON.parse` and `Json::get` read it.
+    let i = m.iter().rposition(|(k, _)| k == "data")?;
     Some(m.swap_remove(i).1)
 }
 

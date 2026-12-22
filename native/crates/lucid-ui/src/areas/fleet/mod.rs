@@ -21,7 +21,7 @@ use std::time::Duration;
 use egui::Ui;
 
 use super::{Area, AreaCtx, AreaId, EngineCall};
-use model::boards::{BoardsView, EVERYTHING};
+use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
 /// `POLL_MS`: the status poll.
@@ -107,7 +107,11 @@ impl FleetArea {
                     let mut i = lock(&inbox);
                     i.status_pending = false;
                     match r.ok().as_deref().and_then(wire::parse_status) {
-                        Some(st) => i.status = Some(st),
+                        // Arrival order wins: a success clears an older failure not yet landed.
+                        Some(st) => {
+                            i.status = Some(st);
+                            i.status_failed = false;
+                        }
                         None => i.status_failed = true,
                     }
                 }),
@@ -119,6 +123,12 @@ impl FleetArea {
     fn land(&mut self) {
         let mut i = lock(&self.inbox);
         if let Some(b) = i.boards.take() {
+            // `setBoards`: a shown board that is gone (deleted elsewhere) falls back to Everything.
+            if self.fleet.current != EVERYTHING
+                && find_board(Some(&b), &self.fleet.current).is_none()
+            {
+                EVERYTHING.clone_into(&mut self.fleet.current);
+            }
             self.fleet.boards = Some(b);
         }
         if let Some(st) = i.status.take() {

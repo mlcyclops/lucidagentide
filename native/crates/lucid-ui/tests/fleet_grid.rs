@@ -22,6 +22,7 @@ const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 const POPULATED: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_populated.json");
 const EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_empty.json");
 const BOARDS_TWO: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_two.json");
+const BOARDS_ONLY_OPS: &str = r#"{"ok":true,"data":{"v":1,"next":3,"boards":[{"id":"b2","name":"Ops","agents":[],"layout":"side"}],"everything":{"layout":"side"}}}"#;
 const BOARDS_NONE: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
 
 /// Answers each GET from a fixed table, synchronously, and records the paths asked.
@@ -176,9 +177,46 @@ fn fleet_offline_lucid_light_narrow() {
 
 #[test]
 fn fleet_polls_both_routes_once_per_interval() {
-    let h = harness("lucid-dark", WIDE, Some(POPULATED), BOARDS_NONE);
+    let mut h = harness("lucid-dark", WIDE, Some(POPULATED), BOARDS_NONE);
+    let asked = || h.state().engine.asked.lock().expect("lock").clone();
+    assert_eq!(asked(), ["/api/fleet/boards", "/api/fleet/status"]);
+    // 40 steps of 0.25 s are 10 s: four status polls (2.5 s) and at most one boards read
+    // (10 s), never one per frame.
+    for _ in 0..40 {
+        h.step();
+    }
     let asked = h.state().engine.asked.lock().expect("lock").clone();
-    assert_eq!(asked, ["/api/fleet/boards", "/api/fleet/status"]);
+    let n = |p: &str| asked.iter().filter(|a| *a == p).count();
+    assert_eq!(n("/api/fleet/status"), 1 + 4, "{asked:?}");
+    assert!(n("/api/fleet/boards") <= 2, "{asked:?}");
+}
+
+#[test]
+fn fleet_gone_board_falls_back_to_everything() {
+    let mut h = harness("lucid-dark", WIDE, Some(POPULATED), BOARDS_TWO);
+    h.get_by_label("Backend").click();
+    h.run();
+    assert_eq!(h.query_all_by_label("Send to this agent").count(), 2);
+    h.state_mut().engine.boards = BOARDS_ONLY_OPS;
+    // Boards are read every 10 s; each step is 0.25 s.
+    for _ in 0..41 {
+        h.step();
+    }
+    assert!(h.query_by_label("Backend").is_none(), "boards reloaded");
+    assert_eq!(h.query_all_by_label("Send to this agent").count(), 6);
+}
+
+#[test]
+fn fleet_comes_back_online_after_offline() {
+    // The engine fails first, then answers: the next poll clears "fleet offline".
+    let mut h = harness("lucid-dark", WIDE, None, BOARDS_NONE);
+    h.get_by_label("fleet offline");
+    h.state_mut().engine.status = Some(POPULATED);
+    for _ in 0..11 {
+        h.step();
+    }
+    assert!(h.query_by_label("fleet offline").is_none());
+    h.get_by_label("6 agents");
 }
 
 #[test]

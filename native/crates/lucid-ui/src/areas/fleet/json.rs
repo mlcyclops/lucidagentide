@@ -220,11 +220,29 @@ impl Parser<'_> {
         let h = self
             .s
             .get(self.i..self.i + 4)
+            .filter(|b| b.iter().all(u8::is_ascii_hexdigit))
             .and_then(|b| std::str::from_utf8(b).ok())
             .and_then(|t| u32::from_str_radix(t, 16).ok())
             .ok_or(self.err("four hex digits"))?;
         self.i += 4;
         Ok(h)
+    }
+
+    /// After a high surrogate `hi`, takes a following `\\uXXXX` low surrogate and returns it;
+    /// anything else is left for the caller to read on its own.
+    fn low_surrogate_after(&mut self, hi: u32) -> Option<u32> {
+        if !(0xD800..0xDC00).contains(&hi) || !self.s[self.i..].starts_with(b"\\u") {
+            return None;
+        }
+        let save = self.i;
+        self.i += 2;
+        match self.hex4() {
+            Ok(lo) if (0xDC00..0xE000).contains(&lo) => Some(lo),
+            _ => {
+                self.i = save;
+                None
+            }
+        }
     }
 
     fn string(&mut self) -> Result<String, JsonError> {
@@ -258,12 +276,12 @@ impl Parser<'_> {
                         b't' => out.push('\t'),
                         b'u' => {
                             let hi = self.hex4()?;
-                            let cp = if (0xD800..0xDC00).contains(&hi) && self.eat("\\u") {
-                                let lo = self.hex4()?;
-                                0x10000 + ((hi - 0xD800) << 10) + (lo.wrapping_sub(0xDC00) & 0x3FF)
-                            } else {
-                                hi
+                            let cp = match self.low_surrogate_after(hi) {
+                                Some(lo) => 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00),
+                                None => hi,
                             };
+                            // PORT-QUIRK: `JSON.parse` keeps a lone surrogate; a Rust `String`
+                            // cannot hold one, so it reads as U+FFFD.
                             out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
                         }
                         _ => return Err(self.err("a known escape")),
@@ -303,6 +321,21 @@ mod tests {
     fn unescapes_strings_and_surrogates() {
         let v = Json::parse(r#""a\"b\\c\n\u00e9\ud83d\ude00/""#).expect("ok");
         assert_eq!(v.as_str(), Some("a\"b\\c\n\u{e9}\u{1F600}/"));
+    }
+
+    #[test]
+    fn hex_escapes_need_four_hex_digits() {
+        assert!(Json::parse(r#""\u+0FF""#).is_err());
+        assert!(Json::parse(r#""\u0 41""#).is_err());
+        assert_eq!(Json::parse(r#""\u0041""#).expect("ok").as_str(), Some("A"));
+    }
+
+    #[test]
+    fn unpaired_surrogates_read_as_replacement() {
+        let v = Json::parse(r#""\ud83d\u0041|\ud83dx|\ude00""#).expect("ok");
+        assert_eq!(v.as_str(), Some("\u{FFFD}A|\u{FFFD}x|\u{FFFD}"));
+        let v = Json::parse(r#""\ud83d\ud83d\ude00""#).expect("ok");
+        assert_eq!(v.as_str(), Some("\u{FFFD}\u{1F600}"));
     }
 
     #[test]
