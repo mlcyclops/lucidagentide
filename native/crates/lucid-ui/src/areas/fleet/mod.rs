@@ -56,6 +56,8 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// When the area was last drawn, to tell a return from another area.
+    drawn_at: Option<f64>,
 }
 
 #[derive(Debug, Default)]
@@ -150,6 +152,19 @@ impl Area for FleetArea {
             EVERYTHING.clone_into(&mut self.fleet.current);
         }
         let now = ui.input(|i| i.time);
+        // Back from another area: nothing polled meanwhile, so the last cards may be stale.
+        // Electron builds the dock fresh and shows no cards until a poll answers; do the same.
+        // A shown area repaints at least every POLL, so a longer gap means it was hidden.
+        if self
+            .fleet
+            .drawn_at
+            .is_some_and(|t| now - t > 2.0 * POLL.as_secs_f64())
+        {
+            self.fleet.last = None;
+            self.fleet.offline = false;
+            self.fleet.status_at = None;
+        }
+        self.fleet.drawn_at = Some(now);
         self.poll(now, ctx);
         self.land();
         ui.ctx().request_repaint_after(POLL);

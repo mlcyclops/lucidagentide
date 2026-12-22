@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
 use egui_kittest::kittest::Queryable;
-use egui_kittest::{Harness, SnapshotOptions};
+use egui_kittest::{Harness, OsThreshold, SnapshotOptions};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
 };
@@ -58,6 +58,8 @@ struct State {
     engine: FakeEngine,
     palette: &'static Palette,
     applied: bool,
+    /// Another area is shown: the fleet area is not drawn.
+    hidden: bool,
 }
 
 fn harness(
@@ -76,6 +78,7 @@ fn harness(
         },
         palette,
         applied: false,
+        hidden: false,
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
@@ -90,13 +93,20 @@ fn harness(
                 .inner_margin(12)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    s.area.ui(ui, &ctx);
+                    if !s.hidden {
+                        s.area.ui(ui, &ctx);
+                    }
                 });
         },
         state,
     );
     h.run();
     h
+}
+
+/// Windows rasterizes a few pixels differently (#950 review); Linux CI stays exact.
+fn snapshot_opts() -> SnapshotOptions {
+    SnapshotOptions::new().max_failed_pixels(OsThreshold::new(0).windows(256))
 }
 
 fn evidence(
@@ -110,7 +120,7 @@ fn evidence(
     let name = format!("FLEET-{row}-after-{theme_id}-{tag}");
     let mut h = harness(theme_id, size, status, boards);
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
-    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+    h.snapshot_options(&name, &snapshot_opts().output_path(out));
     let report = audit_harness(&h);
     assert!(report.is_clean(), "{name}: {report:?}");
 }
@@ -246,7 +256,7 @@ fn fleet_board_tab_filters_and_says_when_empty() {
     assert!(report.is_clean(), "board-empty: {report:?}");
     h.snapshot_options(
         "FLEET-020-after-lucid-dark-wide",
-        &SnapshotOptions::new().output_path(concat!(
+        &snapshot_opts().output_path(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../docs/parity/evidence"
         )),
@@ -262,4 +272,30 @@ fn fleet_offline_keeps_header_only() {
         h.query_by_label_contains("No agents yet").is_none(),
         "the TS paints no empty text when the first poll fails"
     );
+}
+
+#[test]
+fn fleet_board_keeps_grid_order() {
+    // Backend lists lane-4 before lane-1; the grid order (engine order) wins.
+    let mut h = harness("lucid-dark", WIDE, Some(POPULATED), BOARDS_TWO);
+    h.get_by_label("Backend").click();
+    h.run();
+    let api = h.get_by_label("api-server").rect();
+    let mig = h.get_by_label("migrations").rect();
+    assert!(api.left() < mig.left(), "lane-1 first: {api:?} {mig:?}");
+}
+
+#[test]
+fn fleet_return_shows_no_stale_cards() {
+    let mut h = harness("lucid-dark", WIDE, Some(POPULATED), BOARDS_NONE);
+    assert_eq!(h.query_all_by_label("Send to this agent").count(), 6);
+    h.state_mut().hidden = true;
+    h.state_mut().engine.status = None;
+    for _ in 0..40 {
+        h.step();
+    }
+    h.state_mut().hidden = false;
+    h.step();
+    h.get_by_label("fleet offline");
+    assert_eq!(h.query_all_by_label("Send to this agent").count(), 0);
 }

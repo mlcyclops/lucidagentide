@@ -218,10 +218,10 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
     let Some(st) = &f.last else { return };
     let keys: Vec<&str> = live.iter().map(|a| a.key.as_str()).collect();
     let board = find_board(f.boards.as_ref(), &f.current);
-    let shown: Vec<&Lane> = agents_on(board, &keys)
-        .iter()
-        .filter_map(|k| st.lanes.iter().find(|l| &l.id == k))
-        .collect();
+    // The board decides which cards show, the grid order decides where (`applyOrder` filters
+    // `layout.order` by the shown set), so cards never follow the board's own order.
+    let on = agents_on(board, &keys);
+    let shown: Vec<&Lane> = st.lanes.iter().filter(|l| on.contains(&l.id)).collect();
     let empty = if st.lanes.is_empty() {
         Some(EMPTY_NONE)
     } else if board.is_some() && shown.is_empty() {
