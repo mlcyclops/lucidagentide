@@ -297,11 +297,13 @@ impl EngineRun {
         let self_pid = std::process::id();
         let mut procs = SystemProcesses::new(p, std::env::var("SystemRoot").ok());
         let ledger_path = run_ledger_path(&l.user_data);
-        // Startup recovery (desktop/main.ts:296): a run that died leaves its engine tree behind.
+        // Startup recovery (desktop/main.ts:296): a run that died leaves its engine tree behind. A
+        // run that still lives (this app without its instance lock, or one that is closing) uses its engine.
         if let PreviousRun::Unclean(prev) =
             assess_previous_run(read_ledger_text(&ledger_path).as_deref(), self_pid)
             && let Some(engine) = prev.engine.as_ref()
             && let Ok(rows) = procs.list(None)
+            && !prev.main_is_running(&rows)
         {
             let plan = plan_leftovers(&rows, Some(engine), self_pid, p, None);
             let rows: Vec<_> = plan.targets.into_iter().map(|t| t.row).collect();
@@ -506,6 +508,10 @@ pub(crate) const LIVENESS_EVERY: Duration = Duration::from_millis(500);
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
+    use lucid_shell::engine::reaper::{ProcRow, engine_record_from_probe};
+
     use super::*;
 
     #[test]
@@ -622,11 +628,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A launch whose engine program does not exist fails honestly, with the reason.
-    #[test]
-    fn missing_engine_program_fails_with_its_reason() {
-        let root = std::env::temp_dir().join(format!("lucid-app-no-engine-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+    /// A launch under `root` whose engine program does not exist.
+    fn no_engine(root: &Path) -> Launch {
+        let _ = std::fs::remove_dir_all(root);
         let mut l = Launch {
             repo: root.join("repo"),
             user_data: root.join("data"),
@@ -642,6 +646,124 @@ mod tests {
             host_exe: root.join("lucid-app"),
         };
         l.identity_port = f64::from(l.port);
+        l
+    }
+
+    /// A process that does nothing for a minute, stopped on drop. It is not a child of the test,
+    /// because the startup recovery never touches its own process tree.
+    struct Idle(u32);
+
+    impl Idle {
+        fn start() -> Self {
+            let mut c = if cfg!(windows) {
+                let mut c = Command::new("powershell");
+                c.args([
+                    "-NoProfile",
+                    "-Command",
+                    "(Start-Process ping '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru).Id",
+                ]);
+                c
+            } else {
+                let mut c = Command::new("sh");
+                c.args(["-c", "sleep 60 >/dev/null 2>&1 & echo $!"]);
+                c
+            };
+            let out = c.output().expect("idle process");
+            let pid = String::from_utf8_lossy(&out.stdout).trim().parse();
+            Self(pid.expect("pid"))
+        }
+
+        fn row(&self) -> Option<ProcRow> {
+            processes()
+                .into_iter()
+                .find(|r| r.pid.total_cmp(&f64::from(self.0)).is_eq())
+        }
+
+        fn runs(&self) -> bool {
+            self.row().is_some()
+        }
+
+        fn stop(&self) {
+            let pid = self.0.to_string();
+            let _ = if cfg!(windows) {
+                Command::new("taskkill").args(["/F", "/PID", &pid]).output()
+            } else {
+                Command::new("kill").args(["-9", &pid]).output()
+            };
+            for _ in 0..50 {
+                if !self.runs() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    impl Drop for Idle {
+        fn drop(&mut self) {
+            if self.runs() {
+                self.stop();
+            }
+        }
+    }
+
+    fn processes() -> Vec<ProcRow> {
+        SystemProcesses::new(platform(), std::env::var("SystemRoot").ok())
+            .list(None)
+            .expect("process list")
+    }
+
+    /// The unclean ledger of a run with this main process and this engine.
+    fn ledger_of(main: &Idle, engine: &Idle) -> RunLedger {
+        let row = engine.row();
+        let record =
+            engine_record_from_probe(platform(), engine.0, row.as_ref(), "sleep", epoch_ms());
+        RunLedger::fresh(main.0, epoch_ms(), 1, "x").with_engine(Some(record))
+    }
+
+    /// Electron and this app may run side by side: neither may take the other for a crashed run.
+    #[test]
+    fn start_leaves_an_open_electron_app_and_its_ledger_alone() {
+        let root = std::env::temp_dir().join(format!("lucid-app-beside-{}", std::process::id()));
+        let l = no_engine(&root);
+        let (main, engine) = (Idle::start(), Idle::start());
+        std::fs::create_dir_all(&l.user_data).expect("data");
+        let electron = l.user_data.join("run-state.json");
+        assert!(write_ledger(&electron, &ledger_of(&main, &engine)));
+        let before = read_ledger_text(&electron);
+        let (mut run, _client) = EngineRun::start(&l).expect("start");
+        assert!(engine.runs(), "the open app lost its engine");
+        assert!(run.end());
+        assert_eq!(read_ledger_text(&electron), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// This app without its instance lock, or a run that is still closing.
+    #[test]
+    fn start_stops_the_engine_of_a_dead_run_only() {
+        let root = std::env::temp_dir().join(format!("lucid-app-reap-{}", std::process::id()));
+        let l = no_engine(&root);
+        let (main, engine) = (Idle::start(), Idle::start());
+        std::fs::create_dir_all(&l.user_data).expect("data");
+        let ledger = ledger_of(&main, &engine);
+        assert!(write_ledger(&run_ledger_path(&l.user_data), &ledger));
+        let (mut run, _client) = EngineRun::start(&l).expect("start");
+        assert!(engine.runs(), "the live run lost its engine");
+        assert!(run.end());
+
+        main.stop();
+        assert!(write_ledger(&run_ledger_path(&l.user_data), &ledger));
+        let (mut run, _client) = EngineRun::start(&l).expect("start");
+        assert!(!engine.runs(), "the dead run's engine is still there");
+        assert!(run.end());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A launch whose engine program does not exist fails honestly, with the reason.
+    #[test]
+    fn missing_engine_program_fails_with_its_reason() {
+        let root = std::env::temp_dir().join(format!("lucid-app-no-engine-{}", std::process::id()));
+        let l = no_engine(&root);
         let (run, _client) = EngineRun::start(&l).expect("start");
         let run = Mutex::new(run);
         let why = EngineRun::wait_ready(&run, &AtomicBool::new(false)).expect_err("must fail");

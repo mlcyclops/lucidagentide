@@ -33,8 +33,8 @@ mod settings;
 pub mod stream_end;
 
 pub use chat::{
-    CancelReply, Chat, ImageInput, PermissionReply, SendPrompt, ShareCounts, TurnSnapshot,
-    TurnStatus,
+    CancelReply, Chat, ChatStop, ChatTurn, ImageInput, PermissionReply, SendPrompt, ShareCounts,
+    TurnSnapshot, TurnStatus,
 };
 pub use client::{Client, TOKEN_HEADER};
 pub use error::ApiError;

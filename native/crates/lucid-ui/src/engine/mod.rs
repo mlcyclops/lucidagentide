@@ -122,50 +122,42 @@ impl Engine for ApiEngine {
 
     fn stream(&self, call: StreamCall) -> EngineStream {
         let (stream, sink) = EngineStream::new();
-        let chat = self.chat.clone();
         let repaint = Arc::clone(&self.repaint);
-        let on_event = {
-            let sink = sink.clone();
-            let repaint = Arc::clone(&repaint);
-            move |ev| {
-                sink.push(ev);
-                repaint();
-            }
+        // Registered here, not on the runtime, so turns follow the order of the clicks and a Stop
+        // right after Send stops this turn.
+        let turn = match call {
+            StreamCall::Send(p) => self.chat.begin_prompt(&p),
+            StreamCall::Attach { turn_id } => match self.chat.begin_attach(turn_id.as_deref()) {
+                Ok(turn) => turn,
+                Err(e) => {
+                    // No turn: Stop on this stream has nothing to cancel.
+                    sink.finish(Err(failed(&e)));
+                    repaint();
+                    return stream;
+                }
+            },
         };
-        // `readChat` registers the turn before its fetch, so a Stop right after Send stops that
-        // turn. `Chat::read` registers on its first poll: the cancel waits for that poll.
-        let (registered, on_registered) = tokio::sync::oneshot::channel::<()>();
-        let cancel_chat = self.chat.clone();
+        let stop = turn.stop();
         // A handle, not the runtime: the hook may be dropped on a runtime thread.
         let rt = self.rt.handle().clone();
         sink.on_cancel(move || {
-            // `Chat::cancel` ends the read at once, then asks the engine to stop the same turn.
+            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn.
             // CANCEL SEAM: a Stop the engine does not confirm (409, timeout) is not reported to
             // the area yet; `cancelChat` throws "Stop was not confirmed" there.
             rt.spawn(async move {
-                let _ = on_registered.await;
-                let _ = cancel_chat.cancel().await;
+                let _ = stop.cancel().await;
             });
         });
         self.rt.spawn(async move {
-            let mut read: std::pin::Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send>> =
-                match call {
-                    StreamCall::Send(p) => {
-                        Box::pin(async move { chat.send_prompt(&p, on_event).await })
-                    }
-                    StreamCall::Attach { turn_id } => {
-                        Box::pin(async move { chat.attach(turn_id.as_deref(), on_event).await })
-                    }
-                };
-            let mut registered = Some(registered);
-            let r = std::future::poll_fn(|cx| {
-                let p = read.as_mut().poll(cx);
-                if let Some(tx) = registered.take() {
-                    let _ = tx.send(());
+            let on_event = {
+                let sink = sink.clone();
+                let repaint = Arc::clone(&repaint);
+                move |ev| {
+                    sink.push(ev);
+                    repaint();
                 }
-                p
-            })
-            .await;
+            };
+            let r = turn.read(on_event).await;
             sink.finish(r.map_err(|e| failed(&e)));
             repaint();
         });
@@ -317,6 +309,82 @@ mod tests {
         assert_eq!(tokens, "Hello");
         let raw = req.recv_timeout(Duration::from_secs(10)).expect("request");
         assert!(raw.starts_with("POST /api/chat "), "{raw}");
+    }
+
+    /// Runs `stream` to its end.
+    fn drain(s: &EngineStream) {
+        for _ in 0..500 {
+            if matches!(s.poll().last(), Some(StreamItem::End(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the stream did not end");
+    }
+
+    /// Answers every request with a finished turn and logs it.
+    fn serve_turns() -> (u16, mpsc::Receiver<String>) {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.expect("accept");
+                let mut buf = vec![0_u8; 8192];
+                let mut req = String::new();
+                // The bodies here end with the JSON object.
+                while !req.ends_with('}') {
+                    let n = s.read(&mut buf).expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    req.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+                let body = "{\"type\":\"done\",\"text\":\"ok\"}\n";
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                if tx.send(req).is_err() {
+                    return;
+                }
+            }
+        });
+        (port, rx)
+    }
+
+    fn body(raw: &str) -> serde_json::Value {
+        let (_, body) = raw.split_once("\r\n\r\n").expect("body");
+        serde_json::from_str(body).expect("json")
+    }
+
+    #[test]
+    fn stop_on_an_old_turn_names_that_turn_and_not_the_current_one() {
+        let (port, req) = serve_turns();
+        let next = || req.recv_timeout(Duration::from_secs(10)).expect("request");
+        let (e, _) = engine(port);
+        let a = e.stream(StreamCall::Send(lucid_api::SendPrompt::new("a")));
+        drain(&a);
+        let first = body(&next());
+        let b = e.stream(StreamCall::Send(lucid_api::SendPrompt::new("b")));
+        drain(&b);
+        let second = body(&next());
+        assert_ne!(first["requestId"], second["requestId"]);
+        a.cancel();
+        let stop = next();
+        assert!(stop.starts_with("POST /api/chat/cancel "), "{stop}");
+        assert_eq!(body(&stop)["requestId"], first["requestId"]);
+    }
+
+    #[test]
+    fn stop_on_an_attach_without_a_turn_sends_nothing() {
+        let (port, req) = serve_turns();
+        let (e, _) = engine(port);
+        let s = e.stream(StreamCall::Attach { turn_id: None });
+        drain(&s);
+        s.cancel();
+        assert!(req.recv_timeout(Duration::from_millis(500)).is_err());
     }
 
     #[test]
