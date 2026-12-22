@@ -662,6 +662,8 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - Headroom: refuse a new agent only after CPU or memory held at 90%+ for 30 s (FLEET-345); header HUD shows the held-time chip (FLEET-018).
 - Board name rules: empty refused, 40 chars max, new board takes lowest free "Board N" (FLEET-684, FLEET-685). "Everything" is a virtual board (FLEET-681).
 - Quirks to keep: any TS behavior that looks wrong (stale optimistic staged chip until next poll FLEET-741, busy decided from the lane's own status word FLEET-739) is ported as is with `// PORT-QUIRK:`.
+- Take over, "Move it now" (`stopMainTurn`): POST `/api/chat/cancel` (it ends a goal loop too), then GET `/api/session/busy` until Main is idle (40 reads, 250 ms apart), then POST `/api/workspace`. A failed cancel or a Main that stays busy moves nothing and shows FLEET-492. Handing Main's session to a lane is not ported yet.
+- Change folder: a form whose change still runs is kept until the answer landed, also when another form opens, its tile goes away or the rail shows metrics. A result that lands off screen updates the Agent and shows as a toast.
 - localStorage keys `lucid.fleetDock.v1` and `lucid.fleetLayout.v1` (FLEET-003) map to the shell's persisted UI state.
 
 ## PR1 as built (grid read side)

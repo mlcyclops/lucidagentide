@@ -29,11 +29,23 @@ const BUSY_MOVE: &str = r#"{"ok":false,"error":"Stop the Fleet lane in this fold
 const DONE_COPY: &str = r#"{"ok":true,"data":{"path":"/home/alex/projects/api-copy","mode":"copy","files":["AGENTS.md"],"unchanged":[],"worktrees":"dropped","removedOld":false,"mainMoved":false,"jobsMoved":0,"sessionsMoved":0}}"#;
 const PROGRESS: &str = r#"{"ok":true,"data":[{"from":"/home/alex/projects/api/","to":"/x","mode":"copy","phase":"copying","files":1234,"bytes":5000000,"totalFiles":98765,"totalBytes":3221225472,"cancellable":true}]}"#;
 
+/// How the engine answers Stop on a folder change.
+#[derive(Debug, Default, Clone, Copy)]
+enum Cancel {
+    #[default]
+    Taken,
+    /// It had nothing it could stop.
+    Refused,
+    /// The request failed.
+    Offline,
+}
+
 /// Answers from a table; a POST to the folder route never answers while `hold` is set.
 #[derive(Debug, Default)]
 struct FakeEngine {
     folder_reply: Option<&'static str>,
     hold: bool,
+    cancel: Cancel,
     asked: Arc<Mutex<Vec<(Method, String, String)>>>,
 }
 
@@ -48,7 +60,11 @@ impl Engine for FakeEngine {
             "/api/fleet/status" => Some(STARTING),
             "/api/fleet/boards" => Some(BOARDS_NONE),
             "/api/agents/folder/progress" => Some(PROGRESS),
-            "/api/agents/folder/cancel" => Some(r#"{"ok":true,"data":{"cancelled":true}}"#),
+            "/api/agents/folder/cancel" => match self.cancel {
+                Cancel::Taken => Some(r#"{"ok":true,"data":{"cancelled":true}}"#),
+                Cancel::Refused => Some(r#"{"ok":true,"data":{"cancelled":false}}"#),
+                Cancel::Offline => None,
+            },
             // Held: the change is still running, so no answer comes.
             "/api/agents/folder" if self.hold => return,
             "/api/agents/folder" => self.folder_reply,
@@ -372,6 +388,61 @@ fn folder_stop_posts_cancel_while_cancellable() {
         .find(|a| a.1 == "/api/agents/folder/cancel")
         .expect("cancel");
     assert_eq!(cancel.2, r#"{"from":"/home/alex/projects/api"}"#);
+}
+
+#[test]
+fn folder_stop_can_be_pressed_again_when_it_was_not_taken() {
+    for (cancel, posts) in [
+        (Cancel::Refused, 2),
+        (Cancel::Offline, 2),
+        // A Stop that was taken stays disabled until the change answers.
+        (Cancel::Taken, 1),
+    ] {
+        let engine = FakeEngine {
+            hold: true,
+            cancel,
+            ..FakeEngine::default()
+        };
+        let mut h = harness("lucid-dark", WIDE, folder(), engine);
+        if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+            f.set(FolderMode::Copy, "/y");
+        }
+        h.run_steps(6);
+        h.get_all_by_label("Copy").last().expect("go").click();
+        h.run_steps(6);
+        for _ in 0..2 {
+            h.get_by_label("Stop").click();
+            h.run_steps(6);
+        }
+        let asked = h.state().engine.asked.lock().expect("lock").clone();
+        let sent = asked
+            .iter()
+            .filter(|a| a.1 == "/api/agents/folder/cancel")
+            .count();
+        assert_eq!(sent, posts, "{cancel:?}");
+    }
+}
+
+#[test]
+fn folder_progress_shows_for_a_path_with_double_separators() {
+    // The engine reports the folder as `/home/alex/projects/api/`.
+    let screen = Screen::Folder(
+        Box::new(FolderForm::new("/home/alex//projects/api", "api-server")),
+        FolderOutcome::Open,
+    );
+    let engine = FakeEngine {
+        hold: true,
+        ..FakeEngine::default()
+    };
+    let mut h = harness("lucid-dark", WIDE, screen, engine);
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Copy, "/y");
+    }
+    h.run_steps(6);
+    h.get_all_by_label("Copy").last().expect("go").click();
+    h.run_steps(6);
+    h.get_by_label("Copying 1,234 of 98,765 files (4.8 MB of 3.0 GB)...");
+    h.get_by_label("Stop");
 }
 
 #[test]

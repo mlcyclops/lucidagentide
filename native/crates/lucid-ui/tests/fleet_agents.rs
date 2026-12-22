@@ -7,9 +7,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use egui::accesskit::Role;
 use egui::{Id, Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
+use lucid_ui::areas::fleet::activate::takeover::{ALREADY_MOVING, STOP_FAILED};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
 };
@@ -31,20 +33,50 @@ const SPAWN_REFUSED: &str =
     include_str!("../../../fixtures/lucid-ui/fleet/agents/spawn_refused.json");
 /// `/api/agents/folder` after a Move of the api Agent.
 const FOLDER_MOVED: &str = r#"{"ok":true,"data":{"path":"/home/alex/projects/api-moved","mode":"move","files":[],"unchanged":[],"worktrees":null,"removedOld":true,"mainMoved":false,"jobsMoved":0,"sessionsMoved":0}}"#;
+const CANCELLED: &str = r#"{"ok":true,"data":{"cancelled":true}}"#;
+
+/// What canceling Main's turn does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    /// Main goes idle on the third busy read after it.
+    Works,
+    /// The cancel is taken, but Main stays busy.
+    Ignored,
+    /// The cancel request fails; the turn ends on its own by the third busy read.
+    Fails,
+}
 
 /// Answers each route from a fixed table, synchronously, and records every call.
 struct FakeEngine {
     status: &'static str,
     calls: Arc<Mutex<Vec<EngineCall>>>,
-    /// While true, status polls wait here unanswered.
+    /// While true, status polls wait in `held` unanswered.
     hold_status: bool,
+    /// While true, a folder change waits in `held` unanswered.
+    hold_folder: bool,
     held: Mutex<Vec<EngineReply>>,
     /// What `GET /api/workspace` answers.
     workspace: &'static str,
-    /// Main answers idle instead of mid-turn.
-    main_idle: bool,
+    /// Main answers idle whether or not its turn was canceled.
+    idle: bool,
     /// A spawn answers with a new lane instead of a refusal.
     spawn_ok: bool,
+    stop: Stop,
+}
+
+impl FakeEngine {
+    /// Whether Main's turn is over, counting the busy read being answered.
+    fn main_idle(&self) -> bool {
+        let calls = self.calls.lock().expect("lock");
+        let Some(cancel) = calls.iter().rposition(|c| c.path == "/api/chat/cancel") else {
+            return false;
+        };
+        let reads = calls[cancel..]
+            .iter()
+            .filter(|c| c.path == "/api/session/busy")
+            .count();
+        self.stop != Stop::Ignored && reads >= 3
+    }
 }
 
 impl std::fmt::Debug for FakeEngine {
@@ -56,7 +88,12 @@ impl std::fmt::Debug for FakeEngine {
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("lock").push(call.clone());
-        if self.hold_status && call.path == "/api/fleet/status" {
+        let hold = match call.path.as_str() {
+            "/api/fleet/status" => self.hold_status,
+            "/api/agents/folder" => self.hold_folder,
+            _ => false,
+        };
+        if hold {
             self.held.lock().expect("lock").push(reply);
             return;
         }
@@ -64,13 +101,14 @@ impl Engine for FakeEngine {
             (Method::Get, "/api/fleet/status") => self.status,
             (Method::Get, "/api/fleet/boards") => BOARDS,
             (Method::Get, "/api/workspace") => self.workspace,
-            (Method::Get, "/api/session/busy") if self.main_idle => IDLE,
+            // The engine answers a bad path with the workspace it kept.
+            (Method::Post, "/api/workspace") => WORKSPACE,
+            (Method::Get, "/api/session/busy") if self.idle || self.main_idle() => IDLE,
             (Method::Get, "/api/session/busy") => BUSY,
+            (Method::Post, "/api/chat/cancel") if self.stop != Stop::Fails => CANCELLED,
             (Method::Post, "/api/fleet/spawn") if self.spawn_ok => SPAWN_OK,
             (Method::Post, "/api/fleet/spawn") => SPAWN_REFUSED,
             (Method::Post, "/api/agents/folder") => FOLDER_MOVED,
-            // The engine answers a bad path with the workspace it kept.
-            (Method::Post, "/api/workspace") => WORKSPACE,
             (_, other) => {
                 reply(Err(EngineError::Failed(format!("unexpected {other}"))));
                 return;
@@ -127,10 +165,12 @@ fn harness_with(
             status,
             calls: Arc::default(),
             hold_status: hold == Hold::Status,
+            hold_folder: false,
             held: Mutex::default(),
             workspace: WORKSPACE,
-            main_idle: false,
+            idle: false,
             spawn_ok: false,
+            stop: Stop::Works,
         },
         palette,
         applied: false,
@@ -389,20 +429,101 @@ fn agents_take_over_while_main_is_busy_asks_first() {
     h.get_by_label("Take over main composer").click();
     h.run_steps(3);
     h.get_by_label("Main is still working");
-    let moved = |h: &Harness<'static, State>| {
-        h.state()
-            .engine
-            .calls
-            .lock()
-            .expect("lock")
-            .iter()
-            .any(|c| c.method == Method::Post && c.path == "/api/workspace")
-    };
-    assert!(!moved(&h), "nothing moves before the answer");
+    assert!(
+        calls_to(&h, Method::Post, "/api/workspace").is_empty(),
+        "nothing moves before the answer"
+    );
     h.get_by_label("Move it now").click();
     h.run_steps(3);
-    assert!(moved(&h));
     assert!(h.query_by_label("Main is still working").is_none());
+}
+
+/// Where the calls to `path` sit in the engine's call log.
+fn calls_to(h: &Harness<'static, State>, method: Method, path: &str) -> Vec<usize> {
+    let calls = h.state().engine.calls.lock().expect("lock");
+    calls
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.method == method && c.path == path)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Take over by the web Agent while Main is busy, answered with "Move it now".
+fn move_it_now(h: &mut Harness<'static, State>) {
+    tile(h, "web").click();
+    h.run_steps(2);
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    h.get_by_label("Move it now").click();
+    // The user moves on while Main stops.
+    pointer_away(h);
+    h.run_steps(1);
+}
+
+#[test]
+fn agents_move_it_now_stops_main_and_waits_for_idle_before_the_move() {
+    let mut h = harness("lucid-dark", WIDE);
+    move_it_now(&mut h);
+    h.run_steps(12);
+    let cancel = calls_to(&h, Method::Post, "/api/chat/cancel");
+    let moved = calls_to(&h, Method::Post, "/api/workspace");
+    assert_eq!((cancel.len(), moved.len()), (1, 1), "one cancel, one move");
+    let reads = calls_to(&h, Method::Get, "/api/session/busy")
+        .into_iter()
+        .filter(|i| (cancel[0]..moved[0]).contains(i))
+        .count();
+    // The fake Main says idle on the third read after the cancel.
+    assert!(reads >= 3, "cancel, idle, then the move: {reads} reads");
+    let calls = h.state().engine.calls.lock().expect("lock");
+    assert_eq!(
+        calls[moved[0]].body.as_deref(),
+        Some(r#"{"path":"/home/alex/projects/web"}"#)
+    );
+}
+
+#[test]
+fn agents_move_it_now_moves_nothing_when_main_does_not_stop() {
+    for stop in [Stop::Fails, Stop::Ignored] {
+        let mut h = harness("lucid-dark", WIDE);
+        h.state_mut().engine.stop = stop;
+        move_it_now(&mut h);
+        // Longer than the 40 busy reads.
+        h.run_steps(100);
+        assert_eq!(calls_to(&h, Method::Post, "/api/chat/cancel").len(), 1);
+        assert!(
+            calls_to(&h, Method::Post, "/api/workspace").is_empty(),
+            "Main moved with its turn running"
+        );
+        h.get_by_label(STOP_FAILED);
+    }
+}
+
+#[test]
+fn agents_second_take_over_is_refused_while_main_is_being_stopped() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.state_mut().engine.stop = Stop::Ignored;
+    move_it_now(&mut h);
+    tile(&h, "notes").click();
+    h.run_steps(2);
+    h.get_by_label("Take over main composer").click();
+    pointer_away(&h);
+    h.run_steps(2);
+    h.get_by_label(ALREADY_MOVING);
+    assert_eq!(calls_to(&h, Method::Post, "/api/chat/cancel").len(), 1);
+}
+
+#[test]
+fn agents_take_over_of_mains_own_folder_does_not_restart_its_turn() {
+    let mut h = harness("lucid-dark", WIDE);
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    assert!(
+        calls_to(&h, Method::Post, "/api/workspace").is_empty(),
+        "Main already works there"
+    );
 }
 
 #[test]
@@ -420,13 +541,19 @@ fn agents_change_folder_opens_the_folder_form() {
     assert!(h.query_by_label("Point here").is_none());
 }
 
-#[test]
-fn agents_folder_move_relocates_the_agent() {
-    let mut h = harness("lucid-dark", WIDE);
-    module(&mut h);
+/// Opens the Change folder form of the Agent `name` from its tile.
+fn open_folder_form(h: &mut Harness<'static, State>, name: &str) {
+    tile(h, name).click();
     h.run_steps(2);
-    h.get_by_label("Change folder").click();
+    // An open form's heading has the same words as the module's button.
+    h.get_by_role_and_label(Role::Button, "Change folder")
+        .click();
     h.run_steps(3);
+}
+
+/// Starts a Move of the api Agent's folder in its Change folder form.
+fn start_move(h: &mut Harness<'static, State>) {
+    open_folder_form(h, "projects/api");
     h.get_by_label("Move").click();
     h.run_steps(2);
     let field = "New folder (LUCID makes it)";
@@ -441,8 +568,28 @@ fn agents_folder_move_relocates_the_agent() {
     h.run_steps(2);
     h.get_all_by_label("Move").last().expect("confirm").click();
     h.run_steps(4);
-    let doc = stored_doc(&h);
-    let doc: serde_json::Value = serde_json::from_str(&doc).expect("doc");
+}
+
+/// [`start_move`] on an engine that does not answer the change yet.
+fn start_slow_move() -> Harness<'static, State> {
+    let mut h = harness("lucid-dark", WIDE);
+    h.state_mut().engine.hold_folder = true;
+    start_move(&mut h);
+    h
+}
+
+/// The engine finishes the held folder change.
+fn finish_move(h: &Harness<'static, State>) {
+    let held = std::mem::take(&mut *h.state().engine.held.lock().expect("lock"));
+    assert_eq!(held.len(), 1, "the change waits for its answer");
+    for r in held {
+        r(Ok(FOLDER_MOVED.to_owned()));
+    }
+}
+
+/// The saved api Agent points to the folder's new place, and only there.
+fn assert_agent_moved(h: &Harness<'static, State>) {
+    let doc: serde_json::Value = serde_json::from_str(&stored_doc(h)).expect("doc");
     let ids: Vec<&str> = doc["agents"]
         .as_array()
         .expect("agents")
@@ -454,6 +601,84 @@ fn agents_folder_move_relocates_the_agent() {
         !ids.contains(&"/home/alex/projects/api"),
         "a move repoints: {ids:?}"
     );
+}
+
+#[test]
+fn agents_folder_move_relocates_the_agent() {
+    let mut h = harness("lucid-dark", WIDE);
+    start_move(&mut h);
+    assert_agent_moved(&h);
+    assert!(
+        h.query_by_label_contains("Moved.").is_some(),
+        "the result shows"
+    );
+}
+
+#[test]
+fn agents_running_move_lands_after_another_form_opened() {
+    let mut h = start_slow_move();
+    open_folder_form(&mut h, "web");
+    h.get_by_label("Point here");
+    finish_move(&h);
+    h.run_steps(3);
+    assert_agent_moved(&h);
+    let toasts = &h.state().toasts;
+    assert!(
+        toasts.iter().any(|t| t == "projects/api: Moved"),
+        "{toasts:?}"
+    );
+    h.get_by_label("Point here");
+}
+
+#[test]
+fn agents_running_move_gets_its_form_back() {
+    let mut h = start_slow_move();
+    open_folder_form(&mut h, "web");
+    open_folder_form(&mut h, "projects/api");
+    h.get_by_label("Moving the folder...");
+    assert!(
+        h.query_by_label("Point here").is_none(),
+        "no second change while one runs"
+    );
+    finish_move(&h);
+    h.run_steps(3);
+    assert_agent_moved(&h);
+}
+
+#[test]
+fn agents_running_move_lands_while_the_rail_shows_metrics() {
+    let mut h = start_slow_move();
+    h.get_by_label("Show metrics").click();
+    h.run_steps(2);
+    finish_move(&h);
+    h.run_steps(3);
+    assert_agent_moved(&h);
+}
+
+#[test]
+fn agents_running_move_survives_remove_and_undo() {
+    let mut h = start_slow_move();
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Remove from rail").click();
+    h.run_steps(2);
+    h.get_by_label("Yes").click();
+    h.run_steps(3);
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    finish_move(&h);
+    h.run_steps(3);
+    assert_agent_moved(&h);
+}
+
+#[test]
+fn agents_folder_result_lands_before_escape_in_the_same_frame() {
+    let mut h = start_slow_move();
+    finish_move(&h);
+    // The first frame from here sees both the answer and the key.
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert_agent_moved(&h);
     assert!(
         h.query_by_label_contains("Moved.").is_some(),
         "the result shows"
@@ -558,7 +783,7 @@ fn agents_take_over_asks_while_main_is_mid_turn() {
 #[test]
 fn agents_take_over_that_left_main_in_place_reports_failure() {
     let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
-    h.state_mut().engine.main_idle = true;
+    h.state_mut().engine.idle = true;
     h.run_steps(14);
     activate_menu(&mut h, "web");
     h.get_by_label("Take over main composer").click();

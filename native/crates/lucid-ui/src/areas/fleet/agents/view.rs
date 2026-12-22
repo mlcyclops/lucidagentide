@@ -17,12 +17,11 @@ use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::tooltip;
 
 use super::super::super::AreaCtx;
-use super::super::activate::folder::{FolderMode, FolderOutcome};
+use super::super::activate::folder::FolderOutcome;
 use super::super::activate::takeover::{busy_sheet, folder_name};
 use super::art::{AgentPalette, ArtState, agent_art, palette_of, theme_palette, toggle_art};
 use super::geom::{arrow_state, page_target, place_module, scroll_target, slot_for};
-use super::store::{self, AgentColor, AgentRecord, Purpose, Theme};
-use super::store::{Relocate, norm_folder, relocate_agent};
+use super::store::{self, AgentColor, AgentRecord, Purpose, Theme, norm_folder};
 use super::{
     ADD_ID, Activate, AddFlow, Agents, HOVER_GRACE_S, HOVER_INTENT_S, Module, RING_S, UNDO_S,
 };
@@ -100,7 +99,7 @@ pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
         let screen = ui.ctx().content_rect();
         module(ui, ctx, s, now, screen);
         add_popout(ui, ctx, s, screen);
-        takeover_sheet(ui, ctx, s, screen);
+        takeover_sheet(ui, ctx, s, now, screen);
         folder_popout(ui, ctx, s, screen);
     }
 }
@@ -113,7 +112,7 @@ fn anchor_of(s: &Agents, id: &str) -> Option<(Rect, Color32)> {
 
 /// Take over while Main is busy (`askTakeover`): the busy confirm beside the tile. It never
 /// times out and an outside click never answers it.
-fn takeover_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
+fn takeover_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect) {
     let Some(id) = s.takeover.clone() else { return };
     let Some((anchor, accent)) = anchor_of(s, &id) else {
         s.takeover = None;
@@ -130,7 +129,7 @@ fn takeover_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) 
         busy_sheet(ui, p, &from, &to)
     });
     if let Some(choice) = out.inner {
-        s.answer_takeover(ctx, choice);
+        s.answer_takeover(ctx, choice, now);
     }
 }
 
@@ -140,6 +139,10 @@ fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
         return;
     };
     let Some((anchor, accent)) = anchor_of(s, &id) else {
+        // The tile is gone; a change that still runs has to land all the same.
+        if form.is_running() {
+            s.changing.push((id, form));
+        }
         return;
     };
     let out = popout(ui, "agents-folder", anchor, accent, screen, |ui| {
@@ -149,13 +152,7 @@ fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
         FolderOutcome::Closed => {}
         // `runFold`: relocate the record, then reopen on the new folder's tile with the result.
         FolderOutcome::Changed { path, mode } => {
-            let how = match mode {
-                FolderMode::Copy => Relocate::Copy,
-                FolderMode::Move => Relocate::Move,
-                FolderMode::Point => Relocate::Point,
-            };
-            let next = relocate_agent(&s.doc, &id, &path, how);
-            s.commit(ui.ctx(), next);
+            s.relocate(ui.ctx(), &id, &path, mode);
             s.folder = Some((norm_folder(&path), form));
         }
         _ => s.folder = Some((id, form)),

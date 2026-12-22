@@ -21,14 +21,25 @@ use egui::{Context, Id};
 use serde_json::Value as Json;
 
 use super::super::{AreaCtx, EngineCall};
-use super::activate::folder::FolderForm;
-use super::activate::takeover::{BusyChoice, TakeoverQueue, same_folder};
+use super::activate::folder::{FolderForm, FolderMode, FolderOutcome};
+use super::activate::takeover::{
+    ALREADY_MOVING, BusyChoice, STOP_FAILED, TakeoverQueue, same_folder,
+};
 use super::wire::FleetStatus;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
-use store::{AgentsDoc, LaneLike, LaneMemo, Purpose, RemovedAgent};
+use store::{AgentsDoc, LaneLike, LaneMemo, Purpose, Relocate, RemovedAgent};
+
+pub(super) use store::norm_folder;
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
 const POLL_S: f64 = 2.5;
+/// `stopMainTurn`: the time between two busy reads.
+const STOP_READ_S: f64 = 0.25;
+/// `stopMainTurn`: the busy reads before it gives up.
+const STOP_READS: u8 = 40;
+/// An idle answer first seen after a longer break than this between frames (the area was not
+/// drawn) can be old: Main is read again.
+const STOP_STALE_S: f64 = 1.0;
 /// `HOVER_INTENT_MS`.
 const HOVER_INTENT_S: f64 = 0.14;
 /// `HOVER_GRACE_MS`.
@@ -62,12 +73,41 @@ struct Inbox {
     busy: Option<bool>,
     /// Reads in flight.
     pending: u8,
+    /// The answer to [`StopMain`]'s last request: the cancel was taken, or Main is idle.
+    stop: Option<bool>,
     /// Finished activations: agent id, kind, and the new lane id or the failure reason.
     activated: Vec<(String, Activate, Outcome)>,
 }
 
 fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where [`StopMain`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StopStep {
+    /// The cancel is out.
+    Cancel,
+    /// A busy read is out.
+    Read,
+    /// Main was still busy: the next read waits for its time.
+    Wait,
+}
+
+/// "Move it now": Main's turn is being stopped, then Main moves (`stopMainTurn`).
+#[derive(Debug)]
+struct StopMain {
+    /// The agent taking over.
+    id: String,
+    /// Its folder, where Main goes.
+    path: String,
+    step: StopStep,
+    /// Busy reads so far.
+    reads: u8,
+    /// When the last request went out.
+    asked_at: f64,
+    /// The last frame that looked for the answer.
+    seen_at: f64,
 }
 
 /// The open hover module.
@@ -160,8 +200,12 @@ pub(super) struct Agents {
     takeover: Option<String>,
     /// "After this turn": the agent id waiting for Main's turn to end.
     queued: TakeoverQueue<String>,
+    /// "Move it now": the takeover waiting for Main to stop.
+    stopping: Option<StopMain>,
     /// The Change folder form: the agent id and the form.
     folder: Option<(String, FolderForm)>,
+    /// Forms that left the screen while their change ran, kept until its result has landed.
+    changing: Vec<(String, FolderForm)>,
 }
 
 /// The add tile's focus id.
@@ -273,12 +317,8 @@ impl Agents {
             Box::new(move |r| {
                 let mut i = lock(&inbox);
                 i.pending = i.pending.saturating_sub(1);
-                if let Some(d) = r.ok().as_deref().and_then(data) {
-                    // `busy` is the busy reason or null.
-                    i.busy = Some(
-                        d.get("busy")
-                            .is_some_and(|b| !b.is_null() && b != "" && b != false),
-                    );
+                if let Some(b) = r.ok().as_deref().and_then(parse_busy) {
+                    i.busy = Some(b);
                 }
             }),
         );
@@ -292,6 +332,8 @@ impl Agents {
         status: Option<&FleetStatus>,
         now: f64,
     ) {
+        self.land_changes(egui_ctx, ctx);
+        self.stop_main(egui_ctx, ctx, now);
         let lanes_changed = self.lanes_from(status, now);
         let (ws, busy, activated) = {
             let mut i = lock(&self.inbox);
@@ -359,6 +401,7 @@ impl Agents {
         self.add = None;
         self.memo = None;
         self.polled_at = None;
+        self.park_folder();
     }
 
     fn name_of(&self, id: &str) -> String {
@@ -391,33 +434,33 @@ impl Agents {
     /// over while Main is busy in another folder asks first (`planTakeover`'s `ask`).
     fn activate(&mut self, ctx: &AreaCtx<'_>, kind: Activate) {
         let Some(m) = self.module.take() else { return };
-        let path = self
-            .doc
-            .agents
-            .iter()
-            .find(|a| a.id == m.id)
-            .map(|a| a.path.clone());
-        if kind == Activate::Takeover
-            && self.main_busy
-            && !same_folder(self.main.as_deref(), path.as_deref())
-        {
-            self.takeover = Some(m.id);
-            return;
+        if kind == Activate::Takeover {
+            if self.stopping.is_some() {
+                self.activated(ctx, &m.id, kind, Err(ALREADY_MOVING.to_owned()));
+                return;
+            }
+            let agent = self.doc.agents.iter().find(|a| a.id == m.id);
+            // Main already works here (`planTakeover`): nothing to ask, [`Self::start`] says so.
+            if self.main_busy && !same_folder(self.main.as_deref(), agent.map(|a| a.path.as_str()))
+            {
+                self.takeover = Some(m.id);
+                return;
+            }
         }
         self.start(ctx, &m.id, kind);
     }
 
-    /// The busy sheet's answer. ponytail: "Move it now" moves Main without stopping its turn
-    /// or handing the session to a lane first; that run (`runTakeover`) belongs to the shell's
+    /// The busy sheet's answer. ponytail: "Move it now" stops Main's turn and moves Main, but
+    /// does not hand the session to a lane; that part of `runTakeover` belongs to the shell's
     /// Main composer, which this area cannot reach.
-    fn answer_takeover(&mut self, ctx: &AreaCtx<'_>, choice: BusyChoice) {
+    fn answer_takeover(&mut self, ctx: &AreaCtx<'_>, choice: BusyChoice, now: f64) {
         let Some(id) = self.takeover.take() else {
             return;
         };
         match choice {
             BusyChoice::Now => {
                 self.queued.cancel();
-                self.start(ctx, &id, Activate::Takeover);
+                self.stop_then_move(ctx, id, now);
             }
             BusyChoice::After => {
                 self.queued.queue(id);
@@ -426,14 +469,125 @@ impl Agents {
         }
     }
 
-    /// Opens the Change folder form for the module's agent.
+    /// Cancels Main's turn (a goal loop too: the chat cancel ends the loop);
+    /// [`Self::stop_main`] moves Main to agent `id`'s folder once it is idle.
+    fn stop_then_move(&mut self, ctx: &AreaCtx<'_>, id: String, now: f64) {
+        let Some(a) = self.doc.agents.iter().find(|a| a.id == id) else {
+            return;
+        };
+        let path = a.path.clone();
+        announce(ctx, moving_title(&self.name_of(&id)));
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::post("/api/chat/cancel", "{}"),
+            Box::new(move |r| {
+                let taken = r.ok().as_deref().and_then(data).is_some();
+                lock(&inbox).stop = Some(taken);
+            }),
+        );
+        self.stopping = Some(StopMain {
+            id,
+            path,
+            step: StopStep::Cancel,
+            reads: 0,
+            asked_at: now,
+            seen_at: now,
+        });
+    }
+
+    /// Takes "Move it now" one step on: the cancel's answer, busy reads until Main is idle, then
+    /// the move. Nothing moves when the cancel fails or Main stays busy (`stopMainTurn`).
+    fn stop_main(&mut self, egui_ctx: &Context, ctx: &AreaCtx<'_>, now: f64) {
+        let Some(mut stop) = self.stopping.take() else {
+            return;
+        };
+        let fresh = now - stop.seen_at < STOP_STALE_S;
+        stop.seen_at = now;
+        let answer = lock(&self.inbox).stop.take();
+        let next = match (stop.step, answer) {
+            (StopStep::Read, Some(true)) if fresh => {
+                let call = move_main(&stop.path);
+                self.post(ctx, stop.id, Activate::Takeover, stop.path, call);
+                return;
+            }
+            (StopStep::Read, Some(_)) if stop.reads >= STOP_READS => None,
+            (StopStep::Read, Some(_)) => Some(StopStep::Wait),
+            (StopStep::Cancel, Some(false)) => None,
+            (StopStep::Cancel, Some(true)) => Some(StopStep::Read),
+            (StopStep::Wait, _) if now - stop.asked_at >= STOP_READ_S => Some(StopStep::Read),
+            (waiting, _) => Some(waiting),
+        };
+        let Some(next) = next else {
+            let why = Err(STOP_FAILED.to_owned());
+            self.activated(ctx, &stop.id, Activate::Takeover, why);
+            return;
+        };
+        if next == StopStep::Read && stop.step != StopStep::Read {
+            stop.reads += 1;
+            stop.asked_at = now;
+            let inbox = Arc::clone(&self.inbox);
+            ctx.engine().call(
+                EngineCall::get("/api/session/busy"),
+                Box::new(move |r| {
+                    // No answer is not idle: Main is read again.
+                    let idle = r.ok().as_deref().and_then(parse_busy) == Some(false);
+                    lock(&inbox).stop = Some(idle);
+                }),
+            );
+        }
+        stop.step = next;
+        self.stopping = Some(stop);
+        egui_ctx.request_repaint_after(std::time::Duration::from_secs_f64(STOP_READ_S));
+    }
+
+    /// Opens the Change folder form for the module's agent; one whose change still runs gets its
+    /// own form back.
     fn open_folder(&mut self) {
         let Some(m) = self.module.take() else { return };
+        self.park_folder();
         let Some(a) = self.doc.agents.iter().find(|a| a.id == m.id) else {
             return;
         };
-        let form = FolderForm::new(a.path.clone(), self.name_of(&a.id));
+        let form = match self.changing.iter().position(|(id, _)| *id == m.id) {
+            Some(i) => self.changing.swap_remove(i).1,
+            None => FolderForm::new(a.path.clone(), self.name_of(&a.id)),
+        };
         self.folder = Some((m.id, form));
+    }
+
+    /// Keeps the open form when its change still runs: it leaves the screen, but its result has
+    /// to land ([`Self::land_changes`]).
+    fn park_folder(&mut self) {
+        if self.folder.as_ref().is_some_and(|(_, f)| f.is_running()) {
+            self.changing.extend(self.folder.take());
+        }
+    }
+
+    /// Lands the changes whose form is not on screen: the record follows the folder, and a toast
+    /// tells the result.
+    fn land_changes(&mut self, egui_ctx: &Context, ctx: &AreaCtx<'_>) {
+        for (id, mut form) in std::mem::take(&mut self.changing) {
+            let out = form.settle();
+            if form.is_running() {
+                self.changing.push((id, form));
+                continue;
+            }
+            form.toast(ctx);
+            if let FolderOutcome::Changed { path, mode } = out {
+                self.relocate(egui_ctx, &id, &path, mode);
+            }
+        }
+    }
+
+    /// Agent `id` now uses the folder `path` (`runFold`'s `relocateAgent`).
+    fn relocate(&mut self, egui_ctx: &Context, id: &str, path: &str, mode: FolderMode) {
+        let how = match mode {
+            FolderMode::Copy => Relocate::Copy,
+            FolderMode::Move => Relocate::Move,
+            FolderMode::Point => Relocate::Point,
+        };
+        let next = store::relocate_agent(&self.doc, id, path, how);
+        self.commit(egui_ctx, next);
     }
 
     /// Posts an Activate choice for agent `id`.
@@ -456,13 +610,7 @@ impl Agents {
             return;
         }
         let (call, title) = match kind {
-            Activate::Takeover => (
-                EngineCall::post(
-                    "/api/workspace",
-                    Json::from_iter([("path", path.as_str())]).to_string(),
-                ),
-                format!("Moving Main to {name}"),
-            ),
+            Activate::Takeover => (move_main(&path), moving_title(&name)),
             Activate::Fleet => (
                 EngineCall::post(
                     "/api/fleet/spawn",
@@ -471,11 +619,19 @@ impl Agents {
                 format!("Starting {name} in the Fleet"),
             ),
         };
-        ctx.toast(
-            ToastOpts::new(title, "")
-                .tone(ToastTone::Info)
-                .timeout(4000.0),
-        );
+        announce(ctx, title);
+        self.post(ctx, id, kind, path, call);
+    }
+
+    /// Sends an Activate call for agent `id`; the answer lands in [`Self::activated`].
+    fn post(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        id: String,
+        kind: Activate,
+        path: String,
+        call: EngineCall,
+    ) {
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             call,
@@ -637,6 +793,37 @@ impl Agents {
         }
         out
     }
+}
+
+/// Main opens `path`.
+fn move_main(path: &str) -> EngineCall {
+    EngineCall::post(
+        "/api/workspace",
+        Json::from_iter([("path", path)]).to_string(),
+    )
+}
+
+/// What a takeover by the agent `name` says while it runs.
+fn moving_title(name: &str) -> String {
+    format!("Moving Main to {name}")
+}
+
+/// Says at once what an Activate choice started.
+fn announce(ctx: &AreaCtx<'_>, title: String) {
+    ctx.toast(
+        ToastOpts::new(title, "")
+            .tone(ToastTone::Info)
+            .timeout(4000.0),
+    );
+}
+
+/// Whether Main is busy, from `/api/session/busy` (`busy` is the reason or null); `None` without
+/// a good answer.
+fn parse_busy(body: &str) -> Option<bool> {
+    data(body).map(|d| {
+        d.get("busy")
+            .is_some_and(|b| !b.is_null() && b != "" && b != false)
+    })
 }
 
 /// The `data` of an `{ ok: true, data }` reply.
