@@ -282,6 +282,826 @@
    }
   ]
  },
+ "claude_releases": {
+  "parse_claude_version": [
+   {
+    "in": "",
+    "out": null
+   },
+   {
+    "in": "claude",
+    "out": null
+   },
+   {
+    "in": "claude-opus",
+    "out": null
+   },
+   {
+    "in": "claude-opus-",
+    "out": null
+   },
+   {
+    "in": "claude-5-opus",
+    "out": null
+   },
+   {
+    "in": "anthropic/claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "openrouter/anthropic/claude-opus-5.6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "amazon-bedrock/global.anthropic.claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "google-vertex/claude-opus-5-6@default",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "cursor/claude-opus-5-6-1m-fast",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "x/claude-opus-5.6:batch",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "ANTHROPIC/Claude-Opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "claude-opus5.6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "claude-opus-5",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-opus-5-1",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 1
+    }
+   },
+   {
+    "in": "claude-opus-5-5",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 5
+    }
+   },
+   {
+    "in": "claude-opus-5-7",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 7
+    }
+   },
+   {
+    "in": "claude-opus-6",
+    "out": {
+     "line": "opus",
+     "major": 6,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-opus-10-1",
+    "out": {
+     "line": "opus",
+     "major": 10,
+     "minor": 1
+    }
+   },
+   {
+    "in": "claude-opus-4-8",
+    "out": {
+     "line": "opus",
+     "major": 4,
+     "minor": 8
+    }
+   },
+   {
+    "in": "claude-sonnet-5",
+    "out": {
+     "line": "sonnet",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-sonnet-5-5",
+    "out": {
+     "line": "sonnet",
+     "major": 5,
+     "minor": 5
+    }
+   },
+   {
+    "in": "claude-sonnet-5-6",
+    "out": {
+     "line": "sonnet",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "claude-sonnet-6",
+    "out": {
+     "line": "sonnet",
+     "major": 6,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-sonnet-4-6",
+    "out": {
+     "line": "sonnet",
+     "major": 4,
+     "minor": 6
+    }
+   },
+   {
+    "in": "claude-haiku-4-5",
+    "out": {
+     "line": "haiku",
+     "major": 4,
+     "minor": 5
+    }
+   },
+   {
+    "in": "claude-haiku-5",
+    "out": {
+     "line": "haiku",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-haiku-5-5",
+    "out": {
+     "line": "haiku",
+     "major": 5,
+     "minor": 5
+    }
+   },
+   {
+    "in": "claude-haiku-6",
+    "out": {
+     "line": "haiku",
+     "major": 6,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-fable-5",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-fable-5-1",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 1
+    }
+   },
+   {
+    "in": "claude-fable-5-2",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 2
+    }
+   },
+   {
+    "in": "claude-fable-5-3",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 3
+    }
+   },
+   {
+    "in": "claude-mythos-5",
+    "out": {
+     "line": "mythos",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-mythos-5.2",
+    "out": {
+     "line": "mythos",
+     "major": 5,
+     "minor": 2
+    }
+   },
+   {
+    "in": "claude-mythos-6",
+    "out": {
+     "line": "mythos",
+     "major": 6,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-sonnet-4-5-20250929",
+    "out": {
+     "line": "sonnet",
+     "major": 4,
+     "minor": 5
+    }
+   },
+   {
+    "in": "claude-opus-5-20260101",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-opus-555",
+    "out": null
+   },
+   {
+    "in": "claude-opus-5-555",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "claude-opus-05-06",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "claude-opus-5-6x",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "claude-opus-5٥",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0
+    }
+   },
+   {
+    "in": "x/claude-opus-555/claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6
+    }
+   },
+   {
+    "in": "x/claude-opus-555-5/claude-opus-5-5",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 5
+    }
+   },
+   {
+    "in": "asksage-anthropic/google-claude-fable-5",
+    "out": null
+   },
+   {
+    "in": "aws-bedrock-claude-45-sonnet-gov",
+    "out": null
+   },
+   {
+    "in": "anthropic/claude-3-5-sonnet-20241022",
+    "out": null
+   },
+   {
+    "in": "acme/opus-5-6",
+    "out": null
+   },
+   {
+    "in": "xclaude-opus-5-6",
+    "out": null
+   },
+   {
+    "in": "openai/gpt-6.3-astra",
+    "out": null
+   }
+  ],
+  "claude_release_for": [
+   {
+    "in": "",
+    "out": null
+   },
+   {
+    "in": "claude",
+    "out": null
+   },
+   {
+    "in": "claude-opus",
+    "out": null
+   },
+   {
+    "in": "claude-opus-",
+    "out": null
+   },
+   {
+    "in": "claude-5-opus",
+    "out": null
+   },
+   {
+    "in": "anthropic/claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "openrouter/anthropic/claude-opus-5.6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "amazon-bedrock/global.anthropic.claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "google-vertex/claude-opus-5-6@default",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "cursor/claude-opus-5-6-1m-fast",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "x/claude-opus-5.6:batch",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "ANTHROPIC/Claude-Opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus5.6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-5",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0,
+     "inPerM": 5,
+     "outPerM": 25,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-5-1",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0,
+     "inPerM": 5,
+     "outPerM": 25,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-5-5",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 5,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-5-7",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-10-1",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-4-8",
+    "out": null
+   },
+   {
+    "in": "claude-sonnet-5",
+    "out": null
+   },
+   {
+    "in": "claude-sonnet-5-5",
+    "out": {
+     "line": "sonnet",
+     "major": 5,
+     "minor": 5,
+     "inPerM": 2,
+     "outPerM": 10,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-sonnet-5-6",
+    "out": {
+     "line": "sonnet",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 2,
+     "outPerM": 10,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-sonnet-6",
+    "out": {
+     "line": "sonnet",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 2,
+     "outPerM": 10,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-sonnet-4-6",
+    "out": null
+   },
+   {
+    "in": "claude-haiku-4-5",
+    "out": null
+   },
+   {
+    "in": "claude-haiku-5",
+    "out": null
+   },
+   {
+    "in": "claude-haiku-5-5",
+    "out": {
+     "line": "haiku",
+     "major": 5,
+     "minor": 5,
+     "inPerM": 0.1,
+     "outPerM": 0.5,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-haiku-6",
+    "out": {
+     "line": "haiku",
+     "major": 5,
+     "minor": 5,
+     "inPerM": 0.1,
+     "outPerM": 0.5,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-fable-5",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 0,
+     "inPerM": 10,
+     "outPerM": 50,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-fable-5-1",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 1,
+     "inPerM": 10,
+     "outPerM": 50,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-fable-5-2",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 2,
+     "inPerM": 8,
+     "outPerM": 40,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-fable-5-3",
+    "out": {
+     "line": "fable",
+     "major": 5,
+     "minor": 2,
+     "inPerM": 8,
+     "outPerM": 40,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-mythos-5",
+    "out": {
+     "line": "mythos",
+     "major": 5,
+     "minor": 0,
+     "inPerM": 10,
+     "outPerM": 50,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-mythos-5.2",
+    "out": {
+     "line": "mythos",
+     "major": 5,
+     "minor": 2,
+     "inPerM": 8,
+     "outPerM": 40,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-mythos-6",
+    "out": {
+     "line": "mythos",
+     "major": 5,
+     "minor": 2,
+     "inPerM": 8,
+     "outPerM": 40,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-sonnet-4-5-20250929",
+    "out": null
+   },
+   {
+    "in": "claude-opus-5-20260101",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0,
+     "inPerM": 5,
+     "outPerM": 25,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-555",
+    "out": null
+   },
+   {
+    "in": "claude-opus-5-555",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0,
+     "inPerM": 5,
+     "outPerM": 25,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-05-06",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-5-6x",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "claude-opus-5٥",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 0,
+     "inPerM": 5,
+     "outPerM": 25,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "x/claude-opus-555/claude-opus-5-6",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 6,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "x/claude-opus-555-5/claude-opus-5-5",
+    "out": {
+     "line": "opus",
+     "major": 5,
+     "minor": 5,
+     "inPerM": 4,
+     "outPerM": 20,
+     "ctx": 1000000
+    }
+   },
+   {
+    "in": "asksage-anthropic/google-claude-fable-5",
+    "out": null
+   },
+   {
+    "in": "aws-bedrock-claude-45-sonnet-gov",
+    "out": null
+   },
+   {
+    "in": "anthropic/claude-3-5-sonnet-20241022",
+    "out": null
+   },
+   {
+    "in": "acme/opus-5-6",
+    "out": null
+   },
+   {
+    "in": "xclaude-opus-5-6",
+    "out": null
+   },
+   {
+    "in": "openai/gpt-6.3-astra",
+    "out": null
+   }
+  ]
+ },
  "engine_launch": {
   "engine_exe_name": [
    {
@@ -15637,15 +16457,15 @@
    {
     "in": "claude-haiku-5-5x",
     "out": {
-     "inPerM": 0.8,
-     "outPerM": 4
+     "inPerM": 0.1,
+     "outPerM": 0.5
     }
    },
    {
     "in": "claude-haiku-5-5_",
     "out": {
-     "inPerM": 0.8,
-     "outPerM": 4
+     "inPerM": 0.1,
+     "outPerM": 0.5
     }
    },
    {
@@ -15686,8 +16506,8 @@
    {
     "in": "anthropic/claude-haiku-5-50",
     "out": {
-     "inPerM": 0.8,
-     "outPerM": 4
+     "inPerM": 0.1,
+     "outPerM": 0.5
     }
    },
    {
@@ -15777,15 +16597,15 @@
    {
     "in": "fable5.2",
     "out": {
-     "inPerM": 8,
-     "outPerM": 40
+     "inPerM": 10,
+     "outPerM": 50
     }
    },
    {
     "in": "fable-5-2é",
     "out": {
-     "inPerM": 8,
-     "outPerM": 40
+     "inPerM": 10,
+     "outPerM": 50
     }
    },
    {
@@ -15819,8 +16639,8 @@
    {
     "in": "anthropic/claude-fable-5-20",
     "out": {
-     "inPerM": 10,
-     "outPerM": 50
+     "inPerM": 8,
+     "outPerM": 40
     }
    },
    {
@@ -15861,8 +16681,8 @@
    {
     "in": "claude-opus-5-55",
     "out": {
-     "inPerM": 5,
-     "outPerM": 25
+     "inPerM": 4,
+     "outPerM": 20
     }
    },
    {
@@ -15889,15 +16709,15 @@
    {
     "in": "claude-opus-5x",
     "out": {
-     "inPerM": 15,
-     "outPerM": 75
+     "inPerM": 5,
+     "outPerM": 25
     }
    },
    {
     "in": "claude-opus-50",
     "out": {
-     "inPerM": 15,
-     "outPerM": 75
+     "inPerM": 4,
+     "outPerM": 20
     }
    },
    {
@@ -15973,8 +16793,78 @@
    {
     "in": "anthropic/claude-sonnet-5-50",
     "out": {
-     "inPerM": 3,
-     "outPerM": 15
+     "inPerM": 2,
+     "outPerM": 10
+    }
+   },
+   {
+    "in": "anthropic/claude-opus-5-6",
+    "out": {
+     "inPerM": 4,
+     "outPerM": 20
+    }
+   },
+   {
+    "in": "openrouter/anthropic/claude-opus-5.6",
+    "out": {
+     "inPerM": 4,
+     "outPerM": 20
+    }
+   },
+   {
+    "in": "google-vertex/claude-opus-5-6@default",
+    "out": {
+     "inPerM": 4,
+     "outPerM": 20
+    }
+   },
+   {
+    "in": "claude-opus-5-6:batch",
+    "out": {
+     "inPerM": 2,
+     "outPerM": 10
+    }
+   },
+   {
+    "in": "anthropic/claude-sonnet-5-6",
+    "out": {
+     "inPerM": 2,
+     "outPerM": 10
+    }
+   },
+   {
+    "in": "anthropic/claude-opus-5-7",
+    "out": {
+     "inPerM": 4,
+     "outPerM": 20
+    }
+   },
+   {
+    "in": "anthropic/claude-opus-6",
+    "out": {
+     "inPerM": 4,
+     "outPerM": 20
+    }
+   },
+   {
+    "in": "anthropic/claude-mythos-6",
+    "out": {
+     "inPerM": 8,
+     "outPerM": 40
+    }
+   },
+   {
+    "in": "anthropic/claude-opus-5-7-mini",
+    "out": {
+     "inPerM": 0.25,
+     "outPerM": 2
+    }
+   },
+   {
+    "in": "asksage-anthropic/google-claude-fable-5",
+    "out": {
+     "inPerM": 10,
+     "outPerM": 50
     }
    },
    {

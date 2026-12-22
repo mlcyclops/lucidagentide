@@ -11,3 +11,4 @@ workspace = true
 
 [dependencies]
 serde_json = "1"
+url.workspace = true

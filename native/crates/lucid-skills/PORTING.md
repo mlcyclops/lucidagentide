@@ -1,6 +1,6 @@
 # Porting notes: lucid-skills
 
-Rust port of four modules from `desktop/`. Library only, no async runtime, no UI types.
+Rust port of three modules from `desktop/`. Library only, no async runtime, no UI types.
 
 ## Dependencies
 
@@ -20,10 +20,7 @@ TS blob `3d1353b3b17b0ba3e54b950933da22ea6ac3e866`.
 
 TS blob `ebb4e18e398dbd933e259c5c2e952f86c6a36288`.
 
-- `plugin_origin(&str)`. The TS `url: unknown` non-string case has no Rust analogue (the type forbids it).
-- `Number(u.port)`: an absent or default port is `""`, which is 0 and out of range, so `http://localhost/` is `None`. The Rust `Url::port()` is `None` for the default port, handled the same way.
-- Origin string is `Url::origin().ascii_serialization()`, equal to JS `u.origin` for http.
-- No TS tests. Characterization and differential coverage as above.
+Ported once, as `lucid_base::url_policy::plugin_origin` with `PLUGIN_PORT_MIN` / `PLUGIN_PORT_MAX`, shared with the shell and the webview. The characterization and differential tests for it stay in this crate (dev-dependency on `lucid-base`).
 
 ## desktop/plugins/mcp.ts
 
