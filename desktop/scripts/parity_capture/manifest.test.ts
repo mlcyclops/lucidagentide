@@ -88,6 +88,28 @@ describe("validateManifest", () => {
     for (const [step, needle] of bad) expect(validateManifest(withEntry((e) => e.steps.push(step))).errors.join("\n")).toMatch(needle);
   });
 
+  test("at on click, hover and drag; drag; key_down and key_up", () => {
+    const t = { role: "img", name: "World view" };
+    const ok = [
+      { do: "click", target: t, at: { x: 0.5, y: 0.62 } }, { do: "hover", target: t, at: { x: 0, y: 1 } },
+      { do: "drag", target: t, at: { x: 0.2, y: 0.5 }, to: { x: 0.8, y: 0.5 }, seconds: 1.2 }, { do: "drag", target: t, to: { x: 0.9, y: 0.1 } },
+      { do: "key_down", keys: "w" }, { do: "key_up", keys: "w" },
+    ];
+    expect(validateManifest(withEntry((e) => e.steps.push(...ok))).errors).toEqual([]);
+    const bad: [any, RegExp][] = [
+      [{ do: "click", target: t, at: { x: 1.2, y: 0.5 } }, /at must be/],
+      [{ do: "click", target: t, at: { x: 0.5 } }, /at must be/],
+      [{ do: "hover", target: t, at: [0.5, 0.5] }, /at must be/],
+      [{ do: "drag", target: t }, /drag needs to/],
+      [{ do: "drag", target: t, to: { x: -0.1, y: 0 } }, /drag needs to/],
+      [{ do: "drag", to: { x: 0.5, y: 0.5 } }, /role and name/],
+      [{ do: "drag", target: t, to: { x: 0.5, y: 0.5 }, seconds: 0 }, /drag seconds/],
+      [{ do: "key_down" }, /key_down needs a keys string/],
+      [{ do: "key_up", keys: "" }, /key_up needs a keys string/],
+    ];
+    for (const [step, needle] of bad) expect(validateManifest(withEntry((e) => e.steps.push(step))).errors.join("\n")).toMatch(needle);
+  });
+
   test("a four-digit inventory row id is accepted", () => {
     expect(validateManifest(withEntry((e) => (e.rows = ["WORLDS-1154", "WORLDS-0001", "VIZ-1045", "SHELL-001"]))).errors).toEqual([]);
     for (const bad of ["SHELL-12", "SHELL-12345"]) expect(validateManifest(withEntry((e) => (e.rows = [bad]))).errors.join("\n")).toContain(bad);

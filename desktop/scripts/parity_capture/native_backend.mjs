@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAtspi, startSession } from "./atspi.mjs";
-import { runStep } from "./driver.mjs";
+import { pointIn, runSteps } from "./driver.mjs";
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -120,7 +120,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       await sleep(250);
     }
   }
-  const center = (r) => [Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2)].map(String);
+  const center = (r, at) => pointIn(r, at).map((v) => String(Math.round(v)));
 
   // Stage methods take no step flags: runStep in driver.mjs handles `optional`, on camera and in setup.
   const stage = {
@@ -140,9 +140,16 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       if (!(await at.scrollTo(n.ref))) throw new Error(`scroll unsupported on native: the toolkit offers no AT-SPI ScrollTo for ${target.role} "${target.name}"`);
       await sleep(300);
     },
-    async click(target) {
-      if (await postHook({ do: "click", target })) return;
+    async click(target, pt) {
+      if (await postHook({ do: "click", target, at: pt })) return;
       const n = await mustNode(target);
+      if (pt) { // a point inside the box (canvas, 3D): pointer input at the extents, approximate where the extents are
+        const r = await nodeRect(n);
+        const [x, y] = center(r, pt);
+        if (r.approximate) log(`click at ${x},${y}: the target's extents are approximate`);
+        await xdo(["mousemove", x, y]); await sleep(80); await xdo(["click", "1"]);
+        return;
+      }
       if (!n.trusted) {
         const actionable = n.role.includes("button") || n.role.includes("item") || (n.role.includes("box") && n.role !== "text box");
         await (actionable ? at.doAction(n.ref) : at.grabFocus(n.ref));
@@ -152,10 +159,22 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       const [x, y] = center(await nodeRect(n));
       await xdo(["mousemove", x, y]); await sleep(80); await xdo(["click", "1"]);
     },
-    async hover(target) {
-      if (await postHook({ do: "hover", target })) return;
-      const [x, y] = center(await nodeRect(await mustNode(target)));
+    async hover(target, pt) {
+      if (await postHook({ do: "hover", target, at: pt })) return;
+      const [x, y] = center(await nodeRect(await mustNode(target)), pt);
       await xdo(["mousemove", x, y]);
+    },
+    async drag(target, pt, to, seconds) {
+      if (await postHook({ do: "drag", target, at: pt, to, seconds })) return;
+      const r = await nodeRect(await mustNode(target));
+      const [x0, y0] = pointIn(r, pt), [x1, y1] = pointIn(r, to);
+      if (r.approximate) log(`drag in ${target.role} "${target.name}": the target's extents are approximate`);
+      const n = Math.max(1, Math.round(seconds * 20));
+      await xdo(["mousemove", String(Math.round(x0)), String(Math.round(y0))]); await sleep(80);
+      await xdo(["mousedown", "1"]);
+      try {
+        for (let i = 1; i <= n; i++) { await xdo(["mousemove", String(Math.round(x0 + ((x1 - x0) * i) / n)), String(Math.round(y0 + ((y1 - y0) * i) / n))]); await sleep(50); }
+      } finally { await xdo(["mouseup", "1"]); }
     },
     async type(target, text) {
       if (await postHook({ do: "type", target, text })) return;
@@ -167,6 +186,14 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     async key(keys) {
       if (await postHook({ do: "key", keys })) return;
       await xdo(["key", "--delay", "60", "--", xdoKeys(keys)]);
+    },
+    async keyDown(keys) {
+      if (await postHook({ do: "key_down", keys })) return;
+      await xdo(["keydown", "--", xdoKeys(keys)]);
+    },
+    async keyUp(keys) {
+      if (await postHook({ do: "key_up", keys })) return;
+      await xdo(["keyup", "--", xdoKeys(keys)]);
     },
     async waitFor(target, state = "visible", timeoutS = 10) {
       if (await postHook({ do: "wait_for", target, state, timeout_s: timeoutS })) return;
@@ -202,7 +229,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       if (entry?.skip?.native) throw new Error(`skipped on native: ${entry.skip.native}`);
       await launch();
     },
-    async runSetup(steps = []) { for (const s of steps) await runStep(stage, s); },
+    async runSetup(steps = []) { await runSteps(stage, steps); },
     async record(outMp4, opts = {}, script) {
       const fps = opts.fps ?? ctx.fps ?? 30;
       const { acquire, release } = await import(SLOT);

@@ -1,39 +1,142 @@
 {
   "version": 1,
-  "defaults": { "width": 1440, "height": 900, "fps": 30, "theme": "dark", "fixed_time": "2026-01-15T10:00:00Z" },
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
   "entries": [
     {
       "id": "SEARCH-PALETTE",
-      "rows": ["SHELL-249", "SHELL-250"],
+      "rows": [
+        "SHELL-249",
+        "SHELL-250"
+      ],
       "title": "Command palette opens by shortcut, takes a query, lists results",
       "setup": [],
       "steps": [
-        { "do": "key", "keys": "Control+K" },
-        { "do": "settle", "seconds": 1.5 },
-        { "do": "type", "target": { "role": "textbox", "name": "Search views, settings, sessions, agents and commands" }, "text": "fleet" },
-        { "do": "settle", "seconds": 2.5 }
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "fleet"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
       ],
       "still_at": "end",
-      "annotate": { "target": { "role": "textbox", "name": "Search views, settings, sessions, agents and commands" }, "caption": "Ctrl+K search lists matching views and commands" }
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Ctrl+K search lists matching views and commands"
+      }
     },
     {
       "id": "SCROLL-REVEAL",
       "rows": [],
       "rows_pending": "harness check for scrolling, not an inventory row",
-      "title": "Settings: the last card of the Connectors category is scrolled into view before it is clicked",
+      "title": "Settings: drag in the search box, scroll the last Connectors card into view, click it off center, hold a key",
       "setup": [],
       "steps": [
-        { "do": "click", "target": { "role": "button", "name": "Settings" } },
-        { "do": "settle", "seconds": 1.2 },
-        { "do": "click", "target": { "role": "button", "name": "Connectors" } },
-        { "do": "settle", "seconds": 1 },
-        { "do": "click", "target": { "role": "button", "name": "Chrome browser relay" } },
-        { "do": "settle", "seconds": 0.8 },
-        { "do": "scroll", "dy": -400, "container": { "role": "group", "name": "settings body (found by selector)", "selector": "#setBody" } },
-        { "do": "settle", "seconds": 0.8 }
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "at": {
+            "x": 0.1,
+            "y": 0.5
+          },
+          "to": {
+            "x": 0.9,
+            "y": 0.5
+          },
+          "seconds": 0.5
+        },
+        {
+          "do": "settle",
+          "seconds": 0.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connectors"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Chrome browser relay"
+          },
+          "at": {
+            "x": 0.25,
+            "y": 0.5
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "scroll",
+          "dy": -400,
+          "container": {
+            "role": "group",
+            "name": "settings body (found by selector)",
+            "selector": "#setBody"
+          }
+        },
+        {
+          "do": "key_down",
+          "keys": "Shift"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
       ],
-      "still_at": 5,
-      "annotate": { "target": { "role": "button", "name": "Chrome browser relay" }, "caption": "A card below the fold is scrolled into view, on film, before the click" }
+      "still_at": 7,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chrome browser relay"
+        },
+        "caption": "A card below the fold is scrolled into view, on film, before the click"
+      }
     }
   ]
 }

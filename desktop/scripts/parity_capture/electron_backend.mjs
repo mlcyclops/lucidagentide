@@ -11,7 +11,7 @@ import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { runStep } from "./driver.mjs";
+import { pointIn, runSteps } from "./driver.mjs";
 import { assertPortFree, clearStaleProfileLock, track, untrack } from "./lifecycle.mjs";
 
 const sh = promisify(execFile);
@@ -173,7 +173,20 @@ export function createElectronBackend(opts = {}) {
   }
   const cssOf = (r) => r.css;
   const rectOf = async (t) => (await resolve(t, { optional: true }))?.rect ?? null;
-  const center = (r) => [r.rect.x + r.rect.w / 2, r.rect.y + r.rect.h / 2];
+  const center = (r) => pointIn(r.rect);
+  const mark = ([x, y]) => `${Math.round(x)},${Math.round(y)}`;
+  // Real-time drag (setup and live takes): press at one point of the target's box, move in steps, release at another.
+  async function dragReal(t, at, to, seconds, pace) {
+    const r = await reveal(t);
+    const [x0, y0] = pointIn(r.rect, at), [x1, y1] = pointIn(r.rect, to);
+    const n = Math.max(1, Math.round(seconds * 30));
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    try {
+      for (let i = 1; i <= n; i++) { await page.mouse.move(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n); if (pace) await sleep(1000 / 30); }
+    } finally { await page.mouse.up(); }
+  }
+  const eachKey = (keys) => { const { mods, key } = parseKeys(keys); return [...mods, key]; };
   // A target below the fold or scrolled out of its pane is brought into view before the pointer goes to it.
   // film(css, dy, seconds) records one container scroll; without it the scrolls are applied at once (setup, live takes).
   const reveal = (t, film, seconds = 0.6) => revealTarget(() => resolve(t), (r) => callOn(r, SCROLL_PLAN, !film), film ? (st) => film(st.css, st.dy, seconds) : async () => {});
@@ -210,6 +223,8 @@ export function createElectronBackend(opts = {}) {
     still: stillTo,
     async navigate(to) { await page.goto(engineHref(to, ctx.engineUrl), { waitUntil: "load" }); },
     async key(keys) { await pressKeys(keys); },
+    async keyDown(keys) { for (const k of eachKey(keys)) await page.keyboard.down(k); },
+    async keyUp(keys) { for (const k of eachKey(keys).reverse()) await page.keyboard.up(k); },
     ...extra,
   });
 
@@ -288,14 +303,15 @@ export function createElectronBackend(opts = {}) {
     },
     async runSetup(steps) {
       const real = common({
-        async click(t) { await page.mouse.click(...center(await reveal(t))); await sleep(200); },
-        async hover(t) { await page.mouse.move(...center(await reveal(t))); await sleep(200); },
+        async click(t, at) { await page.mouse.click(...pointIn((await reveal(t)).rect, at)); await sleep(200); },
+        async hover(t, at) { await page.mouse.move(...pointIn((await reveal(t)).rect, at)); await sleep(200); },
+        async drag(t, at, to, seconds) { await dragReal(t, at, to, seconds, false); },
         async type(t, text) { await page.mouse.click(...center(await reveal(t))); await page.keyboard.type(text); },
         async scroll(o) { await scrollStep(o); },
         async waitFor(t, state, s) { await pollFor(t, state, s, () => sleep(100)); },
         async settle(s) { await sleep(s * 1000); },
       });
-      for (const s of steps) await runStep(real, s);
+      await runSteps(real, steps);
     },
     async record(outMp4, o, script) {
       if (o.live) return liveRecord(outMp4, o, script);
@@ -305,9 +321,42 @@ export function createElectronBackend(opts = {}) {
       const take = await fsc.frameStepRecord(tab, raw, { fps: o.fps, width: ctx.width, height: ctx.height, review: false, label: `parity-${ctx.side ?? "x"}` }, async (s) => {
         s0 = s;
         const film = (css, dy, seconds) => { ctx.log?.(`scroll ${css ?? "page"} by ${dy} px`); return s.scroll(dy, seconds, css); }; // frames are stepped while the container scrolls
+        // Pointer actions at a point of the target's box (canvas, 3D): the demo cursor glides there while frames are stepped, then real CDP input lands.
+        const glide = async ([x, y], seconds = 0.8) => { await page.evaluate((x, y, ms) => window.__demo.cursorTo(x, y, ms), x, y, seconds * 1000); await s.hold(seconds); };
         const stage = common({
-          async click(t) { await s.click(await cssOf(await reveal(t, film))); },
-          async hover(t) { await s.hover(await cssOf(await reveal(t, film))); },
+          async click(t, at) {
+            const r = await reveal(t, film);
+            if (!at) return s.click(cssOf(r));
+            const p = pointIn(r.rect, at);
+            ctx.log?.(`click at ${mark(p)}`);
+            await glide(p);
+            await page.evaluate((x, y) => window.__demo.ripple(x, y), ...p);
+            await page.mouse.click(...p);
+          },
+          async hover(t, at) {
+            const r = await reveal(t, film);
+            if (!at) return s.hover(cssOf(r));
+            const p = pointIn(r.rect, at);
+            await glide(p);
+            await page.mouse.move(...p);
+          },
+          async drag(t, at, to, seconds) {
+            const r = await reveal(t, film);
+            const [x0, y0] = pointIn(r.rect, at), [x1, y1] = pointIn(r.rect, to);
+            const n = Math.max(1, Math.round(seconds * o.fps));
+            ctx.log?.(`drag ${mark([x0, y0])} to ${mark([x1, y1])} in ${n} frames`);
+            await glide([x0, y0]);
+            await page.mouse.move(x0, y0);
+            await page.mouse.down();
+            try {
+              for (let i = 1; i <= n; i++) { // one pointer move per frame
+                const p = [x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n];
+                await page.mouse.move(...p);
+                await page.evaluate((x, y) => window.__demo.cursorTo(x, y, 1), ...p);
+                await s.hold(1 / o.fps);
+              }
+            } finally { await page.mouse.up(); }
+          },
           async type(t, text) { await s.type(await cssOf(await reveal(t, film)), text, 16); },
           async scroll(o) { await scrollStep(o, film); },
           async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); }, // real-time poll, no frames: a wait on the network or the agent must not change the clip length
@@ -346,8 +395,9 @@ export function createElectronBackend(opts = {}) {
       }
     })();
     const stage = common({
-      async click(t) { await page.mouse.click(...center(await reveal(t))); },
-      async hover(t) { await page.mouse.move(...center(await reveal(t))); },
+      async click(t, at) { await page.mouse.click(...pointIn((await reveal(t)).rect, at)); },
+      async hover(t, at) { await page.mouse.move(...pointIn((await reveal(t)).rect, at)); },
+      async drag(t, at, to, seconds) { await dragReal(t, at, to, seconds, true); },
       async type(t, text) { await page.mouse.click(...center(await reveal(t))); await page.keyboard.type(text, { delay: 60 }); },
       async scroll(o) { await scrollStep(o); if (!o.target) await sleep((o.seconds ?? 0.6) * 1000); },
       async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); },

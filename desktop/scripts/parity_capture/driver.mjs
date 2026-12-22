@@ -29,14 +29,43 @@ export async function runStep(stage, step, log = console.error) {
 function perform(stage, step) {
   switch (step.do) {
     case "navigate": return stage.navigate(step.to);
-    case "click": return stage.click(step.target);
-    case "hover": return stage.hover(step.target);
+    case "click": return stage.click(step.target, step.at);
+    case "hover": return stage.hover(step.target, step.at);
+    case "drag": return stage.drag(step.target, step.at, step.to, step.seconds ?? 0.8);
     case "type": return stage.type(step.target, step.text);
     case "scroll": return stage.scroll({ target: step.target, container: step.container, dy: step.dy, seconds: step.seconds });
     case "key": return stage.key(step.keys);
+    case "key_down": return stage.keyDown(step.keys);
+    case "key_up": return stage.keyUp(step.keys);
     case "wait_for": return stage.waitFor(step.target, step.state ?? "visible", step.timeout_s ?? 10);
     case "settle": return stage.settle(step.seconds);
     default: throw new Error(`unknown step kind ${step.do}`);
+  }
+}
+
+/** A point inside a box {x, y, w, h}: `at` as fractions of its width and height (0,0 top left, 1,1 bottom right);
+ *  the center without it. Canvas and 3D surfaces are driven this way, so entries do not depend on the resolution. */
+export function pointIn(r, at) {
+  return [r.x + r.w * (at?.x ?? 0.5), r.y + r.h * (at?.y ?? 0.5)];
+}
+
+/** Runs steps in order; after(i) runs once step i is done. A key a key_down left held is released when the steps end,
+ *  also when one of them fails, so a forgotten key_up cannot leak into the next entry. */
+export async function runSteps(stage, steps, after, log = console.error) {
+  const held = [];
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      await runStep(stage, s, log);
+      if (s.do === "key_down" && !held.includes(s.keys)) held.push(s.keys);
+      if (s.do === "key_up" && held.includes(s.keys)) held.splice(held.indexOf(s.keys), 1);
+      await after?.(i);
+    }
+  } finally {
+    for (const keys of held.reverse()) {
+      log(`released held key ${keys}: no key_up before the end of the steps`);
+      await stage.keyUp(keys).catch(() => {});
+    }
   }
 }
 
@@ -69,10 +98,7 @@ export async function runEntry(backend, entry, { outDir, workDir, side, defaults
   };
   const rec = await backend.record(mp4, { fps: defaults.fps, live: !!entry.live }, async (stage) => {
     await stage.settle(0.5); // lead-in: frame 0 is the state before the first action
-    for (let i = 0; i < entry.steps.length; i++) {
-      await runStep(stage, entry.steps[i]);
-      if (stillAt === i) await grab(stage);
-    }
+    await runSteps(stage, entry.steps, async (i) => { if (stillAt === i) await grab(stage); });
     if (stillAt === "end") await grab(stage);
   });
 

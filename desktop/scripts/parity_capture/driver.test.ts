@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore .mjs without types
-import { runEntry, runStep } from "./driver.mjs";
+import { pointIn, runEntry, runStep, runSteps } from "./driver.mjs";
 // @ts-ignore .mjs without types
 import { SCROLLER, SCROLL_PLAN, engineHref, revealTarget } from "./electron_backend.mjs";
 // @ts-ignore .mjs without types
@@ -366,5 +366,66 @@ describe("optional steps skip on any resolve failure", () => {
     const { stage } = fake();
     (stage as any).click = async () => { throw new Error("Protocol error: Target closed"); };
     await expect(runStep(stage, { do: "click", target: T("Here"), optional: true }, () => {})).rejects.toThrow(/Target closed/);
+  });
+});
+
+describe("pointer at a point of the target, drag, held keys", () => {
+  const withInput = () => {
+    const f = fake();
+    const s = f.stage as any;
+    s.click = async (t: any, at: any) => { f.calls.push(`click:${t.name}:${at ? `${at.x},${at.y}` : "center"}`); };
+    s.hover = async (t: any, at: any) => { f.calls.push(`hover:${t.name}:${at ? `${at.x},${at.y}` : "center"}`); };
+    s.drag = async (t: any, at: any, to: any, sec: number) => { f.calls.push(`drag:${t.name}:${at ? `${at.x},${at.y}` : "center"}>${to.x},${to.y}:${sec}`); };
+    s.keyDown = async (k: string) => { f.calls.push(`down:${k}`); };
+    s.keyUp = async (k: string) => { f.calls.push(`up:${k}`); };
+    return f;
+  };
+  test("pointIn maps fractions onto the box and defaults to the center", () => {
+    const box = { x: 100, y: 50, w: 400, h: 200 };
+    expect(pointIn(box)).toEqual([300, 150]);
+    expect(pointIn(box, { x: 0.5, y: 0.62 })).toEqual([300, 174]);
+    expect(pointIn(box, { x: 0, y: 1 })).toEqual([100, 250]);
+  });
+  test("runStep passes at to click and hover, and at, to, seconds to drag", async () => {
+    const { stage, calls } = withInput();
+    await runStep(stage, { do: "click", target: T("Canvas"), at: { x: 0.5, y: 0.62 } });
+    await runStep(stage, { do: "click", target: T("Canvas") });
+    await runStep(stage, { do: "hover", target: T("Canvas"), at: { x: 0.1, y: 0.9 } });
+    await runStep(stage, { do: "drag", target: T("Canvas"), at: { x: 0.2, y: 0.5 }, to: { x: 0.8, y: 0.5 }, seconds: 1.5 });
+    await runStep(stage, { do: "drag", target: T("Canvas"), to: { x: 1, y: 1 } });
+    expect(calls).toEqual(["click:Canvas:0.5,0.62", "click:Canvas:center", "hover:Canvas:0.1,0.9", "drag:Canvas:0.2,0.5>0.8,0.5:1.5", "drag:Canvas:center>1,1:0.8"]);
+  });
+  test("key_down holds across later steps until key_up", async () => {
+    const { stage, calls } = withInput();
+    const log: string[] = [];
+    await runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 2 }, { do: "key_up", keys: "w" }], undefined, (s: string) => log.push(s));
+    expect(calls).toEqual(["down:w", "settle:2", "up:w"]);
+    expect(log).toEqual([]);
+  });
+  test("keys still held at the end of the steps are released, last pressed first, and logged", async () => {
+    const { stage, calls } = withInput();
+    const log: string[] = [];
+    await runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "key_down", keys: "Shift" }, { do: "key_down", keys: "a" }, { do: "key_up", keys: "a" }, { do: "settle", seconds: 1 }], undefined, (s: string) => log.push(s));
+    expect(calls).toEqual(["down:w", "down:Shift", "down:a", "up:a", "settle:1", "up:Shift", "up:w"]);
+    expect(log.length).toBe(2);
+    expect(log[0]).toContain("released held key Shift");
+  });
+  test("a failing step still releases the held keys", async () => {
+    const { stage, calls } = withInput();
+    (stage as any).settle = async () => { throw new Error("boom"); };
+    await expect(runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 1 }], undefined, () => {})).rejects.toThrow("boom");
+    expect(calls).toEqual(["down:w", "up:w"]);
+  });
+  test("runEntry releases a key the entry forgot, before the recording ends", async () => {
+    const f = withInput();
+    await run(f.backend, entry({ id: "UNIT-HELD", steps: [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 0.1 }], annotate: { box: [10, 10, 50, 50], caption: "c" } }));
+    expect(f.calls.indexOf("up:w")).toBeGreaterThan(f.calls.indexOf("down:w"));
+    expect(f.calls.indexOf("up:w")).toBeLessThan(f.calls.indexOf("record:end"));
+  });
+  test("runSteps reports each finished step index to after()", async () => {
+    const { stage } = withInput();
+    const seen: number[] = [];
+    await runSteps(stage, [{ do: "settle", seconds: 1 }, { do: "settle", seconds: 1 }], async (i: number) => { seen.push(i); });
+    expect(seen).toEqual([0, 1]);
   });
 });

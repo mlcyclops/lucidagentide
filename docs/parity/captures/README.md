@@ -77,7 +77,8 @@ The QA engine is started for the Rust app too, and its URL is passed in the `LUC
 variable. That name is provisional until the Rust app settles how it finds its engine. `--no-engine` skips it.
 
 What has been run end to end, against a zenity dialog as a stand-in for the Rust app: `click`, `hover`, `type`,
-`key`, `wait_for` (visible and gone), `settle`, the still, and the recording. What waits on the Rust app:
+`key`, `key_down`, `key_up`, a `hover` with `at`, `wait_for` (visible and gone), `settle`, the still, and the
+recording. What waits on the Rust app:
 
 - `navigate`. The Rust app has no routes yet, so the step fails with a message saying so.
 - `scroll`. With a target, the backend asks the control to scroll itself into view through AT-SPI
@@ -89,6 +90,9 @@ What has been run end to end, against a zenity dialog as a stand-in for the Rust
 - Pointer clicks at a control's own coordinates. GTK 4 reports unusable screen positions, so on the stand-in the
   backend clicks through the accessibility action instead, and the annotation box is 20 to 45 px off (the index
   marks it `box_approximate`). AccessKit is expected to report real positions; that is unverified.
+- `click` with `at` and `drag`. They send pointer input through `xdotool` at a point of the control's AT-SPI
+  extents. Where a toolkit reports approximate extents (GTK 4, above) the point is off by the same 20 to 45 px
+  and the run logs that. Neither has been run against a real canvas.
 - Windows and macOS. The native backend is Linux only.
 
 ## Output
@@ -131,7 +135,7 @@ An entry is one object in `entries`:
 `setup` runs off camera and `steps` on camera, after a half-second hold so the first action is on film;
 `defaults.setup`, when present, runs before every entry's own setup. The first-run dialogs are not in the manifest:
 the Electron backend clears them itself, and the Rust app will need its own way to start past them. The step kinds
-are `navigate`, `click`, `hover`, `type`, `scroll`, `key`, `wait_for` and `settle`. A step
+are `navigate`, `click`, `hover`, `drag`, `type`, `scroll`, `key`, `key_down`, `key_up`, `wait_for` and `settle`. A step
 with `"optional": true` is skipped when its target is absent, hidden, or cannot be brought into view, and the run
 logs `skip optional ...` with the reason. Any other failure of an optional step still fails the entry.
 
@@ -142,6 +146,17 @@ The Electron backend refuses any other address.
 "dy": 400, "container": {...} }` scrolls a pane by `dy` CSS pixels, down when positive: the pane is the named
 control if it scrolls, otherwise the nearest scrolling pane around it, and without `container` the page. Both
 take an optional `"seconds"` for the filmed scroll (default 0.6).
+
+Canvas and 3D surfaces have no controls inside them, so `click` and `hover` take an optional `"at": { "x": 0.5,
+"y": 0.62 }`: a point inside the target's box as fractions of its width and height, from the top left corner.
+The target is still the canvas by role and name, and the entry works at any resolution. Without `at` the pointer
+goes to the center, as before. `{ "do": "drag", "target": {...}, "at": {...}, "to": {...} }` presses at `at`
+(default: the center), moves to `to` in the same box over `"seconds"` (default 0.8) and releases; in a
+frame-stepped take the pointer moves once per frame.
+
+`key_down` and `key_up` take `"keys"` like `key` and hold a key across the steps between them, for example
+`W` while a `settle` films the movement. A key still held when the entry's steps end is released by the harness,
+and the run logs `released held key ...`.
 
 `still_at` is `"end"` or the index of the step after
 which the still is taken. `annotate` names the control to box, or gives `box: [x, y, w, h]`, plus a one-line
@@ -169,6 +184,7 @@ row covered by a screen entry points to the screen's files. An entry written bef
 checks that the run exits and leaves the engine port and Chromium's debugging port free. It captures two entries
 from `desktop/scripts/parity_capture/fixtures/electron.manifest.json` on the Electron backend, into the same
 `--out` and port: `SEARCH-PALETTE`, and `SCROLL-REVEAL`, whose target is the last card of a long Settings category
-and has to be scrolled into view on film. It captures the zenity stand-in on the native backend. For every clip it
+and has to be scrolled into view on film; the same entry drags in the search box, clicks the card off center and
+leaves a key held. It captures the zenity stand-in on the native backend. For every clip it
 asserts that the clip and still exist, that the frame count equals the count in the index, and that nothing is
 blank.

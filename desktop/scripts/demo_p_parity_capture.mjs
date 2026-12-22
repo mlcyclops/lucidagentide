@@ -8,8 +8,10 @@
 //      engine port nor Chromium's debugging port held.
 //   2. Electron backend, same --out and port (so the relaunch after an interrupted run is part of the check): two
 //      entries frame-stepped in managed headless Chromium, the command palette and one whose target sits below the fold
-//      of the Settings body, which must be scrolled into view on film before the pointer goes to it.
-//   3. Native backend: the zenity stand-in entry through the accessibility tree under a private Xvfb.
+//      of the Settings body, which must be scrolled into view on film before the pointer goes to it; the same entry
+//      drags inside the search box, clicks at a point of the card and leaves a key held for the harness to release.
+//   3. Native backend: the zenity stand-in entry through the accessibility tree under a private Xvfb (with a hover at
+//      a point of a button and a key held and released through xdotool).
 // For each clip: the clip and the annotated still exist, the clip is H.264 at 30 fps under 10 MB, its frame count
 // equals the count the index recorded, and neither the clip nor the still is blank. After the last run nothing may
 // listen on the engine port. Linux only (the native backend needs Xvfb, xdotool, AT-SPI).
@@ -94,6 +96,9 @@ try {
   const scrolls = [...log.matchAll(/^scroll (\S+) by (-?\d+) px$/gm)].map((m) => [m[1], Number(m[2])]);
   assert(scrolls.some(([css, dy]) => css === "#setBody" && dy > 0), `SCROLL-REVEAL: no filmed scroll of #setBody toward the card (saw ${JSON.stringify(scrolls)})`);
   assert(scrolls.some(([css, dy]) => css === "#setBody" && dy === -400), `SCROLL-REVEAL: the scroll step by -400 px did not run on #setBody (saw ${JSON.stringify(scrolls)})`);
+  assert(/^click at \d+,\d+$/m.test(log), "SCROLL-REVEAL: the click at a point of the card did not run");
+  assert(/^drag \d+,\d+ to \d+,\d+ in 15 frames$/m.test(log), "SCROLL-REVEAL: the 0.5 s drag was not stepped over 15 frames");
+  assert(/^released held key Shift/m.test(log), "SCROLL-REVEAL: the key left held was not released at the end of the entry");
   await portsFree("after the electron run");
   capture(["--side", "after", "--backend", "native", "--no-engine", "--manifest", join(FIXTURES, "standin.manifest.json"),
     "--cmd", "zenity --entry --title \"Parity stand-in\" --text \"Name\""]);
