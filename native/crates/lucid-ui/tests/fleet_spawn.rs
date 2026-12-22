@@ -36,6 +36,17 @@ const PUT_FAIL: &str = r#"{"ok":false,"error":"the secret was not stored: disk f
 const ASKSAGE_OFF: &str = r#"{"ok":true,"data":{"configured":false,"only":false}}"#;
 const ASKSAGE_ONLY: &str = r#"{"ok":true,"data":{"configured":true,"only":true}}"#;
 const MANAGED_OFF: &str = r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#;
+const MANAGED_ONLY: &str = r#"{"ok":true,"data":{"managed":true,"asksageOnly":true}}"#;
+const READ_FAILED: &str = r#"{"ok":false,"error":"settings unreadable"}"#;
+const AUTH_NONE: &str = r#"{"ok":true,"data":{"gateway":[],"majors":[],"others":[]}}"#;
+const AUTH_CLAUDE: &str = r#"{"ok":true,"data":{"gateway":[],"majors":[{"id":"anthropic","oauthActive":true,"keySet":false}],"others":[]}}"#;
+const NO_LOCALS: &str = r#"{"ok":true,"data":{"providers":[]}}"#;
+const ENCLAVE: &str = r#"{"ok":true,"data":{"providers":[{"id":"p1","ompProvider":"dgx","enabled":true,"enclave":true,"models":[]}]}}"#;
+/// Main on a direct model, beside a gateway, an enclave and an API-only Claude model.
+const MIXED: &str = r#"{"ok":true,"data":[{"id":"model","currentValue":"anthropic/claude-opus-5-5","options":[{"value":"anthropic/claude-opus-5-5","name":"Opus 5.5"},{"value":"anthropic/claude-sonnet-5","name":"Sonnet 5"},{"value":"anthropic/claude-fable-5","name":"Fable 5"},{"value":"asksage-openai/gpt-6","name":"Gateway GPT"},{"value":"dgx/llama","name":"Enclave Llama"}]}]}"#;
+const GOV: &str = "asksage-openai/gpt-6";
+const NO_POLICY: &str = "The lockdown setting could not be read. LUCID will try again.";
+const NONE_ALLOWED: &str = "No allowed model. Check your providers and CUI lockdown.";
 
 fn refused(reason: &str) -> String {
     json!({"ok": true, "data": {"ok": false, "reason": reason}}).to_string()
@@ -49,6 +60,11 @@ struct FakeEngine {
     workspace: &'static str,
     /// The `/api/asksage` answer (its `only` is the user's CUI lockdown).
     asksage: &'static str,
+    /// The `/api/managed` answer (its `asksageOnly` is the org's lock).
+    managed: &'static str,
+    locals: &'static str,
+    auth: &'static str,
+    config: &'static str,
     /// GET paths whose replies wait for [`release`].
     hold: Vec<&'static str>,
     held: Mutex<Vec<(String, EngineReply)>>,
@@ -93,9 +109,11 @@ impl FakeEngine {
             (Method::Get, "/api/workspace") => self.workspace.to_owned(),
             (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
             (Method::Post, "/api/vault/put") => self.put.to_owned(),
-            (Method::Get, "/api/config") => CONFIG.to_owned(),
+            (Method::Get, "/api/config") => self.config.to_owned(),
             (Method::Get, "/api/asksage") => self.asksage.to_owned(),
-            (Method::Get, "/api/managed") => MANAGED_OFF.to_owned(),
+            (Method::Get, "/api/managed") => self.managed.to_owned(),
+            (Method::Get, "/api/local-providers") => self.locals.to_owned(),
+            (Method::Get, "/api/auth") => self.auth.to_owned(),
             (Method::Post, "/api/fleet/spawn") => self.spawn.clone()?,
             other => panic!("unexpected call {other:?}"),
         })
@@ -141,6 +159,10 @@ fn harness_with(
         engine: FakeEngine {
             workspace,
             asksage: ASKSAGE_OFF,
+            managed: MANAGED_OFF,
+            locals: NO_LOCALS,
+            auth: AUTH_NONE,
+            config: CONFIG,
             hold: Vec::new(),
             held: Mutex::default(),
             put: PUT_OK,
@@ -434,22 +456,135 @@ fn spawn_token_not_saved_leads_the_refusal() {
     assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
 }
 
+/// The form over [`MIXED`], its settings set by `tune`.
+fn mixed(tune: impl FnOnce(&mut FakeEngine)) -> Harness<'static, State> {
+    harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+        e.config = MIXED;
+        tune(e);
+    })
+}
+
+/// Opens the model box and says which of `names` it offers.
+fn offered(h: &mut Harness<'_, State>, names: &[&'static str]) -> Vec<&'static str> {
+    h.get_by_label("The model this agent runs").click();
+    h.run();
+    names
+        .iter()
+        .copied()
+        .filter(|n| h.query_all_by_label(n).count() > 0)
+        .collect()
+}
+
+const NAMES: [&str; 5] = [
+    "Opus 5.5",
+    "Sonnet 5",
+    "Fable 5",
+    "Gateway GPT",
+    "Enclave Llama",
+];
+
 #[test]
-fn spawn_lockdown_offers_only_mains_model() {
+fn spawn_lockdown_offers_only_allowed_models() {
+    let mut h = mixed(|e| {
+        e.asksage = ASKSAGE_ONLY;
+        e.locals = ENCLAVE;
+    });
+    assert_eq!(offered(&mut h, &NAMES), ["Gateway GPT", "Enclave Llama"]);
+    h.get_all_by_label("Enclave Llama")
+        .last()
+        .expect("option")
+        .click();
+    h.run();
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["model"], "dgx/llama");
+
+    // An enclave host never widens the org's lock.
+    let mut h = mixed(|e| {
+        e.managed = MANAGED_ONLY;
+        e.locals = ENCLAVE;
+    });
+    assert_eq!(offered(&mut h, &NAMES), ["Gateway GPT"]);
+}
+
+#[test]
+fn spawn_hides_a_claude_model_that_needs_an_account() {
+    let mut h = mixed(|_| {});
+    assert_eq!(
+        offered(&mut h, &NAMES),
+        ["Opus 5.5", "Sonnet 5", "Gateway GPT", "Enclave Llama"]
+    );
+    let mut h = mixed(|e| e.auth = AUTH_CLAUDE);
+    assert_eq!(offered(&mut h, &NAMES), NAMES);
+}
+
+#[test]
+fn spawn_lockdown_does_not_start_on_mains_direct_model() {
+    let mut h = mixed(|e| e.asksage = ASKSAGE_ONLY);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["model"], GOV);
+}
+
+#[test]
+fn spawn_lockdown_drops_a_remembered_direct_model() {
+    let mut h = mixed(|_| {});
+    h.get_by_label("The model this agent runs").click();
+    h.run();
+    h.get_all_by_label("Sonnet 5")
+        .last()
+        .expect("option")
+        .click();
+    h.run();
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-sonnet-5");
+    // Lockdown goes on, and the form opens again with that model remembered.
+    h.state_mut().engine.asksage = ASKSAGE_ONLY;
+    h.get_by_label("+ Agent").click();
+    h.run();
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[1]["model"], GOV);
+}
+
+#[test]
+fn spawn_lockdown_without_an_allowed_model_sends_nothing() {
     let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
         e.asksage = ASKSAGE_ONLY;
     });
-    h.get_by_label("CUI lockdown: only Main's model is offered here for now.");
-    h.get_by_label("The model this agent runs").click();
+    h.get_by_label(NONE_ALLOWED);
+    click_spawn(&mut h);
+    h.get_by_label("The folder this agent works in").focus();
     h.run();
-    assert!(
-        h.query_by_label("Sonnet 5").is_none(),
-        "a direct provider stays hidden"
-    );
-    h.key_press(egui::Key::Escape);
+    h.key_press(egui::Key::Enter);
     h.run();
-    h.get_by_label("+ Agent").click();
-    h.run();
+    assert_eq!(spawn_bodies(&h), Vec::<Value>::new());
+}
+
+#[test]
+fn spawn_waits_for_the_lockdown_setting() {
+    let held = |e: &mut FakeEngine| {
+        e.asksage = ASKSAGE_ONLY;
+        e.hold = vec!["/api/asksage"];
+    };
+    let mut h = mixed(held);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h), Vec::<Value>::new());
+    release(&mut h);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["model"], GOV);
+
+    // On a form of its own: an open model box may cover Spawn.
+    let mut h = mixed(held);
+    assert_eq!(offered(&mut h, &NAMES), Vec::<&str>::new());
+}
+
+#[test]
+fn spawn_sends_nothing_while_the_lockdown_setting_is_unreadable() {
+    let mut h = mixed(|e| e.asksage = READ_FAILED);
+    h.get_by_label(NO_POLICY);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h), Vec::<Value>::new());
+    // The setting is read again every 10 s; each step is 0.25 s.
+    h.state_mut().engine.asksage = ASKSAGE_OFF;
+    h.run_steps(45);
     click_spawn(&mut h);
     assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
 }

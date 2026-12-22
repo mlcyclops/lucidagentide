@@ -24,6 +24,9 @@ const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 const STATUS: &str = include_str!("../../../fixtures/lucid-ui/fleet/actions/status_actions.json");
 const BOARDS_TWO: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_two.json");
 
+const ASKSAGE_OFF: &str = r#"{"ok":true,"data":{"configured":true,"only":false}}"#;
+const ASKSAGE_ONLY: &str = r#"{"ok":true,"data":{"configured":true,"only":true}}"#;
+
 /// 30 s after the fixture's last activity: no quiet chip on fresh lanes, "quiet 3m" on lane-4.
 fn clock() -> f64 {
     1_766_300_430_000.0
@@ -51,6 +54,8 @@ struct FakeEngine {
     refuse: Option<&'static str>,
     /// A POST route the engine never answers (a request still in flight).
     hold: Option<&'static str>,
+    /// The `/api/asksage` answer (its `only` is the user's CUI lockdown); `None` fails the read.
+    asksage: Option<&'static str>,
     /// Status polls asked so far.
     polls: Mutex<usize>,
 }
@@ -82,6 +87,18 @@ impl Engine for FakeEngine {
             }
             (Method::Get, "/api/fleet/status") => self.status.clone(),
             (Method::Get, "/api/fleet/boards") => BOARDS_TWO.to_owned(),
+            (Method::Get, "/api/asksage") if self.asksage.is_some() => {
+                self.asksage.unwrap_or_default().to_owned()
+            }
+            (Method::Get, "/api/managed") => {
+                r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#.to_owned()
+            }
+            (Method::Get, "/api/local-providers") => {
+                r#"{"ok":true,"data":{"providers":[]}}"#.to_owned()
+            }
+            (Method::Get, "/api/auth") => {
+                r#"{"ok":true,"data":{"gateway":[],"majors":[],"others":[]}}"#.to_owned()
+            }
             (Method::Post, path) => {
                 let sent = call
                     .body
@@ -131,6 +148,15 @@ struct State {
 }
 
 fn harness(theme_id: &str, size: Vec2, status: String) -> Harness<'static, State> {
+    harness_with(theme_id, size, status, Some(ASKSAGE_OFF))
+}
+
+fn harness_with(
+    theme_id: &str,
+    size: Vec2,
+    status: String,
+    asksage: Option<&'static str>,
+) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area: fleet::area_at(clock),
@@ -140,6 +166,7 @@ fn harness(theme_id: &str, size: Vec2, status: String) -> Harness<'static, State
             posts: Arc::default(),
             refuse: None,
             hold: None,
+            asksage,
             polls: Mutex::default(),
         },
         palette,
@@ -640,6 +667,66 @@ fn actions_push_uses_the_model_just_picked() {
         .find(|(p, _)| p == "/api/fleet/spawn")
         .expect("spawn");
     assert_eq!(spawn.1["model"], "m2");
+}
+
+const DIRECT: &str = "openai/gpt-6";
+const GOV: &str = "asksage-openai/gpt-6";
+
+/// Three working lanes, on a direct model, on [`DIRECT`] and on [`GOV`], with the first card's
+/// model box open. Returns how many more times [`DIRECT`] and [`GOV`] show than before it opened.
+fn open_first_model_box(
+    asksage: Option<&'static str>,
+) -> (Harness<'static, State>, [Option<usize>; 2]) {
+    let mut st: Json = serde_json::from_str(&one_lane("working", &json!([]))).expect("json");
+    let base = st["data"]["lanes"][0].clone();
+    let lanes: Vec<Json> = ["anthropic/claude-opus-5-5", DIRECT, GOV]
+        .iter()
+        .enumerate()
+        .map(|(i, model)| {
+            let mut lane = base.clone();
+            lane["id"] = json!(format!("lane-{i}"));
+            lane["name"] = json!(format!("agent {i}"));
+            lane["model"] = json!(model);
+            lane
+        })
+        .collect();
+    st["data"]["lanes"] = json!(lanes);
+    let mut h = harness_with("lucid-dark", WIDE, st.to_string(), asksage);
+    let count = |h: &Harness<'_, State>| [DIRECT, GOV].map(|m| h.query_all_by_label(m).count());
+    let before = count(&h);
+    h.get_all_by_label("Agent model")
+        .next()
+        .expect("picker")
+        .click();
+    h.run();
+    let after = count(&h);
+    let more = [0, 1].map(|i| after[i].checked_sub(before[i]));
+    (h, more)
+}
+
+#[test]
+fn actions_lockdown_card_offers_and_posts_only_allowed_models() {
+    let (_, more) = open_first_model_box(Some(ASKSAGE_OFF));
+    assert_eq!(more, [Some(1), Some(1)], "lockdown off offers both");
+
+    let (mut h, more) = open_first_model_box(Some(ASKSAGE_ONLY));
+    assert_eq!(more, [Some(0), Some(1)], "lockdown hides the direct model");
+    h.get_all_by_label(GOV).last().expect("option").click();
+    h.run();
+    assert_eq!(
+        posts(&h),
+        [(
+            "/api/fleet/model".to_owned(),
+            json!({"laneId": "lane-0", "model": GOV})
+        )]
+    );
+}
+
+#[test]
+fn actions_card_offers_no_other_model_while_lockdown_is_unknown() {
+    let (h, more) = open_first_model_box(None);
+    assert_eq!(more, [Some(0), Some(0)]);
+    assert_eq!(posts(&h), Vec::<(String, Json)>::new());
 }
 
 #[test]

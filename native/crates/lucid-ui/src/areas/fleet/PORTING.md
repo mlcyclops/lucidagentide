@@ -91,6 +91,16 @@ Partial or missing after the grid read-side PR (finished in later PRs of this ch
 - Quirks to keep: any TS behavior that looks wrong (stale optimistic staged chip until next poll FLEET-741, busy decided from the lane's own status word FLEET-739) is ported as is with `// PORT-QUIRK:`.
 - localStorage keys `lucid.fleetDock.v1` and `lucid.fleetLayout.v1` (FLEET-003) map to the shell's persisted UI state.
 
+## Models offered by the New agent form and the lane cards
+
+Code: `allowed.rs` (the pure filter), `policy.rs` (its settings), `spawn/`, `view.rs`.
+
+- Both offer only models that CUI lockdown allows (the user's or the org's lock) and that are available, as `modelOptions` in `app.ts` does. A card still shows its lane's current model, as `fillModelSelect` does.
+- The form checks Main's model and the remembered model too. With no allowed model, Spawn stays off.
+- Until `/api/asksage`, `/api/managed`, `/api/local-providers` and `/api/auth` answered, no model is offered and Spawn stays off. A failed lockdown read counts as unknown and is read again every 10 s. The settings are also read again when the form opens and when the user returns to the area.
+- `allowed.rs` mirrors the model picker's filter (`providers::picker::curated_models`) and is meant to be replaced by it once both are on one branch.
+- Not ported here: the rest of `curatedModels` (deprecated, data sovereignty and other hidden kinds, order, duplicate rows). A card lists the models the fleet's lanes run, not the whole catalog.
+
 ## PR1 as built (grid read side, stacked PR #960)
 
 This section describes the stacked PR #960, not this model PR. Code: `areas/fleet/{mod,view,wire,headroom,status}.rs`, which land with #960.

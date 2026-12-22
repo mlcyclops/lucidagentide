@@ -20,8 +20,9 @@ use lucid_ui_kit::widgets::{
 use serde_json::{Map, Value as Json};
 
 use super::super::{AreaCtx, EngineCall};
+use super::policy::{Policy, PolicyReads};
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
-use models::{ModelOption, fleet_model_options, spawn_model_default};
+use models::{ModelOption, fleet_model_options, start_model};
 
 /// `.fleet-spawn-card`: `width: 360px; max-width: 100%`.
 const CARD_W: f32 = 360.0;
@@ -52,17 +53,17 @@ const BROWSE_NOTE: &str =
 /// The model list read on open.
 #[derive(Debug, Default, Clone, PartialEq)]
 enum Models {
-    /// `GET /api/config` not answered yet.
+    /// `GET /api/config` or the settings that filter it not answered yet.
     #[default]
     Loading,
-    /// Offered models (labelled) and the master's model.
+    /// Offered models (labelled), all allowed.
     Ready(Vec<ModelOption>),
-    /// The read failed; the engine picks its default.
+    /// The list did not load and lockdown is off; the engine picks its default.
     Failed,
-    /// CUI lockdown (the user's or the org's), or its state could not be read: only Main's
-    /// model is offered, since the engine clamps that one to an allowed route.
-    // DEPENDS: #973 curated_models (the lockdown-routable and unavailable filter of `modelOptions`).
-    Locked(Vec<ModelOption>),
+    /// The lockdown setting could not be read: nothing is offered or sent.
+    NoPolicy,
+    /// No model is allowed: nothing is offered or sent.
+    NoneAllowed,
 }
 
 /// The engine vault, read on open.
@@ -77,7 +78,9 @@ enum Vault {
     On(bool),
 }
 
-const LOCKED_NOTE: &str = "CUI lockdown: only Main's model is offered here for now.";
+const NO_POLICY: &str = "The lockdown setting could not be read. LUCID will try again.";
+const NONE_ALLOWED: &str = "No allowed model. Check your providers and CUI lockdown.";
+const LOADING: &str = "Loading the model list";
 const VAULT_LOADING: &str = "Checking whether this machine can store the token\u{2026}";
 
 /// A focus move asked for the next frame (focus moves into the form and returns on close).
@@ -89,20 +92,20 @@ enum Focus {
     Add,
 }
 
+/// Every model of `/api/config` and the master's model; `Err` when the read failed.
+type Catalog = Result<(Vec<ModelOption>, String), ()>;
+
 /// Replies written from engine callbacks.
 #[derive(Default)]
 struct Inbox {
     workspace: Option<String>,
-    /// The offered models and the master's model; `Err` when the read failed.
-    config: Option<Result<(Vec<ModelOption>, String), ()>>,
+    config: Option<Catalog>,
     /// `fleetSpawn`'s answer: `Ok(())` or the refusal text.
     spawned: Option<Result<(), String>>,
     /// `/api/vault/list` answered: whether the engine vault can store a token.
     vault: Option<bool>,
     /// The vault put answered: "" when stored, else the warning to lead a refusal with.
     saved: Option<String>,
-    /// `/api/asksage` `only` and `/api/managed` `asksageOnly`; an unreadable answer counts as on.
-    locks: Vec<bool>,
 }
 
 impl fmt::Debug for Inbox {
@@ -128,6 +131,10 @@ pub(crate) struct SpawnForm {
     name: String,
     model: String,
     models: Models,
+    /// The unfiltered list, once `/api/config` answered.
+    catalog: Option<Catalog>,
+    /// The [`PolicyReads::changes`] that `models` was filtered with.
+    policy_seen: u64,
     /// `rememberedSpokeModel()`; held for this run only.
     remembered: String,
     err: Option<String>,
@@ -197,9 +204,62 @@ impl SpawnForm {
         self.focus = Some(Focus::Add);
     }
 
+    /// True until the first pump after the form opened, which reads its lists.
+    pub(crate) fn opening(&self) -> bool {
+        self.load
+    }
+
+    /// `modelOptions` and `spawnModelDefault`: filters the catalog by what `policy` allows. A
+    /// picked model stays picked while it is still offered.
+    fn offer(&mut self, policy: &Policy) {
+        let rules = match policy {
+            Policy::Loading => {
+                self.models = Models::Loading;
+                return;
+            }
+            Policy::Failed => {
+                self.models = Models::NoPolicy;
+                return;
+            }
+            Policy::Known(rules) => rules,
+        };
+        self.models = match &self.catalog {
+            None => Models::Loading,
+            Some(Err(())) if rules.lockdown.is_some() => Models::NoneAllowed,
+            Some(Err(())) => Models::Failed,
+            Some(Ok((opts, master))) => {
+                let mut all: Vec<ModelOption> = opts
+                    .iter()
+                    .filter(|o| rules.allows(&o.value))
+                    .cloned()
+                    .collect();
+                let pick = if all.iter().any(|o| o.value == self.model) {
+                    Some(std::mem::take(&mut self.model))
+                } else {
+                    start_model(rules, &all, &self.remembered, master)
+                };
+                if let Some(pick) = pick {
+                    if !pick.is_empty() && !all.iter().any(|o| o.value == pick) {
+                        all.insert(
+                            0,
+                            ModelOption {
+                                value: pick.clone(),
+                                label: pick.clone(),
+                            },
+                        );
+                    }
+                    self.model = pick;
+                    Models::Ready(fleet_model_options(&all))
+                } else {
+                    Models::NoneAllowed
+                }
+            }
+        };
+    }
+
     /// Sends what the form asked for and lands replies. True once a spawn succeeded, so the
     /// grid refreshes at once (`await refresh()`).
-    pub(crate) fn pump(&mut self, now: f64, ctx: &AreaCtx<'_>) -> bool {
+    pub(crate) fn pump(&mut self, now: f64, ctx: &AreaCtx<'_>, policy: &PolicyReads) -> bool {
         if std::mem::take(&mut self.load) {
             self.send_loads(ctx);
         }
@@ -233,6 +293,12 @@ impl SpawnForm {
             }
             self.send_spawn(ctx);
         }
+        let config = lock(&self.inbox).config.take();
+        if config.is_some() || self.policy_seen != policy.changes() {
+            self.catalog = config.or(self.catalog.take());
+            self.policy_seen = policy.changes();
+            self.offer(policy.state());
+        }
         let mut i = lock(&self.inbox);
         if let Some(on) = i.vault.take() {
             // Ticked by default only while no token is typed: an answer that lands after the
@@ -247,39 +313,6 @@ impl SpawnForm {
             && self.cwd.is_empty()
         {
             self.cwd = cur;
-        }
-        let lock_ready = i.locks.len() == 2;
-        if lock_ready && i.config.is_some() {
-            let locked = i.locks.iter().any(|l| *l);
-            let cfg = i.config.take().unwrap_or(Err(()));
-            self.models = match cfg {
-                Ok((_, master)) if locked => {
-                    self.model.clone_from(&master);
-                    let only = (!master.is_empty()).then(|| ModelOption {
-                        value: master.clone(),
-                        label: master,
-                    });
-                    Models::Locked(only.into_iter().collect())
-                }
-                Err(()) if locked => Models::Locked(Vec::new()),
-                Ok((opts, master)) => {
-                    let pick = spawn_model_default(&opts, &self.remembered, &master);
-                    let offered = pick.is_empty() || opts.iter().any(|o| o.value == pick);
-                    let mut all = opts;
-                    if !offered {
-                        all.insert(
-                            0,
-                            ModelOption {
-                                value: pick.clone(),
-                                label: pick.clone(),
-                            },
-                        );
-                    }
-                    self.model = pick;
-                    Models::Ready(fleet_model_options(&all))
-                }
-                Err(()) => Models::Failed,
-            };
         }
         let Some(out) = i.spawned.take() else {
             return false;
@@ -368,21 +401,6 @@ impl SpawnForm {
                 lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
             }),
         );
-        // `modelOptions` clamps to lockdown-routable models under either lock source; no engine
-        // route serves that filtered list, so a lock (or an unreadable lock state) fails closed.
-        for (path, key) in [("/api/asksage", "only"), ("/api/managed", "asksageOnly")] {
-            let inbox = Arc::clone(&self.inbox);
-            ctx.engine().call(
-                EngineCall::get(path),
-                Box::new(move |r| {
-                    let on = r
-                        .ok()
-                        .and_then(|b| data(&b)?.get(key)?.as_bool())
-                        .unwrap_or(true);
-                    lock(&inbox).locks.push(on);
-                }),
-            );
-        }
     }
 
     /// POSTs the pending spawn body.
@@ -505,17 +523,19 @@ impl SpawnForm {
             Some((_, true)) => "Cloning\u{2026}",
             Some((_, false)) => "Spawning\u{2026}",
         };
-        // Spawn waits for the model list and the vault state, so what is sent is what is shown.
-        let loading = self.models == Models::Loading || self.vault == Vault::Loading;
-        let ready = self.busy.is_none() && !loading;
+        // Spawn waits for the model list, the lockdown setting and the vault state, so what is
+        // sent is what is shown, and it stays off while no model may be sent.
+        let blocked = match self.models {
+            Models::Loading => Some(LOADING),
+            Models::NoPolicy => Some(NO_POLICY),
+            Models::NoneAllowed => Some(NONE_ALLOWED),
+            Models::Ready(_) | Models::Failed => (self.vault == Vault::Loading).then_some(LOADING),
+        };
+        let ready = self.busy.is_none() && blocked.is_none();
         let clicked = ui
             .add_enabled_ui(ready, |ui| button(ui, go))
             .inner
-            .on_disabled_hover_text(if loading {
-                "Loading the model list"
-            } else {
-                ""
-            })
+            .on_disabled_hover_text(blocked.unwrap_or_default())
             .clicked();
         if (clicked || enter) && ready {
             self.submit();
@@ -527,7 +547,8 @@ impl SpawnForm {
         let shown = match &self.models {
             Models::Loading => "Loading models...".to_owned(),
             Models::Failed => "Engine default (the model list did not load)".to_owned(),
-            Models::Ready(o) | Models::Locked(o) => o
+            Models::NoPolicy | Models::NoneAllowed => "No model offered".to_owned(),
+            Models::Ready(o) => o
                 .iter()
                 .find(|m| m.value == self.model)
                 .map_or_else(|| "Engine default".to_owned(), |m| m.label.clone()),
@@ -537,7 +558,7 @@ impl SpawnForm {
             .truncate()
             .selected_text(shown)
             .show_ui(ui, |ui| {
-                if let Models::Ready(opts) | Models::Locked(opts) = &self.models {
+                if let Models::Ready(opts) = &self.models {
                     for o in opts {
                         ui.selectable_value(&mut self.model, o.value.clone(), &o.label);
                     }
@@ -546,8 +567,14 @@ impl SpawnForm {
         combo.response.widget_info(|| {
             egui::WidgetInfo::labeled(Role::ComboBox, true, "The model this agent runs")
         });
-        if matches!(self.models, Models::Locked(_)) {
-            one_line_label(ui, LOCKED_NOTE);
+        match self.models {
+            Models::NoPolicy => {
+                one_line_label(ui, NO_POLICY);
+            }
+            Models::NoneAllowed => {
+                one_line_label(ui, NONE_ALLOWED);
+            }
+            Models::Loading | Models::Ready(_) | Models::Failed => {}
         }
     }
 

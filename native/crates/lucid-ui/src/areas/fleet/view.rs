@@ -218,14 +218,17 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
         acts,
         clock,
         lanes,
+        policy,
         ..
     } = f;
     let Some(st) = last.as_ref() else { return };
+    // `getModelOptions`: a card offers no model that lockdown forbids or that is unavailable.
     let mut models: Vec<String> = st
         .lanes
         .iter()
-        .map(|l| l.acts.model.clone())
-        .filter(|m| !m.is_empty())
+        .map(|l| l.acts.model.as_str())
+        .filter(|m| !m.is_empty() && policy.allows(m))
+        .map(str::to_owned)
         .collect();
     models.sort();
     models.dedup();
