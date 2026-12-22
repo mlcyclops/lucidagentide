@@ -35,7 +35,7 @@ test("every ADR number in DECISIONS.md is unique, apart from the pinned inherite
   // or a date, so only the number is matched. `A0..` exists too (the managed-config series).
   const byNumber = new Map<string, string[]>();
   for (const line of text.split("\n")) {
-    const m = /^## ADR-(A?\d{3,4})\b/.exec(line);
+    const m = /^## ADR-((?:A|R)?\d{3,4})\b/.exec(line);
     if (!m) continue;
     const number = m[1]!;
     const heading = line.trim();
