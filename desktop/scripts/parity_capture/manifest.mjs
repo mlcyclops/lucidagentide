@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 export const DEFAULT_MANIFEST = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "docs", "parity", "captures", "manifest.json");
 export const BUILTIN_DEFAULTS = { width: 1440, height: 900, fps: 30, theme: "dark", fixed_time: "2026-01-15T10:00:00Z" };
 export const STEP_KINDS = ["navigate", "click", "hover", "type", "key", "wait_for", "settle"];
-const ID_RE = /^[A-Z]+-[A-Z0-9]+(-[A-Z0-9]+)*$/;
+export const ID_RE = /^[A-Z]+-[A-Z0-9]+(-[A-Z0-9]+)*$/;
 const ROW_RE = /^[A-Z]+-\d{3}$/;
 const TARGET_STEPS = new Set(["click", "hover", "type", "wait_for"]);
 
@@ -45,7 +45,7 @@ function checkSteps(steps, where, out) {
     if (s.do === "type" && typeof s.text !== "string") out.push(`${w}: type needs a text string`);
     if (s.do === "key" && (typeof s.keys !== "string" || !s.keys)) out.push(`${w}: key needs a keys string`);
     if (s.do === "navigate" && (typeof s.to !== "string" || !s.to)) out.push(`${w}: navigate needs a "to" string`);
-    if (s.do === "settle" && !(typeof s.seconds === "number" && s.seconds >= 0)) out.push(`${w}: settle needs seconds >= 0`);
+    if (s.do === "settle" && !(Number.isFinite(s.seconds) && s.seconds > 0)) out.push(`${w}: settle needs seconds > 0`);
     if (s.do === "wait_for") {
       if (s.state !== undefined && s.state !== "visible" && s.state !== "gone") out.push(`${w}: wait_for state must be "visible" or "gone"`);
       if (s.timeout_s !== undefined && !(typeof s.timeout_s === "number" && s.timeout_s > 0)) out.push(`${w}: wait_for timeout_s must be > 0`);
@@ -80,6 +80,7 @@ function collect(m) {
     if (e.rows !== undefined) {
       if (!Array.isArray(e.rows)) out.push(`${w}: rows must be an array`);
       else e.rows.forEach((r) => { if (!ROW_RE.test(String(r))) out.push(`${w}: row id "${r}" must match ${ROW_RE}`); });
+      if (Array.isArray(e.rows) && e.rows.length === 0 && !(typeof e.rows_pending === "string" && e.rows_pending)) out.push(`${w}: rows: [] needs a rows_pending reason`);
     }
     if (e.setup !== undefined) checkSteps(e.setup, `${w}.setup`, out);
     if (!Array.isArray(e.steps) || e.steps.length === 0) out.push(`${w}: steps must be a non-empty array`);

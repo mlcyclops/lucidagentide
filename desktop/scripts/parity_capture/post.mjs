@@ -208,13 +208,12 @@ export async function compare(evidenceDir, id) {
 export async function contactSheet(evidenceDir, side) {
   const suffix = `-${side}.png`;
   const ids = (await readdir(evidenceDir))
-    .filter((f) => f.endsWith(suffix))
+    .filter((f) => f.endsWith(suffix) && !f.startsWith("contact-sheet-"))
     .map((f) => f.slice(0, -suffix.length))
     .sort();
   if (!ids.length) throw new Error(`contactSheet: no ${side} stills in ${evidenceDir}`);
   const out = join(evidenceDir, `contact-sheet-${side}.png`);
   const cols = 4, TW = 480, TH = 300, LB = 30;
-  const rows = Math.ceil(ids.length / cols);
   await withTmp(async (dir) => {
     const parts = [];
     const args = [];
@@ -228,7 +227,6 @@ export async function contactSheet(evidenceDir, side) {
     let graph = parts.join(";");
     if (ids.length === 1) graph += `;[t0]null[o]`;
     else graph += `;${ids.map((_, i) => `[t${i}]`).join("")}xstack=inputs=${ids.length}:layout=${layout}:fill=0x000000[o]`;
-    void rows;
     await ff([...args, "-filter_complex", graph, "-map", "[o]", "-frames:v", "1", out]);
   });
   return out;

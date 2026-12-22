@@ -42,28 +42,39 @@ describe("validateManifest", () => {
     expect(r.ok).toBe(true);
   });
 
-  const bad: Record<string, any> = {
-    "missing id": withEntry((e) => delete e.id),
-    "duplicate id": (() => { const m: any = example(); m.entries.push(structuredClone(m.entries[0])); return m; })(),
-    "unknown step kind": withEntry((e) => (e.steps[0].do = "teleport")),
-    "target without role": withEntry((e) => (e.steps[1].target = { name: "Settings" })),
-    "target without name": withEntry((e) => (e.steps[1].target = { role: "button" })),
-    "target with only selector (criterion 7)": withEntry((e) => (e.steps[1].target = { selector: "#tbSettings" })),
-    "still_at out of range": withEntry((e) => (e.still_at = 99)),
-    "still_at bad string": withEntry((e) => (e.still_at = "middle")),
-    "still_at negative": withEntry((e) => (e.still_at = -1)),
-    "missing annotate caption": withEntry((e) => delete e.annotate.caption),
-    "caption over 90 chars": withEntry((e) => (e.annotate.caption = "x".repeat(91))),
-    "bad id pattern": withEntry((e) => (e.id = "shell boot")),
-    "bad row id": withEntry((e) => (e.rows = ["SHELL-1"])),
+  // [manifest, regex the joined error text must match: names the offending field, id or value]
+  const bad: Record<string, [any, RegExp]> = {
+    "missing id": [withEntry((e) => delete e.id), /\bid\b/i],
+    "duplicate id": [(() => { const m: any = example(); m.entries.push(structuredClone(m.entries[0])); return m; })(), /duplicate.*SHELL-BOOT|SHELL-BOOT.*duplicate/i],
+    "unknown step kind": [withEntry((e) => (e.steps[0].do = "teleport")), /teleport/],
+    "target without role": [withEntry((e) => (e.steps[1].target = { name: "Settings" })), /role/],
+    "target without name": [withEntry((e) => (e.steps[1].target = { role: "button" })), /name/],
+    "target with only selector (criterion 7)": [withEntry((e) => (e.steps[1].target = { selector: "#tbSettings" })), /role|name/],
+    "still_at out of range": [withEntry((e) => (e.still_at = 99)), /still_at/],
+    "still_at bad string": [withEntry((e) => (e.still_at = "middle")), /still_at/],
+    "still_at negative": [withEntry((e) => (e.still_at = -1)), /still_at/],
+    "missing annotate caption": [withEntry((e) => delete e.annotate.caption), /caption/],
+    "caption over 90 chars": [withEntry((e) => (e.annotate.caption = "x".repeat(91))), /caption/],
+    "bad id pattern": [withEntry((e) => (e.id = "shell boot")), /\bid\b/i],
+    "id with slash": [withEntry((e) => (e.id = "SHELL/BOOT")), /\bid\b/i],
+    "id with dot dot": [withEntry((e) => (e.id = "..-SHELL")), /\bid\b/i],
+    "id path traversal": [withEntry((e) => (e.id = "../ETC-PASSWD")), /\bid\b/i],
+    "bad row id": [withEntry((e) => (e.rows = ["SHELL-1"])), /SHELL-1|rows?/],
+    "empty rows without rows_pending": [withEntry((e) => (e.rows = [])), /rows_pending|rows/],
   };
-  for (const [name, m] of Object.entries(bad)) {
+  for (const [name, [m, needle]] of Object.entries(bad)) {
     test("rejects: " + name, () => {
       const r = validateManifest(m);
       expect(r.ok).toBe(false);
       expect(r.errors.length).toBeGreaterThan(0);
+      expect(r.errors.join("\n")).toMatch(needle);
     });
   }
+
+  test("empty rows with rows_pending is accepted", () => {
+    const r = validateManifest(withEntry((e) => { e.rows = []; e.rows_pending = "inventory not landed"; }));
+    expect(r.errors).toEqual([]);
+  });
 
   test("reports every problem of a manifest with several", () => {
     const m: any = example();

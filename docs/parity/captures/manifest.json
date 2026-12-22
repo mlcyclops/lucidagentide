@@ -5,61 +5,7 @@
     "height": 900,
     "fps": 30,
     "theme": "dark",
-    "fixed_time": "2026-01-15T10:00:00Z",
-    "setup": [
-      {
-        "do": "key",
-        "keys": "Escape"
-      },
-      {
-        "do": "settle",
-        "seconds": 0.7
-      },
-      {
-        "do": "key",
-        "keys": "Escape"
-      },
-      {
-        "do": "settle",
-        "seconds": 0.7
-      },
-      {
-        "do": "key",
-        "keys": "Escape"
-      },
-      {
-        "do": "settle",
-        "seconds": 0.7
-      },
-      {
-        "do": "click",
-        "target": {
-          "role": "button",
-          "name": "No - standard use Use any connected provider. Turn on gov lockdown later if you need it."
-        },
-        "optional": true
-      },
-      {
-        "do": "settle",
-        "seconds": 0.7
-      },
-      {
-        "do": "key",
-        "keys": "Escape"
-      },
-      {
-        "do": "settle",
-        "seconds": 0.7
-      },
-      {
-        "do": "key",
-        "keys": "Escape"
-      },
-      {
-        "do": "settle",
-        "seconds": 0.7
-      }
-    ]
+    "fixed_time": "2026-01-15T10:00:00Z"
   },
   "entries": [
     {
@@ -150,17 +96,26 @@
           }
         },
         {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
           "do": "settle",
-          "seconds": 6
+          "seconds": 1.5
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "textbox",
-          "name": "Message the agent"
+          "role": "button",
+          "name": "Allow once"
         },
-        "caption": "Prompt sent to the scripted agent, the reply streams into the chat"
+        "caption": "The scripted agent streams its reply, then stops at the command approval card"
       }
     },
     {
@@ -238,13 +193,6 @@
         {
           "do": "settle",
           "seconds": 3
-        },
-        {
-          "do": "hover",
-          "target": {
-            "role": "button",
-            "name": "Ask Lucid"
-          }
         },
         {
           "do": "settle",
@@ -391,7 +339,6 @@
         "VIZ-001"
       ],
       "title": "Visualize 3D scene",
-      "live": "three.js WebGL scene; scene_kit.ts builds textures on an OffscreenCanvas (main thread), so frame stepping may drift: capture live until the vclock is proven on this view",
       "setup": [],
       "steps": [
         {

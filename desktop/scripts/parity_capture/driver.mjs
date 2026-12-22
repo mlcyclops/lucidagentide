@@ -37,6 +37,7 @@ export async function runEntry(backend, entry, { outDir, workDir, side, defaults
   const raw = join(workDir, `${entry.id}-${side}-raw.png`);
   const stillAt = entry.still_at ?? "end";
   let box = null;
+  let approximate = false;
 
   await backend.reset(entry);
   const setup = [...(defaults.setup ?? []), ...(entry.setup ?? [])];
@@ -44,11 +45,14 @@ export async function runEntry(backend, entry, { outDir, workDir, side, defaults
 
   const grab = async (stage) => {
     const a = entry.annotate;
-    box = a.box ? { x: a.box[0], y: a.box[1], w: a.box[2], h: a.box[3] } : await stage.rect(a.target);
+    const r = a.box ? { x: a.box[0], y: a.box[1], w: a.box[2], h: a.box[3] } : await stage.rect(a.target);
+    box = r && { x: r.x, y: r.y, w: r.w, h: r.h };
+    approximate = !!r?.approximate;
     if (!box) throw new Error(`${entry.id}: annotate target ${JSON.stringify(a.target)} not found when the still was taken`);
     await stage.still(raw);
   };
   const rec = await backend.record(mp4, { fps: defaults.fps, live: !!entry.live }, async (stage) => {
+    await stage.settle(0.5); // lead-in: frame 0 is the state before the first action
     for (let i = 0; i < entry.steps.length; i++) {
       await runStep(stage, entry.steps[i]);
       if (stillAt === i) await grab(stage);
@@ -73,6 +77,8 @@ export async function runEntry(backend, entry, { outDir, workDir, side, defaults
     fps: probe.fps,
     seconds: probe.seconds,
     bytes: probe.bytes,
+    frame_stepped: !!rec.frameStepped,
+    ...(approximate ? { box_approximate: true } : {}),
     ...(entry.live ? { live: entry.live } : {}),
   };
 }

@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAtspi, startSession } from "./atspi.mjs";
+import { runStep } from "./driver.mjs";
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -102,20 +103,13 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   // rects are approximate (n.trusted false): click and focus then go through AT-SPI actions instead of pointer input.
   async function rectOf(target) {
     const n = await locate(target);
-    if (!n?.rect) return null;
-    const o = await origin();
-    const r = { x: n.rect.x + o.x, y: n.rect.y + o.y, w: n.rect.w, h: n.rect.h };
-    if (!n.trusted) r.approximate = true; // GTK4 4.2 omits layout padding and CSD margins: real box is off by 20-45 px, not derivable from AT-SPI
-    return r;
+    return n?.rect ? nodeRect(n) : null;
   }
-  async function mustRect(target, timeoutS = 10) {
-    const end = Date.now() + timeoutS * 1000;
-    for (;;) {
-      const r = await rectOf(target);
-      if (r) return r;
-      if (Date.now() > end) throw new Error(`target not found: ${target.role} "${target.name}"`);
-      await sleep(250);
-    }
+  async function nodeRect(n) {
+    if (n.trusted) return { ...n.rect }; // real screen extents
+    const o = await origin();
+    // GTK4 4.2 omits layout padding and CSD margins: real box is off by 20-45 px, not derivable from AT-SPI
+    return { x: n.rect.x + o.x, y: n.rect.y + o.y, w: n.rect.w, h: n.rect.h, approximate: true };
   }
   async function mustNode(target, timeoutS = 10) {
     const end = Date.now() + timeoutS * 1000;
@@ -128,7 +122,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   }
   const center = (r) => [Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2)].map(String);
 
-  // Stage methods take no step flags: the driver handles `optional` on camera. runStep (setup) handles it here.
+  // Stage methods take no step flags: runStep in driver.mjs handles `optional`, on camera and in setup.
   const stage = {
     async navigate(to) {
       if (await postHook({ do: "navigate", to })) return;
@@ -137,13 +131,18 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     async click(target) {
       if (await postHook({ do: "click", target })) return;
       const n = await mustNode(target);
-      if (!n.trusted) { await (n.role === "button" || n.role.includes("item") || n.role.includes("box") && n.role !== "text box" ? at.doAction(n.ref) : at.grabFocus(n.ref)); await sleep(100); return; }
-      const [x, y] = center(await mustRect(target));
+      if (!n.trusted) {
+        const actionable = n.role.includes("button") || n.role.includes("item") || (n.role.includes("box") && n.role !== "text box");
+        await (actionable ? at.doAction(n.ref) : at.grabFocus(n.ref));
+        await sleep(100);
+        return;
+      }
+      const [x, y] = center(await nodeRect(n));
       await xdo(["mousemove", x, y]); await sleep(80); await xdo(["click", "1"]);
     },
     async hover(target) {
       if (await postHook({ do: "hover", target })) return;
-      const [x, y] = center(await mustRect(target));
+      const [x, y] = center(await nodeRect(await mustNode(target)));
       await xdo(["mousemove", x, y]);
     },
     async type(target, text) {
@@ -155,7 +154,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     },
     async key(keys) {
       if (await postHook({ do: "key", keys })) return;
-      await xdo(["key", "--delay", "60", xdoKeys(keys)]);
+      await xdo(["key", "--delay", "60", "--", xdoKeys(keys)]);
     },
     async waitFor(target, state = "visible", timeoutS = 10) {
       if (await postHook({ do: "wait_for", target, state, timeout_s: timeoutS })) return;
@@ -174,25 +173,6 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     },
   };
 
-  async function runStep(s) {
-    if (s.optional && s.target && s.do !== "wait_for") {
-      const end = Date.now() + 1500;
-      let n = await locate(s.target).catch(() => null);
-      while (!n && Date.now() < end) { await sleep(250); n = await locate(s.target).catch(() => null); }
-      if (!n) return;
-    }
-    switch (s.do) {
-      case "navigate": return stage.navigate(s.to);
-      case "click": return stage.click(s.target);
-      case "hover": return stage.hover(s.target);
-      case "type": return stage.type(s.target, s.text);
-      case "key": return stage.key(s.keys);
-      case "wait_for": return stage.waitFor(s.target, s.state ?? "visible", s.timeout_s ?? 10);
-      case "settle": return stage.settle(s.seconds ?? 0);
-      default: throw new Error(`unknown step kind: ${s.do}`);
-    }
-  }
-
   return {
     name: "native",
     frameStepped: false,
@@ -210,7 +190,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       if (entry?.skip?.native) throw new Error(`skipped on native: ${entry.skip.native}`);
       await launch();
     },
-    async runSetup(steps = []) { for (const s of steps) await runStep(s); },
+    async runSetup(steps = []) { for (const s of steps) await runStep(stage, s); },
     async record(outMp4, opts = {}, script) {
       const fps = opts.fps ?? ctx.fps ?? 30;
       const { acquire, release } = await import(SLOT);

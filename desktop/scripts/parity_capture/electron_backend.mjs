@@ -5,8 +5,9 @@
 // go through the frame-stepped-capture engine (frame-step.mjs) behind a small tab shim over the Puppeteer page.
 import { spawn, execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -31,6 +32,7 @@ const CSS_PATH = (el) => {
   return parts.join(" > ");
 };
 
+const TV = "scale=in_range=pc:out_range=tv,format=yuv420p"; // jpeg frames are full range; the contract is limited-range yuv420p, converted in one place
 const KEY_ALIASES = { Ctrl: "Control", Cmd: "Meta", Esc: "Escape", Return: "Enter" };
 const MODS = new Set(["Control", "Shift", "Alt", "Meta"]);
 function parseKeys(keys) {
@@ -40,7 +42,7 @@ function parseKeys(keys) {
 }
 
 export function createElectronBackend(opts = {}) {
-  let browser, page, chrome, ctx, cdp;
+  let browser, page, chrome, ctx, cdp, primed = false;
   let ids = new Map(); // init-script id -> source
   let mode = null; // "stepped" | "live": which init scripts the page carries
 
@@ -112,9 +114,10 @@ export function createElectronBackend(opts = {}) {
     await page.keyboard.press(key);
     for (const m of mods.reverse()) await page.keyboard.up(m);
   }
-  async function stillTo(out) {
-    await page.evaluate(() => { window.__demo?.hideCursor?.(); window.__demo?.clearRing?.(); });
+  async function stillTo(out) { // no demo cursor or ring in a still; the clip keeps them
+    const c = await page.evaluate(() => { const d = window.__demo; if (!d) return null; const c = d.cursor(); d.hideCursor(); d.clearRing(); window.__vclock?.step(0); return c; });
     writeFileSync(out, await page.screenshot({ type: "png", captureBeyondViewport: false }));
+    if (c?.shown) await page.evaluate((c) => window.__demo.cursorTo(c.x, c.y, 1), c);
   }
   async function pollFor(t, state, timeoutS, tick) {
     const end = Date.now() + timeoutS * 1000;
@@ -134,8 +137,42 @@ export function createElectronBackend(opts = {}) {
     ...extra,
   });
 
+  // One app launch, off camera: load, dismiss first-run dialogs and toasts through the app's own controls.
+  async function launch(extraMs = 0) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await launchOnce(extraMs); }
+      catch (e) { if (attempt >= 2 || !/detached Frame|Execution context was destroyed|Target closed/.test(String(e.message))) throw e; ctx.log?.(`launch retry after: ${e.message}`); } // the app navigated under us
+    }
+  }
+  async function launchOnce(extraMs) {
+    await page.goto(ctx.engineUrl, { waitUntil: "load" });
+    await page.waitForSelector("#input", { timeout: 30_000 });
+    await sleep(1500 + extraMs); // first paint plus the app's own startup fetches (real time; the clock is not stepping yet)
+    let gates = 0;
+    for (let i = 0; i < 8; i++) { // role picker, work-email prompt and friends: each has a "Skip" button; stop once none shows up
+      const skip = await page.waitForFunction(() => { const b = [...document.querySelectorAll(".modal-ov button, .coach-card [data-coach-skip]")].find((x) => /^(skip|no - standard use|i.ll do it later|not now)/i.test(x.textContent.trim())); if (b) b.click(); return !!b; }, { timeout: 3000 }).catch(() => null);
+      if (!skip) break;
+      gates++;
+      await sleep(1000);
+    }
+    let quiet = 0; // toasts: the app's own Dismiss control; done after 1.6 s with none showing
+    let suggestions = 0; // Lucid's one-time suggestion toasts seen (and dismissed) in this launch
+    for (let i = 0; i < 40 && quiet < 4; i++) {
+      const left = await page.evaluate(() => {
+        const t = [...document.querySelectorAll(".toast")];
+        const s = t.filter((n) => /^(New:|Lucid suggests)/.test(n.querySelector(".h")?.textContent?.trim() ?? "")).length;
+        t.forEach((n) => n.querySelector("button[aria-label=\"Dismiss notification\"]")?.click());
+        return { n: t.length, s };
+      });
+      suggestions += left.s;
+      quiet = left.n ? 0 : quiet + 1;
+      await sleep(400);
+    }
+    await sleep(500);
+    return suggestions + gates; // anything dismissed means the next launch may show something new (suggestions wait for the tour)
+  }
+
   const backend = {
-    _page: () => page,
     name: "electron",
     frameStepped: true,
     async open(c) {
@@ -161,23 +198,14 @@ export function createElectronBackend(opts = {}) {
       await installBase();
     },
     async reset(entry) {
+      if (!primed) { // real clock for the priming launches: the app's suggestion timers never fire under the frozen virtual clock
+        await setMode(true); // first reset of a run: each launch shows at most one one-time suggestion (what's new, holiday theme) and the app marks it seen on show; launch until one shows none
+        for (let i = 0; i < 10; i++) { const n = await launch(3000); ctx.log?.(`prime launch ${i}: ${n} dismissal(s)`); if (!n) break; }
+        primed = true;
+        await ctx.engine?.snapshot(); // the state every entry starts from: first-run things remembered, no chat, no sessions
+      } else await ctx.engine?.restore(); // an earlier entry's chat and sessions must not leak into this one
       await setMode(!!entry.live);
-      await page.goto(ctx.engineUrl, { waitUntil: "load" });
-      await page.waitForSelector("#input", { timeout: 30_000 });
-      await sleep(1500); // first paint plus the app's own startup fetches (real time; the clock is not stepping yet)
-      // First-run surfaces, dismissed off camera through the app's own controls: the role picker, then any toast.
-      for (let i = 0; i < 8; i++) { // role picker, work-email prompt and friends: each has a "Skip" button; stop once none shows up
-        const skip = await page.waitForFunction(() => { const b = [...document.querySelectorAll(".modal-ov button")].find((x) => /^(skip|no - standard use|i.ll do it later|not now)/i.test(x.textContent.trim())); if (b) b.click(); return !!b; }, { timeout: i ? 2000 : 3000 }).catch(() => null);
-        if (!skip) break;
-        await sleep(1000);
-      }
-      let quiet = 0; // toasts: the app's own Dismiss control; done after 1.5 s with none showing (late ones arrive a moment after a skip)
-      for (let i = 0; i < 40 && quiet < 4; i++) {
-        const left = await page.evaluate(() => { const b = [...document.querySelectorAll(".toast button[aria-label=\"Dismiss notification\"]")]; b.forEach((x) => x.click()); return b.length; });
-        quiet = left ? 0 : quiet + 1;
-        await sleep(400);
-      }
-      await sleep(500);
+      await launch();
     },
     async runSetup(steps) {
       const real = common({
@@ -193,21 +221,22 @@ export function createElectronBackend(opts = {}) {
       if (o.live) return liveRecord(outMp4, o, script);
       const fsc = await import(join(FSC_DIR(), "frame-step.mjs"));
       let s0;
-      const take = await fsc.frameStepRecord(tab, outMp4, { fps: o.fps, width: ctx.width, height: ctx.height, review: false, label: `parity-${ctx.side ?? "x"}` }, async (s) => {
+      const raw = join(ctx.workDir, basename(outMp4) + ".raw.mp4"); // scratch (raw take, jpeg frames) stays under <out>/.work, never in the evidence dir
+      const take = await fsc.frameStepRecord(tab, raw, { fps: o.fps, width: ctx.width, height: ctx.height, review: false, label: `parity-${ctx.side ?? "x"}` }, async (s) => {
         s0 = s;
         const stage = common({
           async click(t) { await s.click(await cssOf(await resolve(t))); },
           async hover(t) { await s.hover(await cssOf(await resolve(t))); },
           async type(t, text) { await s.type(await cssOf(await resolve(t)), text, 16); },
-          async waitFor(t, state, sec) { await pollFor(t, state, sec, () => s.hold(0.1)); },
+          async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); }, // real-time poll, no frames: a wait on the network or the agent must not change the clip length
           async settle(sec) { await s.hold(sec); },
         });
         await script(stage);
         await s.hold(0.5); // tail so the last action's effect is on camera
       });
-      const tmp = outMp4 + ".tv.mp4"; // the engine encodes full-range jpeg as yuvj420p; the contract is limited-range yuv420p
-      await sh("ffmpeg", ["-v", "error", "-y", "-i", outMp4, "-vf", "scale=in_range=pc:out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "17", "-r", String(o.fps), "-movflags", "+faststart", tmp]);
-      await sh("mv", ["-f", tmp, outMp4]);
+      // The engine encodes full-range jpeg frames as yuvj420p. A retag (-c copy plus a range flag) would relabel full-range pixel values as limited and shift the levels, so this is the one re-encode that converts them.
+      await sh("ffmpeg", ["-v", "error", "-y", "-i", raw, "-vf", TV, "-c:v", "libx264", "-crf", "17", "-r", String(o.fps), "-movflags", "+faststart", outMp4]);
+      await rm(raw, { force: true });
       return { frames: take.frames, fps: take.fps, seconds: take.seconds, frameStepped: true };
     },
     async close() {
@@ -219,7 +248,7 @@ export function createElectronBackend(opts = {}) {
 
   // Live take: wall-clock screenshots stitched at 30 fps with their real timestamps. frame_stepped is false.
   async function liveRecord(outMp4, o, script) {
-    const dir = `${outMp4}.frames`;
+    const dir = join(ctx.workDir, `${basename(outMp4)}.frames`);
     mkdirSync(dir, { recursive: true });
     const shots = [];
     let on = true;
@@ -237,7 +266,7 @@ export function createElectronBackend(opts = {}) {
     const stage = common({
       async click(t) { const b = await rectOf(t); if (!b) throw new Error("target not found"); await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2); },
       async hover(t) { const b = await rectOf(t); if (!b) throw new Error("target not found"); await page.mouse.move(b.x + b.w / 2, b.y + b.h / 2); },
-      async type(t, text) { const b = await rectOf(t); await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2); await page.keyboard.type(text, { delay: 60 }); },
+      async type(t, text) { const b = await rectOf(t); if (!b) throw new Error("target not found"); await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2); await page.keyboard.type(text, { delay: 60 }); },
       async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); },
       async settle(sec) { await sleep(sec * 1000); },
     });
@@ -245,7 +274,7 @@ export function createElectronBackend(opts = {}) {
     const end = Date.now() - t0;
     const list = shots.map((s, i) => `file '${s.f}'\nduration ${(((shots[i + 1]?.t ?? end) - s.t) / 1000).toFixed(4)}`).join("\n");
     writeFileSync(join(dir, "list.txt"), list + `\nfile '${shots.at(-1).f}'\n`);
-    await sh("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "list.txt"), "-vf", "fps=" + o.fps + ",pad=ceil(iw/2)*2:ceil(ih/2)*2",
+    await sh("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(dir, "list.txt"), "-vf", "fps=" + o.fps + ",pad=ceil(iw/2)*2:ceil(ih/2)*2," + TV,
       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-r", String(o.fps), "-movflags", "+faststart", outMp4], { maxBuffer: 1 << 24 });
     await sh("rm", ["-rf", dir]);
     return { frames: 0, fps: o.fps, seconds: end / 1000, frameStepped: false };

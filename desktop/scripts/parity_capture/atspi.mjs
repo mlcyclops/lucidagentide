@@ -63,34 +63,42 @@ export async function startSession(workDir, display) {
   delete env.NO_AT_BRIDGE;
   delete env.DBUS_SESSION_BUS_PID;
   const procs = [];
-  const bus = spawn("dbus-daemon", ["--session", "--nofork", "--print-address=1"], { env, stdio: ["ignore", "pipe", "ignore"] });
-  procs.push(bus);
-  env.DBUS_SESSION_BUS_ADDRESS = await new Promise((res, rej) => {
-    bus.once("error", rej);
-    bus.stdout.once("data", (d) => res(String(d).trim()));
-    setTimeout(() => rej(new Error("dbus-daemon gave no address")), 10000);
-  });
-  procs.push(spawn("/usr/lib/at-spi-bus-launcher", ["--launch-immediately"], { env, stdio: "ignore" }));
-  let a11y = "";
-  for (let i = 0; i < 50 && !a11y; i++) {
-    try {
-      const { stdout } = await exec("gdbus", ["call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus", "--method", "org.a11y.Bus.GetAddress"], { env });
-      a11y = /'([^']+)'/.exec(stdout)?.[1] ?? "";
-    } catch { await sleep(200); }
-  }
-  if (!a11y) throw new Error("AT-SPI bus did not start");
-  procs.push(spawn("/usr/lib/at-spi2-registryd", ["--use-gnome-session"], { env, stdio: "ignore" }));
-  // The app must not start before the registry owns its name: GTK then asks the bus to activate it, which fails
-  // ("Could not activate remote peer 'org.a11y.atspi.Registry'") and the app stays out of the tree.
-  let owned = false;
-  for (let i = 0; i < 50 && !owned; i++) {
-    owned = await exec("busctl", [`--address=${a11y}`, "--json=short", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", "org.a11y.atspi.Registry"])
-      .then(({ stdout }) => JSON.parse(stdout).data[0] === true, () => false);
-    if (!owned) await sleep(200);
-  }
-  if (!owned) throw new Error("AT-SPI registry did not start");
   const stop = () => { for (const p of procs.reverse()) try { p.kill("SIGTERM"); } catch {} };
-  return { env, a11y, stop };
+  try {
+    return await start();
+  } catch (e) {
+    stop(); // a failed start must not leave the private bus daemons behind
+    throw e;
+  }
+  async function start() {
+    const bus = spawn("dbus-daemon", ["--session", "--nofork", "--print-address=1"], { env, stdio: ["ignore", "pipe", "ignore"] });
+    procs.push(bus);
+    env.DBUS_SESSION_BUS_ADDRESS = await new Promise((res, rej) => {
+      bus.once("error", rej);
+      bus.stdout.once("data", (d) => res(String(d).trim()));
+      setTimeout(() => rej(new Error("dbus-daemon gave no address")), 10000);
+    });
+    procs.push(spawn("/usr/lib/at-spi-bus-launcher", ["--launch-immediately"], { env, stdio: "ignore" }));
+    let a11y = "";
+    for (let i = 0; i < 50 && !a11y; i++) {
+      try {
+        const { stdout } = await exec("gdbus", ["call", "--session", "--dest", "org.a11y.Bus", "--object-path", "/org/a11y/bus", "--method", "org.a11y.Bus.GetAddress"], { env });
+        a11y = /'([^']+)'/.exec(stdout)?.[1] ?? "";
+      } catch { await sleep(200); }
+    }
+    if (!a11y) throw new Error("AT-SPI bus did not start");
+    procs.push(spawn("/usr/lib/at-spi2-registryd", ["--use-gnome-session"], { env, stdio: "ignore" }));
+    // The app must not start before the registry owns its name: GTK then asks the bus to activate it, which fails
+    // ("Could not activate remote peer 'org.a11y.atspi.Registry'") and the app stays out of the tree.
+    let owned = false;
+    for (let i = 0; i < 50 && !owned; i++) {
+      owned = await exec("busctl", [`--address=${a11y}`, "--json=short", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", "org.a11y.atspi.Registry"])
+        .then(({ stdout }) => JSON.parse(stdout).data[0] === true, () => false);
+      if (!owned) await sleep(200);
+    }
+    if (!owned) throw new Error("AT-SPI registry did not start");
+    return { env, a11y, stop };
+  }
 }
 
 export function createAtspi(addr) {
@@ -149,9 +157,12 @@ export function createAtspi(addr) {
     return hits;
   }
 
+  // An exact (case-insensitive) name match wins over substring matches, as on the electron backend.
   async function find(target) {
     const hits = await findAll(target);
-    return hits[target.nth ?? 0] ?? null;
+    const needle = String(target.name ?? "").toLowerCase();
+    const exact = hits.filter((h) => h.name.toLowerCase() === needle);
+    return (exact.length ? exact : hits)[target.nth ?? 0] ?? null;
   }
 
   async function dump() {

@@ -18,7 +18,7 @@
         { "do": "settle", "seconds": 1 },
         { "do": "click", "target": { "role": "button", "name": "OK", "exact": true } },
         { "do": "wait_for", "target": { "role": "textbox", "name": "Name" }, "state": "gone", "timeout_s": 10 },
-        { "do": "settle", "seconds": 1 }
+        { "do": "settle", "seconds": 0.5 }
       ],
       "still_at": 4,
       "annotate": { "target": { "role": "button", "name": "OK", "exact": true }, "caption": "Dialog accepts typed text and closes on OK" }
