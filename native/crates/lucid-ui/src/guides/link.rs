@@ -5,9 +5,18 @@
 
 /// The text of the guide link on the card of provider `id`, or `None` when that provider has no
 /// guide. The ids are the keys of `GUIDE_FILES` in `desktop/guides_manifest.ts`.
-#[expect(clippy::todo, unused_variables, reason = "packet guides-p1 fills this")]
 pub fn link_label(id: &str) -> Option<&'static str> {
-    todo!()
+    // "typesafe" is the judgment backend (P-JEV.1): its guide answers what Jev is, not which
+    // subscription tier to buy (desktop/renderer/app.ts:5087-5092).
+    const JEV: &str = "Jev explained: uses, settings and data privacy";
+    const PLAN: &str = "Which plan do I need? Open the guide";
+    match id {
+        "choosing" | "google" | "google-vertex" | "antigravity-cli" | "openai" | "anthropic"
+        | "xai" | "github-copilot" | "azure" | "perplexity" | "openrouter" | "deepseek"
+        | "moonshot" | "qwen-portal" | "zai" | "minimax" | "groq" | "elevenlabs" => Some(PLAN),
+        "typesafe" => Some(JEV),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
