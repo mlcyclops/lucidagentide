@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-import { gateDenyReason } from "../../../desktop/gate_audit.ts";
+import { gateDenyReason } from "../../../../desktop/gate_audit.ts";
 
 type Case = { input: unknown; output: unknown };
 

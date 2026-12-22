@@ -4,7 +4,7 @@
 import {
   type AccountView, type DeriveArgs, LUCID_INACTIVE_CAUSE, type StoredAccount,
   deriveAccounts, identityLabel, oauthAccountId, oneActiveKeep, switchOffer, validAccountName,
-} from "../../../desktop/account_policy.ts";
+} from "../../../../desktop/account_policy.ts";
 
 type Case = { input: unknown; output: unknown };
 

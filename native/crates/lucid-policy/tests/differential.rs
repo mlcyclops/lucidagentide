@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 //! Asserts the Rust port equals the TS output captured in fixtures/differential.json
-//! (regenerate with `bun crates/lucid-policy/diff/gen.ts`).
+//! (regenerate with `bun native/crates/lucid-policy/diff/gen.ts`).
 #[path = "diff/account_policy.rs"]
 mod account_policy;
 #[path = "diff/common.rs"]

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-import * as W from "../../../desktop/network_whitelist.ts";
+import * as W from "../../../../desktop/network_whitelist.ts";
 
 type Case = { input: unknown; output: unknown };
 const j = (x: unknown): unknown => (x === undefined ? null : JSON.parse(JSON.stringify(x)));

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-import * as m from "../../../desktop/lockdown_route.ts";
+import * as m from "../../../../desktop/lockdown_route.ts";
 
 type Case = { input: unknown; output: unknown };
 const nul = (v: unknown) => (v === undefined ? null : v);

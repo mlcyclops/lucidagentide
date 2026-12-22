@@ -6,10 +6,10 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sanitizeStore } from "../../../desktop/network_whitelist.ts";
-import { judgmentOverlayYaml } from "../../../desktop/judgment_policy.ts";
-import { markIncidentSeen, recordIncident } from "../../../desktop/incident_store.ts";
-import type { IncidentInput } from "../../../desktop/incident_report.ts";
+import { sanitizeStore } from "../../../../desktop/network_whitelist.ts";
+import { judgmentOverlayYaml } from "../../../../desktop/judgment_policy.ts";
+import { markIncidentSeen, recordIncident } from "../../../../desktop/incident_store.ts";
+import type { IncidentInput } from "../../../../desktop/incident_report.ts";
 
 const HOME = "C:\\Users\\User";
 const T0 = 1_700_000_000_000;

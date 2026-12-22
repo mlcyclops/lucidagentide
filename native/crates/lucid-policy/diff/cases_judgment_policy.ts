@@ -4,7 +4,7 @@
 // Differential cases for desktop/judgment_policy.ts. writeJudgmentOverlay is not here (file I/O; it writes
 // exactly judgmentOverlayYaml(chain), which is covered).
 
-import { jevActive, judgeChain, judgmentOverlayYaml, parseJudgmentProvider, resolveJudgmentProvider, type JudgmentProvider } from "../../../desktop/judgment_policy.ts";
+import { jevActive, judgeChain, judgmentOverlayYaml, parseJudgmentProvider, resolveJudgmentProvider, type JudgmentProvider } from "../../../../desktop/judgment_policy.ts";
 
 type Case = { input: unknown; output: unknown };
 const PROVIDERS: JudgmentProvider[] = ["none", "auto", "typesafe", "llm"];

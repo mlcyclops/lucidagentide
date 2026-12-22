@@ -3,7 +3,7 @@
 
 // Differential cases for desktop/incident_report.ts. All pure; the injected `rand` is a constant `r`.
 
-import { buildIncident, incidentId, isIncidentKind, isIncidentOutcome, issueUrl, redact, stripDiagnostics, type IncidentInput } from "../../../desktop/incident_report.ts";
+import { buildIncident, incidentId, isIncidentKind, isIncidentOutcome, issueUrl, redact, stripDiagnostics, type IncidentInput } from "../../../../desktop/incident_report.ts";
 
 type Case = { input: unknown; output: unknown };
 const T0 = 1_790_000_000_000;

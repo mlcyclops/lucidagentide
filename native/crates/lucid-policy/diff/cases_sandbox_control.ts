@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-import * as m from "../../../desktop/sandbox_control.ts";
+import * as m from "../../../../desktop/sandbox_control.ts";
 
 type Case = { input: unknown; output: unknown };
 // JSON-safe: undefined -> null, keys kept in TS order.
