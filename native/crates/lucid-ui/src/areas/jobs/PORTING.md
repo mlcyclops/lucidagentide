@@ -44,6 +44,16 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - Wire timestamps are clamped to +-1e15 ms on read so time arithmetic cannot overflow on a hostile or corrupt store.
 - The Name field is a plain egui `TextEdit` (it needs the "Nightly ticket triage" placeholder, which the kit's `text_field` cannot show), so it lacks the kit's Cut/Copy/Paste context menu.
 
+### Quirks kept: About, What's new and update card
+
+- The updater speaks Electron IPC, not the engine: `UpdateCard::set_state` takes what `lucid:updateCard` carries, `take_choice` and `AboutPanel::take_check_for_updates` hand the shell what `updateChoice` and `checkForUpdates` would send, `allow_update_checks` answers `canCheckForUpdates`. Only the seen version goes to the engine (`POST /api/settings`, fire and forget like the TS).
+- The manifest ships as `fixtures/lucid-ui/jobs/about/release_notes.json`, exported from `release_notes.ts` by `export_about.ts`; re-run it on each release.
+- `isNewerVersion`'s `localeCompare(.., {numeric:true})` is approximated for ASCII prerelease tags (punctuation < digits < letters, case-blind, then lowercase first); the goldens agree.
+- Glyphs the bundled fonts lack are dropped: the button icons, the link arrows, the X is a plain multiplication sign, and the change-date arrow reads "to". The What's new images are not drawn (no image loader); a framed "Image: <alt>" line stands in. The TechLead avatar (SHELL-396) is not drawn.
+- "Take the tour" opens the onboarding area; the role-aware `startTour` belongs to onboarding.
+- The kit toast has no action buttons, so the "What's new is saved in About" hint is drawn as its own top-right card with Open About and Got it (9 s).
+- `place` measured the card through the DOM; the port measures last frame's card and the shell passes the avoided rects, since egui has no selectors. Progress is also kept from going back within one version and phase (main's `UpdateProgress` already does).
+
 ### Quirks kept: Needs you bell and Notifications card
 
 - `ArrowUp` with no row focused goes to the second-to-last row (`(-1 + n - 1) % n`), not the last. Kept.

@@ -10,6 +10,7 @@
 //! can host the same tile. The pure half lives in [`view`]; this file holds state, engine calls and
 //! drawing. The area holds no security policy: the engine decides what may be armed or run.
 
+pub mod about;
 pub mod attention;
 pub mod cron;
 pub mod view;
