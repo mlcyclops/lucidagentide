@@ -13,6 +13,8 @@ pub mod hub;
 pub mod hub_accounts;
 pub mod hub_signin;
 pub mod hub_ui;
+pub mod picker;
+pub mod picker_families;
 pub mod relogin;
 
 /// The providers area: draws the Provider Hub.
