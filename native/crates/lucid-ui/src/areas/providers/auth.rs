@@ -34,6 +34,8 @@ pub struct ProviderField {
     pub value: Option<String>,
     /// Last four of a saved secret field.
     pub last4: Option<String>,
+    /// A closed choice: (value, label) pairs; the first is the unset default.
+    pub options: Vec<(String, String)>,
 }
 
 /// A risk-gated card's own words, from the engine (`auth_status.ts` `SignInCopy`).
@@ -166,6 +168,11 @@ impl ProviderField {
             placeholder: opt_s(v, "placeholder"),
             value: opt_s(v, "value"),
             last4: opt_s(v, "last4"),
+            options: v
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(|o| (s(o, "value"), s(o, "label"))).collect())
+                .unwrap_or_default(),
         }
     }
 }

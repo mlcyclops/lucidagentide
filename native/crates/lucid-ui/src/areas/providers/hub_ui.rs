@@ -136,7 +136,7 @@ enum Msg {
     LoggedOut(Result<(), String>),
     LoggedOutAll,
     Accounts(Option<Accounts>),
-    AcctDone(AcctOp, String, Option<Accounts>),
+    AcctDone(AcctOp, String, String, Option<Accounts>),
     Asksage(bool),
     Tokens(Option<Usage>),
     Warning(Option<(String, bool)>),
@@ -172,6 +172,7 @@ pub struct HubUi {
     accounts: Accounts,
     acct_edit: AcctEdit,
     asksage: Option<bool>,
+    asksage_stale: bool,
     tokens: Option<Usage>,
     flow: Option<Flow>,
     flow_text: String,
@@ -215,6 +216,7 @@ impl HubUi {
             accounts: Accounts::default(),
             acct_edit: AcctEdit::default(),
             asksage: None,
+            asksage_stale: true,
             tokens: None,
             flow: None,
             flow_text: String::new(),
@@ -275,10 +277,16 @@ impl HubUi {
             AcctOp::Remove => "/api/accounts/remove",
         };
         let prov = prov.to_owned();
+        let name = body
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
         self.post(ctx, path, body, move |r| {
             Msg::AcctDone(
                 op,
                 prov,
+                name,
                 r.ok()
                     .filter(|d| !d.is_null())
                     .as_ref()
@@ -342,6 +350,7 @@ impl HubUi {
         if self.auth == Load::Idle {
             self.auth = Load::Loading;
         }
+        self.asksage_stale = true;
         let push = self.sink();
         ctx.engine().call(
             EngineCall::get("/api/auth"),
@@ -416,7 +425,8 @@ impl HubUi {
 
     /// A Connect click: the card's own flow (`startProviderOauth`).
     fn connect(&mut self, ctx: &AreaCtx<'_>, oauth_id: &str, now: f64) {
-        let gated = matches!(&self.auth, Load::Ready(a) if a.all().any(|p| p.oauth_id == oauth_id && p.risk_gated));
+        let gated = matches!(&self.auth, Load::Ready(a) if a.all().any(|p| p.risk_gated
+            && (p.oauth_id == oauth_id || p.device_oauth_id.as_deref() == Some(oauth_id))));
         self.flow_text.clear();
         if gated {
             self.flow = Some(Flow::Risk(RiskStage::Reading));
@@ -435,6 +445,7 @@ impl HubUi {
             });
         } else if show_code_flow(oauth_id).is_some() {
             self.flow = Some(Flow::ShowCode {
+                started: false,
                 code: None,
                 url: None,
                 failed: None,
@@ -478,6 +489,7 @@ impl HubUi {
             }
             FlowAction::Copy(title, desc) => ctx.toast(ToastOpts::new(title, desc).timeout(1800.0)),
             FlowAction::Copilot(domain) => {
+                self.flow_text.clear();
                 self.flow = Some(Flow::Copilot {
                     out: Some("Starting sign-in\u{2026}".into()),
                 });
@@ -545,10 +557,18 @@ impl HubUi {
         for m in msgs {
             match m {
                 Msg::Auth(Ok(a), _) => {
-                    if self.asksage.is_none() && !a.gateway.is_empty() {
-                        self.asksage = Some(false);
+                    if self.asksage_stale && !a.gateway.is_empty() {
+                        self.asksage_stale = false;
                         self.load_asksage(ctx);
                     }
+                    // Non-secret field values re-seed from the engine's echo.
+                    let secret: Vec<String> = a
+                        .all()
+                        .flat_map(|p| &p.fields)
+                        .filter(|f| f.secret)
+                        .map(|f| f.env.clone())
+                        .collect();
+                    self.field_text.retain(|env, _| secret.contains(env));
                     self.auth = Load::Ready(a);
                 }
                 Msg::Accounts(s) => {
@@ -558,6 +578,9 @@ impl HubUi {
                 }
                 Msg::Asksage(on) => {
                     self.asksage = Some(on);
+                    if !on {
+                        self.tokens = None;
+                    }
                     if on {
                         self.get(ctx, "/api/asksage/tokens", |d| {
                             Msg::Tokens(d.map(|d| {
@@ -580,7 +603,7 @@ impl HubUi {
                             .timeout(3000.0),
                     );
                 }
-                Msg::AcctDone(op, prov, snap) => {
+                Msg::AcctDone(op, prov, name, snap) => {
                     refresh = true;
                     let ok = snap.is_some();
                     if let Some(s) = snap {
@@ -610,7 +633,9 @@ impl HubUi {
                         ),
                         (AcctOp::Add, true) => ToastOpts::new(
                             "Account added",
-                            "It is saved on this machine. Switch to it to make omp use it.",
+                            format!(
+                                "{name} is saved on this machine. Switch to it to make omp use it."
+                            ),
                         )
                         .timeout(3400.0),
                         (AcctOp::Add, false) => warn(
@@ -618,7 +643,7 @@ impl HubUi {
                             "The server rejected it. Check the name and key, then try again.",
                         ),
                         (AcctOp::Rename, true) => {
-                            ToastOpts::new("Account renamed", "The list shows the new name.")
+                            ToastOpts::new("Account renamed", format!("Now listed as {name}."))
                                 .timeout(2800.0)
                         }
                         (AcctOp::Rename, false) => warn(
@@ -789,6 +814,10 @@ impl HubUi {
     }
 
     /// A gated, show-code or Copilot sign-in started (or did not).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match over the three started flows"
+    )]
     fn started(
         &mut self,
         ctx: &AreaCtx<'_>,
@@ -849,6 +878,7 @@ impl HubUi {
                     self.flow = Some(Flow::ShowCode {
                         code: None,
                         url: None,
+                        started: true,
                         failed: Some(why),
                     });
                     return false;
@@ -870,6 +900,7 @@ impl HubUi {
                 self.flow = Some(Flow::ShowCode {
                     code: s.code,
                     url: s.url,
+                    started: true,
                     failed: None,
                 });
             }
@@ -943,6 +974,9 @@ impl HubUi {
         if ui.input(|i| i.key_pressed(Key::Escape)) {
             if self.acct_edit.has_open() {
                 self.acct_edit.close_open();
+            } else if self.flow.is_some() {
+                self.flow = None;
+                self.flow_text.clear();
             } else if self.confirm_sign_out {
                 self.confirm_sign_out = false;
             } else if self.open_tile.is_some() {
@@ -1393,14 +1427,32 @@ impl HubUi {
                             let text = self
                                 .field_text
                                 .entry(f.env.clone())
-                                .or_insert_with(|| if f.secret { String::new() } else { f.value.clone().unwrap_or_default() });
+                                .or_insert_with(|| {
+                                    if f.secret {
+                                        String::new()
+                                    } else {
+                                        f.value.clone().or_else(|| f.options.first().map(|o| o.0.clone())).unwrap_or_default()
+                                    }
+                                });
                             ui.horizontal(|ui| {
                                 ui.scope(|ui| {
                                     ui.set_width(140.0);
                                     one_line_label(ui, &f.label);
                                 });
                                 ui.spacing_mut().text_edit_width = (ui.available_width() - 130.0).max(100.0);
-                                let r = if f.secret {
+                                let r = if !f.options.is_empty() {
+                                    let shown = f.options.iter().find(|o| o.0 == *text).map_or(text.as_str(), |o| o.1.as_str()).to_owned();
+                                    let r = egui::ComboBox::from_id_salt(&f.env)
+                                        .selected_text(shown)
+                                        .show_ui(ui, |ui| {
+                                            for (v, l) in &f.options {
+                                                ui.selectable_value(text, v.clone(), l.as_str());
+                                            }
+                                        })
+                                        .response;
+                                    ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(f.env.as_str()));
+                                    r
+                                } else if f.secret {
                                     secret_field(ui, text, &f.env)
                                 } else {
                                     text_field(ui, text, &f.env)

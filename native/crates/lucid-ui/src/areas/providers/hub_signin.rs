@@ -291,6 +291,8 @@ pub enum Flow {
     Paste,
     /// Show the one-time code (`OpenAI` device).
     ShowCode {
+        /// The reply landed.
+        started: bool,
         /// The code, once printed.
         code: Option<String>,
         /// The device page.
@@ -399,7 +401,12 @@ pub fn flow_ui(
                     say(ui, why);
                 }
                 Flow::Paste => field(ui, text, "Paste device code here", &mut act),
-                Flow::ShowCode { code, url, failed } => {
+                Flow::ShowCode { started: false, .. } => {
+                    let name = show_code_flow(&p.device_oauth_id.clone().unwrap_or_default())
+                        .map_or("device", |(n, _)| n);
+                    say(ui, &format!("Starting the {name} device sign-in\u{2026}"));
+                }
+                Flow::ShowCode { code, url, failed, .. } => {
                     if let Some(why) = failed {
                         say(ui, &format!("Device sign-in did not start: {why}"));
                         return;

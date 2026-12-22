@@ -728,6 +728,13 @@ fn providers_accounts_block_switch_add_rename_remove() {
         .and_then(|n| n.value())
         .unwrap_or_default();
     assert!(!shown.contains("sk-ant"), "add key cleared");
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t.desc == "Team is saved on this machine. Switch to it to make omp use it."),
+        "{toasts:?}"
+    );
 
     // Rename opens an inline Name field; Esc cancels it, Save posts it.
     h.query_all_by_label("Rename this account")
@@ -953,6 +960,16 @@ fn providers_risk_gated_sign_in_uses_engine_copy() {
         h.query_by_label_contains("Code sent. Waiting for Google to finish.")
             .is_some()
     );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label_contains("Code sent.").is_none(),
+        "Esc closes the flow box first"
+    );
+    assert!(
+        h.query_by_label("Sign in with Google (AI Ultra)").is_some(),
+        "the tile stays open"
+    );
 }
 
 #[test]
@@ -1037,7 +1054,9 @@ fn round2_auth() -> String {
     majors.push(json!({ "id": "amazon-bedrock", "name": "Amazon \u{b7} Bedrock", "env": "AWS_BEARER_TOKEN_BEDROCK", "oauthId": "",
         "canOauth": false, "oauthActive": false, "keySet": false, "fields": [
             { "env": "AWS_ACCESS_KEY_ID", "label": "Access key ID", "secret": true, "set": true, "last4": "WXYZ" },
-            { "env": "AWS_REGION", "label": "Region", "placeholder": "us-east-1", "set": true, "value": "us-west-2" }
+            { "env": "AWS_REGION", "label": "Region", "placeholder": "us-east-1", "set": true, "value": "us-west-2" },
+            { "env": "AWS_AUTH_MODE", "label": "Sign-in mode", "set": false,
+              "options": [{ "value": "key", "label": "Access key" }, { "value": "profile", "label": "Profile" }] }
         ] }));
     v.to_string()
 }
@@ -1121,6 +1140,21 @@ fn providers_card_badges_and_extra_fields_post_and_clear() {
     h.run();
     assert_eq!(engine.posts("/api/auth/key").len(), 2);
     assert!(engine.posts("/api/auth/key")[1].contains(r#""key":"""#));
+    // A closed choice is a combo box named by its env; Save posts the chosen value.
+    h.get_by_label("AWS_AUTH_MODE").click();
+    h.run();
+    h.get_by_label("Profile").click();
+    h.run();
+    h.query_all_by_label("Save")
+        .nth(3)
+        .expect("mode Save")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(
+        engine.posts("/api/auth/key").last().map(String::as_str),
+        Some(r#"{"env":"AWS_AUTH_MODE","key":"profile"}"#)
+    );
     let report = audit_harness(&h);
     assert!(report.is_clean(), "fields: {report:?}");
 
