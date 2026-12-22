@@ -143,7 +143,7 @@ impl Overrides {
         self.0.insert(key.to_owned(), false);
     }
 
-    /// Turns `key` to `on`, the way the toggle and its rollback do.
+    /// Turns `key` to `on`, the way the toggle does.
     pub(crate) fn switch(&mut self, key: &str, gate: Gate, on: Switch) {
         match on {
             Switch::On => {
@@ -151,22 +151,6 @@ impl Overrides {
             }
             Switch::Off => self.disable(key),
         }
-    }
-
-    /// The `builtin:` overrides the engine stores, as the `{ overrides }` body of `POST /api/skills`,
-    /// keys sorted so the signature is stable.
-    pub(crate) fn native_body(&self) -> String {
-        let mut keys: Vec<&String> = self
-            .0
-            .keys()
-            .filter(|k| k.starts_with("builtin:"))
-            .collect();
-        keys.sort();
-        let map: serde_json::Map<String, Value> = keys
-            .into_iter()
-            .map(|k| (k.clone(), Value::Bool(self.0[k])))
-            .collect();
-        json!({ "overrides": map }).to_string()
     }
 }
 
@@ -307,11 +291,11 @@ mod tests {
         assert!(!o.enable("project:x", Gate::Refused));
         assert_eq!(o.get("project:x"), None);
         assert!(!o.is_enabled("project:x", Gate::Refused));
-        o.disable("builtin:b");
-        assert!(!o.is_enabled("builtin:b", Gate::Allowed));
-        assert_eq!(o.native_body(), r#"{"overrides":{"builtin:b":false}}"#);
-        assert!(o.enable("builtin:b", Gate::Allowed));
-        assert_eq!(o.native_body(), r#"{"overrides":{}}"#);
+        o.disable("project:b");
+        assert!(!o.is_enabled("project:b", Gate::Allowed));
+        assert_eq!(o.get("project:b"), Some(false));
+        assert!(o.enable("project:b", Gate::Allowed));
+        assert_eq!(o.get("project:b"), None);
     }
 
     #[test]

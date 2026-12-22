@@ -93,6 +93,11 @@ impl FakeEngine {
         self.inner.lock().expect("lock").hold = true;
     }
 
+    /// Answers new calls again; the held ones stay pending until [`Self::release`].
+    fn resume(&self) {
+        self.inner.lock().expect("lock").hold = false;
+    }
+
     /// Answers every held call and stops holding.
     fn release(&self) {
         self.inner.lock().expect("lock").hold = false;
@@ -261,41 +266,53 @@ fn reopen_with_cache_shows_updating_chip() {
 }
 
 #[test]
-fn toggle_bundled_is_local_and_builtin_saves_then_rolls_back() {
+fn opening_skills_posts_nothing() {
     let e = FakeEngine::standard();
     let mut h = rig(e.clone(), "lucid-dark", TALL);
     h.run();
-    assert_eq!(
-        e.posts_to("/api/skills"),
-        [r#"{"overrides":{}}"#],
-        "first open syncs"
+    h.state_mut().hidden = true;
+    h.run();
+    h.state_mut().hidden = false;
+    h.run();
+    assert_eq!(rows(&h).len(), 21, "the list loaded");
+    assert!(
+        e.posts_to("/api/skills").is_empty(),
+        "a post replaces the engine's map, so opening must not send one"
     );
+}
 
+#[test]
+fn a_built_in_switch_is_refused_so_the_other_disabled_skills_survive() {
+    let e = FakeEngine::standard();
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    h.run();
     h.get_by_label("On: code-review").click();
     h.run();
-    assert!(h.query_by_label("Off: code-review").is_some());
-    assert_eq!(
-        e.posts_to("/api/skills").len(),
-        1,
-        "bundled keys never reach the engine"
+    assert!(
+        h.query_by_label("Off: code-review").is_some(),
+        "a bundled switch is local"
     );
+    assert!(h.state().toasts.is_empty(), "and needs no message");
 
-    e.set(Method::Post, "/api/skills", reply!("save_busy.json"));
     h.get_by_label("On: vendor/ship-it~2").click();
     h.run();
-    assert_eq!(
-        e.posts_to("/api/skills").last().map(String::as_str),
-        Some(r#"{"overrides":{"builtin:ship-it":false}}"#)
+    assert!(
+        e.posts_to("/api/skills").is_empty(),
+        "a post would drop the disabled skills this app cannot see"
     );
     assert!(
         h.query_by_label("On: vendor/ship-it~2").is_some(),
-        "rolled back"
+        "the refused switch does not move"
+    );
+    assert!(
+        h.query_by_label("Off: code-review").is_some(),
+        "the refusal leaves the bundled switch alone"
     );
     let t = last_toast(&h);
-    assert_eq!(t.title, "Skill setting not saved");
+    assert_eq!(t.title, "Skill setting not changed");
     assert_eq!(
         t.desc,
-        "Error: Stop the active turn before changing native skills."
+        "LUCID cannot read which built-in skills are turned off, so changing one here could turn the others back on. Nothing was changed."
     );
     assert_eq!(t.tone, ToastTone::Warn);
 }
@@ -489,15 +506,96 @@ fn studio_analyzes_and_codifies() {
     assert!(h.query_by_label("Codified").is_none());
 }
 
+/// A Skills window whose Studio shows `triage-ci`, with its Codify answer still pending.
+fn codify_pending(e: &FakeEngine) -> Harness<'static, Rig> {
+    e.on(
+        Method::Post,
+        "/api/skill-studio/analyze",
+        reply!("analyze.json"),
+    );
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    h.run();
+    h.get_by_label("Draft skills from recent work").click();
+    h.run();
+    h.get_by_label("Analyze").click();
+    h.run();
+    e.hold();
+    h.get_by_label("Codify").click();
+    h.run();
+    assert_eq!(
+        e.posts_to("/api/skill-studio/draft").len(),
+        1,
+        "one draft is on its way"
+    );
+    h
+}
+
+#[test]
+fn a_late_codify_reply_does_not_mark_a_newer_skill() {
+    let e = FakeEngine::standard();
+    e.on(
+        Method::Post,
+        "/api/skill-studio/draft",
+        reply!("draft_ok.json"),
+    );
+    let mut h = codify_pending(&e);
+    // Analyze runs again and puts another skill in the same place before the answer lands.
+    e.resume();
+    e.set(
+        Method::Post,
+        "/api/skill-studio/analyze",
+        r#"{"ok":true,"data":{"window":"today","model":"claude-sonnet-5","candidates":[{"name":"write-changelog","description":"Write the changelog; use when cutting a release.","body":"Read the merged PRs first."}]}}"#,
+    );
+    h.get_by_label("Analyze").click();
+    h.run();
+    assert!(h.query_by_label("write-changelog").is_some());
+    e.release();
+    h.run();
+    assert!(
+        h.query_by_label("Codified").is_none(),
+        "write-changelog was never scanned"
+    );
+    assert_eq!(last_toast(&h).title, "Codified: triage-ci");
+
+    // The newer skill can still be sent, and its own answer marks it.
+    h.get_by_label("Codify").click();
+    h.run();
+    assert_eq!(e.posts_to("/api/skill-studio/draft").len(), 2);
+    assert!(h.query_by_label("Codified").is_some());
+    assert_eq!(last_toast(&h).title, "Codified: write-changelog");
+}
+
+#[test]
+fn a_codify_result_shows_after_the_studio_closed() {
+    let e = FakeEngine::standard();
+    e.on(
+        Method::Post,
+        "/api/skill-studio/draft",
+        r#"{"ok":true,"data":{"ok":false,"name":"triage-ci","reason":"2 findings"}}"#,
+    );
+    let mut h = codify_pending(&e);
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("Skill Studio").is_none(), "Studio closed");
+    e.release();
+    h.run();
+    let t = last_toast(&h);
+    assert_eq!(
+        (t.title.as_str(), t.desc.as_str()),
+        ("Blocked: triage-ci", "2 findings")
+    );
+    assert_eq!(t.tone, ToastTone::Warn);
+}
+
 #[test]
 fn engine_down_is_honest() {
     let e = FakeEngine::default();
     let mut h = rig(e, "lucid-dark", TALL);
     h.run();
     assert!(
-        h.query_by_label("Skill settings not saved: no fixture for /api/skills")
+        h.query_by_label("Could not load skills: engine call failed: no fixture for /api/skills")
             .is_some(),
-        "the refused open-path save is named once"
+        "one prefix, then the engine error"
     );
     assert!(
         h.query_by_label("Inspect code-review").is_some(),
@@ -645,40 +743,6 @@ fn evidence_studio_dark_wide() {
 #[test]
 fn evidence_studio_light_narrow() {
     modal_evidence("PLUGINS-443", "lucid-light", NARROW, "lucid-light-narrow");
-}
-
-#[test]
-fn list_failure_says_so_once() {
-    let e = FakeEngine::default();
-    e.on(Method::Post, "/api/skills", reply!("save_ok.json"));
-    let mut h = rig(e, "lucid-dark", TALL);
-    h.run();
-    assert!(
-        h.query_by_label("Could not load skills: engine call failed: no fixture for /api/skills")
-            .is_some(),
-        "one prefix, then the engine error"
-    );
-}
-
-#[test]
-fn a_local_toggle_is_never_rolled_back_by_another_save() {
-    let e = FakeEngine::standard();
-    let mut h = rig(e.clone(), "lucid-dark", TALL);
-    h.run();
-    // The bundled toggle saves nothing, so a later refused save cannot undo it.
-    h.get_by_label("On: code-review").click();
-    h.run();
-    e.set(Method::Post, "/api/skills", reply!("save_busy.json"));
-    h.get_by_label("On: vendor/ship-it~2").click();
-    h.run();
-    assert!(
-        h.query_by_label("Off: code-review").is_some(),
-        "the bundled toggle stays off"
-    );
-    assert!(
-        h.query_by_label("On: vendor/ship-it~2").is_some(),
-        "only the refused toggle rolls back"
-    );
 }
 
 #[test]

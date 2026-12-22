@@ -28,7 +28,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 use bundled::{Flavor, installed_skills};
-use dir::{Gate, Overrides, SkillDirRow, SkillView, Switch, rows_from};
+use dir::{Gate, Overrides, SkillDirRow, SkillView, rows_from};
 use gov::{SkillRoot, Trust};
 use json::{Value, quote};
 
@@ -40,22 +40,23 @@ pub fn area() -> Box<dyn Area> {
 /// A reply landed by an engine callback, read on a later frame.
 #[derive(Debug)]
 enum Msg {
-    /// A native override save: the body sent, the toggle it carries (rolled back on refusal), and
-    /// the outcome.
-    Saved(String, Option<Toggle>, Result<(), String>),
     Skills(Result<Option<Value>, EngineError>),
     BuildInfo(Option<Value>),
     Inspect(String, Option<Value>),
     Rescan(String, Option<Value>),
     Remove(String, Option<Value>),
     Analyze(Option<Value>),
-    Draft(usize, Option<Value>),
+    /// A Codify answer for candidate `index` of analysis `run`. `name` is what was sent, so the
+    /// result can be shown after that analysis is gone.
+    Draft {
+        run: u64,
+        index: usize,
+        name: String,
+        reply: Option<Value>,
+    },
 }
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
-
-/// A toggle waiting on its save: `(key, gate, previous)`.
-type Toggle = (String, Gate, Switch);
 
 /// Where the directory list stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -190,6 +191,8 @@ enum StudioBody {
 struct Studio {
     window: Window,
     body: StudioBody,
+    /// Which analysis filled `body` (`SkillsArea::studio_runs` when it landed).
+    run: u64,
 }
 
 /// A pending Remove confirmation (the TS confirm toast with Remove and Cancel actions).
@@ -206,11 +209,11 @@ pub struct SkillsArea {
     load: Load,
     rows: Vec<SkillDirRow>,
     overrides: Overrides,
-    /// `native_body` of the overrides the engine last accepted (`syncedNativeOverrides`).
-    synced: Option<String>,
     flavor: Flavor,
     inspect: Option<Inspect>,
     studio: Option<Studio>,
+    /// Analyses landed so far, across Studio opens, so a late Codify answer finds only its own card.
+    studio_runs: u64,
     confirm: Option<Confirm>,
     last_frame: Option<u64>,
     surface: Surface,
@@ -271,30 +274,21 @@ impl SkillsArea {
     }
 
     /// `renderSkills`: paint the cached list with the chip (or the cold loading line), then
-    /// `loadSkills` (sync native overrides, then `GET /api/skills`).
+    /// `GET /api/skills`. It never posts: `POST /api/skills` replaces the engine's whole map of
+    /// disabled built-in skills, and this app cannot read that map.
     fn refresh(&mut self, ctx: &AreaCtx<'_>) {
         self.load = if self.discovered.is_some() {
             Load::Updating
         } else {
             Load::Cold
         };
-        self.sync_then_list(ctx, None);
+        self.list(ctx);
     }
 
-    /// `syncNativeSkillOverrides` then the list. A toggle rides only on a real save: when nothing
-    /// changed for the engine there is nothing to roll back.
-    fn sync_then_list(&mut self, ctx: &AreaCtx<'_>, toggle: Option<Toggle>) {
-        let body = self.overrides.native_body();
-        if self.synced.as_deref() == Some(body.as_str()) {
-            self.send(ctx, EngineCall::get("/api/skills"), |r| {
-                Msg::Skills(r.map(|b| json::envelope_data(&b)))
-            });
-        } else {
-            let sent = body.clone();
-            self.send(ctx, EngineCall::post("/api/skills", body), move |r| {
-                Msg::Saved(sent, toggle, save_result(r))
-            });
-        }
+    fn list(&self, ctx: &AreaCtx<'_>) {
+        self.send(ctx, EngineCall::get("/api/skills"), |r| {
+            Msg::Skills(r.map(|b| json::envelope_data(&b)))
+        });
     }
 
     fn recompose(&mut self) {
@@ -307,26 +301,6 @@ impl SkillsArea {
 
     fn on_msg(&mut self, msg: Msg, ctx: &AreaCtx<'_>) {
         match msg {
-            Msg::Saved(sent, _, Ok(())) => {
-                self.synced = Some(sent);
-                self.send(ctx, EngineCall::get("/api/skills"), |r| {
-                    Msg::Skills(r.map(|b| json::envelope_data(&b)))
-                });
-            }
-            Msg::Saved(_, toggle, Err(why)) => {
-                if let Some((key, gate, previous)) = toggle {
-                    self.overrides.switch(&key, gate, previous);
-                    self.recompose();
-                    ctx.toast(
-                        ToastOpts::new("Skill setting not saved", format!("Error: {why}"))
-                            .tone(ToastTone::Warn)
-                            .timeout(4000.0),
-                    );
-                    self.load = Load::Ready;
-                } else {
-                    self.load = Load::Failed(format!("Skill settings not saved: {why}"));
-                }
-            }
             Msg::Skills(r) => {
                 match r {
                     // `getData` turns any failure into null and the list into `[]`.
@@ -399,28 +373,46 @@ impl SkillsArea {
             }
             Msg::Analyze(v) => {
                 if let Some(studio) = &mut self.studio {
+                    self.studio_runs += 1;
+                    studio.run = self.studio_runs;
                     studio.body = studio_body(v.as_ref());
                 }
             }
-            Msg::Draft(i, v) => self.on_draft(i, v.as_ref(), ctx),
+            Msg::Draft {
+                run,
+                index,
+                name,
+                reply,
+            } => self.on_draft(run, index, &name, reply.as_ref(), ctx),
         }
     }
 
-    fn on_draft(&mut self, i: usize, v: Option<&Value>, ctx: &AreaCtx<'_>) {
-        let Some(Studio {
+    /// The rest of `runStudioCodify`: marks the card that was sent, if its analysis still shows, and
+    /// always says how it went.
+    fn on_draft(
+        &mut self,
+        run: u64,
+        index: usize,
+        name: &str,
+        v: Option<&Value>,
+        ctx: &AreaCtx<'_>,
+    ) {
+        let ok = v.and_then(|v| v.get("ok")).and_then(Value::as_bool) == Some(true);
+        if let Some(Studio {
             body: StudioBody::Candidates(_, cands),
+            run: shown,
             ..
         }) = &mut self.studio
-        else {
-            return;
-        };
-        let Some(c) = cands.get_mut(i) else { return };
-        c.busy = false;
-        if v.and_then(|v| v.get("ok")).and_then(Value::as_bool) == Some(true) {
-            c.codified = true;
+            && *shown == run
+            && let Some(c) = cands.get_mut(index)
+        {
+            c.busy = false;
+            c.codified = ok;
+        }
+        if ok {
             ctx.toast(
                 ToastOpts::new(
-                    format!("Codified: {}", c.name),
+                    format!("Codified: {name}"),
                     "Scanned clean + saved. It's in your Skills directory (untrusted until you re-scan).",
                 )
                 .timeout(3400.0),
@@ -433,7 +425,7 @@ impl SkillsArea {
                 .unwrap_or("flagged by the scanner - not saved.")
                 .to_owned();
             ctx.toast(
-                ToastOpts::new(format!("Blocked: {}", c.name), reason)
+                ToastOpts::new(format!("Blocked: {name}"), reason)
                     .tone(ToastTone::Warn)
                     .timeout(3800.0),
             );
@@ -445,11 +437,24 @@ impl SkillsArea {
         match act {
             Act::Toggle(i) => {
                 let Some(r) = self.rows.get(i) else { return };
+                if r.root == SkillRoot::Builtin {
+                    // The engine keeps these switches and only takes the whole map, which no reply
+                    // carries. Sending one key would turn every other disabled skill back on.
+                    ctx.toast(
+                        ToastOpts::new(
+                            "Skill setting not changed",
+                            "LUCID cannot read which built-in skills are turned off, so changing one here could turn the others back on. Nothing was changed.",
+                        )
+                        .tone(ToastTone::Warn)
+                        .timeout(6000.0),
+                    );
+                    return;
+                }
                 let (key, gate) = (r.key.clone(), Gate::from(r.enableable));
-                let previous = self.overrides.state(&key, gate);
-                self.overrides.switch(&key, gate, previous.flip());
+                let next = self.overrides.state(&key, gate).flip();
+                self.overrides.switch(&key, gate, next);
                 self.recompose();
-                self.sync_then_list(ctx, Some((key, gate, previous)));
+                self.list(ctx);
             }
             Act::Inspect(i) => self.open_inspect(i, ctx),
             Act::Rescan(i) => {
@@ -536,16 +541,19 @@ impl SkillsArea {
     fn codify(&mut self, i: usize, ctx: &AreaCtx<'_>) {
         let Some(Studio {
             body: StudioBody::Candidates(_, cands),
+            run,
             ..
         }) = &mut self.studio
         else {
             return;
         };
+        let run = *run;
         let Some(c) = cands.get_mut(i) else { return };
         if c.codified || c.busy {
             return;
         }
         c.busy = true;
+        let name = c.name.clone();
         let body = format!(
             "{{\"candidate\":{{\"name\":{},\"description\":{},\"body\":{}}}}}",
             quote(&c.name),
@@ -555,7 +563,12 @@ impl SkillsArea {
         self.send(
             ctx,
             EngineCall::post("/api/skill-studio/draft", body),
-            move |r| Msg::Draft(i, data_of(r)),
+            move |r| Msg::Draft {
+                run,
+                index: i,
+                name,
+                reply: data_of(r),
+            },
         );
     }
 }
@@ -568,34 +581,6 @@ fn name_call(path: &str, name: &str) -> EngineCall {
 /// The renderer's `post()`: the envelope's `data`, `None` on any failure.
 fn data_of(r: Result<String, EngineError>) -> Option<Value> {
     r.ok().and_then(|b| json::envelope_data(&b))
-}
-
-/// `saveNativeSkillOverrides`: ok only on `{ ok: true }`; otherwise the engine's `error`, else
-/// the fixed fallback text.
-fn save_result(r: Result<String, EngineError>) -> Result<(), String> {
-    const FALLBACK: &str = "Could not save native skill settings";
-    match r {
-        Ok(body) => {
-            let v = serde_json::from_str::<Value>(&body).ok();
-            if v.as_ref()
-                .and_then(|v| v.get("ok"))
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                Ok(())
-            } else {
-                Err(v
-                    .as_ref()
-                    .and_then(|v| v.get("error"))
-                    .and_then(Value::as_str)
-                    .filter(|e| !e.is_empty())
-                    .unwrap_or(FALLBACK)
-                    .to_owned())
-            }
-        }
-        Err(EngineError::Failed(why)) if !why.is_empty() => Err(why),
-        Err(_) => Err(FALLBACK.to_owned()),
-    }
 }
 
 /// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`, as in the TS.
@@ -731,24 +716,5 @@ mod tests {
             &serde_json::from_str::<Value>(r#"{"trust":"trusted","findings":0}"#).expect("json"),
         );
         assert_eq!(t.desc, "trust = trusted");
-    }
-
-    #[test]
-    fn save_result_reads_engine_error() {
-        assert_eq!(
-            save_result(Ok(r#"{"ok":true,"data":{"changed":false}}"#.into())),
-            Ok(())
-        );
-        assert_eq!(
-            save_result(Ok(
-                r#"{"ok":false,"error":"Stop the active turn before changing native skills."}"#
-                    .into()
-            )),
-            Err("Stop the active turn before changing native skills.".into())
-        );
-        assert_eq!(
-            save_result(Err(EngineError::NotStarted)),
-            Err("Could not save native skill settings".into())
-        );
     }
 }
