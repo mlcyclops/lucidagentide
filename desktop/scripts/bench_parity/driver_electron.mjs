@@ -5,7 +5,7 @@
 // real input (Input.dispatchKeyEvent, Input.dispatchMouseEvent) for everything a user does. Contract and the
 // meaning of every signal: desktop/scripts/bench_parity/DRIVER.md.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VIEWS } from "./views_electron.mjs";
 
@@ -40,36 +40,44 @@ function firstRunGate() {
 }
 
 export function createDriver(options = {}) {
-  let paths = null;
-  let cold = true;
+  let emptyProfile = true;
   const driver = {
     name: "electron",
+    definitions: {
+      frameSource: "requestAnimationFrame callback timestamps in the document that owns the view (main-thread frame start at vsync while the page is visible; not display presentation time); intervals between consecutive callbacks.",
+      keyToPaint: "From the keydown event timestamp (browser process, created from the CDP key event) to a MessageChannel message posted inside the next animation frame, so after that frame's main-thread work; excludes raster, GPU and scan-out; checks the character was in the textarea.",
+      firstMeaningfulPaint: "Page clock: the later of first-contentful-paint and the last largest-contentful-paint candidate up to the moment the main view (composer, five rail buttons, session list) was first seen present; resolution one frame; independent of when the driver attached.",
+      interactive: "Timestamp of the input event produced by a real key press (CDP Input.dispatchKeyEvent after a real click) in the main composer on a primed profile; the driver polls every 10 ms and then needs a click and a key dispatch, so it can read late by the poll interval plus a few CDP round trips (single-digit to low tens of ms); no first-run dialogs are in a measured launch.",
+    },
     capabilities: { paint: true, interactive: true, views: true, frames: true, input: true, scroll: true },
 
-    launchSpec({ appCmd, workDir, port, cdpPort, cold: isCold }) {
-      cold = !!isCold;
-      paths = { work: workDir, home: join(workDir, "home"), config: join(workDir, "xdg", "config"), data: join(workDir, "xdg", "data"), cache: join(workDir, "xdg", "cache"), userData: join(workDir, "userdata") };
-      for (const d of Object.values(paths)) mkdirSync(d, { recursive: true });
-      const env = {};
-      for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_)/i.test(k)) env[k] = v;
-      Object.assign(env, { HOME: paths.home, USERPROFILE: paths.home, XDG_CONFIG_HOME: paths.config, XDG_DATA_HOME: paths.data, XDG_CACHE_HOME: paths.cache, LUCID_PORT: String(port) });
-      const args = [...appCmd.slice(1), `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${paths.userData}`];
+    // The caller (Core) owns HOME and the XDG directories and gives the app an allowlisted environment: this spec only adds.
+    launchSpec({ appCmd, workDir, port, cdpPort }) {
+      const userData = join(workDir, "userdata");
+      // main.ts:123 makes Electron write to <user-data-dir>-<port>; absent means the priming launch on an empty profile.
+      emptyProfile = !existsSync(`${userData}-${port}`);
+      const args = [...appCmd.slice(1), `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userData}`];
       if (options.ozonePlatform) args.push(`--ozone-platform=${options.ozonePlatform}`);
-      return { cmd: appCmd[0], args, env };
+      return { cmd: appCmd[0], args, env: { LUCID_PORT: String(port) } };
     },
 
-    async attach({ port, cdpPort }) {
+    async attach({ pid, port, cdpPort, logPath }) {
+      let appHome = "";
+      for (const end = Date.now() + 5000; !appHome && Date.now() < end; await sleep(20)) { // empty until the child has exec'd
+        try { appHome = (readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").find((e) => e.startsWith("HOME=")) ?? "").slice(5); } catch { /* not readable yet */ }
+      }
+      if (!appHome) throw new Error(`pid ${pid} has no HOME in its environment; the transcript cannot be seeded`);
       const { default: puppeteer } = await import("puppeteer-core");
       const base = `http://127.0.0.1:${cdpPort}`;
       let wsUrl = null;
       for (const end = Date.now() + 60_000; !wsUrl && Date.now() < end;) {
         try { wsUrl = (await (await fetch(`${base}/json/version`)).json()).webSocketDebuggerUrl; } catch { await sleep(20); }
       }
-      if (!wsUrl) throw new Error(`no DevTools endpoint on ${base} within 60 s (does the build refuse --remote-debugging-port?)`);
+      if (!wsUrl) throw new Error(`no DevTools endpoint on ${base} within 60 s (does the build refuse --remote-debugging-port?)${logPath ? `; app log: ${logPath}` : ""}`);
       const browser = await puppeteer.connect({ browserWSEndpoint: wsUrl, defaultViewport: null });
       const origin = `http://127.0.0.1:${port}`;
 
-      const state = { page: null, frameTarget: null, seedTitle: null, keyHook: false, seeded: false };
+      const state = { page: null, frameTarget: null, seedTitle: null, keyHook: false, seeded: false, detached: false, emptyProfile };
       const findPage = async () => {
         for (const end = Date.now() + 60_000; Date.now() < end;) {
           const p = (await browser.pages()).find((x) => x.url().startsWith(origin));
@@ -144,17 +152,29 @@ export function createDriver(options = {}) {
           }
         },
 
-        /** Epoch ms of the first frame in which the main view shows real content. */
+        /**
+         * Epoch ms of the first meaningful paint, from the page's own clock (Paint Timing and Largest Contentful Paint
+         * entries, which are buffered by the browser), never from when the driver attached. The content test (composer
+         * visible, five rail buttons, session list) only says when to look; the stamp is the later of the page's
+         * first-contentful-paint and its last largest-contentful-paint candidate up to the moment the test first held.
+         */
         async firstMeaningfulPaint() {
           for (let attempt = 0; ; attempt++) {
             try {
               state.page = await findPage();
               return await withTimeout(page().evaluate(() => new Promise((res) => {
-                const tick = (ts) => {
-                  const i = document.querySelector("#input");
-                  if (i && i.offsetParent !== null && document.querySelectorAll(".rail-btn").length >= 5 && document.querySelector("#sessList")) res(performance.timeOrigin + ts);
-                  else requestAnimationFrame(tick);
+                const held = () => { const i = document.querySelector("#input"); return !!i && i.offsetParent !== null && document.querySelectorAll(".rail-btn").length >= 5 && !!document.querySelector("#sessList"); };
+                const stamp = (seen) => {
+                  const fcp = performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0;
+                  let lcp = 0;
+                  const done = () => res(performance.timeOrigin + Math.max(fcp, lcp));
+                  try {
+                    const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.startTime <= seen) lcp = Math.max(lcp, e.startTime); });
+                    po.observe({ type: "largest-contentful-paint", buffered: true });
+                    setTimeout(() => { po.disconnect(); done(); }, 50); // buffered entries are delivered in the first task
+                  } catch { done(); }
                 };
+                const tick = () => { if (held()) stamp(performance.now()); else requestAnimationFrame(tick); };
                 requestAnimationFrame(tick);
               })), 60_000, "first meaningful paint");
             } catch (e) {
@@ -164,22 +184,26 @@ export function createDriver(options = {}) {
           }
         },
 
-        /** Epoch ms at which a real key press, dispatched over CDP, landed in the main composer. */
+        /**
+         * Epoch ms at which a real key press, dispatched over CDP, landed in the main composer (the input event's own
+         * timestamp). Primed profile: no bench-side waiting, a 10 ms poll then click and key. Empty profile (the one
+         * unmeasured priming launch): the first-run chain runs first, with its quiet waits.
+         */
         async interactive() {
           const t0 = Date.now();
           const gates = [];
+          if (state.emptyProfile) gates.push(...(await s.dismissFirstRun()));
           for (;;) {
             if (Date.now() - t0 > 90_000) throw new Error("the composer never accepted a key press in 90 s");
-            if (cold) gates.push(...(await s.dismissFirstRun()));
-            const ready = await page().evaluate(() => { const i = document.querySelector("#input"); return !!i && i.offsetParent !== null && !document.querySelector(".modal"); }).catch(() => false);
-            if (!ready) { await sleep(30); continue; }
-            await s.click("#input");
+            const r = await page().evaluate(() => { const i = document.querySelector("#input"); if (!i || i.offsetParent === null || document.querySelector(".modal")) return null; const b = i.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }).catch(() => null);
+            if (!r) { if (state.emptyProfile) gates.push(...(await s.dismissFirstRun())); else await sleep(10); continue; }
             await page().evaluate(() => { window.__landed = null; document.querySelector("#input").addEventListener("input", (e) => { window.__landed ??= performance.timeOrigin + e.timeStamp; }, { once: true }); });
+            await page().mouse.click(r.x, r.y);
             await page().keyboard.press("x");
             const at = await page().evaluate(() => (document.querySelector("#input").value.endsWith("x") ? window.__landed : null));
             await page().keyboard.press("Backspace");
             if (at) { s.firstRun = gates; return at; }
-            await sleep(100); // a late dialog took the key; run the gates again
+            await sleep(100); // a late dialog or toast took the key; look again
           }
         },
 
@@ -268,14 +292,14 @@ export function createDriver(options = {}) {
         },
 
         /** Write a transcript into the isolated HOME's omp session store, then open it by a real click on its row. */
-        async seedTranscript(messages) {
-          const given = Array.isArray(messages) && messages.length >= 400 ? messages : defaultTranscript();
+        async seedTranscript(count = 520) {
+          if (!(count >= 400)) throw new Error(`seedTranscript needs at least 400 messages (the chat renders a tail page of 400), got ${count}`);
           // Mixed prose and code: every fourth message of the assistant gets a fenced block unless it already has one (deterministic).
-          const msgs = given.map((m, i) => (m.role === "assistant" && i % 4 === 3 && !m.text.includes("```") ? { ...m, text: `${m.text}\n\n\`\`\`ts\nexport function step${i}(input: string): string {\n  return input.trim().toLowerCase();\n}\n\`\`\`` } : m));
+          const msgs = defaultTranscript(count).map((m, i) => (m.role === "assistant" && i % 4 === 3 && !m.text.includes("```") ? { ...m, text: `${m.text}\n\n\`\`\`ts\nexport function step${i}(input: string): string {\n  return input.trim().toLowerCase();\n}\n\`\`\`` } : m));
           const ws = await page().evaluate(() => JSON.parse(localStorage.getItem("lucid.workspace") || "{}").current);
           if (!ws) throw new Error("the page has no current workspace yet");
           const slug = `--${ws.replace(/^[\\/]+|[\\/]+$/g, "").replace(/[\\/:]+/g, "-")}--`;
-          const dir = join(paths.home, ".omp", "agent", "sessions", slug);
+          const dir = join(appHome, ".omp", "agent", "sessions", slug);
           mkdirSync(dir, { recursive: true });
           const id = "benchseed00000001";
           const t = new Date("2026-12-21T00:00:00.000Z").getTime();
@@ -351,9 +375,14 @@ export function createDriver(options = {}) {
           return res.map((r) => r.ms);
         },
 
-        /** Frame intervals while the chat is wheel-scrolled upward at 1500 px/s with real wheel events. */
+        /**
+         * Frame intervals while the chat is wheel-scrolled at 1500 px/s with real wheel events. Starts upward; the
+         * direction reverses whenever the scroll position (re-read every 250 ms) is within 50 px of either end, so the
+         * window never runs out of content and no idle frames are counted, however long the window or short the transcript.
+         */
         async scrollFrames(seconds) {
           const box = await page().evaluate(() => { const r = document.querySelector("#chat").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+          const pos = () => page().evaluate(() => { const c = document.querySelector("#chat"); return { top: c.scrollTop, max: c.scrollHeight - c.clientHeight }; });
           const client = await page().createCDPSession();
           try {
             const frames = page().evaluate((sec) => new Promise((res) => {
@@ -361,18 +390,34 @@ export function createDriver(options = {}) {
               const f = (ts) => { if (last != null) a.push(ts - last); last = ts; if (ts < end) requestAnimationFrame(f); else res(a); };
               requestAnimationFrame(f);
             }), seconds);
-            const start = Date.now(); let sent = 0;
+            const start = Date.now(); let sent = 0; let dir = -1; let lastLook = 0;
             while (Date.now() - start < seconds * 1000) {
+              if (Date.now() - lastLook > 250) {
+                lastLook = Date.now();
+                const p = await pos();
+                if (p.max < 300) throw new Error(`the transcript is only ${Math.round(p.max)} px taller than its viewport; nothing to scroll`);
+                if (p.top <= 50) dir = 1; else if (p.top >= p.max - 50) dir = -1;
+              }
               const want = Math.round(((Date.now() - start) / 1000) * 1500);
-              if (want > sent) { await client.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: -(want - sent) }); sent = want; }
+              if (want > sent) { await client.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: dir * (want - sent) }); sent = want; }
               await sleep(8);
             }
             return await withTimeout(frames, seconds * 1000 + 10_000, "no frame callbacks while scrolling");
           } finally { await client.detach().catch(() => {}); }
         },
 
+        /** Drop the CDP client connection (Core calls this before the idle sample window). The app keeps its debugging port open. */
+        async detach() {
+          if (state.detached) return;
+          state.detached = true;
+          await browser.disconnect();
+        },
+
         async quit() {
-          try { await browser.close(); } catch { /* Core kills the tree after 10 s */ }
+          try {
+            const b = state.detached ? await puppeteer.connect({ browserWSEndpoint: wsUrl, defaultViewport: null }) : browser;
+            await b.close();
+          } catch { /* Core kills the tree after 10 s */ }
         },
       };
       return s;

@@ -15,11 +15,16 @@ A driver module exports `createDriver(options)`, which returns:
 
 ```
 { name, capabilities: { paint, interactive, views, frames, input, scroll },
-  launchSpec({ appCmd, workDir, port, cdpPort, width, height, cold }) -> { cmd, args, env },
-  async attach({ pid, port, cdpPort, workDir, spawnEpochMs }) -> session }
-session = { firstMeaningfulPaint, interactive, listViews, openView, closeView,
-            sampleFrames, seedTranscript, keyToPaint, scrollFrames, quit }
+  definitions: { frameSource, keyToPaint, firstMeaningfulPaint, interactive },   // one sentence each, copied to run.definitions
+  launchSpec({ appCmd, workDir, port, cdpPort, width, height, cold }) -> { cmd, args, env },   // env: additions only
+  async attach({ pid, port, cdpPort, workDir, spawnEpochMs, logPath }) -> session }
+session = { firstMeaningfulPaint, interactive, listViews, openView, closeView, sampleFrames, seedTranscript(count),
+            keyToPaint, scrollFrames, detach, quit }
 ```
+
+`detach()` drops the driver's client connection; the CLI calls it before the idle sample window. `logPath` is the file the
+app's stdout and stderr go to. `launchSpec().env` carries only additions (for example `LUCID_PORT`): the CLI builds the
+rest of the environment from an allowlist and the driver never strips anything.
 
 All times are wall-clock epoch milliseconds that compare with `Date.now()` in the CLI. Inside a web page that is
 `performance.timeOrigin + performance.now()`. A native app must stamp with the same clock (`CLOCK_REALTIME`).
@@ -28,15 +33,15 @@ All times are wall-clock epoch milliseconds that compare with `Date.now()` in th
 
 | Signal | Meaning | Resolution and limits |
 | --- | --- | --- |
-| `firstMeaningfulPaint()` | Epoch of the first frame in which the main view shows real content: the composer is visible, the rail has its buttons and the session list exists. Not the splash, not an empty shell. | One animation frame (about 16.7 ms at 60 Hz). Electron: the `requestAnimationFrame` callback time of that frame, so a hidden window (no frame callbacks) cannot produce it. |
-| `interactive()` | Epoch at which a real key press, dispatched through the automation channel as an input event, landed in the main composer and the composer's value contained the character. First-run dialogs are dismissed first, by real clicks, so on a cold start the number includes dismissing them (section 3). | The input event's own timestamp, so the driver round trip is not in it. |
+| `firstMeaningfulPaint()` | Epoch of the first frame in which the main view shows real content: the composer is visible, the rail has its buttons and the session list exists. Not the splash, not an empty shell. | One frame. Taken from the page's own clock, never from when the driver attached (section 4). Electron: needs a visible window, because the content test runs in animation frames. |
+| `interactive()` | Epoch at which a real key press, dispatched through the automation channel as an input event, landed in the main composer and the composer's value contained the character. Measured on a primed profile, so no first-run dialog is in it. | The input event's own timestamp. Late by the poll interval plus the click and key round trips, no bench-side waiting; the exact wording is `definitions.interactive`. |
 | `listViews()` | `[{ id, label, evidence }]`, the heavy views this app can open offline. | |
 | `openView(id)` | `{ openMs }`: from the dispatched click that opens the view to the first frame in which the view's root, and its canvas when it has one, exists, has a size and (when the view has a loading state) has left it. For a view that lives in an iframe the end is the first frame of that document in which its body has a box and its canvas is sized. | One frame. The click time is the page's own `pointerdown` timestamp. Setup clicks that only navigate to the control (open a rail panel, set a demo flag) are not timed. |
 | `closeView(id)` | Closes the view and returns the app to the chat. | |
 | `sampleFrames(seconds)` | Intervals in ms between consecutive animation frames in the document that owns the open view, for `seconds`. | Electron: `requestAnimationFrame` timestamps; these are main-thread frame starts, not display presentation times. A frame dropped by the GPU or compositor after the main thread finished it is not seen. |
-| `seedTranscript(messages)` | Makes the main chat show a long deterministic transcript made of real rendered messages (at least 400 `.msg` nodes), offline. | |
+| `seedTranscript(count)` | Makes the main chat show a long deterministic transcript (`count` messages, at least 400; the driver owns the content) made of real rendered messages (at least 400 `.msg` nodes), offline. | |
 | `keyToPaint(count)` | Per key press: ms from the browser process receiving the key event to the end of the first frame that shows the character. | See section 4. |
-| `scrollFrames(seconds)` | Frame intervals while the seeded transcript is scrolled upward at a fixed 1500 px/s with real wheel events. | Same clock as `sampleFrames`. |
+| `scrollFrames(seconds)` | Frame intervals while the seeded transcript is scrolled at a fixed 1500 px/s with real wheel events. It starts upward and reverses within 50 px of either end (position re-read every 250 ms), so no idle frames are counted whatever the transcript height and window length. | Same clock as `sampleFrames`. |
 | `quit()` | Clean exit. The CLI kills the process tree if the app is still alive after 10 s. | |
 
 `capabilities` lets a driver offer part of the set. A missing capability turns the dependent metrics into
@@ -58,8 +63,7 @@ Launch, from `launchSpec`:
 
 ```
 <release binary> --remote-debugging-port=<cdpPort> --user-data-dir=<workDir>/userdata
-env: HOME, USERPROFILE, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME = dirs under <workDir>; LUCID_PORT=<port>
-     every inherited LUCID_*, PI_*, OMP_* and FAKE_* variable removed
+env: LUCID_PORT=<port> (the only addition; HOME, the XDG directories and TMPDIR come from the CLI under the work dir)
 ```
 
 Findings, each checked against the 2.8.2-beta.4 release build in `desktop/release/linux-unpacked`:
@@ -67,8 +71,8 @@ Findings, each checked against the 2.8.2-beta.4 release build in `desktop/releas
 - The packaged app accepts `--remote-debugging-port`. The log prints `DevTools listening on ws://127.0.0.1:<cdpPort>/...`
   about 1.1 s after spawn. No product change is needed.
 - `desktop/main.ts:62` to `65` drops inherited `LUCID_*` variables only when `LUCID_MAIN_PID` is set (the process was
-  started inside another LUCID tree). `LUCID_PORT` survives either way. The driver also strips them itself so a bench
-  started from an agent shell is clean.
+  started inside another LUCID tree). `LUCID_PORT` survives either way. The CLI builds the app environment from an
+  allowlist, so nothing inherited reaches the app; the driver does no stripping.
 - `desktop/main.ts:123` appends `-<identity port>` to Electron's userData directory. So with `--user-data-dir=<workDir>/userdata`
   the app really writes to `<workDir>/userdata-<port>` (the plain `userdata` directory only holds Chromium's own first
   files). Both are under `workDir`, which is the isolation that matters.
@@ -107,18 +111,24 @@ Toasts (personalization nudge, theme suggestion, a new-feature note) cover the t
 controls under them. The driver closes any toast (the button with no text) before every click. A warm start on the
 same data directory shows none of the dialogs.
 
-`interactive()` on a cold start is therefore "dialogs dismissed, then a key lands". This is first-run cost in both
-apps; the native app is expected to have its own first-run flow, and the number is comparable only when both are
-measured on an empty profile. The list of dialogs handled is kept on `session.firstRun`.
+`interactive()` runs the chain only in the priming launch (empty profile), which the CLI does once per bench invocation and
+never measures; every measured launch restores the primed profile and shows no dialog. The list of dialogs handled is kept
+on `session.firstRun`. The driver recognises the priming launch because `<workDir>/userdata-<port>` does not exist yet.
 
 ## 4. How each Electron signal is taken
 
-- `firstMeaningfulPaint`: an in-page `requestAnimationFrame` loop waits for `#input` visible, at least five `.rail-btn`
-  buttons and `#sessList`, and returns that frame's callback time. If the document is replaced while waiting (load,
-  reload) the wait restarts.
-- `interactive`: clicks `#input`, installs a one-shot `input` listener, presses `x` with `Input.dispatchKeyEvent`
-  (through `page.keyboard`), checks that the textarea value ends in `x`, returns the listener event's timestamp, then
-  presses Backspace. A dialog that swallowed the key leads to another round.
+- `firstMeaningfulPaint`: the page's own clock. An in-page `requestAnimationFrame` loop only decides when to look (`#input`
+  visible, at least five `.rail-btn` buttons, `#sessList`). The stamp is then read from the browser's buffered Paint Timing
+  and Largest Contentful Paint entries: the later of the first-contentful-paint time and the last largest-contentful-paint
+  candidate up to the moment the test first held, plus `timeOrigin`. So attach latency is not a floor. Limit: small
+  elements such as icons do not create LCP candidates, so the stamp can be earlier than the last pixel of the rail; it is
+  never later than the frame that found the content. If the document is replaced while waiting (load, reload) the wait restarts.
+- `interactive`: on a primed profile there are no bench-side waits: a 10 ms poll until `#input` is visible with no modal
+  up, then a real mouse click on it, a one-shot `input` listener, `x` through `Input.dispatchKeyEvent`, a check that the
+  textarea value ends in `x`, and the listener event's timestamp is returned (then Backspace). The error is the poll interval
+  plus the click and key round trips (the number is read late by that much, never early), stated in
+  `definitions.interactive`. A dialog or toast that swallowed the key leads to another round. On an empty profile (the
+  unmeasured priming launch only) the first-run chain of section 3 runs first, with its quiet waits.
 - `keyToPaint`: a capture-phase `keydown` listener records `event.timeStamp` (the time the browser process created the
   event from the CDP call), then requests an animation frame and, inside it, posts a `MessageChannel` message; the
   message handler runs after that frame's main-thread work has committed, and records `performance.now()`. The
@@ -149,8 +159,9 @@ Path used: the engine's own session store, no scripting of page state.
    The renderer fetches `/api/session?id=...` (`desktop/dev.ts:5897`) and renders the tail page of 400 messages into
    `#chat` as `.msg` nodes (user and assistant bubbles, code blocks highlighted). The driver waits for 400 of them.
 
-The bench passes 400 prose messages; the driver adds a fenced code block to every fourth message of the assistant so the
-transcript mixes prose and code, deterministically. Without messages it generates 520. Using the fake ACP agent
+The bench passes a message count (at least 400; the chat renders a tail page of 400). The driver owns the content: it
+generates alternating user and assistant messages and adds a fenced code block to every fourth message of the assistant so the
+transcript mixes prose and code, deterministically. The default count is 520. Using the fake ACP agent
 (`desktop/scripts/fleet_demo/`) was not possible in the release build: `main.ts` overwrites `LUCID_OMP_BIN` with the
 bundled omp (`runtimeEnv` is spread after `process.env`, `desktop/main.ts:551`), so the packaged engine cannot be given
 the fake agent from outside.
@@ -201,35 +212,107 @@ Candidates that cannot be opened offline on this build:
 
 ## 7. Proposal: the native driver
 
-All of this is a proposal for the Rust app (egui/eframe, wry child webviews, AccessKit tree).
+Everything in this section is a proposal for LaRustLead and the Rust app (egui/eframe, wry child webviews, AccessKit
+tree). Nothing here exists yet. Each flag, method and id below that the app does not have today is a product seam the
+Rust app must add; the bench cannot add it and the spec's non-goals forbid patching product code from here. Seams are
+marked **[seam]**.
 
-- Launch: the same command line for the CLI, `<binary> --bench-port <port> --user-data-dir <dir> --control-port <cdpPort>`,
-  with `HOME` and the XDG directories from `launchSpec` so the engine and the app share the isolation. `--control-port`
-  opens a loopback JSON-RPC (or WebDriver-style) socket that only exists in this mode, off by default.
-- Ready signal: the app prints one line to stdout when the main view has painted real content (`BENCH first-paint <epoch ms>`)
-  and another when the composer has taken its first key (`BENCH interactive <epoch ms>`), both stamped from `CLOCK_REALTIME`
-  at the end of the egui frame that drew the content. The same events are available over the control socket for
-  `firstMeaningfulPaint` and `interactive`.
-- Input: real key and pointer events injected into the winit event loop (not calls to widget code), so `interactive` and
-  `keyToPaint` cover the same path as a person's key press. AccessKit supplies the widget handles for the composer,
-  the rail buttons and the dialogs; the first-run chain of section 3 should have stable accessibility ids so the driver
-  does not match text.
-- Navigate-to-view hook: `openView(id)` clicks the same control a user does, found by accessibility id with the same
-  ids as the Electron catalog (`viz-3d-anime`, `knowledge-world`, `fleet-orbit`, and so on). Views that are web content
-  in a wry child webview use the demo flags (`?vizDemo=1`, `?kgwDemo=1`) through the webview's URL, which is the one hook
-  that needs a small product seam: a `--bench-query` that is appended to the webview URL, off outside bench mode.
-- Frame-time source: for egui, the time between successive `update` calls that actually painted (record
-  `Instant`/`CLOCK_REALTIME` at the end of each frame and emit intervals). For a wry child webview, inject a
-  `requestAnimationFrame` collector with `evaluate_script` and read the intervals back through an IPC handler, which is
-  the same collector the Electron driver runs; name the webview in the result (`raw.frames` key) so the two apps are
-  compared on the same document. For presentation times, wgpu present timestamps or the Wayland `wp_presentation`
-  feedback are better than frame start and should replace the animation-frame time when available; state it in the
-  result.
-- `keyToPaint`: stamp the key event when winit delivers it and the end of the egui frame that contains the glyph;
-  for text in a webview, use the page-side keydown plus animation-frame plus message-channel recipe of section 4.
-- `seedTranscript`: use the same session store on disk (section 5) and open it through the real session list, so both
-  apps render the same 400 messages from the same engine.
-- Quit: a control-socket `quit` that goes through the normal shutdown path, falling back to the CLI's kill after 10 s.
+### Transport: one control socket
+
+The driver talks to the app over a control socket. It does not read the app's log (`logPath` is given to `attach`
+only so the driver can quote the log tail in an error). Reasons: a socket is request and reply, so a stamp taken
+before the driver attached is still returned; a log tail is one way and needs its own parsing and timeouts.
+
+- **[seam]** `--control-port <n>`: the app binds a TCP listener on `127.0.0.1:<n>` and nothing else, only when this flag
+  is given. The CLI passes its `--cdp-port` value as `<n>` (the option keeps its name for both drivers). The driver
+  adds the flag in `launchSpec` and returns `env: { LUCID_PORT: "<port>" }` only; HOME and the XDG directories come
+  from the CLI exactly as for Electron.
+- **[seam]** Wire format: UTF-8 JSON, one object per line, both directions, one connection, requests answered in order.
+  Request: `{"id": 1, "method": "interactive", "params": {}}`. Success: `{"id": 1, "result": <value>}`. Failure:
+  `{"id": 1, "error": {"code": "timeout", "message": "..."}}`. Error codes: `timeout`, `unknown_view`, `not_ready`,
+  `unsupported`, `internal`. No other fields.
+- **[seam]** Methods, each one the session method of the same name (section 1) with these results:
+  `ping` -> `"pong"`; `firstMeaningfulPaint` and `interactive` -> epoch ms (float); `openView {id}` -> `{openMs}`;
+  `closeView {id}` -> `null`; `sampleFrames {seconds}` and `scrollFrames {seconds}` -> array of interval ms;
+  `seedTranscript {count}` -> `{messages}`; `keyToPaint {count}` -> array of ms; `detach` -> `null`, after which the
+  app closes the connection and keeps no per-bench work running; `quit` -> `null`, then the normal shutdown path.
+- Latched events: `firstMeaningfulPaint` and `interactive` return the stamp the app took itself (`CLOCK_REALTIME` at the
+  end of the egui frame that drew the content, and at winit delivery of the key that reached the composer). If the
+  event already happened the call returns the earlier stamp at once. This is what makes the number independent of when
+  the driver connected (the Electron driver gets the same property from the page's paint entries).
+- Timeouts: the driver retries `connect` every 20 ms for 60 s. Default per call 60 s; `sampleFrames` and
+  `scrollFrames` allow `seconds + 10 s`; `openView` 35 s. The app answers `timeout` itself shortly before the driver
+  gives up, so the driver reports the app's reason, not a bare socket timeout.
+- The listener and its code are compiled out of, or refuse to start in, a build without bench mode; with the flag
+  absent nothing listens.
+
+### Launch and isolation
+
+`<binary> --control-port <cdpPort> --user-data-dir <workDir>/userdata` (**[seam]** both flags). The engine port comes
+from `LUCID_PORT`, as for Electron, and the app starts the same engine. The CLI's allowlisted environment, its
+isolated HOME and XDG directories and its offline namespace apply unchanged.
+
+### Input and views
+
+- Input is real: key and pointer events injected into the winit event loop, not calls to widget code. AccessKit supplies
+  the widget handles for the composer, the rail and the first-run controls. **[seam]** Stable accessibility ids, the same
+  strings as the Electron catalog (`viz-3d-anime`, `knowledge-world`, `fleet-orbit`, and so on), on every control
+  that opens or closes a heavy view.
+- `openView(id)` presses the control with that id. The click time depends on where the control lives. An egui control:
+  the `CLOCK_REALTIME` stamp taken when the pointer-press event is handed to the winit loop. A control inside a wry
+  child webview: the page's own `pointerdown` timestamp (`performance.timeOrigin + event.timeStamp`), recorded by a
+  page script injected with the webview's initialization script, the same recipe the Electron driver runs. The end is
+  the first frame in which the view's root exists with a size and, if it has a canvas, a sized canvas.
+- Views that are web content in a wry child webview need the demo flags (`?vizDemo=1`, `?kgwDemo=1`). **[seam]**
+  `--bench-query <q>`, appended to the URL of each child webview, honoured only in bench mode.
+- Views the native app does not implement yet are left out of `listViews()`; the CLI then lists their metrics as
+  skipped. A view that is in `listViews()` but cannot be opened is an error, never a zero.
+
+### Frames: what the clock is
+
+The Electron driver counts `requestAnimationFrame` callbacks, which Chromium delivers at vsync even for a static page.
+An egui app in its default reactive mode runs `update` only when something changed, so a static view would show no
+frames or huge intervals, and the two apps would not measure the same thing. Rules for the native side:
+
+- **[seam]** In bench mode the app requests continuous repaint (`ctx.request_repaint()` at the end of every `update`)
+  for the whole of `sampleFrames` and `scrollFrames`, and returns to the default afterwards. The idle phase runs in
+  default mode, so idle CPU and wakeups are the app's real ones.
+- The frame clock for egui is the time between the ends of successive `update` calls that were presented, from a
+  monotonic clock. Better, when available, the wgpu present time or `wp_presentation` feedback; if used, say so in
+  `definitions.frameSource` so the report shows which clock each app used.
+- For a view that is a wry child webview, inject a `requestAnimationFrame` collector with `evaluate_script`, read
+  the intervals back through the IPC handler, and key the result by the webview name, so the two apps are compared on the
+  same document.
+- The result carries `definitions.frameSource` from the driver. A driver that cannot state its clock must not
+  report frames.
+
+### First run
+
+The CLI primes a profile once (one unmeasured launch on an empty data dir in which the driver gets through the
+first-run chain, then a clean quit) and every measured launch restores that profile. So a measured `interactive` never
+contains a first-run dialog on either app. The native driver gets through whatever first-run flow the Rust app has by
+pressing the controls found through AccessKit, and records them in `session.firstRun`. If the Rust app has fewer
+dialogs than the five in section 3, or none, the list is shorter or empty and nothing else changes; record the count in
+`--meta firstRunDialogs=<n>` so the report states that the unmeasured priming launch differed. The driver decides it is
+in the priming launch from the profile being empty (as `driver_electron.mjs` does with the userData directory);
+outside it, `interactive()` takes no bench-side waits.
+
+### Other signals
+
+- `keyToPaint`: stamp the key event when winit delivers it and the end of the egui frame that contains the glyph; for
+  text in a webview use the keydown, animation frame, message channel recipe of section 4. State the end point in
+  `definitions.keyToPaint`.
+- `seedTranscript(count)`: write the same session files to the isolated HOME (section 5) and open the session through
+  the real session list, so both apps render the same messages from the same engine. The driver owns the content; the
+  CLI only passes the count.
+- `detach()`: close the control connection and stop any bench-side timers. The control listener may stay open and idle.
+- `quit()`: the control `quit` goes through the normal shutdown path, with the CLI's kill after 10 s as the fallback.
+
+### What needs a driver, and what does not
+
+The memory and CPU numbers of the views phase are read from `/proc` and need no driver to take. Reaching the state they
+describe (the view open) needs `openView`, so without a driver the views phase is skipped as a whole. First paint,
+interactive, key to paint and the frame metrics need the driver's signals themselves.
 
 ## 8. Running it
 
@@ -239,5 +322,6 @@ bun desktop/scripts/bench_parity.mjs --driver electron \
   --install-dir desktop/release/linux-unpacked --port 7945 --cdp-port 9345
 ```
 
-The smoke (`--runs 1 --warmups 0 --idle-seconds 5 --frame-seconds 2`) takes about 2.7 minutes. The driver needs only
-`puppeteer-core`, which the repository root already has.
+The smoke (`--runs 1 --warmups 0 --idle-seconds 5 --frame-seconds 2`) takes a few minutes. The driver needs only
+`puppeteer-core`. It is declared in neither `package.json`; it resolves from the repository root `node_modules`
+(hoisted), the same undeclared pattern the `desktop/scripts/demo_*.mjs` scripts already use.
