@@ -1,5 +1,6 @@
 [package]
 name = "lucid-ui"
+description = "LUCID's window chrome and one module per feature area of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +13,11 @@ lucid-api.workspace = true
 lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-scene.workspace = true
+egui.workspace = true
+
+[dev-dependencies]
+lucid-ui-kit = { workspace = true, features = ["kittest"] }
+egui_kittest.workspace = true
 
 [lints]
 workspace = true

@@ -1823,6 +1823,8 @@ dependencies = [
 name = "lucid-ui"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "egui_kittest",
  "lucid-api",
  "lucid-audio",
  "lucid-scene",
