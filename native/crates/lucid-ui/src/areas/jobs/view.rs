@@ -10,7 +10,7 @@
 //! [`form_options`]) holding the same strings; `mod.rs` draws them.
 
 use super::cron::{DAY, DOW, describe_cron, fires_between, parse_cron, wall};
-use super::json::Json;
+use serde_json::{Map, Value as Json};
 use std::fmt::Write as _;
 
 // ---------------------------------------------------------------------------------------------
@@ -28,18 +28,22 @@ fn opt_s(j: &Json, k: &str) -> Option<String> {
 fn b(j: &Json, k: &str) -> bool {
     j.get(k).and_then(Json::as_bool).unwrap_or(false)
 }
+/// Wire integers are clamped to +-1e15 (year 33658): time arithmetic on them never overflows.
+const WIRE_MAX: i64 = 1_000_000_000_000_000;
 fn n(j: &Json, k: &str) -> Option<i64> {
-    j.get(k).and_then(Json::as_i64)
+    j.get(k)
+        .and_then(Json::as_i64)
+        .map(|v| v.clamp(-WIRE_MAX, WIRE_MAX))
 }
 fn list<T>(j: &Json, k: &str, f: impl Fn(&Json) -> T) -> Vec<T> {
     j.get(k)
-        .and_then(Json::as_arr)
+        .and_then(Json::as_array)
         .map(|a| a.iter().map(f).collect())
         .unwrap_or_default()
 }
-fn push_opt(out: &mut Vec<(String, Json)>, k: &str, v: Option<&String>) {
+fn push_opt(out: &mut Map<String, Json>, k: &str, v: Option<&String>) {
     if let Some(v) = v {
-        out.push((k.into(), Json::str(v.as_str())));
+        out.insert(k.into(), Json::from(v.as_str()));
     }
 }
 
@@ -113,13 +117,13 @@ impl Target {
     }
     /// The object `JSON.stringify` writes (absent fields omitted).
     pub fn to_json(&self) -> Json {
-        let mut o = Vec::new();
+        let mut o = Map::new();
         push_opt(&mut o, "laneId", self.lane_id.as_ref());
-        o.push(("name".into(), Json::str(self.name.as_str())));
-        o.push(("cwd".into(), Json::str(self.cwd.as_str())));
+        o.insert("name".into(), Json::from(self.name.as_str()));
+        o.insert("cwd".into(), Json::from(self.cwd.as_str()));
         push_opt(&mut o, "model", self.model.as_ref());
         push_opt(&mut o, "repo", self.repo.as_ref());
-        Json::Obj(o)
+        Json::Object(o)
     }
 }
 
@@ -201,7 +205,7 @@ impl Job {
             target: j.get("target").map(Target::from_json).unwrap_or_default(),
             os_task: j
                 .get("osTask")
-                .filter(|o| matches!(o, Json::Obj(_)))
+                .filter(|o| o.is_object())
                 .map(OsTask::from_json),
         }
     }
@@ -279,7 +283,7 @@ impl JobsData {
             }),
             external_wake: j
                 .get("externalWake")
-                .filter(|w| matches!(w, Json::Obj(_)))
+                .filter(|w| w.is_object())
                 .map(ExternalWake::from_json),
         }
     }
@@ -1161,18 +1165,19 @@ pub struct JobSpec {
 }
 
 impl JobSpec {
-    /// The `POST /api/jobs` body.
+    /// The `POST /api/jobs` body. Keys are sorted (`serde_json` without `preserve_order`), not
+    /// in the TS's order; the engine reads them by name.
     pub fn to_json(&self) -> Json {
-        Json::Obj(vec![
-            ("name".into(), Json::str(self.name.as_str())),
-            ("prompt".into(), Json::str(self.prompt.as_str())),
-            ("cron".into(), Json::str(self.cron.as_str())),
-            ("target".into(), self.target.to_json()),
-            ("autoApprove".into(), Json::Bool(self.auto_approve)),
-            ("armed".into(), Json::Bool(self.armed)),
-            ("maxMinutes".into(), Json::int(self.max_minutes)),
-            ("missed".into(), Json::str(self.missed.as_str())),
-        ])
+        serde_json::json!({
+            "name": self.name,
+            "prompt": self.prompt,
+            "cron": self.cron,
+            "target": self.target.to_json(),
+            "autoApprove": self.auto_approve,
+            "armed": self.armed,
+            "maxMinutes": self.max_minutes,
+            "missed": self.missed.as_str(),
+        })
     }
 }
 
@@ -1221,9 +1226,6 @@ pub fn job_spec_from(
 /// Only the fields an edit changed, for `/api/jobs/update`'s `patch` (`jobPatch`). The target
 /// counts as changed only when its lane id or folder did.
 pub fn job_patch(j: &Job, spec: &JobSpec) -> Json {
-    let Json::Obj(after) = spec.to_json() else {
-        return Json::Obj(Vec::new());
-    };
     let before = JobSpec {
         name: j.name.clone(),
         prompt: j.prompt.clone(),
@@ -1234,24 +1236,22 @@ pub fn job_patch(j: &Job, spec: &JobSpec) -> Json {
         max_minutes: j.max_minutes,
         missed: j.missed,
     };
-    let Json::Obj(was) = before.to_json() else {
-        return Json::Obj(Vec::new());
+    let (Json::Object(after), Json::Object(was)) = (spec.to_json(), before.to_json()) else {
+        return Json::Object(Map::new());
     };
     let out = after
         .into_iter()
-        .zip(was)
-        .filter(|((k, a), (_, b))| {
+        .filter(|(k, a)| {
             if k == "target" {
                 let (x, y) = (&spec.target, &j.target);
                 x.lane_id.as_deref().unwrap_or("") != y.lane_id.as_deref().unwrap_or("")
                     || x.cwd != y.cwd
             } else {
-                a != b
+                was.get(k) != Some(a)
             }
         })
-        .map(|(kv, _)| kv)
         .collect();
-    Json::Obj(out)
+    Json::Object(out)
 }
 
 /// The Agent select's options as `(value, label)` (`jobFormHtml`'s `opts`): the saved target

@@ -6,7 +6,6 @@
 //! next PR of the chain draws the sheet.
 
 pub mod cron;
-pub mod json;
 pub mod view;
 
 use super::{Area, AreaId, NotPorted};
