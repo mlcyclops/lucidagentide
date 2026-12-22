@@ -179,31 +179,35 @@ pub fn lane_holds_session(status: &str) -> bool {
 }
 
 /// Why a lane in `status` cannot be attached; `None` when it can. Unknown statuses refuse.
-pub fn promote_refusal(status: &str) -> Option<&'static str> {
+pub fn promote_refusal(status: &str) -> Option<String> {
     let s = status.trim().to_lowercase();
-    match s.as_str() {
+    let reason = match s.as_str() {
         // The whole point of the feature: take over a lane that is mid-turn, without disturbing it.
-        "working" | "awaiting-input" | "done" => None,
-        "starting" => Some(
-            "This agent is still starting and has no session yet. Open it once it reports its first status.",
-        ),
-        "needs-approval" => Some(
-            "This agent is waiting on a permission decision. Answer it on its card, then open it.",
-        ),
-        "stopped" => {
-            Some("This agent is stopped and its child process is gone. Respawn it, then open it.")
+        "working" | "awaiting-input" | "done" => return None,
+        "starting" => {
+            "This agent is still starting and has no session yet. Open it once it reports its first status."
         }
-        "error" => Some(
-            "This agent ended in an error and its child process is gone. Respawn it, then open it.",
-        ),
+        "needs-approval" => {
+            "This agent is waiting on a permission decision. Answer it on its card, then open it."
+        }
+        "stopped" => {
+            "This agent is stopped and its child process is gone. Respawn it, then open it."
+        }
+        "error" => {
+            "This agent ended in an error and its child process is gone. Respawn it, then open it."
+        }
         // Fail-closed: an unreported or unrecognized status is NOT evidence that attaching is safe.
-        "" => Some(
-            "This agent did not report a status, so opening it is refused. Refresh the fleet and try again.",
-        ),
-        _ => Some(
-            "This agent reports an unrecognized status, so opening it is refused. Refresh the fleet and try again.",
-        ),
-    }
+        "" => {
+            "This agent did not report a status, so opening it is refused. Refresh the fleet and try again."
+        }
+        other => {
+            return Some(format!(
+                "This agent reports an unrecognized status \"{}\", so opening it is refused. Refresh the fleet and try again.",
+                clip_to(other, 40)
+            ));
+        }
+    };
+    Some(reason.to_owned())
 }
 
 /// The sidebar badge; `None` for disk-only or an idle Main session.
@@ -238,9 +242,7 @@ pub fn plan_session_switch(state: &SwitchState) -> SwitchPlan {
     });
     if let Some(owner) = owner {
         return match promote_refusal(&owner.status) {
-            Some(reason) => SwitchPlan::Refuse {
-                reason: reason.into(),
-            },
+            Some(reason) => SwitchPlan::Refuse { reason },
             None => SwitchPlan::Promote {
                 lane_id: owner.id.clone(),
             },
@@ -354,10 +356,15 @@ const TITLE_MAX: usize = 48;
 
 /// Bounds a display title by `char`, the 48th character being an ellipsis.
 fn clip(s: &str) -> String {
-    if s.chars().count() <= TITLE_MAX {
-        s.to_string()
+    clip_to(s, TITLE_MAX)
+}
+
+/// Bounds `s` to `max` chars, the last one an ellipsis when it was longer.
+fn clip_to(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_owned()
     } else {
-        let cut: String = s.chars().take(TITLE_MAX - 1).collect();
+        let cut: String = s.chars().take(max - 1).collect();
         format!("{cut}\u{2026}")
     }
 }
