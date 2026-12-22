@@ -82,7 +82,6 @@ enum Act {
     Forget,
 }
 
-#[derive(Debug)]
 struct Workspace {
     info: Fetch,
     path: String,
@@ -96,6 +95,8 @@ struct Workspace {
     /// Save or Remove of `git_pat`; `Some(true)` is a save.
     vault_call: Call,
     vault_save: bool,
+    /// The token a Save sent, kept until the vault confirms it (then it becomes `session_pat`).
+    pending_pat: String,
     call: Call,
     act: Act,
     /// The folder an Open was asked for, named in the toast when the reply has no name.
@@ -113,10 +114,23 @@ impl Default for Workspace {
             vault: Fetch::new("/api/vault/list"),
             vault_call: Call::default(),
             vault_save: false,
+            pending_pat: String::new(),
             call: Call::default(),
             act: Act::None,
             asked: String::new(),
         }
+    }
+}
+
+/// Never prints the tokens.
+impl std::fmt::Debug for Workspace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Workspace")
+            .field("info", &self.info)
+            .field("path", &self.path)
+            .field("clone_url", &self.clone_url)
+            .field("act", &self.act)
+            .finish_non_exhaustive()
     }
 }
 
@@ -131,7 +145,8 @@ impl Workspace {
         }
     }
 
-    /// `saveGitPat` / `clearGitPat` replies; only a confirmed write changes anything.
+    /// `saveGitPat` / `clearGitPat` replies. A save changes anything only once confirmed; a
+    /// remove clears on any non-error reply (`deleted: false` means nothing was there).
     fn vault_landed(&mut self, ctx: &AreaCtx<'_>, r: &Result<Value, String>) {
         let why = |r: &Result<Value, String>| match r {
             Ok(v) => match s(v, "error") {
@@ -143,7 +158,7 @@ impl Workspace {
         let confirmed = r.as_ref().is_ok_and(|v| b(v, "ok"));
         if self.vault_save {
             if confirmed {
-                self.pat.trim().clone_into(&mut self.session_pat);
+                self.session_pat = std::mem::take(&mut self.pending_pat);
                 self.pat.clear();
                 ctx.toast(
                     ToastOpts::new(
@@ -154,13 +169,14 @@ impl Workspace {
                     .timeout(4000.0),
                 );
             } else {
+                self.pending_pat.clear();
                 ctx.toast(
                     ToastOpts::new("Couldn't save token", why(r))
                         .tone(ToastTone::Danger)
                         .timeout(5000.0),
                 );
             }
-        } else if confirmed && r.as_ref().is_ok_and(|v| b(data(v), "deleted")) {
+        } else if confirmed {
             self.session_pat.clear();
             ctx.toast(
                 ToastOpts::new(
@@ -275,7 +291,7 @@ impl Card for Workspace {
         }
         let saved = self.pat_saved(ctx);
         ui.spacing_mut().item_spacing.y = 8.0;
-        let busy = self.call.busy();
+        let busy = self.call.busy() || self.vault_call.busy();
         let Self {
             info,
             path,
@@ -436,7 +452,8 @@ impl Workspace {
             // `saveGitPat` through the engine vault's UI route (`desktop/vault_routes.ts:117`).
             Todo::SavePat => {
                 self.vault_save = true;
-                let body = json!({ "ref": GIT_PAT, "kind": "apikey", "value": self.pat.trim(), "label": "Git personal access token" });
+                self.pat.trim().clone_into(&mut self.pending_pat);
+                let body = json!({ "ref": GIT_PAT, "kind": "apikey", "value": self.pending_pat, "label": "Git personal access token" });
                 self.vault_call.send(ctx, post("/api/vault/put", &body));
             }
             Todo::ClearPat => {

@@ -526,3 +526,161 @@ fn pasted_endpoint_imports_or_is_rejected() {
         assert_eq!(toasts(&h)[0].0, title);
     }
 }
+
+#[test]
+fn second_save_keeps_the_vault_ref_from_the_save_reply() {
+    // The GET still answers the old config (no vaultRef); the save reply carries the new one.
+    let e = emb_engine("embeddings-config.json")
+        .post("/api/embeddings-config", &kv("embeddings-needs-key.json"));
+    let mut h = open(lucid_dark(), WIDE, e, "knowledge", "embeddings");
+    for _ in 0..2 {
+        h.get_by_label("Save").click();
+        h.run();
+        h.run();
+    }
+    let saves = posts(&h, "/api/embeddings-config");
+    assert_eq!(saves.len(), 2);
+    let second: Value =
+        serde_json::from_str(saves[1].body.as_deref().unwrap_or("")).unwrap_or(Value::Null);
+    assert_eq!(second["config"]["vaultRef"], "embeddings_key");
+}
+
+#[test]
+fn auth_select_sends_the_api_key_header_kind() {
+    let e = emb_engine("embeddings-config.json")
+        .post("/api/embeddings-config", &kv("embeddings-config.json"));
+    let mut h = open(lucid_dark(), WIDE, e, "knowledge", "embeddings");
+    h.get_by_role_and_label(Role::ComboBox, "Embedding auth")
+        .click();
+    h.run();
+    h.get_by_label("API-key header").click();
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    assert_eq!(
+        body(&h, "/api/embeddings-config")["config"]["authKind"],
+        "apikey"
+    );
+}
+
+#[test]
+fn stt_engine_choice_is_posted_and_hides_the_whisper_url() {
+    let e = voice_engine().post("/api/voice-settings", &kv("voice-settings-dots.json"));
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_role_and_label(Role::ComboBox, "STT engine")
+        .click();
+    h.run();
+    h.get_by_label("ElevenLabs Scribe - cloud").click();
+    h.run();
+    h.run();
+    assert_eq!(body(&h, "/api/voice-settings")["sttProvider"], "elevenlabs");
+    assert!(
+        h.query_by_role_and_label(Role::TextInput, "Whisper URL")
+            .is_none()
+    );
+}
+
+#[test]
+fn url_fields_show_the_engine_defaults() {
+    let h = open(lucid_dark(), WIDE, voice_engine(), "voice", "voice");
+    let v = h
+        .get_by_role_and_label(Role::TextInput, "Whisper URL")
+        .value();
+    assert_eq!(v.as_deref(), Some("http://localhost:9000"));
+    let h = open(lucid_dark(), WIDE, dots_engine(), "voice", "voice");
+    let v = h
+        .get_by_role_and_label(Role::TextInput, "dots.tts URL")
+        .value();
+    assert_eq!(v.as_deref(), Some("http://127.0.0.1:8084"));
+}
+
+#[test]
+fn url_edits_compare_to_the_last_saved_value() {
+    let e = voice_engine().post("/api/voice-settings", &kv("voice-settings-url.json"));
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_role_and_label(Role::TextInput, "Whisper URL")
+        .click();
+    h.get_by_role_and_label(Role::TextInput, "Whisper URL")
+        .type_text("x");
+    h.run();
+    h.key_press(egui::Key::Tab);
+    h.run();
+    h.run();
+    assert_eq!(
+        body(&h, "/api/voice-settings")["sttUrl"],
+        "http://localhost:9000x"
+    );
+    // Back to the first-load value: still a change against what the engine now holds.
+    h.get_by_role_and_label(Role::TextInput, "Whisper URL")
+        .click();
+    h.run();
+    h.key_press(egui::Key::End);
+    h.key_press(egui::Key::Backspace);
+    h.run();
+    h.key_press(egui::Key::Tab);
+    h.run();
+    let sent: Vec<_> = posts(&h, "/api/voice-settings")
+        .into_iter()
+        .map(|c| c.body)
+        .collect();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(
+        body(&h, "/api/voice-settings")["sttUrl"],
+        "http://localhost:9000"
+    );
+}
+
+#[test]
+fn activation_shows_the_endpoint_url() {
+    let e = dots_engine().post(
+        "/api/voice/endpoints/activate",
+        &kv("voice-endpoint-activate.json"),
+    );
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_role_and_label(Role::ComboBox, "Endpoints").click();
+    h.run();
+    h.get_by_label("DGX A (http://127.0.0.1:8085)").click();
+    h.run();
+    h.run();
+    let v = h
+        .get_by_role_and_label(Role::TextInput, "dots.tts URL")
+        .value();
+    assert_eq!(v.as_deref(), Some("http://127.0.0.1:8085"));
+}
+
+#[test]
+fn favorites_list_first_and_a_failed_list_says_so() {
+    let mut h = open(lucid_dark(), WIDE, voice_engine(), "voice", "voice");
+    h.get_by_role_and_label(Role::ComboBox, "Voice").click();
+    h.run();
+    let y = |h: &Harness<'_, St>, l: &str| h.get_by_label(l).rect().min.y;
+    assert!(y(&h, "Favorites") < y(&h, "Adam · cloned"));
+    assert!(y(&h, "Adam · cloned") < y(&h, "All voices"));
+    assert!(y(&h, "All voices") < y(&h, "Rachel · premade"));
+    let e = FakeEngine::default()
+        .get("/api/auth", &kv("auth-status.json"))
+        .get("/api/voice-settings", &kv("voice-settings.json"))
+        .fail(Method::Get, "/api/voices", "engine down");
+    let h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    assert!(
+        h.query_by_label_contains("didn't return a voice list")
+            .is_some()
+    );
+}
+
+#[test]
+fn spoken_digest_checkbox_posts_the_flag() {
+    let e = voice_engine().post("/api/voice-settings", &kv("voice-settings.json"));
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    // The row sits below the fold.
+    h.get_by_label_contains("Speak the first sentence")
+        .scroll_to_me();
+    h.run();
+    h.get_by_label_contains("Speak the first sentence").click();
+    h.run();
+    let b = body(&h, "/api/voice-settings");
+    assert_eq!(
+        (b["ttsDigest"].as_bool(), b["ttsReadAloudChosen"].as_bool()),
+        (Some(true), Some(true))
+    );
+}

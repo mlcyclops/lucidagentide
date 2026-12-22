@@ -44,7 +44,7 @@ enum Pend {
     Remove,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Mcp {
     list: Fetch,
     act: Call,
@@ -54,6 +54,27 @@ struct Mcp {
     url: String,
     sse: bool,
     token: String,
+}
+
+/// Hand-written so the typed bearer token never reaches a log.
+impl std::fmt::Debug for Mcp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mcp")
+            .field("list", &self.list)
+            .field("pend", &self.pend)
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("sse", &self.sse)
+            .field(
+                "token",
+                &if self.token.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl Card for Mcp {
@@ -377,4 +398,24 @@ pub(super) fn bump_rev(ui: &Ui) {
         let r: &mut u64 = d.get_temp_mut_or_default(rev_id());
         *r += 1;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Mcp;
+
+    #[test]
+    fn debug_redacts_the_token() {
+        let m = Mcp {
+            token: "sk-live-1234".to_owned(),
+            url: "https://mcp.example.com".to_owned(),
+            ..Mcp::default()
+        };
+        let d = format!("{m:?}");
+        assert!(!d.contains("sk-live-1234"), "{d}");
+        assert!(
+            d.contains("<redacted>") && d.contains("mcp.example.com"),
+            "{d}"
+        );
+    }
 }
