@@ -401,6 +401,47 @@ fn a_refused_steer_after_stop_keeps_the_text() {
     assert_eq!(staged(&h), ["note"]);
 }
 
+/// A direct send drops the slot an Update remembered, so the next staged prompt goes last.
+#[test]
+fn direct_send_clears_the_update_slot() {
+    let engine = RouteEngine::new(None);
+    let mut h = direct(engine.clone(), 0.25);
+    type_enter(&mut h, "first");
+    type_enter(&mut h, "A");
+    type_enter(&mut h, "B");
+    h.get_all_by_label("Update").next().expect("Update").click();
+    h.run();
+    assert_eq!(field(&h), "A");
+    let chat = engine.take_held().pop().expect("chat reply");
+    chat(Ok("{\"type\":\"done\",\"text\":\"ok\"}\n".to_owned()));
+    h.run();
+    // The draft holds the queue; Enter sends A directly.
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(engine.body(1)["text"], "A");
+    type_enter(&mut h, "C");
+    assert_eq!(staged(&h), ["B", "C"]);
+}
+
+/// An edit chip shows the line counts of its code (app.ts toolChip(e.name, e.detail, e.code)).
+#[test]
+fn edit_chip_shows_line_counts() {
+    const EDIT: &str = concat!(
+        "{\"type\":\"token\",\"text\":\"I fixed the parser.\\n\\n\"}\n",
+        "{\"type\":\"tool\",\"id\":\"c1\",\"name\":\"edit\",\"detail\":\"app.ts\",\"code\":{\"path\":\"app.ts\",\"oldText\":\"a\\n\",\"newText\":\"b\\nc\\n\"}}\n",
+        "{\"type\":\"token\",\"text\":\"Done.\"}\n",
+        "{\"type\":\"done\"}\n",
+    );
+    let mut h = direct(RouteEngine::new(Some(EDIT)), 0.25);
+    type_enter(&mut h, "fix it");
+    assert!(
+        h.query_by_label("edit app.ts +2 -1").is_some(),
+        "diffstat shown"
+    );
+}
+
 /// CHAT-109, APPA-270, APPA-366: a chip between prose blocks replaces the step window.
 #[test]
 fn chips_between_prose_replace_the_window() {

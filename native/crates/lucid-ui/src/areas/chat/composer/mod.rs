@@ -103,6 +103,8 @@ pub struct Composer {
     img_seq: u64,
     had_focus: bool,
     policy_asked: bool,
+    /// The rest of the drop zone besides the bar (the chat column), from the last frame.
+    drop_zone: Option<egui::Rect>,
     /// The bar row's height last frame (centers the "+" button on it).
     row_h: f32,
     paused: bool,
@@ -121,6 +123,7 @@ impl Composer {
             img_seq: 0,
             had_focus: false,
             policy_asked: false,
+            drop_zone: None,
             row_h: 0.0,
             paused: false,
         }
@@ -338,19 +341,29 @@ impl Composer {
         act
     }
 
-    /// Takes files dropped on the window; highlights `rect` with [`DROP_LABEL`] while files hover.
+    /// Widens the drop zone past the bar to `rect` (the chat column the bar belongs to).
+    pub fn set_drop_zone(&mut self, rect: egui::Rect) {
+        self.drop_zone = Some(rect);
+    }
+
+    /// Takes files dropped on the chat; highlights `rect` with [`DROP_LABEL`] while files hover.
     fn drop_ui(&mut self, ui: &mut Ui, rect: egui::Rect, cfg: &PlusMenuConfig, ctx: &AreaCtx<'_>) {
         let (hovering, dropped) =
             ui.input(|i| (!i.raw.hovered_files.is_empty(), i.raw.dropped_files.clone()));
         if !hovering && dropped.is_empty() {
             return;
         }
-        // A drop over an overlay or another window (Settings, the Timeline) is not the chat's.
+        // A drop outside the chat column and its bar (app.ts bindFileDrop binds the column), or over
+        // an overlay or another window (Settings, the Timeline), is not the chat's. A platform that
+        // reports no pointer during the drag leaves only the overlay check.
+        let zone = self.drop_zone.map_or(rect, |z| z.union(rect));
         let layer = ui.layer_id();
         let modal = ui.ctx().memory(egui::Memory::top_modal_layer);
-        let over = ui
-            .input(|i| i.pointer.latest_pos())
-            .and_then(|p| ui.ctx().layer_id_at(p));
+        let pos = ui.input(|i| i.pointer.latest_pos());
+        if pos.is_some_and(|p| !zone.contains(p)) {
+            return;
+        }
+        let over = pos.and_then(|p| ui.ctx().layer_id_at(p));
         if modal.into_iter().chain(over).any(|l| l != layer) {
             return;
         }
