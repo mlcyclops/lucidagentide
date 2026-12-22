@@ -81,6 +81,21 @@ pub struct SearchHit {
     pub snippet: Option<String>,
 }
 
+/// The `data` of `/api/sessions`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ListWire {
+    List(SessionList),
+    // An engine older than P-KG-INGEST.1b sent the bare array of chats.
+    Bare(Vec<SessionInfo>),
+}
+
+/// The envelope of `/api/sessions`.
+#[derive(Deserialize)]
+struct ListEnvelope {
+    data: Option<ListWire>,
+}
+
 /// The `/api/sessions/search` answer.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -276,13 +291,13 @@ pub enum ExportScope {
 pub struct HistoryTransferInfo {
     /// The project name.
     pub project: String,
-    /// The project's sessions.
-    pub sessions: Vec<SessionInfo>,
-    /// The fleet lanes and their sessions.
+    /// How many sessions the project has.
+    pub sessions: u32,
+    /// The fleet lanes and their session counts.
     pub lanes: Vec<LaneSessions>,
 }
 
-/// One fleet lane's sessions.
+/// One fleet lane and its session count.
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]
 pub struct LaneSessions {
@@ -290,33 +305,48 @@ pub struct LaneSessions {
     pub id: String,
     /// The lane display name.
     pub name: String,
-    /// The lane's sessions.
-    pub sessions: Vec<SessionInfo>,
+    /// How many sessions the lane ran.
+    pub sessions: u32,
 }
 
-/// One per-session line of an export or import report.
-#[derive(Debug, Clone, Deserialize)]
+/// One per-session line of an export report.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
 pub struct TransferLine {
     /// The session id.
     pub id: String,
-    /// The session title.
-    #[serde(default)]
-    pub title: Option<String>,
+    /// The session title (empty for a session with no messages).
+    pub title: String,
     /// `exported`, `blocked` or `skipped`.
-    #[serde(default)]
-    pub status: Option<String>,
+    pub status: String,
     /// Why the line is blocked or skipped.
     #[serde(default)]
     pub reason: Option<String>,
 }
 
-/// The `/api/sessions/export` answer.
-#[derive(Debug, Clone, Deserialize)]
+/// A session an import blocked or failed to write.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[non_exhaustive]
+pub struct TransferFailure {
+    /// The session id.
+    pub id: String,
+    /// Why.
+    pub reason: String,
+}
+
+/// The `/api/sessions/export` answer (`ExportResult`). A refusal is `ok: false` with `stage` and `error`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct HistoryExport {
-    /// The file as a path or URL the caller can fetch.
+    /// Whether a history file was built.
+    pub ok: bool,
+    /// Why it was not.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// `marking`, `scanner`, `empty`, `size` or `ok`.
+    pub stage: String,
+    /// The history file's content.
     #[serde(default)]
     pub file: Option<String>,
     /// The download name.
@@ -333,30 +363,37 @@ pub struct HistoryExport {
     pub report: Vec<TransferLine>,
 }
 
-/// The `/api/sessions/import` answer.
-#[derive(Debug, Clone, Deserialize)]
+/// The `/api/sessions/import` answer (`ImportResult`). A refusal is `ok: false` with `stage` and `error`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct HistoryImport {
-    /// How many sessions were imported.
-    pub imported: u32,
-    /// How many were skipped.
-    pub skipped: u32,
-    /// How many collided with an existing session.
-    pub conflicts: u32,
-    /// Sessions refused, with the reason.
-    pub blocked: Vec<TransferLine>,
-    /// Sessions that failed, with the reason.
-    pub failed: Vec<TransferLine>,
+    /// Whether the file passed the gates.
+    pub ok: bool,
+    /// Why it did not.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// `size`, `ascii`, `parse`, `format`, `integrity`, `scanner` or `ok`.
+    pub stage: String,
+    /// Ids of the imported sessions.
+    pub imported: Vec<String>,
+    /// Ids of the sessions skipped.
+    pub skipped: Vec<String>,
+    /// Ids that collided with a different existing session.
+    pub conflicts: Vec<String>,
+    /// Sessions the scanner refused.
+    pub blocked: Vec<TransferFailure>,
+    /// Sessions that could not be written.
+    pub failed: Vec<TransferFailure>,
     /// The exporting project.
     #[serde(default)]
     pub project: Option<String>,
     /// The export's marking label.
     #[serde(default)]
     pub marking: Option<String>,
-    /// When the export was made (epoch milliseconds).
+    /// When the export was made (ISO 8601 UTC).
     #[serde(default)]
-    pub created_at: Option<f64>,
+    pub created_at: Option<String>,
 }
 
 /// The `/api/sessions/ingest/clear` answer.
@@ -545,6 +582,33 @@ fn ask_body(
     Ok(body)
 }
 
+/// One NDJSON line of an ask stream: a `phase` goes to `on_phase`, a `reply` is kept. Anything else is skipped.
+fn ask_line(
+    line: &[u8],
+    on_phase: &mut impl FnMut(&str, Option<&str>),
+    reply: &mut Option<AskReply>,
+) {
+    let Ok(mut v) = serde_json::from_slice::<Value>(line) else {
+        return;
+    };
+    match v.get("type").and_then(Value::as_str) {
+        Some("phase") => {
+            if let Some(phase) = v.get("phase").and_then(Value::as_str) {
+                on_phase(phase, v.get("model").and_then(Value::as_str));
+            }
+        }
+        Some("reply") => {
+            if let Some(r) = v
+                .get_mut("data")
+                .and_then(|d| serde_json::from_value(d.take()).ok())
+            {
+                *reply = Some(r);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The 409 body of a session switch.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -568,16 +632,40 @@ struct HeldWire {
 impl Client {
     /// `GET /api/sessions`, with fleet-lane sessions when `spokes` is set.
     ///
+    /// As `bridge.ts`: `None` on a 404 (the engine predates the route), a bare array answer is the chat list,
+    /// and an answer without `data` on any other status is an empty list.
+    ///
     /// # Errors
     ///
-    /// As [`Client::get_data`].
+    /// [`ApiError::Transport`] when the engine cannot be reached; [`ApiError::Decode`] when the body is not
+    /// the envelope.
     pub async fn sessions(&self, spokes: Lanes) -> Result<Option<SessionList>, ApiError> {
         let path = if spokes == Lanes::WithLanes {
             "/api/sessions?spokes=1"
         } else {
             "/api/sessions"
         };
-        self.get_data(path).await
+        let res = self
+            .get(path)
+            .send()
+            .await
+            .map_err(ApiError::from_reqwest)?;
+        if res.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
+        let envelope: ListEnvelope = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        let list = |sessions| SessionList {
+            sessions,
+            ingest: Vec::new(),
+            hidden_spokes: None,
+            archived: None,
+        };
+        Ok(Some(match envelope.data {
+            Some(ListWire::List(l)) => l,
+            Some(ListWire::Bare(sessions)) => list(sessions),
+            None => list(Vec::new()),
+        }))
     }
 
     /// `GET /api/sessions/search?q=`, with fleet-lane sessions when `spokes` is set.
@@ -781,7 +869,7 @@ impl Client {
         .await
     }
 
-    /// `POST /api/sessions/import` with the exported file's path.
+    /// `POST /api/sessions/import` with the exported file's content.
     ///
     /// # Errors
     ///
@@ -930,24 +1018,11 @@ impl Client {
             buf.extend_from_slice(&chunk);
             while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
                 let line: Vec<u8> = buf.drain(..=pos).collect();
-                let Ok(v) = serde_json::from_slice::<Value>(&line) else {
-                    continue;
-                };
-                match v.get("type").and_then(Value::as_str) {
-                    Some("phase") => {
-                        if let Some(phase) = v.get("phase").and_then(Value::as_str) {
-                            on_phase(phase, v.get("model").and_then(Value::as_str));
-                        }
-                    }
-                    Some("reply") => {
-                        reply = v
-                            .get("data")
-                            .and_then(|d| serde_json::from_value::<AskReply>(d.clone()).ok());
-                    }
-                    _ => {}
-                }
+                ask_line(&line, &mut on_phase, &mut reply);
             }
         }
+        // The last line may arrive without its newline.
+        ask_line(&buf, &mut on_phase, &mut reply);
         Ok(reply)
     }
 

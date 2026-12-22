@@ -14,7 +14,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use lucid_api::Client;
-use lucid_api::sessions::{AskTurn, Force, SessionSwitch};
+use lucid_api::sessions::{AskTurn, ExportScope, Force, Images, Lanes, SessionSwitch};
 use serde_json::json;
 use support::{Reply, Server, Step};
 
@@ -153,4 +153,137 @@ async fn a_2xx_switch_is_switched() {
         .await
         .expect("answered");
     assert!(matches!(got, SessionSwitch::Switched), "got {got:?}");
+}
+
+#[tokio::test]
+async fn transfer_info_reads_session_counts() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": {
+                "project": "p", "sessions": 3,
+                "lanes": [{ "id": "L1", "name": "Lane 1", "sessions": 2 }],
+            } }),
+        )
+    })
+    .await;
+    let info = client(&s)
+        .history_transfer_info()
+        .await
+        .expect("answered")
+        .expect("data");
+    assert_eq!(info.sessions, 3);
+    assert_eq!(info.lanes[0].sessions, 2);
+}
+
+#[tokio::test]
+async fn an_export_refusal_is_visible() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": {
+                "ok": false, "stage": "scanner", "error": "Nothing was exported",
+                "exported": 0, "blocked": 0,
+                "report": [{ "id": "s1", "title": "", "status": "skipped", "reason": "no messages" }],
+            } }),
+        )
+    })
+    .await;
+    let got = client(&s)
+        .export_history(&ExportScope::Project, None, Images::Omit)
+        .await
+        .expect("answered")
+        .expect("data");
+    assert!(!got.ok);
+    assert_eq!(got.stage, "scanner");
+    assert_eq!(got.error.as_deref(), Some("Nothing was exported"));
+    assert_eq!(got.report[0].status, "skipped");
+    assert_eq!(
+        s.bodies("/api/sessions/export")[0],
+        json!({ "scope": { "kind": "project" }, "marking": null, "includeImages": false })
+    );
+}
+
+#[tokio::test]
+async fn an_import_reads_ids_failures_and_the_export_time() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "ok": true, "data": {
+                "ok": true, "stage": "ok",
+                "imported": ["a"], "skipped": ["b"], "conflicts": ["c"],
+                "blocked": [{ "id": "d", "reason": "hidden characters" }],
+                "failed": [{ "id": "e", "reason": "disk" }],
+                "project": "p", "marking": "", "createdAt": "2026-01-02T03:04:05.000Z",
+            } }),
+        )
+    })
+    .await;
+    let got = client(&s)
+        .import_history("{}\n")
+        .await
+        .expect("answered")
+        .expect("data");
+    assert!(got.ok);
+    assert_eq!(got.imported, ["a"]);
+    assert_eq!(got.skipped, ["b"]);
+    assert_eq!(got.conflicts, ["c"]);
+    assert_eq!(got.blocked[0].id, "d");
+    assert_eq!(got.failed[0].reason, "disk");
+    assert_eq!(got.created_at.as_deref(), Some("2026-01-02T03:04:05.000Z"));
+    assert_eq!(
+        s.bodies("/api/sessions/import")[0],
+        json!({ "file": "{}\n" })
+    );
+}
+
+#[tokio::test]
+async fn a_bare_session_array_is_the_chat_list() {
+    let s = Server::start(|_| {
+        Reply::Json(
+            200,
+            json!({ "data": [{ "id": "s1", "title": "t", "updatedAt": 1, "turns": 2 }] }),
+        )
+    })
+    .await;
+    let got = client(&s)
+        .sessions(Lanes::WithLanes)
+        .await
+        .expect("answered")
+        .expect("list");
+    assert_eq!(got.sessions[0].id, "s1");
+    assert!(got.ingest.is_empty());
+    assert_eq!(s.count("/api/sessions?spokes=1"), 1);
+}
+
+#[tokio::test]
+async fn null_session_data_is_an_empty_list_unless_404() {
+    for (status, listed) in [(200, true), (500, true), (404, false)] {
+        let s =
+            Server::start(move |_| Reply::Json(status, json!({ "ok": false, "data": null }))).await;
+        let got = client(&s)
+            .sessions(Lanes::MainOnly)
+            .await
+            .expect("answered");
+        assert_eq!(got.is_some(), listed, "status {status}");
+        if let Some(list) = got {
+            assert!(list.sessions.is_empty() && list.ingest.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn ask_stream_reads_a_last_line_without_a_newline() {
+    let s = Server::start(|_| {
+        Reply::Stream(vec![Step::Raw(
+            json!({ "type": "reply", "data": { "ok": true, "reply": "tail" } }).to_string(),
+        )])
+    })
+    .await;
+    let got = client(&s)
+        .ask_lucid_stream("hello", &history(), &json!({}), |_, _| {})
+        .await
+        .expect("answered")
+        .expect("the unterminated reply");
+    assert_eq!(got.reply.as_deref(), Some("tail"));
 }
