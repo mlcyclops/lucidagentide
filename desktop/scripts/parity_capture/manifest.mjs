@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 
 export const DEFAULT_MANIFEST = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "docs", "parity", "captures", "manifest.json");
 export const BUILTIN_DEFAULTS = { width: 1440, height: 900, fps: 30, theme: "dark", fixed_time: "2026-01-15T10:00:00Z" };
-export const STEP_KINDS = ["navigate", "click", "hover", "type", "key", "wait_for", "settle"];
+export const STEP_KINDS = ["navigate", "click", "hover", "drag", "type", "scroll", "key", "key_down", "key_up", "wait_for", "settle"];
 export const ID_RE = /^[A-Z]+-[A-Z0-9]+(-[A-Z0-9]+)*$/;
 const ROW_RE = /^[A-Z]+-\d{3,4}$/; // three or four digits, as tools/parity_inventory_check.ts on parity/inventory (WORLDS, VIZ and PLAY rows have four)
-const TARGET_STEPS = new Set(["click", "hover", "type", "wait_for"]);
+const TARGET_STEPS = new Set(["click", "hover", "drag", "type", "wait_for"]);
+const AT_STEPS = new Set(["click", "hover", "drag"]);
 
 /** Parses and validates; throws one Error listing every problem. */
 export function loadManifest(file = DEFAULT_MANIFEST) {
@@ -27,6 +28,7 @@ export function manifestDefaults(m) {
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const isTarget = (t) => isObj(t) && typeof t.role === "string" && t.role !== "" && typeof t.name === "string" && t.name !== "";
+const isPoint = (p) => isObj(p) && [p.x, p.y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
 
 function checkTarget(t, where, out) {
   if (!isTarget(t)) { out.push(`${where}: target needs a non-empty role and name`); return; }
@@ -43,9 +45,21 @@ function checkSteps(steps, where, out) {
     if (s.optional !== undefined && typeof s.optional !== "boolean") out.push(`${w}: optional must be a boolean`);
     if (TARGET_STEPS.has(s.do)) checkTarget(s.target, w, out);
     if (s.do === "type" && typeof s.text !== "string") out.push(`${w}: type needs a text string`);
-    if (s.do === "key" && (typeof s.keys !== "string" || !s.keys)) out.push(`${w}: key needs a keys string`);
+    if ((s.do === "key" || s.do === "key_down" || s.do === "key_up") && (typeof s.keys !== "string" || !s.keys)) out.push(`${w}: ${s.do} needs a keys string`);
+    if (s.at !== undefined && AT_STEPS.has(s.do) && !isPoint(s.at)) out.push(`${w}: at must be {x, y}, fractions from 0 to 1 of the target's box`);
+    if (s.do === "drag") { // from `at` (default: the center) to `to`, both inside the target's box
+      if (!isPoint(s.to)) out.push(`${w}: drag needs to: {x, y}, fractions from 0 to 1 of the target's box`);
+      if (s.seconds !== undefined && !(Number.isFinite(s.seconds) && s.seconds > 0)) out.push(`${w}: drag seconds must be > 0`);
+    }
     if (s.do === "navigate" && (typeof s.to !== "string" || !s.to)) out.push(`${w}: navigate needs a "to" string`);
     if (s.do === "settle" && !(Number.isFinite(s.seconds) && s.seconds > 0)) out.push(`${w}: settle needs seconds > 0`);
+    if (s.do === "scroll") { // { target }: bring it into view; { dy, container? }: scroll that container (or the page) by dy CSS px, positive down
+      if (s.target !== undefined && (s.dy !== undefined || s.container !== undefined)) out.push(`${w}: scroll takes a target, or a dy with an optional container, not both`);
+      else if (s.target !== undefined) checkTarget(s.target, w, out);
+      else if (!(Number.isFinite(s.dy) && s.dy !== 0)) out.push(`${w}: scroll needs a target, or a non-zero dy (CSS px, positive scrolls down)`);
+      else if (s.container !== undefined) checkTarget(s.container, `${w}.container`, out);
+      if (s.seconds !== undefined && !(Number.isFinite(s.seconds) && s.seconds > 0)) out.push(`${w}: scroll seconds must be > 0`);
+    }
     if (s.do === "wait_for") {
       if (s.state !== undefined && s.state !== "visible" && s.state !== "gone") out.push(`${w}: wait_for state must be "visible" or "gone"`);
       if (s.timeout_s !== undefined && !(typeof s.timeout_s === "number" && s.timeout_s > 0)) out.push(`${w}: wait_for timeout_s must be > 0`);
@@ -57,6 +71,18 @@ function checkSteps(steps, where, out) {
 export function validateManifest(m) {
   const errors = collect(m);
   return { ok: errors.length === 0, errors };
+}
+
+const STILL_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+function checkAnnotate(a, w, out) {
+  if (!isObj(a)) { out.push(`${w}: missing annotate {target|box, caption}`); return; }
+  if (typeof a.caption !== "string" || !a.caption.trim()) out.push(`${w}: annotate.caption missing`);
+  else if (a.caption.length > 90 || /[\r\n]/.test(a.caption)) out.push(`${w}: annotate.caption must be one line of 90 chars max`);
+  if (a.box !== undefined) {
+    if (!(Array.isArray(a.box) && a.box.length === 4 && a.box.every((x) => typeof x === "number" && x >= 0))) out.push(`${w}: annotate.box must be [x,y,w,h]`);
+  } else if (a.target === undefined) out.push(`${w}: annotate needs a target or a box`);
+  else checkTarget(a.target, `${w}.annotate`, out);
 }
 
 function collect(m) {
@@ -89,15 +115,21 @@ function collect(m) {
     if (e.still_at !== undefined && e.still_at !== "end" && !(Number.isInteger(e.still_at) && e.still_at >= 0 && e.still_at < n)) {
       out.push(`${w}: still_at must be "end" or an index 0..${n - 1}`);
     }
-    if (!isObj(e.annotate)) out.push(`${w}: missing annotate {target|box, caption}`);
-    else {
-      const a = e.annotate;
-      if (typeof a.caption !== "string" || !a.caption.trim()) out.push(`${w}: annotate.caption missing`);
-      else if (a.caption.length > 90 || /[\r\n]/.test(a.caption)) out.push(`${w}: annotate.caption must be one line of 90 chars max`);
-      if (a.box !== undefined) {
-        if (!(Array.isArray(a.box) && a.box.length === 4 && a.box.every((x) => typeof x === "number" && x >= 0))) out.push(`${w}: annotate.box must be [x,y,w,h]`);
-      } else if (a.target === undefined) out.push(`${w}: annotate needs a target or a box`);
-      else checkTarget(a.target, `${w}.annotate`, out);
+    checkAnnotate(e.annotate, w, out);
+    if (e.stills !== undefined) { // extra stills of the same walk: <ID>-<side>-<name>.png, taken after step after_step
+      if (!Array.isArray(e.stills)) out.push(`${w}: stills must be an array`);
+      else {
+        const names = new Set();
+        e.stills.forEach((s, j) => {
+          const ws = `${w}.stills[${j}]`;
+          if (!isObj(s)) { out.push(`${ws}: must be an object {after_step, name, annotate?}`); return; }
+          if (!(Number.isInteger(s.after_step) && s.after_step >= 0 && s.after_step < n)) out.push(`${ws}: after_step must be a step index 0..${n - 1}`);
+          if (typeof s.name !== "string" || !STILL_NAME_RE.test(s.name)) out.push(`${ws}: name must match ${STILL_NAME_RE} (it becomes part of the file name)`);
+          else if (names.has(s.name)) out.push(`${ws}: duplicate still name ${s.name}`);
+          else names.add(s.name);
+          if (s.annotate !== undefined) checkAnnotate(s.annotate, ws, out); // without it the entry's own annotate is used
+        });
+      }
     }
     if (e.live !== undefined && (typeof e.live !== "string" || !e.live)) out.push(`${w}: live must be a reason string`);
     if (e.skip !== undefined && !(isObj(e.skip) && Object.values(e.skip).every((v) => typeof v === "string" && v))) out.push(`${w}: skip must map a backend to a reason`);

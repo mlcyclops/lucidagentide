@@ -1,15 +1,25 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore .mjs without types
-import { runEntry, runStep } from "./driver.mjs";
+import { pointIn, runEntry, runStep, runSteps } from "./driver.mjs";
+// @ts-ignore .mjs without types
+import { SCROLLER, SCROLL_PLAN, engineHref, revealTarget } from "./electron_backend.mjs";
+// @ts-ignore .mjs without types
+import { assertMemory, assertPortFree, clearStaleProfileLock, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
+// @ts-ignore .mjs without types
+import { createNativeBackend } from "./native_backend.mjs";
 
 let dir: string;
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "parity-driver-")); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const VIDEO = process.env.LUCID_PARITY_VIDEO_TESTS === "1"; // no video is encoded by a test unless this is set
 
 const ff = (args: string[]) => {
   const r = Bun.spawnSync(["ffmpeg", "-y", "-v", "error", ...args]);
@@ -42,6 +52,11 @@ function fake(opts: Opts = {}) {
     async open() {},
     async reset() { calls.push("reset"); },
     async runSetup(steps: any[]) { calls.push("runSetup:" + steps.map((s) => s.do + ":" + (s.target?.name ?? s.seconds ?? "")).join(",")); },
+    async walk(_o: unknown, script: (s: unknown) => Promise<void>) {
+      calls.push("walk:start");
+      await script(stage);
+      calls.push("walk:end");
+    },
     async record(out: string, o: any, script: (s: any) => Promise<void>) {
       calls.push("record:start");
       await script(stage);
@@ -69,8 +84,8 @@ const entry = (over: any = {}) => ({
   annotate: { target: T("B"), caption: "caption here" },
   ...over,
 });
-const run = (backend: any, e: any, side = "before", defaults: any = { fps: 30 }) =>
-  runEntry(backend, e, { outDir: join(dir, "out-" + e.id + side), workDir: join(dir, "work"), side, defaults });
+const run = (backend: any, e: any, side = "before", defaults: any = { fps: 30 }, video = false) =>
+  runEntry(backend, e, { outDir: join(dir, "out-" + e.id + side), workDir: join(dir, "work"), side, defaults, video });
 const idx = (calls: string[], s: string) => calls.findIndex((c) => c === s || c.startsWith(s));
 
 describe("runStep", () => {
@@ -107,7 +122,7 @@ describe("runStep", () => {
 });
 
 describe("runEntry", () => {
-  test("defaults.setup runs before entry.setup, both before record", async () => {
+  test("defaults.setup runs before entry.setup, both before the walk", async () => {
     const f = fake();
     await run(f.backend, entry(), "before", { fps: 30, setup: [{ do: "click", target: T("Default") }] });
     const setups = f.calls.filter((c) => c.startsWith("runSetup:")).join("|");
@@ -115,13 +130,13 @@ describe("runEntry", () => {
     expect(setups).toContain("settle");
     expect(setups.indexOf("Default")).toBeLessThan(setups.indexOf("settle"));
     expect(idx(f.calls, "reset")).toBeLessThan(idx(f.calls, "runSetup:"));
-    expect(f.calls.lastIndexOf(f.calls.filter((c) => c.startsWith("runSetup:")).at(-1)!)).toBeLessThan(idx(f.calls, "record:start"));
+    expect(f.calls.lastIndexOf(f.calls.filter((c) => c.startsWith("runSetup:")).at(-1)!)).toBeLessThan(idx(f.calls, "walk:start"));
   });
 
   test("still is taken right after step still_at (index)", async () => {
     const f = fake();
     await run(f.backend, entry({ still_at: 1, id: "UNIT-IDX" }));
-    const rec = f.calls.slice(idx(f.calls, "record:start"));
+    const rec = f.calls.slice(idx(f.calls, "walk:start"));
     const stillAt = rec.indexOf("still");
     const before = rec.slice(0, stillAt).filter((c) => c.startsWith("click:"));
     const after = rec.slice(stillAt).filter((c) => c.startsWith("click:"));
@@ -133,7 +148,7 @@ describe("runEntry", () => {
   test("still_at end takes the still after the last step", async () => {
     const f = fake();
     await run(f.backend, entry({ id: "UNIT-END" }));
-    const rec = f.calls.slice(idx(f.calls, "record:start"));
+    const rec = f.calls.slice(idx(f.calls, "walk:start"));
     expect(rec.lastIndexOf("click:C")).toBeLessThan(rec.indexOf("still"));
     expect(rec.filter((c) => c === "still").length).toBe(1);
   });
@@ -141,30 +156,62 @@ describe("runEntry", () => {
   test("lead-in settle precedes the first step", async () => {
     const f = fake();
     await run(f.backend, entry({ id: "UNIT-LEAD" }));
-    const rec = f.calls.slice(idx(f.calls, "record:start"));
+    const rec = f.calls.slice(idx(f.calls, "walk:start"));
     expect(rec.findIndex((c) => c.startsWith("settle:"))).toBeLessThan(rec.indexOf("click:A"));
   });
 
-  test("output names are <ID>-<side>.mp4 and .png, record names match", async () => {
+  test("stills mode: <ID>-<side>.png only, nothing recorded, no frame data in the record", async () => {
     const f = fake();
     const out = join(dir, "out-names");
     const rec = await runEntry(f.backend, entry({ id: "UNIT-NAME" }), { outDir: out, workDir: join(dir, "work"), side: "after", defaults: { fps: 30 } });
-    expect(existsSync(join(out, "UNIT-NAME-after.mp4"))).toBe(true);
-    expect(existsSync(join(out, "UNIT-NAME-after.png"))).toBe(true);
-    expect(rec.mp4).toBe("UNIT-NAME-after.mp4");
-    expect(rec.png).toBe("UNIT-NAME-after.png");
-    expect(rec.frames).toBe(60);
+    expect(readdirSync(out)).toEqual(["UNIT-NAME-after.png"]);
+    expect(f.calls.some((c) => c.startsWith("record:"))).toBe(false);
+    expect(rec).toEqual({ rows: ["UNIT-001"], title: "t", caption: "caption here", mode: "stills", png: "UNIT-NAME-after.png", stills: ["UNIT-NAME-after.png"] });
   });
 
-  test("frame-stepped backend reporting a different frame count makes runEntry throw", async () => {
-    const f = fake({ frameStepped: true, reportFrames: 59, clipFrames: 60 });
-    await expect(run(f.backend, entry({ id: "UNIT-FRAMES" }))).rejects.toThrow(/frames|59|60/);
+  test("extra stills are taken after their step and named <ID>-<side>-<name>.png", async () => {
+    const f = fake();
+    const out = join(dir, "out-extra");
+    const e = entry({ id: "UNIT-EXTRA", stills: [
+      { after_step: 0, name: "menu-open", annotate: { target: T("A"), caption: "menu is open" } },
+      { after_step: 2, name: "same-box" },
+    ] });
+    const rec = await runEntry(f.backend, e, { outDir: out, workDir: join(dir, "work"), side: "before", defaults: { fps: 30 } });
+    expect(rec.stills).toEqual(["UNIT-EXTRA-before.png", "UNIT-EXTRA-before-menu-open.png", "UNIT-EXTRA-before-same-box.png"]);
+    expect(readdirSync(out).sort()).toEqual([...rec.stills].sort());
+    const walk = f.calls.slice(idx(f.calls, "walk:start")).filter((c) => c === "still" || c.startsWith("click:") || c.startsWith("rect:"));
+    // after step 0: boxed on A; after step 2: the entry's own box (B); at the end: the main still (B)
+    expect(walk).toEqual(["click:A", "rect:A", "still", "click:B", "click:C", "rect:B", "still", "rect:B", "still"]);
   });
 
-  test("a live backend with a differing frame count does not throw", async () => {
-    const f = fake({ frameStepped: false, reportFrames: 59, clipFrames: 60 });
-    const rec = await run(f.backend, entry({ id: "UNIT-LIVE" }));
-    expect(rec.frames).toBe(60);
+  test("an extra still whose target is absent fails the entry naming the file", async () => {
+    const f = fake({ rects: { Gone: null } });
+    const e = entry({ id: "UNIT-GONE", stills: [{ after_step: 0, name: "x", annotate: { target: T("Gone"), caption: "c" } }] });
+    await expect(run(f.backend, e)).rejects.toThrow(/UNIT-GONE-before-x\.png/);
+  });
+
+  describe.skipIf(!VIDEO)("video mode (off by owner order of 2026-12-21; LUCID_PARITY_VIDEO_TESTS=1 runs these)", () => {
+    test("output names are <ID>-<side>.mp4 and .png, record names match", async () => {
+      const f = fake();
+      const out = join(dir, "out-names-video");
+      const rec = await runEntry(f.backend, entry({ id: "UNIT-NAME" }), { outDir: out, workDir: join(dir, "work"), side: "after", defaults: { fps: 30 }, video: true });
+      expect(existsSync(join(out, "UNIT-NAME-after.mp4"))).toBe(true);
+      expect(existsSync(join(out, "UNIT-NAME-after.png"))).toBe(true);
+      expect(rec.mp4).toBe("UNIT-NAME-after.mp4");
+      expect(rec.png).toBe("UNIT-NAME-after.png");
+      expect(rec.frames).toBe(60);
+    });
+
+    test("frame-stepped backend reporting a different frame count makes runEntry throw", async () => {
+      const f = fake({ frameStepped: true, reportFrames: 59, clipFrames: 60 });
+      await expect(run(f.backend, entry({ id: "UNIT-FRAMES" }), "before", { fps: 30 }, true)).rejects.toThrow(/frames|59|60/);
+    });
+
+    test("a live backend with a differing frame count does not throw", async () => {
+      const f = fake({ frameStepped: false, reportFrames: 59, clipFrames: 60 });
+      const rec = await run(f.backend, entry({ id: "UNIT-LIVE" }), "before", { fps: 30 }, true);
+      expect(rec.frames).toBe(60);
+    });
   });
 
   test("approximate rect yields box_approximate true; exact rect omits it", async () => {
@@ -172,5 +219,257 @@ describe("runEntry", () => {
     expect((await run(a.backend, entry({ id: "UNIT-APPROX" }))).box_approximate).toBe(true);
     const b = fake();
     expect((await run(b.backend, entry({ id: "UNIT-EXACT" }))).box_approximate).toBeFalsy();
+  });
+});
+
+describe("scroll step", () => {
+  const withScroll = () => {
+    const f = fake();
+    (f.stage as any).scroll = async (o: any) => { f.calls.push(`scroll:${o.target?.name ?? ""}:${o.container?.name ?? ""}:${o.dy ?? ""}:${o.seconds ?? ""}`); };
+    return f;
+  };
+  test("runStep hands target, container, dy and seconds to stage.scroll", async () => {
+    const { stage, calls } = withScroll();
+    await runStep(stage, { do: "scroll", target: T("Deep") });
+    await runStep(stage, { do: "scroll", container: T("List"), dy: 400, seconds: 1 });
+    await runStep(stage, { do: "scroll", dy: -120 });
+    expect(calls).toEqual(["scroll:Deep:::", "scroll::List:400:1", "scroll:::-120:"]);
+  });
+  test("an optional scroll by delta is skipped when its container is absent", async () => {
+    const { stage, calls } = withScroll();
+    (stage as any).rect = async () => null;
+    await runStep(stage, { do: "scroll", container: T("Gone"), dy: 100, optional: true });
+    expect(calls).toEqual([]);
+  }, 15_000);
+  test("native: a scroll by delta is refused as unsupported, without touching the app", async () => {
+    const b = createNativeBackend({ cmd: "true" });
+    await expect(b.__stage.scroll({ dy: 200 })).rejects.toThrow(/unsupported on native/);
+  });
+});
+
+describe("revealTarget (scroll into view before click, hover, type)", () => {
+  test("scrolls each container the plan names, re-resolves, and returns the in-view resolution", async () => {
+    const log: string[] = [];
+    let y = 2400; // the control starts far below a 900 px viewport
+    const r = await revealTarget(
+      async () => { log.push(`resolve:${y}`); return { css: "#deep", rect: { x: 0, y, w: 10, h: 10 } }; },
+      async (res: any) => (res.rect.y > 900 ? { css: "#pane", dy: res.rect.y - 450 } : null),
+      async (st: any) => { log.push(`scroll:${st.css}:${st.dy}`); y -= st.dy; },
+    );
+    expect(log).toEqual(["resolve:2400", "scroll:#pane:1950", "resolve:450"]);
+    expect(r.rect.y).toBe(450);
+  });
+  test("a target already in view is not scrolled", async () => {
+    let scrolls = 0;
+    await revealTarget(async () => ({ rect: { y: 10 } }), async () => null, async () => { scrolls++; });
+    expect(scrolls).toBe(0);
+  });
+  test("gives up after a bounded number of scrolls when the plan never settles", async () => {
+    let scrolls = 0;
+    await revealTarget(async () => ({}), async () => ({ css: null, dy: 1 }), async () => { scrolls++; });
+    expect(scrolls).toBe(6);
+  });
+});
+
+describe("in-page scroll plan (headless Chromium)", () => {
+  const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
+  test.skipIf(!existsSync(CHROMIUM))("finds the pane to scroll, by how much, and ends with the control in view", async () => {
+    const puppeteer = createRequire(join(import.meta.dir, "..", "..", "..", "package.json"))("puppeteer-core");
+    const browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, userDataDir: join(dir, "chromium-plan"), args: ["--disable-gpu", "--no-first-run", "--window-size=800,600"] });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 800, height: 600 });
+      await page.setContent(`<body style="margin:0;overflow:hidden"><div style="height:100px"></div>
+        <div id="pane" style="height:300px;overflow-y:auto"><div style="height:2000px"></div><button id="b">Deep</button><div style="height:500px"></div></div></body>`);
+      const plan = (apply: boolean) => page.evaluate(`(${SCROLL_PLAN}).call(document.querySelector("#b"), ${apply})`);
+      const inPane = () => page.evaluate(`(() => { const r = document.querySelector("#b").getBoundingClientRect(), p = document.querySelector("#pane").getBoundingClientRect(); const m = r.top + r.height / 2; return m >= p.top && m < p.bottom && m < innerHeight; })()`);
+      expect(await inPane()).toBe(false);
+      const first: any = await plan(false);
+      expect(first.css).toBe("#pane");
+      expect(first.dy).toBeGreaterThan(1700);
+      expect(await page.evaluate(`document.querySelector("#pane").scrollTop`)).toBe(0); // planning moves nothing
+      expect(await plan(true)).toEqual({ applied: true });
+      expect(await inPane()).toBe(true);
+      expect(await plan(false)).toBeNull();
+      // scroll step by delta: the named control's nearest scrolling ancestor is the container
+      expect(await page.evaluate(`(${SCROLLER}).call(document.querySelector("#b"), null)`)).toBe("#pane");
+      const y0: any = await page.evaluate(`document.querySelector("#pane").scrollTop`);
+      await page.evaluate(`(${SCROLLER}).call(document.querySelector("#b"), -150)`);
+      expect(await page.evaluate(`document.querySelector("#pane").scrollTop`)).toBe(y0 - 150);
+      // a page that scrolls as a whole: css null names the page
+      await page.setContent(`<body style="margin:0"><div style="height:3000px"></div><button id="b">Deep</button></body>`);
+      const whole: any = await plan(false);
+      expect(whole.css).toBeNull();
+      expect(whole.dy).toBeGreaterThan(2000);
+    } finally { await browser.close(); }
+  }, 60_000);
+});
+
+describe("navigate stays on the run's engine origin", () => {
+  const E = "http://127.0.0.1:7841/";
+  test("paths and same-origin URLs resolve against the engine", () => {
+    expect(engineHref("/phone", E)).toBe("http://127.0.0.1:7841/phone");
+    expect(engineHref("phone?x=1#top", E)).toBe("http://127.0.0.1:7841/phone?x=1#top");
+    expect(engineHref("http://127.0.0.1:7841/a/b", E)).toBe("http://127.0.0.1:7841/a/b");
+  });
+  for (const to of ["http://127.0.0.1:7842/", "http://localhost:7841/", "https://127.0.0.1:7841/", "https://example.com/", "//example.com/x", "javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "http://127.0.0.1:7841@example.com/"]) {
+    test(`refuses ${to}`, () => { expect(() => engineHref(to, E)).toThrow(/refused|not a URL/); });
+  }
+});
+
+describe("run hygiene (lifecycle)", () => {
+  const profileDir = (name: string) => { const p = join(dir, name); mkdirSync(p, { recursive: true }); return p; };
+  const deadPid = () => spawnSync("true").pid;
+  test("the memory guard refuses under the floor, naming the figure, and passes at or over it", () => {
+    const info = (gb: number) => `MemTotal:       131000000 kB\nMemFree:         1000000 kB\nMemAvailable:   ${Math.round(gb * 1048576)} kB\nBuffers: 1 kB\n`;
+    expect(() => assertMemory(8, info(7.9))).toThrow(/only 7 GB .* under the 8 GB/);
+    expect(() => assertMemory(8, info(8))).not.toThrow();
+    expect(() => assertMemory(8, info(41.3))).not.toThrow();
+  });
+  test("a lock whose process is gone is cleared", () => {
+    const p = profileDir("prof-stale");
+    symlinkSync(`${hostname()}-${deadPid()}`, join(p, "SingletonLock"));
+    symlinkSync("cookie", join(p, "SingletonCookie"));
+    expect(clearStaleProfileLock(p)).toBe(true);
+    expect(() => readlinkSync(join(p, "SingletonLock"))).toThrow();
+    expect(() => readlinkSync(join(p, "SingletonCookie"))).toThrow();
+    expect(clearStaleProfileLock(p)).toBe(false); // nothing left to clear
+  });
+  test("a lock held by a live process on this profile is refused by PID and the process is not signalled", async () => {
+    const p = profileDir("prof-live");
+    const withArg = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", `--user-data-dir=${p}`], { stdio: "ignore" }); // the profile path is in its argv, as in Chromium's
+    try {
+      symlinkSync(`${hostname()}-${withArg.pid}`, join(p, "SingletonLock"));
+      expect(() => clearStaleProfileLock(p)).toThrow(new RegExp(`PID ${withArg.pid}\\b`));
+      expect(readlinkSync(join(p, "SingletonLock"))).toBe(`${hostname()}-${withArg.pid}`);
+      expect(pidAlive(withArg.pid!)).toBe(true);
+    } finally { withArg.kill(); }
+  });
+  test("a lock whose PID now belongs to a process that does not use the profile is stale", () => {
+    const p = profileDir("prof-reused");
+    symlinkSync(`${hostname()}-${process.pid}`, join(p, "SingletonLock")); // this test runner: alive, unrelated
+    expect(clearStaleProfileLock(p)).toBe(true);
+  });
+  test("a held port is refused naming the holder's PID; a free port passes", async () => {
+    const srv = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    try {
+      expect((await portHolder(srv.port))?.pid).toBe(process.pid);
+      await expect(assertPortFree(srv.port, "QA engine")).rejects.toThrow(new RegExp(`port ${srv.port} \\(QA engine\\) is held by PID ${process.pid}\\b.*did not start`));
+    } finally { srv.stop(true); }
+    expect(await portHolder(srv.port)).toBeNull();
+    await assertPortFree(srv.port, "QA engine");
+  });
+  test("killStarted ends a tracked group, its grandchild included, and leaves untracked processes alone", async () => {
+    const group = spawn("sh", ["-c", "sleep 30 & echo $!; wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const [line] = await once(group.stdout!, "data");
+    const grandchild = Number(String(line));
+    const gone = once(group, "exit");
+    const kept = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    const bystander = spawn("sleep", ["30"], { stdio: "ignore" });
+    try {
+      track(group, { group: true });
+      track(kept, { group: true });
+      untrack(kept); // what --keep does to the engine
+      expect(signalStarted(bystander, "SIGKILL")).toBe(false); // never tracked: never signalled
+      killStarted();
+      await gone;
+      for (let i = 0; i < 200 && pidAlive(grandchild); i++) await Bun.sleep(10); // a real process: the kernel reaps the orphan a moment after the signal
+      expect(pidAlive(grandchild)).toBe(false);
+      expect(pidAlive(kept.pid!)).toBe(true);
+      expect(pidAlive(bystander.pid!)).toBe(true);
+    } finally { kept.kill("SIGKILL"); bystander.kill("SIGKILL"); }
+  });
+});
+
+describe("optional steps skip on any resolve failure", () => {
+  for (const msg of ["#deep: not found or outside the viewport (scroll to it first)", 'target not found: {"role":"button","name":"Hidden"}']) {
+    test(`skips and logs when the stage fails with "${msg.slice(0, 30)}"`, async () => {
+      const { stage } = fake(); // rect finds the target: it exists, but is hidden or off screen
+      (stage as any).click = async () => { throw new Error(msg); };
+      const log: string[] = [];
+      await runStep(stage, { do: "click", target: T("Hidden"), optional: true }, (s: string) => log.push(s));
+      expect(log.length).toBe(1);
+      expect(log[0]).toContain("skip optional click");
+      expect(log[0]).toContain("Hidden");
+      expect(log[0]).toContain(msg);
+    });
+  }
+  test("an absent target is skipped with a log line too", async () => {
+    const { stage, calls } = fake({ rects: { Gone: null } });
+    const log: string[] = [];
+    await runStep(stage, { do: "hover", target: T("Gone"), optional: true }, (s: string) => log.push(s));
+    expect(calls.some((c) => c.startsWith("hover:"))).toBe(false);
+    expect(log).toEqual([expect.stringMatching(/skip optional hover .*Gone.*target absent/)]);
+  }, 15_000);
+  test("the same resolve failure on a step that is not optional still throws", async () => {
+    const { stage } = fake();
+    (stage as any).click = async () => { throw new Error("#deep: not found or outside the viewport (scroll to it first)"); };
+    await expect(runStep(stage, { do: "click", target: T("Hidden") }, () => {})).rejects.toThrow(/outside the viewport/);
+  });
+  test("an optional step that fails for another reason still throws", async () => {
+    const { stage } = fake();
+    (stage as any).click = async () => { throw new Error("Protocol error: Target closed"); };
+    await expect(runStep(stage, { do: "click", target: T("Here"), optional: true }, () => {})).rejects.toThrow(/Target closed/);
+  });
+});
+
+describe("pointer at a point of the target, drag, held keys", () => {
+  const withInput = () => {
+    const f = fake();
+    const s = f.stage as any;
+    s.click = async (t: any, at: any) => { f.calls.push(`click:${t.name}:${at ? `${at.x},${at.y}` : "center"}`); };
+    s.hover = async (t: any, at: any) => { f.calls.push(`hover:${t.name}:${at ? `${at.x},${at.y}` : "center"}`); };
+    s.drag = async (t: any, at: any, to: any, sec: number) => { f.calls.push(`drag:${t.name}:${at ? `${at.x},${at.y}` : "center"}>${to.x},${to.y}:${sec}`); };
+    s.keyDown = async (k: string) => { f.calls.push(`down:${k}`); };
+    s.keyUp = async (k: string) => { f.calls.push(`up:${k}`); };
+    return f;
+  };
+  test("pointIn maps fractions onto the box and defaults to the center", () => {
+    const box = { x: 100, y: 50, w: 400, h: 200 };
+    expect(pointIn(box)).toEqual([300, 150]);
+    expect(pointIn(box, { x: 0.5, y: 0.62 })).toEqual([300, 174]);
+    expect(pointIn(box, { x: 0, y: 1 })).toEqual([100, 250]);
+  });
+  test("runStep passes at to click and hover, and at, to, seconds to drag", async () => {
+    const { stage, calls } = withInput();
+    await runStep(stage, { do: "click", target: T("Canvas"), at: { x: 0.5, y: 0.62 } });
+    await runStep(stage, { do: "click", target: T("Canvas") });
+    await runStep(stage, { do: "hover", target: T("Canvas"), at: { x: 0.1, y: 0.9 } });
+    await runStep(stage, { do: "drag", target: T("Canvas"), at: { x: 0.2, y: 0.5 }, to: { x: 0.8, y: 0.5 }, seconds: 1.5 });
+    await runStep(stage, { do: "drag", target: T("Canvas"), to: { x: 1, y: 1 } });
+    expect(calls).toEqual(["click:Canvas:0.5,0.62", "click:Canvas:center", "hover:Canvas:0.1,0.9", "drag:Canvas:0.2,0.5>0.8,0.5:1.5", "drag:Canvas:center>1,1:0.8"]);
+  });
+  test("key_down holds across later steps until key_up", async () => {
+    const { stage, calls } = withInput();
+    const log: string[] = [];
+    await runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 2 }, { do: "key_up", keys: "w" }], undefined, (s: string) => log.push(s));
+    expect(calls).toEqual(["down:w", "settle:2", "up:w"]);
+    expect(log).toEqual([]);
+  });
+  test("keys still held at the end of the steps are released, last pressed first, and logged", async () => {
+    const { stage, calls } = withInput();
+    const log: string[] = [];
+    await runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "key_down", keys: "Shift" }, { do: "key_down", keys: "a" }, { do: "key_up", keys: "a" }, { do: "settle", seconds: 1 }], undefined, (s: string) => log.push(s));
+    expect(calls).toEqual(["down:w", "down:Shift", "down:a", "up:a", "settle:1", "up:Shift", "up:w"]);
+    expect(log.length).toBe(2);
+    expect(log[0]).toContain("released held key Shift");
+  });
+  test("a failing step still releases the held keys", async () => {
+    const { stage, calls } = withInput();
+    (stage as any).settle = async () => { throw new Error("boom"); };
+    await expect(runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 1 }], undefined, () => {})).rejects.toThrow("boom");
+    expect(calls).toEqual(["down:w", "up:w"]);
+  });
+  test("runEntry releases a key the entry forgot, before the walk ends", async () => {
+    const f = withInput();
+    await run(f.backend, entry({ id: "UNIT-HELD", steps: [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 0.1 }], annotate: { box: [10, 10, 50, 50], caption: "c" } }));
+    expect(f.calls.indexOf("up:w")).toBeGreaterThan(f.calls.indexOf("down:w"));
+    expect(f.calls.indexOf("up:w")).toBeLessThan(f.calls.indexOf("walk:end"));
+  });
+  test("runSteps reports each finished step index to after()", async () => {
+    const { stage } = withInput();
+    const seen: number[] = [];
+    await runSteps(stage, [{ do: "settle", seconds: 1 }, { do: "settle", seconds: 1 }], async (i: number) => { seen.push(i); });
+    expect(seen).toEqual([0, 1]);
   });
 });
