@@ -74,7 +74,7 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
 - Bundled and native built-in skills are two groups that both read "Built-in".
 - The description check counts UTF-16 units after JS `trim()` (which strips U+FEFF and U+3000 but
   not U+0085). `\b` and the `i` flag in `SECRET_HINTS` are ASCII-only.
-- `skillKey("builtin", "a~1~2")` is `builtin:a~1`; `x~` keeps its `~`.
+- `skillKey("builtin", "a~1~2")` is `builtin:a~1`; `x~` keeps its `~`. The namespace strip `/^.*\//` stops at a line terminator, so `"a\nb/c~1"` keeps its namespace (only `~1` goes).
 - `taskProforma(0)` equals `taskProforma(1)`.
 - Toggling a bundled skill never reaches the engine; only `builtin:` keys are POSTed.
 

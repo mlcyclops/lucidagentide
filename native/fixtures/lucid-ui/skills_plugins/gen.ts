@@ -40,7 +40,7 @@ const bool = (b: boolean) => (b ? "true" : "false");
 const arr = (xs: string[]) => `&[${xs.join(", ")}]`;
 
 function rustfmt(path: string) {
-  execFileSync("rustfmt", ["--edition", "2021", path], { stdio: "inherit" });
+  execFileSync("rustfmt", ["--edition", "2024", path], { stdio: "inherit" });
 }
 
 // ── bundled_table.rs ──────────────────────────────────────────────────────────
@@ -123,7 +123,7 @@ const readiness = rIn.map((i) => ({ i, out: gov.readinessChecklist(i as any) }))
 
 const keyIn: [string, string][] = [
   ["builtin", "a/b~3"], ["builtin", "x~"], ["builtin", "p/q/r/name~12"], ["builtin", "name"], ["builtin", "a/b~3x"],
-  ["builtin", "~3"], ["builtin", "a/"], ["builtin", "a\\b~1"], ["builtin", "a~1~2"], ["builtin", ""],
+  ["builtin", "~3"], ["builtin", "a/"], ["builtin", "a\\b~1"], ["builtin", "a~1~2"], ["builtin", ""], ["builtin", "a\nb/c~1"], ["builtin", "a/b\u2028c/d"],
   ["project", "a/b~3"], ["bundled", "game-design"], ["user", "x~"], ["registry", "é/ü~9"],
 ];
 const keys = keyIn.map(([r, n]) => [r, n, gov.skillKey(r as any, n)] as const);

@@ -114,8 +114,12 @@ pub fn skill_key(root: SkillRoot, name: &str) -> String {
     if root != SkillRoot::Builtin {
         return format!("{}:{name}", root.as_str());
     }
-    // `name.replace(/^.*\//, "")`: greedy, so everything through the LAST slash goes.
-    let tail = name.rsplit_once('/').map_or(name, |(_, t)| t);
+    // `name.replace(/^.*\//, "")`: greedy, so everything through the LAST slash goes, but `.`
+    // never crosses a line terminator, so only a slash in the first line counts (kept quirk).
+    let first_line = name
+        .find(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .map_or(name, |i| &name[..i]);
+    let tail = first_line.rfind('/').map_or(name, |i| &name[i + 1..]);
     // `.replace(/~\d+$/, "")`: one `~` then at least one ASCII digit at the very end.
     let digits = tail.len() - tail.trim_end_matches(|c: char| c.is_ascii_digit()).len();
     let id = if digits > 0 && tail[..tail.len() - digits].ends_with('~') {
