@@ -146,3 +146,7 @@ gov question is asked again on reload). No harness change.
 - SECURITY-236: nothing visible on screen. engine.log lines.
 - SECURITY-257: needs managed policy (build flavor the QA engine lacks) for the auto-record path; the second-launch skip shows nothing.
 - SECURITY-263: needs real provider/credentials. Save & turn on Lockdown with a key loads AskSage gov models from api.civ.asksage.ai; no real key and no provider calls in captures.
+- SECURITY-213: transient "Restoring your previous session" notice; it is gone before the first still (the launch settles first).
+- SECURITY-215, SECURITY-216: other startup outcomes; one launch shows one outcome, and the seeded run shows the restored one (SECURITY-214).
+- SECURITY-224: copy error toasts; the report is readable and the clipboard works in headless Chromium.
+- APPA-400: the "Tool call quarantined" toast is wired to agent gate blocks; a knowledge import block shows no such toast, and the scripted agent raises none.

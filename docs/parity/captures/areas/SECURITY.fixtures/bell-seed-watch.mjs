@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Seeds state into a parity capture run from OUTSIDE the harness (no harness change):
-//  1. waits for this run's engine snapshot (<out>/.work/electron/engine-snapshot, taken after priming),
+//  1. waits for this run's engine snapshot (<out>/.work/engine-snapshot, taken after priming),
 //     then writes the seeded incidents into its data root and drops govconCui from its settings, so every
 //     entry's restore starts with unseen incidents and an unanswered gov/CUI question;
 //  2. keeps the live engine's settings without govconCui for the rest of the run, so the first-run
@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 const [out, port, tmp] = process.argv.slice(2);
-const snap = join(out, ".work", "electron", "engine-snapshot");
+const snap = join(out, ".work", "engine-snapshot");
 const live = join(tmp, `lucid-qa-fleet-${port}`, "home", ".omp", "lucid-gui.json");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(snap, { recursive: true, force: true }); // only this run's snapshot counts
@@ -31,6 +31,9 @@ function stripGov(file) {
 while (!existsSync(join(snap, "home", ".omp", "lucid-gui.json")) || !existsSync(join(snap, "data"))) await sleep(100);
 await sleep(800); // the copy is synchronous in the harness; let it finish
 console.log(execFileSync("bun", [join(import.meta.dirname, "bell-seed-incidents.ts"), join(snap, "data")], { encoding: "utf8" }).trim());
+// The run's first entry is not restored from the snapshot: seed the restarted live engine too.
+while (!existsSync(join(tmp, `lucid-qa-fleet-${port}`, "data"))) await sleep(100);
+console.log(execFileSync("bun", [join(import.meta.dirname, "bell-seed-incidents.ts"), join(tmp, `lucid-qa-fleet-${port}`, "data")], { encoding: "utf8" }).trim());
 console.log(`snapshot gov stripped: ${stripGov(join(snap, "home", ".omp", "lucid-gui.json"))} at ${new Date().toISOString()}`);
 let n = 0;
 for (;;) {

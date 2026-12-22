@@ -3,6 +3,12 @@
 Helpers for the SECURITY part manifests. Each part keeps its own files, prefixed with the part name. None of
 them changes the harness or the product; they only write state the product itself reads.
 
+The two part manifests are merged into `../SECURITY.manifest.json`, which is now edited directly; the two
+generators below and `panel-run.sh` still name the part files and are kept as history.
+
+- `panel-fleet-managed-config.json`: the policy for `SECURITY-MANAGED-FLEET` alone (`fleet.maxLanes` 1). The main
+  managed policy sets `requireIsolation`, which refuses every Fleet spawn on a run without bwrap.
+
 ## bell (SECURITY.part-bell.manifest.json)
 
 - `bell-gen-manifest.mjs` writes `../SECURITY.part-bell.manifest.json`. Edit entries here, not in the JSON.
@@ -15,7 +21,7 @@ them changes the harness or the product; they only write state the product itsel
   agent-child-failed, recovery-exhausted, engine-unreachable not-recovered (shown after a reload; the window
   shows at most 3 per load, `desktop/renderer/app.ts:14026-14029`).
 - `bell-seed-watch.mjs <out> <port> <tmpdir>` runs beside a RUN_B capture. It waits for the run's engine
-  snapshot (`<out>/.work/electron/engine-snapshot`, taken once after priming), seeds the incidents into the
+  snapshot (`<out>/.work/engine-snapshot`, taken once after priming), seeds the incidents into the
   snapshot's data root and removes `govconCui` from its settings; then it keeps removing `govconCui` from
   the live engine's `home/.omp/lucid-gui.json` until it is stopped. The harness answers the gov question
   ("No - standard use") at every launch, so an entry that reloads the page (`navigate "/"`) gets the
