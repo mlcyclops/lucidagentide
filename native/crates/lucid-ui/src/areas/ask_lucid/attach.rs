@@ -1196,7 +1196,7 @@ impl Attach {
     }
 
     /// Takes what goes with a question: the images leave the bar, the ready files stay on it as
-    /// sending until [`Self::settle`].
+    /// sending until [`Self::answered`] or [`Self::unanswered`].
     pub fn take_for_send(&mut self) -> Sent {
         let mut files = Vec::new();
         for (_, c) in &mut self.tray {
