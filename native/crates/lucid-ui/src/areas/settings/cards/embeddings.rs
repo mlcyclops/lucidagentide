@@ -33,6 +33,20 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 }
 
 /// The form as the user edits it, seeded from the engine's config.
+/// A typed secret: its `Debug` never prints the value.
+#[derive(Default)]
+pub(super) struct Secret(pub(super) String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() {
+            "Secret(empty)"
+        } else {
+            "Secret(<redacted>)"
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 struct Form {
     enabled: bool,
@@ -41,7 +55,7 @@ struct Form {
     dim: String,
     /// Index into [`AUTH`].
     auth: usize,
-    key: String,
+    key: Secret,
     /// The engine holds a vault reference for the key (`vaultRef`).
     has_ref: bool,
     vault_ref: String,
@@ -64,7 +78,7 @@ impl Form {
                 dim.to_string()
             },
             auth,
-            key: String::new(),
+            key: Secret::default(),
             has_ref: !s(c, "vaultRef").is_empty(),
             vault_ref: s(c, "vaultRef").to_owned(),
         }
@@ -147,8 +161,8 @@ fn fields(ui: &mut Ui, form: &mut Form) {
                 .accesskit_node_builder(r.response.id, |n| n.set_label("Embedding auth"));
             ui.end_row();
             one_line_label(ui, "API key");
-            let r = secret_field(ui, &mut form.key, "Embeddings API key");
-            if form.key.is_empty() {
+            let r = secret_field(ui, &mut form.key.0, "Embeddings API key");
+            if form.key.0.is_empty() {
                 let hint = if form.has_ref {
                     "Key saved - blank keeps it"
                 } else {
@@ -214,7 +228,12 @@ impl Embeddings {
                         .timeout(5000.0),
                 );
             } else {
-                self.form = None;
+                // Reseed from the saved config in the reply (a reload keeps the old value shown
+                // until it lands, so reseeding from it would drop a fresh `vaultRef`).
+                let cfg = r
+                    .ok()
+                    .and_then(|v| v.get("data").and_then(|d| d.get("config")).cloned());
+                self.form = cfg.map(|c| Form::from_cfg(&c));
                 self.cfg.reload(ctx);
                 // The original's toast also offers "Relaunch"/"Later" (kit toasts have no actions).
                 let (title, desc) = if self.saving.1 {
@@ -238,6 +257,10 @@ impl Embeddings {
             }
         }
         self.land_vault(ctx);
+        self.land_reindex(ctx);
+    }
+
+    fn land_reindex(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(r) = self.reindex.poll() {
             let d = r
                 .ok()
@@ -307,8 +330,8 @@ impl Embeddings {
             return;
         }
         let mut body = json!({ "baseUrl": base, "model": model, "authKind": f.auth_kind() });
-        if !f.key.is_empty() {
-            body["secret"] = json!(f.key);
+        if !f.key.0.is_empty() {
+            body["secret"] = json!(f.key.0);
         }
         self.test.send(
             ctx,
@@ -331,9 +354,9 @@ impl Embeddings {
             return;
         }
         let kind = f.auth_kind();
-        if kind != "none" && !f.key.is_empty() {
+        if kind != "none" && !f.key.0.is_empty() {
             // `credStore` in the original; the engine's UI vault route stores it the same way.
-            let put = json!({ "ref": "embeddings_key", "kind": "apikey", "value": f.key, "label": "Embeddings endpoint key" });
+            let put = json!({ "ref": "embeddings_key", "kind": "apikey", "value": f.key.0, "label": "Embeddings endpoint key" });
             self.vault
                 .send(ctx, EngineCall::post("/api/vault/put", put.to_string()));
             return;
@@ -452,5 +475,23 @@ impl Card for Embeddings {
             self.reindex
                 .send(ctx, EngineCall::post("/api/embeddings/reindex", "{}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Form, Secret};
+
+    #[test]
+    fn debug_never_prints_the_key() {
+        let f = Form {
+            key: Secret("sk-live-123".to_owned()),
+            ..Form::default()
+        };
+        let d = format!("{f:?}");
+        assert!(
+            !d.contains("sk-live-123") && d.contains("<redacted>"),
+            "{d}"
+        );
     }
 }

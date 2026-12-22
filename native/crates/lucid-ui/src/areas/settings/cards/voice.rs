@@ -14,7 +14,7 @@ use lucid_ui_kit::widgets::{
 use serde_json::{Map, Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, s};
-use super::embeddings::pill;
+use super::embeddings::{Secret, pill};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -129,7 +129,9 @@ struct Voice {
     /// The voice the picker shows; reseeded from `/api/voices` `selected` when it lands.
     chosen: String,
     reseed: bool,
-    el_key: String,
+    el_key: Secret,
+    /// The URL values last adopted from the engine (a field differing from them is being edited).
+    saved_urls: (String, String),
     key: Call,
     /// The env the key call is for, and whether it was a save (not a clear).
     key_env: (String, bool),
@@ -276,8 +278,14 @@ impl Voice {
 
     fn adopt(&mut self, d: &Value) {
         self.st = Some(Vs::from(d));
-        s(d, "sttUrl").clone_into(&mut self.stt_url);
-        s(d, "dotsTtsUrl").clone_into(&mut self.dots_url);
+        // A field the user is typing in (it differs from the last adopted value) is kept.
+        if self.stt_url == self.saved_urls.0 {
+            s(d, "sttUrl").clone_into(&mut self.stt_url);
+        }
+        if self.dots_url == self.saved_urls.1 {
+            s(d, "dotsTtsUrl").clone_into(&mut self.dots_url);
+        }
+        self.saved_urls = (s(d, "sttUrl").to_owned(), s(d, "dotsTtsUrl").to_owned());
     }
 
     fn reload_voices(&mut self, ctx: &AreaCtx<'_>) {
@@ -316,7 +324,7 @@ impl Voice {
                 );
             } else {
                 if saving {
-                    self.el_key.clear();
+                    self.el_key.0.clear();
                     ctx.toast(
                         ToastOpts::new(
                             format!("{env} saved"),
@@ -432,8 +440,14 @@ impl Voice {
                 ),
                 Some(d) => {
                     let url = s(&d, "url").to_owned();
-                    self.vset.reload(ctx);
-                    self.st = None;
+                    // Activation makes dots.tts the engine at this url (`activateVoiceEndpoint`).
+                    if !url.is_empty() {
+                        url.clone_into(&mut self.dots_url);
+                        url.clone_into(&mut self.saved_urls.1);
+                    }
+                    if let Some(st) = &mut self.st {
+                        "dots-tts".clone_into(&mut st.tts);
+                    }
                     self.endpoints.reload(ctx);
                     self.reload_voices(ctx);
                     let at = if url.is_empty() {
@@ -479,8 +493,8 @@ impl Voice {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             ui.spacing_mut().text_edit_width = w;
-            let r = secret_field(ui, &mut self.el_key, &env);
-            if self.el_key.is_empty() {
+            let r = secret_field(ui, &mut self.el_key.0, &env);
+            if self.el_key.0.is_empty() {
                 let hint = if b(&p, "keySet") {
                     format!(
                         "saved \u{2022}\u{2022}{} - type to replace",
@@ -511,7 +525,7 @@ impl Voice {
         });
         el_hint(ui, ctx);
         if save {
-            let val = self.el_key.trim().to_owned();
+            let val = self.el_key.0.trim().to_owned();
             if val.is_empty() {
                 ctx.toast(
                     ToastOpts::new("Nothing to save", "Paste a key first.")
@@ -918,9 +932,16 @@ impl Card for Voice {
         if stt == "whisper" {
             row(ui, "Whisper URL", |ui| {
                 // Saved on `change` (blur after an edit), like the original input.
-                if text_field(ui, &mut self.stt_url, "Whisper URL").lost_focus()
-                    && self.stt_url != s(&d, "sttUrl")
-                {
+                let r = text_field(ui, &mut self.stt_url, "Whisper URL");
+                super::mcp::hint(
+                    ui,
+                    &r,
+                    &self.stt_url,
+                    "http://localhost:9000 (self-hosted whisper.cpp / faster-whisper)",
+                );
+                if r.lost_focus() && self.stt_url != self.saved_urls.0 {
+                    // Sent once: the field now matches what was sent until the reply lands.
+                    self.stt_url.clone_into(&mut self.saved_urls.0);
                     patch.get_or_insert_with(|| json!({ "sttUrl": self.stt_url }));
                 }
             });
@@ -954,9 +975,15 @@ impl Card for Voice {
         });
         if tts == "dots-tts" {
             row(ui, "dots.tts URL", |ui| {
-                if text_field(ui, &mut self.dots_url, "dots.tts URL").lost_focus()
-                    && self.dots_url != s(&d, "dotsTtsUrl")
-                {
+                let r = text_field(ui, &mut self.dots_url, "dots.tts URL");
+                super::mcp::hint(
+                    ui,
+                    &r,
+                    &self.dots_url,
+                    "http://127.0.0.1:8084 (the tunnel or proxy mouth of your box's dots.tts service)",
+                );
+                if r.lost_focus() && self.dots_url != self.saved_urls.1 {
+                    self.dots_url.clone_into(&mut self.saved_urls.1);
                     patch.get_or_insert_with(|| json!({ "dotsTtsUrl": self.dots_url }));
                 }
             });
@@ -1065,6 +1092,17 @@ mod tests {
             'f' => Some(false),
             _ => None,
         }
+    }
+
+    #[test]
+    fn debug_never_prints_the_elevenlabs_key() {
+        let mut v = super::Voice::default();
+        v.el_key.0 = "el-live-456".to_owned();
+        let d = format!("{v:?}");
+        assert!(
+            !d.contains("el-live-456") && d.contains("<redacted>"),
+            "{d}"
+        );
     }
 
     #[test]
