@@ -144,6 +144,10 @@ pub struct Reply {
     pub actions: Vec<Json>,
     /// How many proposals were not turned into cards.
     pub actions_dropped: f64,
+    /// What happened to the user's images: `"sent"` or `"model-refused"`.
+    pub attached: Option<String>,
+    /// Follow-up questions the engine kept (scanned), at most three.
+    pub followups: Vec<String>,
 }
 
 impl Reply {
@@ -189,6 +193,14 @@ impl Reply {
                 .get("actionsDropped")
                 .and_then(Json::as_f64)
                 .unwrap_or(0.0),
+            attached: s("attached"),
+            followups: v
+                .get("followups")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|q| q.as_str().map(str::to_owned))
+                .collect(),
         }
     }
 

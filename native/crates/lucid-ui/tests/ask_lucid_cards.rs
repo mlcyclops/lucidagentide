@@ -90,7 +90,20 @@ impl Fake {
             .lock()
             .expect("lock")
             .iter()
-            .filter(|c| c.path != "/api/ask-lucid")
+            // The question, the attachment policy and the suggestion reads are not the cards'.
+            .filter(|c| {
+                !matches!(
+                    c.path.as_str(),
+                    "/api/ask-lucid"
+                        | "/api/ask-lucid/warm"
+                        | "/api/attachments/policy"
+                        | "/api/fleet/status"
+                        | "/api/fleet/goal"
+                        | "/api/kb/list"
+                        | "/api/sessions"
+                        | "/api/session/busy"
+                )
+            })
             .map(|c| {
                 let b = c
                     .body
