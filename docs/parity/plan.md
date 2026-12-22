@@ -32,7 +32,7 @@ Counts are from `staging/rust-integration` at 83896e85 (`wc -l`, tests excluded)
 
 ## Engine modules (3090 host, core lead)
 
-Every `desktop/` source module has exactly one owner: a crate row or the "Stays TypeScript" list in `modules.md`,
+Every `desktop/` source module has exactly one owner: a crate row or the "Stays in TypeScript" list in `modules.md`,
 one unit below, or "Not ported". A `renderer/` file with a crate row in `modules.md` (a pure file an engine
 module imports) belongs to that crate, and the area globs below skip it. `bun tools/parity_owners.ts` checks this.
 
@@ -51,7 +51,10 @@ dependency order and waves are as written there and are adopted here unchanged:
 
 These crates are libraries with tests. The engine keeps running the TypeScript until a later ADR switches an
 area over, so their rows in the inventory do not change status by themselves. `dev.ts` (8,703 lines, 461 route
-branches) and the modules that import `@oh-my-pi/*` or the harness are not ported.
+branches) and the 57 other modules ADR-R001 amendment 1 keeps in TypeScript are not ported: a module with a value
+import from `@oh-my-pi/*` or from a harness module that reaches a hook, a custom tool, the gate, the scanner client,
+prompt assembly or the event log, a router that wires one, and a module that acts on a gate verdict or a trust label.
+The list is the "Stays in TypeScript" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`).
 
 ## App and UI (r630, frmwrk, the Mac)
 
@@ -72,9 +75,9 @@ Waves run in order; everything inside a wave runs at once.
 | Theme and kit | `renderer/styles.css` (tokens, 10 palettes), `theme.ts`, `ui.ts`, `ui_*.ts`, `popover*.ts`, `tip*.ts`, `toast_stack.ts`, `ctxmenu.ts`, `icons.ts`, `dom.ts`, `format.ts`, `scroll*.ts`, `palette*.ts` | 13,900 with CSS | `lucid-ui-kit/src/{theme,widgets,audit}/` | r630 |
 | Markdown and math | `renderer/markdown.ts`, `md_*.ts`, `linediff.ts`, `svg_sanitize.ts`, KaTeX use | 320 plus the libraries it wraps | `lucid-ui-kit/src/markdown/` | r630 |
 | Engine supervision | `main.ts` (engine spawn, token, nonce, port guard, restart, crash markers), `runtime.ts`, `splash.ts`, `engine_boot.ts`, `gpu_watchdog.ts`, `renderer_watchdog.ts` | about 900 of 1,784 | `lucid-shell/src/engine/` | r630 |
-| OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu, the credential vault handlers `lucid:credStore`, `lucid:credStoreFile`, `lucid:credRotate`, `lucid:credRotateFile`, `lucid:credList`, `lucid:credDelete`, `lucid:credEncryptionAvailable` over `safeStorage`, and the device unlock handlers `lucid:kgDeviceStatus`, `lucid:kgDeviceEnroll`, `lucid:kgDeviceUnlock`, `lucid:kgDeviceAuto`, `lucid:kgDeviceForget`; kg_device_unlock.ts itself stays TypeScript per modules.md), `preload.ts`, `attention_notifier.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
+| OS integration | `main.ts` (dialogs, open and reveal, single instance, `lucid://`, window state, context menu, the credential vault handlers `lucid:credStore`, `lucid:credStoreFile`, `lucid:credRotate`, `lucid:credRotateFile`, `lucid:credList`, `lucid:credDelete`, `lucid:credEncryptionAvailable` over `safeStorage`, and the device unlock handlers `lucid:kgDeviceStatus`, `lucid:kgDeviceEnroll`, `lucid:kgDeviceUnlock`, `lucid:kgDeviceAuto`, `lucid:kgDeviceForget`; kg_device_unlock.ts itself is a `lucid-vault` row in modules.md), `preload.ts`, `attention_notifier.ts` | about 900 | `lucid-shell/src/os/` | r630; the Mac lead verifies macOS behavior |
 | Spike: web content | preview iframe, plugin tab, agent browser window (`app.ts:826`, `:19069`, `main.ts:1172`) | | `lucid-webview/`; report becomes ADR-R002 | r630 (Linux, Windows runner), Mac (WKWebView) |
-| Web content | `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts` | | `lucid-webview/` | r630, after ADR-R002 |
+| Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts` | | `lucid-webview/` | r630, after ADR-R002 |
 | Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
 | Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | `lucid-scene/`; report becomes ADR-R004 | frmwrk (GPU) |
 | Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |
@@ -120,7 +123,7 @@ The two world units are each split further by their lead before they start; 45,0
 
 | Unit | Source | Target (owned) | Host |
 | --- | --- | --- | --- |
-| Updater | `desktop/updater.ts`, electron-updater feed (update_progress.ts and update_schedule.ts are in `lucid-workspace`; update_lanes.ts and update_loop.ts stay TypeScript, see `modules.md`) | `lucid-updater/` | r630 |
+| Updater | `desktop/updater.ts`, `desktop/update_loop.ts`, electron-updater feed (update_progress.ts and update_schedule.ts are in `lucid-workspace`, update_lanes.ts in `lucid-features`, see `modules.md`) | `lucid-updater/` | r630 |
 | Packaging, Windows and Linux | `desktop/package.json` build block, `desktop/build/`, `.github/workflows/build-desktop.yml` | `native/packaging/{windows,linux}/`, `native/xtask/src/package.rs` | r630 |
 | Packaging, macOS | the same, macOS targets, signing and notarization | `native/packaging/macos/` | Mac |
 | Remove Electron | `desktop/main.ts`, `preload.ts`, `renderer/`, electron-builder config | a draft pull request into staging, merged last | r630 |
@@ -129,5 +132,6 @@ The two world units are each split further by their lead before they start; 45,0
 
 `desktop/scripts/` (335 QA drivers that puppeteer the Electron renderer; the Rust UI is checked with
 `egui_kittest` snapshots and the box audit in `lucid-ui-kit`), `desktop/build/` scripts that fetch runtimes
-(kept while the engine ships on Bun), `desktop/.mascot-qa/`, `desktop/dev.ts` and every module `modules.md`
-lists under "Stays TypeScript" (ADR-R001 item 1).
+(kept while the engine ships on Bun), `desktop/.mascot-qa/`, `desktop/dev.ts` and every module in the "Stays in
+TypeScript" section of `modules.md` (ADR-R001 amendment 1). No crate asks the gate or the scanner for a decision or
+acts on a trust label to allow or block; a crate may carry the decision's result types and display them.

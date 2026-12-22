@@ -13,13 +13,12 @@ test("prose in comments and strings is not UI; electron import and DOM code are"
   expect(isUi("const el = document.createElement('div');")).toBe(true);
 });
 
-test("a module matched by two plan units, a harness import and an unmapped import are reported", () => {
+test("a module matched by two plan units, an unmapped import are reported", () => {
   const plan = "## U\n| Unit | Source | Target |\n| --- | --- | --- |\n| A | `x_*` | a |\n| B | `x_one.ts` | b |\n";
-  const modules = "## Module table\n### lucid-base\n| `core.ts` | 1 | 0 | none | - | - |\n";
-  const src = new Map([["x_one", ""], ["core", 'import "../harness/gate.ts"; import "./loose.ts";'], ["loose", ""]]);
+  const modules = "## Module table\n### lucid-base\n| `core.ts` | 1 | 0 | none | - | - |\n\n## Stays in TypeScript\n| `engine.ts` | @oh-my-pi |\n";
+  const src = new Map([["x_one", ""], ["core", 'import "../harness/gate.ts"; import "./engine.ts"; import "./loose.ts";'], ["engine", ""], ["loose", ""]]);
   expect(check(parseDocs(modules, plan), src)).toEqual([
     "x_one.ts: 2 owners (plan: A; plan: B)",
-    "core.ts: crate row in lucid-base imports the harness or omp (ADR-R001 item 1)",
     "core.ts: crate row in lucid-base imports loose.ts, which is in no crate",
     "loose.ts: no owner",
   ]);

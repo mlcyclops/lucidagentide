@@ -2,16 +2,19 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Port ownership check for docs/parity (ADR-R001, ADR-R002): every desktop/ source module has exactly one owner
-// across the plan.md units, the modules.md crate rows and the not-ported/stays-TypeScript lists; crate rows obey
-// ADR-R001 item 1 (no harness or omp import) and only import other crate rows; the UI list holds only modules
-// that import electron or use the DOM in code (comments and strings do not count).
+// across the plan.md units, the modules.md crate rows and the not-ported/stays-TypeScript lists; crate rows only
+// import modules that are in a crate or stay in TypeScript; the UI list holds only modules that import electron or
+// use the DOM in code (comments and strings do not count). What stays in TypeScript is ADR-R001 amendment 1: the
+// generated "Stays in TypeScript" table, kept true by tools/parity_engine_boundary.ts --check; no rule of its own here.
 // Run: bun tools/parity_owners.ts (exit 1 and one line per problem).
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, normalize, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 
 /** Files the plan deliberately splits across units by area of the file. */
 const SPLIT = new Set(["main", "renderer/app"]);
+/** Renderer files with UI markup and pure logic in one: a crate ports the logic it calls, a UI unit owns the file. */
+const MIXED = new Set(["renderer/local_presets"]);
 const SKIP_DIRS = new Set(["node_modules", "release", "dist", "scripts", "build", ".mascot-qa"]);
 
 /** Blank out comments, string and template literals so prose never reads as code. */
@@ -47,22 +50,17 @@ export function isUi(src: string): boolean {
   return /\b(?:document|window)\s*\.\s*\w|\b(?:BrowserWindow|ipcMain)\b/.test(stripCode(src));
 }
 
-/** Local imports of `file` (path relative to desktop/, no .ts), plus whether it imports the harness or omp. */
-export function imports(src: string, file: string): { local: string[]; bound: boolean } {
+/** Local imports of `file` inside desktop/ (paths relative to it, no .ts, always with "/"). */
+export function imports(src: string, file: string): string[] {
   const local: string[] = [];
-  let bound = false;
-  for (const m of src.matchAll(/(?:from\s*|\bimport\s*\(?\s*|require\(\s*)["']([^"']+)["']/g)) {
-    const spec = m[1];
-    if (spec.startsWith("@oh-my-pi/")) { bound = true; continue; }
-    if (!spec.startsWith(".")) continue;
-    const p = normalize(join(dirname(file), spec)).replace(/\.(?:ts|js)$/, "");
-    if (p.startsWith("../harness/") || p === "../harness") bound = true;
-    else if (!p.startsWith("..")) local.push(p);
+  for (const m of src.matchAll(/(?:from\s*|\bimport\s*\(?\s*|require\(\s*)["'](\.[^"']*)["']/g)) {
+    const p = posix.join(posix.dirname(file), m[1]!).replace(/\.(?:ts|js)$/, "");
+    if (!p.startsWith("..")) local.push(p);
   }
-  return { local, bound };
+  return local;
 }
 
-export interface Docs { crate: Map<string, string>; ui: Set<string>; stays: Set<string>; pending: Set<string>; units: Map<string, string[]>; notPorted: string[] }
+export interface Docs { crate: Map<string, string>; ui: Set<string>; stays: Set<string>; units: Map<string, string[]>; notPorted: string[] }
 
 function section(md: string, heading: RegExp): string {
   const m = heading.exec(md);
@@ -71,7 +69,7 @@ function section(md: string, heading: RegExp): string {
   const end = rest.search(/\n## /);
   return end < 0 ? rest : rest.slice(0, end);
 }
-const ticks = (s: string) => [...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+const ticks = (s: string) => [...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
 const mod = (t: string) => t.replace(/\.ts$/, "");
 
 export function parseDocs(modulesMd: string, planMd: string): Docs {
@@ -79,25 +77,25 @@ export function parseDocs(modulesMd: string, planMd: string): Docs {
   let cur = "";
   for (const line of section(modulesMd, /^## Module table$/m).split("\n")) {
     const h = /^### (lucid-[\w-]+)/.exec(line);
-    if (h) cur = h[1];
+    if (h) cur = h[1]!;
     const r = /^\| `([^`]+\.ts)` \|/.exec(line);
-    if (r && cur) crate.set(mod(r[1]), cur);
+    if (r && cur) crate.set(mod(r[1]!), cur);
   }
   // The first code span of each "- `x.ts`: reason" item names the module.
-  const items = (h: RegExp) => new Set([...section(modulesMd, h).matchAll(/^- `([^`]+)\.ts`/gm)].map((m) => m[1]));
+  const items = (h: RegExp) => new Set([...section(modulesMd, h).matchAll(/^- `([^`]+)\.ts`/gm)].map((m) => m[1]!));
   const ui = items(/^## UI modules.*$/m);
-  const stays = items(/^## Stays TypeScript.*$/m);
-  const pending = items(/^## Needs decision$/m);
+  // The generated table of parity_engine_boundary.ts: "| `x.ts` | reason |".
+  const stays = new Set([...section(modulesMd, /^## Stays in TypeScript$/m).matchAll(/^\| `([^`]+)\.ts` \|/gm)].map((m) => m[1]!));
 
   const units = new Map<string, string[]>();
   let inAreas = false;
   for (const line of planMd.split("\n")) {
     if (/^#/.test(line)) inAreas = /^### Wave U2/.test(line);
     const cells = line.split("|").slice(1, -1).map((c) => c.trim());
-    if (cells.length < 3 || /^-+$/.test(cells[0]) || /^(Unit|Area module)$/.test(cells[0])) continue;
+    if (cells.length < 3 || /^-+$/.test(cells[0]!) || /^(Unit|Area module)$/.test(cells[0]!)) continue;
     // Remove Electron deletes, a spike only measures: neither owns source.
-    if (cells[0] === "Remove Electron" || cells[0].startsWith("Spike") || !/`/.test(cells[1])) continue;
-    const all = ticks(cells[1]);
+    if (cells[0] === "Remove Electron" || cells[0]!.startsWith("Spike") || !/`/.test(cells[1]!)) continue;
+    const all = ticks(cells[1]!);
     const renderer = inAreas || all.some((t) => t.startsWith("renderer/"));
     const toks = all.filter((t) => !t.includes(":") && !/\.(?:css|json|yml)$/.test(t) && !t.includes(" "));
     const pats = toks.map((t) => {
@@ -105,11 +103,11 @@ export function parseDocs(modulesMd: string, planMd: string): Docs {
       return renderer && !t.startsWith("renderer/") ? `renderer/${t}` : t;
     });
     // "(not `x`)" carves x out of the row's globs.
-    const not = new Set([...cells[1].matchAll(/\(not `([^`]+)`\)/g)].map((m) => (renderer ? `renderer/${m[1]}` : m[1])));
-    if (pats.length) units.set(`plan: ${cells[0].replace(/`/g, "")}`, pats.map((p) => (not.has(p) ? `!${p}` : p)));
+    const not = new Set([...cells[1]!.matchAll(/\(not `([^`]+)`\)/g)].map((m) => (renderer ? `renderer/${m[1]}` : m[1]!)));
+    if (pats.length) units.set(`plan: ${cells[0]!.replace(/`/g, "")}`, pats.map((p) => (not.has(p) ? `!${p}` : p)));
   }
   const notPorted = ticks(section(planMd, /^## Not ported$/m)).map((t) => t.replace(/^desktop\//, ""));
-  return { crate, ui, stays, pending, units, notPorted };
+  return { crate, ui, stays, units, notPorted };
 }
 
 /** Does plan token `pat` (prefix glob, `x_*`, `x*`, `x.ts`, `dir/`, bare `x`) cover module `m`? */
@@ -128,7 +126,8 @@ export function check(docs: Docs, sources: Map<string, string>): string[] {
     const c = docs.crate.get(m);
     if (c) owners.push(c);
     if (docs.stays.has(m)) owners.push("stays TypeScript");
-    if (docs.notPorted.some((p) => covers(p, m))) owners.push("not ported");
+    // plan.md names dev.ts as not ported and the boundary list keeps it: one statement, not two owners.
+    else if (docs.notPorted.some((p) => covers(p, m))) owners.push("not ported");
     // plan.md: a renderer/ file with a crate row belongs to that crate; the area globs skip it.
     if (!(c && m.startsWith("renderer/")))
       for (const [u, pats] of docs.units)
@@ -140,10 +139,8 @@ export function check(docs: Docs, sources: Map<string, string>): string[] {
     const ui = isUi(src);
     if (docs.ui.has(m) && !ui) out.push(`${m}.ts: listed as UI but imports no electron and uses no DOM`);
     if (c && ui) out.push(`${m}.ts: crate row in ${c} but is UI`);
-    if (!c || docs.pending.has(m)) continue;
-    const { local, bound } = imports(src, m);
-    if (bound) out.push(`${m}.ts: crate row in ${c} imports the harness or omp (ADR-R001 item 1)`);
-    for (const d of local) if (sources.has(d) && !docs.crate.has(d)) out.push(`${m}.ts: crate row in ${c} imports ${d}.ts, which is in no crate`);
+    if (!c) continue;
+    for (const d of imports(src, m)) if (sources.has(d) && !docs.crate.has(d) && !docs.stays.has(d) && !MIXED.has(d)) out.push(`${m}.ts: crate row in ${c} imports ${d}.ts, which is in no crate`);
   }
   return out;
 }
@@ -154,7 +151,7 @@ export function loadSources(desktop: string): Map<string, string> {
     for (const e of readdirSync(dir)) {
       const p = join(dir, e);
       if (statSync(p).isDirectory()) { if (!SKIP_DIRS.has(e) && !e.startsWith(".")) walk(p); continue; }
-      if (e.endsWith(".ts") && !/\.(?:test|d)\.ts$/.test(e)) out.set(mod(relative(desktop, p)), readFileSync(p, "utf8"));
+      if (e.endsWith(".ts") && !/\.(?:test|d)\.ts$/.test(e)) out.set(mod(relative(desktop, p).replaceAll("\\", "/")), readFileSync(p, "utf8"));
     }
   };
   walk(desktop);
