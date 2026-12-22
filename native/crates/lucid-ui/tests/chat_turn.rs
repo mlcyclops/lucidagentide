@@ -557,6 +557,52 @@ fn failed_stop_shows_the_banner() {
 }
 
 #[test]
+fn a_rejoin_drops_asks_the_engine_no_longer_waits_on() {
+    const ASK: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"permission","id":"w1","tool":"fetch","egress":true,"url":"https://old.example","options":[{"optionId":"ok","name":"Allow","kind":"allow_once"}]}"#,
+        "\n"
+    );
+    const REJOIN: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n"
+    );
+    let engine = Script::default()
+        .on("/api/chat", Reply::Body(ASK))
+        .on("/api/chat/attach", Reply::Body(REJOIN));
+    let mut h = direct(engine);
+    send(&mut h, "q");
+    assert!(has(&h, "https://old.example"));
+    advance(&mut h, 5);
+    assert!(!has(&h, "https://old.example"), "stale card removed");
+}
+
+#[test]
+fn a_second_enter_does_not_answer_the_next_ask() {
+    const TWO: &str = concat!(
+        r#"{"type":"permission","id":"c1","tool":"bash","detail":"rm -rf x","exec":true,"danger":true,"options":[{"optionId":"once","name":"Run once","kind":"allow_once"},{"optionId":"session","name":"Allow this session","kind":"allow_always"},{"optionId":"deny","name":"Block","kind":"reject_once"}]}"#,
+        "\n",
+        r#"{"type":"permission","id":"c2","tool":"bash","detail":"ls","exec":true,"options":[{"optionId":"once","name":"Run once","kind":"allow_once"},{"optionId":"session","name":"Allow this session","kind":"allow_always"},{"optionId":"program","name":"Always allow this program","kind":"allow_always"},{"optionId":"deny","name":"Block","kind":"reject_once"}]}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(TWO));
+    let mut h = direct(engine.clone());
+    send(&mut h, "q");
+    h.get_all_by_label("Block")
+        .next()
+        .expect("first ask")
+        .focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let perm = engine.calls_to("/api/chat/permission");
+    assert_eq!(perm.len(), 1, "{perm:?}");
+}
+
+#[test]
 fn checkin_card_opens_closes_and_asks() {
     // APPA-348
     let engine = Script::default().on(

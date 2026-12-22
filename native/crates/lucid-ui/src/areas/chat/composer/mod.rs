@@ -303,6 +303,11 @@ impl Composer {
         if let Some(PlusEvent::Add(files, from)) = self.menu.path_ui(ui) {
             self.add_files(files, from, ctx);
         }
+        // A large file is read on its own thread: keep drawing until it lands.
+        if self.tray.pending() > 0 {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let (mut act, pick) = self.bar(ui, running, enabled.then_some(&cfg));
         match pick {
             Some(PlusEvent::Open(PlusItemId::Knowledge)) => ctx.open(AreaId::KnowledgeFlat),
@@ -337,6 +342,18 @@ impl Composer {
     fn drop_ui(&mut self, ui: &mut Ui, rect: egui::Rect, cfg: &PlusMenuConfig, ctx: &AreaCtx<'_>) {
         let (hovering, dropped) =
             ui.input(|i| (!i.raw.hovered_files.is_empty(), i.raw.dropped_files.clone()));
+        if !hovering && dropped.is_empty() {
+            return;
+        }
+        // A drop over an overlay or another window (Settings, the Timeline) is not the chat's.
+        let layer = ui.layer_id();
+        let modal = ui.ctx().memory(egui::Memory::top_modal_layer);
+        let over = ui
+            .input(|i| i.pointer.latest_pos())
+            .and_then(|p| ui.ctx().layer_id_at(p));
+        if modal.into_iter().chain(over).any(|l| l != layer) {
+            return;
+        }
         if hovering {
             let accent = ui.visuals().selection.stroke.color;
             let p = ui.painter();
@@ -490,7 +507,10 @@ impl Composer {
             act = match (running, pressed, enter) {
                 (true, true, _) => Some(ComposerAction::Stop),
                 (false, true, _) | (false, _, true) if has => {
-                    Some(ComposerAction::Send(std::mem::take(&mut self.text)))
+                    // app.ts send() trims the prompt.
+                    let text = self.text.trim().to_owned();
+                    self.text.clear();
+                    Some(ComposerAction::Send(text))
                 }
                 _ => None,
             };

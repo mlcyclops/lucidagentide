@@ -196,8 +196,15 @@ fn toggle_opens_reads_and_closes() {
 
 #[test]
 fn day_headers_group_and_count() {
-    let engine = FakeEngine::new(Some(Ok(sample(wall_now()))), None);
-    let h = open(&engine, WIDE);
+    // A fixed afternoon: near midnight "one hour ago" is yesterday.
+    let engine = FakeEngine::new(Some(Ok(sample(NOW))), None);
+    let mut h = chat(&engine, WIDE);
+    h.state_mut().area.set_timeline_clock(Clock {
+        now_ms: NOW,
+        offset_min: -300,
+    });
+    h.get_by_role_and_label(Role::Button, TOGGLE_TIP).click();
+    h.run();
     assert!(h.query_by_label("Yesterday").is_some(), "yesterday header");
     // Today carries two rows.
     assert!(h.query_by_label("2").is_some(), "today's count");

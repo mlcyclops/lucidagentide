@@ -48,6 +48,8 @@ pub struct ToolStep {
     pub intent: Option<String>,
     /// How long it ran, once `tool-meta` said.
     pub elapsed_ms: Option<f64>,
+    /// What the call writes, if sent.
+    pub code: Option<super::answer::ChipCode>,
     /// Answer length (bytes) when the call fired; places its chip.
     pub offset: usize,
 }
@@ -69,8 +71,19 @@ impl ToolStep {
             input,
             intent,
             elapsed_ms: None,
+            code: None,
             offset: 0,
         }
+    }
+
+    /// Lands a `tool-meta` report (app.ts): a coarse kind never replaces a real name, and a
+    /// report without a result keeps the earlier one.
+    fn report(&mut self, name: &str, ok: Option<bool>, elapsed_ms: Option<f64>) {
+        if !is_coarse(name) || is_coarse(&self.name) {
+            name.clone_into(&mut self.name);
+        }
+        self.ok = ok.or(self.ok);
+        self.elapsed_ms = elapsed_ms.or(self.elapsed_ms);
     }
 
     /// The call with its outcome.
@@ -397,10 +410,12 @@ impl Transcript {
                 detail,
                 input,
                 intent,
+                code,
             } => {
                 if let Some(turn) = self.live_turn() {
                     let mut step =
                         ToolStep::new(id.clone(), name, detail, input.clone(), intent.clone());
+                    step.code.clone_from(code);
                     step.offset = turn.text.len();
                     turn.tools.push(step);
                     turn.slow = None;
@@ -416,9 +431,7 @@ impl Transcript {
                     .live_turn()
                     .and_then(|t| t.tools.iter_mut().find(|s| s.id.as_deref() == Some(id)))
                 {
-                    step.name.clone_from(name);
-                    step.ok = *ok;
-                    step.elapsed_ms = *elapsed_ms;
+                    step.report(name, *ok, *elapsed_ms);
                 }
             }
             ChatEvent::Block {
@@ -543,6 +556,24 @@ impl Transcript {
     }
 }
 
+/// omp's coarse ACP kinds (app.ts `COARSE_KINDS`): a `tool-meta` name that is one of these is
+/// only a fallback label.
+fn is_coarse(name: &str) -> bool {
+    const COARSE_KINDS: [&str; 11] = [
+        "edit", "execute", "read", "search", "fetch", "think", "other", "tool", "run", "delete",
+        "move",
+    ];
+    COARSE_KINDS.iter().any(|k| name.eq_ignore_ascii_case(k))
+}
+
+/// Draws a parsed reply. A clicked link leaves as egui `OpenUrl`, which `ChatArea::ui` takes
+/// back and routes through `AreaCtx::open_external`.
+pub(super) fn prose(ui: &mut Ui, doc: &Doc) {
+    if let Some(url) = markdown::show_links(ui, doc) {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+    }
+}
+
 /// Where [`Transcript::ui_with`] calls its hook.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
@@ -583,7 +614,7 @@ fn entry_ui(
                     .inner_margin(8.0)
                     .show(ui, |ui| {
                         ui.set_max_width((ui.available_width() * 0.8).min(natural));
-                        markdown::show(ui, doc);
+                        prose(ui, doc);
                     });
             });
         }
@@ -613,7 +644,7 @@ fn entry_ui(
                     ui.label(RichText::new("Working").weak());
                 }
             } else {
-                markdown::show(ui, t.doc());
+                prose(ui, t.doc());
             }
             hook(ui, Slot::AfterAnswer(i, t));
         }
@@ -721,6 +752,26 @@ mod tests {
         t.apply(&ChatEvent::parse(r#"{"type":"tool","id":"c","name":"n","detail":"d"}"#).unwrap());
         t.apply(&ChatEvent::parse(r#"{"type":"done","text":"late"}"#).unwrap());
         assert!(t.entries().is_empty(), "{:?}", t.entries());
+    }
+
+    #[test]
+    fn coarse_report_keeps_real_name_and_result() {
+        let mut t = Transcript::new();
+        t.push_user("x");
+        for line in [
+            r#"{"type":"tool","id":"c1","name":"other","detail":"q","code":{"path":"a","content":"x\ny"}}"#,
+            r#"{"type":"tool-meta","id":"c1","name":"knowledge_search","ok":true}"#,
+            r#"{"type":"tool-meta","id":"c1","name":"other"}"#,
+        ] {
+            t.apply(&ChatEvent::parse(line).unwrap());
+        }
+        let Some(Entry::Assistant(turn)) = t.entries().last() else {
+            panic!("no turn");
+        };
+        let step = &turn.tools()[0];
+        assert_eq!(step.name, "knowledge_search");
+        assert_eq!(step.ok, Some(true));
+        assert!(step.code.as_ref().is_some_and(|c| c.content.is_some()));
     }
 
     #[test]

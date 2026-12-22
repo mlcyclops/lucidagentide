@@ -13,6 +13,8 @@ use std::fmt;
 
 use serde_json::Value as Json;
 
+use super::answer::ChipCode;
+
 /// The line a turn stream gets when it closes with no terminal event (`stream_end.ts`).
 pub const STREAM_DROPPED_NOTICE: &str = "[connection to the engine dropped mid-turn - this turn may still be running in the background. Its output is saved to this session; reopen the session to see the rest.]";
 
@@ -78,6 +80,8 @@ pub enum ChatEvent {
         input: Option<String>,
         /// The agent's own intent phrase.
         intent: Option<String>,
+        /// What the call writes, for the chip's line counts.
+        code: Option<ChipCode>,
     },
     /// `tool-meta`: the real name and outcome of a call already streamed as `tool`.
     ToolMeta {
@@ -317,6 +321,12 @@ impl ChatEvent {
                 detail: s(&v, "detail"),
                 input: opt_s(&v, "input"),
                 intent: opt_s(&v, "intent"),
+                code: v.get("code").filter(|c| c.is_object()).map(|c| ChipCode {
+                    content: opt_s(c, "content"),
+                    old_text: opt_s(c, "oldText"),
+                    new_text: opt_s(c, "newText"),
+                    patch: opt_s(c, "patch"),
+                }),
             },
             "tool-meta" => Self::ToolMeta {
                 id: s(&v, "id"),

@@ -201,18 +201,18 @@ mod tests {
         assert!(parse_report(r#"{"type":"judgment","report":{"backend":"new"}}"#).is_none());
     }
 
-    /// Quirk not kept: without `serde_json` `preserve_order`, ids and criteria come out sorted, not
-    /// in wire order. Pinned so a feature flip shows up here.
+    /// The workspace's `serde_json` `preserve_order` keeps ids and criteria in wire order, as
+    /// `Object.entries` does in the TS. Pinned so a feature flip shows up here.
     #[test]
-    fn map_order_is_sorted_not_wire() {
+    fn map_order_is_wire_order() {
         let line = r#"{"report":{"backend":"text","label":"l","questions":{"zeta":{"type":"noul","instructions":"z"},"alpha":{"type":"choice","instructions":"a","criteria":{"yes":null,"maybe":null}}}}}"#;
         let r = parse_report(line).expect("report");
         let ids: Vec<_> = r.questions.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(ids, ["alpha", "zeta"]);
-        let TraceQuestion::Choice { criteria, .. } = &r.questions[0].1 else {
+        assert_eq!(ids, ["zeta", "alpha"]);
+        let TraceQuestion::Choice { criteria, .. } = &r.questions[1].1 else {
             panic!("choice");
         };
         let labels: Vec<_> = criteria.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(labels, ["maybe", "yes"]);
+        assert_eq!(labels, ["yes", "maybe"]);
     }
 }

@@ -242,6 +242,12 @@ impl Approvals {
             .collect()
     }
 
+    /// Removes `turn`'s unanswered cards, without answering them: a reconnect replays the asks
+    /// that still wait.
+    pub fn drop_open(&mut self, turn: usize) {
+        self.cards.retain(|c| c.turn != turn || c.result.is_some());
+    }
+
     /// Any docked card is open.
     #[must_use]
     pub fn has_dock(&self) -> bool {
@@ -259,7 +265,7 @@ impl Approvals {
                 } else {
                     format!("{} \u{b7} {}", c.tool, c.detail)
                 };
-                one_line_label(ui, &body);
+                full_text(ui, (&c.id, "body"), RichText::new(body));
                 match &c.result {
                     Some((label, ok)) => {
                         let color = if *ok {
@@ -308,11 +314,7 @@ impl Approvals {
                     if tooltip(button(ui, "Copy"), copy_tip).clicked() {
                         ui.ctx().copy_text(target.to_owned());
                     }
-                    ui.add(
-                        egui::Label::new(RichText::new(target).monospace())
-                            .truncate()
-                            .show_tooltip_when_elided(true),
-                    );
+                    full_text(ui, (&c.id, "target"), RichText::new(target).monospace());
                 });
                 match &c.kind {
                     AskKind::Website { url } => {
@@ -331,7 +333,7 @@ impl Approvals {
                             Some(p) => format!("{p} \u{b7} {}", reason.as_deref().unwrap_or_default()),
                             None => reason.clone().unwrap_or_default(),
                         };
-                        one_line_label(ui, &why);
+                        full_text(ui, (&c.id, "why"), RichText::new(why));
                     }
                     _ => {}
                 }
@@ -344,6 +346,16 @@ impl Approvals {
     }
 }
 
+/// What the user judges, wrapped in full (app.ts `.perm-detail`); very long text scrolls.
+fn full_text(ui: &mut Ui, salt: (&String, &str), text: RichText) {
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(120.0)
+        // Short text takes its own height, not the 64 px scroll minimum.
+        .min_scrolled_height(0.0)
+        .show(ui, |ui| ui.add(egui::Label::new(text).wrap()));
+}
+
 fn option_row(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
     let mut out = None;
     let layout = if c.docked() {
@@ -353,9 +365,13 @@ fn option_row(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
     };
     ui.with_layout(layout, |ui| {
         for o in &c.options {
-            if button(ui, &o.name).clicked() {
-                out = Some((c.id.clone(), o.option_id.clone()));
-            }
+            // Ids follow the ask, not the position: when a card leaves, the next card's button
+            // must not inherit its focus and take a second Enter.
+            ui.push_id((&c.id, &o.option_id), |ui| {
+                if button(ui, &o.name).clicked() {
+                    out = Some((c.id.clone(), o.option_id.clone()));
+                }
+            });
         }
     });
     out

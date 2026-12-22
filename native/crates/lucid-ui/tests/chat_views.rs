@@ -108,7 +108,7 @@ impl Engine for RouteEngine {
         match next {
             Some(b) => reply(Ok(b.to_owned())),
             None => {
-                if path == "/api/chat/cancel" {
+                if path == "/api/chat/cancel" || path == "/api/interject" {
                     self.held.lock().expect("held").push(reply);
                 } else {
                     reply(Err(EngineError::Failed(format!("no route {path}"))));
@@ -355,6 +355,41 @@ fn context_menu_copy_and_steer() {
         toasts[0].desc,
         "Paste it into the prompt bar to edit it, or keep it for later."
     );
+}
+
+#[test]
+fn a_lost_connection_keeps_the_queue() {
+    let engine = RouteEngine::new(None);
+    let mut h = direct(engine.clone(), 0.25);
+    type_enter(&mut h, "first");
+    type_enter(&mut h, "next");
+    let chat = engine.take_held().pop().expect("chat reply");
+    chat(Err(EngineError::Failed("reset".to_owned())));
+    h.run_steps(8);
+    assert_eq!(engine.paths(), ["/api/chat"], "nothing auto-sent");
+    assert_eq!(staged(&h), ["next"]);
+}
+
+#[test]
+fn a_refused_steer_after_stop_keeps_the_text() {
+    let engine = RouteEngine::new(None);
+    let mut h = direct(engine.clone(), 0.01);
+    type_enter(&mut h, "first");
+    type_enter(&mut h, "note");
+    // No route: the interject reply is held and refused only after Stop.
+    h.get_by_label("note").click_secondary();
+    h.run();
+    h.get_by_label("Steer running turn").click();
+    h.step();
+    h.run_steps(70);
+    h.get_by_label("Stop").click();
+    h.run();
+    let mut held = engine.take_held();
+    held.pop().expect("cancel")(Ok("{}".to_owned()));
+    h.run_steps(30);
+    held.pop().expect("interject")(Err(EngineError::Failed("down".to_owned())));
+    h.run_steps(30);
+    assert_eq!(staged(&h), ["note"]);
 }
 
 /// CHAT-109, APPA-270, APPA-366: a chip between prose blocks replaces the step window.

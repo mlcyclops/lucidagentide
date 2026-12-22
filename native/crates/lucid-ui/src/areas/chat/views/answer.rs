@@ -14,7 +14,7 @@ use super::super::answer::{
     ToolChip, ToolMark, ToolOutcome, TurnPart, chips_interleave, interleave_chips,
     sectionize_answer, should_sectionize, tool_chip,
 };
-use super::super::transcript::ToolStep;
+use super::super::transcript::{ToolStep, prose};
 
 /// One drawn piece of a settled answer, parsed once.
 #[derive(Debug)]
@@ -43,7 +43,7 @@ pub fn build_parts(text: &str, tools: &[ToolStep]) -> Vec<Part> {
             chip: tool_chip(
                 &t.name,
                 &t.detail,
-                None,
+                t.code.as_ref(),
                 if t.ok == Some(false) {
                     ToolOutcome::Failed
                 } else {
@@ -92,12 +92,12 @@ pub fn chips_between(parts: &[Part]) -> bool {
 pub fn parts_ui(ui: &mut Ui, id: Id, parts: &[Part]) {
     for (i, p) in parts.iter().enumerate() {
         match p {
-            Part::Prose(doc) => markdown::show(ui, doc),
+            Part::Prose(doc) => prose(ui, doc),
             Part::Section { title, doc } => {
                 CollapsingHeader::new(RichText::new(title).strong())
                     .id_salt(id.with(i))
                     .default_open(true)
-                    .show(ui, |ui| markdown::show(ui, doc));
+                    .show(ui, |ui| prose(ui, doc));
             }
             Part::Chip(chip) => chip_ui(ui, chip),
         }

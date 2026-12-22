@@ -232,7 +232,63 @@ fn dropped_stream_shows_a_notice_not_answer_text() {
         h.query_by_label_contains("partialpartial").is_some(),
         "answer text alone"
     );
-    assert!(h.query_by_label("Send").is_some(), "turn settled");
+    // app.ts showTurnReconnect: the turn may still run, so the composer stays held on Stop.
+    assert!(h.query_by_label("Stop").is_some(), "turn held until Stop");
+}
+
+#[test]
+fn prompt_is_sent_trimmed() {
+    let engine = FakeEngine::answering(STREAM);
+    let calls = Arc::clone(&engine.calls);
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "  hello \t");
+    let calls = calls.lock().expect("calls lock");
+    let body: serde_json::Value =
+        serde_json::from_str(calls[0].body.as_deref().unwrap_or_default()).expect("JSON body");
+    assert_eq!(body["text"], "hello");
+}
+
+#[test]
+fn failed_send_holds_the_turn_until_stop() {
+    let engine = FakeEngine::default();
+    let held = engine.clone();
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "q");
+    let chat = held.take_held().pop().expect("chat");
+    chat(Err(EngineError::Failed("timed out".to_owned())));
+    h.run();
+    assert!(h.query_by_label("Stop").is_some(), "held: the turn may run");
+    h.get_by_label("Stop").click();
+    h.run();
+    let cancel = held.take_held().pop().expect("cancel");
+    cancel(Ok("{}".to_owned()));
+    h.run();
+    assert!(h.query_by_label("Send").is_some(), "released by Stop");
+}
+
+#[test]
+fn failed_stop_keeps_the_reply() {
+    let engine = FakeEngine::default();
+    let held = engine.clone();
+    let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
+    send(&mut h, "What is 2 + 2?");
+    h.get_by_label("Stop").click();
+    h.run();
+    let mut replies = held.take_held().into_iter();
+    let (chat, cancel) = (
+        replies.next().expect("chat"),
+        replies.next().expect("cancel"),
+    );
+    cancel(Err(EngineError::Failed("timed out".to_owned())));
+    h.run();
+    assert!(h.query_by_label("Stop").is_some(), "still running");
+    chat(Ok(STREAM.to_owned()));
+    h.run();
+    assert!(
+        h.query_by_label_contains("The answer is").is_some(),
+        "the real reply is kept"
+    );
+    assert!(h.query_by_label("Send").is_some(), "settled by its done");
 }
 
 /// The chat area alone, with its own request queue, so a test reads what it asked of the shell.

@@ -7,7 +7,7 @@
 
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{
     Align, Color32, Context, CornerRadius, Id, Key, Label, Layout, Rect, RichText, Sense, Shape,
@@ -110,45 +110,12 @@ impl Default for TimelineDock {
     }
 }
 
-/// The cached local offset and when it was read.
-static LOCAL_OFFSET: Mutex<Option<(Instant, i32)>> = Mutex::new(None);
-
-/// How long a read offset is trusted: a DST change shows within the hour.
-const OFFSET_TTL: Duration = Duration::from_secs(3600);
-
-/// The local UTC offset in minutes, re-read at most hourly. std has no zone database, so this
-/// asks `date`. ponytail: on hosts without `date` (Windows) labels fall back to UTC; upgrade:
-/// the shell provides the offset (see PORTING.md, PR 8).
+/// The local UTC offset now, in minutes (jiff reads the system zone; no process is started).
 fn local_offset_min() -> i32 {
-    let mut cached = LOCAL_OFFSET.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((at, off)) = *cached
-        && at.elapsed() < OFFSET_TTL
-    {
-        return off;
-    }
-    let off = std::process::Command::new("date")
-        .arg("+%z")
-        .output()
-        .ok()
-        .and_then(|o| parse_offset(String::from_utf8_lossy(&o.stdout).trim()))
-        .unwrap_or(0);
-    *cached = Some((Instant::now(), off));
-    off
-}
-
-/// "+0530" / "-0500" to minutes.
-fn parse_offset(s: &str) -> Option<i32> {
-    let (sign, rest) = match s.as_bytes().first()? {
-        b'+' => (1, &s[1..]),
-        b'-' => (-1, &s[1..]),
-        _ => return None,
-    };
-    if rest.len() != 4 {
-        return None;
-    }
-    let h: i32 = rest[..2].parse().ok()?;
-    let m: i32 = rest[2..].parse().ok()?;
-    Some(sign * (h * 60 + m))
+    jiff::tz::TimeZone::system()
+        .to_offset(jiff::Timestamp::now())
+        .seconds()
+        / 60
 }
 
 fn kind_color(ui: &Ui, ctx: &AreaCtx<'_>, e: &Entry) -> Color32 {
@@ -249,9 +216,9 @@ impl TimelineDock {
                 Reply::List(seq, _) if seq != self.list_seq => {}
                 Reply::Detail(seq, _) if seq != self.detail_seq => {}
                 Reply::List(_, None) => {
-                    if self.entries.is_empty() {
-                        self.state = ListState::Unavailable;
-                    }
+                    // An old list must not pass for a fresh one (timeline_dock.ts).
+                    self.entries.clear();
+                    self.state = ListState::Unavailable;
                 }
                 Reply::List(_, Some(p)) => {
                     self.entries = p.entries;
@@ -662,7 +629,7 @@ fn arrow_walk(ui: &Ui, rows: &[Id]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Id, Key, TimelineDock, parse_offset};
+    use super::{Id, Key, TimelineDock};
     use egui::{Context, Event, Modifiers, RawInput, Rect, pos2};
 
     fn esc_pass(ctx: &Context, dock: &mut TimelineDock, pointer: Option<egui::Pos2>) -> bool {
@@ -700,12 +667,5 @@ mod tests {
         // Pointer over the dock: Esc is consumed and closes it.
         assert!(!esc_pass(&ctx, &mut dock, Some(pos2(50.0, 50.0))));
         assert!(!dock.open);
-    }
-
-    #[test]
-    fn offsets() {
-        assert_eq!(parse_offset("+0530"), Some(330));
-        assert_eq!(parse_offset("-0500"), Some(-300));
-        assert_eq!(parse_offset("UTC"), None);
     }
 }

@@ -435,8 +435,36 @@ pub struct TrayItem {
 const OFF_REASON: &str = "File attachments are turned off by your organization's policy.";
 const NO_ANSWER: &str = "LUCID's engine did not answer. Remove the file and add it again.";
 
+/// Files over this are read and encoded off the UI thread.
+const THREAD_OVER: u64 = 1 << 20;
+
+/// The `/api/attachments` request body for `f`, or why its chip is blocked.
+fn stage_body(f: &PickedFile, limit: u64) -> Result<String, String> {
+    let data = f
+        .read_max(limit)
+        .map_err(|_| "The file could not be read.".to_owned())?;
+    if n64(data.len()) > limit {
+        // Grew past the limit after it was sized: never send more than the policy allows.
+        return Err(format!(
+            "It is larger than the {} limit per file.",
+            format_bytes(limit)
+        ));
+    }
+    let mut body = serde_json::json!({ "name": f.name, "dataBase64": base64(&data) });
+    let mime = mime_of(&f.name);
+    if !mime.is_empty() {
+        body["mimeType"] = mime.into();
+    }
+    if let Some(src) = f.source() {
+        body["sourcePath"] = src.into();
+    }
+    Ok(body.to_string())
+}
+
 #[derive(Debug)]
 enum Reply {
+    /// A large file's request body, read on its thread.
+    Read(String, Result<String, String>),
     Policy(Option<Json>),
     Staged(String, Result<Json, EngineError>),
     Settle(Vec<String>, bool),
@@ -656,39 +684,38 @@ impl Tray {
                 continue;
             }
             let limit = self.policy.map_or(0, |p| p.bytes);
-            let Ok(data) = f.read_max(limit) else {
-                self.block_key(&key, "The file could not be read.");
-                continue;
-            };
-            if n64(data.len()) > limit {
-                // Grew past the limit after it was sized: never send more than the policy allows.
-                let why = format!(
-                    "It is larger than the {} limit per file.",
-                    format_bytes(limit)
-                );
-                self.block_key(&key, &why);
-                continue;
-            }
-            let mut body = serde_json::json!({ "name": f.name, "dataBase64": base64(&data) });
-            let mime = mime_of(&f.name);
-            if !mime.is_empty() {
-                body["mimeType"] = mime.into();
-            }
-            if let Some(src) = f.source() {
-                body["sourcePath"] = src.into();
-            }
             self.in_flight = Some(key.clone());
-            let inbox = Arc::clone(&self.inbox);
-            engine.call(
-                EngineCall::post("/api/attachments", body.to_string()),
-                Box::new(move |r| {
-                    let r = r.and_then(|b| {
-                        data_of(&b).ok_or_else(|| EngineError::Failed("no data".to_owned()))
-                    });
-                    push(&inbox, Reply::Staged(key, r));
-                }),
-            );
+            if f.size > THREAD_OVER {
+                let inbox = Arc::clone(&self.inbox);
+                std::thread::spawn(move || {
+                    push(&inbox, Reply::Read(key, stage_body(&f, limit)));
+                });
+            } else {
+                self.post(key, stage_body(&f, limit), engine);
+            }
         }
+    }
+
+    /// Sends a read file to the engine, or blocks its chip.
+    fn post(&mut self, key: String, body: Result<String, String>, engine: &dyn Engine) {
+        let body = match body {
+            Ok(b) => b,
+            Err(why) => {
+                self.in_flight = None;
+                self.block_key(&key, &why);
+                return;
+            }
+        };
+        let inbox = Arc::clone(&self.inbox);
+        engine.call(
+            EngineCall::post("/api/attachments", body),
+            Box::new(move |r| {
+                let r = r.and_then(|b| {
+                    data_of(&b).ok_or_else(|| EngineError::Failed("no data".to_owned()))
+                });
+                push(&inbox, Reply::Staged(key, r));
+            }),
+        );
     }
 
     fn block_key(&mut self, key: &str, reason: &str) {
@@ -724,6 +751,13 @@ impl Tray {
     fn land_all(&mut self, replies: Vec<Reply>, engine: &dyn Engine) {
         for r in replies {
             match r {
+                Reply::Read(key, body) => {
+                    if self.dropped.remove(&key) {
+                        self.in_flight = None;
+                    } else {
+                        self.post(key, body, engine);
+                    }
+                }
                 Reply::Policy(raw) => {
                     self.asking = false;
                     let p = AttachPolicy::effective(raw.as_ref());

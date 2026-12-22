@@ -615,6 +615,26 @@ fn file_grown_past_the_limit_is_blocked_not_read_whole() {
     assert!(eng.calls_to("/api/attachments").is_empty(), "nothing sent");
 }
 
+#[test]
+fn a_large_file_is_staged_from_its_own_thread() {
+    let eng = Eng::new(POLICY_ON);
+    let reqs = Requests::default();
+    let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &reqs, &eng);
+    let p = file(&tmp("large"), "big.txt", &vec![b'a'; 2 << 20]);
+    let picked = PickedFile::from_path(&p).expect("picked");
+    let mut tray = Tray::new();
+    tray.add(vec![picked], AddFrom::Files, ctx.engine());
+    for _ in 0..500 {
+        tray.drain(ctx.engine());
+        if tray.pending() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(tray.items()[0].view.state, ChipState::Ready);
+    assert_eq!(eng.calls_to("/api/attachments").len(), 1);
+}
+
 #[cfg(unix)]
 #[test]
 fn folder_walk_skips_symlinks() {
