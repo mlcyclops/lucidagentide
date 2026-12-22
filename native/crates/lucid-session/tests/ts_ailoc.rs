@@ -371,3 +371,29 @@ fn is_internal_uri_scheme_rules() {
     assert!(!is_internal_uri("1abc://x") && !is_internal_uri("://x") && !is_internal_uri("a:/x"));
     assert!(is_internal_uri("a+b.c-d://x"));
 }
+
+#[test]
+fn char_ailoc_nan_added_does_not_panic_the_sort() {
+    // `"added":"abc"` reads as NaN; std's sort may panic on a non-total comparator from 21 items.
+    let samples: Vec<AiLocSample> = (0..64)
+        .map(|i| AiLocSample {
+            id: format!("{i}"),
+            ts: 1.0,
+            model: format!("m{i}"),
+            identity: "i".into(),
+            identity_source: "email".into(),
+            repo: format!("r{i}"),
+            file_path: None,
+            tool: "edit".into(),
+            added: if i % 3 == 0 {
+                f64::NAN
+            } else {
+                f64::from((i * 37) % 11)
+            },
+            removed: 0.0,
+            session_id: None,
+        })
+        .collect();
+    let s = aggregate_ailoc(&samples, "2026-01-01T00:00:00.000Z");
+    assert!(s.is_some());
+}

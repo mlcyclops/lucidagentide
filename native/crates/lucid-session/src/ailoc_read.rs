@@ -213,17 +213,9 @@ pub fn aggregate_ailoc(samples: &[AiLocSample], now: &str) -> Option<AiLocSummar
         g.removed += s.removed;
         g.edits += 1;
     }
-    // JS sort comparator `b.added - a.added`: stable; NaN differences compare as equal.
-    by_model.sort_by(|a, b| {
-        (b.added - a.added)
-            .partial_cmp(&0.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    rows.sort_by(|a, b| {
-        (b.added - a.added)
-            .partial_cmp(&0.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    // JS sort comparator `b.added - a.added` (a bad line can make `added` NaN).
+    crate::util::js_sort_desc_by(&mut by_model, |m| m.added);
+    crate::util::js_sort_desc_by(&mut rows, |r| r.added);
     rows.truncate(50);
     let mut ids: Vec<String> = identities.into_iter().map(String::from).collect();
     ids.sort_by(|a, b| cmp_utf16(a, b));

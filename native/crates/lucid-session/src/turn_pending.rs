@@ -211,15 +211,7 @@ pub fn pending_snapshot(open: &OpenCalls, now: f64, cap: usize) -> Vec<PendingVi
             }
         })
         .collect();
-    // Stable insertion sort on the JS comparator `b - a` (a NaN result keeps the order). Not
-    // `sort_by`: a NaN comparator is not a total order and std may panic on it.
-    for i in 1..views.len() {
-        let mut j = i;
-        while j > 0 && views[j].elapsed_ms - views[j - 1].elapsed_ms > 0.0 {
-            views.swap(j - 1, j);
-            j -= 1;
-        }
-    }
+    crate::util::js_sort_desc_by(&mut views, |v| v.elapsed_ms);
     views.truncate(cap);
     views
 }

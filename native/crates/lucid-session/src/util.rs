@@ -91,12 +91,26 @@ pub fn js_num(x: f64) -> String {
     }
 }
 
-/// `$HOME` (then `USERPROFILE`); None when unset or empty, so no caller builds a relative path.
+/// `os.homedir()`: USERPROFILE on Windows (HOME from Git Bash or MSYS2 is ignored), `$HOME`
+/// elsewhere. None when unset or empty, so no caller builds a relative path.
 pub fn home_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
-        .map(Into::into)
+    #[cfg(windows)]
+    let h = std::env::home_dir();
+    #[cfg(not(windows))]
+    let h = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    h.filter(|h| !h.as_os_str().is_empty())
+}
+
+/// Stable sort on the JS comparator `key(b) - key(a)` (largest first; a NaN difference keeps the
+/// order). Insertion sort, not `sort_by`: a NaN comparator is not a total order and std may panic.
+pub fn js_sort_desc_by<T>(v: &mut [T], key: impl Fn(&T) -> f64) {
+    for i in 1..v.len() {
+        let mut j = i;
+        while j > 0 && key(&v[j]) - key(&v[j - 1]) > 0.0 {
+            v.swap(j - 1, j);
+            j -= 1;
+        }
+    }
 }
 
 /// JS `String(v)` for JSON values (`null` -> "null"; callers handle `??` themselves).
