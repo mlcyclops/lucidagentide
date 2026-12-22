@@ -1,0 +1,880 @@
+{
+  "roleOf": [
+    {
+      "name": "lucid-engine.exe",
+      "role": "engine"
+    },
+    {
+      "name": "LUCID-ENGINE",
+      "role": "engine"
+    },
+    {
+      "name": "omp",
+      "role": "agent (omp)"
+    },
+    {
+      "name": "bun.exe",
+      "role": "agent (omp)"
+    },
+    {
+      "name": "whisper-server-cuda",
+      "role": "speech (whisper)"
+    },
+    {
+      "name": "headroom.exe",
+      "role": "context proxy (headroom)"
+    },
+    {
+      "name": "python",
+      "role": "scanner"
+    },
+    {
+      "name": "pythonw.exe",
+      "role": "scanner"
+    },
+    {
+      "name": "python3",
+      "role": "scanner"
+    },
+    {
+      "name": "python3.12",
+      "role": "scanner"
+    },
+    {
+      "name": "python3.x",
+      "role": "helper"
+    },
+    {
+      "name": "python312",
+      "role": "helper"
+    },
+    {
+      "name": "node",
+      "role": "helper"
+    },
+    {
+      "name": "lucid-engine.exe.exe",
+      "role": "helper"
+    }
+  ],
+  "plans": [
+    {
+      "name": "no record",
+      "platform": "linux",
+      "selfPid": 1,
+      "rows": [],
+      "prev": null,
+      "plan": {
+        "engineVerdict": "no-record",
+        "targets": []
+      },
+      "strict": []
+    },
+    {
+      "name": "alive ours with tree",
+      "platform": "linux",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "lucid-engine",
+          "exe": null,
+          "command": "/opt/lucid-engine --x",
+          "startedAt": 1788429847000
+        },
+        {
+          "pid": 101,
+          "ppid": 100,
+          "name": "omp",
+          "exe": null,
+          "command": "/opt/omp",
+          "startedAt": 1788429848000
+        },
+        {
+          "pid": 102,
+          "ppid": 101,
+          "name": "python3.12",
+          "exe": null,
+          "command": "/opt/python3.12",
+          "startedAt": 1788429849000
+        },
+        {
+          "pid": 103,
+          "ppid": 100,
+          "name": "bun",
+          "exe": null,
+          "command": "/opt/bun",
+          "startedAt": 1788429835000
+        },
+        {
+          "pid": 104,
+          "ppid": 103,
+          "name": "whisper-server",
+          "exe": null,
+          "command": "/opt/whisper-server",
+          "startedAt": 1788429850000
+        },
+        {
+          "pid": 105,
+          "ppid": 100,
+          "name": "headroom",
+          "exe": null,
+          "command": "/opt/headroom",
+          "startedAt": null
+        },
+        {
+          "pid": 3,
+          "ppid": 100,
+          "name": "helper",
+          "exe": null,
+          "command": "/opt/helper",
+          "startedAt": 1788429851000
+        },
+        {
+          "pid": 900,
+          "ppid": 1,
+          "name": "electron",
+          "exe": null,
+          "command": "/opt/electron",
+          "startedAt": 1788429845000
+        },
+        {
+          "pid": 901,
+          "ppid": 900,
+          "name": "lucid-engine",
+          "exe": null,
+          "command": "/opt/lucid-engine",
+          "startedAt": 1788429845001
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "/opt/lucid-engine"
+      },
+      "plan": {
+        "engineVerdict": "alive-ours",
+        "targets": [
+          {
+            "pid": 100,
+            "ppid": 1,
+            "name": "lucid-engine",
+            "exe": null,
+            "command": "/opt/lucid-engine --x",
+            "startedAt": 1788429847000,
+            "role": "engine",
+            "why": "the previous run's engine (pid, image path and start time match the run ledger)"
+          },
+          {
+            "pid": 101,
+            "ppid": 100,
+            "name": "omp",
+            "exe": null,
+            "command": "/opt/omp",
+            "startedAt": 1788429848000,
+            "role": "agent (omp)",
+            "why": "descendant of pid 100"
+          },
+          {
+            "pid": 102,
+            "ppid": 101,
+            "name": "python3.12",
+            "exe": null,
+            "command": "/opt/python3.12",
+            "startedAt": 1788429849000,
+            "role": "scanner",
+            "why": "descendant of pid 100"
+          }
+        ]
+      },
+      "strict": [
+        101,
+        3,
+        102
+      ]
+    },
+    {
+      "name": "same second child on posix",
+      "platform": "linux",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "lucid-engine",
+          "exe": null,
+          "command": "/opt/lucid-engine",
+          "startedAt": 1788429845900
+        },
+        {
+          "pid": 101,
+          "ppid": 100,
+          "name": "omp",
+          "exe": null,
+          "command": "/opt/omp",
+          "startedAt": 1788429845100
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845900,
+        "exe": "/opt/lucid-engine"
+      },
+      "plan": {
+        "engineVerdict": "alive-ours",
+        "targets": [
+          {
+            "pid": 100,
+            "ppid": 1,
+            "name": "lucid-engine",
+            "exe": null,
+            "command": "/opt/lucid-engine",
+            "startedAt": 1788429845900,
+            "role": "engine",
+            "why": "the previous run's engine (pid, image path and start time match the run ledger)"
+          },
+          {
+            "pid": 101,
+            "ppid": 100,
+            "name": "omp",
+            "exe": null,
+            "command": "/opt/omp",
+            "startedAt": 1788429845100,
+            "role": "agent (omp)",
+            "why": "descendant of pid 100"
+          }
+        ]
+      },
+      "strict": [
+        101
+      ]
+    },
+    {
+      "name": "image prefix not a token",
+      "platform": "linux",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "lucid-engine",
+          "exe": null,
+          "command": "/opt/lucid-engine2 --x",
+          "startedAt": 1788429845000
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "/opt/lucid-engine"
+      },
+      "plan": {
+        "engineVerdict": "pid-reused",
+        "targets": []
+      },
+      "strict": []
+    },
+    {
+      "name": "start outside tolerance",
+      "platform": "linux",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "lucid-engine",
+          "exe": null,
+          "command": "/opt/lucid-engine",
+          "startedAt": 1788429850001
+        },
+        {
+          "pid": 150,
+          "ppid": 100,
+          "name": "omp",
+          "exe": null,
+          "command": "/opt/omp",
+          "startedAt": 1788429851000
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "/opt/lucid-engine"
+      },
+      "plan": {
+        "engineVerdict": "pid-reused",
+        "targets": []
+      },
+      "strict": [
+        150
+      ]
+    },
+    {
+      "name": "gone with orphans",
+      "platform": "win32",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 200,
+          "ppid": 100,
+          "name": "omp.exe",
+          "exe": "C:\\omp.exe",
+          "command": null,
+          "startedAt": 1788429845010
+        },
+        {
+          "pid": 201,
+          "ppid": 200,
+          "name": "bun.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429845020
+        },
+        {
+          "pid": 202,
+          "ppid": 100,
+          "name": "old.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429844999
+        },
+        {
+          "pid": 203,
+          "ppid": 100,
+          "name": "x.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": null
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "C:\\Lucid\\lucid-engine.exe"
+      },
+      "plan": {
+        "engineVerdict": "gone",
+        "targets": [
+          {
+            "pid": 200,
+            "ppid": 100,
+            "name": "omp.exe",
+            "exe": "C:\\omp.exe",
+            "command": null,
+            "startedAt": 1788429845010,
+            "role": "agent (omp)",
+            "why": "orphaned child of the previous run's engine (pid 100), created after it started"
+          },
+          {
+            "pid": 201,
+            "ppid": 200,
+            "name": "bun.exe",
+            "exe": null,
+            "command": null,
+            "startedAt": 1788429845020,
+            "role": "agent (omp)",
+            "why": "descendant of pid 200"
+          }
+        ]
+      },
+      "strict": [
+        201
+      ]
+    },
+    {
+      "name": "win32 case-insensitive image",
+      "platform": "win32",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "LUCID-ENGINE.EXE",
+          "exe": "c:/lucid/LUCID-ENGINE.exe",
+          "command": null,
+          "startedAt": 1788429849999
+        },
+        {
+          "pid": 101,
+          "ppid": 100,
+          "name": "omp.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429849999
+        },
+        {
+          "pid": 102,
+          "ppid": 100,
+          "name": "pythonw.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429849998
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "C:\\Lucid\\lucid-engine.exe"
+      },
+      "plan": {
+        "engineVerdict": "alive-ours",
+        "targets": [
+          {
+            "pid": 100,
+            "ppid": 1,
+            "name": "LUCID-ENGINE.EXE",
+            "exe": "c:/lucid/LUCID-ENGINE.exe",
+            "command": null,
+            "startedAt": 1788429849999,
+            "role": "engine",
+            "why": "the previous run's engine (pid, image path and start time match the run ledger)"
+          },
+          {
+            "pid": 101,
+            "ppid": 100,
+            "name": "omp.exe",
+            "exe": null,
+            "command": null,
+            "startedAt": 1788429849999,
+            "role": "agent (omp)",
+            "why": "descendant of pid 100"
+          }
+        ]
+      },
+      "strict": [
+        101
+      ]
+    },
+    {
+      "name": "pid reused, orphans before stranger",
+      "platform": "win32",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "notepad.exe",
+          "exe": "C:\\notepad.exe",
+          "command": null,
+          "startedAt": 1788429895000
+        },
+        {
+          "pid": 300,
+          "ppid": 100,
+          "name": "omp.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429845100
+        },
+        {
+          "pid": 301,
+          "ppid": 100,
+          "name": "child-of-stranger.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429905000
+        },
+        {
+          "pid": 302,
+          "ppid": 300,
+          "name": "bun.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429845200
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "C:\\Lucid\\lucid-engine.exe"
+      },
+      "plan": {
+        "engineVerdict": "pid-reused",
+        "targets": [
+          {
+            "pid": 300,
+            "ppid": 100,
+            "name": "omp.exe",
+            "exe": null,
+            "command": null,
+            "startedAt": 1788429845100,
+            "role": "agent (omp)",
+            "why": "orphaned child of the previous run's engine (pid 100), created after it started"
+          },
+          {
+            "pid": 302,
+            "ppid": 300,
+            "name": "bun.exe",
+            "exe": null,
+            "command": null,
+            "startedAt": 1788429845200,
+            "role": "agent (omp)",
+            "why": "descendant of pid 300"
+          }
+        ]
+      },
+      "strict": [
+        301
+      ]
+    },
+    {
+      "name": "pid reused by holder without start",
+      "platform": "win32",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "notepad.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": null
+        },
+        {
+          "pid": 300,
+          "ppid": 100,
+          "name": "omp.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429845100
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "C:\\Lucid\\lucid-engine.exe"
+      },
+      "plan": {
+        "engineVerdict": "pid-reused",
+        "targets": []
+      },
+      "strict": []
+    },
+    {
+      "name": "self tree excluded and low pids",
+      "platform": "linux",
+      "selfPid": 50,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "lucid-engine",
+          "exe": null,
+          "command": "/opt/lucid-engine",
+          "startedAt": 1788429845000
+        },
+        {
+          "pid": 50,
+          "ppid": 100,
+          "name": "electron",
+          "exe": null,
+          "command": "/opt/electron",
+          "startedAt": 1788429846000
+        },
+        {
+          "pid": 51,
+          "ppid": 50,
+          "name": "omp",
+          "exe": null,
+          "command": "/opt/omp",
+          "startedAt": 1788429847000
+        },
+        {
+          "pid": 4,
+          "ppid": 100,
+          "name": "sys",
+          "exe": null,
+          "command": "/opt/sys",
+          "startedAt": 1788429846000
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "/opt/lucid-engine"
+      },
+      "plan": {
+        "engineVerdict": "alive-ours",
+        "targets": [
+          {
+            "pid": 100,
+            "ppid": 1,
+            "name": "lucid-engine",
+            "exe": null,
+            "command": "/opt/lucid-engine",
+            "startedAt": 1788429845000,
+            "role": "engine",
+            "why": "the previous run's engine (pid, image path and start time match the run ledger)"
+          }
+        ]
+      },
+      "strict": [
+        50,
+        4,
+        51
+      ]
+    },
+    {
+      "name": "posix exe column exact",
+      "platform": "darwin",
+      "selfPid": 900,
+      "rows": [
+        {
+          "pid": 100,
+          "ppid": 1,
+          "name": "lucid-engine",
+          "exe": "/opt/lucid-engine",
+          "command": "/other",
+          "startedAt": 1788429845000
+        }
+      ],
+      "prev": {
+        "pid": 100,
+        "startedAt": 1788429845000,
+        "exe": "/opt/lucid-engine"
+      },
+      "plan": {
+        "engineVerdict": "alive-ours",
+        "targets": [
+          {
+            "pid": 100,
+            "ppid": 1,
+            "name": "lucid-engine",
+            "exe": "/opt/lucid-engine",
+            "command": "/other",
+            "startedAt": 1788429845000,
+            "role": "engine",
+            "why": "the previous run's engine (pid, image path and start time match the run ledger)"
+          }
+        ]
+      },
+      "strict": []
+    }
+  ],
+  "record": [
+    {
+      "platform": "win32",
+      "pid": 5,
+      "row": {
+        "pid": 5,
+        "ppid": 1,
+        "name": "e",
+        "exe": "C:\\e.exe",
+        "command": "/opt/e",
+        "startedAt": 1234
+      },
+      "cmd": "C:\\cmd.exe",
+      "at": 99,
+      "record": {
+        "pid": 5,
+        "startedAt": 1234,
+        "exe": "C:\\e.exe"
+      }
+    },
+    {
+      "platform": "win32",
+      "pid": 5,
+      "row": null,
+      "cmd": "C:\\cmd.exe",
+      "at": 99,
+      "record": {
+        "pid": 5,
+        "startedAt": 99,
+        "exe": "C:\\cmd.exe"
+      }
+    },
+    {
+      "platform": "linux",
+      "pid": 5,
+      "row": {
+        "pid": 5,
+        "ppid": 1,
+        "name": "e",
+        "exe": "/e",
+        "command": "/opt/e",
+        "startedAt": null
+      },
+      "cmd": "/bun",
+      "at": 99,
+      "record": {
+        "pid": 5,
+        "startedAt": 99,
+        "exe": "/bun"
+      }
+    }
+  ],
+  "listSpec": [
+    {
+      "platform": "linux",
+      "pid": null,
+      "spec": {
+        "cmd": "ps",
+        "args": [
+          "-e",
+          "-o",
+          "pid=,ppid=,lstart=,args="
+        ],
+        "env": {
+          "LC_ALL": "C"
+        }
+      }
+    },
+    {
+      "platform": "darwin",
+      "pid": 42,
+      "spec": {
+        "cmd": "ps",
+        "args": [
+          "-p",
+          "42",
+          "-o",
+          "pid=,ppid=,lstart=,args="
+        ],
+        "env": {
+          "LC_ALL": "C"
+        }
+      }
+    },
+    {
+      "platform": "win32",
+      "pid": null,
+      "spec": {
+        "cmd": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$ErrorActionPreference = 'SilentlyContinue'; Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; pp = $_.ParentProcessId; n = $_.Name; x = $_.ExecutablePath; t = [long](($_.KernelModeTime + $_.UserModeTime) / 10000); b = [long]($_.ReadTransferCount + $_.WriteTransferCount + $_.OtherTransferCount); c = $(if ($_.CreationDate) { ([DateTimeOffset]($_.CreationDate)).ToUnixTimeMilliseconds() } else { $null }) } } | ConvertTo-Json -Compress"
+        ]
+      }
+    },
+    {
+      "platform": "win32",
+      "pid": 42,
+      "spec": {
+        "cmd": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "args": [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$ErrorActionPreference = 'SilentlyContinue'; Get-CimInstance Win32_Process -Filter 'ProcessId=42' | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; pp = $_.ParentProcessId; n = $_.Name; x = $_.ExecutablePath; t = [long](($_.KernelModeTime + $_.UserModeTime) / 10000); b = [long]($_.ReadTransferCount + $_.WriteTransferCount + $_.OtherTransferCount); c = $(if ($_.CreationDate) { ([DateTimeOffset]($_.CreationDate)).ToUnixTimeMilliseconds() } else { $null }) } } | ConvertTo-Json -Compress"
+        ]
+      }
+    }
+  ],
+  "parse": [
+    {
+      "platform": "linux",
+      "stdout": "  4242     1 Wed Sep  3 10:04:05 2026 /opt/Lucid Agent/bin/lucid-engine --x\n   12     4 Thu Feb 29 23:59:59 2024 bun\n   13     4 Thu Foo 29 23:59:59 2024 bun\n   14     4 Thu Feb 31 00:00:00 2024 C:\\a\\b.exe  x\ngarbage line\n   15     4 Mon Jan  1 25:61:61 2024 /x\n",
+      "rows": [
+        {
+          "pid": 4242,
+          "ppid": 1,
+          "name": "Lucid",
+          "exe": null,
+          "command": "/opt/Lucid Agent/bin/lucid-engine --x",
+          "startedAt": 1788429845000
+        },
+        {
+          "pid": 12,
+          "ppid": 4,
+          "name": "bun",
+          "exe": null,
+          "command": "bun",
+          "startedAt": 1709251199000
+        },
+        {
+          "pid": 13,
+          "ppid": 4,
+          "name": "bun",
+          "exe": null,
+          "command": "bun",
+          "startedAt": null
+        },
+        {
+          "pid": 14,
+          "ppid": 4,
+          "name": "b.exe",
+          "exe": null,
+          "command": "C:\\a\\b.exe  x",
+          "startedAt": 1709337600000
+        },
+        {
+          "pid": 15,
+          "ppid": 4,
+          "name": "x",
+          "exe": null,
+          "command": "/x",
+          "startedAt": 1704160921000
+        }
+      ]
+    },
+    {
+      "platform": "win32",
+      "stdout": "[{\"p\":4,\"pp\":0,\"n\":\"System\",\"x\":null,\"c\":null},{\"p\":9,\"pp\":4,\"n\":\"x.exe\",\"x\":\"\",\"c\":1788429845000,\"t\":12,\"b\":0},{\"p\":\"10\",\"pp\":1},{\"p\":11,\"pp\":1,\"n\":5,\"x\":\"C:\\\\y.exe\",\"c\":-1,\"t\":-1,\"b\":7.5},null,3]",
+      "rows": [
+        {
+          "pid": 4,
+          "ppid": 0,
+          "name": "System",
+          "exe": null,
+          "command": null,
+          "startedAt": null
+        },
+        {
+          "pid": 9,
+          "ppid": 4,
+          "name": "x.exe",
+          "exe": null,
+          "command": null,
+          "startedAt": 1788429845000,
+          "cpuMs": 12,
+          "ioBytes": 0
+        },
+        {
+          "pid": 11,
+          "ppid": 1,
+          "name": "",
+          "exe": "C:\\y.exe",
+          "command": null,
+          "startedAt": null,
+          "ioBytes": 7.5
+        }
+      ]
+    },
+    {
+      "platform": "win32",
+      "stdout": "{",
+      "rows": []
+    },
+    {
+      "platform": "linux",
+      "stdout": "  ",
+      "rows": []
+    },
+    {
+      "platform": "win32",
+      "stdout": "{\"p\":1,\"pp\":0,\"n\":\"a\",\"c\":5}",
+      "rows": [
+        {
+          "pid": 1,
+          "ppid": 0,
+          "name": "a",
+          "exe": null,
+          "command": null,
+          "startedAt": 5
+        }
+      ]
+    }
+  ],
+  "taskkill": [
+    "/F",
+    "/PID",
+    "1",
+    "/PID",
+    "22",
+    "/PID",
+    "333"
+  ]
+}
