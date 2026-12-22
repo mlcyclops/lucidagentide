@@ -1,5 +1,5 @@
 //! Differential check: every case in fixtures/differential.json was produced by the original TS
-//! (regenerate with `bun crates/lucid-session/diff/gen.ts` from the repo root). The Rust port must
+//! (regenerate with `bun native/crates/lucid-session/diff/gen.ts` from the repo root). The Rust port must
 //! produce the same output. Not differentially checkable (see PORTING.md): chat_gate (threads),
 //! chat_stream Response/AbortSignal, real-HOME paths, the wall-clock `at` stamps, Snowflake ids.
 mod common;
@@ -15,7 +15,7 @@ fn fixture() -> Map<String, Value> {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/differential.json"
     ))
-    .expect("fixture (run bun crates/lucid-session/diff/gen.ts)");
+    .expect("fixture (run bun native/crates/lucid-session/diff/gen.ts)");
     serde_json::from_str::<Value>(&raw)
         .unwrap()
         .as_object()

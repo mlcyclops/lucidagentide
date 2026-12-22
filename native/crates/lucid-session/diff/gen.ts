@@ -1,12 +1,12 @@
 // Differential fixture generator: runs the original desktop/*.ts modules and records inputs and outputs.
-// Regenerate from the repo root: bun crates/lucid-session/diff/gen.ts
+// Regenerate from the repo root: bun native/crates/lucid-session/diff/gen.ts
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, "..", "..", "..");
+const root = join(here, "..", "..", "..", "..");
 const d = (m: string) => join(root, "desktop", m);
 
 // chat_bg reads homedir() at import time and Bun caches it at startup, so re-exec with HOME pointed at a scratch dir.
