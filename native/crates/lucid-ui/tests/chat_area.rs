@@ -157,7 +157,7 @@ fn stop_then_late_reply_adds_no_turn() {
 }
 
 #[test]
-fn enter_while_running_leaves_text_unchanged() {
+fn enter_while_running_stages_the_prompt() {
     let engine = FakeEngine::default();
     let calls = Arc::clone(&engine.calls);
     let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
@@ -167,7 +167,11 @@ fn enter_while_running_leaves_text_unchanged() {
     h.key_press(Key::Enter);
     h.run();
     let value = h.get_by_role(Role::MultilineTextInput).value();
-    assert_eq!(value.as_deref(), Some("more"));
+    assert_eq!(value.as_deref(), Some(""));
+    assert!(
+        h.query_by_label("next turn").is_some(),
+        "staged above the composer"
+    );
     assert_eq!(calls.lock().expect("calls lock").len(), 1, "nothing sent");
 }
 
