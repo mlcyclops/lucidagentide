@@ -177,7 +177,9 @@ fn lane_states_show_as_the_engine_reports_them() {
     h.get_by_label("Waiting for api-server to finish with src/routes/users.ts");
     // FLEET-877: an open call gone flat is named in the quiet default.
     h.get_by_label("waiting on bash for 2 m");
-    h.get_by_label("last signal 2 m 40 s ago");
+    // Quiet detail hides the progress line and the signal (`.lane-progress.quiet`).
+    assert!(h.query_by_label_contains("last signal").is_none());
+    assert!(h.query_by_label_contains("step 2").is_none());
     // FLEET-080: a dead process shows the red pill and the restart.
     h.get_by_label("process exited");
     h.get_by_label("Restart this agent");
