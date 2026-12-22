@@ -30258,3 +30258,18 @@ Relates to ADR-R001.
 **Consequences.** One web view and the vendored Monaco remain in the Rust app, with the content security policy and worker setup of today. The editor theme lives in two places (Monaco themes and the syntect palette) that must be kept in step. ADR-R002's Linux and untested-OS limits apply to the IDE panel too.
 
 Relates to ADR-R001 and ADR-R002.
+
+## ADR-R003: UI views are egui native views, no embedded browser
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Relates:** ADR-R001, ADR-R002
+
+### Context
+
+The port plan says UI views are egui native views (ADR-R002), not embedded browser views, and `lucid-vault`'s port is a pure Rust module with no UI.
+
+### Decision
+
+- **Views are egui native views, not embedded browser views.**
+- **`lucid-vault` is a pure Rust module, no UI.**
