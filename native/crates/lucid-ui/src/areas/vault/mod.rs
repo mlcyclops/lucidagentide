@@ -1,9 +1,12 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `vault` area. Not ported yet: shows the shared "not ported yet" state.
-//!
-//! Its port unit replaces [`area`] with its own [`Area`] and owns this folder.
+//! The `vault` area. [`view`] is the pure layer of the Settings "Credential vault" card
+//! (`desktop/renderer/vault_settings_view.ts`): list shape, parser and texts. The card itself is not
+//! drawn yet, so [`area`] still shows the shared "not ported yet" state.
+
+mod json;
+pub mod view;
 
 use super::{Area, AreaId, NotPorted};
 

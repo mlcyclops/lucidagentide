@@ -1,0 +1,55 @@
+# vault area: porting notes
+
+Source (read-only, the specification): `desktop/renderer/vault_settings_view.ts`, `vault_settings.ts`,
+`vault_env_view.ts`, `vault_env_panel.ts`, `vault_dest_card.ts`, `vault_dest_ui.ts`, `secret_intake.ts`,
+their `*.test.ts`, and the `/api/vault/*` and `/api/secret-requests*` routes in `desktop/dev.ts`.
+
+Rows come from `docs/parity/inventory.md` on `origin/parity/inventory` (PR #921). A row is taken when its
+Electron location is one of the files above, or it describes a screen those files draw.
+
+## Chain
+
+| PR | Screen | Rows | Count |
+|---|---|---|---|
+| 1 | Credential vault card: status, list, rotate, remove, backup, restore | SETTINGS-563, 564, 566 to 600, 602 to 612; SHELL-074 | 49 |
+| 2 | Import from .env card and the one-time offer | SETTINGS-661, 663 to 680, 683 to 687, 690, 691 | 26 |
+| 3 | Vault destinations (Enterprise) card | SETTINGS-620, 622 to 636, 638 to 643, 645 to 658 | 36 |
+| 4 | Agent secret request dialog (`request_secret`) | SETTINGS-132 to 143, 146, 148 to 155, 157, 158; APPA-360, APPA-383, APPD-640 | 26 |
+
+Taken: 137 rows. Inventory ids skip some numbers (SETTINGS-156, 601, 613 and others do not exist).
+
+## Not taken (another owner)
+
+- APPC-188 (the .env offer as wired in app.ts) closes together with SETTINGS-690 in PR 2.
+- Settings search keywords (SETTINGS-565, 621, 662) and the Overview tile (SETTINGS-615 to 619): the
+  `settings` area owns the search index and the Overview.
+- Engine behaviors with no window surface (SETTINGS-144, 145, 147, 614, 637, 644, 659, 660): the engine
+  stays TypeScript; the Rust UI shows what it reports.
+- Vault rows wired from other screens (provider keys, whitelist credentials, git tokens, Meeting Hub,
+  Figma): those screens' areas (`providers`, `settings`, `repo_git`, `remote`, `design`).
+
+## Quirks kept
+
+Filled in per PR below as each screen lands.
+
+### PR 1: Credential vault card
+
+- Dates render in UTC (`Dec 21, 2026`); the original's `toLocaleDateString` uses local time, so a
+  time near midnight can show the neighboring day. A missing or non-positive time shows the
+  original's en dash; a time past 8.64e15 ms shows `Invalid Date`, as the original does.
+- Remove asks with an inline confirm row under the entry (Cancel, Remove), not a toast: the kit's
+  toasts have no action buttons. The texts are the original's.
+- Toasts drop their `OK` action button for the same reason; they fade on the original timeouts.
+- No native file dialog exists (SHELL-074, SETTINGS-597 partial): Back up now writes to a path field
+  that defaults to `~/lucid-vault-YYYY-MM-DD.lucidvault` (UTC date; empty means the engine's file
+  name in the home folder), created 0600 on unix. Restore reads a typed path instead of a picker.
+  `rfd` is the dependency candidate for the real dialogs.
+- Field placeholders show as a label column beside each field: the kit's `text_field` and
+  `secret_field` take no hint text.
+- A reply that is not a `{ok,data}`/`{ok:false,error}` envelope reads "the engine answered with
+  something this build cannot read"; the original names the HTTP status, which an `Engine` reply
+  does not carry. `EngineError::Failed(why)` shows `why`; `NotStarted` shows the original's "the
+  engine could not be reached".
+- JSON is read by a small private reader (`json.rs`): `lucid-ui` does not depend on `serde_json`.
+- No icons on buttons or notes (the original draws shield, refresh, close, download glyphs).
+- Restore clears its passphrase when the request is sent, not when the reply lands; same end state.
