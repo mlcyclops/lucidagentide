@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Round 2 characterization: lossy UTF-8 reads, empty HOME, JS number formatting.
+#![expect(
+    clippy::assert_is_empty,
+    reason = "assertions kept verbatim from the TS tests"
+)]
 mod common;
 use common::TempDir;
 use lucid_session::ailoc_read::{ailoc_log_path, read_ailoc_samples};
@@ -27,7 +31,7 @@ fn torn_multibyte_last_line_keeps_earlier_samples() {
 #[test]
 fn chat_bg_torn_utf8_is_lossy_and_opacity_one_has_no_fraction() {
     let d = TempDir::new("bg");
-    save_chat_bg_in(
+    let _ = save_chat_bg_in(
         d.path(),
         &ChatBgPatch {
             image: Some("x".into()),
@@ -53,11 +57,12 @@ fn chat_bg_torn_utf8_is_lossy_and_opacity_one_has_no_fraction() {
 #[test]
 fn empty_home_never_yields_relative_paths() {
     // Single test mutating env: no other test in this binary reads HOME.
-    unsafe {
-        std::env::set_var("HOME", "");
-        std::env::remove_var("USERPROFILE");
-        std::env::remove_var("LUCID_STEPS_DIR");
-    }
+    // SAFETY: the only test in this binary that touches the env (see above).
+    unsafe { std::env::set_var("HOME", "") };
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("USERPROFILE") };
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("LUCID_STEPS_DIR") };
     assert!(ailoc_log_path().is_none());
     assert!(read_ailoc_samples(None).is_empty());
     assert_eq!(load_chat_bg().image, "");

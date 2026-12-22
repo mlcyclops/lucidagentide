@@ -1,13 +1,16 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/tool_failure.ts: honest chip text for a failed or rejected tool call.
+//! Port of `desktop/tool_failure.ts`: honest chip text for a failed or rejected tool call.
 use crate::util::{collapse_ws, is_js_ws, js_trim, slice_utf16};
 use serde_json::Value;
 
+/// Chip outcome for a failed or rejected tool call.
 #[derive(Debug, PartialEq)]
 pub struct ToolFailure {
+    /// True when the tool ran and failed, false when it never ran.
     pub did_run: bool,
+    /// Human-readable reason shown on the chip.
     pub reason: String,
 }
 
@@ -58,11 +61,13 @@ fn message_parts(u: &Value) -> Vec<String> {
     parts
 }
 
+/// One-line failure message, whitespace collapsed, capped at 160 UTF-16 units.
 pub fn tool_failure_message(u: &Value) -> String {
     let joined = message_parts(u).join(" ");
     slice_utf16(js_trim(&collapse_ws(&joined)), 160).to_string()
 }
 
+/// Multi-line failure detail, trailing whitespace trimmed per line, capped at 2000 UTF-16 units.
 pub fn tool_failure_detail(u: &Value) -> String {
     let joined = message_parts(u)
         .join("\n")
@@ -75,6 +80,7 @@ pub fn tool_failure_detail(u: &Value) -> String {
     slice_utf16(js_trim(&lines.join("\n")), 2000).to_string()
 }
 
+/// The command the failed tool call ran, capped at 400 UTF-16 units, or empty.
 pub fn tool_failure_command(u: &Value) -> String {
     if !is_record(u) {
         return String::new();
@@ -98,6 +104,7 @@ pub fn tool_failure_command(u: &Value) -> String {
     String::new()
 }
 
+/// Whether the tool ran, plus the chip reason text.
 pub fn tool_failure_reason(u: &Value) -> ToolFailure {
     let did_run = is_record(u) && u.get("status").and_then(Value::as_str) == Some("failed");
     let msg = tool_failure_message(u);

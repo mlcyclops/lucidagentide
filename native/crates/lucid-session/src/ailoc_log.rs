@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/ailoc_log.ts: the GUI-owned, lock-free AI-LOC ledger mirrors completed successful
+//! Port of `desktop/ailoc_log.ts`: the GUI-owned, lock-free AI-LOC ledger mirrors completed successful
 //! mutations for the dashboard. Only paths, attribution, and authoritative line counts are persisted,
 //! never authored code.
 use crate::ailoc_read::{AiLocSample, ailoc_log_path};
@@ -14,14 +14,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// A completed mutation with counts established by the capture tracker.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AiLocCapture {
+    /// Model that made the change.
     pub model: String,
+    /// Attributed author identity.
     pub identity: String,
+    /// Where the identity came from.
     pub identity_source: String,
+    /// Repository the change landed in.
     pub repo: String,
+    /// Changed file path, if known.
     pub file_path: Option<String>,
+    /// Tool that made the mutation.
     pub tool: String,
+    /// Lines added.
     pub added: f64,
+    /// Lines removed.
     pub removed: f64,
+    /// Owning session id, if any.
     pub session_id: Option<String>,
 }
 
@@ -72,13 +81,23 @@ pub fn record_ailoc(c: &AiLocCapture, log_path: Option<&Path>) -> Option<AiLocSa
     {
         return None;
     }
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()?
-        .as_millis() as u64;
+    // Saturate: a clock past u64 milliseconds is unreachable in practice.
+    let ts = u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX);
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "JS Date.now() is an f64; epoch millis stay below 2^53"
+    )]
+    let ts_f = ts as f64;
     let sample = AiLocSample {
         id: snowflake_next(),
-        ts: ts as f64,
+        ts: ts_f,
         model: or_default(&c.model, "unknown"),
         identity: or_default(&c.identity, "unknown"),
         identity_source: or_default(&c.identity_source, "unknown"),
@@ -105,20 +124,25 @@ pub fn record_ailoc(c: &AiLocCapture, log_path: Option<&Path>) -> Option<AiLocSa
         sample.file_path.as_deref().map_or(Value::Null, Value::from),
     );
     o.insert("tool".into(), Value::from(sample.tool.as_str()));
-    o.insert("added".into(), Value::from(added as i64));
-    o.insert("removed".into(), Value::from(removed as i64));
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "added/removed are checked safe integers above, so the cast is exact"
+    )]
+    let (added_i, removed_i) = (added as i64, removed as i64);
+    o.insert("added".into(), Value::from(added_i));
+    o.insert("removed".into(), Value::from(removed_i));
     if let Some(s) = &sample.session_id {
         o.insert("sessionId".into(), Value::from(s.as_str()));
     }
     let mut line = Value::Object(o).to_string();
     line.push('\n');
     let default_path;
-    let path = match log_path {
-        Some(p) => p,
-        None => {
-            default_path = ailoc_log_path()?;
-            &default_path
-        }
+    let path = if let Some(p) = log_path {
+        p
+    } else {
+        default_path = ailoc_log_path()?;
+        &default_path
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).ok()?;

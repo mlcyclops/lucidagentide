@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/subagent_activity.ts (P-TASK.5, ADR-0180): live subagent activity for the
+//! Port of `desktop/subagent_activity.ts` (P-TASK.5, ADR-0180): live subagent activity for the
 //! delegation card, read from omp's per-subtask transcripts in the parent session's artifacts dir.
 //! Read-only, path-confined, corrupt-tolerant, bounded.
 use crate::util::{
@@ -9,15 +9,28 @@ use crate::util::{
 };
 use serde_json::Value;
 
+/// Filesystem access used to read subtask transcripts; swappable for tests.
 pub trait SubagentIo {
+    /// Whether the path exists.
     fn exists(&self, p: &str) -> bool;
+    /// Read the file as UTF-8 text.
+    ///
+    /// # Errors
+    /// Returns the I/O error when the file cannot be read.
     fn read_text(&self, p: &str) -> std::io::Result<String>;
+    /// List the entry names of a directory, sorted.
+    ///
+    /// # Errors
+    /// Returns the I/O error when the directory cannot be read.
     fn list(&self, dir: &str) -> std::io::Result<Vec<String>>;
+    /// Modification time in epoch milliseconds, or 0 when unknown.
     fn mtime(&self, p: &str) -> f64;
+    /// File size in bytes, or 0 when unknown.
     fn size(&self, p: &str) -> u64;
 }
 
 /// `SubagentIo` over `std::fs`, mirroring Node's `existsSync`/`readFileSync(utf8)`/`readdirSync`/`statSync`.
+#[derive(Debug)]
 pub struct RealIo;
 
 impl SubagentIo for RealIo {
@@ -40,6 +53,11 @@ impl SubagentIo for RealIo {
         out.sort(); // libuv scandir sorts with strcmp
         Ok(out)
     }
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "mirrors JS number mtimeMs; seconds since epoch fit f64 exactly in practice"
+    )]
     fn mtime(&self, p: &str) -> f64 {
         let Ok(t) = std::fs::metadata(p).and_then(|m| m.modified()) else {
             return 0.0;
@@ -52,18 +70,27 @@ impl SubagentIo for RealIo {
         }
     }
     fn size(&self, p: &str) -> u64 {
-        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+        std::fs::metadata(p).map_or(0, |m| m.len())
     }
 }
 
+/// Kind of one activity step.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TS step kinds; adding non_exhaustive changes the pub API"
+)]
 pub enum StepKind {
+    /// Model reasoning.
     Thinking,
+    /// A tool call.
     Tool,
+    /// Assistant text.
     Text,
 }
 
 impl StepKind {
+    /// The TS string form of the kind.
     pub fn as_str(self) -> &'static str {
         match self {
             StepKind::Thinking => "thinking",
@@ -73,40 +100,63 @@ impl StepKind {
     }
 }
 
+/// One step of subagent activity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubagentStep {
+    /// Step kind.
     pub kind: StepKind,
+    /// Tool name for a tool step.
     pub tool: Option<String>,
+    /// Display label, capped.
     pub label: String,
 }
 
+/// Activity view of one subagent run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubagentRun {
+    /// Subtask name.
     pub name: String,
+    /// Whether the run finished.
     pub done: bool,
+    /// Last write time in epoch milliseconds.
     pub last_at: f64,
+    /// Start time in epoch milliseconds.
     pub started_at: f64,
+    /// End time in epoch milliseconds.
     pub ended_at: f64,
+    /// Trimmed assignment text.
     pub assignment: String,
+    /// Model id, when recorded.
     pub model: Option<String>,
+    /// Number of tool calls.
     pub tools: usize,
+    /// Most recent steps, bounded.
     pub steps: Vec<SubagentStep>,
 }
 
+/// Parsed contents of one subtask transcript.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedTranscript {
+    /// Trimmed assignment text.
     pub assignment: String,
+    /// Model id, when recorded.
     pub model: Option<String>,
+    /// Number of tool calls.
     pub tools: usize,
+    /// Most recent steps, bounded.
     pub steps: Vec<SubagentStep>,
 }
 
+/// Liveness summary of the subtask transcripts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pulse {
+    /// Latest transcript write time in epoch milliseconds.
     pub last_write_at: f64,
+    /// Number of live runs.
     pub live: usize,
 }
 
+/// Maximum steps kept per run.
 pub const STEP_CAP: usize = 12;
 const LABEL_CAP: usize = 180;
 const ASSIGN_CAP: usize = 240;
@@ -243,6 +293,8 @@ fn trim_assignment(text: &str) -> String {
 }
 
 /// Parse one subtask transcript into the bounded activity view. Corrupt-tolerant per line.
+///
+/// # Panics
 /// Panics where the TS throws (a `null` JSON line; a non-string truthy assignment `text`); use
 /// [`try_parse_subagent_transcript`] for the non-panicking form.
 pub fn parse_subagent_transcript(jsonl: &str, max_steps: usize) -> ParsedTranscript {
@@ -440,7 +492,9 @@ pub fn list_subagent_runs(session_file: Option<&str>, io: &dyn SubagentIo) -> Ve
         };
         let started_at = transcript_started_at(&full); // before the tail cut: the header is at the top
         let mut text = full.as_str();
-        if io.size(&file) > TAIL_BYTES as u64 && len_utf16(text) > TAIL_BYTES {
+        if io.size(&file) > u64::try_from(TAIL_BYTES).unwrap_or(u64::MAX)
+            && len_utf16(text) > TAIL_BYTES
+        {
             text = tail_utf16(text, TAIL_BYTES);
             text = text.find('\n').map_or(text, |i| &text[i + 1..]);
         }
@@ -492,6 +546,11 @@ pub fn read_subagent_result(
 /// `Date.parse` for ISO 8601 forms only: `[+-YY]YYYY[-MM[-DD]]` (UTC) and
 /// `...THH:MM[:SS[.f+]](Z|+hh:mm|-hh:mm)`. Local-time forms (no offset on a date-time) and every
 /// non-ISO format return None (TS would give a local-time or implementation-specific value).
+#[expect(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "compact date arithmetic port; names follow the civil-from-days algorithm"
+)]
 fn date_parse(s: &str) -> Option<f64> {
     let b = s.as_bytes();
     let mut i = 0usize;
@@ -539,7 +598,10 @@ fn date_parse(s: &str) -> Option<f64> {
         30,
         31,
     ];
-    if !(1..=12).contains(&month) || day < 1 || day > dim[(month - 1) as usize] {
+    if !(1..=12).contains(&month) {
+        return None;
+    }
+    if day < 1 || day > dim[usize::try_from(month - 1).ok()?] {
         return None;
     }
     let (mut h, mut mi, mut sec, mut ms, mut off) = (0i64, 0i64, 0i64, 0i64, 0i64);
@@ -604,6 +666,11 @@ fn date_parse(s: &str) -> Option<f64> {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "JS Date time value is a number; result is range-checked to 8.64e15 below"
+    )]
     let t = (days * 86_400_000 + h * 3_600_000 + mi * 60_000 + sec * 1000 + ms - off) as f64;
     (t.abs() <= 8.64e15).then_some(t)
 }

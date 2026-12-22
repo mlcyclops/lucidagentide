@@ -1,3 +1,4 @@
+//! Tests ported from the TS `tool_failure` suite.
 use lucid_session::tool_failure::*;
 use serde_json::json;
 

@@ -1,3 +1,4 @@
+//! Tests ported from the TS `turn_pending` suite.
 use lucid_session::turn_pending::*;
 use serde_json::json;
 
@@ -47,7 +48,7 @@ fn ts_turn_pending_parse_task_call_a_batch_reads_each_items_own_agent_name_and_t
             },
             TaskCallItem {
                 agent: "task".into(),
-                name: "".into(),
+                name: String::new(),
                 task: "fix it".into()
             },
         ]

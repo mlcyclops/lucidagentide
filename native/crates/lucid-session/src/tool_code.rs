@@ -1,18 +1,25 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/tool_code.ts: authored code carried by tool previews.
+//! Port of `desktop/tool_code.ts`: authored code carried by tool previews.
 use crate::util::{is_js_ws, js_string, slice_utf16};
 use serde_json::Value;
 
+/// Default cap, in UTF-16 units, for [`tool_code`].
 pub const TOOL_CODE_CAP: usize = 64 * 1024;
 
+/// Code authored by a tool call.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ToolCode {
+    /// Resolved target path.
     pub path: String,
+    /// Whole-file content for a write.
     pub content: Option<String>,
+    /// Replaced text for an edit.
     pub old_text: Option<String>,
+    /// Replacement text for an edit.
     pub new_text: Option<String>,
+    /// Patch body for a patch-style edit.
     pub patch: Option<String>,
 }
 
@@ -45,9 +52,14 @@ fn has_word_edit(s: &str) -> bool {
 
 fn is_begin_patch(s: &str) -> bool {
     let rest = s.strip_prefix("*** Begin Patch");
-    matches!(rest, Some(r) if r.starts_with("\n") || r.starts_with("\r\n"))
+    matches!(rest, Some(r) if r.starts_with('\n') || r.starts_with("\r\n"))
 }
 
+/// Authored code carried by a tool call preview, or `None` when it carries none.
+#[expect(
+    clippy::too_many_lines,
+    reason = "line-for-line port of tool_code.ts; splitting obscures parity"
+)]
 pub fn tool_code(u: &Value, resolve_path: &dyn Fn(&str) -> String, cap: usize) -> Option<ToolCode> {
     let raw = match u.get("rawInput") {
         Some(v) if !v.is_null() => v,

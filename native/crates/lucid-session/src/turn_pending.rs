@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/turn_pending.ts (P-STALL.2, ADR-0263): which tool calls / spawned subagent tasks a
+//! Port of `desktop/turn_pending.ts` (P-STALL.2, ADR-0263): which tool calls / spawned subagent tasks a
 //! turn is still waiting on. Pure: the caller owns the `OpenCalls` map and feeds it raw ACP
 //! session/update payloads.
 use crate::util::{js_string, js_trim, len_utf16, slice_utf16};
@@ -10,22 +10,29 @@ use serde_json::{Map, Value};
 /// An open (not yet settled) tool call in the current turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingCall {
+    /// Short human label.
     pub label: String,
+    /// Start time, epoch ms.
     pub started_at: f64,
 }
 
-/// The user-facing view of one pending call, carried on the { type:"slow" } ChatEvent.
+/// The user-facing view of one pending call, carried on the `{ type:"slow" }` `ChatEvent`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingView {
+    /// Short human label.
     pub label: String,
+    /// Milliseconds since the call started.
     pub elapsed_ms: f64,
 }
 
 /// One subtask of an omp `task` call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskCallItem {
+    /// Agent kind (defaults to "task").
     pub agent: String,
+    /// Optional subtask name.
     pub name: String,
+    /// The subtask prompt.
     pub task: String,
 }
 
@@ -36,34 +43,41 @@ pub struct OpenCalls {
 }
 
 impl OpenCalls {
+    /// Number of open calls.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
+    /// Whether no call is open.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+    /// Whether `id` is open.
     pub fn contains(&self, id: &str) -> bool {
         self.entries.iter().any(|(k, _)| k == id)
     }
+    /// The open call with `id`.
     pub fn get(&self, id: &str) -> Option<&PendingCall> {
         self.entries.iter().find(|(k, _)| k == id).map(|(_, v)| v)
     }
+    /// Insert or replace (keeping position).
     pub fn insert(&mut self, id: String, call: PendingCall) {
         match self.entries.iter_mut().find(|(k, _)| *k == id) {
             Some(slot) => slot.1 = call,
             None => self.entries.push((id, call)),
         }
     }
+    /// Remove and return the call with `id`.
     pub fn remove(&mut self, id: &str) -> Option<PendingCall> {
         let i = self.entries.iter().position(|(k, _)| k == id)?;
         Some(self.entries.remove(i).1)
     }
+    /// Open calls in insertion order.
     pub fn values(&self) -> impl Iterator<Item = &PendingCall> {
         self.entries.iter().map(|(_, v)| v)
     }
 }
 
-/// Terminal tool_call_update statuses; anything else (pending/in_progress) keeps the call open.
+/// Terminal `tool_call_update` statuses; anything else (`pending`/`in_progress`) keeps the call open.
 const TERMINAL: [&str; 5] = ["completed", "failed", "rejected", "cancelled", "canceled"];
 
 const LABEL_CAP: usize = 80;
@@ -80,7 +94,7 @@ fn item(t: &Map<String, Value>) -> TaskCallItem {
             .filter(|a| !a.is_empty())
             .unwrap_or("task")
             .to_string(),
-        name: s("name").map(js_trim).unwrap_or("").to_string(),
+        name: s("name").map_or("", js_trim).to_string(),
         task: s("task").unwrap_or("").to_string(),
     }
 }
@@ -105,38 +119,35 @@ pub fn parse_task_call(raw_input: &Value) -> Option<Vec<TaskCallItem>> {
     None
 }
 
-/// A short, human label for a tool_call update (`u`: {title, kind, rawInput}).
+/// A short, human label for a `tool_call` update (`u`: {title, kind, rawInput}).
 pub fn pending_label(u: &Value) -> String {
-    let title = str_field(u, "title").map(js_trim).unwrap_or("");
-    let label = match parse_task_call(u.get("rawInput").unwrap_or(&Value::Null)) {
-        Some(task) => {
-            let mut agents: Vec<&str> = Vec::new();
-            for t in &task {
-                if !agents.contains(&t.agent.as_str()) {
-                    agents.push(&t.agent);
-                }
+    let title = str_field(u, "title").map_or("", js_trim);
+    let label = if let Some(task) = parse_task_call(u.get("rawInput").unwrap_or(&Value::Null)) {
+        let mut agents: Vec<&str> = Vec::new();
+        for t in &task {
+            if !agents.contains(&t.agent.as_str()) {
+                agents.push(&t.agent);
             }
-            let count = if task.len() > 1 {
-                format!(" \u{d7}{}", task.len())
-            } else {
-                String::new()
-            };
-            let suffix = if title.is_empty() {
-                String::new()
-            } else {
-                format!(": {title}")
-            };
-            format!("subagent {}{count}{suffix}", agents.join("+"))
         }
-        None => {
-            let kind = str_field(u, "kind")
-                .filter(|k| !k.is_empty())
-                .unwrap_or("tool");
-            if !title.is_empty() && title.to_lowercase() != kind.to_lowercase() {
-                format!("{kind}: {title}")
-            } else {
-                kind.to_string()
-            }
+        let count = if task.len() > 1 {
+            format!(" \u{d7}{}", task.len())
+        } else {
+            String::new()
+        };
+        let suffix = if title.is_empty() {
+            String::new()
+        } else {
+            format!(": {title}")
+        };
+        format!("subagent {}{count}{suffix}", agents.join("+"))
+    } else {
+        let kind = str_field(u, "kind")
+            .filter(|k| !k.is_empty())
+            .unwrap_or("tool");
+        if !title.is_empty() && title.to_lowercase() != kind.to_lowercase() {
+            format!("{kind}: {title}")
+        } else {
+            kind.to_string()
         }
     };
     if len_utf16(&label) > LABEL_CAP {
@@ -163,7 +174,7 @@ fn is_terminal(u: &Value) -> bool {
     TERMINAL.contains(&status.as_str())
 }
 
-/// Record a new tool_call as open. No id, or a call that arrives already terminal, is not tracked.
+/// Record a new `tool_call` as open. No id, or a call that arrives already terminal, is not tracked.
 pub fn track_tool_call(open: &mut OpenCalls, u: &Value, now: f64) {
     let id = call_id(u);
     if id.is_empty() || is_terminal(u) {
@@ -178,7 +189,7 @@ pub fn track_tool_call(open: &mut OpenCalls, u: &Value, now: f64) {
     );
 }
 
-/// Settle a tool_call_update: a terminal status closes the call; progress updates keep it open.
+/// Settle a `tool_call_update`: a terminal status closes the call; progress updates keep it open.
 pub fn settle_tool_call(open: &mut OpenCalls, u: &Value) {
     let id = call_id(u);
     if !id.is_empty() && is_terminal(u) {

@@ -10,10 +10,12 @@ pub fn is_js_ws(c: char) -> bool {
     matches!(c, '\u{FEFF}') || (c.is_whitespace() && c != '\u{85}')
 }
 
+/// JS `String.prototype.trim`.
 pub fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_ws)
 }
 
+/// JS `s.length` (UTF-16 code units).
 pub fn len_utf16(s: &str) -> usize {
     s.chars().map(char::len_utf16).sum()
 }
@@ -130,9 +132,13 @@ pub fn js_number(v: &Value) -> f64 {
             if t.is_empty() {
                 0.0
             } else if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-                u64::from_str_radix(h, 16)
-                    .map(|x| x as f64)
-                    .unwrap_or(f64::NAN)
+                #[expect(
+                    clippy::as_conversions,
+                    clippy::cast_precision_loss,
+                    reason = "JS Number() rounds large hex literals to the nearest f64 too"
+                )]
+                let v = u64::from_str_radix(h, 16).map_or(f64::NAN, |x| x as f64);
+                v
             } else if t
                 .chars()
                 .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '.' | 'e' | 'E'))

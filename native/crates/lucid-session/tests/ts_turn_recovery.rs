@@ -1,4 +1,8 @@
-//! AbortSignal listener cases and the `ended` promise are not ported (no async); detach() is the abort path.
+//! `AbortSignal` listener cases and the `ended` promise are not ported (no async); `detach()` is the abort path.
+#![expect(
+    clippy::assert_is_empty,
+    reason = "assertions kept verbatim from the TS tests"
+)]
 use lucid_session::turn_pending::PendingView;
 use lucid_session::turn_recovery::*;
 use std::cell::{Cell, RefCell};
@@ -19,7 +23,7 @@ impl TurnEventData for Ev {
     fn id(&self) -> Option<&str> {
         match self {
             Ev::Permission { id, .. } => Some(id),
-            _ => None,
+            Ev::Token(_) => None,
         }
     }
 }
@@ -33,7 +37,7 @@ fn turn(prompt: &str, sid: Option<&str>, req: Option<&str>) -> LiveTurn<Ev> {
 }
 fn recorder() -> (Seen, Observer<Ev>) {
     let seen: Seen = Rc::default();
-    let s2 = seen.clone();
+    let s2 = Rc::clone(&seen);
     (
         seen,
         Box::new(move |e| {
@@ -227,7 +231,7 @@ fn ts_turn_recovery_pending_tool_snapshots_consult_the_live_provider_only_until_
         elapsed_ms: 1.0,
     }]));
     let reads = Rc::new(Cell::new(0));
-    let (p2, r2) = (pending.clone(), reads.clone());
+    let (p2, r2) = (Rc::clone(&pending), Rc::clone(&reads));
     let mut t: LiveTurn<Ev> = LiveTurn::new(
         "prompt",
         None,
@@ -301,7 +305,7 @@ fn ts_turn_recovery_an_observer_throwing_is_removed_without_disrupting_another_v
     for failing in ["turn-snapshot", "token", "done"] {
         let mut t = turn("prompt", Some("session"), None);
         let deliveries = Rc::new(Cell::new(0));
-        let d2 = deliveries.clone();
+        let d2 = Rc::clone(&deliveries);
         t.attach(Box::new(move |e| {
             d2.set(d2.get() + 1);
             let kind = match e {
@@ -382,7 +386,7 @@ fn finish_carries_how_the_turn_ended_to_live_and_late_viewers() {
     assert_eq!(
         live.borrow()[1],
         TurnEvent::Done {
-            text: "".into(),
+            text: String::new(),
             end: end.clone()
         }
     );
@@ -391,7 +395,7 @@ fn finish_carries_how_the_turn_ended_to_live_and_late_viewers() {
     assert_eq!(
         late.borrow()[1],
         TurnEvent::Done {
-            text: "".into(),
+            text: String::new(),
             end
         }
     );
@@ -413,7 +417,7 @@ fn permission_events_without_an_id_are_not_replayed() {
     #[derive(Clone)]
     struct NoId;
     impl TurnEventData for NoId {
-        fn event_type(&self) -> &str {
+        fn event_type(&self) -> &'static str {
             "permission"
         }
         fn id(&self) -> Option<&str> {
@@ -423,7 +427,7 @@ fn permission_events_without_an_id_are_not_replayed() {
     let mut t: LiveTurn<NoId> = LiveTurn::new("p", None, no_pending(), None);
     t.emit(NoId);
     let n = Rc::new(Cell::new(0));
-    let n2 = n.clone();
+    let n2 = Rc::clone(&n);
     t.attach(Box::new(move |_| {
         n2.set(n2.get() + 1);
         Ok(())
@@ -438,7 +442,7 @@ fn attach_reports_running_and_ids_are_unique_and_time_ordered() {
     let a = t.attach(o);
     assert!(a.attached && a.running);
     let ids: Vec<String> = (0..50).map(|_| snowflake_next()).collect();
-    let mut sorted = ids.clone();
+    let mut sorted = ids;
     sorted.sort();
     sorted.dedup();
     assert_eq!(sorted.len(), 50);

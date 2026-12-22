@@ -1,7 +1,7 @@
 //! Differential check: every case in fixtures/differential.json was produced by the original TS
 //! (regenerate with `bun native/crates/lucid-session/diff/gen.ts` from the repo root). The Rust port must
-//! produce the same output. Not differentially checkable (see PORTING.md): chat_gate (threads),
-//! chat_stream Response/AbortSignal, real-HOME paths, the wall-clock `at` stamps, Snowflake ids.
+//! produce the same output. Not differentially checkable (see PORTING.md): `chat_gate` (threads),
+//! `chat_stream` Response/AbortSignal, real-HOME paths, the wall-clock `at` stamps, Snowflake ids.
 mod common;
 use common::TempDir;
 use lucid_session::*;
@@ -17,9 +17,9 @@ fn fixture() -> Map<String, Value> {
     ))
     .expect("fixture (run bun native/crates/lucid-session/diff/gen.ts)");
     serde_json::from_str::<Value>(&raw)
-        .unwrap()
+        .expect("fixture is valid JSON")
         .as_object()
-        .unwrap()
+        .expect("fixture is a JSON object")
         .clone()
 }
 
@@ -43,7 +43,7 @@ fn check(name: &str, mut run: impl FnMut(&Value) -> Value) {
         .get(name)
         .unwrap_or_else(|| panic!("no fixture {name}"))
         .as_array()
-        .unwrap();
+        .expect("fixture cases are an array");
     assert!(cases.len() >= 10, "{name}: only {} cases", cases.len());
     for (i, c) in cases.iter().enumerate() {
         let got = run(&c["in"]);
@@ -223,9 +223,10 @@ fn diff_save_chat_bg() {
                     Value::Object(o) => {
                         let r = o["repeat"].as_array().unwrap();
                         Some(
-                            r[0].as_str()
-                                .unwrap()
-                                .repeat(r[1].as_u64().unwrap() as usize),
+                            r[0].as_str().unwrap().repeat(
+                                usize::try_from(r[1].as_u64().unwrap())
+                                    .expect("repeat count fits usize"),
+                            ),
                         )
                     }
                     _ => None,
@@ -297,7 +298,7 @@ fn diff_build_user_turn_preamble() {
 
 fn lanes_from(v: &Value) -> Vec<session_owner::OwnerLane> {
     v.as_array()
-        .unwrap()
+        .expect("lanes are an array")
         .iter()
         .map(|l| session_owner::OwnerLane {
             id: s(&l["id"]).into(),
@@ -310,7 +311,7 @@ fn lanes_from(v: &Value) -> Vec<session_owner::OwnerLane> {
 fn main_from(v: &Value) -> session_owner::MainState {
     session_owner::MainState {
         session_id: os(&v["sessionId"]),
-        busy: v["busy"].as_bool().unwrap(),
+        busy: v["busy"].as_bool().expect("busy is a bool"),
     }
 }
 fn live_json(l: Option<session_owner::SessionLive>) -> Value {
@@ -407,6 +408,7 @@ fn diff_step_recorder() {
     use session_steps::*;
     check("step_recorder", |i| {
         let dir = TempDir::new("d");
+        // SAFETY: only this test in the binary touches LUCID_STEPS_DIR.
         unsafe { std::env::set_var("LUCID_STEPS_DIR", dir.path()) };
         reset_steps_for_test();
         let mut reads = vec![];
@@ -438,6 +440,7 @@ fn diff_step_recorder() {
                 x => panic!("{x}"),
             }
         }
+        // SAFETY: only this test in the binary touches LUCID_STEPS_DIR.
         unsafe { std::env::remove_var("LUCID_STEPS_DIR") };
         Value::Array(reads)
     });
@@ -459,13 +462,13 @@ fn mem(v: &Value) -> Mem {
     Mem {
         files: v["files"]
             .as_object()
-            .unwrap()
+            .expect("files is an object")
             .iter()
             .map(|(k, x)| (k.clone(), s(x).to_string()))
             .collect(),
         list: v["list"]
             .as_array()
-            .unwrap()
+            .expect("list is an array")
             .iter()
             .map(|x| s(x).to_string())
             .collect(),
@@ -491,6 +494,10 @@ impl SubagentIo for Mem {
     fn list(&self, _: &str) -> std::io::Result<Vec<String>> {
         Ok(self.list.clone())
     }
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "mirrors the TS mock, which compares the extension case-sensitively"
+    )]
     fn mtime(&self, p: &str) -> f64 {
         if p.ends_with(".md") {
             self.mtime_md
@@ -499,9 +506,9 @@ impl SubagentIo for Mem {
         }
     }
     fn size(&self, p: &str) -> u64 {
-        self.files
-            .get(p)
-            .map_or(0, |x| x.encode_utf16().count() as u64)
+        self.files.get(p).map_or(0, |x| {
+            u64::try_from(x.encode_utf16().count()).expect("size fits u64")
+        })
     }
 }
 fn steps_json(st: &[SubagentStep]) -> Value {
@@ -521,7 +528,10 @@ fn steps_json(st: &[SubagentStep]) -> Value {
 #[test]
 fn diff_parse_subagent_transcript() {
     check("parse_subagent_transcript", |i| {
-        let p = parse_subagent_transcript(s(&i["jsonl"]), i["max"].as_u64().unwrap() as usize);
+        let p = parse_subagent_transcript(
+            s(&i["jsonl"]),
+            usize::try_from(i["max"].as_u64().unwrap()).expect("max fits usize"),
+        );
         json!({"assignment": p.assignment, "model": p.model, "tools": p.tools, "steps": steps_json(&p.steps)})
     });
 }
@@ -560,7 +570,7 @@ fn diff_read_subagent_result() {
         json!(read_subagent_result(
             i["sessionFile"].as_str(),
             s(&i["name"]),
-            i["max"].as_u64().unwrap() as usize,
+            usize::try_from(i["max"].as_u64().unwrap()).expect("max fits usize"),
             &mem(&i["spec"])
         ))
     });
@@ -574,7 +584,7 @@ fn diff_tool_code() {
         let r = tool_code::tool_code(
             &i["u"],
             &|p| format!("/w/{p}"),
-            i["cap"].as_u64().unwrap() as usize,
+            usize::try_from(i["cap"].as_u64().unwrap()).expect("cap fits usize"),
         );
         match r {
             None => Value::Null,
@@ -620,7 +630,7 @@ fn diff_tool_input() {
     check("tool_input", |i| {
         json!(tool_input::tool_input(
             &i["u"],
-            i["cap"].as_u64().unwrap() as usize
+            usize::try_from(i["cap"].as_u64().unwrap()).expect("cap fits usize")
         ))
     });
 }
@@ -662,7 +672,9 @@ fn diff_pending_tracker() {
                 "track" => track_tool_call(&mut open, &o["u"], f(&o["now"])),
                 "settle" => settle_tool_call(&mut open, &o["u"]),
                 _ => {
-                    let cap = o["cap"].as_u64().map_or(6, |c| c as usize);
+                    let cap = o["cap"]
+                        .as_u64()
+                        .map_or(6, |c| usize::try_from(c).expect("cap fits usize"));
                     let v = pending_snapshot(&open, f(&o["now"]), cap);
                     snaps.push(json!({"size": open.len(), "snap": v.iter().map(|p| json!({"label": p.label, "elapsedMs": p.elapsed_ms})).collect::<Vec<_>>()}));
                 }
@@ -737,7 +749,7 @@ fn diff_live_turn() {
                 "attach" => {
                     let name = s(&o["name"]).to_string();
                     let cell: Rc<RefCell<Vec<Value>>> = Rc::default();
-                    cells.insert(name.clone(), cell.clone());
+                    cells.insert(name.clone(), Rc::clone(&cell));
                     let throw_on = os(&o["throwOn"]);
                     let a = t.attach(Box::new(move |e| {
                         let j = event_json(e);

@@ -1,10 +1,14 @@
-//! Characterization: tool_code.ts has no TS tests; these pin its current behavior.
+//! Characterization: `tool_code.ts` has no TS tests; these pin its current behavior.
 use lucid_session::tool_code::*;
 use serde_json::json;
 
 fn id(p: &str) -> String {
     p.to_string()
 }
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "takes json! literals by value for terse call sites"
+)]
 fn tc(u: serde_json::Value) -> Option<ToolCode> {
     tool_code(&u, &id, TOOL_CODE_CAP)
 }

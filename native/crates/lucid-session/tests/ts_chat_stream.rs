@@ -1,14 +1,18 @@
-//! The Bun Response / AbortSignal / Bun.serve cases of chat_stream.test.ts are not portable (see PORTING.md).
+//! The Bun Response / `AbortSignal` / Bun.serve cases of `chat_stream.test.ts` are not portable (see PORTING.md).
 //! Ported here: the callback-failure path, the heartbeat rule, event framing, close semantics.
+#![expect(
+    clippy::assert_is_empty,
+    reason = "assertions kept verbatim from the TS tests"
+)]
 use lucid_session::chat_stream::*;
 use serde_json::{Value, json};
 
 fn lines(buf: &[u8]) -> Vec<Value> {
     String::from_utf8(buf.to_vec())
-        .unwrap()
+        .expect("stream output is UTF-8")
         .lines()
         .filter(|l| !l.is_empty())
-        .map(|l| serde_json::from_str(l).unwrap())
+        .map(|l| serde_json::from_str(l).expect("each line is JSON"))
         .collect()
 }
 

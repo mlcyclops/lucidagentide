@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/ailoc_read.ts: the read side of the AI-LOC ledger.
+//! Port of `desktop/ailoc_read.ts`: the read side of the AI-LOC ledger.
 use crate::util::{cmp_utf16, home_dir, js_number, js_string, js_trim, truthy};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -12,55 +12,92 @@ pub fn ailoc_log_path() -> Option<PathBuf> {
     Some(home_dir()?.join(".omp").join("lucid-ailoc.jsonl"))
 }
 
+/// One ledger line: a completed AI mutation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AiLocSample {
+    /// Snowflake id.
     pub id: String,
+    /// Epoch milliseconds.
     pub ts: f64,
+    /// Model that made the change.
     pub model: String,
+    /// Attributed author identity.
     pub identity: String,
+    /// Where the identity came from.
     pub identity_source: String,
+    /// Repository the change landed in.
     pub repo: String,
+    /// Changed file path, if known.
     pub file_path: Option<String>,
+    /// Tool that made the mutation.
     pub tool: String,
+    /// Lines added.
     pub added: f64,
+    /// Lines removed.
     pub removed: f64,
+    /// Owning session id, if any.
     pub session_id: Option<String>,
 }
 
+/// Ledger-wide totals.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AiLocTotals {
+    /// Lines added.
     pub added: f64,
+    /// Lines removed.
     pub removed: f64,
+    /// Number of edits.
     pub edits: usize,
+    /// Distinct models.
     pub models: usize,
+    /// Distinct repos.
     pub repos: usize,
 }
 
+/// Totals for one model.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AiLocByModel {
+    /// Model name.
     pub model: String,
+    /// Lines added.
     pub added: f64,
+    /// Lines removed.
     pub removed: f64,
+    /// Number of edits.
     pub edits: usize,
 }
 
+/// Totals for one (model, repo, identity) group.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AiLocRow {
+    /// Model name.
     pub model: String,
+    /// Repository.
     pub repo: String,
+    /// Attributed identity.
     pub identity: String,
+    /// Where the identity came from.
     pub identity_source: String,
+    /// Number of edits.
     pub edits: usize,
+    /// Lines added.
     pub added: f64,
+    /// Lines removed.
     pub removed: f64,
 }
 
+/// Dashboard summary of the ledger.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AiLocSummary {
+    /// Ledger-wide totals.
     pub totals: AiLocTotals,
+    /// Per-model totals.
     pub by_model: Vec<AiLocByModel>,
+    /// Per-group rows.
     pub rows: Vec<AiLocRow>,
+    /// Distinct identities.
     pub identities: Vec<String>,
+    /// Generation timestamp.
     pub generated_at: String,
 }
 
@@ -76,17 +113,17 @@ fn num_or0(o: &Value, k: &str) -> f64 {
     o.get(k).map_or(0.0, js_number)
 }
 
+/// Read every valid sample; unreadable files and malformed lines are skipped.
 pub fn read_ailoc_samples(log_path: Option<&Path>) -> Vec<AiLocSample> {
     let default;
-    let path = match log_path {
-        Some(p) => p,
-        None => {
-            let Some(d) = ailoc_log_path() else {
-                return Vec::new();
-            };
-            default = d;
-            &default
-        }
+    let path = if let Some(p) = log_path {
+        p
+    } else {
+        let Some(d) = ailoc_log_path() else {
+            return Vec::new();
+        };
+        default = d;
+        &default
     };
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
@@ -123,6 +160,7 @@ pub fn read_ailoc_samples(log_path: Option<&Path>) -> Vec<AiLocSample> {
     out
 }
 
+/// Summarize samples; None when there are none.
 pub fn aggregate_ailoc(samples: &[AiLocSample], now: &str) -> Option<AiLocSummary> {
     if samples.is_empty() {
         return None;

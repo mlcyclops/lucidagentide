@@ -1,3 +1,4 @@
+//! Tests ported from the TS `session_owner` suite.
 use lucid_session::session_owner::*;
 
 fn lane(id: &str, sid: Option<&str>, status: &str) -> OwnerLane {

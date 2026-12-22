@@ -1,12 +1,25 @@
+//! Tests ported from the TS `subagent_activity` suite.
+#![expect(
+    clippy::assert_is_empty,
+    reason = "assertions kept verbatim from the TS tests"
+)]
 mod common;
 use common::TempDir;
 use lucid_session::subagent_activity::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "takes json! literals by value for terse call sites"
+)]
 fn line(o: Value) -> String {
     o.to_string()
 }
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "takes json! literals by value for terse call sites"
+)]
 fn msg(role: &str, content: Value) -> String {
     line(json!({"type":"message","id":"x","message":{"role":role,"content":content}}))
 }
@@ -226,6 +239,10 @@ impl SubagentIo for Mem {
     fn list(&self, _: &str) -> std::io::Result<Vec<String>> {
         Ok(self.list.clone())
     }
+    #[expect(
+        clippy::case_sensitive_file_extension_comparisons,
+        reason = "mirrors the TS mock, which compares the extension case-sensitively"
+    )]
     fn mtime(&self, p: &str) -> f64 {
         if p.ends_with(".md") {
             self.mtime_md
@@ -234,8 +251,11 @@ impl SubagentIo for Mem {
         }
     }
     fn size(&self, p: &str) -> u64 {
-        self.size_override
-            .unwrap_or_else(|| self.files.get(p).map_or(0, |s| s.len() as u64))
+        self.size_override.unwrap_or_else(|| {
+            self.files
+                .get(p)
+                .map_or(0, |s| u64::try_from(s.len()).expect("size fits u64"))
+        })
     }
 }
 

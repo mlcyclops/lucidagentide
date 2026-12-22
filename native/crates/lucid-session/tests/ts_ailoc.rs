@@ -1,3 +1,8 @@
+//! Tests ported from the TS `ailoc` suite.
+#![expect(
+    clippy::assert_is_empty,
+    reason = "assertions kept verbatim from the TS tests"
+)]
 mod common;
 use common::TempDir;
 use lucid_session::ailoc_log::*;
@@ -162,7 +167,7 @@ fn ts_ailoc_log_roll_up_sums_counts_by_model_repo_and_identity() {
 
 fn write_log(d: &TempDir, text: &str) -> std::path::PathBuf {
     let p = log(d);
-    std::fs::write(&p, text).unwrap();
+    std::fs::write(&p, text).expect("write ailoc log");
     p
 }
 
@@ -184,12 +189,12 @@ fn read_skips_blank_torn_and_modelless_lines_and_defaults_fields() {
     assert_eq!(
         s[0],
         AiLocSample {
-            id: "".into(),
+            id: String::new(),
             ts: 0.0,
             model: "m".into(),
             identity: "unknown".into(),
             identity_source: "unknown".into(),
-            repo: "".into(),
+            repo: String::new(),
             file_path: None,
             tool: "edit".into(),
             added: 0.0,
@@ -223,7 +228,7 @@ fn read_parses_camel_case_keys() {
 
 fn smp(model: &str, repo: &str, ident: &str, a: f64, r: f64) -> AiLocSample {
     AiLocSample {
-        id: "".into(),
+        id: String::new(),
         ts: 0.0,
         model: model.into(),
         identity: ident.into(),
@@ -273,7 +278,7 @@ fn aggregate_sorts_models_and_rows_by_added_desc_and_identities_alphabetically()
 #[test]
 fn aggregate_caps_rows_at_50_but_not_by_model() {
     let s: Vec<_> = (0..70)
-        .map(|i| smp(&format!("m{i}"), "r", "i", i as f64, 0.0))
+        .map(|i| smp(&format!("m{i}"), "r", "i", f64::from(i), 0.0))
         .collect();
     let g = aggregate_ailoc(&s, "n").unwrap();
     assert_eq!(g.rows.len(), 50);

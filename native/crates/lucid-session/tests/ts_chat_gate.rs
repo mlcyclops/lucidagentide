@@ -1,3 +1,4 @@
+//! Tests ported from the TS `chat_gate` suite.
 use lucid_session::chat_gate::ChatGate;
 use std::sync::Arc;
 use std::sync::mpsc;

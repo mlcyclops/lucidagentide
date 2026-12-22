@@ -1,4 +1,4 @@
-//! Characterization: chat_bg.ts has no TS tests. All cases use a temp dir via the *_in variants.
+//! Characterization: `chat_bg.ts` has no TS tests. All cases use a temp dir via the *_in variants.
 mod common;
 use common::TempDir;
 use lucid_session::chat_bg::*;
@@ -12,7 +12,7 @@ fn patch(image: Option<&str>, mode: Option<&str>, opacity: Option<f64>) -> ChatB
 }
 fn default_bg() -> ChatBg {
     ChatBg {
-        image: "".into(),
+        image: String::new(),
         mode: ChatBgMode::Off,
         opacity: 0.25,
     }
@@ -65,7 +65,7 @@ fn no_image_forces_mode_off() {
 #[test]
 fn patch_merges_over_the_current_file() {
     let d = TempDir::new("bg");
-    save_chat_bg_in(d.path(), &patch(Some("img"), Some("flashlight"), Some(0.9)));
+    let _ = save_chat_bg_in(d.path(), &patch(Some("img"), Some("flashlight"), Some(0.9)));
     let r = save_chat_bg_in(d.path(), &patch(None, None, Some(0.3)))
         .data
         .unwrap();
@@ -120,7 +120,7 @@ fn load_normalizes_a_hand_edited_file() {
     assert_eq!(
         load_chat_bg_in(d.path()),
         ChatBg {
-            image: "".into(),
+            image: String::new(),
             mode: ChatBgMode::Flashlight,
             opacity: 0.25
         }

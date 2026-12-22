@@ -1,3 +1,8 @@
+//! Tests ported from the TS `session_steps` suite.
+#![expect(
+    clippy::assert_is_empty,
+    reason = "assertions kept verbatim from the TS tests"
+)]
 mod common;
 use common::TempDir;
 use lucid_session::session_steps::*;
@@ -11,14 +16,18 @@ struct Env {
     dir: TempDir,
 }
 fn env() -> Env {
-    let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let g = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = TempDir::new("steps");
+    // SAFETY: LOCK serializes every test in this binary that touches the env.
     unsafe { std::env::set_var("LUCID_STEPS_DIR", dir.path()) };
     reset_steps_for_test();
     Env { _g: g, dir }
 }
 impl Drop for Env {
     fn drop(&mut self) {
+        // SAFETY: LOCK is still held by this guard, so no other test touches the env.
         unsafe { std::env::remove_var("LUCID_STEPS_DIR") };
         reset_steps_for_test();
     }

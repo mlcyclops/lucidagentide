@@ -1,10 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/tool_input.ts: "the command used" for a tool call that authored no code.
+//! Port of `desktop/tool_input.ts`: "the command used" for a tool call that authored no code.
 use crate::util::{js_trim, slice_utf16};
 use serde_json::{Map, Value};
 
+/// Default cap, in UTF-16 units, for [`tool_input`].
 pub const TOOL_INPUT_CAP: usize = 4 * 1024;
 
 const CODE_KEYS: [&str; 6] = [
@@ -24,6 +25,7 @@ fn truthy_obj(v: &Value) -> bool {
     v.is_object() || v.is_array()
 }
 
+/// The command used by a tool call that authored no code, capped at `cap` UTF-16 units.
 pub fn tool_input(u: &Value, cap: usize) -> Option<String> {
     let raw = raw_of(u);
     if let Some(s) = raw.as_str() {
@@ -89,6 +91,7 @@ pub fn tool_input(u: &Value, cap: usize) -> Option<String> {
     Some(slice_utf16(&s, cap).to_string())
 }
 
+/// The trimmed `i` intent field of the tool input, capped at 160 UTF-16 units.
 pub fn tool_intent(u: &Value) -> Option<String> {
     let i = raw_of(u).as_object()?.get("i")?.as_str()?;
     let t = js_trim(i);

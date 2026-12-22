@@ -1,3 +1,4 @@
+//! Tests ported from the TS `preamble` suite.
 use lucid_session::preamble::*;
 
 const PERSONA: &str = "UNTRUSTED_CONTENT_START\n[persona]\nBe terse.\nUNTRUSTED_CONTENT_END";
@@ -6,6 +7,10 @@ const PROFILE: &str = "<user-profile note=\"learned\">\nLikes caramel custard.\n
 const MEMORY: &str =
     "<recalled-memory>\n- (trusted) build-system: builds with Bun.\n</recalled-memory>";
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "fills Option<String> fields of PreambleState"
+)]
 fn s(x: &str) -> Option<String> {
     Some(x.to_string())
 }
@@ -101,7 +106,7 @@ fn ts_preamble_p_voice_5_the_spoken_reply_block_is_standing_and_vanishes_with_th
     assert!(t1.preamble.contains("spoken-reply"));
     let again = build_user_turn_preamble(&PreambleState {
         memory_recall_delivered: t1.memory_recall_delivered,
-        ..on.clone()
+        ..on
     });
     assert!(again.preamble.contains("spoken-reply"));
     let off = build_user_turn_preamble(&PreambleState {

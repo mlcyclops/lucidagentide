@@ -1,21 +1,32 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/chat_bg.ts: the user's chat background, stored in its own file.
+//! Port of `desktop/chat_bg.ts`: the user's chat background, stored in its own file.
 use crate::util::{home_dir, js_num, len_utf16};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// Largest accepted image data URL, in UTF-16 code units.
 pub const MAX_DATAURL: usize = 12 * 1024 * 1024;
 
+/// How the chat background image is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirrored from the TS port; callers match it exhaustively"
+)]
 pub enum ChatBgMode {
+    /// No background.
     Off,
+    /// Image shown across the whole chat.
     Ambient,
+    /// Image revealed around the pointer.
     Flashlight,
 }
 
 impl ChatBgMode {
+    /// Wire name of the mode.
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -32,23 +43,36 @@ impl ChatBgMode {
     }
 }
 
+/// Stored chat background settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatBg {
+    /// Image data URL; empty means none.
     pub image: String,
+    /// Display mode.
     pub mode: ChatBgMode,
+    /// Opacity in (0, 1].
     pub opacity: f64,
 }
 
-#[derive(Default)]
+/// Partial update; `None` fields keep the stored value.
+#[derive(Default, Debug)]
 pub struct ChatBgPatch {
+    /// New image data URL.
     pub image: Option<String>,
+    /// New mode name.
     pub mode: Option<String>,
+    /// New opacity.
     pub opacity: Option<f64>,
 }
 
+/// Outcome of a save.
+#[derive(Debug)]
 pub struct SaveResult {
+    /// Whether the save succeeded.
     pub ok: bool,
+    /// User-facing error on failure.
     pub error: Option<String>,
+    /// Saved settings on success.
     pub data: Option<ChatBg>,
 }
 
@@ -61,10 +85,14 @@ pub fn chat_bg_dir() -> Option<PathBuf> {
     Some(home_dir()?.join(".omp"))
 }
 
+/// Loads the background from the home directory, or the default.
+#[must_use]
 pub fn load_chat_bg() -> ChatBg {
     chat_bg_dir().map_or_else(default_bg, |d| load_chat_bg_in(&d))
 }
 
+/// Saves a patch into the home directory.
+#[must_use]
 pub fn save_chat_bg(patch: &ChatBgPatch) -> SaveResult {
     match chat_bg_dir() {
         Some(d) => save_chat_bg_in(&d, patch),
@@ -84,6 +112,8 @@ fn default_bg() -> ChatBg {
     }
 }
 
+/// Loads the background from `dir`, or the default on any read or parse failure.
+#[must_use]
 pub fn load_chat_bg_in(dir: &Path) -> ChatBg {
     let Ok(bytes) = std::fs::read(dir.join("lucid-chatbg.json")) else {
         return default_bg();
@@ -107,6 +137,8 @@ pub fn load_chat_bg_in(dir: &Path) -> ChatBg {
     }
 }
 
+/// Merges `patch` over the stored settings in `dir` and writes them.
+#[must_use]
 pub fn save_chat_bg_in(dir: &Path, patch: &ChatBgPatch) -> SaveResult {
     if patch
         .image
@@ -135,7 +167,7 @@ pub fn save_chat_bg_in(dir: &Path, patch: &ChatBgPatch) -> SaveResult {
         js_num(next.opacity)
     );
     match std::fs::create_dir_all(dir)
-        .and_then(|_| std::fs::write(dir.join("lucid-chatbg.json"), body))
+        .and_then(|()| std::fs::write(dir.join("lucid-chatbg.json"), body))
     {
         Ok(()) => SaveResult {
             ok: true,

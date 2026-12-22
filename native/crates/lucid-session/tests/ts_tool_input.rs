@@ -1,4 +1,4 @@
-//! BigInt and cyclic rawInput cases cannot exist in serde_json::Value (see PORTING.md).
+//! `BigInt` and cyclic rawInput cases cannot exist in `serde_json::Value` (see PORTING.md).
 use lucid_session::tool_input::*;
 use serde_json::json;
 

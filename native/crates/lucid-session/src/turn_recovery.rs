@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/turn_recovery.ts: one execution owns its answer, not its transports. Only the
+//! Port of `desktop/turn_recovery.ts`: one execution owns its answer, not its transports. Only the
 //! current/latest turn is retained. `AbortSignal` wiring and the `ended` promise are not ported;
 //! `detach` is the abort path.
 use crate::turn_pending::PendingView;
@@ -10,41 +10,71 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The event shape a turn streams: its `type` and optional `id` (used for "permission" replay).
 pub trait TurnEventData: Clone {
+    /// The event's `type` tag.
     fn event_type(&self) -> &str;
+    /// The event's `id`, if any.
     fn id(&self) -> Option<&str>;
 }
 
+/// Lightweight status of a turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnStatus {
+    /// Unique turn id.
     pub turn_id: String,
+    /// Owning session, if known.
     pub session_id: Option<String>,
+    /// Start time, Unix epoch ms.
     pub started_at: u64,
+    /// Whether the turn is still running.
     pub running: bool,
 }
 
+/// Full state of a turn, delivered to a newly attached observer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnSnapshot {
+    /// Unique turn id.
     pub turn_id: String,
+    /// Owning session, if known.
     pub session_id: Option<String>,
+    /// Start time, Unix epoch ms.
     pub started_at: u64,
+    /// Whether the turn is still running.
     pub running: bool,
+    /// The user prompt.
     pub prompt: String,
+    /// Answer text so far.
     pub text: String,
+    /// Calls the turn is still waiting on.
     pub pending: Vec<PendingView>,
 }
 
 /// P-ACCT.2 (ADR-0831): how a turn ended.
 #[derive(Default, Clone, Debug, PartialEq)]
 pub struct TurnEnd {
+    /// Model that answered, if known.
     pub model: Option<String>,
+    /// Whether the turn hit a usage limit, if known.
     pub usage_limit: Option<bool>,
 }
 
+/// What an observer receives.
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TS union; consumers match it exhaustively"
+)]
 pub enum TurnEvent<E> {
+    /// A live streamed event.
     Live(E),
+    /// The turn's state at attach time.
     Snapshot(TurnSnapshot),
-    Done { text: String, end: TurnEnd },
+    /// The turn finished.
+    Done {
+        /// Final answer text.
+        text: String,
+        /// How the turn ended.
+        end: TurnEnd,
+    },
 }
 
 /// `Err` = the consumer threw: the observer is removed.
@@ -53,15 +83,19 @@ pub type Observer<E> = Box<dyn FnMut(&TurnEvent<E>) -> Result<(), ()>>;
 /// `id` identifies the observer for `LiveTurn::detach`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attachment {
+    /// Always true once attached.
     pub attached: bool,
+    /// Whether the turn was running at attach time.
     pub running: bool,
+    /// Observer id.
     pub id: u64,
 }
 
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+        // Saturate: ms since epoch cannot exceed u64 in practice.
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Stand-in for omp's `Snowflake.next()`: a unique, time-ordered, non-empty hex id. The ms timestamp
@@ -79,12 +113,19 @@ pub fn snowflake_next() -> String {
     }
 }
 
+/// One running (or the latest finished) turn and its observers.
 pub struct LiveTurn<E> {
+    /// Unique turn id.
     pub turn_id: String,
+    /// Start time, Unix epoch ms.
     pub started_at: u64,
+    /// The user prompt.
     pub prompt: String,
+    /// Caller-supplied request id, if any.
     pub request_id: Option<String>,
+    /// Answer text so far.
     pub text: String,
+    /// Owning session, if known.
     pub session_id: Option<String>,
     running: bool,
     observers: Vec<(u64, Observer<E>)>,
@@ -95,7 +136,19 @@ pub struct LiveTurn<E> {
     end: TurnEnd,
 }
 
+impl<E> std::fmt::Debug for LiveTurn<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveTurn")
+            .field("turn_id", &self.turn_id)
+            .field("started_at", &self.started_at)
+            .field("session_id", &self.session_id)
+            .field("running", &self.running)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<E: TurnEventData> LiveTurn<E> {
+    /// Start a running turn with a fresh id.
     pub fn new(
         prompt: &str,
         session_id: Option<&str>,
@@ -118,10 +171,12 @@ impl<E: TurnEventData> LiveTurn<E> {
         }
     }
 
+    /// Whether the turn is still running.
     pub fn running(&self) -> bool {
         self.running
     }
 
+    /// Lightweight status.
     pub fn status(&self) -> TurnStatus {
         TurnStatus {
             turn_id: self.turn_id.clone(),
@@ -131,6 +186,7 @@ impl<E: TurnEventData> LiveTurn<E> {
         }
     }
 
+    /// Whether this turn matches the given turn id, or else request id.
     pub fn matches(&self, turn_id: Option<&str>, request_id: Option<&str>) -> bool {
         match turn_id {
             Some(t) => t == self.turn_id,
@@ -138,6 +194,7 @@ impl<E: TurnEventData> LiveTurn<E> {
         }
     }
 
+    /// Full state snapshot.
     pub fn snapshot(&self) -> TurnSnapshot {
         TurnSnapshot {
             turn_id: self.turn_id.clone(),
@@ -150,6 +207,7 @@ impl<E: TurnEventData> LiveTurn<E> {
         }
     }
 
+    /// Number of attached observers.
     pub fn subscriber_count(&self) -> usize {
         self.observers.len()
     }
@@ -184,10 +242,12 @@ impl<E: TurnEventData> LiveTurn<E> {
         }
     }
 
+    /// Remove an observer.
     pub fn detach(&mut self, a: &Attachment) {
         self.observers.retain(|(id, _)| *id != a.id);
     }
 
+    /// Stream a live event to observers; remembers open permission requests for replay.
     pub fn emit(&mut self, e: E) {
         if !self.running {
             return;
@@ -205,6 +265,7 @@ impl<E: TurnEventData> LiveTurn<E> {
         self.observers.retain_mut(|(_, o)| o(&event).is_ok());
     }
 
+    /// Forget an answered permission request.
     pub fn resolve_permission(&mut self, id: &str) {
         self.permissions.retain(|(k, _)| k != id);
     }
@@ -247,7 +308,7 @@ mod tests {
     }
 
     fn rec(log: &Rc<RefCell<Vec<String>>>, fail_on: Option<&'static str>) -> Observer<Ev> {
-        let log = log.clone();
+        let log = Rc::clone(log);
         Box::new(move |e| {
             let tag = match e {
                 TurnEvent::Live(ev) => ev.0.to_string(),

@@ -1,55 +1,81 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/session_steps.ts: GUI-owned per-session agent activity sidecar
+//! Port of `desktop/session_steps.ts`: GUI-owned per-session agent activity sidecar
 //! (`<dir>/<sid>.jsonl`, append-only). Turn ordinals and buffered thinking are process-global.
 //! Lengths and caps count UTF-16 code units, as the TS.
 use crate::util::{home_dir, js_num, js_number, js_string, js_trim, len_utf16, slice_utf16};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Max UTF-16 units of buffered thinking per turn.
 pub const THINK_CAP: usize = 20_000;
+/// Max tool/fail steps recorded per turn.
 pub const STEP_CAP: usize = 400;
 const DETAIL_CAP: usize = 4_000;
 const FIELD_CAP: usize = 600;
 
+/// One recorded tool call.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepTool {
+    /// Tool name.
     pub name: String,
+    /// Short detail.
     pub detail: String,
 }
 
+/// One recorded failed (non-quarantine) block.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepFail {
+    /// Tool that failed.
     pub tool: String,
+    /// Why it failed.
     pub reason: String,
+    /// Command, if any.
     pub command: Option<String>,
+    /// Extra detail, if any.
     pub detail: Option<String>,
 }
 
+/// The restored activity of one turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RestoredTurn {
+    /// Turn ordinal (1-based).
     pub turn: u64,
+    /// Buffered thinking text.
     pub thinking: String,
+    /// Whether thinking hit the cap.
     pub thinking_truncated: bool,
+    /// Tool calls in order.
     pub tools: Vec<StepTool>,
+    /// Failures in order.
     pub fails: Vec<StepFail>,
 }
 
+/// The subset of a `ChatEvent` the recorder reads.
 #[derive(Clone, Debug, Default)]
 pub struct StepEventLike {
+    /// Event `type`.
     pub event_type: String,
+    /// Thinking text.
     pub text: Option<String>,
+    /// Tool name.
     pub name: Option<String>,
+    /// Tool or failure detail.
     pub detail: Option<String>,
+    /// Blocked tool.
     pub tool: Option<String>,
+    /// Block reason.
     pub reason: Option<String>,
+    /// Blocked command.
     pub command: Option<String>,
+    /// Whether the block was a quarantine.
     pub quarantined: Option<bool>,
 }
 
@@ -88,6 +114,10 @@ fn nonempty_str(v: Option<&Value>) -> Option<&str> {
 }
 
 /// Fold returning each turn with its exact JS number.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "short names mirror the TS fold"
+)]
 fn fold_inner<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(f64, RestoredTurn)> {
     // (turn, JS length of thinking, group)
     let mut groups: Vec<(f64, usize, RestoredTurn)> = Vec::new();
@@ -103,6 +133,12 @@ fn fold_inner<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(f64, RestoredTur
         if !(t.is_finite() && t.fract() == 0.0 && t >= 1.0) {
             continue;
         }
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "t is a finite integer >= 1; `as` saturates huge values, matching the TS number"
+        )]
         let i = *idx.entry(t.to_bits()).or_insert_with(|| {
             groups.push((
                 t,
@@ -195,7 +231,9 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn state() -> MutexGuard<'static, Option<State>> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
+    STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
@@ -238,14 +276,15 @@ fn steps_file(sid: Option<&str>) -> Option<PathBuf> {
     Some(steps_dir()?.join(format!("{safe}.jsonl")))
 }
 
-fn append(file: &Path, line: String) {
+fn append(file: &Path, mut line: String) {
     if let Some(dir) = file.parent()
         && fs::create_dir_all(dir).is_err()
     {
         return;
     }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(file) {
-        let _ = f.write_all((line + "\n").as_bytes());
+        line.push('\n');
+        let _ = f.write_all(line.as_bytes());
     }
 }
 
@@ -281,7 +320,8 @@ fn iso_from_ms(ms: i64) -> String {
 fn now_iso() -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
+        // Saturate: ms since epoch never exceeds i64 in practice.
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
     iso_from_ms(ms)
 }
 
@@ -365,7 +405,7 @@ pub fn sync_step_turns(sid: Option<&str>, user_count: f64) {
     });
 }
 
-/// Observe one ChatEvent. Anything but thinking/tool/block returns immediately.
+/// Observe one `ChatEvent`. Anything but thinking/tool/block returns immediately.
 pub fn note_step_event(sid: Option<&str>, e: &StepEventLike) {
     let ty = e.event_type.as_str();
     if ty != "thinking" && ty != "tool" && ty != "block" {
@@ -383,7 +423,9 @@ pub fn note_step_event(sid: Option<&str>, e: &StepEventLike) {
             return;
         }
         if ty == "thinking" {
-            if st.pending_think.get(sid).is_some_and(|b| b.turn != turn) {
+            #[expect(clippy::float_cmp, reason = "exact JS `!==` on integer turn ordinals")]
+            let other_turn = st.pending_think.get(sid).is_some_and(|b| b.turn != turn);
+            if other_turn {
                 flush_think(st, sid);
             }
             let buf = st
@@ -438,12 +480,12 @@ pub fn note_step_event(sid: Option<&str>, e: &StepEventLike) {
                 json_str(&cap(e.reason.as_deref(), FIELD_CAP))
             );
             if let Some(c) = e.command.as_deref().filter(|c| !c.is_empty()) {
-                line += &format!(",\"command\":{}", json_str(&cap(Some(c), FIELD_CAP)));
+                let _ = write!(line, ",\"command\":{}", json_str(&cap(Some(c), FIELD_CAP)));
             }
             if let Some(d) = e.detail.as_deref().filter(|d| !d.is_empty()) {
-                line += &format!(",\"detail\":{}", json_str(&cap(Some(d), DETAIL_CAP)));
+                let _ = write!(line, ",\"detail\":{}", json_str(&cap(Some(d), DETAIL_CAP)));
             }
-            line += &format!(",\"at\":{}}}", json_str(&now_iso()));
+            let _ = write!(line, ",\"at\":{}}}", json_str(&now_iso()));
             append(&file, line);
         }
     });
