@@ -6,9 +6,9 @@
 //! Port of the pure half of `desktop/renderer/creator_video.ts`. Every `OpenFilm` verdict string is untrusted
 //! film text and stays plain text.
 
-#![expect(clippy::todo, unused_variables, reason = "packet skeleton")]
-
-use lucid_api::creator::{OpenfilmJobView, OpenfilmLookVerdictView};
+use lucid_api::creator::{
+    OpenfilmJobKind, OpenfilmJobState, OpenfilmJobView, OpenfilmLookVerdictView,
+};
 
 /// One dgx-avatar endpoint of the dropdown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,14 +36,53 @@ pub struct AvatarForm<'a> {
     pub voice: &'a str,
 }
 
+fn cui_refusal(reason: &str) -> String {
+    format!("Refused under CUI lockdown: {reason}")
+}
+
+/// The gate both project renders share: CUI refusal first, then a missing directory.
+fn project_block(refused: Option<&str>, project_dir: &str, missing: &str) -> Option<String> {
+    refused
+        .map(cui_refusal)
+        .or_else(|| project_dir.trim().is_empty().then(|| missing.to_owned()))
+}
+
 /// Why the avatar Render button is disabled; `None` when it may be pressed.
 pub fn video_render_block(form: &AvatarForm<'_>) -> Option<String> {
-    todo!()
+    if !form.busy.is_empty() {
+        return Some(form.busy.to_owned());
+    }
+    if form.endpoints.is_empty() {
+        return Some(
+            "No dgx-avatar endpoint is declared. Import one from the Private AI Platform or connect one under Integrations."
+                .to_owned(),
+        );
+    }
+    let Some(endpoint) = form.endpoints.iter().find(|e| e.id == form.endpoint_id) else {
+        return Some("Pick a dgx-avatar endpoint.".to_owned());
+    };
+    if let Some(reason) = &endpoint.refused {
+        return Some(cui_refusal(reason));
+    }
+    let missing = if form.template_path.is_empty() {
+        "Pick a template (a portrait video or image on the DGX box)."
+    } else if form.text.trim().is_empty() {
+        "Write what the avatar should say."
+    } else if form.voice.is_empty() {
+        "Pick a voice for the dots-tts narration."
+    } else {
+        return None;
+    };
+    Some(missing.to_owned())
 }
 
 /// Why the `HyperFrames` Render button is disabled; `None` when it may be pressed.
 pub fn hyperframes_render_block(refused: Option<&str>, project_dir: &str) -> Option<String> {
-    todo!()
+    project_block(
+        refused,
+        project_dir,
+        "Enter the HyperFrames project directory (the folder holding index.html).",
+    )
 }
 
 /// Which `OpenFilm` button.
@@ -63,7 +102,16 @@ pub fn openfilm_block(
     fps: f64,
     action: OpenfilmAction,
 ) -> Option<String> {
-    todo!()
+    project_block(
+        refused,
+        project_dir,
+        "Enter the OpenFilm project directory (the folder holding film.html).",
+    )
+    .or_else(|| {
+        let whole = fps.fract() == 0.0 && (1.0..=240.0).contains(&fps);
+        (action == OpenfilmAction::Render && !whole)
+            .then(|| "FPS must be a whole number from 1 to 240.".to_owned())
+    })
 }
 
 /// The color of a status line or card.
@@ -93,9 +141,103 @@ pub struct OpenfilmOutcome {
     pub artifact_id: Option<String>,
 }
 
+/// A settled outcome with only a status line.
+fn settled(status: String, tone: Tone) -> OpenfilmOutcome {
+    OpenfilmOutcome {
+        settled: true,
+        status,
+        tone,
+        look: None,
+        artifact_id: None,
+    }
+}
+
+/// A failed, cancelled or refused job.
+fn stopped_outcome(
+    what: &str,
+    state: &str,
+    error: &str,
+    look: Option<&OpenfilmLookVerdictView>,
+) -> OpenfilmOutcome {
+    let reason = if error.is_empty() {
+        "no reason given"
+    } else {
+        error
+    };
+    OpenfilmOutcome {
+        look: look.cloned(),
+        ..settled(format!("OpenFilm {what} {state}: {reason}"), Tone::Error)
+    }
+}
+
+/// A finished job: a render hands over its video, a look its verdict.
+fn done_outcome(job: &OpenfilmJobView, look: Option<&OpenfilmLookVerdictView>) -> OpenfilmOutcome {
+    if job.kind != OpenfilmJobKind::Look {
+        return match job.artifacts.first().filter(|id| !id.is_empty()) {
+            Some(id) => OpenfilmOutcome {
+                artifact_id: Some(id.clone()),
+                ..settled(
+                    "OpenFilm render complete; the video is in the Creator library.".to_owned(),
+                    Tone::Ok,
+                )
+            },
+            None => settled(
+                "OpenFilm render finished but stored no video.".to_owned(),
+                Tone::Error,
+            ),
+        };
+    }
+    let Some(look) = look else {
+        return settled(
+            "OpenFilm look finished; the engine restarted since, so the verdict is gone. Run Look again."
+                .to_owned(),
+            Tone::Error,
+        );
+    };
+    let (status, tone) = if look.ok {
+        ("Look passed: the same t drew the same picture.", Tone::Ok)
+    } else {
+        ("Look found film errors.", Tone::Error)
+    };
+    OpenfilmOutcome {
+        look: Some(look.clone()),
+        ..settled(status.to_owned(), tone)
+    }
+}
+
 /// The pane state for a polled job.
 pub fn openfilm_job_outcome(job: &OpenfilmJobView) -> OpenfilmOutcome {
-    todo!()
+    let (what, look) = match job.kind {
+        OpenfilmJobKind::Look => ("look", job.look.as_ref()),
+        _ => ("render", None),
+    };
+    match job.state {
+        OpenfilmJobState::Queued | OpenfilmJobState::Running => {
+            let state = if job.state == OpenfilmJobState::Queued {
+                "queued"
+            } else {
+                "running"
+            };
+            OpenfilmOutcome {
+                settled: false,
+                ..settled(
+                    format!("OpenFilm {what} {state} (job {}).", job.job_id),
+                    Tone::Plain,
+                )
+            }
+        }
+        OpenfilmJobState::Done => done_outcome(job, look),
+        OpenfilmJobState::Failed => stopped_outcome(what, "failed", &job.error, look),
+        OpenfilmJobState::Cancelled => stopped_outcome(what, "cancelled", &job.error, look),
+        OpenfilmJobState::Refused => stopped_outcome(what, "refused", &job.error, look),
+        _ => settled(
+            format!(
+                "OpenFilm {what} job {} is no longer known to the engine.",
+                job.job_id
+            ),
+            Tone::Error,
+        ),
+    }
 }
 
 /// The style of one verdict line.
@@ -123,10 +265,30 @@ pub struct LookCard {
 
 /// The verdict card of a look.
 pub fn look_card(look: &OpenfilmLookVerdictView) -> LookCard {
-    todo!()
+    let verdict = if look.ok {
+        "Look passed"
+    } else {
+        "Look found errors"
+    };
+    let verdict = if look.head.is_empty() {
+        verdict.to_owned()
+    } else {
+        format!("{verdict}: {}", look.head)
+    };
+    let plain = |kind| move |text: &String| (kind, text.clone());
+    let lines = (look.errors.iter().map(plain(LookLineKind::Error)))
+        .chain(look.warnings.iter().map(plain(LookLineKind::Warning)))
+        .chain((look.passed.iter()).map(|p| (LookLineKind::Passed, format!("Passed: {p}"))))
+        .chain(look.notes.iter().map(plain(LookLineKind::Note)))
+        .collect();
+    LookCard { verdict, lines }
 }
 
 /// The color of the avatar job card for a job state.
 pub fn avatar_job_tone(state: &str) -> Tone {
-    todo!()
+    match state {
+        "done" => Tone::Ok,
+        "failed" | "cancelled" | "refused" => Tone::Error,
+        _ => Tone::Plain,
+    }
 }
