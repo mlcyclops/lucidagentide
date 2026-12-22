@@ -14,6 +14,7 @@ use egui::{
     ScrollArea, TextEdit, TextWrapMode, Ui, vec2,
 };
 use lucid_ui_kit::markdown::{self, Doc};
+use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
 use super::attach::{self, Attach, Sent};
@@ -25,9 +26,10 @@ use super::wire::{
 use crate::areas::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 
 /// The header's status line when nothing is happening (`stateLine("idle")`).
-pub const IDLE_LINE: &str = "A side conversation. He can see your screen and your fleet.";
+// Screen context is not sent yet, so "your screen" is left out until it is (review #965).
+pub const IDLE_LINE: &str = "A side conversation. He can see your fleet.";
 /// The welcome's description, word for word.
-pub const WELCOME_TEXT: &str = "A side conversation that does not interrupt your session. Lucid can see what is on your screen, every fleet agent and what it last did, your recent sessions, the Fleet Orbit and the knowledge graph. He can propose things, and nothing changes until you confirm it.";
+pub const WELCOME_TEXT: &str = "A side conversation that does not interrupt your session. Lucid can see every fleet agent and what it last did, your recent sessions, the Fleet Orbit and the knowledge graph. He can propose things, and nothing changes until you confirm it.";
 /// How long "Answered" or "Something went wrong" stays before the idle line returns (s).
 const FLASH_S: f64 = 1.6;
 /// How long a Copy button reads "Copied" (s).
@@ -129,6 +131,7 @@ impl AskLucid {
             self.recs.refresh();
         }
         self.shown = true;
+        self.window.focus_pending = true;
         self.unread = false;
     }
 
@@ -406,7 +409,9 @@ impl AskLucid {
                     self.attach.plus_ui(ui, ctx);
                     let enter = focused
                         && ui.input_mut(|i| {
-                            !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter)
+                            // Any Enter without Shift sends, Ctrl/Cmd/Alt included (Electron).
+                            let m = i.modifiers;
+                            !m.shift && i.consume_key(m, Key::Enter)
                         });
                     let w = ui.available_width() - ASK_W - ui.spacing().item_spacing.x;
                     ScrollArea::vertical()
@@ -426,6 +431,10 @@ impl AskLucid {
                             // The policy is asked again whenever the input takes focus.
                             if resp.gained_focus() {
                                 self.attach.ask_policy(ctx);
+                            }
+                            // Electron focuses the field each time the panel is shown.
+                            if std::mem::take(&mut self.window.focus_pending) {
+                                resp.request_focus();
                             }
                         });
                     if enter {
@@ -460,12 +469,17 @@ impl AskLucid {
             ui.label(WELCOME_TEXT);
             ui.horizontal_wrapped(|ui| {
                 for w in welcome_items(self.recs.shown(), &ASK_SUGGESTIONS) {
-                    let b = ui.add(
-                        Button::new(w.text.as_str())
-                            .wrap_mode(TextWrapMode::Truncate)
-                            .min_size(vec2(0.0, 28.0)),
-                    );
-                    if tooltip(b, &w.text).clicked() {
+                    // Keyed by the question (as the chips): a set replaced mid-click hits nothing.
+                    let b = ui
+                        .push_id(&w.text, |ui| {
+                            ui.add(
+                                Button::new(w.text.as_str())
+                                    .wrap_mode(TextWrapMode::Truncate)
+                                    .min_size(vec2(0.0, 28.0)),
+                            )
+                        })
+                        .inner;
+                    if tooltip(b, &tip_value(&w.text, None)).clicked() {
                         picked = Some(w);
                     }
                 }

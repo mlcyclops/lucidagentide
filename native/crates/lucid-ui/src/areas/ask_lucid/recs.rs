@@ -12,6 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use egui::{Button, Id, RichText, TextStyle, TextWrapMode, Ui, WidgetText, vec2};
+use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::tooltip;
 use serde_json::{Value as Json, json};
 
@@ -1064,7 +1065,14 @@ impl Recs {
             if matches!(r.kind, RecKind::Approval | RecKind::Failure) {
                 text = text.color(red);
             }
-            if chip(ui, text, &r.question) && !busy {
+            // Keyed by the question, not by position: a set replaced between press and release
+            // cannot turn the press into a click on the chip that took its place.
+            let hit = ui
+                .push_id(&r.question, |ui| {
+                    chip(ui, text, &tip_value(&r.question, None))
+                })
+                .inner;
+            if hit && !busy {
                 picked = Some(Picked::Rec(r.clone()));
             }
         }

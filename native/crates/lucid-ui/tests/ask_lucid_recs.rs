@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::Mutex;
 
 use egui::accesskit::Role;
-use egui::{Id, Vec2};
+use egui::{Event, Id, Modifiers, PointerButton, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::ask_lucid::AskLucid;
@@ -551,6 +551,53 @@ fn memory_is_read_back_from_storage() {
     h.state_mut().panel = AskLucid::new();
     h.run();
     assert_eq!(h.state_mut().panel.recs_mut().follow(), Follow::Lost);
+}
+
+#[test]
+fn a_chip_replaced_between_press_and_release_is_not_clicked() {
+    let mut h = harness();
+    let at = h
+        .get_by_role_and_label(Role::Button, "What is api waiting on?")
+        .rect()
+        .left_center()
+        + Vec2::new(8.0, 0.0);
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.input_mut().events.push(Event::PointerMoved(at));
+    h.input_mut().events.push(button(true));
+    h.run();
+    // New suggestions arrive while the button is down; another one now sits under it.
+    h.state_mut()
+        .panel
+        .recs_mut()
+        .answered(&["Something new arrived?".to_owned()]);
+    h.run();
+    h.input_mut().events.push(button(false));
+    h.run();
+    assert!(h.state().engine.questions().is_empty());
+}
+
+#[test]
+fn a_pipe_in_a_question_stays_in_the_tooltip_body() {
+    let mut h = harness();
+    h.state_mut()
+        .panel
+        .recs_mut()
+        .answered(&["Is a|b done?".to_owned()]);
+    h.run();
+    h.query_all_by_label("Is a|b done?")
+        .last()
+        .expect("chip")
+        .hover();
+    for _ in 0..4 {
+        h.step();
+    }
+    h.run();
+    assert!(!has(&h, "Is a"), "the text before | is not a title");
 }
 
 #[test]
