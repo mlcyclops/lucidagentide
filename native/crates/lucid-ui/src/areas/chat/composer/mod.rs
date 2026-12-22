@@ -376,6 +376,18 @@ impl Composer {
         &self.text
     }
 
+    /// Images on the strip plus files on the tray (staging or ready).
+    #[must_use]
+    pub fn draft_atts(&self) -> usize {
+        self.images.len() + self.tray.count()
+    }
+
+    /// app.ts composerHasDraft: text, images or files the user is putting together.
+    #[must_use]
+    pub fn has_draft(&self) -> bool {
+        !self.text.trim().is_empty() || self.draft_atts() > 0
+    }
+
     /// Replaces the prompt.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();

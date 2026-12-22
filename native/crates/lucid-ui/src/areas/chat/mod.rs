@@ -448,7 +448,9 @@ impl ChatArea {
     /// app.ts releaseHeldPrompt: at turn end the first "next turn" item runs, unless Stop held the
     /// queue or the composer holds a draft.
     fn release_held(&mut self, ctx: &AreaCtx<'_>) {
-        if self.stop_holds || !self.composer.text().trim().is_empty() {
+        // P-QUEUE-IMG.1 (app.ts releaseHeldPrompt): images and files are a draft too, never swept
+        // into this send.
+        if self.stop_holds || self.composer.has_draft() {
             return;
         }
         if let Some((next, rest)) = next_hold(&self.staged) {
@@ -468,7 +470,12 @@ impl ChatArea {
         };
         match act {
             QueueAct::Remove(i) => self.staged = without(&self.staged, i),
-            QueueAct::Update(i) => match edit_queued(&self.staged, i, self.composer.text(), 0) {
+            QueueAct::Update(i) => match edit_queued(
+                &self.staged,
+                i,
+                self.composer.text(),
+                self.composer.draft_atts(),
+            ) {
                 Ok(e) => {
                     self.staged = e.rest;
                     self.restage_before = e.before;
@@ -490,7 +497,7 @@ impl ChatArea {
             },
             QueueAct::SendNow(i) => {
                 // Never clobbers a draft: the item stays staged.
-                if let Some(q) = item(i).filter(|_| self.composer.text().trim().is_empty()) {
+                if let Some(q) = item(i).filter(|_| !self.composer.has_draft()) {
                     self.staged = without(&self.staged, i);
                     self.send(q.text.clone(), ctx);
                 }
@@ -562,7 +569,7 @@ impl ChatArea {
         reason: &str,
         ctx: &AreaCtx<'_>,
     ) {
-        let draft = !self.composer.text().trim().is_empty();
+        let draft = self.composer.has_draft();
         let plan = push_recovery(
             code,
             reason,

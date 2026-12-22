@@ -64,3 +64,10 @@ kept and marked `// Quirk kept:` at the line. The TS HTML builders become plain-
 emulated where the TS output depends on them. `jsnum.rs` copies the private exact `to_fixed`
 and `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit candidate: make those pub there
 and delete the copy.
+
+## PR 7: "+" menu and file tray
+
+File reading and base64 encoding happen synchronously on the UI thread when a file starts staging
+(TS reads with the async `FileReader`). Each read stops one byte past the policy limit, so a frame
+holds at most one file of that size. Upgrade path: read and encode on a worker thread and post the
+result to the tray inbox, as the engine replies already are.
