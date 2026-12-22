@@ -19,7 +19,10 @@ use lucid_ui_kit::widgets::{
 };
 
 use super::auth::{AuthStatus, ProviderAuth};
-use super::hub::{HubOpts, HubProvider, HubSection, HubSectionKey, build_hub_sections, tile_badge};
+use super::hub::{
+    HubOpts, HubProvider, HubSection, HubSectionKey, QUOTA_LINKS, QUOTA_NOTICE, build_hub_sections,
+    prov_hint, tile_badge,
+};
 use super::hub_accounts::{
     Accounts, AcctAction, AcctEdit, accounts_block, accounts_from_json, field_hint, status_badges,
 };
@@ -104,6 +107,8 @@ pub const ACK_FIELD: &str = "Type ACKNOWLEDGE to reveal";
 pub const OPEN_WARNING: &str = "Open-weight & non-U.S. providers - DeepSeek, Kimi/Moonshot, Qwen, GLM (Z.AI), MiniMax, Groq, OpenRouter. These route to third-party or non-U.S. servers (or aggregate many origins) with no U.S. data-sovereignty guarantee; review each provider's terms before use.";
 /// The danger toast of a key the vault refused (`app.ts` `KEY_NOT_SAVED`).
 pub const KEY_NOT_SAVED: &str = "The OS vault could not store it, so nothing was saved. Check that you are signed in to this account's keychain, then try again.";
+/// The danger toast of a Clear the vault refused: the key is still stored.
+pub const KEY_NOT_CLEARED: &str = "The OS vault could not remove it, so the key is still stored. Check that you are signed in to this account's keychain, then try again.";
 
 /// Narrowest tile, as `.provhub-grid` `minmax(230px,1fr)`.
 const TILE_MIN_W: f32 = 230.0;
@@ -126,21 +131,23 @@ enum Load {
 #[derive(Debug)]
 enum Msg {
     Auth(Result<AuthStatus, String>, Started),
-    Ack(Result<bool, String>, AckFrom),
+    /// The acknowledgment, which call asked, and that call's number (`HubUi::ack_seq`).
+    Ack(Result<bool, String>, AckFrom, u64),
     Saved {
         env: String,
         ok: Result<(), String>,
         cleared: Cleared,
     },
-    OauthStarted(Result<OauthStart, String>, OauthKind, String),
+    /// The sign-in attempt (`HubUi::attempt`) is the last field.
+    OauthStarted(Result<OauthStart, String>, OauthKind, String, u64),
     LoggedOut(Result<(), String>),
     LoggedOutAll,
     Accounts(Option<Accounts>),
     AcctDone(AcctOp, String, String, Option<Accounts>),
     Asksage(bool),
     Tokens(Option<Usage>),
-    Warning(Option<(String, bool)>),
-    CodeSent(Option<(bool, Option<String>)>, OauthKind),
+    Warning(Option<(String, bool)>, u64),
+    CodeSent(Option<(bool, Option<String>)>, OauthKind, u64),
     Polled(Option<AuthStatus>, Option<Accounts>),
 }
 
@@ -160,8 +167,7 @@ enum Cleared {
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
 
-/// The hub's state across frames.
-#[derive(Debug)]
+/// The hub's state across frames. `Debug` is hand-written so typed secrets never print.
 pub struct HubUi {
     auth: Load,
     ack: bool,
@@ -180,6 +186,46 @@ pub struct HubUi {
     confirm_sign_out: bool,
     /// Typed values of the open card's extra fields, by env; dropped once posted.
     field_text: std::collections::BTreeMap<String, String>,
+    /// Sign-in attempt number. Bumped by every new sign-in and when the card closes, so a late
+    /// reply of an older attempt (or of another provider's card) is dropped.
+    attempt: u64,
+    /// Number of the last acknowledgment call sent; only its reply is applied.
+    ack_seq: u64,
+    /// The egui pass this hub was last drawn in; a gap means the user came back to it.
+    last_pass: Option<u64>,
+}
+
+impl std::fmt::Debug for HubUi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubUi")
+            .field("auth", &self.auth)
+            .field("ack", &self.ack)
+            .field("open_tile", &self.open_tile)
+            .field("key_text", &Redacted(self.key_text.len()))
+            .field("acct_edit", &self.acct_edit)
+            .field("flow", &self.flow)
+            .field("flow_text", &Redacted(self.flow_text.len()))
+            .field(
+                "field_text",
+                &self
+                    .field_text
+                    .iter()
+                    .map(|(k, v)| (k, Redacted(v.len())))
+                    .collect::<Vec<_>>(),
+            )
+            .field("attempt", &self.attempt)
+            .field("ack_seq", &self.ack_seq)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Prints a typed secret as its length only.
+pub(crate) struct Redacted(pub(crate) usize);
+
+impl std::fmt::Debug for Redacted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<redacted {} chars>", self.0)
+    }
 }
 
 impl Default for HubUi {
@@ -223,6 +269,9 @@ impl HubUi {
             poll: None,
             confirm_sign_out: false,
             field_text: std::collections::BTreeMap::new(),
+            attempt: 0,
+            ack_seq: 0,
+            last_pass: None,
         }
     }
 
@@ -367,19 +416,23 @@ impl HubUi {
             }),
         );
         self.load_accounts(ctx);
+        self.ack_seq += 1;
+        let seq = self.ack_seq;
         let push = self.sink();
         ctx.engine().call(
             EngineCall::get("/api/thirdparty-ack"),
-            Box::new(move |res| push(Msg::Ack(ack_reply(res), AckFrom::Load))),
+            Box::new(move |res| push(Msg::Ack(ack_reply(res), AckFrom::Load, seq))),
         );
     }
 
-    fn set_ack(&self, ctx: &AreaCtx<'_>, on: Ack) {
+    fn set_ack(&mut self, ctx: &AreaCtx<'_>, on: Ack) {
+        self.ack_seq += 1;
+        let seq = self.ack_seq;
         let push = self.sink();
         let body = json!({ "acknowledge": on == Ack::On }).to_string();
         ctx.engine().call(
             EngineCall::post("/api/thirdparty-ack", body),
-            Box::new(move |res| push(Msg::Ack(ack_reply(res), AckFrom::Post))),
+            Box::new(move |res| push(Msg::Ack(ack_reply(res), AckFrom::Post, seq))),
         );
     }
 
@@ -401,6 +454,7 @@ impl HubUi {
 
     fn oauth(&self, ctx: &AreaCtx<'_>, oauth_id: &str, kind: OauthKind, body: &Value) {
         let id = oauth_id.to_owned();
+        let attempt = self.attempt;
         self.post(ctx, "/api/auth/oauth", body, move |r| {
             Msg::OauthStarted(
                 r.map(|d| {
@@ -419,6 +473,7 @@ impl HubUi {
                 }),
                 kind,
                 id,
+                attempt,
             )
         });
     }
@@ -428,6 +483,8 @@ impl HubUi {
         let gated = matches!(&self.auth, Load::Ready(a) if a.all().any(|p| p.risk_gated
             && (p.oauth_id == oauth_id || p.device_oauth_id.as_deref() == Some(oauth_id))));
         self.flow_text.clear();
+        self.attempt += 1;
+        let attempt = self.attempt;
         if gated {
             self.flow = Some(Flow::Risk(RiskStage::Reading));
             let path = format!(
@@ -435,13 +492,16 @@ impl HubUi {
                 encode_component(oauth_id)
             );
             self.get(ctx, &path, move |d| {
-                Msg::Warning(d.map(|d| {
-                    let w = d.get("warning").and_then(Value::as_str).unwrap_or_default();
-                    (
-                        w.to_owned(),
-                        d.get("source").and_then(Value::as_str) == Some("fallback"),
-                    )
-                }))
+                Msg::Warning(
+                    d.map(|d| {
+                        let w = d.get("warning").and_then(Value::as_str).unwrap_or_default();
+                        (
+                            w.to_owned(),
+                            d.get("source").and_then(Value::as_str) == Some("fallback"),
+                        )
+                    }),
+                    attempt,
+                )
             });
         } else if show_code_flow(oauth_id).is_some() {
             self.flow = Some(Flow::ShowCode {
@@ -483,7 +543,10 @@ impl HubUi {
                 );
                 self.start_poll(oauth_id, now);
             }
-            FlowAction::Cancel => self.flow = None,
+            FlowAction::Cancel => {
+                self.flow = None;
+                self.attempt += 1;
+            }
             FlowAction::Open(u) => {
                 let _ = ctx.open_external(&u);
             }
@@ -507,6 +570,7 @@ impl HubUi {
                 } else {
                     OauthKind::Normal
                 };
+                let attempt = self.attempt;
                 if code.is_empty() {
                     if kind == OauthKind::Accepted {
                         ctx.toast(
@@ -533,6 +597,7 @@ impl HubUi {
                                 )
                             }),
                             kind,
+                            attempt,
                         )
                     },
                 );
@@ -555,6 +620,18 @@ impl HubUi {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut refresh = false;
         for m in msgs {
+            if let Msg::Warning(_, n) | Msg::CodeSent(_, _, n) | Msg::OauthStarted(_, _, _, n) = &m
+                && *n != self.attempt
+            {
+                // An older sign-in, or one started on a card that has since closed.
+                continue;
+            }
+            if let Msg::Ack(_, _, n) = &m
+                && *n != self.ack_seq
+            {
+                // A newer acknowledgment call is in flight; its answer wins.
+                continue;
+            }
             match m {
                 Msg::Auth(Ok(a), _) => {
                     if self.asksage_stale && !a.gateway.is_empty() {
@@ -661,14 +738,14 @@ impl HubUi {
                         ),
                     });
                 }
-                Msg::Warning(None) => {
+                Msg::Warning(None, _) => {
                     self.flow = Some(Flow::Risk(RiskStage::Failed(
                         "Couldn't read the account-risk warning.".into(),
                         "The engine did not answer, so nothing was started. Try again in a moment."
                             .into(),
                     )));
                 }
-                Msg::Warning(Some((w, fallback))) => {
+                Msg::Warning(Some((w, fallback)), _) => {
                     let warning = if w.is_empty() {
                         "omp returned no warning text for this sign-in.".into()
                     } else {
@@ -680,7 +757,7 @@ impl HubUi {
                         accepted: false,
                     }));
                 }
-                Msg::CodeSent(r, OauthKind::Accepted) => match r {
+                Msg::CodeSent(r, OauthKind::Accepted, _) => match r {
                     Some((true, _)) => self.flow = Some(Flow::Risk(RiskStage::Waiting)),
                     other => ctx.toast(
                         ToastOpts::new(
@@ -694,7 +771,7 @@ impl HubUi {
                         .timeout(6000.0),
                     ),
                 },
-                Msg::CodeSent(r, _) => match r {
+                Msg::CodeSent(r, _, _) => match r {
                     Some((true, _)) => {
                         self.flow = None;
                         ctx.toast(
@@ -724,11 +801,11 @@ impl HubUi {
                         self.auth = Load::Failed(why);
                     }
                 }
-                Msg::Ack(Ok(on), _) => {
+                Msg::Ack(Ok(on), _, _) => {
                     self.ack = on;
                     self.ack_text.clear();
                 }
-                Msg::Ack(Err(why), from) => {
+                Msg::Ack(Err(why), from, _) => {
                     // app.ts: `!!(await bridge.setThirdPartyAck(..))?.acknowledged` reads a failure as false.
                     self.ack = false;
                     if from == AckFrom::Post {
@@ -750,17 +827,22 @@ impl HubUi {
                             .timeout(2800.0),
                         ),
                         (Ok(()), Cleared::Yes) => {}
-                        (Err(_), _) => ctx.toast(
+                        (Err(_), Cleared::No) => ctx.toast(
                             ToastOpts::new(format!("{env} not saved"), KEY_NOT_SAVED)
+                                .tone(ToastTone::Danger)
+                                .timeout(6000.0),
+                        ),
+                        (Err(_), Cleared::Yes) => ctx.toast(
+                            ToastOpts::new(format!("{env} not removed"), KEY_NOT_CLEARED)
                                 .tone(ToastTone::Danger)
                                 .timeout(6000.0),
                         ),
                     }
                 }
-                Msg::OauthStarted(r, kind, id) if kind != OauthKind::Normal => {
+                Msg::OauthStarted(r, kind, id, _) if kind != OauthKind::Normal => {
                     refresh |= self.started(ctx, r, kind, &id);
                 }
-                Msg::OauthStarted(Ok(start), _, id) => {
+                Msg::OauthStarted(Ok(start), _, id, _) => {
                     refresh = true;
                     if is_paste_flow(&id) {
                         if let Some(u) = &start.url {
@@ -793,7 +875,7 @@ impl HubUi {
                         ToastOpts::new("Finish signing in in your browser", desc).timeout(6000.0),
                     );
                 }
-                Msg::OauthStarted(Err(why), _, _) => ctx.toast(
+                Msg::OauthStarted(Err(why), _, _, _) => ctx.toast(
                     ToastOpts::new("Sign-in did not start", why)
                         .tone(ToastTone::Danger)
                         .timeout(6000.0),
@@ -952,10 +1034,12 @@ impl HubUi {
     /// Draws the hub.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
-        if self.auth == Load::Idle {
-            self.load(ctx);
-        }
-        if self.drain(ctx) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        // Drawn for the first time, or again after the user was elsewhere: what changed there
+        // (a key, an account) shows now, as app.ts re-renders the hub on every open.
+        let back = self.last_pass.is_none_or(|p| pass > p + 1);
+        self.last_pass = Some(pass);
+        if self.drain(ctx) || back {
             self.load(ctx);
         }
         if let Some(p) = &mut self.poll {
@@ -977,6 +1061,7 @@ impl HubUi {
             } else if self.flow.is_some() {
                 self.flow = None;
                 self.flow_text.clear();
+                self.attempt += 1;
             } else if self.confirm_sign_out {
                 self.confirm_sign_out = false;
             } else if self.open_tile.is_some() {
@@ -1033,6 +1118,8 @@ impl HubUi {
                     },
                 );
                 let mut act = None;
+                quota_notice(ui, ctx);
+                ui.add_space(12.0);
                 Self::onboarding(ui, ctx, &mut act);
                 ui.add_space(16.0);
                 for sec in &sections {
@@ -1102,6 +1189,7 @@ impl HubUi {
         self.flow = None;
         self.flow_text.clear();
         self.field_text.clear();
+        self.attempt += 1;
     }
 
     fn act(&mut self, ctx: &AreaCtx<'_>, a: Action, now: f64) {
@@ -1329,6 +1417,9 @@ impl HubUi {
                 Frame::new()
                     .inner_margin(Margin::symmetric(11, 8))
                     .show(ui, |ui| {
+                        if let Some(h) = prov_hint(&pa.id) {
+                            ui.add(egui::Label::new(RichText::new(h).size(12.0).color(col("txt-2"))).wrap());
+                        }
                         ui.horizontal(|ui| {
                             for (text, ok) in status_badges(&pa) {
                                 let c = col(if ok { "green-txt" } else { "txt-3" });
@@ -1525,6 +1616,31 @@ enum Action {
     Acct(String, AcctAction),
 }
 
+/// The subscription notice at the top of the hub (`app.ts` `providerQuotaNotice`).
+fn quota_notice(ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    let p = ctx.palette();
+    let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+    Frame::new()
+        .stroke(Stroke::new(1.0, col("line")))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let [head, rest @ ..] = QUOTA_NOTICE;
+            ui.label(RichText::new(head).size(12.0).strong().color(col("txt")));
+            for para in rest {
+                ui.add(egui::Label::new(RichText::new(para).size(12.0).color(col("txt-2"))).wrap());
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (label, url) in QUOTA_LINKS {
+                    if ui.link(label).clicked() {
+                        let _ = ctx.open_external(url);
+                    }
+                }
+            });
+        });
+}
+
 fn ack_reply(res: Result<String, EngineError>) -> Result<bool, String> {
     reply_data(res).map(|d| d.get("acknowledged").is_some_and(truthy))
 }
@@ -1543,7 +1659,11 @@ fn tile(
     let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::click());
     let enabled = resp.enabled();
+    let badge = tile_badge(hp, n_accounts);
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &hp.name));
+    // The badge as the description, so a screen reader tells connected from signed out.
+    ui.ctx()
+        .accesskit_node_builder(resp.id, |n| n.set_description(badge.text.as_str()));
     let painter = ui.painter_at(rect);
     if open == Open::No {
         let stroke = if resp.hovered() {
@@ -1565,7 +1685,6 @@ fn tile(
     } else if resp.hovered() {
         painter.rect_filled(rect, CornerRadius::same(11), col("bg-3"));
     }
-    let badge = tile_badge(hp, n_accounts);
     let badge_txt = badge.text.to_uppercase();
     let badge_col = if badge.ok {
         col("green-txt")
