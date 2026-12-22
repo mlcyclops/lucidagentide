@@ -2296,8 +2296,8 @@ dependencies = [
 name = "lucid-policy"
 version = "0.1.0"
 dependencies = [
- "lucid-attach",
- "lucid-base",
+ "idna",
+ "regex",
 ]
 
 [[package]]
