@@ -36,6 +36,10 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
   which refuses anything but http(s) with a host (the `navigation_policy.ts` rule).
 - The area shows what the engine decided (sign-in state, gating, `signInCopy`, lockdown routing); it never stores a
   credential. A typed key is posted and its field cleared at once.
+- The hub shows the subscription notice (`providerQuotaNotice`, providers_hub_shows_the_subscription_notice) and
+  each card's `PROV_HINTS` text as plain text (links become their host names). Left: the per-card "Subscription plan:
+  unknown" block with cached budget rows (`providerQuotaBody`); it reads the memory snapshot's budgets, which no route
+  gives this area yet.
 - Status words below: done (a Rust test covers it, named), logic (the pure function is ported and golden-tested; the
   drawing belongs to the area named), partial, left (with the reason).
 

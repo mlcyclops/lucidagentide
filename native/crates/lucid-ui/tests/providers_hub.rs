@@ -203,6 +203,21 @@ enum Mode {
     Fail,
     /// Fixture replies, except a POST to `/api/thirdparty-ack` fails.
     AckPostFails,
+    /// Fixture replies, except a POST to `/api/auth/key` fails.
+    KeyPostFails,
+}
+
+/// A reply the engine computed but holds back until the test releases it.
+#[derive(Clone, Default)]
+struct Held(Arc<Mutex<Vec<HeldReply>>>);
+
+/// A held reply and the result it will be called with.
+type HeldReply = (EngineReply, Result<String, EngineError>);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held")
+    }
 }
 
 /// Records every call and replies synchronously: `/api/auth` from `auth`, the third-party
@@ -218,6 +233,9 @@ struct FakeEngine {
     accounts: Arc<Mutex<Value>>,
     /// `/api/asksage` `configured`.
     asksage: bool,
+    /// Calls whose path starts with this ("GET " or "POST " then the path) are held.
+    hold: Arc<Mutex<Option<&'static str>>>,
+    held: Held,
 }
 
 impl FakeEngine {
@@ -230,7 +248,35 @@ impl FakeEngine {
             oauth_url: "https://accounts.example.com/oauth",
             accounts: Arc::new(Mutex::new(json!({}))),
             asksage: false,
+            hold: Arc::default(),
+            held: Held::default(),
         }
+    }
+
+    /// Holds the replies of calls matching `prefix` ("GET /api/..." or "POST /api/...").
+    fn hold(&self, prefix: Option<&'static str>) {
+        *self.hold.lock().expect("hold lock") = prefix;
+    }
+
+    /// Delivers the held replies, in the given order of arrival (indexes into the held list).
+    fn release(&self, order: &[usize]) {
+        let mut held: Vec<_> = std::mem::take(&mut *self.held.0.lock().expect("held lock"))
+            .into_iter()
+            .map(Some)
+            .collect();
+        for &i in order {
+            let (reply, res) = held[i].take().expect("released once");
+            reply(res);
+        }
+    }
+
+    fn gets(&self, path: &str) -> usize {
+        self.calls
+            .lock()
+            .expect("calls lock")
+            .iter()
+            .filter(|c| c.method == Method::Get && c.path == path)
+            .count()
     }
 
     fn set_auth(&self, text: String) {
@@ -253,47 +299,62 @@ impl Engine for FakeEngine {
         let path = call.path.clone();
         let post = call.method == Method::Post;
         let body = call.body.clone().unwrap_or_default();
+        let key = format!("{} {path}", if post { "POST" } else { "GET" });
         self.calls.lock().expect("calls lock").push(call);
         let fail =
             || -> Result<String, EngineError> { Err(EngineError::Failed("engine said no".into())) };
-        match (self.mode, path.as_str()) {
-            (Mode::Fail, _) => reply(fail()),
-            (Mode::AckPostFails, "/api/thirdparty-ack") if post => reply(fail()),
-            (_, "/api/auth") => reply(Ok(self.auth.lock().expect("auth lock").clone())),
+        let res = match (self.mode, path.as_str()) {
+            (Mode::Fail, _) => fail(),
+            (Mode::AckPostFails, "/api/thirdparty-ack") | (Mode::KeyPostFails, "/api/auth/key")
+                if post =>
+            {
+                fail()
+            }
+            (_, "/api/auth") => Ok(self.auth.lock().expect("auth lock").clone()),
             (_, p) if p.starts_with("/api/accounts") => {
                 let snap = self.accounts.lock().expect("accounts lock").clone();
-                reply(Ok(json!({ "ok": true, "data": snap }).to_string()));
+                Ok(json!({ "ok": true, "data": snap }).to_string())
             }
-            (_, "/api/asksage") => reply(Ok(
-                json!({ "ok": true, "data": { "configured": self.asksage } }).to_string(),
-            )),
-            (_, "/api/asksage/tokens") => reply(Ok(json!({
+            (_, "/api/asksage") => {
+                Ok(json!({ "ok": true, "data": { "configured": self.asksage } }).to_string())
+            }
+            (_, "/api/asksage/tokens") => Ok(json!({
                 "ok": true, "data": { "used": 600, "remaining": 400, "limit": 1000 }
             })
-            .to_string())),
-            (_, p) if p.starts_with("/api/auth/login-warning") => reply(Ok(json!({
+            .to_string()),
+            (_, p) if p.starts_with("/api/auth/login-warning") => Ok(json!({
                 "ok": true,
                 "data": { "required": true, "warning": "WARNING FROM OMP", "source": "omp" }
             })
-            .to_string())),
-            (_, "/api/auth/oauth-code") => reply(Ok(
-                json!({ "ok": true, "data": { "sent": true } }).to_string(),
-            )),
+            .to_string()),
+            (_, "/api/auth/oauth-code") => {
+                Ok(json!({ "ok": true, "data": { "sent": true } }).to_string())
+            }
             (_, "/api/thirdparty-ack") => {
                 let mut acked = self.acked.lock().expect("ack lock");
                 if post {
                     *acked = body.contains("true");
                 }
-                reply(Ok(format!(
+                Ok(format!(
                     r#"{{"ok":true,"data":{{"acknowledged":{}}}}}"#,
                     *acked
-                )));
+                ))
             }
-            (_, "/api/auth/oauth") => reply(Ok(format!(
+            (_, "/api/auth/oauth") => Ok(format!(
                 r#"{{"ok":true,"data":{{"started":true,"url":"{}"}}}}"#,
                 self.oauth_url
-            ))),
-            _ => reply(Ok(r#"{"ok":true}"#.to_string())),
+            )),
+            _ => Ok(r#"{"ok":true}"#.to_string()),
+        };
+        if self
+            .hold
+            .lock()
+            .expect("hold lock")
+            .is_some_and(|p| key.starts_with(p))
+        {
+            self.held.0.lock().expect("held lock").push((reply, res));
+        } else {
+            reply(res);
         }
     }
 
@@ -304,6 +365,8 @@ impl Engine for FakeEngine {
 
 struct Rig {
     area: HubUi,
+    /// The user is in another area: the hub is not drawn.
+    away: bool,
     engine: Box<dyn Engine>,
     requests: Requests,
     theme: &'static str,
@@ -312,6 +375,7 @@ struct Rig {
 fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harness<'static, Rig> {
     let rig = Rig {
         area: HubUi::new(),
+        away: false,
         engine,
         requests: Requests::default(),
         theme: theme_id,
@@ -321,6 +385,9 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
             let palette = theme::palette(rig.theme).expect("palette");
             theme::apply(ui.ctx(), palette);
             egui::CentralPanel::default().show(ui, |ui| {
+                if rig.away {
+                    return;
+                }
                 let ctx = AreaCtx::new(palette, &rig.requests, rig.engine.as_ref());
                 rig.area.ui(ui, &ctx);
             });
@@ -1207,5 +1274,131 @@ fn providers_device_code_connect_posts_device_id_and_shows_code_box() {
             .iter()
             .any(|t| t.title == "Finish the device sign-in in your browser"),
         "{toasts:?}"
+    );
+}
+
+fn reveal(h: &mut Harness<'static, Rig>) {
+    h.get_by_label("Type ACKNOWLEDGE to reveal").click();
+    h.run();
+    h.get_by_label("Type ACKNOWLEDGE to reveal")
+        .type_text("ACKNOWLEDGE");
+    h.run();
+    h.get_by_label("Reveal").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("DeepSeek").is_some(), "revealed");
+}
+
+/// The user leaves the hub for a frame and comes back.
+fn away_and_back(h: &mut Harness<'static, Rig>) {
+    h.state_mut().away = true;
+    h.run();
+    h.state_mut().away = false;
+    h.run();
+}
+
+#[test]
+fn providers_relock_wins_over_an_older_ack_read() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    reveal(&mut h);
+    // A reload's acknowledgment read is still out (it saw `true`) when Re-lock is pressed.
+    engine.hold(Some("GET /api/thirdparty-ack"));
+    away_and_back(&mut h);
+    engine.hold(None);
+    h.get_by_label("Re-lock").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("DeepSeek").is_none(), "re-locked");
+    engine.release(&[0]);
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("DeepSeek").is_none(),
+        "the older read does not undo Re-lock"
+    );
+}
+
+#[test]
+fn providers_late_risk_warning_stays_with_its_card() {
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(gated_auth());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    engine.hold(Some("GET /api/auth/login-warning"));
+    open_ultra(&mut h);
+    engine.hold(None);
+    h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+    h.run();
+    engine.release(&[0]);
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("WARNING FROM OMP").is_none(),
+        "the Ultra warning does not show under the OpenAI card"
+    );
+}
+
+#[test]
+fn providers_hub_reloads_when_the_user_comes_back() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    let before = engine.gets("/api/auth");
+    h.run();
+    assert_eq!(engine.gets("/api/auth"), before, "no reload while shown");
+    away_and_back(&mut h);
+    assert_eq!(engine.gets("/api/auth"), before + 1, "reloaded on return");
+}
+
+#[test]
+fn providers_failed_clear_says_the_key_is_still_stored() {
+    let engine = FakeEngine::new(Mode::KeyPostFails);
+    let mut auth = parse(SAMPLE);
+    for p in auth["data"]["majors"].as_array_mut().expect("majors") {
+        if p["env"] == "OPENAI_API_KEY" {
+            p["keySet"] = json!(true);
+        }
+    }
+    engine.set_auth(auth.to_string());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+    h.run();
+    h.get_by_label("Clear").click();
+    h.run();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    let t = toasts
+        .iter()
+        .find(|t| t.title == "OPENAI_API_KEY not removed")
+        .unwrap_or_else(|| panic!("{toasts:?}"));
+    assert_eq!(t.desc, hub_ui::KEY_NOT_CLEARED);
+}
+
+#[test]
+fn providers_debug_never_prints_typed_secrets() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+    h.run();
+    let field = h
+        .query_all_by_label("OPENAI_API_KEY")
+        .last()
+        .expect("key field");
+    field.click();
+    h.run();
+    h.query_all_by_label("OPENAI_API_KEY")
+        .last()
+        .expect("key field")
+        .type_text("sk-secret-9876");
+    h.run();
+    let shown = format!("{:?}", h.state().area);
+    assert!(!shown.contains("sk-secret-9876"), "{shown}");
+}
+
+#[test]
+fn providers_hub_shows_the_subscription_notice() {
+    let h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
+    assert!(
+        h.query_by_label("Subscriptions are not unlimited agent time.")
+            .is_some()
     );
 }
