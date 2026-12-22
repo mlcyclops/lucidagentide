@@ -28,6 +28,9 @@ ide-spike = ["dep:syntect", "dep:two-face"]
 [dev-dependencies]
 lucid-ui-kit = { workspace = true, features = ["kittest"] }
 egui_kittest.workspace = true
+# Test only: the guide links are checked against the ported manifest (ADR-R001 keeps engine crates
+# out of the app build).
+lucid-skills.workspace = true
 
 [lints]
 workspace = true

@@ -623,22 +623,12 @@ fn fleet_691_long_name_keeps_pill_in_the_row() {
     );
 }
 
+/// The engine fires cron at local time, so the wall clock reads the system zone too.
 #[test]
-fn wall_clock_says_times_are_utc() {
+fn wall_clock_uses_the_system_zone() {
     let mut h = harness_with(Box::new(JobsArea::new()), FULL, "lucid-dark", TALL);
-    assert!(has_text(&h, "Times are shown in UTC."), "area note");
     open_sheet(&mut h);
-    assert!(
-        h.query_all_by_label("Times are shown in UTC.").count() >= 2,
-        "sheet note too"
-    );
-    assert!(
-        has_text(
-            &h,
-            "The schedule you enter is in this computer's local time, not UTC."
-        ),
-        "the form says the schedule is local"
-    );
+    assert!(!has_text(&h, "Times are shown in UTC."));
 }
 
 #[test]

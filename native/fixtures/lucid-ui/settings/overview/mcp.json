@@ -1,0 +1,1 @@
+{"ok":true,"data":[{"id":"gh","name":"GitHub","transport":"http","url":"https://api.githubcopilot.com/mcp/","enabled":true,"hasToken":true},{"id":"ln","name":"Linear","transport":"sse","url":"https://mcp.linear.app/sse","enabled":false,"hasToken":false}]}

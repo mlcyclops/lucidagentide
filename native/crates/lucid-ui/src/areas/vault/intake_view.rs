@@ -6,6 +6,7 @@
 //! verbatim. Nothing here ever carries a secret value: a request names what is asked and why, a
 //! store answer names where it went.
 
+use super::view::whole_chars;
 use serde_json::Value;
 
 /// How often an open dialog checks its request is still pending (`POLL_MS`), in seconds.
@@ -109,7 +110,8 @@ pub fn pending_from(data: &Value) -> Vec<RequestView> {
             workspace: opt(r, "workspace"),
             reference: s(r, "ref"),
             replaces: r.get("replaces") == Some(&Value::Bool(true)),
-            replaces_label: opt(r, "replacesLabel"),
+            // It ends in the old value's `last4`.
+            replaces_label: opt(r, "replacesLabel").map(|l| whole_chars(&l)),
         })
         .collect()
 }
@@ -269,7 +271,7 @@ pub fn stored_text(st: &StoredView, how: &str) -> String {
         .last4
         .as_deref()
         .filter(|e| !e.is_empty())
-        .map(|e| format!(" (ends in {e})"))
+        .map(|e| format!(" (ends in {})", whole_chars(e)))
         .unwrap_or_default();
     format!("{} is in the vault{env}{l4}. {how}", st.label)
         .trim()

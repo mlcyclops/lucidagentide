@@ -140,13 +140,15 @@ function cases(): Table {
       { startedAt: now - 122 * H, endedAt: now - 121 * H, outcome: "ok" },
     ] }), false],
   ];
+  // One pass over the entities esc() writes, so "&amp;lt;" stays "&lt;" (no double unescaping).
+  const ENTITY: Record<string, string> = { "&amp;": "&", "&#39;": "'", "&quot;": "\"", "&lt;": "<", "&gt;": ">" };
   for (const [r, running] of rows) {
     const html = jobRowHtml(r, now, running);
     add("job_row_html", [r, now, running], html);
     const pill = /<span class="pill( [a-z]+)?">([^<]*)<\/span>/.exec(html)!;
     add("outcome_pill", [r, running], { text: pill[2], class: (pill[1] ?? "").trim() });
     const os = /data-job-os="(on|off)">.*?<span data-tip="[^"]*">([^<]*)<\/span>/s.exec(html);
-    add("os_task_line", [r], os ? { registered: os[1] === "on", text: os[2]!.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&gt;/g, ">") } : null);
+    add("os_task_line", [r], os ? { registered: os[1] === "on", text: os[2]!.replace(/&(?:amp|#39|quot|lt|gt);/g, (m) => ENTITY[m]!) } : null);
   }
 
   // external_wake_html

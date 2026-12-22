@@ -5,11 +5,14 @@
 //! real clicks, keys and drops against a fake engine that answers each route the way
 //! `desktop/dev.ts` does. Snapshot evidence for CHAT-014 (the tray) and APPA-098 (the menu).
 
+mod chat_fake;
+
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use chat_fake::stream_over;
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
@@ -24,7 +27,8 @@ use lucid_ui::areas::chat::composer::tray::folder_files;
 use lucid_ui::areas::chat::composer::tray::{AddFrom, ChipState, PickedFile, Tray};
 use lucid_ui::areas::chat::composer::{Composer, ComposerAction, ComposerOpts, DROP_LABEL};
 use lucid_ui::areas::{
-    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Requests,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests,
+    StreamCall,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
@@ -134,6 +138,10 @@ impl Engine for Eng {
 
     fn is_running(&self) -> bool {
         true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        stream_over(self, call)
     }
 }
 

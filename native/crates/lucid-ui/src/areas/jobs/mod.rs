@@ -32,7 +32,7 @@ use view::{Job, JobFormValues, JobSpec, JobTarget, JobsData};
 /// Seconds between background refreshes of the tile's snapshot (`startJobsPolling`).
 const POLL_SECS: f64 = 60.0;
 
-/// Creates this area (wall clock, UTC).
+/// Creates this area (wall clock, system time zone).
 pub fn area() -> Box<dyn Area> {
     Box::new(JobsArea::new())
 }
@@ -40,7 +40,7 @@ pub fn area() -> Box<dyn Area> {
 /// The jobs area: the tile, its hover card and the Scheduled jobs sheet.
 #[derive(Debug, Default)]
 pub struct JobsArea {
-    /// Pinned `(now ms, tz offset minutes east of UTC)`; `None` reads the wall clock at UTC.
+    /// Pinned `(now ms, tz offset minutes east of UTC)`; `None` reads the wall clock in the system time zone.
     clock: Option<(i64, i32)>,
     /// The tile's snapshot (`state.jobs`).
     data: Option<JobsData>,
@@ -161,8 +161,16 @@ fn wall_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// The system zone's offset at `ms`, in minutes east of UTC; `None` when the system names no
+/// zone jiff can read.
+fn local_offset_min(ms: i64) -> Option<i32> {
+    let at = jiff::Timestamp::from_millisecond(ms).ok()?;
+    let zone = jiff::tz::TimeZone::try_system().ok()?;
+    Some(zone.to_offset(at).seconds() / 60)
+}
+
 impl JobsArea {
-    /// The area on the wall clock, at UTC (no local time zone without a dependency; PORTING.md).
+    /// The area on the wall clock, in the system time zone (UTC when it cannot be read).
     pub fn new() -> Self {
         Self::default()
     }
@@ -180,8 +188,16 @@ impl JobsArea {
         self.clock = Some((now_ms, tz_offset_min));
     }
 
-    fn now(&self) -> (i64, i32) {
-        self.clock.unwrap_or_else(|| (wall_ms(), 0))
+    /// `(now ms, tz offset minutes, note)`; the note says the offset fell back to UTC.
+    fn now(&self) -> (i64, i32, Option<&'static str>) {
+        if let Some((now, tz)) = self.clock {
+            return (now, tz, None);
+        }
+        let now = wall_ms();
+        match local_offset_min(now) {
+            Some(tz) => (now, tz, None),
+            None => (now, 0, Some(draw::UTC_NOTE)),
+        }
     }
 
     /// Starts `call`; its reply lands in the inbox as `make(reply)`.
@@ -466,8 +482,7 @@ impl Area for JobsArea {
         }
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_secs_f64(POLL_SECS));
-        let (now, tz) = self.now();
-        let zone = self.clock.is_none().then_some(draw::UTC_NOTE);
+        let (now, tz, zone) = self.now();
         let actions = draw::area(ui, ctx, self, now, tz, zone);
         for a in actions {
             self.apply(ctx, a, time);

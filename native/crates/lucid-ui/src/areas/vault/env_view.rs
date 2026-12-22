@@ -283,9 +283,7 @@ pub fn slot_badge(r: &EnvScanRow) -> String {
 
 /// The last-4 badge of a row, when it has one.
 pub fn last4_badge(r: &EnvScanRow) -> Option<String> {
-    r.last4
-        .as_ref()
-        .map(|l| format!("\u{2022}\u{2022}\u{2022}\u{2022}{l}"))
+    r.last4.as_deref().map(super::view::last4_badge)
 }
 
 /// The status badge of a row: its blocked reason, or how it compares with the stored value.

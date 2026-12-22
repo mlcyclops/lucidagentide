@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::{ApiError, ChatEvent, Client, PendingCall, StreamOptions};
@@ -16,7 +17,7 @@ const ATTACH: &str = "/api/chat/attach";
 const BOUNDED: Duration = Duration::from_secs(10);
 
 /// The running turn as `GET /api/chat/status` reports it (`desktop/turn_recovery.ts`).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct TurnStatus {
@@ -31,7 +32,7 @@ pub struct TurnStatus {
 }
 
 /// A [`TurnStatus`] plus what the turn has said so far, sent first on attach.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[non_exhaustive]
 pub struct TurnSnapshot {
     /// The turn's identity and state.
@@ -212,13 +213,18 @@ impl ChatStop {
             .body()
     }
 
+    /// Ends the client read of this turn, re-attaching included, and sends nothing.
+    pub fn end_read(&self) {
+        self.reader.cancel();
+    }
+
     /// Ends the client read of this turn, then asks the engine to cancel it.
     ///
     /// # Errors
     ///
     /// As [`Chat::cancel`].
     pub async fn cancel(&self) -> Result<Option<CancelReply>, ApiError> {
-        self.reader.cancel();
+        self.end_read();
         cancel_turn(&self.client, &self.body()).await
     }
 }
@@ -233,9 +239,17 @@ pub struct ChatTurn {
     path: &'static str,
     body: Value,
     stop: ChatStop,
+    up: Option<watch::Receiver<bool>>,
 }
 
 impl ChatTurn {
+    /// Holds re-attaching while `up` is false, as [`StreamOptions::while_up`].
+    #[must_use]
+    pub fn while_up(mut self, up: watch::Receiver<bool>) -> Self {
+        self.up = Some(up);
+        self
+    }
+
     /// Stop for this turn. It works before, during and after [`ChatTurn::read`].
     pub fn stop(&self) -> ChatStop {
         self.stop.clone()
@@ -248,11 +262,19 @@ impl ChatTurn {
     ///
     /// As [`Chat::send_prompt`].
     pub async fn read(self, mut on_event: impl FnMut(ChatEvent) + Send) -> Result<(), ApiError> {
-        let Self { path, body, stop } = self;
+        let Self {
+            path,
+            body,
+            stop,
+            up,
+        } = self;
         let reattach_body = || stop.body();
-        let opts = StreamOptions::new()
+        let mut opts = StreamOptions::new()
             .reattach(ATTACH, &reattach_body)
             .recovery_events();
+        if let Some(up) = up {
+            opts = opts.while_up(up);
+        }
         stop.client
             .stream_ndjson(
                 path,
@@ -408,7 +430,12 @@ impl Chat {
         if let Some(previous) = self.lock().turn.replace(stop.clone()) {
             previous.reader.cancel();
         }
-        ChatTurn { path, body, stop }
+        ChatTurn {
+            path,
+            body,
+            stop,
+            up: None,
+        }
     }
 }
 
