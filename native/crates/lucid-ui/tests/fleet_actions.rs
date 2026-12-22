@@ -475,19 +475,35 @@ fn actions_status_ask_is_ready_again_on_reopen() {
     h.get_by_label("Ask for status");
 }
 
-#[test]
-fn actions_image_only_prompt_sends() {
+/// Update loads a staged image-only prompt into the composer; `send` then sends it.
+fn image_only_prompt_sends(send: fn(&mut Harness<'static, State>)) {
     let q = json!([{"text": "", "images": 1}]);
     let mut h = harness("lucid-dark", WIDE, one_lane("working", &q));
     h.get_by_label("Update staged prompt 1").click();
+    // The engine took the item off its queue, so later polls list none. A fake that kept
+    // listing it put the staged strip back mid-click and moved Send out from under the pointer.
+    h.state_mut().engine.status = one_lane("working", &json!([]));
     h.run_steps(4);
     h.get_by_label("Remove pasted image 1");
-    h.key_press(Key::Enter);
+    send(&mut h);
     h.run_steps(4);
     let (path, body) = posts(&h).pop().expect("a post");
-    assert_eq!(path, "/api/fleet/queue");
-    assert_eq!(body["text"], "");
-    assert_eq!(body["images"][0]["mimeType"], "image/png");
+    assert_eq!(path, "/api/fleet/queue", "a busy lane stages");
+    assert_eq!(body["text"], "", "no text");
+    assert_eq!(
+        body["images"][0]["mimeType"], "image/png",
+        "the image rides"
+    );
+}
+
+#[test]
+fn actions_image_only_prompt_sends_on_click() {
+    image_only_prompt_sends(|h| h.get_by_label("Send to this agent").click());
+}
+
+#[test]
+fn actions_image_only_prompt_sends_on_enter() {
+    image_only_prompt_sends(|h| h.key_press(Key::Enter));
 }
 
 #[test]
