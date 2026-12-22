@@ -80,6 +80,8 @@ struct Card {
     copied: Option<(String, f64)>,
     /// A catch-up jump to apply on the next frame.
     jump: Option<f32>,
+    /// Content height last frame, to tell when new content landed and how far the reader was from the end.
+    content_h: f32,
 }
 
 /// Transcript replies by lane id: `Some` records, or `None` when the read failed.
@@ -90,6 +92,8 @@ type Inbox = HashMap<String, Option<Vec<transcript::Record>>>;
 pub(super) struct Lanes {
     cards: HashMap<String, Card>,
     inbox: Arc<Mutex<Inbox>>,
+    /// Links clicked in a reply, opened through `AreaCtx::open_external` on the next frame.
+    links: Vec<String>,
     /// The status poll last seen, so follows are read once per poll and not per frame.
     seen: Option<f64>,
 }
@@ -120,6 +124,10 @@ impl Lanes {
 
     /// Asks the transcript reads due this frame. `polled` is when the status shown was asked.
     pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane], polled: Option<f64>) {
+        for url in std::mem::take(&mut self.links) {
+            // The area holds no link policy: open_external decides, and a refused link opens nothing.
+            let _ = ctx.open_external(&url);
+        }
         self.land();
         self.cards.retain(|id, _| lanes.iter().any(|l| &l.id == id));
         let fresh = polled.is_some() && polled != self.seen;

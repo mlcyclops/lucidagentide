@@ -13,7 +13,7 @@ use lucid_ui_kit::markdown;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::linediff::DiffKind;
 use lucid_ui_kit::widgets::scroll_jump::{
-    LANE_JUMP_SHOW_PX, ScrollMetrics, page_down_target, should_show_jump,
+    LANE_JUMP_SHOW_PX, ScrollMetrics, below_fold, page_down_target, should_show_jump,
 };
 use lucid_ui_kit::widgets::tip_text::tip_name;
 
@@ -158,7 +158,22 @@ pub(in super::super) fn ring(ui: &mut Ui, p: &Palette, lanes: &Lanes, lane: &Lan
 pub(in super::super) fn lane_body(ui: &mut Ui, p: &Palette, lanes: &mut Lanes, lane: &Lane) {
     let progress = aged(ui, lanes, lane);
     let card = lanes.cards.entry(lane.id.clone()).or_default();
+    // A reply's links go through `AreaCtx::open_external` (next frame), never egui's own open.
+    let before = ui.ctx().output(|o| o.commands.len());
     pane(ui, p, card, lane);
+    ui.ctx().output_mut(|o| {
+        let mut n = 0;
+        o.commands.retain(|c| {
+            n += 1;
+            match c {
+                egui::OutputCommand::OpenUrl(u) if n > before => {
+                    lanes.links.push(u.url.clone());
+                    false
+                }
+                _ => true,
+            }
+        });
+    });
     progress_strip(ui, p, lane, progress.as_ref());
 }
 
@@ -220,11 +235,20 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                 out.state.clamped_offset().y,
                 out.inner_rect.height(),
             );
+            // `paintLaneOutput`: within the lane's 28 px of the end when new content lands, keep following.
+            // egui's own stick needs the exact end, so a small scroll would stop it.
+            let growth = out.content_size.y - card.content_h;
+            card.content_h = out.content_size.y;
+            let bottom = (out.content_size.y - out.inner_rect.height()).max(0.0);
+            let below = below_fold(m);
+            if growth > 0.5 && below > 0.5 && below - growth < LANE_JUMP_SHOW_PX {
+                card.jump = Some(bottom);
+                ui.ctx().request_repaint();
+            }
             // The catch-up pair shows only while scrolled away from the bottom (`syncLaneJump`).
-            if should_show_jump(m, LANE_JUMP_SHOW_PX) {
+            if card.jump.is_none() && should_show_jump(m, LANE_JUMP_SHOW_PX) {
                 let r = out.inner_rect;
                 let at = r.right_bottom() - vec2(4.0, 4.0);
-                let bottom = (out.content_size.y - r.height()).max(0.0);
                 let page = page_down_target(m, LINE_H, 80.0).min(bottom);
                 let mut pick = None;
                 ui.scope_builder(
