@@ -1,25 +1,26 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The run ledger, `<userData>/run-state.json` (P-RECOVER.1, ADR-0385; `desktop/run_ledger.ts`): did the previous run
+//! The run ledger, `<userData>/run-state-native.json` (P-RECOVER.1, ADR-0385; `desktop/run_ledger.ts`): did the previous run
 //! exit cleanly, and which engine did it own? Written `clean:false` the moment this process holds the single-instance
 //! lock, updated when the engine spawns, rewritten `clean:true` on a deliberate exit. A crash leaves `clean:false`.
 //!
 //! A file that cannot be parsed, has the wrong version or a malformed engine record makes NO claim. Writes are atomic
-//! (tmp + rename). Same path and JSON shape (`version, mainPid, mainStartedAt, port, appVersion, engine, clean`) as the
-//! Electron app, so either can read the other's ledger.
+//! (tmp + rename). Same JSON shape (`version, mainPid, mainStartedAt, port, appVersion, engine, clean`) as the Electron
+//! app, but its own file. Both apps can run at the same time and each has its own single-instance lock, so with one
+//! shared file each would take the other for a crashed run and stop its engine.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
 use super::js_number;
-use crate::engine::reaper::EngineRecord;
+use crate::engine::reaper::{EngineRecord, ProcRow, START_TOLERANCE_MS};
 
-/// The ledger's file name under userData.
-pub const RUN_LEDGER_FILE: &str = "run-state.json";
+/// The ledger's file name under userData. Electron's is `run-state.json`; see the module docs.
+pub const RUN_LEDGER_FILE: &str = "run-state-native.json";
 
-/// `<user_data>/run-state.json`.
+/// `<user_data>/run-state-native.json`.
 pub fn run_ledger_path(user_data: &Path) -> PathBuf {
     user_data.join(RUN_LEDGER_FILE)
 }
@@ -170,6 +171,17 @@ impl RunLedger {
         Self { engine, ..self }
     }
 
+    /// Whether the main process of this ledger still runs, so its engine is in use and not a leftover. A process that
+    /// started after the ledger was written only has the same pid. An unknown start time counts as running.
+    pub fn main_is_running(&self, rows: &[ProcRow]) -> bool {
+        rows.iter()
+            .filter(|r| r.pid.total_cmp(&f64::from(self.main_pid)).is_eq())
+            .any(|r| {
+                r.started_at
+                    .is_none_or(|s| s <= self.main_started_at + START_TOLERANCE_MS)
+            })
+    }
+
     /// The same ledger marked clean (`markClean`).
     #[must_use]
     pub fn mark_clean(self) -> Self {
@@ -257,6 +269,27 @@ mod tests {
             assess_previous_run(Some(&l.serialize()), 99),
             PreviousRun::Unclean(l)
         );
+    }
+
+    #[test]
+    fn main_is_running_only_for_the_recorded_process() {
+        let l = RunLedger::fresh(10, 1_700_000_000_000.0, 5319, "1");
+        let row = |pid: f64, started_at: Option<f64>| ProcRow {
+            pid,
+            ppid: 1.0,
+            name: "lucid-app".into(),
+            exe: None,
+            command: None,
+            started_at,
+            cpu_ms: None,
+            io_bytes: None,
+        };
+        assert!(!l.main_is_running(&[]));
+        assert!(!l.main_is_running(&[row(11.0, Some(1_699_999_999_000.0))]));
+        assert!(l.main_is_running(&[row(10.0, Some(1_699_999_999_000.0))]));
+        assert!(l.main_is_running(&[row(10.0, None)]));
+        // The pid was given to a program that started later.
+        assert!(!l.main_is_running(&[row(10.0, Some(1_700_000_060_000.0))]));
     }
 
     // "a ledger naming this very process is not a previous run"

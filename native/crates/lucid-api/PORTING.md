@@ -54,7 +54,8 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
 ## Quirks kept
 
 - After a turn ends, `cancelChat` still names the last turn (`chatIdentity` is not cleared by the reader's
-  `finally`); `Chat::cancel` does the same, so Stop never cancels a different turn.
+  `finally`); `Chat::cancel` does the same. `ChatStop` (from `Chat::begin_prompt` or `Chat::begin_attach`) is
+  stricter: it names one turn for good, so a Stop that arrives late never cancels the next turn.
 - `streamNdjson` with no reattach path has no idle deadline at all (a wedged engine holds the read until Stop).
 - A settings POST refused by policy answers `{ ok: false, error, data }`; `post` keeps only `data`, so the refusal
   words are dropped. `update_settings` keeps that.

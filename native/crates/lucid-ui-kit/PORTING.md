@@ -66,6 +66,7 @@ Kept quirks:
 Does not port:
 - DOM-only filters: clipping by scrolling ancestors, `visibility`/`opacity`/`display`, closed `<details>`, `[data-joined]` exemption, a button's own inner buttons. A caller excludes such boxes before calling `audit_boxes`.
 - "Boxed" by computed border/background: egui has no computed style. The harness adapter takes text inputs, buttons and combo boxes from the accesskit tree, and cards from `report_card(ctx, ...)` (cards have no accesskit node).
+- Scrims: while a modal is open, `collect_boxes` drops the controls on the layers under it.
 - Nesting: DOM `contains` becomes the accesskit parent chain between nodes, and rect containment between a card and anything inside it.
 
 Took from dgx-loader: nothing; the kittest pattern (`Harness::builder().build_ui`, accesskit walk) is from egui_kittest itself.
