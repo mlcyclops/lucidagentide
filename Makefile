@@ -380,6 +380,11 @@ demo-P-MODEL.12: ## P-MODEL.12 (ADR-0828): omp 19.6.0 with GPT-6.3 Astra - every
 	$(BUN) run desktop/scripts/demo_p_model_12_window.ts
 	$(BUN) run harness/scripts/demo02_prefix_hash.ts
 
+.PHONY: demo-P-MODEL.13
+demo-P-MODEL.13: ## P-MODEL.13 (ADR-0837): omp 19.8.7 with Claude Opus 5.6 and Sonnet 5.6 - every omp package pinned together, R-07 at 106 ids, one Claude release table for prices, windows and cards that a newer release inherits by line, the default ladder names Claude lines so the next Opus lands with no edit, frozen prefix still byte-stable
+	$(BUN) test $(TEST_IGNORES) desktop/claude_releases.test.ts desktop/model_pricing.test.ts desktop/renderer/model_families.test.ts desktop/startup_model.test.ts harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts
+	$(BUN) run harness/scripts/demo02_prefix_hash.ts
+
 .PHONY: demo-P-OMP.1821
 demo-P-OMP.1821: ## P-OMP.1821 (ADR-0608, issue #634): omp 18.18.6 to 18.21.0 - six packages pinned together, the prompt-audit counts skills from omp's own prompt source claims (estimateSkillsTokens is gone), R-07 at 97 ids after the sovereignty review, frozen prefix still byte-stable
 	$(BUN) test $(TEST_IGNORES) harness/prompt/prefix_compaction.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prompt_audit.test.ts
