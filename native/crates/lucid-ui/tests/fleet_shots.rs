@@ -377,6 +377,71 @@ fn save_creates_disabled_automation_or_warns() {
     );
 }
 
+/// Holds every reply until released, like a real engine answering after a later frame.
+#[derive(Default)]
+struct Held(Mutex<Vec<(EngineCall, EngineReply)>>);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held")
+    }
+}
+
+impl Engine for Held {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.0.lock().expect("lock").push((call, reply));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn save_reply_toasts_after_the_panel_closed() {
+    let palette = theme::palette("lucid-dark").expect("theme");
+    let mut area = fleet::area();
+    let engine = Held::default();
+    let requests = Requests::default();
+    let mut h = Harness::builder().with_size(WIDE).build_ui(|ui| {
+        let ctx = AreaCtx::new(palette, &requests, &engine);
+        area.ui(ui, &ctx);
+    });
+    h.run();
+    h.get_by_label("Automations").click();
+    h.run();
+    h.get_by_label("Goal").focus();
+    h.run();
+    h.get_by_label("Goal").type_text("Nightly audit");
+    h.run();
+    h.get_by_label("Save automation").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.query_by_label("Scheduled automations").is_none());
+    drop(h);
+    let held = std::mem::take(&mut *engine.0.lock().expect("lock"));
+    for (call, reply) in held {
+        let body = match call.method {
+            Method::Post => r#"{"ok":true,"data":{}}"#,
+            _ => r#"{"ok":true,"data":[]}"#,
+        };
+        reply(Ok(body.to_owned()));
+    }
+    let mut h = Harness::builder().with_size(WIDE).build_ui(|ui| {
+        let ctx = AreaCtx::new(palette, &requests, &engine);
+        area.ui(ui, &ctx);
+    });
+    h.run();
+    drop(h);
+    let titles: Vec<String> = requests
+        .take_toasts()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["Automation saved"]);
+}
+
 #[test]
 fn empty_failed_and_esc_close() {
     let mut h = harness("lucid-dark", WIDE, Some(r#"{"ok":true,"data":[]}"#));

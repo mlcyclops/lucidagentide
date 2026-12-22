@@ -65,10 +65,11 @@ pub fn is_lane_shot_url(s: &str) -> bool {
     if s.len() > LANE_SHOT_MAX_CHARS {
         return false;
     }
-    let Some(b64) = ["png", "jpeg", "webp"]
-        .iter()
-        .find_map(|t| s.strip_prefix(&format!("data:image/{t};base64,")))
-    else {
+    let Some(b64) = s.strip_prefix("data:image/").and_then(|t| {
+        ["png;base64,", "jpeg;base64,", "webp;base64,"]
+            .iter()
+            .find_map(|p| t.strip_prefix(p))
+    }) else {
         return false;
     };
     let body = b64.trim_end_matches('=');

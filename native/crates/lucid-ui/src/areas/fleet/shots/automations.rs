@@ -235,6 +235,9 @@ struct Inbox {
     saved: Option<bool>,
     /// A write landed: read the list again.
     reload: bool,
+    /// The newest list read asked; an older reply landing late is dropped.
+    // Deliberate: the TS `void renderAutomations` lets an out-of-order reply win.
+    seq: u64,
 }
 
 /// The panel's state, a field of the fleet area.
@@ -268,21 +271,32 @@ impl Automations {
             self.opener = Some(b.id);
             self.focus_in = true;
             self.list = Loaded::Loading;
-            lock(&self.inbox).reload = true;
+            let mut i = lock(&self.inbox);
+            i.list = None;
+            i.reload = true;
         }
     }
 
     fn reload(&self, ctx: &AreaCtx<'_>, repaint: egui::Context) {
         let inbox = Arc::clone(&self.inbox);
+        let seq = {
+            let mut i = lock(&self.inbox);
+            i.seq += 1;
+            i.seq
+        };
         ctx.engine().call(
             EngineCall::get("/api/automations"),
             Box::new(move |r| {
-                lock(&inbox).list = Some(
-                    r.ok()
-                        .as_deref()
-                        .and_then(parse_list)
-                        .map_or(Loaded::Failed, Loaded::List),
-                );
+                let mut i = lock(&inbox);
+                if i.seq == seq {
+                    i.list = Some(
+                        r.ok()
+                            .as_deref()
+                            .and_then(parse_list)
+                            .map_or(Loaded::Failed, Loaded::List),
+                    );
+                }
+                drop(i);
                 repaint.request_repaint();
             }),
         );
@@ -313,22 +327,8 @@ impl Automations {
     /// Draws the panel when open: a modal Esc or a press outside closes, focus returning to the
     /// button.
     pub(in crate::areas::fleet) fn show(&mut self, ui: &Ui, p: &Palette, ctx: &AreaCtx<'_>) {
-        if !self.open {
-            if std::mem::take(&mut self.refocus)
-                && let Some(id) = self.opener
-            {
-                ui.ctx().memory_mut(|m| m.request_focus(id));
-            }
-            return;
-        }
-        let egui_ctx = ui.ctx().clone();
-        let (reload, saved, list) = {
-            let mut i = lock(&self.inbox);
-            (std::mem::take(&mut i.reload), i.saved.take(), i.list.take())
-        };
-        if let Some(l) = list {
-            self.list = l;
-        }
+        // A create's answer toasts even when the panel closed meanwhile, as in the TS.
+        let saved = lock(&self.inbox).saved.take();
         match saved {
             Some(true) => ctx.toast(
                 ToastOpts::new(
@@ -343,6 +343,22 @@ impl Automations {
                     .timeout(2600.0),
             ),
             None => {}
+        }
+        if !self.open {
+            if std::mem::take(&mut self.refocus)
+                && let Some(id) = self.opener
+            {
+                ui.ctx().memory_mut(|m| m.request_focus(id));
+            }
+            return;
+        }
+        let egui_ctx = ui.ctx().clone();
+        let (reload, list) = {
+            let mut i = lock(&self.inbox);
+            (std::mem::take(&mut i.reload), i.list.take())
+        };
+        if let Some(l) = list {
+            self.list = l;
         }
         if reload {
             self.reload(ctx, egui_ctx.clone());
@@ -431,7 +447,7 @@ impl Automations {
         });
     }
 
-    fn rows(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
+    fn rows(&self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
         let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
         let quiet = |ui: &mut Ui, t: &str| {
             ui.add(Label::new(RichText::new(t).size(12.0).color(col("txt-3"))).truncate());
@@ -451,9 +467,9 @@ impl Automations {
                     "No automations yet. A saved one stays disabled until you enable it.",
                 );
             }
-            Loaded::List(l) => l.clone(),
+            Loaded::List(l) => l,
         };
-        for a in &list {
+        for a in list {
             ui.push_id(&a.id, |ui| {
                 ui.horizontal(|ui| {
                     let (word, tone) = if a.enabled {
@@ -476,7 +492,14 @@ impl Automations {
                     ui.vertical(|ui| {
                         ui.set_width(w);
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        let goal: String = a.goal.chars().take(80).collect();
+                        // PORT-QUIRK: the TS cuts the goal at 80 chars (`slice(0, 80)`); kept,
+                        // with an ellipsis so the cut reads as one (Invariant 11).
+                        let mut goal: String = a.goal.chars().take(80).collect();
+                        if a.goal.chars().nth(80).is_some() {
+                            goal.push('\u{2026}');
+                        }
+                        // Deliberate: the TS row has no kind mark; an agent run's goal reads
+                        // "Run agent: ..." already, so the prefix only names the kind (FLEET-940).
                         let goal = if a.agent {
                             format!("Agent run \u{b7} {goal}")
                         } else {

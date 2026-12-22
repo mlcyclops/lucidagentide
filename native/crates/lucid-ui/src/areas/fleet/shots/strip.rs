@@ -10,6 +10,11 @@ use lucid_ui_kit::widgets::tooltip;
 
 use super::lane_shots::{LaneShot, decoded_len, is_lane_shot_url, lane_shots};
 
+// Deliberate: a thumb is a text button (title and size), not the TS 96x60 `<img>` tile.
+// lucid-ui has no image decoder (no `image` crate; the kit's `egui_extras` is built without
+// its image loaders), and `egui::ColorImage` needs decoded pixels. Upgrade path: a kit helper
+// that decodes the base64 PNG/JPEG/WebP to a `ColorImage`, then `ui.ctx().load_texture` per
+// shot keyed by `shot_hash`, drawn as an `egui::Image` button.
 /// `.lane-shot` thumb width.
 const THUMB_W: f32 = 120.0;
 
@@ -112,12 +117,21 @@ pub(in crate::areas::fleet) fn draw(ui: &mut Ui, p: &Palette, lane_id: &str, lan
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("From the agent")
-                        .size(10.5)
-                        .strong()
-                        .color(col("amber")),
-                );
+                // `.lane-shots-tag`: the untrusted tone, red text on a red-tinted chip.
+                let red = col("red");
+                Frame::new()
+                    .fill(red.gamma_multiply(0.14))
+                    .stroke(egui::Stroke::new(1.0, red.gamma_multiply(0.5)))
+                    .corner_radius(4)
+                    .inner_margin(Margin::symmetric(5, 1))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("From the agent")
+                                .size(10.5)
+                                .strong()
+                                .color(red),
+                        );
+                    });
                 ui.label(RichText::new(&s.count).size(10.5).color(col("txt-3")));
             });
             ui.horizontal_wrapped(|ui| {
