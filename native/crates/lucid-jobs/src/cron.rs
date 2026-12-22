@@ -10,16 +10,25 @@ use chrono::{
 use std::collections::BTreeSet;
 use std::ops::Bound;
 
+/// Default cap on the number of fires `fires_between` returns.
 pub const DEFAULT_FIRES_LIMIT: usize = 500;
 
+/// A parsed five-field expression: the allowed values of each field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CronFields {
+    /// Allowed minutes, 0..=59.
     pub minute: BTreeSet<u32>,
+    /// Allowed hours, 0..=23.
     pub hour: BTreeSet<u32>,
+    /// Allowed days of the month, 1..=31.
     pub dom: BTreeSet<u32>,
+    /// Allowed months, 1..=12.
     pub month: BTreeSet<u32>,
+    /// Allowed weekdays, 0..=6 with Sunday as 0.
     pub dow: BTreeSet<u32>,
+    /// The day-of-month field was an unstepped `*`.
     pub dom_any: bool,
+    /// The day-of-week field was an unstepped `*`.
     pub dow_any: bool,
 }
 
@@ -37,7 +46,18 @@ fn all_digits(s: &str) -> bool {
 
 /// JS `Number()` of a digit-only string.
 fn num(s: &str) -> f64 {
-    s.parse::<f64>().unwrap()
+    s.parse::<f64>()
+        .expect("a digit-only string is a valid f64")
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::as_conversions,
+    reason = "callers pass an integer already checked to lie inside the field range (at most 59)"
+)]
+fn field_value(v: f64) -> u32 {
+    v as u32
 }
 
 fn parse_field(src: &str, lo: f64, hi: f64) -> Option<(BTreeSet<u32>, bool)> {
@@ -49,7 +69,7 @@ fn parse_field(src: &str, lo: f64, hi: f64) -> Option<(BTreeSet<u32>, bool)> {
         }
         // JS destructuring takes the first two pieces of split("/"); later pieces are ignored.
         let mut pieces = part.split('/');
-        let range_part = pieces.next().unwrap();
+        let range_part = pieces.next().expect("split yields at least one piece");
         let step_part = pieces.next();
         if let Some(sp) = step_part
             && (!all_digits(sp) || num(sp) < 1.0)
@@ -61,7 +81,8 @@ fn parse_field(src: &str, lo: f64, hi: f64) -> Option<(BTreeSet<u32>, bool)> {
         if range_part == "*" {
             a = lo;
             b = hi;
-            if step == 1.0 {
+            // A step is always a whole number >= 1 here, so `<= 1.0` means exactly 1.
+            if step <= 1.0 {
                 any = true;
             }
         } else if all_digits(range_part) {
@@ -81,7 +102,7 @@ fn parse_field(src: &str, lo: f64, hi: f64) -> Option<(BTreeSet<u32>, bool)> {
         }
         let mut v = a;
         while v <= b {
-            set.insert(v as u32);
+            set.insert(field_value(v));
             v += step;
         }
     }
@@ -122,18 +143,18 @@ pub fn parse_cron(expr: &str) -> Option<CronFields> {
 }
 
 fn day_matches(f: &CronFields, d: &NaiveDateTime) -> bool {
-    let dom_ok = f.dom.contains(&d.day());
-    let dow_ok = f.dow.contains(&d.weekday().num_days_from_sunday());
+    let on_day = f.dom.contains(&d.day());
+    let on_weekday = f.dow.contains(&d.weekday().num_days_from_sunday());
     if f.dom_any && f.dow_any {
         return true;
     }
     if f.dom_any {
-        return dow_ok;
+        return on_weekday;
     }
     if f.dow_any {
-        return dom_ok;
+        return on_day;
     }
-    dom_ok || dow_ok
+    on_day || on_weekday
 }
 
 const MINUTE: i64 = 60_000;
@@ -148,7 +169,7 @@ fn resolve<Tz: TimeZone>(tz: &Tz, n: NaiveDateTime) -> Option<DateTime<Tz>> {
         LocalResult::None => {
             let probe = n.checked_sub_signed(Duration::days(1))?;
             let off = tz.offset_from_utc_datetime(&probe).fix();
-            let utc = n.checked_sub_signed(Duration::seconds(off.local_minus_utc() as i64))?;
+            let utc = n.checked_sub_signed(Duration::seconds(i64::from(off.local_minus_utc())))?;
             Some(tz.from_utc_datetime(&utc))
         }
     }
@@ -166,61 +187,62 @@ pub fn next_fire_from<Tz: TimeZone>(
     let tz = after.timezone();
     let after_ms = after.timestamp_millis();
     let after_wall = (after.hour(), after.minute());
-    let mut t = after_ms.div_euclid(MINUTE) * MINUTE + MINUTE;
+    let mut cursor = after_ms.div_euclid(MINUTE) * MINUTE + MINUTE;
     let end = after_ms + HORIZON_MS;
-    while t <= end {
-        let d = tz.timestamp_millis_opt(t).single()?;
-        let n = d.naive_local();
-        let date = n.date();
-        if !fields.month.contains(&n.month()) {
-            let (y, m) = if n.month() == 12 {
-                (n.year() + 1, 1)
+    while cursor <= end {
+        let dt = tz.timestamp_millis_opt(cursor).single()?;
+        let local = dt.naive_local();
+        let date = local.date();
+        if !fields.month.contains(&local.month()) {
+            let (year, month) = if local.month() == 12 {
+                (local.year() + 1, 1)
             } else {
-                (n.year(), n.month() + 1)
+                (local.year(), local.month() + 1)
             };
-            t = at(&tz, NaiveDate::from_ymd_opt(y, m, 1)?, 0, 0)?.timestamp_millis();
+            cursor = at(&tz, NaiveDate::from_ymd_opt(year, month, 1)?, 0, 0)?.timestamp_millis();
             continue;
         }
-        if !day_matches(fields, &n) {
-            t = at(&tz, date.succ_opt()?, 0, 0)?.timestamp_millis();
+        if !day_matches(fields, &local) {
+            cursor = at(&tz, date.succ_opt()?, 0, 0)?.timestamp_millis();
             continue;
         }
-        if !fields.hour.contains(&n.hour()) {
+        if !fields.hour.contains(&local.hour()) {
             // Next scheduled hour today; fire inside a DST gap rather than skipping the day.
             let Some(&later) = fields
                 .hour
-                .range((Bound::Excluded(n.hour()), Bound::Unbounded))
+                .range((Bound::Excluded(local.hour()), Bound::Unbounded))
                 .next()
             else {
-                t = at(&tz, date.succ_opt()?, 0, 0)?.timestamp_millis();
+                cursor = at(&tz, date.succ_opt()?, 0, 0)?.timestamp_millis();
                 continue;
             };
             let first_minute = *fields.minute.first()?;
             let cand = at(&tz, date, later, first_minute)?;
-            if cand.timestamp_millis() <= d.timestamp_millis() {
-                t = d.timestamp_millis() + MINUTE;
+            if cand.timestamp_millis() <= dt.timestamp_millis() {
+                cursor = dt.timestamp_millis() + MINUTE;
                 continue;
             }
             if cand.hour() != later {
                 return Some(cand);
             }
-            t = at(&tz, date, later, 0)?.timestamp_millis();
+            cursor = at(&tz, date, later, 0)?.timestamp_millis();
             continue;
         }
-        if !fields.minute.contains(&n.minute()) {
-            t += MINUTE;
+        if !fields.minute.contains(&local.minute()) {
+            cursor += MINUTE;
             continue;
         }
         // The repeated hour of a fall-back night: same wall clock as `after`, at most one hour later.
-        if t - after_ms <= 3_600_000 && (n.hour(), n.minute()) == after_wall {
-            t += MINUTE;
+        if cursor - after_ms <= 3_600_000 && (local.hour(), local.minute()) == after_wall {
+            cursor += MINUTE;
             continue;
         }
-        return Some(d);
+        return Some(dt);
     }
     None
 }
 
+/// First fire strictly after `after` for the expression `expr`; `None` when malformed or impossible.
 pub fn next_fire<Tz: TimeZone>(expr: &str, after: &DateTime<Tz>) -> Option<DateTime<Tz>> {
     let f = parse_cron(expr)?;
     next_fire_from(&f, after)
@@ -253,17 +275,20 @@ pub fn fires_between<Tz: TimeZone>(
 
 /// A plain-English line for the sheet and the hover; anything unusual is the raw expression.
 pub fn describe_cron(expr: &str) -> String {
+    const NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let Some(f) = parse_cron(expr) else {
         return "invalid schedule".into();
     };
-    let hhmm = |h: u32, m: u32| format!("{h:02}:{m:02}");
-    if f.minute.len() == 1 && f.hour.len() == 1 && f.dom_any && f.month.len() == 12 {
-        let m = *f.minute.first().unwrap();
-        let h = *f.hour.first().unwrap();
+    let hhmm = |hour: u32, minute: u32| format!("{hour:02}:{minute:02}");
+    if let (Some(&minute), Some(&hour)) = (f.minute.first(), f.hour.first())
+        && f.minute.len() == 1
+        && f.hour.len() == 1
+        && f.dom_any
+        && f.month.len() == 12
+    {
         if f.dow_any {
-            return format!("every day at {}", hhmm(h, m));
+            return format!("every day at {}", hhmm(hour, minute));
         }
-        const NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         let days: Vec<u32> = f.dow.iter().copied().collect();
         let label = if days == [1, 2, 3, 4, 5] {
             "weekdays".to_string()
@@ -271,18 +296,23 @@ pub fn describe_cron(expr: &str) -> String {
             "weekends".to_string()
         } else {
             days.iter()
-                .map(|d| NAMES[*d as usize])
+                .filter_map(|day| NAMES.get(usize::try_from(*day).ok()?).copied())
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        return format!("{label} at {}", hhmm(h, m));
+        return format!("{label} at {}", hhmm(hour, minute));
     }
-    if f.minute.len() == 1 && f.hour.len() == 24 && f.dom_any && f.dow_any && f.month.len() == 12 {
-        let m = *f.minute.first().unwrap();
-        return if m == 0 {
+    if let Some(&minute) = f.minute.first()
+        && f.minute.len() == 1
+        && f.hour.len() == 24
+        && f.dom_any
+        && f.dow_any
+        && f.month.len() == 12
+    {
+        return if minute == 0 {
             "every hour".into()
         } else {
-            format!("every hour at :{m:02}")
+            format!("every hour at :{minute:02}")
         };
     }
     js::trim(expr).to_string()

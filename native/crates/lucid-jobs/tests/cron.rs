@@ -5,7 +5,9 @@ use lucid_jobs::cron::*;
 use std::collections::BTreeSet;
 
 fn at(tz: Tz, y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Tz> {
-    tz.with_ymd_and_hms(y, mo, d, h, mi, 0).single().unwrap()
+    tz.with_ymd_and_hms(y, mo, d, h, mi, 0)
+        .single()
+        .expect("unambiguous local time")
 }
 fn wall(d: Option<DateTime<Tz>>) -> Option<String> {
     d.map(|d| d.format("%Y-%m-%d %H:%M").to_string())
@@ -96,7 +98,7 @@ fn ts_cron_next_fire_dom_or_dow_when_both_restricted() {
 fn per_day(expr: &str, from: DateTime<Tz>, to: DateTime<Tz>) -> Vec<usize> {
     let mut days: Vec<(String, usize)> = vec![];
     for d in fires_between(expr, &from, &to, DEFAULT_FIRES_LIMIT) {
-        let k = wall(Some(d)).unwrap()[..10].to_string();
+        let k = wall(Some(d)).expect("fire has a wall-clock form")[..10].to_string();
         match days.last_mut() {
             Some((last, n)) if *last == k => *n += 1,
             _ => days.push((k, 1)),
@@ -245,8 +247,14 @@ fn char_cron_fires_between_is_exclusive_of_from_inclusive_of_to_and_honours_limi
     assert_eq!(fires_between("@daily", &a, &b, 500).len(), 3);
     assert_eq!(fires_between("@daily", &a, &b, 2).len(), 2);
     assert_eq!(fires_between("@daily", &a, &b, 0).len(), 0);
-    assert!(fires_between("@daily", &b, &a, 500).is_empty());
-    assert!(fires_between("nope", &a, &b, 500).is_empty());
+    assert!(
+        fires_between("@daily", &b, &a, 500).is_empty(),
+        "reversed range yields no fires"
+    );
+    assert!(
+        fires_between("nope", &a, &b, 500).is_empty(),
+        "invalid expression yields no fires"
+    );
 }
 #[test]
 fn char_cron_describe_trims_the_fallback_and_ignores_month_restricted_shapes() {

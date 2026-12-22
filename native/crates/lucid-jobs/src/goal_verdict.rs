@@ -1,14 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Parse a /goal checker reply into a verdict (port of desktop/goal_verdict.ts). Fail-closed.
+//! Parse a /goal checker reply into a verdict (port of `desktop/goal_verdict.ts`). Fail-closed.
 
 use crate::js;
 use serde_json::Value;
 
+/// What the checker decided: finished or not, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalVerdict {
+    /// True only when the checker said the goal is met.
     pub done: bool,
+    /// Checker's explanation, cut to 240 UTF-16 code units.
     pub reason: String,
 }
 
@@ -63,6 +66,7 @@ fn has_word(t: &str, word: &str) -> bool {
         .any(|(i, m)| !w(t[..i].chars().next_back()) && !w(t[i + m.len()..].chars().next()))
 }
 
+/// Parse a checker reply: JSON `{"done": ...}` first, then a keyword heuristic. Unparseable or empty output is not done.
 pub fn parse_goal_verdict(out: &str) -> GoalVerdict {
     if let Some(m) = find_json(out)
         && let Ok(Value::Object(o)) = serde_json::from_str::<Value>(m)

@@ -10,7 +10,8 @@ use lucid_jobs::loop_estimate::*;
 use serde_json::Value;
 
 fn fixture(section: &str) -> Vec<Value> {
-    let all: Value = serde_json::from_str(include_str!("fixtures/differential.json")).unwrap();
+    let all: Value = serde_json::from_str(include_str!("fixtures/differential.json"))
+        .expect("fixture is valid JSON");
     let cases = all[section]
         .as_array()
         .unwrap_or_else(|| panic!("missing section {section}"))
@@ -25,8 +26,8 @@ fn fixture(section: &str) -> Vec<Value> {
 
 fn num(v: &Value) -> f64 {
     match v {
-        Value::Number(n) => n.as_f64().unwrap(),
-        Value::Object(o) => match o["$"].as_str().unwrap() {
+        Value::Number(n) => n.as_f64().expect("number fits f64"),
+        Value::Object(o) => match o["$"].as_str().expect("tag is a string") {
             "NaN" => f64::NAN,
             "Infinity" => f64::INFINITY,
             "-Infinity" => f64::NEG_INFINITY,
@@ -42,11 +43,17 @@ fn same(a: f64, b: f64) -> bool {
 }
 
 fn tz(c: &Value) -> Tz {
-    c["tz"].as_str().unwrap().parse().unwrap()
+    c["tz"]
+        .as_str()
+        .expect("tz is a string")
+        .parse()
+        .expect("tz is an IANA name")
 }
 
-fn at(tz: &Tz, ms: &Value) -> DateTime<Tz> {
-    tz.timestamp_millis_opt(ms.as_i64().unwrap()).unwrap()
+fn at(tz: Tz, ms: &Value) -> DateTime<Tz> {
+    tz.timestamp_millis_opt(ms.as_i64().expect("ms is an i64"))
+        .single()
+        .expect("unambiguous instant")
 }
 
 fn ms_or_null<T: TimeZone>(d: Option<DateTime<T>>) -> Value {
@@ -66,6 +73,7 @@ fn run(section: &str, f: impl Fn(&Value) -> Result<(), String>) {
     );
 }
 
+#[expect(clippy::needless_pass_by_value, reason = "call sites pass temporaries")]
 fn eq<T: PartialEq + std::fmt::Debug>(got: T, want: T) -> Result<(), String> {
     if got == want {
         Ok(())
@@ -103,7 +111,7 @@ fn diff_cron_next_fire() {
     run("cron_next", |c| {
         let z = tz(c);
         eq(
-            ms_or_null(next_fire(c["expr"].as_str().unwrap(), &at(&z, &c["after"]))),
+            ms_or_null(next_fire(c["expr"].as_str().unwrap(), &at(z, &c["after"]))),
             c["expected"].clone(),
         )
     });
@@ -114,7 +122,7 @@ fn diff_cron_next_fire_from() {
     run("cron_next", |c| {
         let z = tz(c);
         let got = parse_cron(c["expr"].as_str().unwrap())
-            .and_then(|f| next_fire_from(&f, &at(&z, &c["after"])));
+            .and_then(|f| next_fire_from(&f, &at(z, &c["after"])));
         eq(ms_or_null(got), c["expected"].clone())
     });
 }
@@ -125,12 +133,16 @@ fn diff_cron_fires_between() {
         let z = tz(c);
         let got = fires_between(
             c["expr"].as_str().unwrap(),
-            &at(&z, &c["from"]),
-            &at(&z, &c["to"]),
-            c["limit"].as_u64().unwrap() as usize,
+            &at(z, &c["from"]),
+            &at(z, &c["to"]),
+            usize::try_from(c["limit"].as_u64().expect("limit is u64")).expect("limit fits usize"),
         );
         eq(
-            Value::from(got.iter().map(|d| d.timestamp_millis()).collect::<Vec<_>>()),
+            Value::from(
+                got.iter()
+                    .map(DateTime::timestamp_millis)
+                    .collect::<Vec<_>>(),
+            ),
             c["expected"].clone(),
         )
     });
@@ -167,13 +179,14 @@ fn diff_add_turn_spend() {
         let spend = LoopSpend {
             usd: num(&s["usd"]),
             peak_context_tokens: num(&s["peak"]),
-            turns: s["turns"].as_u64().unwrap() as u32,
+            turns: u32::try_from(s["turns"].as_u64().expect("turns is u64"))
+                .expect("turns fits u32"),
         };
         let r = add_turn_spend(&spend, num(&c["usd"]), num(&c["ctx"]));
         let e = &c["expected"];
         eqf(r.usd, &e["usd"])?;
         eqf(r.peak_context_tokens, &e["peak"])?;
-        eq(r.turns as u64, e["turns"].as_u64().unwrap())
+        eq(u64::from(r.turns), e["turns"].as_u64().unwrap())
     });
 }
 
@@ -210,7 +223,7 @@ fn diff_estimate_goal_tokens() {
         let e = estimate_goal_tokens(num(&c["max_iters"]));
         let w = &c["expected"];
         eq(
-            (e.iters as u64, e.maker, e.checker, e.total),
+            (u64::from(e.iters), e.maker, e.checker, e.total),
             (
                 w["iters"].as_u64().unwrap(),
                 w["maker"].as_u64().unwrap(),
@@ -235,7 +248,7 @@ fn diff_estimate_goal_cost() {
             num(&c["cache"]),
         );
         let e = &c["expected"];
-        eq(r.iters as u64, e["iters"].as_u64().unwrap())?;
+        eq(u64::from(r.iters), e["iters"].as_u64().unwrap())?;
         eqf(r.net, &e["net"])?;
         eqf(r.full, &e["full"])?;
         eqf(r.savings, &e["savings"])?;

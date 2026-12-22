@@ -1,13 +1,13 @@
 // Differential fixture generator: runs the TS originals in desktop/ and records input/expected pairs
-// for tests/differential.rs. Run from the repo root: bun crates/lucid-jobs/diff/gen.ts
+// for tests/differential.rs. Run from the repo root: bun native/crates/lucid-jobs/diff/gen.ts
 //
 // Encodings (JSON cannot carry these): a non-finite or negative-zero f64 is {"$":"NaN"|"Infinity"|"-Infinity"|"-0"}.
 // Instants are epoch milliseconds (numbers). Sets are sorted arrays. Each cron case names an IANA zone;
 // gen.ts sets process.env.TZ to it before calling the TS code, Rust uses chrono-tz for the same name.
-import { describeCron, firesBetween, nextFire, parseCron } from "../../../desktop/cron.ts";
-import { addTurnSpend, normalizeBudget, overBudget } from "../../../desktop/loop_budget.ts";
-import { estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../../../desktop/loop_estimate.ts";
-import { parseGoalVerdict } from "../../../desktop/goal_verdict.ts";
+import { describeCron, firesBetween, nextFire, parseCron } from "../../../../desktop/cron.ts";
+import { addTurnSpend, normalizeBudget, overBudget } from "../../../../desktop/loop_budget.ts";
+import { estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../../../../desktop/loop_estimate.ts";
+import { parseGoalVerdict } from "../../../../desktop/goal_verdict.ts";
 import { writeFileSync } from "node:fs";
 
 const enc = (x: number): unknown => Number.isNaN(x) ? { $: "NaN" } : x === Infinity ? { $: "Infinity" } : x === -Infinity ? { $: "-Infinity" } : Object.is(x, -0) ? { $: "-0" } : x;

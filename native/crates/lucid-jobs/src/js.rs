@@ -4,7 +4,7 @@
 //! Small JavaScript semantics helpers (String.trim, \s, Math.round, Number#toString, toFixed).
 
 /// JS `\s` / `String.prototype.trim` whitespace (differs from Rust: includes U+FEFF, excludes U+0085).
-pub fn is_ws(c: char) -> bool {
+pub(crate) fn is_ws(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
@@ -18,18 +18,18 @@ pub fn is_ws(c: char) -> bool {
     )
 }
 
-pub fn trim(s: &str) -> &str {
+pub(crate) fn trim(s: &str) -> &str {
     s.trim_matches(is_ws)
 }
 
 /// `Math.round`: ties toward +Infinity.
-pub fn round(x: f64) -> f64 {
+pub(crate) fn round(x: f64) -> f64 {
     let f = x.floor();
     if x - f >= 0.5 { f + 1.0 } else { f }
 }
 
 /// `Math.max` (NaN propagates).
-pub fn max(a: f64, b: f64) -> f64 {
+pub(crate) fn max(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else {
@@ -38,7 +38,7 @@ pub fn max(a: f64, b: f64) -> f64 {
 }
 
 /// `Math.min` (NaN propagates).
-pub fn min(a: f64, b: f64) -> f64 {
+pub(crate) fn min(a: f64, b: f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else {
@@ -47,7 +47,7 @@ pub fn min(a: f64, b: f64) -> f64 {
 }
 
 /// `String(n)` for a number.
-pub fn number_to_string(x: f64) -> String {
+pub(crate) fn number_to_string(x: f64) -> String {
     if x.is_nan() {
         return "NaN".into();
     }
@@ -61,16 +61,23 @@ pub fn number_to_string(x: f64) -> String {
         return format!("-{}", number_to_string(-x));
     }
     let sci = format!("{x:e}");
-    let (mant, exp) = sci.split_once('e').unwrap();
+    let (mant, exp) = sci
+        .split_once('e')
+        .expect("`{:e}` output always contains an exponent");
     let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n = exp.parse::<i32>().unwrap() + 1;
+    let k = i32::try_from(digits.len()).expect("a shortest-round-trip f64 has at most 17 digits");
+    let n = exp
+        .parse::<i32>()
+        .expect("`{:e}` exponent is a decimal integer")
+        + 1;
+    // Every `idx` argument sits behind a branch guard that keeps it non-negative.
+    let idx = |v: i32| usize::try_from(v).expect("branch guard keeps the index non-negative");
     if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
+        format!("{digits}{}", "0".repeat(idx(n - k)))
     } else if 0 < n && n <= 21 {
-        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
+        format!("{}.{}", &digits[..idx(n)], &digits[idx(n)..])
     } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
+        format!("0.{}{digits}", "0".repeat(idx(-n)))
     } else {
         let e = n - 1;
         let sign = if e < 0 { '-' } else { '+' };
@@ -83,7 +90,7 @@ pub fn number_to_string(x: f64) -> String {
 }
 
 /// `n.toFixed(d)`: exact-decimal rounding with ties away from zero (Rust rounds ties to even).
-pub fn to_fixed(x: f64, d: usize) -> String {
+pub(crate) fn to_fixed(x: f64, d: usize) -> String {
     if !x.is_finite() || x.abs() >= 1e21 {
         return number_to_string(x);
     }

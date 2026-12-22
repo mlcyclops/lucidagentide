@@ -75,7 +75,7 @@ The TS DST tests guard on `tzHonored`; Rust uses chrono-tz so the guarded assert
 
 ### Differential (tests/differential.rs, tests/fixtures/differential.json)
 
-Regenerate from the repo root: `bun crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
+Regenerate from the repo root: `bun native/crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
 
 | Rust public function | Test | Fixture section | Cases |
 | --- | --- | --- | --- |

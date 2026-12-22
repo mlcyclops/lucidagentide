@@ -1,4 +1,4 @@
-//! Ports of desktop/loop_budget.test.ts (`ts_`) plus characterization tests (`char_`).
+//! Ports of `desktop/loop_budget.test.ts` (`ts_`) plus characterization tests (`char_`).
 use lucid_jobs::loop_budget::*;
 
 fn close(a: f64, b: f64) {

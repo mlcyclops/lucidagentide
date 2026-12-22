@@ -1,6 +1,10 @@
-//! Ports of desktop/goal_verdict.test.ts (`ts_`) plus characterization tests (`char_`).
+//! Ports of `desktop/goal_verdict.test.ts` (`ts_`) plus characterization tests (`char_`).
 use lucid_jobs::goal_verdict::{GoalVerdict, parse_goal_verdict};
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test helper; a bool reads fine at these call sites"
+)]
 fn v(done: bool, reason: &str) -> GoalVerdict {
     GoalVerdict {
         done,

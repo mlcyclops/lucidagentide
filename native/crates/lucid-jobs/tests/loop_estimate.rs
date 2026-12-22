@@ -1,4 +1,4 @@
-//! Ports of desktop/loop_estimate.test.ts (`ts_`) plus characterization tests (`char_`).
+//! Ports of `desktop/loop_estimate.test.ts` (`ts_`) plus characterization tests (`char_`).
 use lucid_jobs::loop_estimate::*;
 
 fn close(a: f64, b: f64) {

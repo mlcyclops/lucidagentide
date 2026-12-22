@@ -1,19 +1,22 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Per-loop spend accounting and the budget kill switch (port of desktop/loop_budget.ts).
+//! Per-loop spend accounting and the budget kill switch (port of `desktop/loop_budget.ts`).
 
 use crate::js;
 
+/// Running spend of one loop.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LoopSpend {
     /// Sum of each finished maker turn's peak cost.
     pub usd: f64,
     /// Peak context fill seen (not summed).
     pub peak_context_tokens: f64,
+    /// Finished maker turns so far.
     pub turns: u32,
 }
 
+/// A loop that has spent nothing yet.
 pub fn new_loop_spend() -> LoopSpend {
     LoopSpend {
         usd: 0.0,
@@ -57,8 +60,9 @@ pub fn normalize_budget_str(s: &str) -> f64 {
         let d = t
             .get(2..)
             .filter(|d| !d.is_empty() && t[..2].eq_ignore_ascii_case(p))?;
-        d.chars()
-            .try_fold(0f64, |acc, c| Some(acc * r as f64 + c.to_digit(r)? as f64))
+        d.chars().try_fold(0f64, |acc, c| {
+            Some(acc * f64::from(r) + f64::from(c.to_digit(r)?))
+        })
     };
     let n = if t.is_empty() {
         0.0
