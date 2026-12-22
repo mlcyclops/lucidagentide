@@ -28,3 +28,8 @@ test("bad rows and stale totals are reported", () => {
   for (const want of ["duplicate id", "no such file", "filled for parity", 'OS value "maybe"', 'status "done"', "has only", "cannot be yes", "must say what is missing", "totals line"])
     expect(e).toContain(want);
 });
+
+test("the real docs/parity/inventory.md passes", async () => {
+  const text = await Bun.file(join(root, "docs/parity/inventory.md")).text();
+  expect(checkInventory(text, root).errors).toEqual([]);
+});
