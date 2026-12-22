@@ -26,6 +26,7 @@ mod cards;
 )]
 mod fetch;
 pub mod nav;
+pub mod security;
 
 use nav::{
     SETTINGS_CATEGORIES, SettingsLayout, resolve_settings_target, search_settings, sections_of,
