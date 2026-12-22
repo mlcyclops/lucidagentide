@@ -1,0 +1,2141 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "CHAT-IDLE-COMPOSER",
+      "rows": [
+        "APPA-091",
+        "APPA-096",
+        "APPA-097",
+        "APPA-098",
+        "APPA-099",
+        "APPA-101",
+        "APPA-102",
+        "APPA-104",
+        "APPA-105",
+        "APPA-204",
+        "APPA-039"
+      ],
+      "title": "Empty chat with the composer and its tool row",
+      "setup": [],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "group",
+            "name": "(by selector) Send button",
+            "selector": "#send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Idle chat: hint, prompt bar and the tool row (add, mic, voice, fleet, timeline, visualize)"
+      }
+    },
+    {
+      "id": "CHAT-PLUS-TOOLTIP",
+      "rows": [
+        "CHAT-001"
+      ],
+      "title": "Hover the composer plus button for its tooltip",
+      "setup": [],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "selector": "#ctPlus"
+        },
+        "caption": "\"+\" tooltip: Add · Ctrl+U with quick access text"
+      }
+    },
+    {
+      "id": "CHAT-PLUS-MENU",
+      "rows": [
+        "CHAT-003",
+        "CHAT-004",
+        "CHAT-005",
+        "CHAT-006",
+        "CHAT-007",
+        "CHAT-223",
+        "CHAT-225",
+        "APPA-098"
+      ],
+      "title": "Plus menu lists files, folder, Knowledge, Skills and Connectors",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "menuitem",
+            "name": "Add files or photos"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "selector": "#ctPlus"
+        },
+        "caption": "\"+\" menu open above the prompt bar, first row tip showing"
+      }
+    },
+    {
+      "id": "CHAT-PLUS-MENU-KEYS",
+      "rows": [
+        "CHAT-008",
+        "CHAT-224"
+      ],
+      "title": "Plus menu keyboard navigation",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        },
+        {
+          "do": "key",
+          "keys": "Home"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "selector": "#ctPlus"
+        },
+        "caption": "Arrow, Home and End keys move through the menu rows"
+      }
+    },
+    {
+      "id": "CHAT-PLUS-MENU-CLOSE",
+      "rows": [
+        "CHAT-008",
+        "CHAT-225"
+      ],
+      "title": "Plus menu closes on Escape and on a second click",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "selector": "#ctPlus"
+        },
+        "caption": "Second click on the plus button closes the menu"
+      }
+    },
+    {
+      "id": "CHAT-PLUS-KNOWLEDGE",
+      "rows": [
+        "CHAT-005"
+      ],
+      "title": "Plus menu Knowledge row opens the knowledge picker",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Knowledge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "selector": "#ctPlus"
+        },
+        "caption": "Knowledge from the plus menu"
+      }
+    },
+    {
+      "id": "CHAT-PLUS-SKILLS",
+      "rows": [
+        "CHAT-006",
+        "APPA-019"
+      ],
+      "title": "Plus menu Skills row opens the skills picker",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Skills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "selector": "#ctPlus"
+        },
+        "caption": "Skills from the plus menu"
+      }
+    },
+    {
+      "id": "CHAT-PLUS-CONNECTORS",
+      "rows": [
+        "CHAT-007"
+      ],
+      "title": "Plus menu Connectors row opens the MCP connectors view",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "selector": "#ctPlus"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Connectors"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "selector": "#ctPlus"
+        },
+        "caption": "Connectors (MCP) from the plus menu"
+      }
+    },
+    {
+      "id": "CHAT-ASK-PLUS",
+      "rows": [
+        "CHAT-222"
+      ],
+      "title": "Ask Lucid plus menu has only files and Knowledge",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "nth": 1
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Ask Lucid"
+        },
+        "caption": "Ask Lucid plus menu: two rows only"
+      }
+    },
+    {
+      "id": "CHAT-MIC-TOOLTIP",
+      "rows": [
+        "CHAT-060",
+        "CHAT-061",
+        "APPA-099"
+      ],
+      "title": "Hover the Dictate button for its tooltip",
+      "setup": [],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Dictate",
+            "selector": "#ctMic"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dictate",
+          "selector": "#ctMic"
+        },
+        "caption": "Dictate · Ctrl+D tooltip on the mic button"
+      }
+    },
+    {
+      "id": "CHAT-MIC-CLICK",
+      "rows": [
+        "CHAT-060",
+        "CHAT-070"
+      ],
+      "title": "Dictate click with no microphone shows its idle or unavailable state",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dictate",
+            "selector": "#ctMic"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dictate",
+          "selector": "#ctMic"
+        },
+        "caption": "Dictate click in an environment with no microphone"
+      }
+    },
+    {
+      "id": "CHAT-MIC-CTRLD",
+      "rows": [
+        "CHAT-062"
+      ],
+      "title": "Ctrl+D in the prompt box starts dictation",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+d"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dictate",
+          "selector": "#ctMic"
+        },
+        "caption": "Ctrl+D in the box toggles dictation"
+      }
+    },
+    {
+      "id": "CHAT-VOICE-MENU",
+      "rows": [
+        "CHAT-081",
+        "CHAT-079",
+        "CHAT-089",
+        "APPA-101"
+      ],
+      "title": "Voice button opens the read-aloud dropdown",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Voice - read aloud",
+            "selector": "#ctVoice"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Voice - read aloud",
+          "selector": "#ctVoice"
+        },
+        "caption": "Voice dropdown: engine, voice, auto-speak"
+      }
+    },
+    {
+      "id": "CHAT-TIMELINE",
+      "rows": [
+        "CHAT-151",
+        "CHAT-152",
+        "CHAT-154",
+        "CHAT-158",
+        "CHAT-250",
+        "APPA-104"
+      ],
+      "title": "Timeline dock opens from the composer clock button",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Timeline - review any session",
+            "selector": "#ctTimeline"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        }
+      ],
+      "still_at": 1,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Timeline - review any session",
+          "selector": "#ctTimeline"
+        },
+        "caption": "Timeline dock lists every session"
+      }
+    },
+    {
+      "id": "CHAT-TIMELINE-FILTER",
+      "rows": [
+        "CHAT-155",
+        "CHAT-160"
+      ],
+      "title": "Timeline filter box narrows the session list",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Timeline - review any session",
+            "selector": "#ctTimeline"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Filter sessions",
+            "selector": "#tlSearch"
+          },
+          "text": "zzz"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Filter sessions",
+          "selector": "#tlSearch"
+        },
+        "caption": "Typing a filter reports no matches"
+      }
+    },
+    {
+      "id": "CHAT-TIMELINE-KEYS",
+      "rows": [
+        "CHAT-160"
+      ],
+      "title": "Timeline Escape clears the filter then closes",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Timeline - review any session",
+            "selector": "#ctTimeline"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Filter sessions",
+            "selector": "#tlSearch"
+          },
+          "text": "zzz"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Timeline - review any session",
+          "selector": "#ctTimeline"
+        },
+        "caption": "Esc clears the filter, a second Esc closes the dock"
+      }
+    },
+    {
+      "id": "CHAT-TIMELINE-REFRESH",
+      "rows": [
+        "CHAT-154"
+      ],
+      "title": "Timeline header Refresh and the self-test chip",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Timeline - review any session",
+            "selector": "#ctTimeline"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Refresh",
+            "selector": "[data-tl-refresh]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Timeline - review any session",
+          "selector": "#ctTimeline"
+        },
+        "caption": "Timeline Refresh button"
+      }
+    },
+    {
+      "id": "CHAT-SEND",
+      "rows": [
+        "CHAT-135",
+        "CHAT-136",
+        "CHAT-137",
+        "CHAT-140",
+        "APPA-205",
+        "APPA-236",
+        "APPA-013",
+        "APPA-261",
+        "APPA-266"
+      ],
+      "title": "Send a prompt, steps stream, approval card appears",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Allow once"
+        },
+        "caption": "Approval card above the composer while the turn runs"
+      }
+    },
+    {
+      "id": "CHAT-TURN-SETTLED",
+      "rows": [
+        "CHAT-103",
+        "CHAT-108",
+        "CHAT-109",
+        "CHAT-110",
+        "CHAT-136",
+        "CHAT-177",
+        "CHAT-178",
+        "APPA-209",
+        "APPA-251",
+        "APPA-269",
+        "APPA-270",
+        "APPA-274",
+        "APPA-275",
+        "APPA-212"
+      ],
+      "title": "A finished turn: answer, tool chips, delegation card, run footer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Generate engineering report"
+        },
+        "caption": "Settled turn: answer, interleaved tool chips and the run footer with tokens and cost"
+      }
+    },
+    {
+      "id": "CHAT-CHIP-EXPAND",
+      "rows": [
+        "CHAT-110",
+        "CHAT-135",
+        "CHAT-138"
+      ],
+      "title": "Expand a tool chip to see what it did",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "tool",
+            "selector": ".tchip"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "tool",
+          "selector": ".tchip"
+        },
+        "caption": "A tool chip expanded: doing line, tool, duration and arguments"
+      }
+    },
+    {
+      "id": "CHAT-CHIP-DIFF",
+      "rows": [
+        "CHAT-110",
+        "CHAT-111",
+        "CHAT-139"
+      ],
+      "title": "Expand a write or edit chip to see its code",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "write",
+            "selector": ".tchip.write, .tchip.edit, .tchip.create"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "write",
+          "selector": ".tchip.write, .tchip.edit, .tchip.create"
+        },
+        "caption": "Edit chip expanded: authored code with the +N -M summary"
+      }
+    },
+    {
+      "id": "CHAT-DELEGATION",
+      "rows": [
+        "CHAT-187",
+        "CHAT-188",
+        "CHAT-189",
+        "CHAT-191",
+        "APPA-287"
+      ],
+      "title": "Delegation card expands to its subagent runs",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) delegation header",
+            "selector": ".subagent-cur"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) first subagent run",
+            "selector": ".sa-run, .subagent-run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) delegation header",
+          "selector": ".subagent-cur"
+        },
+        "caption": "Delegation card with live-looking runs, one expanded"
+      }
+    },
+    {
+      "id": "CHAT-ENGINEERING-REPORT",
+      "rows": [
+        "APPA-275"
+      ],
+      "title": "Generate engineering report from a finished turn",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          60,
+          60,
+          1320,
+          700
+        ],
+        "caption": "Generate engineering report under a settled turn"
+      }
+    },
+    {
+      "id": "CHAT-MSG-ACTIONS",
+      "rows": [
+        "APPA-206",
+        "APPA-207",
+        "APPA-208",
+        "APPA-205"
+      ],
+      "title": "Hover a message to see Copy, Save and Read aloud",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Generate engineering report"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "group",
+            "name": "(by selector) assistant message",
+            "selector": ".msg.assistant .msg-body, .msg.assistant"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) message actions",
+          "selector": ".msg-actions"
+        },
+        "caption": "Message actions: copy markdown, save as md, read aloud"
+      }
+    },
+    {
+      "id": "CHAT-STOP",
+      "rows": [
+        "CHAT-127"
+      ],
+      "title": "Stop button cancels a running turn",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) Send / Stop button",
+            "selector": "#send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) Send / Stop button",
+          "selector": "#send"
+        },
+        "caption": "Stop ends the running turn"
+      }
+    },
+    {
+      "id": "CHAT-QUEUE-STAGED",
+      "rows": [
+        "CHAT-112",
+        "CHAT-116",
+        "CHAT-120"
+      ],
+      "title": "A prompt typed mid-turn is staged as a next-turn pill",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Also add upgrade notes"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) staged pill",
+          "selector": ".q-pill"
+        },
+        "caption": "Second prompt staged as a next turn above the composer"
+      }
+    },
+    {
+      "id": "CHAT-QUEUE-DUPLICATE",
+      "rows": [
+        "CHAT-113"
+      ],
+      "title": "Staging the same text twice is refused",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Also add upgrade notes"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Also add upgrade notes"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) staged pill",
+          "selector": ".q-pill"
+        },
+        "caption": "Duplicate of the last staged item is refused"
+      }
+    },
+    {
+      "id": "CHAT-QUEUE-AUTOFIRE",
+      "rows": [
+        "CHAT-114"
+      ],
+      "title": "A staged prompt fires as the next turn when the running turn ends",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Also add upgrade notes"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 14
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) staged pill",
+          "selector": ".q-pill"
+        },
+        "caption": "Next turn started from the staged prompt"
+      }
+    },
+    {
+      "id": "CHAT-QUEUE-REMOVE",
+      "rows": [
+        "CHAT-122"
+      ],
+      "title": "Remove a staged prompt with its x button",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Also add upgrade notes"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) remove staged prompt",
+            "selector": ".q-cancel"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Staged pill removed"
+      }
+    },
+    {
+      "id": "CHAT-QUEUE-HELD",
+      "rows": [
+        "CHAT-115",
+        "CHAT-119",
+        "CHAT-121"
+      ],
+      "title": "Pressing Stop holds the staged prompt; Send now and Update appear",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Also add upgrade notes"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) Send / Stop button",
+            "selector": "#send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) held staged pill",
+          "selector": ".q-pill"
+        },
+        "caption": "Held pill after Stop: Send now and Update"
+      }
+    },
+    {
+      "id": "CHAT-GOAL-MODAL",
+      "rows": [
+        "CHAT-195",
+        "CHAT-196",
+        "CHAT-193",
+        "CHAT-197"
+      ],
+      "title": "Slash goal opens the goal loop modal",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "/goal"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) goal modal",
+          "selector": ".goal-modal"
+        },
+        "caption": "Goal loop modal: goal, condition, budget cap and cost estimate"
+      }
+    },
+    {
+      "id": "CHAT-GOAL-PREFLIGHT",
+      "rows": [
+        "CHAT-197",
+        "CHAT-264"
+      ],
+      "title": "Pre-Flight Audit dialog from the goal modal",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "/goal"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pre-Flight Audit",
+            "selector": "#goalPreflight"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) pre-flight dialog",
+          "selector": ".goal-modal"
+        },
+        "caption": "Pre-Flight Audit: scope picker and design fields"
+      }
+    },
+    {
+      "id": "CHAT-SETTINGS-VOICE",
+      "rows": [
+        "CHAT-089",
+        "CHAT-090",
+        "CHAT-096",
+        "CHAT-097",
+        "CHAT-099"
+      ],
+      "title": "Settings Voice card with the local Whisper readout",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Voice"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) voice card header",
+            "selector": "[data-setcard=voice]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Voice"
+        },
+        "caption": "Settings > Voice: engine, Whisper model picker and capability line"
+      }
+    },
+    {
+      "id": "CHAT-SETTINGS-APPEARANCE-BG",
+      "rows": [
+        "CHAT-163",
+        "CHAT-164",
+        "APPA-087"
+      ],
+      "title": "Settings Appearance chat background controls",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) chat background card header",
+            "selector": "[data-setcard=appearance]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Appearance"
+        },
+        "caption": "Settings > Appearance: chat background and display mode"
+      }
+    },
+    {
+      "id": "CHAT-SETTINGS-JUDGMENT",
+      "rows": [
+        "CHAT-183",
+        "CHAT-184",
+        "CHAT-185"
+      ],
+      "title": "Settings Judgment card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+k"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Judgment"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Settings"
+        },
+        "caption": "Settings > Judgment: backend select and status line"
+      }
+    },
+    {
+      "id": "CHAT-SETTINGS-OUTPUT-WINDOW",
+      "rows": [
+        "CHAT-145"
+      ],
+      "title": "Settings Local Providers tool output window",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+k"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Local providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Settings"
+        },
+        "caption": "Settings > Local providers: tool output window"
+      }
+    },
+    {
+      "id": "CHAT-CODEGRAPH-PICKER",
+      "rows": [
+        "CHAT-207"
+      ],
+      "title": "Knowledge view code graph picker",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) views menu",
+            "selector": "#kgViews"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "group",
+            "name": "(by selector) code graph item",
+            "selector": "[data-kgview=code]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) code graph picker",
+          "selector": ".cg-picker"
+        },
+        "caption": "Build a code graph: file or symbol level"
+      }
+    }
+  ]
+}

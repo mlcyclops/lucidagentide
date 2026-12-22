@@ -1,0 +1,2641 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "SETTINGS-OVERVIEW",
+      "rows": [
+        "SETTINGS-175",
+        "SETTINGS-190",
+        "SETTINGS-229",
+        "SETTINGS-230",
+        "SETTINGS-231",
+        "SETTINGS-232",
+        "SETTINGS-233",
+        "SETTINGS-234",
+        "SETTINGS-235",
+        "SETTINGS-236",
+        "SETTINGS-237",
+        "SETTINGS-238",
+        "SETTINGS-239",
+        "SETTINGS-240",
+        "SETTINGS-241",
+        "SETTINGS-432",
+        "SETTINGS-615",
+        "SETTINGS-616",
+        "SETTINGS-617",
+        "SETTINGS-618",
+        "SETTINGS-619",
+        "APPA-593",
+        "APPB-187",
+        "APPB-188",
+        "APPB-189",
+        "APPB-190",
+        "APPB-191",
+        "APPB-192",
+        "APPB-193",
+        "APPB-194",
+        "APPB-195",
+        "APPB-196",
+        "APPB-197",
+        "APPB-198"
+      ],
+      "title": "Overview tiles: what is connected at a glance",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Overview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "heading",
+          "name": "Overview"
+        },
+        "caption": "Overview tiles: what is connected at a glance"
+      }
+    },
+    {
+      "id": "SETTINGS-WORKSPACE",
+      "rows": [
+        "SETTINGS-108",
+        "SETTINGS-114",
+        "SETTINGS-121",
+        "SETTINGS-122",
+        "SETTINGS-123",
+        "SETTINGS-133",
+        "SETTINGS-144",
+        "SETTINGS-146",
+        "SETTINGS-176",
+        "SETTINGS-196",
+        "SETTINGS-242",
+        "SETTINGS-243",
+        "SETTINGS-244",
+        "SETTINGS-245",
+        "SETTINGS-246",
+        "SETTINGS-247",
+        "SETTINGS-253",
+        "SETTINGS-535",
+        "SETTINGS-669",
+        "SETTINGS-676",
+        "SETTINGS-679",
+        "SETTINGS-686",
+        "SETTINGS-690",
+        "SETTINGS-694",
+        "APPC-179",
+        "APPC-180",
+        "APPC-181",
+        "APPC-182",
+        "APPC-183",
+        "APPC-184",
+        "APPC-185",
+        "APPC-188",
+        "APPD-412",
+        "APPD-413",
+        "APPD-414",
+        "APPD-415",
+        "APPD-416",
+        "APPD-417",
+        "APPD-501"
+      ],
+      "title": "Workspace card: folder, clone a git repo",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Workspace"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Workspace"
+        },
+        "caption": "Workspace card: folder, clone a git repo"
+      }
+    },
+    {
+      "id": "SETTINGS-PROFILE",
+      "rows": [
+        "SETTINGS-248",
+        "SETTINGS-249",
+        "SETTINGS-250",
+        "SETTINGS-251",
+        "SETTINGS-252",
+        "SETTINGS-265",
+        "SETTINGS-533",
+        "APPB-037",
+        "APPB-042",
+        "APPB-043",
+        "APPB-044",
+        "APPB-045",
+        "APPB-046",
+        "APPB-047",
+        "APPD-430",
+        "APPD-431",
+        "APPD-467"
+      ],
+      "title": "Profile card: name and work email",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Profile"
+        },
+        "caption": "Profile card: name and work email"
+      }
+    },
+    {
+      "id": "SETTINGS-PERSONAL",
+      "rows": [
+        "SETTINGS-254",
+        "SETTINGS-255",
+        "SETTINGS-256",
+        "SETTINGS-257",
+        "SETTINGS-258",
+        "SETTINGS-259",
+        "SETTINGS-260",
+        "SETTINGS-261",
+        "SETTINGS-262",
+        "SETTINGS-263",
+        "SETTINGS-264",
+        "SETTINGS-567",
+        "SETTINGS-591",
+        "SETTINGS-595",
+        "SETTINGS-597",
+        "SETTINGS-609",
+        "SETTINGS-611",
+        "SETTINGS-612",
+        "APPB-211",
+        "APPB-212",
+        "APPB-213",
+        "APPB-239",
+        "APPB-240",
+        "APPB-241",
+        "APPD-357",
+        "APPD-444",
+        "APPD-445",
+        "APPD-446",
+        "APPD-447",
+        "APPD-448",
+        "APPD-449",
+        "APPD-450",
+        "APPD-451",
+        "APPD-452",
+        "APPD-453",
+        "APPD-454",
+        "APPD-455",
+        "APPD-456",
+        "APPD-457",
+        "APPD-458"
+      ],
+      "title": "Personalization card: private, opt-in, locked until enabled",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Personalization"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Personalization"
+        },
+        "caption": "Personalization card: private, opt-in, locked until enabled"
+      }
+    },
+    {
+      "id": "SETTINGS-PROVIDERS",
+      "rows": [
+        "SETTINGS-002",
+        "SETTINGS-003",
+        "SETTINGS-004",
+        "SETTINGS-005",
+        "SETTINGS-006",
+        "SETTINGS-007",
+        "SETTINGS-008",
+        "SETTINGS-009",
+        "SETTINGS-010",
+        "SETTINGS-011",
+        "SETTINGS-012",
+        "SETTINGS-013",
+        "SETTINGS-014",
+        "SETTINGS-015",
+        "SETTINGS-016",
+        "SETTINGS-017",
+        "SETTINGS-018",
+        "SETTINGS-019",
+        "SETTINGS-020",
+        "SETTINGS-021",
+        "SETTINGS-022",
+        "SETTINGS-023",
+        "SETTINGS-024",
+        "SETTINGS-025",
+        "SETTINGS-026",
+        "SETTINGS-037",
+        "SETTINGS-038",
+        "SETTINGS-039",
+        "SETTINGS-040",
+        "SETTINGS-041",
+        "SETTINGS-042",
+        "SETTINGS-043",
+        "SETTINGS-044",
+        "SETTINGS-046",
+        "SETTINGS-049",
+        "SETTINGS-050",
+        "SETTINGS-051",
+        "SETTINGS-052",
+        "SETTINGS-053",
+        "SETTINGS-054",
+        "SETTINGS-055",
+        "SETTINGS-056",
+        "SETTINGS-057",
+        "SETTINGS-058",
+        "SETTINGS-059",
+        "SETTINGS-060",
+        "SETTINGS-061",
+        "SETTINGS-062",
+        "SETTINGS-063",
+        "SETTINGS-064",
+        "SETTINGS-066",
+        "SETTINGS-067",
+        "SETTINGS-068",
+        "SETTINGS-069",
+        "SETTINGS-070",
+        "SETTINGS-071",
+        "SETTINGS-072",
+        "SETTINGS-073",
+        "SETTINGS-074",
+        "SETTINGS-075",
+        "SETTINGS-076",
+        "SETTINGS-077",
+        "SETTINGS-078",
+        "SETTINGS-079",
+        "SETTINGS-080",
+        "SETTINGS-081",
+        "SETTINGS-082",
+        "SETTINGS-083",
+        "SETTINGS-084",
+        "SETTINGS-086",
+        "SETTINGS-087",
+        "SETTINGS-088",
+        "SETTINGS-089",
+        "SETTINGS-090",
+        "SETTINGS-091",
+        "SETTINGS-092",
+        "SETTINGS-142",
+        "SETTINGS-151",
+        "SETTINGS-152",
+        "SETTINGS-194",
+        "SETTINGS-266",
+        "SETTINGS-268",
+        "SETTINGS-404",
+        "SETTINGS-410",
+        "SETTINGS-467",
+        "SETTINGS-482",
+        "SETTINGS-516",
+        "SETTINGS-518",
+        "SETTINGS-529",
+        "SETTINGS-537",
+        "SETTINGS-539",
+        "SETTINGS-540",
+        "SETTINGS-544",
+        "SETTINGS-621",
+        "SETTINGS-629",
+        "SETTINGS-637",
+        "APPA-547",
+        "APPA-548",
+        "APPA-549",
+        "APPA-550",
+        "APPA-551",
+        "APPA-552",
+        "APPA-553",
+        "APPA-554",
+        "APPA-555",
+        "APPA-556",
+        "APPA-557",
+        "APPA-558",
+        "APPA-559",
+        "APPA-561",
+        "APPA-568",
+        "APPA-575",
+        "APPA-582",
+        "APPB-048",
+        "APPB-050",
+        "APPB-051",
+        "APPB-217",
+        "APPB-220",
+        "APPD-398",
+        "APPD-420",
+        "APPD-421",
+        "APPD-422",
+        "APPD-424",
+        "APPD-425",
+        "APPD-464",
+        "APPD-465",
+        "APPD-466",
+        "APPD-561",
+        "APPD-614",
+        "APPD-617",
+        "APPD-618",
+        "APPD-622",
+        "APPD-629",
+        "APPD-631",
+        "APPD-632",
+        "APPD-633"
+      ],
+      "title": "Providers card lists the U.S. frontier providers",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Providers"
+        },
+        "caption": "Providers card lists the U.S. frontier providers"
+      }
+    },
+    {
+      "id": "SETTINGS-ASKSAGE",
+      "rows": [
+        "SETTINGS-001",
+        "SETTINGS-093",
+        "SETTINGS-094",
+        "SETTINGS-095",
+        "SETTINGS-096",
+        "SETTINGS-097",
+        "SETTINGS-098",
+        "SETTINGS-099",
+        "SETTINGS-100",
+        "SETTINGS-101",
+        "SETTINGS-102",
+        "SETTINGS-103",
+        "SETTINGS-104",
+        "SETTINGS-105",
+        "SETTINGS-267",
+        "SETTINGS-483",
+        "SETTINGS-521",
+        "SETTINGS-532",
+        "SETTINGS-542",
+        "SETTINGS-707",
+        "APPA-584",
+        "APPA-587",
+        "APPB-055",
+        "APPB-056",
+        "APPB-057",
+        "APPB-058",
+        "APPB-059",
+        "APPB-210",
+        "APPC-140",
+        "APPC-311",
+        "APPD-426",
+        "APPD-427",
+        "APPD-460",
+        "APPD-461"
+      ],
+      "title": "AskSage gateway key card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "AskSage gov gateway"
+        },
+        "caption": "AskSage gateway key card"
+      }
+    },
+    {
+      "id": "SETTINGS-LOCALPROV",
+      "rows": [
+        "SETTINGS-431",
+        "SETTINGS-433",
+        "SETTINGS-434",
+        "SETTINGS-435",
+        "SETTINGS-436",
+        "SETTINGS-437",
+        "SETTINGS-438",
+        "SETTINGS-439",
+        "SETTINGS-440",
+        "SETTINGS-441",
+        "SETTINGS-442",
+        "SETTINGS-443",
+        "SETTINGS-444",
+        "SETTINGS-445",
+        "SETTINGS-446",
+        "SETTINGS-447",
+        "SETTINGS-448",
+        "SETTINGS-449",
+        "SETTINGS-450",
+        "SETTINGS-451",
+        "SETTINGS-452",
+        "SETTINGS-453",
+        "SETTINGS-454",
+        "SETTINGS-455",
+        "SETTINGS-456",
+        "SETTINGS-457",
+        "SETTINGS-458",
+        "SETTINGS-459",
+        "SETTINGS-460",
+        "SETTINGS-461",
+        "SETTINGS-462",
+        "SETTINGS-463",
+        "SETTINGS-464",
+        "SETTINGS-465",
+        "SETTINGS-466",
+        "SETTINGS-468",
+        "SETTINGS-469",
+        "SETTINGS-470",
+        "SETTINGS-471",
+        "SETTINGS-472",
+        "SETTINGS-473",
+        "SETTINGS-474",
+        "SETTINGS-475",
+        "SETTINGS-476",
+        "SETTINGS-477",
+        "SETTINGS-478",
+        "SETTINGS-479",
+        "SETTINGS-480",
+        "SETTINGS-481",
+        "SETTINGS-484",
+        "SETTINGS-486",
+        "SETTINGS-487",
+        "SETTINGS-489",
+        "SETTINGS-490",
+        "SETTINGS-491",
+        "SETTINGS-492",
+        "SETTINGS-493",
+        "SETTINGS-494",
+        "SETTINGS-495",
+        "SETTINGS-496",
+        "SETTINGS-497",
+        "SETTINGS-498",
+        "SETTINGS-499",
+        "SETTINGS-500",
+        "SETTINGS-501",
+        "SETTINGS-504",
+        "SETTINGS-522",
+        "SETTINGS-523",
+        "SETTINGS-528",
+        "SETTINGS-538",
+        "SETTINGS-559",
+        "SETTINGS-560",
+        "SETTINGS-561",
+        "SETTINGS-696",
+        "APPB-214",
+        "APPB-215",
+        "APPB-216",
+        "APPB-218",
+        "APPB-219",
+        "APPB-222",
+        "APPB-224",
+        "APPB-227",
+        "APPB-228",
+        "APPB-229",
+        "APPB-236",
+        "APPD-376",
+        "APPD-377",
+        "APPD-399",
+        "APPD-400",
+        "APPD-401",
+        "APPD-407",
+        "APPD-408",
+        "APPD-409",
+        "APPD-410",
+        "APPD-411",
+        "APPD-582",
+        "APPD-619"
+      ],
+      "title": "Local Providers: self-hosted endpoints",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Local Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Local Providers"
+        },
+        "caption": "Local Providers: self-hosted endpoints"
+      }
+    },
+    {
+      "id": "SETTINGS-MOREPROV",
+      "rows": [
+        "SETTINGS-027",
+        "SETTINGS-028",
+        "SETTINGS-029",
+        "SETTINGS-030",
+        "SETTINGS-031",
+        "SETTINGS-032",
+        "SETTINGS-033",
+        "SETTINGS-034",
+        "SETTINGS-269",
+        "SETTINGS-412",
+        "APPB-063",
+        "APPD-356"
+      ],
+      "title": "More providers: third-party and custom",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "More providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "More providers"
+        },
+        "caption": "More providers: third-party and custom"
+      }
+    },
+    {
+      "id": "SETTINGS-SOVEREIGNTY",
+      "rows": [
+        "SETTINGS-270",
+        "SETTINGS-530",
+        "SETTINGS-531",
+        "APPB-053",
+        "APPB-054",
+        "APPD-418"
+      ],
+      "title": "Restricted-origin models card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Restricted-origin models"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restricted-origin models"
+        },
+        "caption": "Restricted-origin models card"
+      }
+    },
+    {
+      "id": "SETTINGS-SUBAGENTS",
+      "rows": [
+        "SETTINGS-271",
+        "APPB-077",
+        "APPB-078",
+        "APPD-381",
+        "APPD-383"
+      ],
+      "title": "Subagents: per-call model",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Subagents"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Subagents"
+        },
+        "caption": "Subagents: per-call model"
+      }
+    },
+    {
+      "id": "SETTINGS-JUDGMENT",
+      "rows": [
+        "SETTINGS-036",
+        "SETTINGS-272",
+        "APPA-545",
+        "APPB-073",
+        "APPB-074",
+        "APPB-075",
+        "APPB-076",
+        "APPD-380",
+        "APPD-406"
+      ],
+      "title": "Judgment backend card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Judgment"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Judgment"
+        },
+        "caption": "Judgment backend card"
+      }
+    },
+    {
+      "id": "SETTINGS-COMPRESSION",
+      "rows": [
+        "SETTINGS-273",
+        "APPB-060",
+        "APPD-428"
+      ],
+      "title": "Token compression card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Token compression"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Token compression"
+        },
+        "caption": "Token compression card"
+      }
+    },
+    {
+      "id": "SETTINGS-QUICKCONNECT",
+      "rows": [
+        "SETTINGS-274",
+        "SETTINGS-275",
+        "SETTINGS-276",
+        "SETTINGS-277",
+        "SETTINGS-278",
+        "SETTINGS-279",
+        "SETTINGS-280",
+        "SETTINGS-281",
+        "SETTINGS-282",
+        "SETTINGS-283",
+        "SETTINGS-284",
+        "SETTINGS-285",
+        "SETTINGS-286",
+        "SETTINGS-287",
+        "SETTINGS-288",
+        "SETTINGS-289",
+        "SETTINGS-290",
+        "SETTINGS-291",
+        "SETTINGS-292",
+        "SETTINGS-293",
+        "SETTINGS-294",
+        "SETTINGS-295",
+        "SETTINGS-296",
+        "SETTINGS-297",
+        "SETTINGS-298",
+        "SETTINGS-299",
+        "SETTINGS-300",
+        "SETTINGS-301",
+        "SETTINGS-302",
+        "SETTINGS-303",
+        "SETTINGS-304",
+        "SETTINGS-305",
+        "SETTINGS-306",
+        "SETTINGS-307",
+        "SETTINGS-308",
+        "SETTINGS-309",
+        "SETTINGS-310",
+        "SETTINGS-311",
+        "SETTINGS-312",
+        "SETTINGS-313",
+        "SETTINGS-314",
+        "SETTINGS-315",
+        "SETTINGS-316",
+        "SETTINGS-317",
+        "APPB-090",
+        "APPB-199",
+        "APPB-200",
+        "APPB-201",
+        "APPB-275"
+      ],
+      "title": "Quick connect catalog of official MCP servers",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Quick connect"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Quick connect"
+        },
+        "caption": "Quick connect catalog of official MCP servers"
+      }
+    },
+    {
+      "id": "SETTINGS-MCP",
+      "rows": [
+        "SETTINGS-178",
+        "SETTINGS-318",
+        "SETTINGS-319",
+        "SETTINGS-320",
+        "SETTINGS-321",
+        "SETTINGS-413",
+        "SETTINGS-507",
+        "APPB-086",
+        "APPB-087",
+        "APPB-088",
+        "APPB-089",
+        "APPD-432",
+        "APPD-433",
+        "APPD-434"
+      ],
+      "title": "MCP connectors: add an MCP server",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "MCP connectors"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "MCP connectors"
+        },
+        "caption": "MCP connectors: add an MCP server"
+      }
+    },
+    {
+      "id": "SETTINGS-AGENTS",
+      "rows": [
+        "SETTINGS-127",
+        "SETTINGS-323",
+        "SETTINGS-324",
+        "SETTINGS-325",
+        "SETTINGS-326",
+        "SETTINGS-408",
+        "SETTINGS-693",
+        "APPB-091",
+        "APPB-092",
+        "APPB-093",
+        "APPD-435",
+        "APPD-436",
+        "APPD-437"
+      ],
+      "title": "Remote agents behind the firewall",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Remote agents"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Remote agents"
+        },
+        "caption": "Remote agents behind the firewall"
+      }
+    },
+    {
+      "id": "SETTINGS-RELAY",
+      "rows": [
+        "SETTINGS-165",
+        "SETTINGS-168",
+        "SETTINGS-327",
+        "APPB-269",
+        "APPB-271",
+        "APPB-272",
+        "APPB-273",
+        "APPB-274",
+        "APPD-355"
+      ],
+      "title": "Chrome browser relay card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chrome browser relay"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chrome browser relay"
+        },
+        "caption": "Chrome browser relay card"
+      }
+    },
+    {
+      "id": "SETTINGS-EMBEDDINGS",
+      "rows": [
+        "SETTINGS-124",
+        "SETTINGS-179",
+        "SETTINGS-328",
+        "SETTINGS-329",
+        "SETTINGS-330",
+        "SETTINGS-331",
+        "SETTINGS-332",
+        "APPB-175",
+        "APPB-176",
+        "APPB-177",
+        "APPB-178",
+        "APPB-179",
+        "APPB-180",
+        "APPB-181",
+        "APPB-183"
+      ],
+      "title": "Semantic search embeddings settings",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Semantic search"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Semantic search"
+        },
+        "caption": "Semantic search embeddings settings"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULT",
+      "rows": [
+        "SETTINGS-110",
+        "SETTINGS-111",
+        "SETTINGS-154",
+        "SETTINGS-333",
+        "SETTINGS-342",
+        "SETTINGS-488",
+        "SETTINGS-563",
+        "SETTINGS-564",
+        "SETTINGS-569",
+        "SETTINGS-570",
+        "SETTINGS-571",
+        "SETTINGS-572",
+        "SETTINGS-573",
+        "SETTINGS-575",
+        "SETTINGS-576",
+        "SETTINGS-577",
+        "SETTINGS-578",
+        "SETTINGS-579",
+        "SETTINGS-580",
+        "SETTINGS-581",
+        "SETTINGS-582",
+        "SETTINGS-583",
+        "SETTINGS-584",
+        "SETTINGS-588",
+        "SETTINGS-589",
+        "SETTINGS-590",
+        "SETTINGS-592",
+        "SETTINGS-593",
+        "SETTINGS-594",
+        "SETTINGS-596",
+        "SETTINGS-598",
+        "SETTINGS-599",
+        "SETTINGS-600",
+        "SETTINGS-602",
+        "SETTINGS-603",
+        "SETTINGS-604",
+        "SETTINGS-605",
+        "SETTINGS-606",
+        "SETTINGS-607",
+        "SETTINGS-608",
+        "SETTINGS-610",
+        "SETTINGS-614",
+        "SETTINGS-643",
+        "SETTINGS-644",
+        "SETTINGS-652",
+        "APPB-096",
+        "APPB-110",
+        "APPB-128",
+        "APPB-238",
+        "APPB-266",
+        "APPD-440"
+      ],
+      "title": "Credential vault: names only, backup and restore",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Credential vault"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Credential vault"
+        },
+        "caption": "Credential vault: names only, backup and restore"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULTDEST",
+      "rows": [
+        "SETTINGS-620",
+        "SETTINGS-622",
+        "SETTINGS-623",
+        "SETTINGS-624",
+        "SETTINGS-625",
+        "SETTINGS-626",
+        "SETTINGS-627",
+        "SETTINGS-628",
+        "SETTINGS-630",
+        "SETTINGS-631",
+        "SETTINGS-632",
+        "SETTINGS-633",
+        "SETTINGS-634",
+        "SETTINGS-635",
+        "SETTINGS-636",
+        "SETTINGS-638",
+        "SETTINGS-639",
+        "SETTINGS-640",
+        "SETTINGS-641",
+        "SETTINGS-642",
+        "SETTINGS-645",
+        "SETTINGS-646",
+        "SETTINGS-647",
+        "SETTINGS-648",
+        "SETTINGS-649",
+        "SETTINGS-650",
+        "SETTINGS-653",
+        "SETTINGS-654",
+        "SETTINGS-656",
+        "SETTINGS-657",
+        "SETTINGS-658",
+        "SETTINGS-659",
+        "SETTINGS-660"
+      ],
+      "title": "Vault destinations (Enterprise add-on)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Vault destinations"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Vault destinations"
+        },
+        "caption": "Vault destinations (Enterprise add-on)"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULTENV",
+      "rows": [
+        "SETTINGS-180",
+        "SETTINGS-661",
+        "SETTINGS-662",
+        "SETTINGS-663",
+        "SETTINGS-664",
+        "SETTINGS-665",
+        "SETTINGS-666",
+        "SETTINGS-667",
+        "SETTINGS-668",
+        "SETTINGS-671",
+        "SETTINGS-672",
+        "SETTINGS-673",
+        "SETTINGS-674",
+        "SETTINGS-675",
+        "SETTINGS-680",
+        "SETTINGS-683",
+        "SETTINGS-684",
+        "SETTINGS-685",
+        "SETTINGS-687",
+        "SETTINGS-691",
+        "SETTINGS-695",
+        "SETTINGS-705",
+        "SETTINGS-706",
+        "APPD-338"
+      ],
+      "title": "Import from .env card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Import from .env"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Import from .env"
+        },
+        "caption": "Import from .env card"
+      }
+    },
+    {
+      "id": "SETTINGS-WHITELIST",
+      "rows": [
+        "SETTINGS-109",
+        "SETTINGS-112",
+        "SETTINGS-334",
+        "SETTINGS-335",
+        "SETTINGS-336",
+        "SETTINGS-337",
+        "SETTINGS-338",
+        "SETTINGS-339",
+        "SETTINGS-340",
+        "SETTINGS-341",
+        "SETTINGS-343",
+        "SETTINGS-344",
+        "SETTINGS-345",
+        "SETTINGS-346",
+        "SETTINGS-505",
+        "SETTINGS-508",
+        "APPB-094",
+        "APPB-095",
+        "APPB-097",
+        "APPB-098",
+        "APPB-099",
+        "APPB-100",
+        "APPB-101",
+        "APPB-102",
+        "APPB-103",
+        "APPB-104",
+        "APPB-105",
+        "APPB-106",
+        "APPB-107",
+        "APPB-108",
+        "APPB-109",
+        "APPB-111",
+        "APPB-112",
+        "APPB-113",
+        "APPB-114",
+        "APPB-115",
+        "APPB-116",
+        "APPB-117",
+        "APPB-118",
+        "APPB-119",
+        "APPB-120",
+        "APPB-121",
+        "APPB-122",
+        "APPB-123",
+        "APPB-124",
+        "APPB-125",
+        "APPB-126",
+        "APPB-127",
+        "APPD-438",
+        "APPD-439",
+        "APPD-441",
+        "APPD-442",
+        "APPD-443",
+        "APPD-471"
+      ],
+      "title": "Network whitelist",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Network Whitelist"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Network Whitelist"
+        },
+        "caption": "Network whitelist"
+      }
+    },
+    {
+      "id": "SETTINGS-VOICE",
+      "rows": [
+        "SETTINGS-035",
+        "SETTINGS-181",
+        "SETTINGS-347",
+        "SETTINGS-348",
+        "SETTINGS-349",
+        "SETTINGS-350",
+        "SETTINGS-351",
+        "SETTINGS-352",
+        "SETTINGS-353",
+        "SETTINGS-354",
+        "SETTINGS-355",
+        "SETTINGS-356",
+        "APPA-546",
+        "APPB-030",
+        "APPB-064",
+        "APPB-065",
+        "APPB-066",
+        "APPB-067",
+        "APPB-068",
+        "APPB-069",
+        "APPB-070",
+        "APPB-071",
+        "APPB-072",
+        "APPB-079",
+        "APPB-080",
+        "APPB-082",
+        "APPB-083",
+        "APPB-084",
+        "APPB-085",
+        "APPB-147",
+        "APPC-357",
+        "APPD-378",
+        "APPD-379",
+        "APPD-382",
+        "APPD-384",
+        "APPD-385",
+        "APPD-386",
+        "APPD-393",
+        "APPD-402",
+        "APPD-403",
+        "APPD-404",
+        "APPD-405",
+        "APPD-423"
+      ],
+      "title": "Voice settings: read aloud and dictation",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Voice"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "heading",
+          "name": "Voice"
+        },
+        "caption": "Voice settings: read aloud and dictation"
+      }
+    },
+    {
+      "id": "SETTINGS-THEME",
+      "rows": [
+        "SETTINGS-182",
+        "SETTINGS-358",
+        "SETTINGS-359",
+        "SETTINGS-360",
+        "SETTINGS-361",
+        "SETTINGS-362",
+        "SETTINGS-363",
+        "APPA-002",
+        "APPA-004",
+        "APPA-006",
+        "APPA-008",
+        "APPB-151",
+        "APPB-152",
+        "APPB-156",
+        "APPB-157",
+        "APPB-158",
+        "APPB-160",
+        "APPB-161",
+        "APPB-162",
+        "APPD-359",
+        "APPD-360",
+        "APPD-361",
+        "APPD-388",
+        "APPD-389",
+        "APPD-390"
+      ],
+      "title": "Theme tiles, light and dark",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Theme"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Theme"
+        },
+        "caption": "Theme tiles, light and dark"
+      }
+    },
+    {
+      "id": "SETTINGS-CHATBG",
+      "rows": [
+        "SETTINGS-364",
+        "SETTINGS-365",
+        "APPA-087",
+        "APPB-134",
+        "APPB-135",
+        "APPB-137",
+        "APPB-138",
+        "APPB-139",
+        "APPB-140",
+        "APPD-362",
+        "APPD-363",
+        "APPD-391",
+        "APPD-392",
+        "APPD-607"
+      ],
+      "title": "Chat background options",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chat background"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chat background"
+        },
+        "caption": "Chat background options"
+      }
+    },
+    {
+      "id": "SETTINGS-CHATSCROLL",
+      "rows": [
+        "SETTINGS-366",
+        "APPB-141"
+      ],
+      "title": "Chat scrolling options",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chat scrolling"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chat scrolling"
+        },
+        "caption": "Chat scrolling options"
+      }
+    },
+    {
+      "id": "SETTINGS-WORKINGSTATUS",
+      "rows": [
+        "SETTINGS-367",
+        "SETTINGS-368",
+        "SETTINGS-369",
+        "APPA-282",
+        "APPB-142",
+        "APPB-143",
+        "APPB-144"
+      ],
+      "title": "Working status card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Working status"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Working status"
+        },
+        "caption": "Working status card"
+      }
+    },
+    {
+      "id": "SETTINGS-NOTIFICATIONS",
+      "rows": [
+        "SETTINGS-370",
+        "SETTINGS-371",
+        "SETTINGS-372",
+        "SETTINGS-373",
+        "APPB-145",
+        "APPD-367"
+      ],
+      "title": "Notifications card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Notifications"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Notifications"
+        },
+        "caption": "Notifications card"
+      }
+    },
+    {
+      "id": "SETTINGS-MINILUCID",
+      "rows": [
+        "SETTINGS-374",
+        "SETTINGS-375",
+        "SETTINGS-376",
+        "SETTINGS-377",
+        "SETTINGS-378",
+        "APPB-009",
+        "APPB-146",
+        "APPB-148",
+        "APPD-368",
+        "APPD-369",
+        "APPD-372",
+        "APPD-373",
+        "APPD-374"
+      ],
+      "title": "Mini Lucid card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Mini Lucid"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Mini Lucid"
+        },
+        "caption": "Mini Lucid card"
+      }
+    },
+    {
+      "id": "SETTINGS-FLOATING",
+      "rows": [
+        "SETTINGS-379",
+        "SETTINGS-380",
+        "APPB-149",
+        "APPB-150",
+        "APPD-370",
+        "APPD-371"
+      ],
+      "title": "Floating Agents card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Floating Agents"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Floating Agents"
+        },
+        "caption": "Floating Agents card"
+      }
+    },
+    {
+      "id": "SETTINGS-TRIVIA",
+      "rows": [
+        "SETTINGS-381",
+        "SETTINGS-382",
+        "SETTINGS-383",
+        "SETTINGS-384",
+        "APPB-163",
+        "APPB-164",
+        "APPB-165",
+        "APPB-166",
+        "APPB-167",
+        "APPB-168",
+        "APPB-169",
+        "APPB-170",
+        "APPB-171",
+        "APPC-277",
+        "APPC-288",
+        "APPD-394",
+        "APPD-395",
+        "APPD-396",
+        "APPD-397"
+      ],
+      "title": "Trivia Wire toggle and sources",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Trivia Wire"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Trivia Wire"
+        },
+        "caption": "Trivia Wire toggle and sources"
+      }
+    },
+    {
+      "id": "SETTINGS-LAYOUT",
+      "rows": [
+        "SETTINGS-164",
+        "SETTINGS-167",
+        "SETTINGS-172",
+        "SETTINGS-385",
+        "APPA-120",
+        "APPB-208",
+        "APPB-270"
+      ],
+      "title": "Settings window layout choice",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Settings window"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Settings window"
+        },
+        "caption": "Settings window layout choice"
+      }
+    },
+    {
+      "id": "SETTINGS-DEVELOPER",
+      "rows": [
+        "SETTINGS-116",
+        "SETTINGS-157",
+        "SETTINGS-183",
+        "SETTINGS-386",
+        "SETTINGS-387",
+        "SETTINGS-388",
+        "SETTINGS-389",
+        "SETTINGS-390",
+        "SETTINGS-391",
+        "SETTINGS-392",
+        "SETTINGS-393",
+        "SETTINGS-394",
+        "APPB-061",
+        "APPB-062",
+        "APPC-249",
+        "APPD-429"
+      ],
+      "title": "Developer card: logs and diagnostics",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Developer"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Developer"
+        },
+        "caption": "Developer card: logs and diagnostics"
+      }
+    },
+    {
+      "id": "SETTINGS-SEARCH",
+      "rows": [
+        "SETTINGS-185",
+        "SETTINGS-188",
+        "SETTINGS-565",
+        "APPA-119",
+        "APPB-268"
+      ],
+      "title": "Settings search",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "vault"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search settings"
+        },
+        "caption": "Search settings lists matching cards"
+      }
+    },
+    {
+      "id": "SETTINGS-PALETTE",
+      "rows": [
+        "SETTINGS-197",
+        "SETTINGS-198",
+        "SETTINGS-199",
+        "SETTINGS-200",
+        "SETTINGS-201",
+        "SETTINGS-202",
+        "SETTINGS-203",
+        "SETTINGS-204",
+        "SETTINGS-205",
+        "SETTINGS-206",
+        "SETTINGS-207",
+        "SETTINGS-208",
+        "SETTINGS-209",
+        "SETTINGS-210",
+        "SETTINGS-211",
+        "SETTINGS-212",
+        "SETTINGS-213",
+        "SETTINGS-214",
+        "SETTINGS-215",
+        "SETTINGS-216",
+        "SETTINGS-217",
+        "SETTINGS-218",
+        "SETTINGS-219",
+        "SETTINGS-220",
+        "SETTINGS-221",
+        "SETTINGS-222",
+        "SETTINGS-223",
+        "SETTINGS-224",
+        "SETTINGS-225",
+        "SETTINGS-226",
+        "SETTINGS-227",
+        "SETTINGS-228",
+        "SETTINGS-547",
+        "APPD-543"
+      ],
+      "title": "Command palette Settings entries",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings:"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette lists Settings: deep links"
+      }
+    },
+    {
+      "id": "SETTINGS-HUB",
+      "rows": [
+        "SETTINGS-545",
+        "SETTINGS-546",
+        "SETTINGS-549",
+        "SETTINGS-550",
+        "SETTINGS-551",
+        "SETTINGS-552",
+        "SETTINGS-553",
+        "SETTINGS-554",
+        "SETTINGS-555",
+        "SETTINGS-556",
+        "SETTINGS-557",
+        "SETTINGS-558",
+        "APPA-603",
+        "APPD-596",
+        "APPD-608",
+        "APPD-609",
+        "APPD-610",
+        "APPD-611",
+        "APPD-612",
+        "APPD-613",
+        "APPD-615",
+        "APPD-616",
+        "APPD-621"
+      ],
+      "title": "Provider Hub",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Connect a provider"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          420,
+          120,
+          600,
+          500
+        ],
+        "caption": "Provider Hub: frontier and local provider tiles"
+      }
+    },
+    {
+      "id": "SETTINGS-WINDOW",
+      "rows": [
+        "SETTINGS-161",
+        "SETTINGS-162",
+        "SETTINGS-163",
+        "SETTINGS-166",
+        "SETTINGS-169",
+        "SETTINGS-170",
+        "SETTINGS-171",
+        "SETTINGS-173",
+        "SETTINGS-174",
+        "SETTINGS-177",
+        "SETTINGS-184",
+        "SETTINGS-186",
+        "SETTINGS-187",
+        "SETTINGS-189",
+        "SETTINGS-191",
+        "SETTINGS-192",
+        "SETTINGS-193",
+        "SETTINGS-195",
+        "APPA-118",
+        "APPA-121",
+        "APPA-122",
+        "APPA-056"
+      ],
+      "title": "Settings window opens from the rail, category nav and empty search",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Models & providers"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "zzzzqq"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search settings"
+        },
+        "caption": "Settings window with category nav; a query with no match shows the empty state"
+      }
+    }
+  ]
+}

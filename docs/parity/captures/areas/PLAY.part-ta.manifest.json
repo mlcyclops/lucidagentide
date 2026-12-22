@@ -1,0 +1,2277 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "PLAY-GAMES-MENU",
+      "rows": [
+        "PLAY-001",
+        "PLAY-002",
+        "PLAY-005",
+        "APPA-156",
+        "APPA-162",
+        "APPB-494",
+        "APPB-496",
+        "APPB-498",
+        "APPD-187"
+      ],
+      "title": "Preview overflow Games item opens the games popover; outside click closes it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 8,
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "Preview games"
+        },
+        "caption": "Games popover lists every bundled game"
+      }
+    },
+    {
+      "id": "PLAY-GAMES-OPEN",
+      "rows": [
+        "PLAY-003",
+        "PLAY-005",
+        "APPB-490",
+        "APPB-496"
+      ],
+      "title": "Choosing a game in the Games popover plays it in the sandboxed Preview panel",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Signal Garden: Heartbloom"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "The chosen game loads in the Preview panel's Yours lane"
+      }
+    },
+    {
+      "id": "PLAY-ARCADE-STRIP",
+      "rows": [
+        "PLAY-010",
+        "PLAY-007",
+        "APPA-109",
+        "APPA-235",
+        "APPB-022",
+        "APPB-493",
+        "APPD-430",
+        "APPA-616"
+      ],
+      "title": "LUCID Agent arcade: Secret games strip, the browser arrow warns outside the desktop app",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Profile",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "immersive stage"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Arcade"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Nebula Fusion: Voyage"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Open Signal Garden: Heartbloom in your browser"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": 11,
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "Secret games in Preview"
+        },
+        "caption": "Secret games strip under the arcade; browser launch needs the desktop app"
+      }
+    },
+    {
+      "id": "PLAY-ARCADE-PREVIEW",
+      "rows": [
+        "PLAY-010",
+        "PLAY-003",
+        "APPB-022",
+        "APPB-490"
+      ],
+      "title": "LUCID Agent arcade: a secret game button plays it in Preview",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Profile",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "immersive stage"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Arcade"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Nebula Fusion: Voyage"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Arcade game button opens the game in the Preview panel"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-OPEN",
+      "rows": [
+        "PLAY-587",
+        "PLAY-588",
+        "PLAY-592",
+        "PLAY-594",
+        "PLAY-595",
+        "PLAY-596",
+        "PLAY-597",
+        "PLAY-598",
+        "PLAY-599",
+        "PLAY-600",
+        "PLAY-601",
+        "PLAY-602",
+        "PLAY-603",
+        "PLAY-604",
+        "PLAY-611",
+        "PLAY-614",
+        "PLAY-615",
+        "PLAY-616",
+        "PLAY-618",
+        "PLAY-620",
+        "PLAY-621",
+        "PLAY-622",
+        "PLAY-623",
+        "PLAY-627",
+        "PLAY-630",
+        "APPA-046",
+        "APPA-180",
+        "APPB-503"
+      ],
+      "title": "Trainer rail button opens the Trainer panel; with no role the role setup dialog opens itself",
+      "setup": [],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Lucid Trainer",
+          "selector": "#trainerFrame"
+        },
+        "caption": "Trainer panel with the role setup dialog opened on first visit"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-SWITCH",
+      "rows": [
+        "PLAY-589",
+        "PLAY-590",
+        "APPD-149",
+        "APPB-504"
+      ],
+      "title": "Opening Trainer closes Settings; clicking Trainer again returns to Chat",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Trainer"
+        },
+        "caption": "Trainer rail button opens the Trainer; a second click returns to Chat"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-ESC",
+      "rows": [
+        "PLAY-591",
+        "APPB-504"
+      ],
+      "title": "Esc closes the Trainer panel when focus is in the main window",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Search LUCID"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Trainer"
+        },
+        "caption": "Esc closes the Trainer and returns to the chat"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-ROLE-ERRORS",
+      "rows": [
+        "PLAY-618",
+        "PLAY-619",
+        "PLAY-620",
+        "PLAY-621",
+        "PLAY-622",
+        "PLAY-625"
+      ],
+      "title": "Role setup dialog validates the name and tasks, then closes by its X",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Build my trainer"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Build my trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "e.g. ER Charge Nurse"
+          },
+          "text": "Loan Officer"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Build my trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 8,
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Train a new role"
+        },
+        "caption": "Role dialog asks for tasks or a Position Description first"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-ROLE-BUILD",
+      "rows": [
+        "PLAY-620",
+        "PLAY-621",
+        "PLAY-624",
+        "PLAY-613",
+        "PLAY-612"
+      ],
+      "title": "Build a trainer for a custom role from a name and tasks",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Build my trainer"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "e.g. ER Charge Nurse"
+          },
+          "text": "Loan Officer"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Triage incoming patients by acuity"
+          },
+          "text": "Verify income documents\nOrder the appraisal\nClear underwriting conditions"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Build my trainer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 7,
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Train a new role"
+        },
+        "caption": "Build my trainer turns name and tasks into a coverage map"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-ROLE-CANCEL",
+      "rows": [
+        "PLAY-595",
+        "PLAY-626"
+      ],
+      "title": "Role chip reopens the role dialog; Cancel closes it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 6,
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Train a new role"
+        },
+        "caption": "Switch role chip reopens the role setup dialog"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-SAMPLE",
+      "rows": [
+        "PLAY-627",
+        "PLAY-595",
+        "PLAY-598",
+        "PLAY-599",
+        "PLAY-600",
+        "PLAY-611",
+        "PLAY-612",
+        "PLAY-613",
+        "PLAY-614",
+        "PLAY-615",
+        "PLAY-616",
+        "PLAY-630"
+      ],
+      "title": "Sample role loads the Wealth-Management Ops coverage map and first probe",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        }
+      ],
+      "steps": [
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Submit answer"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Type the expert's answer"
+        },
+        "caption": "Sample role loaded: coverage map, domains and the first probe"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-SUBMIT",
+      "rows": [
+        "PLAY-604",
+        "PLAY-605",
+        "PLAY-607",
+        "PLAY-610",
+        "PLAY-613",
+        "PLAY-596",
+        "PLAY-597"
+      ],
+      "title": "Submit an answer with a deviation cue, then skip a probe",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Submit answer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Type the expert's answer"
+          },
+          "text": "We confirm the wire by phone, except when the client is on the callback list."
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Submit answer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skip probe"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 9,
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Type the expert's answer"
+        },
+        "caption": "Submitting runs the fail-closed distiller and toasts its result"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-CTRLENTER",
+      "rows": [
+        "PLAY-606",
+        "PLAY-605"
+      ],
+      "title": "Ctrl+Enter in the answer box submits",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Type the expert's answer"
+          },
+          "text": "Two signers approve anything over the limit."
+        },
+        {
+          "do": "key",
+          "keys": "Control+Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Type the expert's answer"
+        },
+        "caption": "Ctrl+Enter submits the answer"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-DRILLS-APPROVE",
+      "rows": [
+        "PLAY-630",
+        "PLAY-631",
+        "PLAY-633",
+        "PLAY-635",
+        "PLAY-632"
+      ],
+      "title": "DRILLS tab opens the Lesson Drills flyout with its approval screen; Not now and X close it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "DRILLS"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Not now"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "DRILLS"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 6,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Let's play"
+        },
+        "caption": "Drills ask before turning lessons into mini-games"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-DRILL-MENU",
+      "rows": [
+        "PLAY-634",
+        "PLAY-636",
+        "PLAY-637",
+        "PLAY-638",
+        "PLAY-639",
+        "PLAY-640",
+        "PLAY-641"
+      ],
+      "title": "Let's play unlocks the drill menu built from captured lessons",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "DRILLS"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Let's play"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Lesson Drills",
+          "selector": "#flyout"
+        },
+        "caption": "Drill menu: one card per drill the role's lessons support"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-DRILL-NEXT",
+      "rows": [
+        "PLAY-639",
+        "PLAY-642",
+        "PLAY-643",
+        "PLAY-647",
+        "PLAY-648",
+        "PLAY-612"
+      ],
+      "title": "Next Step? drill: pick an option, see the result, return to the menu",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "DRILLS"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Let's play"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next Step?"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "drill option A",
+            "selector": ".opt"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More drills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 12,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Lesson Drills",
+          "selector": "#flyout"
+        },
+        "caption": "A choice drill locks one answer and scores it"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-DRILL-EXC",
+      "rows": [
+        "PLAY-641",
+        "PLAY-643",
+        "PLAY-647"
+      ],
+      "title": "Spot the Exception drill",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "DRILLS"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Let's play"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spot the Exception"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "drill option A",
+            "selector": ".opt"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Lesson Drills",
+          "selector": "#flyout"
+        },
+        "caption": "Spot the Exception: find the edge case"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-DRILL-SEQ",
+      "rows": [
+        "PLAY-638",
+        "PLAY-644",
+        "PLAY-645",
+        "PLAY-647"
+      ],
+      "title": "Sequence the Steps drill: shuffled checklist, Check order scores positions",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "DRILLS"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Let's play"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sequence the Steps"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check order"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Lesson Drills",
+          "selector": "#flyout"
+        },
+        "caption": "Check order marks each step right or wrong"
+      }
+    },
+    {
+      "id": "PLAY-TRAINER-DRILL-WHYS",
+      "rows": [
+        "PLAY-640",
+        "PLAY-646",
+        "PLAY-642"
+      ],
+      "title": "Five Whys drill: root problem and lettered causes",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/trainer.html"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try the sample role: Wealth-Management Ops"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Wealth-Management Ops"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "DRILLS"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Let's play"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Five Whys"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "drill option A",
+            "selector": ".opt"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "All drills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 12,
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Lesson Drills",
+          "selector": "#flyout"
+        },
+        "caption": "Five Whys chains each answer into the next why"
+      }
+    },
+    {
+      "id": "PLAY-TRIVIA-SETTINGS",
+      "rows": [
+        "PLAY-650",
+        "PLAY-669",
+        "PLAY-670",
+        "PLAY-671",
+        "PLAY-672",
+        "PLAY-673",
+        "PLAY-674",
+        "PLAY-676",
+        "PLAY-678",
+        "APPB-163",
+        "APPB-164",
+        "APPB-165",
+        "APPB-166",
+        "APPB-167",
+        "APPB-168",
+        "APPB-169",
+        "APPB-171",
+        "APPD-394",
+        "APPD-395"
+      ],
+      "title": "Settings Trivia Wire card: off by default, switching it on shows sources, Recycle and pack notes",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show the Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Recycle trivia"
+        },
+        "caption": "Trivia Wire on: sources, Recycle trivia, pack and points notes"
+      }
+    },
+    {
+      "id": "PLAY-TRIVIA-RECYCLE",
+      "rows": [
+        "PLAY-674",
+        "PLAY-675",
+        "APPB-168",
+        "APPB-172",
+        "APPB-174",
+        "APPD-397"
+      ],
+      "title": "Recycle trivia with the QA model: generating state, then the fail-closed result toast",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show the Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Past sessions"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Recycle trivia"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Recycle trivia"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Recycle trivia"
+        },
+        "caption": "Recycle trivia regenerates the pack or keeps the current one"
+      }
+    },
+    {
+      "id": "PLAY-TRIVIA-WIRE",
+      "rows": [
+        "PLAY-649",
+        "PLAY-651",
+        "PLAY-653",
+        "PLAY-654",
+        "PLAY-656",
+        "PLAY-659",
+        "PLAY-660",
+        "PLAY-664",
+        "APPC-276",
+        "APPC-277",
+        "APPC-278",
+        "APPC-279",
+        "APPC-281",
+        "APPC-284",
+        "APPC-287",
+        "APPA-519"
+      ],
+      "title": "Trivia Wire scrolls in the status bar during a long turn; click a pill to answer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show the Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "selector": "#setClose"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 9.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "zz-triv-pill-a",
+            "selector": ".triv .tch"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "zz-triv-pill-a",
+            "selector": ".triv .tch"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": 14,
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Trivia Wire",
+          "selector": ".triv"
+        },
+        "caption": "Trivia Wire question with answer pills, answered by click"
+      }
+    },
+    {
+      "id": "PLAY-TRIVIA-KEYS",
+      "rows": [
+        "PLAY-655",
+        "PLAY-654",
+        "PLAY-659",
+        "APPC-280"
+      ],
+      "title": "A-D keys answer the visible Trivia Wire question",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show the Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "selector": "#setClose"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 9.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Search LUCID"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "b"
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Trivia Wire",
+          "selector": ".triv"
+        },
+        "caption": "Pressing B answers the parked trivia question"
+      }
+    },
+    {
+      "id": "PLAY-TRIVIA-EXEC",
+      "rows": [
+        "PLAY-667",
+        "APPB-036",
+        "APPC-288"
+      ],
+      "title": "Executive role: the Trivia Wire draws from the GovCon question bank",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show the Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Profile",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Executive",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Summarize the program status"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 10
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Trivia Wire",
+          "selector": ".triv"
+        },
+        "caption": "Executive role gets GovCon trivia in the status bar"
+      }
+    },
+    {
+      "id": "PLAY-TRIVIA-IDLE",
+      "rows": [
+        "PLAY-652",
+        "APPC-289"
+      ],
+      "title": "Idle with an empty composer and a past session: the Trivia Wire returns; typing hides it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show the Trivia Wire"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "selector": "#setClose"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "gone",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 16.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "n"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 15,
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Trivia Wire",
+          "selector": ".triv"
+        },
+        "caption": "After 15 s idle the Trivia Wire comes back; one keystroke hides it"
+      }
+    }
+  ]
+}

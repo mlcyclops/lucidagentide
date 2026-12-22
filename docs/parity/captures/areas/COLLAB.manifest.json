@@ -1,0 +1,4539 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "COLLAB-SHARE-DOCK",
+      "rows": [
+        "APPD-050",
+        "APPD-052",
+        "COLLAB-043",
+        "COLLAB-050",
+        "COLLAB-051",
+        "COLLAB-077",
+        "COLLAB-181",
+        "COLLAB-182",
+        "COLLAB-183",
+        "COLLAB-185"
+      ],
+      "title": "Session Share dock opens idle",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Session Share"
+        },
+        "caption": "Session Share dock opens bottom-right with no active share"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-MINIMIZE",
+      "rows": [
+        "APPD-071",
+        "APPD-090",
+        "COLLAB-047",
+        "COLLAB-058"
+      ],
+      "title": "Minimize Share dock to pill",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize to pill"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restore Session Share"
+        },
+        "caption": "Dock minimized to a pill"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-DOCK",
+      "rows": [
+        "APPD-076",
+        "APPD-122",
+        "COLLAB-044",
+        "COLLAB-046"
+      ],
+      "title": "Join dock opens from the Share dock",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "Join dock opens bottom-left beside the rails"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS",
+      "rows": [
+        "APPA-043",
+        "APPA-141",
+        "APPA-146",
+        "APPB-459",
+        "APPB-462",
+        "APPD-149",
+        "COLLAB-221",
+        "COLLAB-222",
+        "COLLAB-223",
+        "COLLAB-224",
+        "COLLAB-239"
+      ],
+      "title": "Meetings panel opens",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Meetings fly-out with no Hub installed"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-SEARCH",
+      "rows": [
+        "COLLAB-223",
+        "COLLAB-224"
+      ],
+      "title": "Type in the Meetings search box",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          },
+          "text": "roadmap"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Meetings search takes a query (debounced) with no Hub present"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-RELAY-HOST",
+      "rows": [
+        "COLLAB-050",
+        "COLLAB-117",
+        "APPA-051",
+        "APPD-048",
+        "APPD-062",
+        "APPD-096",
+        "APPD-097",
+        "APPD-099",
+        "APPD-121"
+      ],
+      "title": "Host the relay on this device: bind address, port, toggle",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+          "selector": "#shareServeToggle"
+        },
+        "caption": "Host the relay on this device: loopback bind, port 8128, relay live"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-OPTIONS",
+      "rows": [
+        "COLLAB-118",
+        "COLLAB-119",
+        "APPD-058",
+        "APPD-059",
+        "APPD-060",
+        "APPD-094",
+        "APPD-095"
+      ],
+      "title": "Sharing options: edit, direct connection, STUN/TURN",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.",
+            "selector": "#shareAllowEdit"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Prefer a direct connection (WebRTC) - the relay only helps you connect, then session data flows peer-to-peer. Falls back to the relay automatically if a direct link can't be formed.",
+            "selector": "#sharePreferP2P"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "STUN/TURN servers (help connect across networks / NAT)",
+            "selector": "details.share-ice > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Prefer a direct connection (WebRTC) - the relay only helps you connect, then session data flows peer-to-peer. Falls back to the relay automatically if a direct link can't be formed.",
+          "selector": "#sharePreferP2P"
+        },
+        "caption": "Sharing options: let a guest drive, prefer a direct connection, STUN/TURN"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-START",
+      "rows": [
+        "COLLAB-031",
+        "COLLAB-052",
+        "COLLAB-053",
+        "COLLAB-055",
+        "COLLAB-072",
+        "COLLAB-076",
+        "COLLAB-077",
+        "APPD-063",
+        "APPD-065",
+        "APPD-098",
+        "APPD-112",
+        "APPD-101"
+      ],
+      "title": "Start a view-only share: invite link, desktop link, QR",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Copy desktop link",
+          "selector": ".share-copy-desktop"
+        },
+        "caption": "Live view-only share: phone link, desktop link, LAN caution and QR"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-EDIT",
+      "rows": [
+        "COLLAB-078",
+        "COLLAB-092",
+        "APPD-066",
+        "APPD-115",
+        "APPD-083"
+      ],
+      "title": "Start an edit share: edit and view-only invite links",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.",
+            "selector": "#shareAllowEdit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Copy desktop link",
+          "selector": ".share-copy-desktop"
+        },
+        "caption": "Edit share: an edit invite link and a separate view-only link"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-COPY",
+      "rows": [
+        "APPD-067",
+        "APPD-111"
+      ],
+      "title": "Copy an invite link",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy phone link",
+            "selector": ".share-copy-phone"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Copy phone link",
+          "selector": ".share-copy-phone"
+        },
+        "caption": "Copy phone link confirms with a toast"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-STOP",
+      "rows": [
+        "COLLAB-075",
+        "APPD-117"
+      ],
+      "title": "Stop sharing",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if expanded)",
+            "selector": "[data-sec=sec-invite][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if expanded)",
+            "selector": "[data-sec=sec-invite-view][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if expanded)",
+            "selector": "[data-sec=sec-participants][open] > summary"
+          },
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Stop sharing"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Session Share"
+        },
+        "caption": "Stop sharing returns the dock to its idle state"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-RECONNECT",
+      "rows": [
+        "COLLAB-181",
+        "COLLAB-182",
+        "COLLAB-183",
+        "COLLAB-184",
+        "COLLAB-185",
+        "COLLAB-186",
+        "COLLAB-189",
+        "APPD-077",
+        "APPD-093",
+        "APPD-106",
+        "APPD-107",
+        "APPD-108"
+      ],
+      "title": "Reconnect (Google Drive) section of a live share",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if expanded)",
+            "selector": "[data-sec=sec-invite][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if expanded)",
+            "selector": "[data-sec=sec-invite-view][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if expanded)",
+            "selector": "[data-sec=sec-participants][open] > summary"
+          },
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Reconnect (Google Drive) (if collapsed)",
+            "selector": "[data-sec=sec-reconnect]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Authorize Google Drive"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Authorize Google Drive"
+        },
+        "caption": "Reconnect section: Drive authorization, PIN, save and share controls (no Google here)"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-PARTICIPANTS",
+      "rows": [
+        "COLLAB-049",
+        "APPD-070",
+        "APPD-104",
+        "COLLAB-272"
+      ],
+      "title": "A guest joins an edit share: participant count and list",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.",
+            "selector": "#shareAllowEdit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "1",
+            "selector": "[data-dock-people]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "1",
+          "selector": "[data-dock-people]"
+        },
+        "caption": "Header count shows the joined guest; the list names them with edit access"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-LIVE-VIEW",
+      "rows": [
+        "COLLAB-046",
+        "COLLAB-111",
+        "APPD-122",
+        "APPD-128",
+        "APPD-130",
+        "APPD-132",
+        "APPD-136"
+      ],
+      "title": "Join a share with a view-only link",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "Join dock watching a live session: read-only guest, host name, watcher count"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-LIVE-EDIT",
+      "rows": [
+        "COLLAB-092",
+        "COLLAB-093",
+        "COLLAB-091",
+        "COLLAB-274",
+        "APPD-131",
+        "APPD-135"
+      ],
+      "title": "Edit guest sends a prompt; host runs it; both transcripts stream",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if collapsed)",
+            "selector": "[data-sec=sec-options]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.",
+            "selector": "#shareAllowEdit"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Drive the session\u2026 (runs on the host, through their approvals)",
+            "selector": "#joinPrompt"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Drive the session\u2026 (runs on the host, through their approvals)",
+            "selector": "#joinPrompt"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "Guest prompt runs on the host; the reply streams back to the join dock"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-LEAVE",
+      "rows": [
+        "COLLAB-109",
+        "APPD-127",
+        "APPD-134"
+      ],
+      "title": "Guest leaves the session",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "Leave ends the watch: the dock shows the session was left"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-HOST-STOP",
+      "rows": [
+        "COLLAB-111",
+        "COLLAB-075",
+        "APPD-133"
+      ],
+      "title": "Host stops sharing while a guest watches",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here (if collapsed)",
+            "selector": "[data-sec=sec-serve]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "bind address",
+            "selector": "#shareServeHostSel"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "port",
+            "selector": "#shareServePort"
+          },
+          "text": "8128"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Host the relay on this device - no third party ever touches your session, even encrypted.",
+            "selector": "#shareServeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sharing options (if expanded)",
+            "selector": "[data-sec=sec-options][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start sharing"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if collapsed)",
+            "selector": "[data-sec=sec-invite]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if collapsed)",
+            "selector": "[data-sec=sec-invite-view]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if collapsed)",
+            "selector": "[data-sec=sec-participants]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy desktop link",
+            "selector": ".share-copy-desktop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+V"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Leave"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Invite (if expanded)",
+            "selector": "[data-sec=sec-invite][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View-only invite (if expanded)",
+            "selector": "[data-sec=sec-invite-view][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Participants (if expanded)",
+            "selector": "[data-sec=sec-participants][open] > summary"
+          },
+          "optional": true
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Stop sharing"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "Host stops: the guest dock reports the session ended"
+      }
+    },
+    {
+      "id": "COLLAB-JOIN-BAD-LINK",
+      "rows": [
+        "COLLAB-110",
+        "APPD-105",
+        "APPD-076",
+        "APPD-128"
+      ],
+      "title": "Join with an empty or invalid invite link",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Join someone else's session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Invite link",
+            "selector": "#joinLink"
+          },
+          "text": "not a link"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Watch a shared session"
+        },
+        "caption": "Join dock rejects an empty or invalid invite link with a message"
+      }
+    },
+    {
+      "id": "COLLAB-SHARE-RELAY-FORM",
+      "rows": [
+        "APPD-052",
+        "APPD-119",
+        "APPD-120",
+        "APPD-118",
+        "APPD-061",
+        "APPD-055",
+        "COLLAB-073"
+      ],
+      "title": "Relay setup form: save, then change relay",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relay setup (if collapsed)",
+            "selector": "[data-sec=sec-relay-setup]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save relay"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "wss://relay.your-org.internal",
+            "selector": "#shareRelayUrl"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "wss://relay.your-org.internal",
+            "selector": "#shareRelayUrl"
+          },
+          "text": "wss://relay.example.test"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save relay"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Change relay"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Save relay"
+        },
+        "caption": "Relay setup: empty save refused, self-hosted URL saved, Change relay reopens the form"
+      }
+    },
+    {
+      "id": "COLLAB-DOCK-ESCAPE",
+      "rows": [
+        "COLLAB-057",
+        "COLLAB-058",
+        "APPD-072",
+        "APPD-103"
+      ],
+      "title": "Escape closes the focused Share dock",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Session Share",
+            "selector": ".share-dock-title"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          1056,
+          348,
+          370,
+          496
+        ],
+        "caption": "Escape closed the Session Share dock"
+      }
+    },
+    {
+      "id": "COLLAB-DOCK-MINIMIZE-RELOAD",
+      "rows": [
+        "COLLAB-045",
+        "COLLAB-047",
+        "COLLAB-051",
+        "APPD-071",
+        "APPD-090",
+        "APPD-091",
+        "APPD-100",
+        "APPD-051"
+      ],
+      "title": "Minimize the dock, reload: the dock state persists",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize to pill"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restore Session Share"
+        },
+        "caption": "After a reload the dock is still minimized to its pill"
+      }
+    },
+    {
+      "id": "COLLAB-DOCK-COLLAPSE-RELOAD",
+      "rows": [
+        "COLLAB-048",
+        "COLLAB-045",
+        "APPD-049",
+        "APPD-102"
+      ],
+      "title": "Collapse a dock section, reload: the choice is remembered",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relay setup (if expanded)",
+            "selector": "[data-sec=sec-relay-setup][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Relay setup (if collapsed)",
+            "selector": "[data-sec=sec-relay-setup]:not([open]) > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 4,
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Session Share"
+        },
+        "caption": "A collapsed section stays collapsed after a reload"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-UNPAIRED",
+      "rows": [
+        "COLLAB-226",
+        "COLLAB-227",
+        "COLLAB-228",
+        "APPB-464",
+        "APPB-473",
+        "APPD-154"
+      ],
+      "title": "Meetings panel with a Hub that is not paired",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "12ab34"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Six-digit pairing code",
+          "selector": "#meetPairCode"
+        },
+        "caption": "Not paired: six-digit code field strips non-digits; Pair and Open the Hub"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-PAIR-SHORT",
+      "rows": [
+        "APPB-474"
+      ],
+      "title": "Pair with fewer than six digits",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Pair",
+          "selector": "#meetPairGo"
+        },
+        "caption": "Fewer than six digits: a Six digits toast explains"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-PAIR-REJECTED",
+      "rows": [
+        "APPB-475"
+      ],
+      "title": "Pair with a wrong code",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "000000"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Pair",
+          "selector": "#meetPairGo"
+        },
+        "caption": "A wrong code is refused with the Hub's message"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-PAIRED",
+      "rows": [
+        "COLLAB-233",
+        "COLLAB-237",
+        "COLLAB-244",
+        "APPB-461",
+        "APPB-466",
+        "APPB-477",
+        "APPD-154",
+        "APPA-144"
+      ],
+      "title": "Pair with the Hub: list and upcoming meeting",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Paired: upcoming meeting card and the meeting list"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-DETAIL",
+      "rows": [
+        "COLLAB-238",
+        "COLLAB-244",
+        "APPB-467",
+        "APPB-468",
+        "APPD-155",
+        "APPA-146"
+      ],
+      "title": "Open a meeting: summary, decisions, action items",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "meeting row 0",
+            "selector": "[data-meet-open$=\"_0.json\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "meeting row 0",
+          "selector": "[data-meet-open$=\"_0.json\"]"
+        },
+        "caption": "Meeting detail: Summary, Decisions and Action items"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-TODO",
+      "rows": [
+        "COLLAB-243",
+        "APPB-471",
+        "APPD-156"
+      ],
+      "title": "Mark an action item done",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "meeting row 0",
+            "selector": "[data-meet-open$=\"_0.json\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Mark done in the Meeting Hub",
+            "selector": "[data-meet-todo]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Mark done in the Meeting Hub",
+          "selector": "[data-meet-todo]"
+        },
+        "caption": "Action item marked done in the Hub"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-NONOTES",
+      "rows": [
+        "COLLAB-242"
+      ],
+      "title": "Meeting with no extracted notes",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "meeting row 1",
+            "selector": "[data-meet-open$=\"_1.json\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "meeting row 1",
+          "selector": "[data-meet-open$=\"_1.json\"]"
+        },
+        "caption": "The Hub extracted no notes for this meeting"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-DETAIL-ERROR",
+      "rows": [
+        "COLLAB-241",
+        "APPB-470"
+      ],
+      "title": "Meeting detail the Hub cannot open",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "meeting row 2",
+            "selector": "[data-meet-open$=\"_2.json\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "meeting row 2",
+          "selector": "[data-meet-open$=\"_2.json\"]"
+        },
+        "caption": "Detail fetch error is shown in the detail pane"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-DETAIL-LOCKED",
+      "rows": [
+        "COLLAB-240",
+        "APPB-470"
+      ],
+      "title": "Meeting detail with a locked Hub vault",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "meeting row 3",
+            "selector": "[data-meet-open$=\"_3.json\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "meeting row 3",
+          "selector": "[data-meet-open$=\"_3.json\"]"
+        },
+        "caption": "Locked vault: the detail asks to unlock the Hub"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-SEARCH-HIT",
+      "rows": [
+        "COLLAB-223",
+        "APPA-143",
+        "APPD-153"
+      ],
+      "title": "Search meetings",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          },
+          "text": "roadmap"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Search narrows the list after a short debounce"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-SEARCH-NONE",
+      "rows": [
+        "COLLAB-234"
+      ],
+      "title": "Search with no match",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          },
+          "text": "xnomatch"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "No meeting matches the query"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-PAGER",
+      "rows": [
+        "COLLAB-236"
+      ],
+      "title": "More meetings than one page",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          },
+          "text": "xmany"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Showing 50 of 80: narrow the search"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-LOCKED",
+      "rows": [
+        "COLLAB-230",
+        "APPB-465"
+      ],
+      "title": "Hub vault locked: metadata only",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          },
+          "text": "xlocked"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Locked vault: rows are metadata only"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-HUB-ERROR",
+      "rows": [
+        "COLLAB-231",
+        "APPB-463"
+      ],
+      "title": "Hub answers with an error",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search meetings"
+          },
+          "text": "xerror"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search meetings"
+        },
+        "caption": "Hub error notice in the list"
+      }
+    },
+    {
+      "id": "COLLAB-MEETINGS-REFRESH-CLOSE",
+      "rows": [
+        "APPA-144",
+        "APPA-145",
+        "APPD-151",
+        "APPD-152",
+        "APPB-460"
+      ],
+      "title": "Refresh and close the Meetings panel",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close",
+            "selector": "#meetClose"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Meetings"
+        },
+        "caption": "Meetings closed: chat and its rail return"
+      }
+    }
+  ]
+}

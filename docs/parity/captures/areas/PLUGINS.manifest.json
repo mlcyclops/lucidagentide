@@ -1,0 +1,2312 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "PLUGINS-PREMIUM",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Plugins drawer opens on Premium",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Premium"
+        },
+        "caption": "Plugins drawer opens on the Premium tab"
+      }
+    },
+    {
+      "id": "PLUGINS-PREMIUM-WORLDS-A",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Premium: world grid folded to two rows",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Lucid Agent Worlds"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "heading",
+          "name": "Lucid Agent Worlds"
+        },
+        "caption": "Worlds grid folded to two rows with Show all worlds"
+      }
+    },
+    {
+      "id": "PLUGINS-PREMIUM-WORLDS-B",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Premium: Show all worlds, first pages",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Lucid Agent Worlds"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show all"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Premium"
+        },
+        "caption": "Show all unfolds every world card"
+      }
+    },
+    {
+      "id": "PLUGINS-PREMIUM-WORLDS-C",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Premium: worlds grid, middle",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Lucid Agent Worlds"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show all"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Premium"
+        },
+        "caption": "World cards, middle of the grid"
+      }
+    },
+    {
+      "id": "PLUGINS-PREMIUM-WORLDS-D",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Premium: worlds grid, later",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Lucid Agent Worlds"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show all"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Premium"
+        },
+        "caption": "World cards, later in the grid"
+      }
+    },
+    {
+      "id": "PLUGINS-PREMIUM-WORLDS-E",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Premium: end of worlds, civilian link-out and government",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Lucid Agent Worlds"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show all"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Premium"
+        },
+        "caption": "Last world cards, then civilian and government cards"
+      }
+    },
+    {
+      "id": "PLUGINS-FREE",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Free tab lists integrations",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Free"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Free"
+        },
+        "caption": "Free tab: built-in, add-on and planned integrations"
+      }
+    },
+    {
+      "id": "PLUGINS-FREE-SCROLL",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Free tab scrolled",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Free"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tabpanel",
+            "name": "Free"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Free"
+        },
+        "caption": "Free tab further down"
+      }
+    },
+    {
+      "id": "PLUGINS-INSTALLED",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Installed tab",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Installed"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Installed"
+        },
+        "caption": "Installed tab with Restore purchases"
+      }
+    },
+    {
+      "id": "PLUGINS-SEARCH",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Search filters cards",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search plugins"
+          },
+          "text": "football"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search plugins"
+        },
+        "caption": "Search plugins filters cards live"
+      }
+    },
+    {
+      "id": "PLUGINS-SEARCH-EMPTY",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Search with no match",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search plugins"
+          },
+          "text": "zzzz"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search plugins"
+        },
+        "caption": "A query with no match shows the empty state"
+      }
+    },
+    {
+      "id": "PLUGINS-INSTALLED-SEARCH",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Installed search with no match",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Installed"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search plugins"
+          },
+          "text": "zzzz"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search plugins"
+        },
+        "caption": "Installed tab search with no match"
+      }
+    },
+    {
+      "id": "PLUGINS-CLOSE",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Escape closes the drawer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Plugins"
+        },
+        "caption": "Escape closes the drawer; focus returns to the opener"
+      }
+    },
+    {
+      "id": "PLUGINS-CLOSE-X",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Close button closes the drawer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close plugins"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Plugins"
+        },
+        "caption": "Close plugins button closes the drawer"
+      }
+    },
+    {
+      "id": "PLUGINS-OUTSIDE-CLICK",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Click outside closes the drawer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Clicking the chat area closes the drawer"
+      }
+    },
+    {
+      "id": "PLUGINS-DRAWER-KEYS",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Arrow keys move between tabs; Tab stays in the drawer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Installed"
+        },
+        "caption": "Arrow keys move the active tab; Tab stays inside the drawer"
+      }
+    },
+    {
+      "id": "PLUGINS-SIGNIN",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Sign in to buy without store config",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sign in to buy",
+            "nth": 0
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Sign in to buy",
+          "nth": 0
+        },
+        "caption": "Sign in to buy with no store configured"
+      }
+    },
+    {
+      "id": "PLUGINS-GOV",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Government section",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "heading",
+            "name": "Lucid Agent Worlds"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "heading",
+          "name": "Government"
+        },
+        "caption": "Government section of the Premium tab"
+      }
+    },
+    {
+      "id": "PLUGINS-RESTORE",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Restore purchases",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Installed"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Restore purchases"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restore purchases"
+        },
+        "caption": "Restore purchases with nothing installed"
+      }
+    },
+    {
+      "id": "PLUGINS-PREVIEW-ANCHOR",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Drawer anchors to the Preview panel",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plugins"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "tab",
+            "name": "Premium"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Premium"
+        },
+        "caption": "Drawer slides out over the open Preview panel"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILLS-DIR",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Skills directory",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Skills"
+        },
+        "caption": "Skills directory groups skills by source with trust and toggles"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILLS-DIR-SCROLL",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Skills directory scrolled",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Draft skills from recent work"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "PageDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Skills"
+        },
+        "caption": "Skills directory further down"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILL-STUDIO",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Skill Studio opens",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Draft skills from recent work"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Analyze"
+        },
+        "caption": "Skill Studio modal drafts skills from recent work"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILL-STUDIO-ANALYZE",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Skill Studio analyze",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Draft skills from recent work"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Past 7 days"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Analyze"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 10
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Analyze"
+        },
+        "caption": "Analyze reads recent work and drafts candidates"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILL-INSPECT",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Inspect a skill",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Inspect tdd"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Inspect tdd"
+        },
+        "caption": "Inspect opens the skill body as data"
+      }
+    },
+    {
+      "id": "PLUGINS-PALETTE-SKILLS",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Command palette lists skills",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "skill"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette lists /task and Skill entries"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILL-ACTIVATE",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Activate a skill from the palette",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Skill: Test"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Active skill",
+          "selector": "#ctSkill"
+        },
+        "caption": "Active skill chip appears in the title bar"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILL-PICKER",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Skills picker from the title bar chip",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Skill: Test"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Active skill",
+            "selector": "#ctSkill"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Active skill",
+          "selector": "#ctSkill"
+        },
+        "caption": "Skill picker: built-in and project skills, drop zone"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILL-CLEAR",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Clear the active skill",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Skill: Test"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Active skill",
+            "selector": "#ctSkill"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Clear active skill",
+            "selector": "[data-clearskill]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Clear active skill removes the chip"
+      }
+    },
+    {
+      "id": "PLUGINS-SKILL-DISABLED",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Disabled skill refuses",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skills"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "On",
+            "nth": 3
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Skill: Test"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Toggle a skill off, then try to use it"
+      }
+    },
+    {
+      "id": "PLUGINS-SHARE-SIGNIN",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Share panel sign in",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Use the LUCID relay"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Sign in with Google"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Sign in with Google"
+        },
+        "caption": "Share panel Sign in with Google, no store configured"
+      }
+    },
+    {
+      "id": "PLUGINS-VISUALIZE-GET",
+      "rows": [],
+      "rows_pending": "review pending",
+      "title": "Visualize Worlds menu",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Worlds"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Worlds"
+        },
+        "caption": "Visualize Worlds menu offers Get more worlds"
+      }
+    }
+  ]
+}

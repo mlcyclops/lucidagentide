@@ -1,0 +1,949 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "WORKSPACE-SIDEBAR",
+      "rows": [
+        "WORKSPACE-492",
+        "WORKSPACE-503",
+        "WORKSPACE-366",
+        "WORKSPACE-367",
+        "WORKSPACE-584",
+        "WORKSPACE-540"
+      ],
+      "title": "Sidebar: workspace bar, Sessions header, list or empty state",
+      "setup": [],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Export or import session history"
+        },
+        "caption": "Sessions sidebar with workspace bar, new session and history buttons"
+      }
+    },
+    {
+      "id": "WORKSPACE-SESSION-SEARCH",
+      "rows": [
+        "WORKSPACE-517",
+        "WORKSPACE-518",
+        "WORKSPACE-526",
+        "WORKSPACE-528"
+      ],
+      "title": "Session search: type a query, see the empty state, Esc clears",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search sessions by title or by what was said"
+          },
+          "text": "zzqq nothing"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 0,
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search sessions by title or by what was said"
+        },
+        "caption": "Search sessions box filters every session as you type"
+      }
+    },
+    {
+      "id": "WORKSPACE-AGENTS-TOGGLE",
+      "rows": [
+        "WORKSPACE-531",
+        "WORKSPACE-532"
+      ],
+      "title": "Agents toggle shows fleet agent sessions",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show agent sessions"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Hide agent sessions"
+        },
+        "caption": "Agents toggle next to the session search"
+      }
+    },
+    {
+      "id": "WORKSPACE-ARCHIVED",
+      "rows": [
+        "WORKSPACE-540",
+        "WORKSPACE-541",
+        "WORKSPACE-548",
+        "WORKSPACE-549",
+        "WORKSPACE-550",
+        "WORKSPACE-551",
+        "WORKSPACE-552",
+        "WORKSPACE-553",
+        "WORKSPACE-554",
+        "WORKSPACE-555"
+      ],
+      "title": "Archived group expands and the auto-archive rule opens",
+      "setup": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Archived"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Auto-archive"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Auto-archive"
+        },
+        "caption": "Archived group with the auto-archive rule popover"
+      }
+    },
+    {
+      "id": "WORKSPACE-HISTORY-MENU",
+      "rows": [
+        "WORKSPACE-602",
+        "WORKSPACE-603",
+        "WORKSPACE-604",
+        "WORKSPACE-605"
+      ],
+      "title": "History button opens the export / import menu",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export or import session history"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Export or import session history"
+        },
+        "caption": "History menu offers Export and Import"
+      }
+    },
+    {
+      "id": "WORKSPACE-EXPORT-DIALOG",
+      "rows": [
+        "WORKSPACE-602",
+        "WORKSPACE-604",
+        "WORKSPACE-606",
+        "WORKSPACE-608",
+        "WORKSPACE-609",
+        "WORKSPACE-610",
+        "WORKSPACE-611"
+      ],
+      "title": "Export session history dialog",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Export or import session history"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Export history"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Export"
+        },
+        "caption": "Export session history dialog: scope, marking, images"
+      }
+    },
+    {
+      "id": "WORKSPACE-SETTINGS-WORKSPACE",
+      "rows": [
+        "WORKSPACE-370",
+        "WORKSPACE-371",
+        "WORKSPACE-372",
+        "WORKSPACE-373",
+        "WORKSPACE-376",
+        "WORKSPACE-378",
+        "WORKSPACE-386",
+        "WORKSPACE-388"
+      ],
+      "title": "Workspace bar opens Settings at the Workspace card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace",
+            "selector": "#wsBar"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Browse"
+        },
+        "caption": "Workspace card: folder path, Browse, recents, clone, git token"
+      }
+    },
+    {
+      "id": "WORKSPACE-FOLDER-BROWSER",
+      "rows": [
+        "WORKSPACE-321",
+        "WORKSPACE-322",
+        "WORKSPACE-323",
+        "WORKSPACE-324",
+        "WORKSPACE-326",
+        "WORKSPACE-327",
+        "WORKSPACE-328",
+        "WORKSPACE-329"
+      ],
+      "title": "In-app folder browser from Browse",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace",
+            "selector": "#wsBar"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Browse"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Home"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Home"
+        },
+        "caption": "In-app folder browser lists subfolders with Up and Home"
+      }
+    },
+    {
+      "id": "WORKSPACE-REPORTS-REPOS",
+      "rows": [
+        "WORKSPACE-334",
+        "WORKSPACE-335",
+        "WORKSPACE-336",
+        "WORKSPACE-337",
+        "WORKSPACE-339",
+        "WORKSPACE-341",
+        "WORKSPACE-343"
+      ],
+      "title": "Reports panel lists repositories",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Engineering Reports"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Engineering Reports"
+        },
+        "caption": "Reports panel Repositories section"
+      }
+    },
+    {
+      "id": "WORKSPACE-RELAY-CARD",
+      "rows": [
+        "WORKSPACE-027",
+        "WORKSPACE-028",
+        "WORKSPACE-029",
+        "WORKSPACE-033",
+        "WORKSPACE-034",
+        "WORKSPACE-035",
+        "WORKSPACE-042"
+      ],
+      "title": "Settings Chrome browser relay card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chrome browser relay"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search settings"
+        },
+        "caption": "Chrome browser relay card in Connectors"
+      }
+    },
+    {
+      "id": "WORKSPACE-PREVIEW-OPEN",
+      "rows": [
+        "WORKSPACE-086",
+        "WORKSPACE-135",
+        "WORKSPACE-133",
+        "WORKSPACE-207",
+        "WORKSPACE-208",
+        "WORKSPACE-211",
+        "WORKSPACE-148",
+        "WORKSPACE-204",
+        "WORKSPACE-151",
+        "WORKSPACE-212"
+      ],
+      "title": "Preview panel opens with tabs, path field, zoom, Pick and More",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Open a local file"
+        },
+        "caption": "Preview panel: path field, tabs, zoom and Fit"
+      }
+    },
+    {
+      "id": "WORKSPACE-PREVIEW-MORE",
+      "rows": [
+        "WORKSPACE-141",
+        "WORKSPACE-148",
+        "WORKSPACE-211"
+      ],
+      "title": "Preview More menu: browse, markup, capture, phone, games, wheel zoom",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "menuitem",
+          "name": "Capture frames"
+        },
+        "caption": "Preview More menu lists Capture frames and Wheel zoom"
+      }
+    },
+    {
+      "id": "WORKSPACE-PREVIEW-BAD-PATH",
+      "rows": [
+        "WORKSPACE-099",
+        "WORKSPACE-133",
+        "WORKSPACE-134"
+      ],
+      "title": "Preview path field with a missing file or invalid value",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Open a local file"
+          },
+          "text": "nonsense value"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Open"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Open a local file"
+        },
+        "caption": "Preview refuses a value that is not a path or URL"
+      }
+    },
+    {
+      "id": "WORKSPACE-PREVIEW-REMOTE",
+      "rows": [
+        "WORKSPACE-129",
+        "WORKSPACE-130",
+        "WORKSPACE-131"
+      ],
+      "title": "Preview of an unapproved remote URL",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Open a local file"
+          },
+          "text": "https://example.com/"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Open"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Open a local file"
+        },
+        "caption": "Remote site not approved for preview"
+      }
+    },
+    {
+      "id": "WORKSPACE-CODEGRAPH-PICKER",
+      "rows": [
+        "WORKSPACE-466",
+        "WORKSPACE-467",
+        "WORKSPACE-468"
+      ],
+      "title": "Knowledge graph code graph picker",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Personal"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Code graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Symbol graph"
+        },
+        "caption": "Code graph picker: File graph or Symbol graph"
+      }
+    },
+    {
+      "id": "WORKSPACE-NEW-SESSION",
+      "rows": [
+        "WORKSPACE-584"
+      ],
+      "title": "New session button",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "New session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "New session"
+        },
+        "caption": "New session button starts a fresh chat"
+      }
+    },
+    {
+      "id": "WORKSPACE-FIND-REPOS",
+      "rows": [
+        "WORKSPACE-420",
+        "WORKSPACE-421",
+        "WORKSPACE-422",
+        "WORKSPACE-423",
+        "WORKSPACE-424"
+      ],
+      "title": "New agent form Find repos section",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "New agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Search"
+        },
+        "caption": "Find repos with On this machine and On GitHub sources"
+      }
+    },
+    {
+      "id": "WORKSPACE-SESSION-ROW",
+      "rows": [
+        "WORKSPACE-492",
+        "WORKSPACE-493",
+        "WORKSPACE-494",
+        "WORKSPACE-495",
+        "WORKSPACE-500",
+        "WORKSPACE-535"
+      ],
+      "title": "A saved session row with title, model, turns, time and a live badge",
+      "setup": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Write the release notes",
+            "selector": ".sess"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Write the release notes",
+          "selector": ".sess"
+        },
+        "caption": "Session row shows title, model, turns, time and live state"
+      }
+    },
+    {
+      "id": "WORKSPACE-DELETE-CONFIRM",
+      "rows": [
+        "WORKSPACE-561",
+        "WORKSPACE-563",
+        "WORKSPACE-562"
+      ],
+      "title": "Delete a session asks for confirmation",
+      "setup": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Write the release notes",
+            "selector": ".sess"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Delete session",
+            "selector": "[data-del]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Delete"
+        },
+        "caption": "Delete session confirm toast with Delete and Cancel"
+      }
+    },
+    {
+      "id": "WORKSPACE-SWITCH-SHEET",
+      "rows": [
+        "WORKSPACE-575",
+        "WORKSPACE-576",
+        "WORKSPACE-578",
+        "WORKSPACE-579",
+        "WORKSPACE-584"
+      ],
+      "title": "New session while Main is working opens the switch sheet",
+      "setup": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "New session"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Stay here",
+          "selector": "[data-switch=\"stay\"]"
+        },
+        "caption": "Switch sheet: open as an agent, stop and switch, or stay"
+      }
+    }
+  ]
+}

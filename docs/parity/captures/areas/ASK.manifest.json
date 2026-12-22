@@ -1,0 +1,2638 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "ASK-PANEL-OPEN",
+      "rows": [
+        "ASK-001",
+        "ASK-002",
+        "ASK-012",
+        "ASK-014",
+        "ASK-016",
+        "ASK-017",
+        "ASK-018",
+        "ASK-020",
+        "ASK-023",
+        "ASK-031",
+        "ASK-036",
+        "ASK-038",
+        "ASK-039",
+        "ASK-150",
+        "APPA-040"
+      ],
+      "title": "Title bar Ask Lucid chip opens the panel with welcome, chips and input",
+      "setup": [],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Ask Lucid"
+        },
+        "caption": "Ask Lucid panel: welcome, suggestion chips, Brief me and the input"
+      }
+    },
+    {
+      "id": "ASK-SHORTCUT-TOGGLE",
+      "rows": [
+        "ASK-003",
+        "ASK-004"
+      ],
+      "title": "Ctrl+Shift+L opens Ask Lucid, Escape closes it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+Shift+L"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restore Ask Lucid"
+        },
+        "caption": "Shortcut opened the panel, Escape minimized it to the Ask Lucid pill"
+      }
+    },
+    {
+      "id": "ASK-PLUS-MENU",
+      "rows": [
+        "ASK-039",
+        "ASK-040",
+        "ASK-041"
+      ],
+      "title": "The plus button opens Add files or photos and Knowledge",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more",
+            "nth": 1
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Add files and more",
+          "nth": 1
+        },
+        "caption": "Plus menu offers Add files or photos and Knowledge"
+      }
+    },
+    {
+      "id": "ASK-SEND-ANSWER",
+      "rows": [
+        "ASK-037",
+        "ASK-038",
+        "ASK-053",
+        "ASK-054",
+        "ASK-055",
+        "ASK-056",
+        "ASK-057",
+        "ASK-058",
+        "ASK-060",
+        "ASK-063",
+        "ASK-013",
+        "ASK-015",
+        "ASK-076"
+      ],
+      "title": "Enter sends a question, waiting line, then the reply or error",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "text": "What are my fleet agents doing right now?"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy this answer"
+          },
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Copy this answer"
+        },
+        "caption": "Question sent: answer bubble with its Copy button"
+      }
+    },
+    {
+      "id": "ASK-BRIEF-ME",
+      "rows": [
+        "ASK-018",
+        "ASK-019",
+        "ASK-065",
+        "ASK-067"
+      ],
+      "title": "Brief me asks for a briefing",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Brief me"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy this answer"
+          },
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Brief me"
+        },
+        "caption": "Brief me chip sends the briefing question"
+      }
+    },
+    {
+      "id": "ASK-SETTINGS-MINI",
+      "rows": [
+        "ASK-102",
+        "ASK-103",
+        "ASK-104",
+        "ASK-105",
+        "ASK-106",
+        "ASK-107",
+        "ASK-108",
+        "ASK-109",
+        "ASK-221"
+      ],
+      "title": "Settings Mini Lucid card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Mini Lucid show"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "checkbox",
+            "name": "Show the Lucid mascot"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Show the Lucid mascot"
+        },
+        "caption": "Mini Lucid card: mascot, prompt-bar presence, size and suggestions"
+      }
+    },
+    {
+      "id": "ASK-SETTINGS-BACKDROP",
+      "rows": [
+        "ASK-188",
+        "ASK-189",
+        "ASK-190",
+        "ASK-191",
+        "ASK-192",
+        "ASK-193",
+        "ASK-194"
+      ],
+      "title": "Settings Special themes backdrop and Show it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "combobox",
+            "name": "Backdrop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Special themes: Backdrop and Show it selects with the live preview tile"
+      }
+    },
+    {
+      "id": "ASK-DOCK-BOTTOM",
+      "rows": [
+        "ASK-007",
+        "ASK-001"
+      ],
+      "title": "Ask Lucid docks to the bottom",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dock bottom"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dock bottom"
+        },
+        "caption": "Dock bottom moves the panel under the chat"
+      }
+    },
+    {
+      "id": "ASK-DOCK-FLOAT",
+      "rows": [
+        "ASK-007",
+        "ASK-001"
+      ],
+      "title": "Ask Lucid floats above the composer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Float"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Float"
+        },
+        "caption": "Float lifts the panel into a movable window"
+      }
+    },
+    {
+      "id": "ASK-MINIMIZE-PILL",
+      "rows": [
+        "ASK-001",
+        "ASK-010"
+      ],
+      "title": "Minimize shrinks Ask Lucid to a pill",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize",
+            "nth": 1
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restore Ask Lucid"
+        },
+        "caption": "Minimized: the Ask Lucid pill restores the panel"
+      }
+    },
+    {
+      "id": "ASK-PILL-WORKING",
+      "rows": [
+        "ASK-009",
+        "ASK-010",
+        "ASK-013"
+      ],
+      "title": "Pill shows working then unread after minimizing mid-question",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "text": "Is anything waiting on me?"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize",
+            "nth": 1
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Restore Ask Lucid"
+        },
+        "caption": "Pill while the question is out"
+      }
+    },
+    {
+      "id": "ASK-SOMETHING-ELSE",
+      "rows": [
+        "ASK-033",
+        "ASK-034",
+        "ASK-035"
+      ],
+      "title": "Something else re-ranks the chips",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Something else"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Ask Lucid"
+        },
+        "caption": "Something else swapped in a new chip set"
+      }
+    },
+    {
+      "id": "ASK-CHIP-SEND",
+      "rows": [
+        "ASK-017",
+        "ASK-020",
+        "ASK-032"
+      ],
+      "title": "Clicking a chip sends its question",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "timeout_s": 40
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Try: "
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Copy this answer"
+          },
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Copy this answer"
+        },
+        "caption": "Chip click sent the question; follow-up chips replace the set"
+      }
+    },
+    {
+      "id": "ASK-SEASON-NEW-YEAR",
+      "rows": [
+        "ASK-197",
+        "ASK-198",
+        "ASK-200",
+        "ASK-251",
+        "ASK-129",
+        "ASK-194",
+        "ASK-195",
+        "ASK-196"
+      ],
+      "title": "Special theme New Year's previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "New Year's"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "New Year's theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-MLK",
+      "rows": [
+        "ASK-201",
+        "ASK-202"
+      ],
+      "title": "Special theme MLK Jr. Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "MLK Jr. Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "MLK Jr. Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-SUPER-BOWL",
+      "rows": [
+        "ASK-204",
+        "ASK-248"
+      ],
+      "title": "Special theme Super Bowl previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Super Bowl"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Super Bowl theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-VALENTINES",
+      "rows": [
+        "ASK-205"
+      ],
+      "title": "Special theme Valentine's Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Valentine's Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Valentine's Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-PRESIDENTS",
+      "rows": [
+        "ASK-206",
+        "ASK-207",
+        "ASK-247"
+      ],
+      "title": "Special theme Presidents' Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Presidents' Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Presidents' Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-ST-PATRICKS",
+      "rows": [
+        "ASK-208",
+        "ASK-255"
+      ],
+      "title": "Special theme St. Patrick's Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "St. Patrick's Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "St. Patrick's Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-EASTER",
+      "rows": [
+        "ASK-209",
+        "ASK-256"
+      ],
+      "title": "Special theme Easter previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Easter"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Easter theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-MOTHERS",
+      "rows": [
+        "ASK-210"
+      ],
+      "title": "Special theme Mother's Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Mother's Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Mother's Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-MEMORIAL",
+      "rows": [
+        "ASK-211",
+        "ASK-212",
+        "ASK-254"
+      ],
+      "title": "Special theme Memorial Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Memorial Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Memorial Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-FATHERS",
+      "rows": [
+        "ASK-213"
+      ],
+      "title": "Special theme Father's Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Father's Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Father's Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-JUNETEENTH",
+      "rows": [
+        "ASK-203"
+      ],
+      "title": "Special theme Juneteenth previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Juneteenth"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Juneteenth theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-WORLD-CUP",
+      "rows": [
+        "ASK-215",
+        "ASK-249",
+        "ASK-250"
+      ],
+      "title": "Special theme World Cup previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "World Cup"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "World Cup theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-INDEPENDENCE",
+      "rows": [
+        "ASK-199"
+      ],
+      "title": "Special theme Independence Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Independence Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Independence Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-OLYMPICS",
+      "rows": [
+        "ASK-216"
+      ],
+      "title": "Special theme Olympic Games previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Olympic Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Olympic Games theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-LABOR",
+      "rows": [
+        "ASK-214"
+      ],
+      "title": "Special theme Labor Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Labor Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Labor Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-INDIGENOUS",
+      "rows": [
+        "ASK-217"
+      ],
+      "title": "Special theme Indigenous Peoples' previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Indigenous Peoples'"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Indigenous Peoples' theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-ELECTIONS",
+      "rows": [
+        "ASK-207"
+      ],
+      "title": "Special theme Election Season previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Election Season"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Election Season theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-HALLOWEEN",
+      "rows": [
+        "ASK-218",
+        "ASK-253"
+      ],
+      "title": "Special theme Halloween previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Halloween"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Halloween theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-VETERANS",
+      "rows": [
+        "ASK-212"
+      ],
+      "title": "Special theme Veterans Day previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Veterans Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Veterans Day theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-THANKSGIVING",
+      "rows": [
+        "ASK-219"
+      ],
+      "title": "Special theme Thanksgiving previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Thanksgiving"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Thanksgiving theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-SEASON-CHRISTMAS",
+      "rows": [
+        "ASK-220",
+        "ASK-252"
+      ],
+      "title": "Special theme Christmas previews its backdrop scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "themes · light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Follow the calendar",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Christmas"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Backdrop"
+        },
+        "caption": "Christmas theme: the Backdrop scene plays in the preview tile"
+      }
+    },
+    {
+      "id": "ASK-MINI-ALWAYS",
+      "rows": [
+        "ASK-105",
+        "ASK-106",
+        "ASK-107",
+        "ASK-110",
+        "ASK-114",
+        "ASK-115",
+        "ASK-116",
+        "ASK-120",
+        "ASK-125"
+      ],
+      "title": "Mini Lucid Always puts the ninja on the prompt bar",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Mini Lucid show"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "radio",
+            "name": "Always"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Conversation"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Lucid: double-click to send him off"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Lucid: double-click to send him off"
+        },
+        "caption": "Prompt-bar ninja with its tooltip after choosing Always"
+      }
+    },
+    {
+      "id": "ASK-ARCADE-OPEN",
+      "rows": [
+        "ASK-152",
+        "ASK-153",
+        "ASK-154",
+        "ASK-155",
+        "ASK-156",
+        "ASK-157",
+        "ASK-158",
+        "ASK-159",
+        "ASK-160",
+        "ASK-162",
+        "ASK-164",
+        "ASK-165",
+        "ASK-170",
+        "ASK-227",
+        "ASK-228",
+        "ASK-229",
+        "ASK-124"
+      ],
+      "title": "LUCID Agent role: Arcade button opens the offline games panel",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Arcade"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Arcade"
+        },
+        "caption": "Arcade panel: game picker, ninja picker, score, Start and Exit"
+      }
+    },
+    {
+      "id": "ASK-ARCADE-PLAY",
+      "rows": [
+        "ASK-161",
+        "ASK-163",
+        "ASK-167",
+        "ASK-159",
+        "ASK-223",
+        "ASK-224"
+      ],
+      "title": "Start runs the obstacle course",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace & profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Profile"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Arcade"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Pause"
+        },
+        "caption": "Course running: Start became Pause"
+      }
+    }
+  ]
+}

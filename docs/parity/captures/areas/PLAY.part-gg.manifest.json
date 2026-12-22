@@ -1,0 +1,3123 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "PLAY-GOBBLE-TITLE",
+      "rows": [
+        "PLAY-104",
+        "PLAY-105",
+        "PLAY-106",
+        "PLAY-107",
+        "PLAY-111",
+        "PLAY-112",
+        "PLAY-113",
+        "PLAY-114",
+        "APPA-045",
+        "APPA-148",
+        "APPA-156",
+        "APPA-162",
+        "APPA-178",
+        "APPA-179",
+        "APPB-478",
+        "APPB-479",
+        "APPA-170",
+        "APPA-171",
+        "APPA-172"
+      ],
+      "title": "Gobble Getaway title screen in the Preview panel, zoomed out so the full title box fits",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Zoom Preview out"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Zoom Preview out"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Zoom Preview out"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Gobble Getaway title: logo, buttons, feature cards, rank, missions, key legend",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-RUN",
+      "rows": [
+        "PLAY-115",
+        "PLAY-119",
+        "PLAY-125",
+        "PLAY-140",
+        "PLAY-164",
+        "PLAY-168",
+        "PLAY-169",
+        "PLAY-174",
+        "PLAY-177",
+        "PLAY-178",
+        "PLAY-189",
+        "PLAY-190",
+        "PLAY-192",
+        "PLAY-199",
+        "PLAY-840"
+      ],
+      "title": "Start a run with Enter, hop with arrows, WASD and a tap",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "w"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "ArrowLeft"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "d"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Run under way: HUD score, row, calendar card and kernels; turkey hopped forward",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-PAUSE",
+      "rows": [
+        "PLAY-120",
+        "PLAY-121",
+        "PLAY-122",
+        "PLAY-134",
+        "PLAY-199"
+      ],
+      "title": "Pause with P and Escape, resume with P and Enter, restart with R",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Pause panel CATCHING YOUR BREATH with missions this run",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-MUTE",
+      "rows": [
+        "PLAY-118",
+        "PLAY-839",
+        "PLAY-130"
+      ],
+      "title": "M toggles sound on the title and during play, with a toast each time",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Sound toggled by M: toast and the canvas speaker icon",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-DAILY",
+      "rows": [
+        "PLAY-116",
+        "PLAY-164",
+        "PLAY-167",
+        "PLAY-203"
+      ],
+      "title": "H starts the Daily Hunt from the title",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "h"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Daily Hunt run: DAILY HUNT banner and HUD label",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-SHOP",
+      "rows": [
+        "PLAY-117",
+        "PLAY-124",
+        "PLAY-150",
+        "PLAY-151",
+        "PLAY-152",
+        "PLAY-153",
+        "PLAY-154",
+        "PLAY-155",
+        "PLAY-156",
+        "PLAY-157",
+        "PLAY-158",
+        "PLAY-159",
+        "PLAY-160",
+        "PLAY-161"
+      ],
+      "title": "Feed Store by B: Perks, Wardrobe by arrow keys, Escape back, B and Enter start a run",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "b"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "ArrowLeft"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "b"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 13,
+      "annotate": {
+        "caption": "The Feed Store, Wardrobe tab: kernel bank, try-on preview, outfits by slot and rank",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-OVER",
+      "rows": [
+        "PLAY-114",
+        "PLAY-123",
+        "PLAY-138",
+        "PLAY-139",
+        "PLAY-141",
+        "PLAY-142",
+        "PLAY-143",
+        "PLAY-175",
+        "PLAY-176",
+        "PLAY-177"
+      ],
+      "title": "Stand still after the first hop until the Chef catches the turkey; game over panel; T back to title",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 10.5
+        },
+        {
+          "do": "key",
+          "keys": "t"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 13,
+      "annotate": {
+        "caption": "Game over panel after the Chef's catch: cause, score, stats, earnings",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-OVER-KEYS",
+      "rows": [
+        "PLAY-117",
+        "PLAY-123",
+        "PLAY-124",
+        "PLAY-140",
+        "PLAY-141"
+      ],
+      "title": "From game over: B opens the Feed Store, Escape returns, Enter hops again",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 10
+        },
+        {
+          "do": "key",
+          "keys": "b"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 15,
+      "annotate": {
+        "caption": "Feed Store opened from the game over panel with B",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-MENU",
+      "rows": [
+        "PLAY-294",
+        "PLAY-295",
+        "PLAY-296",
+        "PLAY-298",
+        "PLAY-300",
+        "PLAY-301",
+        "PLAY-303",
+        "PLAY-304",
+        "APPA-045",
+        "APPA-148",
+        "APPA-156",
+        "APPA-162",
+        "APPA-178",
+        "APPA-179",
+        "APPB-478",
+        "APPB-479"
+      ],
+      "title": "Skyhook menu with the attract-mode cavern; R rerolls the seed, M toggles sound",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Skyhook menu: pitch, controls legend, DROP IN, cavern seed, best line, SND toggle",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-RUN",
+      "rows": [
+        "PLAY-302",
+        "PLAY-309",
+        "PLAY-323",
+        "PLAY-324",
+        "PLAY-326",
+        "PLAY-327",
+        "PLAY-328",
+        "PLAY-333",
+        "PLAY-851"
+      ],
+      "title": "Drop in with Enter, tap Space and Shift; the run under way with its HUD",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Shift"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 6.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Run under way: distance, speed, Cascade gap, surge meter, zone banner, first-swing hint",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-TITLE",
+      "rows": [
+        "PLAY-460",
+        "PLAY-500",
+        "APPA-045",
+        "APPA-148",
+        "APPA-156",
+        "APPA-162",
+        "APPA-178",
+        "APPA-179",
+        "APPB-478",
+        "APPB-479"
+      ],
+      "title": "Gravity Gambit title over the sector 1 backdrop",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Gravity Gambit title: ORBITAL SLINGSHOT GOLF, keys, LAUNCH MISSION and SECTOR SELECT",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-AIM",
+      "rows": [
+        "PLAY-462",
+        "PLAY-583",
+        "PLAY-476",
+        "PLAY-477",
+        "PLAY-478",
+        "PLAY-479",
+        "PLAY-484",
+        "PLAY-485",
+        "PLAY-489",
+        "PLAY-490",
+        "PLAY-493"
+      ],
+      "title": "Launch mission with Enter, launch with Space, probe flies off course and is recalled",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "still_at": 11,
+      "annotate": {
+        "caption": "Sector 1 in play: HUD chips and the predicted trajectory before launch",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-PAUSE",
+      "rows": [
+        "PLAY-310",
+        "PLAY-311",
+        "PLAY-314",
+        "PLAY-315",
+        "PLAY-316"
+      ],
+      "title": "P and Escape pause, P resumes, RESUME and RESTART by keyboard focus",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 13,
+      "annotate": {
+        "caption": "Skyhook pause panel: PAUSED, RESUME (P), RESTART, MENU",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-PAUSE-MENU",
+      "rows": [
+        "PLAY-314",
+        "PLAY-317"
+      ],
+      "title": "Pause, focus MENU and activate it to return to the menu",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "MENU on the pause panel returns to the Skyhook menu",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-OVER",
+      "rows": [
+        "PLAY-311",
+        "PLAY-318",
+        "PLAY-319",
+        "PLAY-320",
+        "PLAY-321",
+        "PLAY-335",
+        "PLAY-337",
+        "PLAY-846"
+      ],
+      "title": "The Cascade catches the player (wait is long because the cavern seed is random); run over panel; DIVE AGAIN (ENTER) by keyboard focus",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 20
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": 11,
+      "annotate": {
+        "caption": "Run over panel: NEW BEST, distance, top speed, shards, flow, best distance",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-OVER-MENU",
+      "rows": [
+        "PLAY-300",
+        "PLAY-318",
+        "PLAY-319",
+        "PLAY-320",
+        "PLAY-322",
+        "PLAY-335",
+        "PLAY-337",
+        "PLAY-338",
+        "PLAY-846"
+      ],
+      "title": "Run over, MENU by keyboard focus shows the best distance; reopening the game loses it (Preview sandbox denies storage)",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 20
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Reopened Skyhook: best distance gone, the Preview sandbox denies storage",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-SELECT",
+      "rows": [
+        "PLAY-463",
+        "PLAY-464",
+        "PLAY-466",
+        "PLAY-467",
+        "PLAY-468",
+        "PLAY-469",
+        "PLAY-470",
+        "PLAY-471",
+        "PLAY-472",
+        "PLAY-473",
+        "PLAY-474",
+        "PLAY-475",
+        "PLAY-910",
+        "PLAY-583"
+      ],
+      "title": "SECTOR SELECT by keyboard focus, the sector grid, then sector 1 started from its grid cell",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 14,
+      "annotate": {
+        "caption": "Sector select grid: ten sectors with par, NEW and LOCKED",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-RECALL",
+      "rows": [
+        "PLAY-486",
+        "PLAY-582",
+        "PLAY-487",
+        "PLAY-489"
+      ],
+      "title": "R in flight recalls the probe, R in aim restarts the sector, M toggles sound",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": 15,
+      "annotate": {
+        "caption": "R recalls the probe in flight: PROBE RECALLED",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-PAUSE",
+      "rows": [
+        "PLAY-464",
+        "PLAY-488",
+        "PLAY-494",
+        "PLAY-904",
+        "PLAY-905"
+      ],
+      "title": "P pauses, P resumes, Escape pauses, L opens sector select",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "l"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 13,
+      "annotate": {
+        "caption": "Pause overlay with the sector hint line",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-PAUSE-BUTTONS",
+      "rows": [
+        "PLAY-494",
+        "PLAY-464",
+        "PLAY-465",
+        "PLAY-910",
+        "PLAY-466",
+        "PLAY-467",
+        "PLAY-468",
+        "PLAY-469",
+        "PLAY-470",
+        "PLAY-471",
+        "PLAY-472",
+        "PLAY-473",
+        "PLAY-474",
+        "PLAY-475"
+      ],
+      "title": "Pause overlay: SECTORS by keyboard focus opens the sector grid, P returns to the title",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 13,
+      "annotate": {
+        "caption": "Pause overlay: RESUME, RESTART SECTOR, SECTORS",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-DEVICE",
+      "rows": [
+        "PLAY-852",
+        "APPA-152"
+      ],
+      "title": "Skyhook at phone landscape (390 px tall) hides the story pitch; at phone portrait (390 px wide) the legend is one column",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Device"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Phone (Landscape)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Phone (Landscape)",
+            "selector": "#prevDevice"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Phone (Portrait)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Skyhook menu in the Phone (Portrait) device viewport: legend in one column",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-DEVICE",
+      "rows": [
+        "PLAY-906",
+        "APPA-152"
+      ],
+      "title": "Gravity Gambit in the Phone (Portrait) device viewport turns the course 90 degrees",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Device"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Phone (Portrait)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Sector 1 in a portrait viewport: the course is turned",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-BLUR",
+      "rows": [
+        "PLAY-133"
+      ],
+      "title": "Clicking the app's composer during a run takes focus from the game, which pauses itself",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Run auto-paused when focus left the game",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-SKYHOOK-BLUR",
+      "rows": [
+        "PLAY-312"
+      ],
+      "title": "Clicking the app's composer during a run pauses Skyhook",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skyhook: Cascade Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Skyhook auto-paused when focus left the game",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GRAVITY-BLUR",
+      "rows": [
+        "PLAY-499"
+      ],
+      "title": "Clicking the app's composer while aiming pauses Gravity Gambit",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gravity Gambit: Orbital Golf"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Gravity Gambit auto-paused when focus left the game",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    },
+    {
+      "id": "PLAY-GOBBLE-DAILY-BEST",
+      "rows": [
+        "PLAY-109",
+        "PLAY-114",
+        "PLAY-116",
+        "PLAY-123",
+        "PLAY-138",
+        "PLAY-141",
+        "PLAY-176"
+      ],
+      "title": "After a Daily Hunt, the title shows the daily best on its button and in the best line",
+      "live": "Game runs in the Preview's sandboxed opaque-origin iframe; the virtual clock cannot step a cross-origin frame, so the take is recorded in real time",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Gobble Getaway: Thanksgiving Escape"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "h"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "settle",
+          "seconds": 10.5
+        },
+        {
+          "do": "key",
+          "keys": "t"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "caption": "Title after a Daily Hunt: Daily Hunt (best N) and the daily best line",
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        }
+      }
+    }
+  ]
+}

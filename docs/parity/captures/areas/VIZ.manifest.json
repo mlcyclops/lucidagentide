@@ -1,0 +1,1796 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "VIZ-OPEN-DEMO",
+      "rows": [
+        "VIZ-001",
+        "VIZ-002",
+        "VIZ-003",
+        "VIZ-004",
+        "VIZ-005",
+        "VIZ-009",
+        "VIZ-406",
+        "VIZ-676",
+        "VIZ-685",
+        "APPA-105",
+        "APPD-352",
+        "VIZ-147",
+        "VIZ-148",
+        "VIZ-149",
+        "VIZ-150",
+        "VIZ-151"
+      ],
+      "title": "Visualize opens on the demo feed",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Visualize: agents, subagents and token flow"
+        },
+        "caption": "Visualize overlay: DEMO badge, census chips, 3D anime scene"
+      }
+    },
+    {
+      "id": "VIZ-2D-MAP",
+      "rows": [
+        "VIZ-008",
+        "VIZ-153",
+        "VIZ-154",
+        "VIZ-155"
+      ],
+      "title": "2D top-down map",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "2D"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "2D"
+        },
+        "caption": "2D view toggle gives the flat top-down map"
+      }
+    },
+    {
+      "id": "VIZ-STYLE-PRO",
+      "rows": [
+        "VIZ-011",
+        "VIZ-487",
+        "VIZ-301",
+        "VIZ-302",
+        "VIZ-303",
+        "VIZ-304",
+        "VIZ-305",
+        "VIZ-306",
+        "VIZ-307",
+        "VIZ-308",
+        "VIZ-309",
+        "VIZ-310",
+        "VIZ-311",
+        "VIZ-312",
+        "VIZ-313",
+        "VIZ-314",
+        "VIZ-315",
+        "VIZ-316",
+        "VIZ-317",
+        "VIZ-318",
+        "VIZ-319",
+        "VIZ-320",
+        "VIZ-321",
+        "VIZ-322",
+        "VIZ-323",
+        "VIZ-324",
+        "VIZ-325",
+        "VIZ-326",
+        "VIZ-327",
+        "VIZ-328",
+        "VIZ-329",
+        "VIZ-330"
+      ],
+      "title": "Professional office style",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Professional"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Professional"
+        },
+        "caption": "Professional style draws the office with Main as boss"
+      }
+    },
+    {
+      "id": "VIZ-WORLDS-MENU",
+      "rows": [
+        "VIZ-012",
+        "VIZ-014",
+        "VIZ-022",
+        "VIZ-023",
+        "VIZ-026"
+      ],
+      "title": "Worlds menu",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Worlds"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Worlds"
+        },
+        "caption": "Worlds menu: installed worlds, import, get more"
+      }
+    },
+    {
+      "id": "VIZ-VIEW-MENU",
+      "rows": [
+        "VIZ-031",
+        "VIZ-032",
+        "VIZ-033",
+        "VIZ-034",
+        "VIZ-035",
+        "VIZ-036",
+        "VIZ-037",
+        "VIZ-038",
+        "VIZ-039",
+        "VIZ-040",
+        "VIZ-041",
+        "VIZ-042",
+        "VIZ-043",
+        "VIZ-044",
+        "VIZ-045",
+        "VIZ-623",
+        "VIZ-624",
+        "VIZ-625",
+        "VIZ-626",
+        "VIZ-627",
+        "VIZ-628",
+        "VIZ-629",
+        "VIZ-630",
+        "VIZ-631",
+        "VIZ-632",
+        "VIZ-633",
+        "VIZ-634",
+        "VIZ-635",
+        "VIZ-636",
+        "VIZ-637",
+        "VIZ-638",
+        "VIZ-639",
+        "VIZ-640",
+        "VIZ-641",
+        "VIZ-642",
+        "VIZ-643",
+        "VIZ-644",
+        "VIZ-645",
+        "VIZ-646",
+        "VIZ-647",
+        "VIZ-648",
+        "VIZ-649",
+        "VIZ-650",
+        "VIZ-651",
+        "VIZ-652",
+        "VIZ-653",
+        "VIZ-654",
+        "VIZ-655",
+        "VIZ-656",
+        "VIZ-657",
+        "VIZ-658",
+        "VIZ-659",
+        "VIZ-660",
+        "VIZ-661",
+        "VIZ-662",
+        "VIZ-663",
+        "VIZ-664",
+        "VIZ-665",
+        "VIZ-666",
+        "VIZ-667",
+        "VIZ-668",
+        "VIZ-669",
+        "VIZ-670",
+        "VIZ-671",
+        "VIZ-672"
+      ],
+      "title": "View menu layout quality motion",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View options: layout and quality"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Constellation",
+            "selector": "[data-viz-layout=constellation]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "View options: layout and quality"
+        },
+        "caption": "View menu: layout, quality, motion, approvals, cast and look options"
+      }
+    },
+    {
+      "id": "VIZ-AUTO-CAMERA",
+      "rows": [
+        "VIZ-029",
+        "VIZ-030",
+        "VIZ-541"
+      ],
+      "title": "Auto camera hint after drag",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Fit everything in view"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Fit everything in view"
+        },
+        "caption": "Fit brings every node into view"
+      }
+    },
+    {
+      "id": "VIZ-RECORD",
+      "rows": [
+        "VIZ-046",
+        "VIZ-047",
+        "VIZ-048",
+        "VIZ-049",
+        "VIZ-050",
+        "VIZ-051",
+        "VIZ-052",
+        "VIZ-053",
+        "VIZ-054",
+        "VIZ-055",
+        "VIZ-056",
+        "VIZ-057",
+        "VIZ-058",
+        "VIZ-059",
+        "VIZ-060",
+        "VIZ-061",
+        "VIZ-062",
+        "VIZ-063",
+        "VIZ-064",
+        "VIZ-065",
+        "VIZ-066",
+        "VIZ-067",
+        "VIZ-068",
+        "VIZ-069",
+        "VIZ-070",
+        "VIZ-071",
+        "VIZ-072"
+      ],
+      "title": "Record and recordings",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Record the visualization"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Stop recording"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          1085,
+          60,
+          340,
+          100
+        ],
+        "caption": "Stopping a recording saves the clip to Recordings"
+      }
+    },
+    {
+      "id": "VIZ-NODE-PANEL",
+      "rows": [
+        "VIZ-073",
+        "VIZ-074",
+        "VIZ-075",
+        "VIZ-076",
+        "VIZ-077",
+        "VIZ-078",
+        "VIZ-079",
+        "VIZ-080",
+        "VIZ-081",
+        "VIZ-082",
+        "VIZ-083",
+        "VIZ-084",
+        "VIZ-085",
+        "VIZ-086",
+        "VIZ-087",
+        "VIZ-088",
+        "VIZ-089",
+        "VIZ-090",
+        "VIZ-091",
+        "VIZ-092",
+        "VIZ-093",
+        "VIZ-094",
+        "VIZ-095",
+        "VIZ-096",
+        "VIZ-097",
+        "VIZ-098",
+        "VIZ-099",
+        "VIZ-100",
+        "VIZ-101",
+        "VIZ-102",
+        "VIZ-103",
+        "VIZ-104",
+        "VIZ-105",
+        "VIZ-406"
+      ],
+      "title": "Click a node opens the node panel",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Agent visualization. Drag to move the view, scroll to zoom, click a node for its panel.",
+            "selector": "canvas.viz-cv"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "Roles",
+            "selector": "[data-viz-legend]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Agent",
+          "selector": "[data-viz-panel]"
+        },
+        "caption": "Node panel beside the clicked agent"
+      }
+    },
+    {
+      "id": "VIZ-PANEL-DIRECT",
+      "rows": [
+        "VIZ-106",
+        "VIZ-107",
+        "VIZ-108",
+        "VIZ-109",
+        "VIZ-110",
+        "VIZ-111",
+        "VIZ-112",
+        "VIZ-113",
+        "VIZ-114",
+        "VIZ-115",
+        "VIZ-116",
+        "VIZ-117",
+        "VIZ-118",
+        "VIZ-119",
+        "VIZ-120",
+        "VIZ-121",
+        "VIZ-122",
+        "VIZ-123",
+        "VIZ-124",
+        "VIZ-125",
+        "VIZ-126",
+        "VIZ-127",
+        "VIZ-128",
+        "VIZ-129",
+        "VIZ-130",
+        "VIZ-131",
+        "VIZ-132",
+        "VIZ-133",
+        "VIZ-134",
+        "VIZ-135",
+        "VIZ-136",
+        "VIZ-137",
+        "VIZ-138",
+        "VIZ-139",
+        "VIZ-140",
+        "VIZ-141",
+        "VIZ-142",
+        "VIZ-143",
+        "VIZ-144",
+        "VIZ-145",
+        "VIZ-146"
+      ],
+      "title": "Node panel Direct tab",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Agent visualization. Drag to move the view, scroll to zoom, click a node for its panel.",
+            "selector": "canvas.viz-cv"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "Roles",
+            "selector": "[data-viz-legend]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Direct"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "Roles",
+            "selector": "[data-viz-legend]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Direct"
+        },
+        "caption": "Direct tab: agent output and a prompt box"
+      }
+    },
+    {
+      "id": "VIZ-PANEL-TALK",
+      "rows": [
+        "VIZ-755",
+        "VIZ-756",
+        "VIZ-757",
+        "VIZ-758",
+        "VIZ-759",
+        "VIZ-760",
+        "VIZ-761",
+        "VIZ-762",
+        "VIZ-763",
+        "VIZ-764",
+        "VIZ-765",
+        "VIZ-766",
+        "VIZ-767",
+        "VIZ-768",
+        "VIZ-769",
+        "VIZ-770",
+        "VIZ-771",
+        "VIZ-772",
+        "VIZ-773",
+        "VIZ-774",
+        "VIZ-775",
+        "VIZ-776",
+        "VIZ-777",
+        "VIZ-778",
+        "VIZ-779",
+        "VIZ-780",
+        "VIZ-781",
+        "VIZ-782",
+        "VIZ-783",
+        "VIZ-784",
+        "VIZ-785",
+        "VIZ-786",
+        "VIZ-787",
+        "VIZ-788",
+        "VIZ-789",
+        "VIZ-790",
+        "VIZ-791",
+        "VIZ-792",
+        "VIZ-793",
+        "VIZ-794",
+        "VIZ-795",
+        "VIZ-796",
+        "VIZ-797",
+        "VIZ-798",
+        "VIZ-799",
+        "VIZ-800",
+        "VIZ-801",
+        "VIZ-802",
+        "VIZ-803",
+        "VIZ-804",
+        "VIZ-805",
+        "VIZ-806",
+        "VIZ-807",
+        "VIZ-808",
+        "VIZ-809",
+        "VIZ-810",
+        "VIZ-811",
+        "VIZ-812",
+        "VIZ-813",
+        "VIZ-814",
+        "VIZ-815",
+        "VIZ-816",
+        "VIZ-817",
+        "VIZ-818",
+        "VIZ-819"
+      ],
+      "title": "Node panel Talk tab",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Agent visualization. Drag to move the view, scroll to zoom, click a node for its panel.",
+            "selector": "canvas.viz-cv"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "Roles",
+            "selector": "[data-viz-legend]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "tab",
+            "name": "Talk"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "Roles",
+            "selector": "[data-viz-legend]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "tab",
+          "name": "Talk"
+        },
+        "caption": "Talk tab: ask the agent about its work"
+      }
+    },
+    {
+      "id": "VIZ-LEDGER",
+      "rows": [
+        "VIZ-968",
+        "VIZ-969",
+        "VIZ-970",
+        "VIZ-971",
+        "VIZ-972",
+        "VIZ-973",
+        "VIZ-974",
+        "VIZ-975",
+        "VIZ-976",
+        "VIZ-977",
+        "VIZ-978",
+        "VIZ-979",
+        "VIZ-980",
+        "VIZ-981",
+        "VIZ-982",
+        "VIZ-983",
+        "VIZ-984",
+        "VIZ-985",
+        "VIZ-986",
+        "VIZ-987",
+        "VIZ-988",
+        "VIZ-989",
+        "VIZ-990",
+        "VIZ-991",
+        "VIZ-992",
+        "VIZ-993",
+        "VIZ-994",
+        "VIZ-995",
+        "VIZ-996",
+        "VIZ-997"
+      ],
+      "title": "Session ledger expands",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Session ledger. "
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "Roles",
+            "selector": "[data-viz-legend]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Session ledger"
+        },
+        "caption": "Session ledger lists tokens, lines and repo per agent"
+      }
+    },
+    {
+      "id": "VIZ-APPROVALS",
+      "rows": [
+        "VIZ-865",
+        "VIZ-866",
+        "VIZ-867",
+        "VIZ-868",
+        "VIZ-869",
+        "VIZ-870",
+        "VIZ-871",
+        "VIZ-872",
+        "VIZ-873",
+        "VIZ-874",
+        "VIZ-875",
+        "VIZ-876",
+        "VIZ-877",
+        "VIZ-878",
+        "VIZ-879",
+        "VIZ-880",
+        "VIZ-881",
+        "VIZ-882",
+        "VIZ-883",
+        "VIZ-884",
+        "VIZ-885",
+        "VIZ-886",
+        "VIZ-887",
+        "VIZ-888",
+        "VIZ-889",
+        "VIZ-890",
+        "VIZ-891",
+        "VIZ-892",
+        "VIZ-893",
+        "VIZ-894",
+        "VIZ-895",
+        "VIZ-896",
+        "VIZ-897",
+        "VIZ-898",
+        "VIZ-899",
+        "VIZ-900",
+        "VIZ-901",
+        "VIZ-902",
+        "VIZ-903",
+        "VIZ-904",
+        "VIZ-905",
+        "VIZ-906",
+        "VIZ-907",
+        "VIZ-908",
+        "VIZ-909",
+        "APPA-377"
+      ],
+      "title": "Approvals triage list",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "0 approvals"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "0 approvals"
+        },
+        "caption": "Triage pill expands the approval list"
+      }
+    },
+    {
+      "id": "VIZ-THROW",
+      "rows": [
+        "VIZ-998",
+        "VIZ-999",
+        "VIZ-1000",
+        "VIZ-1001",
+        "VIZ-1002",
+        "VIZ-1003",
+        "VIZ-1004",
+        "VIZ-1005",
+        "VIZ-1006",
+        "VIZ-1007",
+        "VIZ-1008",
+        "VIZ-1009",
+        "VIZ-1010",
+        "VIZ-1011",
+        "VIZ-1012",
+        "VIZ-1013",
+        "VIZ-1014",
+        "VIZ-1015",
+        "VIZ-1016",
+        "VIZ-1017",
+        "VIZ-1018",
+        "VIZ-1019",
+        "VIZ-1020",
+        "VIZ-1021",
+        "VIZ-1022",
+        "VIZ-1023",
+        "VIZ-1024",
+        "VIZ-1025",
+        "VIZ-1026",
+        "VIZ-1027",
+        "VIZ-1028",
+        "VIZ-1029",
+        "VIZ-1030",
+        "VIZ-1031",
+        "VIZ-1032",
+        "VIZ-1033",
+        "VIZ-1034",
+        "VIZ-1035",
+        "VIZ-1036",
+        "VIZ-1037",
+        "VIZ-1038",
+        "VIZ-1039",
+        "VIZ-1040",
+        "VIZ-1041",
+        "VIZ-1042",
+        "VIZ-1043",
+        "VIZ-1044",
+        "VIZ-1045"
+      ],
+      "title": "Throw tray and reactions",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Show reactions"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dance: every agent reacts"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "Reactions"
+        },
+        "caption": "Reactions row: the whole team dances"
+      }
+    },
+    {
+      "id": "VIZ-STORM",
+      "rows": [
+        "VIZ-559",
+        "VIZ-560",
+        "VIZ-561",
+        "VIZ-562",
+        "VIZ-563",
+        "VIZ-564",
+        "VIZ-565",
+        "VIZ-566",
+        "VIZ-567",
+        "VIZ-568",
+        "VIZ-569",
+        "VIZ-570",
+        "VIZ-571",
+        "VIZ-572"
+      ],
+      "title": "Storm",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Storm"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Storm"
+        },
+        "caption": "Storm sweeps across the scene"
+      }
+    },
+    {
+      "id": "VIZ-BUILD",
+      "rows": [
+        "VIZ-910",
+        "VIZ-911",
+        "VIZ-912",
+        "VIZ-913",
+        "VIZ-914",
+        "VIZ-915",
+        "VIZ-916",
+        "VIZ-917",
+        "VIZ-918",
+        "VIZ-919",
+        "VIZ-920",
+        "VIZ-921",
+        "VIZ-922",
+        "VIZ-923",
+        "VIZ-924",
+        "VIZ-925",
+        "VIZ-926",
+        "VIZ-927",
+        "VIZ-928",
+        "VIZ-929",
+        "VIZ-930",
+        "VIZ-931",
+        "VIZ-932",
+        "VIZ-933",
+        "VIZ-934",
+        "VIZ-935",
+        "VIZ-936",
+        "VIZ-937",
+        "VIZ-938",
+        "VIZ-939",
+        "VIZ-940",
+        "VIZ-941",
+        "VIZ-942",
+        "VIZ-943",
+        "VIZ-944",
+        "VIZ-945",
+        "VIZ-946",
+        "VIZ-947",
+        "VIZ-948",
+        "VIZ-949",
+        "VIZ-950",
+        "VIZ-951",
+        "VIZ-952",
+        "VIZ-953",
+        "VIZ-954",
+        "VIZ-955",
+        "VIZ-956",
+        "VIZ-957",
+        "VIZ-958",
+        "VIZ-959",
+        "VIZ-960",
+        "VIZ-961",
+        "VIZ-962",
+        "VIZ-963",
+        "VIZ-964",
+        "VIZ-965",
+        "VIZ-966",
+        "VIZ-967",
+        "VIZ-693",
+        "VIZ-694",
+        "VIZ-695",
+        "VIZ-696",
+        "VIZ-697",
+        "VIZ-698",
+        "VIZ-699",
+        "VIZ-700",
+        "VIZ-701",
+        "VIZ-702",
+        "VIZ-703",
+        "VIZ-704",
+        "VIZ-705",
+        "VIZ-706",
+        "VIZ-707",
+        "VIZ-708",
+        "VIZ-709",
+        "VIZ-710",
+        "VIZ-711",
+        "VIZ-712",
+        "VIZ-713",
+        "VIZ-714",
+        "VIZ-715",
+        "VIZ-716",
+        "VIZ-717",
+        "VIZ-718",
+        "VIZ-719",
+        "VIZ-720",
+        "VIZ-721",
+        "VIZ-722",
+        "VIZ-723",
+        "VIZ-724",
+        "VIZ-725",
+        "VIZ-726",
+        "VIZ-727",
+        "VIZ-728",
+        "VIZ-729",
+        "VIZ-730",
+        "VIZ-731",
+        "VIZ-732",
+        "VIZ-733",
+        "VIZ-734",
+        "VIZ-735",
+        "VIZ-736",
+        "VIZ-737",
+        "VIZ-738",
+        "VIZ-739",
+        "VIZ-740",
+        "VIZ-741",
+        "VIZ-742",
+        "VIZ-743",
+        "VIZ-744",
+        "VIZ-745",
+        "VIZ-746",
+        "VIZ-747",
+        "VIZ-748",
+        "VIZ-749",
+        "VIZ-750",
+        "VIZ-751",
+        "VIZ-752",
+        "VIZ-753",
+        "VIZ-754"
+      ],
+      "title": "Mini game build",
+      "setup": [
+        {
+          "do": "navigate",
+          "to": "/?vizDemo=1"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "3D"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Anime"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "img",
+            "name": "Agent visualization. Drag to move the view, scroll to zoom, click a node for its panel.",
+            "selector": "canvas.viz-cv"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "Roles",
+            "selector": "[data-viz-legend]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Play the Target tap game sample"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "Mini games",
+          "selector": ".viz-panel-build"
+        },
+        "caption": "Mini game section of the node panel; Play sample opens the game"
+      }
+    }
+  ]
+}

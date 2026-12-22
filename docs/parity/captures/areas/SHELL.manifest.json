@@ -1,0 +1,3692 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "SHELL-TITLEBAR-HOVER",
+      "rows": [
+        "SHELL-003",
+        "SHELL-004",
+        "SHELL-005",
+        "SHELL-244",
+        "SHELL-247",
+        "APPA-035",
+        "APPA-036",
+        "APPA-037",
+        "APPA-183"
+      ],
+      "title": "Titlebar window buttons show styled tooltips on hover",
+      "setup": [],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Minimize"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Maximize"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Close"
+        },
+        "caption": "Titlebar Minimize, Maximize and Close buttons with hover tooltips"
+      }
+    },
+    {
+      "id": "SHELL-CLOSE-GUARD",
+      "rows": [
+        "SHELL-005",
+        "SHELL-278",
+        "SHELL-279"
+      ],
+      "title": "Close with an unsent prompt raises the Close LUCID? toast",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Draft that is not sent yet"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Close"
+        },
+        "caption": "Close with an unsent prompt asks Close LUCID? with Close anyway and Stay"
+      }
+    },
+    {
+      "id": "SHELL-ZOOM",
+      "rows": [
+        "SHELL-011",
+        "SHELL-263",
+        "APPA-026",
+        "APPA-027",
+        "APPA-028",
+        "APPA-029",
+        "APPA-030"
+      ],
+      "title": "Text zoom control and Ctrl+= / Ctrl+- / Ctrl+0",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Text zoom"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+-"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+0"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Text zoom"
+        },
+        "caption": "Titlebar text zoom with Ctrl+= and Ctrl+- steps and Ctrl+0 reset"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-OPEN",
+      "rows": [
+        "SHELL-249",
+        "SHELL-250",
+        "SHELL-252",
+        "SHELL-255",
+        "SHELL-393",
+        "APPA-025",
+        "APPA-055",
+        "APPA-023"
+      ],
+      "title": "Command palette opens with Ctrl+K and lists views and tools",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "view"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Ctrl+K opens the palette; typing ranks views and tools, arrows move"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-SLASH",
+      "rows": [
+        "SHELL-251",
+        "APPA-023"
+      ],
+      "title": "Slash opens the command palette outside text fields",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Conversation"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Pressing / outside a field opens the command palette"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-EMPTY",
+      "rows": [
+        "SHELL-253",
+        "SHELL-254"
+      ],
+      "title": "Palette empty state, then Esc closes it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "zzqxj nothing"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Nothing matches shows for gibberish; Esc closes the palette and returns focus"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-MODEL",
+      "rows": [
+        "SHELL-256",
+        "SHELL-270",
+        "SHELL-257"
+      ],
+      "title": "Palette entries for model choice and provider connection",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "model"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "provider"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette lists Choose model and Connect a provider entries"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-SETTINGS",
+      "rows": [
+        "SHELL-274"
+      ],
+      "title": "Palette deep-links to a Settings card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Theme"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Appearance"
+        },
+        "caption": "Palette entry Settings: Theme opens the Theme card in Settings"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-SLASHCMD",
+      "rows": [
+        "SHELL-271",
+        "SHELL-272"
+      ],
+      "title": "Palette lists omp slash commands and the /task proforma",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "/task"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette lists slash commands including /task - delegate to subagents"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-SKILL",
+      "rows": [
+        "SHELL-273"
+      ],
+      "title": "Palette lists bundled and project skills",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "skill"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette lists Skill: and Project skill: entries"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-WINDOW",
+      "rows": [
+        "SHELL-006",
+        "SHELL-007",
+        "SHELL-008",
+        "SHELL-268",
+        "SHELL-269"
+      ],
+      "title": "Palette window commands and the immersive stage entry",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "window"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "stage"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 1.4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette has Minimize, Maximize or restore, Close window and the immersive stage"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-COMMANDS",
+      "rows": [
+        "SHELL-258",
+        "SHELL-259",
+        "SHELL-260",
+        "SHELL-261",
+        "SHELL-262",
+        "SHELL-264",
+        "SHELL-265",
+        "SHELL-266",
+        "SHELL-267"
+      ],
+      "title": "Palette command entries: docs, packs, resources, jobs, ledger, session, sidebar, inspector, refresh",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "docs"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "KG Packs"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "resources"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "jobs"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "ledger"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "new session"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "sidebar"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "inspector"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "refresh"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 0.9
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette command entries found by typing their names"
+      }
+    },
+    {
+      "id": "SHELL-PALETTE-SIDEBAR",
+      "rows": [
+        "SHELL-265",
+        "SHELL-264"
+      ],
+      "title": "Palette runs Toggle sidebar",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "sidebar"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Sessions panel"
+        },
+        "caption": "Toggle sidebar from the palette hides the Sessions panel"
+      }
+    },
+    {
+      "id": "SHELL-ABOUT-MODAL",
+      "rows": [
+        "SHELL-300",
+        "SHELL-301",
+        "SHELL-302",
+        "SHELL-304",
+        "SHELL-305",
+        "SHELL-165",
+        "SHELL-395",
+        "SHELL-396",
+        "APPA-054"
+      ],
+      "title": "About modal: wordmark, version, links, tour and What's new buttons, closes on Esc",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "About LUCID Agent IDE"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Take the tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 2,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Take the tour"
+        },
+        "caption": "About: version, docs links, Take the tour, What's new; Esc closes it"
+      }
+    },
+    {
+      "id": "SHELL-TOUR-STEPS",
+      "rows": [
+        "SHELL-292",
+        "SHELL-293",
+        "SHELL-294",
+        "SHELL-297",
+        "SHELL-298",
+        "SHELL-299",
+        "APPB-037",
+        "APPB-041"
+      ],
+      "title": "Guided tour walks every step with Next and ends on the closer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "About LUCID Agent IDE"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Take the tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Done"
+        },
+        "caption": "Tour coach card: spotlight, n / total counter, dots, Back and Next; last step has Done"
+      }
+    },
+    {
+      "id": "SHELL-TOUR-KEYS",
+      "rows": [
+        "SHELL-295",
+        "SHELL-294",
+        "APPB-038"
+      ],
+      "title": "Tour keys: Right Arrow next, Left Arrow back, Enter next",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "About LUCID Agent IDE"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Take the tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "key",
+          "keys": "ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "key",
+          "keys": "ArrowLeft"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Next"
+        },
+        "caption": "Tour steps with Right Arrow, Left Arrow and Enter"
+      }
+    },
+    {
+      "id": "SHELL-TOUR-SKIP",
+      "rows": [
+        "SHELL-294",
+        "SHELL-296",
+        "SHELL-278",
+        "APPB-040",
+        "APPB-039"
+      ],
+      "title": "Skip tour shows the Tour skipped toast",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "About LUCID Agent IDE"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Take the tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Skip tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dismiss notification"
+        },
+        "caption": "Tour skipped toast: replay it any time from About"
+      }
+    },
+    {
+      "id": "SHELL-WHATS-NEW",
+      "rows": [
+        "SHELL-166",
+        "SHELL-304",
+        "SHELL-306",
+        "SHELL-307",
+        "SHELL-309"
+      ],
+      "title": "What's new replay from About, then dismiss",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "About LUCID Agent IDE"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "What's new"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Dismiss"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dismiss"
+        },
+        "caption": "What's new modal: version, title, New features and Agent Worlds cards"
+      }
+    },
+    {
+      "id": "SHELL-CONTEXT-FIELD",
+      "rows": [
+        "SHELL-231",
+        "SHELL-232",
+        "SHELL-233",
+        "SHELL-234",
+        "SHELL-235",
+        "SHELL-241",
+        "SHELL-242"
+      ],
+      "title": "Clipboard context menu on the composer, keyboard navigation, Esc closes",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "helo wrld"
+        },
+        {
+          "do": "key",
+          "keys": "ContextMenu"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.7
+        },
+        {
+          "do": "key",
+          "keys": "End"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "menuitem",
+          "name": "Select all"
+        },
+        "caption": "Right-click menu on a text field: Cut, Copy, Paste, Select all"
+      }
+    },
+    {
+      "id": "SHELL-CONTEXT-ESC",
+      "rows": [
+        "SHELL-241"
+      ],
+      "title": "Context menu closes on Esc and returns focus to the field",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "text"
+        },
+        {
+          "do": "key",
+          "keys": "ContextMenu"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Esc closes the menu and focus returns to the composer"
+      }
+    },
+    {
+      "id": "SHELL-TOOLTIP-FOCUS",
+      "rows": [
+        "SHELL-244",
+        "SHELL-245",
+        "SHELL-246",
+        "SHELL-247"
+      ],
+      "title": "Tooltips on hover and on keyboard focus, hidden by Esc",
+      "setup": [],
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.4
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "LUCID Fleet - hub and agents"
+        },
+        "caption": "Hover tooltip on a toolbar control; Tab focus shows the same tip"
+      }
+    },
+    {
+      "id": "SHELL-POPOVER-MODEL",
+      "rows": [
+        "SHELL-277",
+        "SHELL-392",
+        "SHELL-171",
+        "SHELL-256",
+        "APPA-016"
+      ],
+      "title": "Anchored model popover with mode switch, closes on Esc",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "claude-opus-5-5"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Plan"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": 4,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "claude-opus-5-5"
+        },
+        "caption": "Model badge popover anchors under the title bar; Agent, Ask, Plan modes"
+      }
+    },
+    {
+      "id": "SHELL-POPOVER-OUTSIDE",
+      "rows": [
+        "SHELL-277"
+      ],
+      "title": "Popover closes on outside click",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "claude-opus-5-5"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Conversation"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Conversation"
+        },
+        "caption": "Clicking outside closes the popover"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-RIGHT",
+      "rows": [
+        "SHELL-208",
+        "SHELL-209",
+        "SHELL-226",
+        "APPA-033"
+      ],
+      "title": "Ask Lucid opens docked right with position buttons",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Dock right"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dock right"
+        },
+        "caption": "Ask Lucid docked right: Dock right, Dock bottom and Float header buttons"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-BOTTOM",
+      "rows": [
+        "SHELL-208",
+        "SHELL-211"
+      ],
+      "title": "Ask Lucid docks to the bottom",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dock bottom"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Dock bottom"
+        },
+        "caption": "Dock bottom: full width panel pushes the page up"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-FLOAT",
+      "rows": [
+        "SHELL-208",
+        "SHELL-212",
+        "SHELL-213",
+        "SHELL-221"
+      ],
+      "title": "Float mode, moved and resized with Alt+Arrow",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Float"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Alt+ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "Alt+ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "Alt+ArrowLeft"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Alt+Shift+ArrowRight"
+        },
+        {
+          "do": "key",
+          "keys": "Alt+Shift+ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Float"
+        },
+        "caption": "Float: free panel above the composer, moved and resized by keys"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-MINIMIZE",
+      "rows": [
+        "SHELL-223",
+        "SHELL-224",
+        "SHELL-226"
+      ],
+      "title": "Minimize Ask Lucid to its pill, then restore it",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize",
+            "nth": 1
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Restore Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Close Ask Lucid"
+        },
+        "caption": "Minimize collapses the panel to an edge pill; the pill restores it"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-CLOSE",
+      "rows": [
+        "SHELL-225",
+        "SHELL-222",
+        "SHELL-226"
+      ],
+      "title": "Close Ask Lucid with X, reopen, close with Esc",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.6
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.6
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Ask Lucid"
+        },
+        "caption": "Ask Lucid closes with X or Esc and slides away"
+      }
+    },
+    {
+      "id": "SHELL-DOCK-RESIZE-KEY",
+      "rows": [
+        "SHELL-220",
+        "SHELL-218"
+      ],
+      "title": "Dock edge separator resizes with arrow keys",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "separator",
+            "name": "Resize Ask Lucid"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowLeft"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowLeft"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Shift+ArrowLeft"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "separator",
+          "name": "Resize Ask Lucid"
+        },
+        "caption": "Arrow keys on the Resize Ask Lucid separator widen the dock"
+      }
+    },
+    {
+      "id": "SHELL-THEME-CARD",
+      "rows": [
+        "SHELL-321",
+        "SHELL-322",
+        "SHELL-330",
+        "SHELL-335",
+        "APPB-151",
+        "APPB-152",
+        "APPA-003"
+      ],
+      "title": "Settings Theme card: Match system, Dark and Light swatch tiles",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Match system"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Lucid Dark"
+        },
+        "caption": "Theme card lists Match system plus Dark and Light themes"
+      }
+    },
+    {
+      "id": "SHELL-THEME-SWITCH",
+      "rows": [
+        "SHELL-323",
+        "SHELL-324",
+        "SHELL-325",
+        "SHELL-326",
+        "SHELL-327",
+        "SHELL-328",
+        "SHELL-329",
+        "SHELL-331",
+        "APPB-153",
+        "APPA-002",
+        "APPA-005"
+      ],
+      "title": "Pick each theme tile; the app repaints instantly",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Midnight"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Slate"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ember"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "High Contrast"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lucid Light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Paper"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lucid Dark"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        }
+      ],
+      "still_at": 11,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Lucid Dark"
+        },
+        "caption": "Each theme tile applies instantly across the app"
+      }
+    },
+    {
+      "id": "SHELL-THEME-SYSTEM",
+      "rows": [
+        "SHELL-322",
+        "APPA-004"
+      ],
+      "title": "Match system follows the OS scheme",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lucid Light"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Match system"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Match system"
+        },
+        "caption": "Match system follows the OS light or dark setting"
+      }
+    },
+    {
+      "id": "SHELL-SPECIAL-DROPDOWN",
+      "rows": [
+        "SHELL-336",
+        "SHELL-337",
+        "SHELL-338",
+        "SHELL-339",
+        "SHELL-340",
+        "SHELL-341",
+        "SHELL-342",
+        "SHELL-343",
+        "SHELL-344",
+        "SHELL-345",
+        "SHELL-346",
+        "SHELL-347",
+        "SHELL-348",
+        "SHELL-349",
+        "SHELL-350",
+        "SHELL-351",
+        "SHELL-352",
+        "SHELL-353",
+        "SHELL-354",
+        "SHELL-355",
+        "SHELL-356",
+        "SHELL-357",
+        "SHELL-358",
+        "SHELL-359",
+        "SHELL-360",
+        "SHELL-363",
+        "APPB-158",
+        "APPB-159"
+      ],
+      "title": "Special themes dropdown lists every holiday and event, arrow keys step through",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Your theme"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.35
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "listbox",
+          "name": "Special themes"
+        },
+        "caption": "Special themes dropdown: Holiday and Event options, Arrow keys move"
+      }
+    },
+    {
+      "id": "SHELL-SPECIAL-FOLLOW",
+      "rows": [
+        "SHELL-336",
+        "SHELL-337",
+        "SHELL-362",
+        "APPB-156",
+        "APPB-157",
+        "APPA-007"
+      ],
+      "title": "Follow the calendar checkbox switches to the active holiday theme",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Change with U.S. holidays and events"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Change with U.S. holidays and events"
+        },
+        "caption": "Follow the U.S. holiday calendar; status line names today or the next season"
+      }
+    },
+    {
+      "id": "SHELL-WORKING-STATUS",
+      "rows": [
+        "SHELL-375",
+        "SHELL-376",
+        "SHELL-377",
+        "SHELL-378",
+        "APPB-142",
+        "APPB-143",
+        "APPB-144"
+      ],
+      "title": "Working status card: detail level, estimate and progress ring",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Working status"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show a time estimate"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show a progress ring"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Show a progress ring"
+        },
+        "caption": "Working status card: detail level, time estimate and progress ring"
+      }
+    },
+    {
+      "id": "SHELL-PROFILE-ROLE",
+      "rows": [
+        "SHELL-288",
+        "SHELL-299",
+        "SHELL-286",
+        "APPB-046",
+        "APPB-047"
+      ],
+      "title": "Settings Profile card: role chips and the Take the tour link",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security engineer"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Take the tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Take the tour"
+        },
+        "caption": "Profile role chips (Developer to LUCID Agent) and the Take the tour link"
+      }
+    },
+    {
+      "id": "SHELL-FLEET-GENIE",
+      "rows": [
+        "SHELL-229",
+        "SHELL-230",
+        "APPA-460"
+      ],
+      "title": "Fleet panel minimizes to its status-bar pill and grows back",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Minimize to pill"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Restore the fleet panel"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "LUCID Fleet - hub and agents"
+        },
+        "caption": "Fleet dock minimizes to its pill and restores"
+      }
+    },
+    {
+      "id": "SHELL-PERF-CHIP",
+      "rows": [
+        "SHELL-369",
+        "SHELL-370"
+      ],
+      "title": "Knowledge graph performance chip cycles modes with a toast",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Auto"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Full"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          1215,
+          52,
+          108,
+          26
+        ],
+        "caption": "Performance chip cycles auto, full, reduced, minimal and shows a toast"
+      }
+    },
+    {
+      "id": "SHELL-STAGE-ENTER",
+      "rows": [
+        "SHELL-269",
+        "SHELL-316",
+        "APPA-034"
+      ],
+      "title": "Palette enters the immersive stage",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "immersive stage"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Immersive LUCID Agent stage entered from the palette"
+      }
+    },
+    {
+      "id": "SHELL-TOAST-STACK",
+      "rows": [
+        "SHELL-278",
+        "SHELL-279",
+        "SHELL-280",
+        "SHELL-281",
+        "SHELL-282",
+        "SHELL-283",
+        "SHELL-284",
+        "SHELL-285"
+      ],
+      "title": "Toasts stack collapsed, fan out on hover, cap at five, dismiss on X",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "unsent draft"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Stay",
+            "nth": 0
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification",
+            "nth": 0
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Stay",
+          "nth": 0
+        },
+        "caption": "Toasts stack with older ones peeking behind; hover fans them out; max five alive"
+      }
+    },
+    {
+      "id": "SHELL-FOLDER-BROWSE",
+      "rows": [
+        "SHELL-072",
+        "SHELL-120",
+        "SHELL-192"
+      ],
+      "title": "Browse opens the in-app folder browser when no native dialog exists",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Workspace"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Browse"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Browse"
+        },
+        "caption": "Folder choice falls back to the in-app folder browser in the browser build"
+      }
+    },
+    {
+      "id": "SHELL-SPECIAL-HALLOWEEN",
+      "rows": [
+        "SHELL-340",
+        "SHELL-357",
+        "SHELL-361",
+        "SHELL-366",
+        "SHELL-368",
+        "SHELL-332",
+        "APPA-006",
+        "APPB-154",
+        "APPB-155",
+        "APPB-162",
+        "APPA-088"
+      ],
+      "title": "Pin Halloween; palette and backdrop repaint over the base theme",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Your theme"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Your theme"
+        },
+        "caption": "Pinned Halloween paints its palette and backdrop over the base theme"
+      }
+    },
+    {
+      "id": "SHELL-SPECIAL-CHRISTMAS",
+      "rows": [
+        "SHELL-360",
+        "SHELL-361",
+        "SHELL-366",
+        "SHELL-368"
+      ],
+      "title": "Pin Christmas; snow backdrop behind the chat",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Your theme"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Settings"
+        },
+        "caption": "Pinned Christmas theme with its backdrop behind the chat"
+      }
+    },
+    {
+      "id": "SHELL-SPECIAL-BACKDROP",
+      "rows": [
+        "SHELL-364",
+        "SHELL-365",
+        "APPB-160",
+        "APPB-161"
+      ],
+      "title": "Backdrop and Show it selects under Special themes",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Theme 7 themes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Your theme"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Backdrop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Show it"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "Show it"
+        },
+        "caption": "Backdrop scene and Show it choices for the special theme"
+      }
+    },
+    {
+      "id": "SHELL-BOOT-CINEMATIC",
+      "rows": [
+        "SHELL-315",
+        "SHELL-316"
+      ],
+      "title": "Boot cinematic plays on launch for the LUCID Agent role",
+      "setup": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Boot cinematic: glyph rain, LUCID word, status lines, then the stage"
+      }
+    },
+    {
+      "id": "SHELL-BOOT-SKIP",
+      "rows": [
+        "SHELL-317"
+      ],
+      "title": "Boot cinematic skip button and Esc",
+      "setup": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Esc skips the boot cinematic"
+      }
+    }
+  ]
+}

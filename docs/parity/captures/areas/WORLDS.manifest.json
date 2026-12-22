@@ -1,0 +1,1214 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "WORLDS-KGW-OPEN",
+      "rows": [
+        "WORLDS-0001",
+        "WORLDS-0002",
+        "WORLDS-0027",
+        "WORLDS-0028",
+        "WORLDS-0029",
+        "WORLDS-0036",
+        "WORLDS-0037",
+        "WORLDS-0041"
+      ],
+      "title": "Knowledge World opens from the Knowledge panel, picture tour shows by itself",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Tour dialog",
+          "selector": ".kgw-tour"
+        },
+        "caption": "World overlay opens and the picture tour greets a new user"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-GROVE",
+      "rows": [
+        "WORLDS-0031",
+        "WORLDS-0032",
+        "WORLDS-0034",
+        "WORLDS-0035",
+        "WORLDS-0038",
+        "WORLDS-0039",
+        "WORLDS-1286"
+      ],
+      "title": "Grove mode with the header controls",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Grove"
+        },
+        "caption": "Grove mode: header with census, avatar, points, chest, tour, view"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-CABIN",
+      "rows": [
+        "WORLDS-0032",
+        "WORLDS-0033"
+      ],
+      "title": "Cabin mode",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Cabin"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Cabin"
+        },
+        "caption": "Cabin mode: inside the cabin"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-VIEWMENU",
+      "rows": [
+        "WORLDS-0038",
+        "WORLDS-0092",
+        "WORLDS-0093",
+        "WORLDS-0094",
+        "WORLDS-0095",
+        "WORLDS-0096",
+        "WORLDS-0097",
+        "WORLDS-0098",
+        "WORLDS-0099",
+        "WORLDS-0100",
+        "WORLDS-0101",
+        "WORLDS-1253",
+        "WORLDS-1254",
+        "WORLDS-1255",
+        "WORLDS-1256",
+        "WORLDS-1257",
+        "WORLDS-1258",
+        "WORLDS-1259",
+        "WORLDS-1260",
+        "WORLDS-1262"
+      ],
+      "title": "View menu with leaf glow, veins, cabin and time of day",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "Leaf glow",
+          "selector": ".kgw-vmenu"
+        },
+        "caption": "View menu: glow color, flow, cabin style, time of day"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-DAY",
+      "rows": [
+        "WORLDS-0097",
+        "WORLDS-0893",
+        "WORLDS-1262",
+        "WORLDS-0262"
+      ],
+      "title": "Time of day set to Day from the View menu",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Day"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Day"
+        },
+        "caption": "Day: the grove in daylight"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-ISLAND",
+      "rows": [
+        "WORLDS-0096",
+        "WORLDS-0267",
+        "WORLDS-0274",
+        "WORLDS-0354",
+        "WORLDS-1255"
+      ],
+      "title": "Island beach house cabin style",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Island beach house"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Island beach house"
+        },
+        "caption": "Island style rebuilds the world on a beach"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-AVATAR",
+      "rows": [
+        "WORLDS-0034",
+        "WORLDS-0081",
+        "WORLDS-0082",
+        "WORLDS-0084",
+        "WORLDS-0086",
+        "WORLDS-0087",
+        "WORLDS-0088",
+        "WORLDS-0089",
+        "WORLDS-0090",
+        "WORLDS-1261",
+        "WORLDS-1264"
+      ],
+      "title": "Avatar menu",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Mini Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Mini Lucid"
+        },
+        "caption": "Avatar menu: walk-as list and look"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-CHEST",
+      "rows": [
+        "WORLDS-0035",
+        "WORLDS-0069",
+        "WORLDS-0072"
+      ],
+      "title": "Chest of Wonders panel",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Chest"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "complementary",
+          "name": "Chest of Wonders",
+          "selector": "[data-kgw-chestpanel]"
+        },
+        "caption": "Chest of Wonders panel with filter chips"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-POINTS",
+      "rows": [
+        "WORLDS-1286",
+        "WORLDS-1289"
+      ],
+      "title": "Points chip opens the Tiers dialog",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deckhand"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Deckhand"
+        },
+        "caption": "Points chip opens the Tiers dialog"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-TOUR",
+      "rows": [
+        "WORLDS-0036",
+        "WORLDS-1300",
+        "WORLDS-1301",
+        "WORLDS-1303",
+        "WORLDS-1304",
+        "WORLDS-1306",
+        "WORLDS-1307",
+        "WORLDS-1309",
+        "WORLDS-1310"
+      ],
+      "title": "Tour button opens the picture tour, Next steps through pictures",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Tour"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next picture"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Next picture"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Next picture"
+        },
+        "caption": "Picture tour stepping to the third picture"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-CLOSE",
+      "rows": [
+        "WORLDS-0039",
+        "WORLDS-0040"
+      ],
+      "title": "Close returns to the Knowledge graph",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close Knowledge World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "World"
+        },
+        "caption": "Closing the world returns to the Knowledge panel"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-ESC",
+      "rows": [
+        "WORLDS-0039"
+      ],
+      "title": "Esc closes the world",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "World"
+        },
+        "caption": "Esc closes the world"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-DEMO",
+      "rows": [
+        "WORLDS-0030",
+        "WORLDS-0031",
+        "WORLDS-1265",
+        "WORLDS-0342"
+      ],
+      "title": "Sample grove with the DEMO badge",
+      "setup": [],
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/?kgwDemo=1"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "DEMO badge",
+          "selector": "[data-kgw-demo]"
+        },
+        "caption": "?kgwDemo=1 grows the 140-node sample grove"
+      }
+    },
+    {
+      "id": "WORLDS-KGW-STORE",
+      "rows": [
+        "WORLDS-0004",
+        "WORLDS-0084"
+      ],
+      "title": "Avatar menu Get more worlds opens the Plugins drawer",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Mini Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Get more worlds"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Plugins"
+        },
+        "caption": "Get more worlds opens the Plugins drawer"
+      }
+    },
+    {
+      "id": "WORLDS-AW-MENU",
+      "rows": [
+        "WORLDS-0023",
+        "WORLDS-0025"
+      ],
+      "title": "Visualize Worlds menu lists installed worlds",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Worlds"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Worlds"
+        },
+        "caption": "Visualize Worlds menu"
+      }
+    },
+    {
+      "id": "WORLDS-SET-FLOATING",
+      "rows": [
+        "WORLDS-0021"
+      ],
+      "title": "Settings Floating Agents",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Floating Agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Suggest ideas after each turn",
+          "selector": "#buddyAuto"
+        },
+        "caption": "Settings: Floating Agents toggles"
+      }
+    },
+    {
+      "id": "WORLDS-ASKS",
+      "rows": [
+        "WORLDS-0003",
+        "WORLDS-1140",
+        "WORLDS-1141",
+        "WORLDS-1142",
+        "WORLDS-1152",
+        "WORLDS-1153",
+        "WORLDS-1154"
+      ],
+      "title": "Agent ask floats in the Knowledge World",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "World"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close the tour"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Allow once"
+        },
+        "caption": "The ask appears in the world corner and can be answered there"
+      }
+    }
+  ]
+}

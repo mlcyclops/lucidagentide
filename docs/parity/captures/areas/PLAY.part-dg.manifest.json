@@ -1,0 +1,2413 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "PLAY-DECKGUARD-TITLE",
+      "rows": [
+        "PLAY-001",
+        "PLAY-002",
+        "PLAY-003",
+        "PLAY-005",
+        "APPA-045",
+        "APPA-148",
+        "APPA-156",
+        "APPA-162",
+        "APPA-164",
+        "APPA-165",
+        "APPA-170",
+        "APPA-178",
+        "PLAY-016"
+      ],
+      "title": "Preview More > Games > Deck Guard: Swarm Break opens its title screen in the Preview panel",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck Guard title: threat guide and Scramble over the autopilot demo"
+      }
+    },
+    {
+      "id": "PLAY-DECKGUARD-PLAY",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-017",
+        "PLAY-018",
+        "PLAY-026",
+        "PLAY-027",
+        "PLAY-028",
+        "PLAY-029",
+        "PLAY-030",
+        "PLAY-031",
+        "PLAY-032",
+        "PLAY-033",
+        "PLAY-038",
+        "PLAY-039",
+        "PLAY-040",
+        "PLAY-871",
+        "PLAY-883"
+      ],
+      "title": "Deck Guard: Enter scrambles a run; the jet follows the pointer, guns fire and swarms split",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 7
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck Guard run: HUD chips, goal chip, Aegis charge, Raider swarm and carrier deck"
+      }
+    },
+    {
+      "id": "PLAY-DECKGUARD-PAUSE",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-021",
+        "PLAY-022",
+        "PLAY-023",
+        "PLAY-024",
+        "PLAY-032",
+        "PLAY-033",
+        "PLAY-034",
+        "PLAY-038",
+        "PLAY-039",
+        "PLAY-048",
+        "PLAY-049",
+        "PLAY-871"
+      ],
+      "title": "Deck Guard: M and N toggle music and sound, P pauses, Esc resumes, R restarts from pause",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "n"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 6,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck Guard pause screen: wave, stats, mission ladder, Resume and New run"
+      }
+    },
+    {
+      "id": "PLAY-DECKGUARD-BLUR",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-025",
+        "PLAY-050"
+      ],
+      "title": "Deck Guard pauses itself when focus leaves the game",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Clicking the composer takes focus from the game and it pauses"
+      }
+    },
+    {
+      "id": "PLAY-DECKGUARD-COMPACT",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-052",
+        "APPA-152"
+      ],
+      "title": "Deck Guard field height follows the Preview size (phone landscape and portrait)",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Device"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Phone (Landscape)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Phone (Landscape)",
+            "selector": "#prevDevice"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Phone (Portrait)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 4,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck Guard relayouts for a short phone-landscape Preview"
+      }
+    },
+    {
+      "id": "PLAY-DECKGUARD-MIDRUN",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-020",
+        "PLAY-030",
+        "PLAY-034",
+        "PLAY-038",
+        "PLAY-039",
+        "PLAY-042",
+        "PLAY-044",
+        "PLAY-047",
+        "PLAY-048",
+        "PLAY-049",
+        "PLAY-881"
+      ],
+      "title": "Deck Guard after 90 s of play: E fires the Aegis net, P shows mission progress",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 90
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "e"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": 2,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck Guard mid-run: E fires the Aegis net, a mission completes with its reward"
+      }
+    },
+    {
+      "id": "PLAY-DECKGUARD-LATEWAVE",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-038",
+        "PLAY-039",
+        "PLAY-040",
+        "PLAY-041",
+        "PLAY-042",
+        "PLAY-871",
+        "PLAY-876",
+        "PLAY-877",
+        "PLAY-878"
+      ],
+      "title": "Deck Guard after 150 s of play: later waves, missiles and motherships",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Swarm Break"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 150
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 18
+        }
+      ],
+      "still_at": 0,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck Guard wave 6: wreck field, Aegis ready (GO), split and shield-down hits"
+      }
+    },
+    {
+      "id": "PLAY-DECKHALLS-TITLE",
+      "rows": [
+        "PLAY-001",
+        "PLAY-002",
+        "PLAY-003",
+        "PLAY-005",
+        "APPA-045",
+        "APPA-148",
+        "APPA-156",
+        "APPA-162",
+        "APPA-164",
+        "APPA-165",
+        "APPA-170",
+        "APPA-178",
+        "PLAY-053",
+        "PLAY-054",
+        "PLAY-055",
+        "PLAY-056",
+        "PLAY-057",
+        "PLAY-063",
+        "PLAY-064"
+      ],
+      "title": "Preview More > Games > Deck Guard: Deck the Halls opens its title screen",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Deck the Halls"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck the Halls title: how-to, Elf Rank, missions, Scramble and nav"
+      }
+    },
+    {
+      "id": "PLAY-DECKHALLS-PLAY",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-066",
+        "PLAY-072",
+        "PLAY-074",
+        "PLAY-075",
+        "PLAY-079",
+        "PLAY-080",
+        "PLAY-081",
+        "PLAY-082",
+        "PLAY-083",
+        "PLAY-085",
+        "PLAY-087",
+        "PLAY-088",
+        "PLAY-093",
+        "PLAY-098",
+        "PLAY-892",
+        "PLAY-893"
+      ],
+      "title": "Deck the Halls: Enter scrambles wave 1; M and N toggle sound and music; the wave ends in a Workshop gift pick",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Deck the Halls"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "n"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 9
+        }
+      ],
+      "still_at": 7,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck the Halls run: HUD chips, Christmas Spirit meter and first-run tip"
+      }
+    },
+    {
+      "id": "PLAY-DECKHALLS-PAUSE",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-063",
+        "PLAY-073",
+        "PLAY-076",
+        "PLAY-097",
+        "PLAY-099",
+        "PLAY-101"
+      ],
+      "title": "Deck the Halls: P pauses, Esc resumes, R restarts the run",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Deck the Halls"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 2,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck the Halls pause: stats, gifts, mission ladder and missions"
+      }
+    },
+    {
+      "id": "PLAY-DECKHALLS-BLUR",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-078"
+      ],
+      "title": "Deck the Halls pauses itself when focus leaves the game",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Deck the Halls"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Clicking the composer takes focus from the game and it pauses"
+      }
+    },
+    {
+      "id": "PLAY-DECKHALLS-GIFT",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-071",
+        "PLAY-081",
+        "PLAY-085",
+        "PLAY-087",
+        "PLAY-088",
+        "PLAY-094",
+        "PLAY-097",
+        "PLAY-098",
+        "PLAY-889",
+        "PLAY-890",
+        "PLAY-892",
+        "PLAY-893"
+      ],
+      "title": "Deck the Halls Workshop gift after wave 1: arrows move the pick, Enter takes it; wave 2 and the tinsel net",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Deck the Halls"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 25
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "ArrowRight"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        },
+        {
+          "do": "key",
+          "keys": "e"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": 0,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck the Halls Workshop gift: three upgrade cards after a cleared wave"
+      }
+    },
+    {
+      "id": "PLAY-DECKHALLS-LATEWAVE",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-083",
+        "PLAY-084",
+        "PLAY-087",
+        "PLAY-088",
+        "PLAY-089",
+        "PLAY-090",
+        "PLAY-091",
+        "PLAY-092",
+        "PLAY-094",
+        "PLAY-887",
+        "PLAY-889",
+        "PLAY-890",
+        "PLAY-892",
+        "PLAY-895",
+        "PLAY-900",
+        "PLAY-902"
+      ],
+      "title": "Deck the Halls after about 3 minutes of play (gifts taken with 1): later waves",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Deck Guard: Deck the Halls"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "key",
+          "keys": "1"
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 18
+        }
+      ],
+      "still_at": 0,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Deck the Halls wave 8: Yuletide Overdrive and SLEIGH DOWN! +10,000"
+      }
+    },
+    {
+      "id": "PLAY-BRICK-TITLE",
+      "rows": [
+        "PLAY-001",
+        "PLAY-002",
+        "PLAY-003",
+        "PLAY-005",
+        "APPA-045",
+        "APPA-148",
+        "APPA-156",
+        "APPA-162",
+        "APPA-164",
+        "APPA-165",
+        "APPA-170",
+        "APPA-178",
+        "PLAY-385",
+        "PLAY-386"
+      ],
+      "title": "Preview More > Games > Brick Brigade: Rescue Run opens its title screen",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Brick Brigade: Rescue Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Brick Brigade title: troop art, branch powers, Deploy and key legend"
+      }
+    },
+    {
+      "id": "PLAY-BRICK-PLAY",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-387",
+        "PLAY-388",
+        "PLAY-389",
+        "PLAY-390",
+        "PLAY-391",
+        "PLAY-392",
+        "PLAY-393",
+        "PLAY-394",
+        "PLAY-397",
+        "PLAY-402",
+        "PLAY-403",
+        "PLAY-404",
+        "PLAY-405",
+        "PLAY-406",
+        "PLAY-407",
+        "PLAY-408",
+        "PLAY-409",
+        "PLAY-410",
+        "PLAY-579",
+        "PLAY-853",
+        "PLAY-855",
+        "PLAY-858"
+      ],
+      "title": "Brick Brigade: Enter deploys, Space launches the ball, bricks break and free their supplies",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Brick Brigade: Rescue Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Brick Brigade run: HUD chips, goal chip, wave banner and launch hint"
+      }
+    },
+    {
+      "id": "PLAY-BRICK-PAUSE",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-392",
+        "PLAY-393",
+        "PLAY-394",
+        "PLAY-416",
+        "PLAY-423",
+        "PLAY-424",
+        "PLAY-859"
+      ],
+      "title": "Brick Brigade: M and N toggle music and sound, P pauses, Esc resumes, R restarts",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Brick Brigade: Rescue Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "m"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "n"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "p"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "r"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 6,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Brick Brigade pause: wave, stats grid, mission ladder, Resume and New run"
+      }
+    },
+    {
+      "id": "PLAY-BRICK-BLUR",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-422",
+        "PLAY-425",
+        "PLAY-577",
+        "PLAY-854",
+        "PLAY-859"
+      ],
+      "title": "Brick Brigade pauses itself when focus leaves the game",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Brick Brigade: Rescue Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Clicking the composer takes focus from the game and it pauses"
+      }
+    },
+    {
+      "id": "PLAY-BRICK-GAMEOVER",
+      "rows": [
+        "PLAY-003",
+        "APPA-148",
+        "APPA-178",
+        "PLAY-426",
+        "PLAY-579",
+        "PLAY-859"
+      ],
+      "title": "Brick Brigade: losing the last ball shows OUT OF LIVES; Enter redeploys",
+      "live": "The game runs inside the sandboxed Preview iframe (opaque origin); the virtual clock cannot step it, so a frame-stepped take shows a frozen black canvas",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Preview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "#prevMoreBtn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Games"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Brick Brigade: Rescue Run"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "document",
+            "name": "Your app preview",
+            "selector": "#prevFrame"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "key",
+          "keys": "Space"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        }
+      ],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": 0,
+      "annotate": {
+        "target": {
+          "role": "document",
+          "name": "Your app preview",
+          "selector": "#prevFrame"
+        },
+        "caption": "Brick Brigade game over: OUT OF LIVES, stats, ladder and Redeploy"
+      }
+    }
+  ]
+}
