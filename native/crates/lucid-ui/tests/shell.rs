@@ -66,17 +66,16 @@ fn settings_overlay_covers_main_and_esc_closes() {
     );
     let report = audit_harness(&h);
     assert!(report.is_clean(), "overlay: {report:?}");
-    let mut h2 = h;
-    h2.snapshot_options(
+    h.snapshot_options(
         "SHELL-skeleton-settings-overlay",
         &SnapshotOptions::new().output_path(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../docs/parity/evidence"
         )),
     );
-    h2.key_press(egui::Key::Escape);
-    h2.run();
-    assert_eq!(h2.state().nav(), Nav::Main(AreaId::Chat));
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(h.state().nav(), Nav::Main(AreaId::Chat));
 }
 
 #[test]

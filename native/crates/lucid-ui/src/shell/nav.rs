@@ -13,7 +13,7 @@ use crate::areas::AreaId;
     reason = "main view or one overlay, nothing else"
 )]
 pub enum Nav {
-    /// `0` fills the main area.
+    /// The area filling the main area.
     Main(AreaId),
     /// `top` is open as an overlay over `under` (ADR-0615 asides).
     Overlay {

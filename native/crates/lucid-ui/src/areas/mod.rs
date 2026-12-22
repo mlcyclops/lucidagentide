@@ -11,7 +11,7 @@
 //! `ide` is declared by its own branch (PR #931), which adds `pub mod ide;` here. Until then
 //! [`create`] shows [`NotPorted`] for [`AreaId::Ide`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 
 use egui::{RichText, Ui};
@@ -261,21 +261,22 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
     }
 }
 
-/// What the shell hands an area each frame: the theme, toasts and the engine.
+/// What the shell hands an area each frame: the theme, requests to the shell (toasts,
+/// navigation) and the engine.
 #[derive(Debug)]
 pub struct AreaCtx<'a> {
     palette: &'static Palette,
-    toasts: &'a ToastQueue,
+    requests: &'a Requests,
     engine: &'a dyn Engine,
 }
 
 impl<'a> AreaCtx<'a> {
-    /// A context over the given theme, toast queue and engine (the shell builds one per frame;
-    /// area tests build their own).
-    pub fn new(palette: &'static Palette, toasts: &'a ToastQueue, engine: &'a dyn Engine) -> Self {
+    /// A context over the given theme, request queue and engine (the shell builds one per frame;
+    /// area tests build their own and read the [`Requests`] back).
+    pub fn new(palette: &'static Palette, requests: &'a Requests, engine: &'a dyn Engine) -> Self {
         Self {
             palette,
-            toasts,
+            requests,
             engine,
         }
     }
@@ -287,7 +288,13 @@ impl<'a> AreaCtx<'a> {
 
     /// Shows a toast after this frame.
     pub fn toast(&self, opts: ToastOpts) {
-        self.toasts.push(opts);
+        self.requests.toasts.borrow_mut().push(opts);
+    }
+
+    /// Opens `id` after this frame, as a rail press on it would (an overlay area opens over the
+    /// main area). The last request of a frame wins.
+    pub fn open(&self, id: AreaId) {
+        self.requests.open.set(Some(id));
     }
 
     /// The engine handle for async calls.
@@ -296,19 +303,22 @@ impl<'a> AreaCtx<'a> {
     }
 }
 
-/// Toasts raised during a frame, shown by the shell when the frame ends.
+/// What areas asked of the shell during a frame, acted on when the frame ends.
 #[derive(Debug, Default)]
-pub struct ToastQueue(RefCell<Vec<ToastOpts>>);
+pub struct Requests {
+    toasts: RefCell<Vec<ToastOpts>>,
+    open: Cell<Option<AreaId>>,
+}
 
-impl ToastQueue {
-    /// Queues a toast.
-    pub fn push(&self, opts: ToastOpts) {
-        self.0.borrow_mut().push(opts);
+impl Requests {
+    /// Takes every queued toast, oldest first.
+    pub fn take_toasts(&self) -> Vec<ToastOpts> {
+        self.toasts.take()
     }
 
-    /// Takes every queued toast, oldest first.
-    pub fn drain(&self) -> Vec<ToastOpts> {
-        self.0.take()
+    /// Takes the area to open, if one was asked for.
+    pub fn take_open(&self) -> Option<AreaId> {
+        self.open.take()
     }
 }
 
@@ -364,7 +374,8 @@ impl EngineCall {
 pub enum EngineError {
     /// No engine is running (the Rust app does not start one yet).
     NotStarted,
-    /// The engine answered with an error, or the call did not complete.
+    /// The engine answered with an error, or the call did not complete. The text is shown to
+    /// the user: a short status message, never a raw response body or a credential.
     Failed(String),
 }
 
@@ -385,8 +396,10 @@ pub type EngineReply = Box<dyn FnOnce(Result<String, EngineError>) + Send>;
 /// A handle for async engine calls. `lucid-api` (PR #929) implements it later; the window uses
 /// [`NoEngine`] until the engine start seam in `lucid-app` is wired.
 pub trait Engine: fmt::Debug {
-    /// Starts `call` and returns at once; `reply` runs when it completes. An implementation that
-    /// replies from another thread also requests an egui repaint.
+    /// Starts `call` and returns at once; `reply` runs when it completes, possibly before `call`
+    /// returns ([`NoEngine`] does). An implementation that replies from another thread also
+    /// requests an egui repaint. `reply` is `Send + 'static`, so an area lands the result through
+    /// a channel or an `Arc<Mutex<_>>` it reads on a later frame.
     fn call(&self, call: EngineCall, reply: EngineReply);
 
     /// Whether an engine is running, for the status line.
@@ -507,13 +520,17 @@ mod tests {
     }
 
     #[test]
-    fn toast_queue_drains_in_order() {
-        let q = ToastQueue::default();
+    fn requests_drain_in_order_and_last_open_wins() {
+        let q = Requests::default();
         let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &NoEngine);
         ctx.toast(ToastOpts::new("a", ""));
         ctx.toast(ToastOpts::new("b", ""));
-        let titles: Vec<_> = q.drain().into_iter().map(|t| t.title).collect();
+        ctx.open(AreaId::Vault);
+        ctx.open(AreaId::Settings);
+        let titles: Vec<_> = q.take_toasts().into_iter().map(|t| t.title).collect();
         assert_eq!(titles, ["a", "b"]);
-        assert!(q.drain().is_empty(), "drain empties the queue");
+        assert!(q.take_toasts().is_empty(), "take empties the queue");
+        assert_eq!(q.take_open(), Some(AreaId::Settings));
+        assert_eq!(q.take_open(), None);
     }
 }

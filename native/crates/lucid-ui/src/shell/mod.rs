@@ -11,13 +11,13 @@ mod nav;
 pub use nav::Nav;
 
 use egui::{
-    Align, Button, CentralPanel, ComboBox, Id, Key, Layout, Modal, Panel, Rect, RichText,
-    ScrollArea, Ui, vec2,
+    Align, Button, CentralPanel, ComboBox, Id, Layout, Modal, Panel, Rect, RichText, ScrollArea,
+    Ui, vec2,
 };
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
 use lucid_ui_kit::widgets::{ToastStack, button, one_line_label};
 
-use crate::areas::{self, Area, AreaCtx, AreaId, Engine, ToastQueue};
+use crate::areas::{self, Area, AreaCtx, AreaId, Engine, Requests};
 
 /// The window title, `BUILD.displayName` of the Lucid Agent flavor (`desktop/build_flavor.ts`).
 pub const WINDOW_TITLE: &str = "Lucid Agent";
@@ -50,7 +50,7 @@ pub struct Shell {
     theme: &'static ThemeDef,
     applied: Option<&'static str>,
     toasts: ToastStack,
-    queue: ToastQueue,
+    requests: Requests,
     engine: Box<dyn Engine>,
     main_rect: Option<Rect>,
 }
@@ -64,7 +64,7 @@ impl Shell {
             theme: theme::resolve_theme(None, Scheme::Dark),
             applied: None,
             toasts: ToastStack::default(),
-            queue: ToastQueue::default(),
+            requests: Requests::default(),
             engine,
             main_rect: None,
         }
@@ -86,6 +86,8 @@ impl Shell {
     }
 
     /// Selects the theme `id`; an unknown id falls back to the default, as `resolveTheme` does.
+    /// `system` resolves to Lucid Dark: the OS scheme is not read yet (the settings unit owns it),
+    /// matching the kept `themeAttr` quirk.
     pub fn set_theme(&mut self, id: &str) {
         self.theme = theme::resolve_theme(Some(id), Scheme::Dark);
     }
@@ -106,9 +108,6 @@ impl Shell {
         if self.applied != Some(self.theme.id) {
             theme::apply(ui.ctx(), palette);
             self.applied = Some(self.theme.id);
-        }
-        if self.nav.main_covered() && ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.nav = self.nav.back();
         }
         let wide = usize::from(ui.available_width() >= WIDE_FROM);
 
@@ -135,11 +134,11 @@ impl Shell {
         let nav = self.nav;
         let Self {
             areas,
-            queue,
+            requests,
             engine,
             ..
         } = self;
-        let ctx = AreaCtx::new(palette, queue, engine.as_ref());
+        let ctx = AreaCtx::new(palette, requests, engine.as_ref());
         let main = &mut areas[slot(nav.main())];
         if nav.main() == AreaId::Chat {
             Panel::bottom("lucid-composer")
@@ -153,6 +152,8 @@ impl Shell {
         // An area hosting an `EmbeddedView` (Preview) places it in this rect.
         self.main_rect = (!nav.main_covered()).then_some(rect);
 
+        // The overlay is an egui `Modal`: Esc (when no popup is open) or a press outside it,
+        // the rail included, closes it.
         if let Some(top) = nav.overlay() {
             let width = (rect.width() * 0.8).max(MIN_SIZE[0] * 0.5);
             let resp = Modal::new(Id::unique("lucid-overlay")).show(ui.ctx(), |ui| {
@@ -166,7 +167,7 @@ impl Shell {
                         .inner
                     })
                     .inner;
-                let ctx = AreaCtx::new(palette, &self.queue, self.engine.as_ref());
+                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref());
                 self.areas[slot(top)].ui(ui, &ctx);
                 close
             });
@@ -175,7 +176,10 @@ impl Shell {
             }
         }
 
-        for t in self.queue.drain() {
+        if let Some(id) = self.requests.take_open() {
+            self.nav = self.nav.open(id);
+        }
+        for t in self.requests.take_toasts() {
             self.toasts.push(t);
         }
         self.toasts.show(ui.ctx(), palette);
@@ -191,13 +195,15 @@ impl Shell {
                     .truncate()
                     .selected_text(current.label)
                     .show_ui(ui, |ui| {
-                        for (_, defs) in theme::theme_groups() {
+                        for (i, (_, defs)) in theme::theme_groups().into_iter().enumerate() {
+                            if i > 0 {
+                                ui.separator();
+                            }
                             for d in defs {
                                 if ui.selectable_label(d.id == current.id, d.label).clicked() {
                                     self.theme = d;
                                 }
                             }
-                            ui.separator();
                         }
                     })
                     .response
