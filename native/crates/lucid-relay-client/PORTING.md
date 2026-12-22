@@ -35,7 +35,7 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
 |---|---|
 | `serde_json` (`preserve_order`) | JSON bodies and file shapes; key order must match `JSON.stringify` output the TS sends. |
 | `sha2` | `hash_relay_room_id` (SHA-256) and the RS256 digest. |
-| `rsa` (`sha2`) | RS256 signature verification of Firebase ID tokens (WebCrypto `RSASSA-PKCS1-v1_5` in the TS). |
+| `ring` | RS256 signature verification of Firebase ID tokens (WebCrypto `RSASSA-PKCS1-v1_5` in the TS). Replaces `rsa` (RUSTSEC-2023-0071). |
 | `aes-gcm`, `pbkdf2`, `hmac` | The PIN-encrypted Drive envelope: PBKDF2-HMAC-SHA256 (210000 iterations) then AES-256-GCM. |
 | `base64` | Standard and URL-safe base64 for the envelope and share links. |
 | `argon2` | Pairing token hashes; PHC strings interoperate with `Bun.password` (Argon2id, m=65536, t=2, p=1). |
@@ -61,6 +61,8 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
   fields; the TS keeps its original key order instead. Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns
   `Err(<io message>)` where the TS `#save` throws; none swallows a failed save. I/O error texts are Rust's, not Node's.
 - `cli_forwarder`: file contents are read as lossy UTF-8, like `readFileSync(..., "utf8")`.
+
+- `relay_auth` (deviation): `ring` verifies RS256 only for 2048 to 8192 bit keys; the TS (`importKey`/`verify`, `relay_auth.ts` ~165-180, no size check) also accepts smaller keys, so a 1024-bit JWK is accepted by TS and refused by Rust ("bad signature", fail-closed). Firebase signing keys are 2048-bit. Characterized in `tests/char_rsa_1024.rs`. A malformed key (for example an even modulus) is now also reported as "bad signature" rather than a JWK import error; both refuse.
 
 ## Kept bugs and ambiguities
 

@@ -13,7 +13,7 @@ aes-gcm = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 hmac = "0.12"
 base64 = "0.22"
-rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+ring = "0.17"
 argon2 = { version = "0.5", features = ["password-hash", "std"] }
 getrandom = "0.2"
 

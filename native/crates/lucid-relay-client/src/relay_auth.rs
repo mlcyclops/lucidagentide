@@ -3,15 +3,17 @@
 
 use crate::support::{Clock, Fetch, HttpRequest, js_number_from_str, js_trim, system_clock};
 use base64::Engine;
-use rsa::{BigUint, Pkcs1v15Sign, RsaPublicKey};
+use ring::signature::{RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt;
 
 /// Outcome of admitting a relay client: let it in with its identity, or refuse with a close code.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum AuthVerdict {
     /// The token verified and the user is entitled (premium, admin or allowlisted).
     Ok {
@@ -352,9 +354,12 @@ impl FirebaseVerifier {
             return Ok(refuse("unknown signing key"));
         };
         let key = import_jwk(&jwk)?;
-        let hashed = Sha256::digest(&jwt.signed_input);
         if key
-            .verify(Pkcs1v15Sign::new::<Sha256>(), &hashed, &jwt.signature)
+            .verify(
+                &RSA_PKCS1_2048_8192_SHA256,
+                &jwt.signed_input,
+                &jwt.signature,
+            )
             .is_err()
         {
             return Ok(refuse("bad signature"));
@@ -385,7 +390,7 @@ fn max_age_secs(cc: &str) -> Option<i64> {
 }
 
 /// WebCrypto-style JWK import for RSASSA-PKCS1-v1_5 / SHA-256 verification.
-fn import_jwk(jwk: &Value) -> Result<RsaPublicKey, String> {
+fn import_jwk(jwk: &Value) -> Result<RsaPublicKeyComponents<Vec<u8>>, String> {
     let s = |k: &str| jwk.get(k).and_then(Value::as_str);
     if s("kty") != Some("RSA") {
         return Err("invalid JWK: kty must be RSA".into());
@@ -407,13 +412,14 @@ fn import_jwk(jwk: &Value) -> Result<RsaPublicKey, String> {
     let b = |v: &str| {
         base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(v.trim_end_matches('='))
+            .map(|mut d| {
+                // ring wants a minimal big-endian integer: no leading zero bytes.
+                d.drain(..d.iter().take_while(|&&x| x == 0).count());
+                d
+            })
             .map_err(|e| e.to_string())
     };
-    RsaPublicKey::new(
-        BigUint::from_bytes_be(&b(n)?),
-        BigUint::from_bytes_be(&b(e)?),
-    )
-    .map_err(|e| e.to_string())
+    Ok(RsaPublicKeyComponents { n: b(n)?, e: b(e)? })
 }
 
 /// The broker's auth gate: the token verifier plus the optional per-user limits from env.
