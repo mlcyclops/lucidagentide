@@ -594,6 +594,7 @@ impl ThemeCard {
         // `pickTheme`: optimistic, the tile is on at once; the save is best effort (a cosmetic
         // setting never blocks on the network, and the original ignores a failed write).
         self.pref = Some(id.to_owned());
+        ctx.set_theme(id);
         let (after, off) = seasons::after_theme_pick(&self.season, self.day);
         if off.is_some() {
             // `pickTheme` removes the pin, and the calendar key whenever the result has it off.

@@ -6,6 +6,7 @@
 //! later frame, as the `Engine` contract asks. Replies are parsed with `serde_json`; a body that
 //! is not JSON is an error the card shows, never a silent default.
 
+use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{RichText, Spinner, Ui};
@@ -17,7 +18,7 @@ use crate::areas::{AreaCtx, EngineCall, EngineError};
 type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
 
 /// Where a read stands. Every card draws all four honestly.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub(super) enum Load {
     /// Not asked yet.
     #[default]
@@ -28,6 +29,19 @@ pub(super) enum Load {
     Ready(Value),
     /// The call failed or the body was not JSON; the text is safe to show.
     Failed(String),
+}
+
+// Replies can hold settings and keys (the developer switch answers with the whole config), so
+// no `Debug` here prints a reply body: only where the read or action stands.
+impl fmt::Debug for Load {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Idle => f.write_str("Idle"),
+            Self::Loading => f.write_str("Loading"),
+            Self::Ready(_) => f.write_str("Ready(..)"),
+            Self::Failed(why) => f.debug_tuple("Failed").field(why).finish(),
+        }
+    }
 }
 
 fn start(ctx: &AreaCtx<'_>, call: EngineCall) -> Slot {
@@ -55,7 +69,7 @@ fn take(slot: &Slot) -> Option<Load> {
 }
 
 /// One GET route a card reads, fetched the first time it is shown and again on [`Fetch::reload`].
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Fetch {
     path: &'static str,
     slot: Option<Slot>,
@@ -97,10 +111,26 @@ impl Fetch {
     }
 }
 
+impl fmt::Debug for Fetch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fetch")
+            .field("path", &self.path)
+            .field("pending", &self.slot.is_some())
+            .field("state", &self.state)
+            .finish()
+    }
+}
+
 /// A one-shot action (POST or DELETE). [`Call::poll`] returns its result once.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Call {
     slot: Option<Slot>,
+}
+
+impl fmt::Debug for Call {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Call").field("busy", &self.busy()).finish()
+    }
 }
 
 impl Call {
@@ -160,4 +190,20 @@ pub(super) fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
     v.get(key)
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Fetch, Load};
+
+    #[test]
+    fn debug_never_prints_a_reply_body() {
+        let mut f = Fetch::new("/api/config");
+        f.state = Load::Ready(json!({ "data": { "apiKey": "sk-live-123" } }));
+        let shown = format!("{f:?}");
+        assert!(!shown.contains("sk-live-123"), "{shown}");
+        assert!(shown.contains("/api/config"), "{shown}");
+    }
 }

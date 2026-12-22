@@ -30,6 +30,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
         load: Fetch::new(PATH),
         save: Call::default(),
         cur: None,
+        saved: None,
     })
 }
 
@@ -37,8 +38,11 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 struct Appearance {
     load: Fetch,
     save: Call,
-    /// The latest `data` the engine sent (the GET, then each save's reply).
+    /// What the card shows: the engine's `data`, with a mode change shown at once.
     cur: Option<Value>,
+    /// The latest `data` the engine sent (the GET, then each save's reply); a refused save goes
+    /// back to it.
+    saved: Option<Value>,
 }
 
 impl Appearance {
@@ -53,15 +57,19 @@ impl Appearance {
         match r {
             Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
                 self.cur = v.get("data").cloned();
+                self.saved.clone_from(&self.cur);
             }
-            _ => ctx.toast(
-                ToastOpts::new(
-                    "Couldn't update background",
-                    "The image may be too large - try one under ~9 MB.",
-                )
-                .tone(ToastTone::Warn)
-                .timeout(3600.0),
-            ),
+            _ => {
+                self.cur.clone_from(&self.saved);
+                ctx.toast(
+                    ToastOpts::new(
+                        "Couldn't update background",
+                        "The image may be too large - try one under ~9 MB.",
+                    )
+                    .tone(ToastTone::Warn)
+                    .timeout(3600.0),
+                );
+            }
         }
     }
 }
@@ -90,6 +98,7 @@ impl Card for Appearance {
             let load = self.load.poll(ctx);
             let Some(v) = ready(ui, load) else { return };
             self.cur = Some(v.get("data").cloned().unwrap_or(Value::Null));
+            self.saved.clone_from(&self.cur);
         }
         let cur = self.cur.clone().unwrap_or(Value::Null);
         let has_image = !s(&cur, "image").is_empty();

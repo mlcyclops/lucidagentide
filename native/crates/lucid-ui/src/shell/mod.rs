@@ -182,6 +182,9 @@ impl Shell {
         for t in self.requests.take_toasts() {
             self.toasts.push(t);
         }
+        if let Some(id) = self.requests.take_theme() {
+            self.set_theme(&id);
+        }
         for url in self.requests.take_external() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }

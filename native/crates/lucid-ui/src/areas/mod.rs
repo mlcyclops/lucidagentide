@@ -312,6 +312,11 @@ impl<'a> AreaCtx<'a> {
         Ok(())
     }
 
+    /// Switches the window to theme `id` after this frame (`applyTheme`); the last pick wins.
+    pub fn set_theme(&self, id: &str) {
+        self.requests.theme.replace(Some(id.to_owned()));
+    }
+
     /// The engine handle for async calls.
     pub fn engine(&self) -> &'a dyn Engine {
         self.engine
@@ -363,6 +368,7 @@ pub struct Requests {
     toasts: RefCell<Vec<ToastOpts>>,
     open: Cell<Option<AreaId>>,
     external: RefCell<Vec<String>>,
+    theme: RefCell<Option<String>>,
 }
 
 impl Requests {
@@ -379,6 +385,11 @@ impl Requests {
     /// Takes the checked http(s) URLs to open in the user's browser, oldest first.
     pub fn take_external(&self) -> Vec<String> {
         self.external.take()
+    }
+
+    /// Takes the theme id to switch to, if one was picked.
+    pub fn take_theme(&self) -> Option<String> {
+        self.theme.take()
     }
 }
 
