@@ -7011,6 +7011,366 @@
    {
     "input": "file://C:/x",
     "output": null
+   },
+   {
+    "input": "http://xn--zzé.localhost/",
+    "output": null
+   },
+   {
+    "input": "http://xn--é.localhost/",
+    "output": null
+   },
+   {
+    "input": "http://⒈.localhost/",
+    "output": null
+   },
+   {
+    "input": "http://ｌｏｃａｌｈｏｓｔ/",
+    "output": "localhost"
+   },
+   {
+    "input": "http://１２７.0.0.1/",
+    "output": "127.0.0.1"
+   },
+   {
+    "input": "http://１２７.０.０.１/",
+    "output": "127.0.0.1"
+   },
+   {
+    "input": "http://l­ocalhost/",
+    "output": "localhost"
+   },
+   {
+    "input": "http://local️host/",
+    "output": "localhost"
+   },
+   {
+    "input": "http://Ⅻ.example/",
+    "output": "xii.example"
+   },
+   {
+    "input": "http://LOCALHOST/",
+    "output": "localhost"
+   },
+   {
+    "input": "http://Local.LocalHost/",
+    "output": "local.localhost"
+   },
+   {
+    "input": "http://️-é.com/",
+    "output": "xn----bga.com"
+   },
+   {
+    "input": "http://a%C2%ADb.com/",
+    "output": "ab.com"
+   },
+   {
+    "input": "http://ａ.com/",
+    "output": "a.com"
+   },
+   {
+    "input": "http://xn--zź.localhost/",
+    "output": null
+   },
+   {
+    "input": "http://Ａ⒈.com/",
+    "output": null
+   },
+   {
+    "input": "http://É.localhost/",
+    "output": "xn--9ca.localhost"
+   },
+   {
+    "input": "http://ẞ.com/",
+    "output": "xn--zca.com"
+   },
+   {
+    "input": "http://Ⅰ.localhost/",
+    "output": "i.localhost"
+   },
+   {
+    "input": "http://².com/",
+    "output": "2.com"
+   },
+   {
+    "input": "http://℀.com/",
+    "output": null
+   },
+   {
+    "input": "http://ﬁ.com/",
+    "output": "fi.com"
+   },
+   {
+    "input": "http://。localhost/",
+    "output": ".localhost"
+   },
+   {
+    "input": "http://local。host/",
+    "output": "local.host"
+   },
+   {
+    "input": "http://localhost．/",
+    "output": "localhost."
+   },
+   {
+    "input": "http://​localhost/",
+    "output": "localhost"
+   },
+   {
+    "input": "http://⁠localhost/",
+    "output": "localhost"
+   },
+   {
+    "input": "http://᠎localhost/",
+    "output": "localhost"
+   },
+   {
+    "input": "http://󠀁.com/",
+    "output": null
+   },
+   {
+    "input": "http://﷐.com/",
+    "output": null
+   },
+   {
+    "input": "http://اİａ️.localhost/",
+    "output": null
+   },
+   {
+    "input": "http://１ا0.中ا中.Ⅻ9中/",
+    "output": null
+   },
+   {
+    "input": "http://️.-Á.-⒈b/",
+    "output": null
+   },
+   {
+    "input": "http://​.中­️.́ßé/",
+    "output": null
+   },
+   {
+    "input": "http://́/",
+    "output": null
+   },
+   {
+    "input": "http://xn--/",
+    "output": null
+   },
+   {
+    "input": "http://-.😀ab/",
+    "output": "-.xn--ab-mo82a"
+   },
+   {
+    "input": "http://é/",
+    "output": "xn--9ca"
+   },
+   {
+    "input": "http://-/",
+    "output": "-"
+   },
+   {
+    "input": "http://１.Ⅻ9😀/",
+    "output": "1.xn--xii9-y973c"
+   },
+   {
+    "input": "http://é.xn--a​/",
+    "output": null
+   },
+   {
+    "input": "http://é.​ａ１.0اé/",
+    "output": null
+   },
+   {
+    "input": "http://́.Ⅻ⒈中.bß️/",
+    "output": null
+   },
+   {
+    "input": "http://xn--/",
+    "output": null
+   },
+   {
+    "input": "http://１/",
+    "output": "0.0.0.1"
+   },
+   {
+    "input": "http://́.́zⅫ.😀9​/",
+    "output": null
+   },
+   {
+    "input": "http://é.-ａ中.́あⅫ/",
+    "output": null
+   },
+   {
+    "input": "http://​.​A​.İ9-/",
+    "output": ".a.xn--i9--8dc"
+   },
+   {
+    "input": "http://😀.​­0.0­́/",
+    "output": "xn--e28h.0.xn--0-xbb"
+   },
+   {
+    "input": "http://́.́xn--a​/",
+    "output": null
+   },
+   {
+    "input": "http://​/",
+    "output": null
+   },
+   {
+    "input": "http://Ⅻ.​ａⅫ/",
+    "output": "xii.axii"
+   },
+   {
+    "input": "http://-/",
+    "output": "-"
+   },
+   {
+    "input": "http://１/",
+    "output": "0.0.0.1"
+   },
+   {
+    "input": "http://́/",
+    "output": null
+   },
+   {
+    "input": "http://İ.️zⅫ/",
+    "output": "xn--i-9bb.zxii"
+   },
+   {
+    "input": "http://-.xn--a0.​z😀/",
+    "output": null
+   },
+   {
+    "input": "http://​.İあ中/",
+    "output": ".xn--i-9bb1585al9y"
+   },
+   {
+    "input": "http://0/",
+    "output": "0.0.0.0"
+   },
+   {
+    "input": "http://b/",
+    "output": "b"
+   },
+   {
+    "input": "http://İ/",
+    "output": "xn--i-9bb"
+   },
+   {
+    "input": "http://İ/",
+    "output": "xn--i-9bb"
+   },
+   {
+    "input": "http://-.中ａ️.中ａ́/",
+    "output": "-.xn--a-kq6a.xn--1ca9860b"
+   },
+   {
+    "input": "http://é.中a​.́xn--aⅫ/",
+    "output": null
+   },
+   {
+    "input": "http://é.İß́.Ⅻxn--aé/",
+    "output": "xn--9ca.xn--i-qfa25nwa.xn--xiixn--a-i1a"
+   },
+   {
+    "input": "http://0.Ⅻا中/",
+    "output": null
+   },
+   {
+    "input": "http://́.09xn--/",
+    "output": null
+   },
+   {
+    "input": "http://İ.-ا́.xn--z0/",
+    "output": null
+   },
+   {
+    "input": "http://é/",
+    "output": "xn--9ca"
+   },
+   {
+    "input": "http://b/",
+    "output": "b"
+   },
+   {
+    "input": "http://​.éAb.​z​/",
+    "output": ".xn--ab-9ia.z"
+   },
+   {
+    "input": "http://中.😀あxn--.１ａ​/",
+    "output": "xn--fiq.xn--xn---u53cr919x.1a"
+   },
+   {
+    "input": "http://xn--.İab.xn--‍️/",
+    "output": null
+   },
+   {
+    "input": "http://b/",
+    "output": "b"
+   },
+   {
+    "input": "http://İ.😀あxn--.😀xn--ab/",
+    "output": "xn--i-9bb.xn--xn---u53cr919x.xn--xn--ab-2v74e"
+   },
+   {
+    "input": "http://0.0aé/",
+    "output": "0.xn--0a-cja"
+   },
+   {
+    "input": "http://１.中あ0/",
+    "output": "1.xn--0-w7tq26i"
+   },
+   {
+    "input": "http://️/",
+    "output": null
+   },
+   {
+    "input": "http://0/",
+    "output": "0.0.0.0"
+   },
+   {
+    "input": "http://xn--.İa️/",
+    "output": null
+   },
+   {
+    "input": "http://😀.İ­中/",
+    "output": "xn--e28h.xn--i-9bb8288c"
+   },
+   {
+    "input": "http://́.09İ/",
+    "output": null
+   },
+   {
+    "input": "http://️.️ßxn--/",
+    "output": ".xn--xn---una"
+   },
+   {
+    "input": "http://xn--.​­xn--.中ا0/",
+    "output": null
+   },
+   {
+    "input": "http://​/",
+    "output": null
+   },
+   {
+    "input": "http://xn--.éá.b‍xn--/",
+    "output": null
+   },
+   {
+    "input": "http://中.-A️.Ⅻ9​/",
+    "output": "xn--fiq.-a.xii9"
+   },
+   {
+    "input": "http://0.​xn--a0/",
+    "output": null
+   },
+   {
+    "input": "http://中/",
+    "output": "xn--fiq"
+   },
+   {
+    "input": "http://é.0‍́/",
+    "output": null
    }
   ],
   "isLoopbackHost": [
@@ -7096,6 +7456,366 @@
    },
    {
     "input": "[::1]:80",
+    "output": false
+   },
+   {
+    "input": "xn--zzé.localhost",
+    "output": true
+   },
+   {
+    "input": "xn--é.localhost",
+    "output": true
+   },
+   {
+    "input": "⒈.localhost",
+    "output": true
+   },
+   {
+    "input": "ｌｏｃａｌｈｏｓｔ",
+    "output": false
+   },
+   {
+    "input": "１２７.0.0.1",
+    "output": false
+   },
+   {
+    "input": "１２７.０.０.１",
+    "output": false
+   },
+   {
+    "input": "l­ocalhost",
+    "output": false
+   },
+   {
+    "input": "local️host",
+    "output": false
+   },
+   {
+    "input": "Ⅻ.example",
+    "output": false
+   },
+   {
+    "input": "LOCALHOST",
+    "output": true
+   },
+   {
+    "input": "Local.LocalHost",
+    "output": true
+   },
+   {
+    "input": "️-é.com",
+    "output": false
+   },
+   {
+    "input": "a%C2%ADb.com",
+    "output": false
+   },
+   {
+    "input": "ａ.com",
+    "output": false
+   },
+   {
+    "input": "xn--zź.localhost",
+    "output": true
+   },
+   {
+    "input": "Ａ⒈.com",
+    "output": false
+   },
+   {
+    "input": "É.localhost",
+    "output": true
+   },
+   {
+    "input": "ẞ.com",
+    "output": false
+   },
+   {
+    "input": "Ⅰ.localhost",
+    "output": true
+   },
+   {
+    "input": "².com",
+    "output": false
+   },
+   {
+    "input": "℀.com",
+    "output": false
+   },
+   {
+    "input": "ﬁ.com",
+    "output": false
+   },
+   {
+    "input": "。localhost",
+    "output": false
+   },
+   {
+    "input": "local。host",
+    "output": false
+   },
+   {
+    "input": "localhost．",
+    "output": false
+   },
+   {
+    "input": "​localhost",
+    "output": false
+   },
+   {
+    "input": "⁠localhost",
+    "output": false
+   },
+   {
+    "input": "᠎localhost",
+    "output": false
+   },
+   {
+    "input": "󠀁.com",
+    "output": false
+   },
+   {
+    "input": "﷐.com",
+    "output": false
+   },
+   {
+    "input": "اİａ️.localhost",
+    "output": true
+   },
+   {
+    "input": "１ا0.中ا中.Ⅻ9中",
+    "output": false
+   },
+   {
+    "input": "️.-Á.-⒈b",
+    "output": false
+   },
+   {
+    "input": "​.中­️.́ßé",
+    "output": false
+   },
+   {
+    "input": "́",
+    "output": false
+   },
+   {
+    "input": "xn--",
+    "output": false
+   },
+   {
+    "input": "-.😀ab",
+    "output": false
+   },
+   {
+    "input": "é",
+    "output": false
+   },
+   {
+    "input": "-",
+    "output": false
+   },
+   {
+    "input": "１.Ⅻ9😀",
+    "output": false
+   },
+   {
+    "input": "é.xn--a​",
+    "output": false
+   },
+   {
+    "input": "é.​ａ１.0اé",
+    "output": false
+   },
+   {
+    "input": "́.Ⅻ⒈中.bß️",
+    "output": false
+   },
+   {
+    "input": "xn--",
+    "output": false
+   },
+   {
+    "input": "１",
+    "output": false
+   },
+   {
+    "input": "́.́zⅫ.😀9​",
+    "output": false
+   },
+   {
+    "input": "é.-ａ中.́あⅫ",
+    "output": false
+   },
+   {
+    "input": "​.​A​.İ9-",
+    "output": false
+   },
+   {
+    "input": "😀.​­0.0­́",
+    "output": false
+   },
+   {
+    "input": "́.́xn--a​",
+    "output": false
+   },
+   {
+    "input": "​",
+    "output": false
+   },
+   {
+    "input": "Ⅻ.​ａⅫ",
+    "output": false
+   },
+   {
+    "input": "-",
+    "output": false
+   },
+   {
+    "input": "１",
+    "output": false
+   },
+   {
+    "input": "́",
+    "output": false
+   },
+   {
+    "input": "İ.️zⅫ",
+    "output": false
+   },
+   {
+    "input": "-.xn--a0.​z😀",
+    "output": false
+   },
+   {
+    "input": "​.İあ中",
+    "output": false
+   },
+   {
+    "input": "0",
+    "output": false
+   },
+   {
+    "input": "b",
+    "output": false
+   },
+   {
+    "input": "İ",
+    "output": false
+   },
+   {
+    "input": "İ",
+    "output": false
+   },
+   {
+    "input": "-.中ａ️.中ａ́",
+    "output": false
+   },
+   {
+    "input": "é.中a​.́xn--aⅫ",
+    "output": false
+   },
+   {
+    "input": "é.İß́.Ⅻxn--aé",
+    "output": false
+   },
+   {
+    "input": "0.Ⅻا中",
+    "output": false
+   },
+   {
+    "input": "́.09xn--",
+    "output": false
+   },
+   {
+    "input": "İ.-ا́.xn--z0",
+    "output": false
+   },
+   {
+    "input": "é",
+    "output": false
+   },
+   {
+    "input": "b",
+    "output": false
+   },
+   {
+    "input": "​.éAb.​z​",
+    "output": false
+   },
+   {
+    "input": "中.😀あxn--.１ａ​",
+    "output": false
+   },
+   {
+    "input": "xn--.İab.xn--‍️",
+    "output": false
+   },
+   {
+    "input": "b",
+    "output": false
+   },
+   {
+    "input": "İ.😀あxn--.😀xn--ab",
+    "output": false
+   },
+   {
+    "input": "0.0aé",
+    "output": false
+   },
+   {
+    "input": "１.中あ0",
+    "output": false
+   },
+   {
+    "input": "️",
+    "output": false
+   },
+   {
+    "input": "0",
+    "output": false
+   },
+   {
+    "input": "xn--.İa️",
+    "output": false
+   },
+   {
+    "input": "😀.İ­中",
+    "output": false
+   },
+   {
+    "input": "́.09İ",
+    "output": false
+   },
+   {
+    "input": "️.️ßxn--",
+    "output": false
+   },
+   {
+    "input": "xn--.​­xn--.中ا0",
+    "output": false
+   },
+   {
+    "input": "​",
+    "output": false
+   },
+   {
+    "input": "xn--.éá.b‍xn--",
+    "output": false
+   },
+   {
+    "input": "中.-A️.Ⅻ9​",
+    "output": false
+   },
+   {
+    "input": "0.​xn--a0",
+    "output": false
+   },
+   {
+    "input": "中",
+    "output": false
+   },
+   {
+    "input": "é.0‍́",
     "output": false
    }
   ],
@@ -7552,6 +8272,1806 @@
    {
     "input": {
      "target": "http://127.0.0.1%2f@evil.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--zzé.localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--zzé.localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--é.localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--é.localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://⒈.localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://⒈.localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://ｌｏｃａｌｈｏｓｔ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://ｌｏｃａｌｈｏｓｔ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://１２７.0.0.1/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://１２７.0.0.1.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://１２７.０.０.１/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://１２７.０.０.１.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://l­ocalhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://l­ocalhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://local️host/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://local️host.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://Ⅻ.example/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://Ⅻ.example.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://LOCALHOST/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://LOCALHOST.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://Local.LocalHost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://Local.LocalHost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://️-é.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://️-é.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://a%C2%ADb.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://a%C2%ADb.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://ａ.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://ａ.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://xn--zź.localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--zź.localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://Ａ⒈.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://Ａ⒈.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://É.localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://É.localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://ẞ.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://ẞ.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://Ⅰ.localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://Ⅰ.localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://².com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://².com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://℀.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://℀.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://ﬁ.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://ﬁ.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://。localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://。localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://local。host/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://local。host.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://localhost．/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://localhost．.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://​localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://​localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://⁠localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://⁠localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://᠎localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://᠎localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://󠀁.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://󠀁.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://﷐.com/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://﷐.com.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://اİａ️.localhost/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://اİａ️.localhost.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://１ا0.中ا中.Ⅻ9中/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://１ا0.中ا中.Ⅻ9中.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://️.-Á.-⒈b/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://️.-Á.-⒈b.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.中­️.́ßé/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.中­️.́ßé.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://-.😀ab/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://-.😀ab.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://é/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://-/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://-.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://１.Ⅻ9😀/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://１.Ⅻ9😀.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://é.xn--a​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.xn--a​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.​ａ１.0اé/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.​ａ１.0اé.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.Ⅻ⒈中.bß️/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.Ⅻ⒈中.bß️.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://１/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://１.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://́.́zⅫ.😀9​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.́zⅫ.😀9​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.-ａ中.́あⅫ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.-ａ中.́あⅫ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.​A​.İ9-/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.​A​.İ9-.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://😀.​­0.0­́/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://😀.​­0.0­́.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://́.́xn--a​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.́xn--a​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://Ⅻ.​ａⅫ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://Ⅻ.​ａⅫ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://-/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://-.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://１/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://１.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://́/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://İ.️zⅫ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://İ.️zⅫ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://-.xn--a0.​z😀/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://-.xn--a0.​z😀.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.İあ中/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.İあ中.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://0/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://0.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://b/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://b.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://İ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://İ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://İ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://İ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://-.中ａ️.中ａ́/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://-.中ａ️.中ａ́.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://é.中a​.́xn--aⅫ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.中a​.́xn--aⅫ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.İß́.Ⅻxn--aé/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.İß́.Ⅻxn--aé.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://0.Ⅻا中/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://0.Ⅻا中.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.09xn--/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.09xn--.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://İ.-ا́.xn--z0/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://İ.-ا́.xn--z0.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://b/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://b.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://​.éAb.​z​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.éAb.​z​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://中.😀あxn--.１ａ​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://中.😀あxn--.１ａ​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://xn--.İab.xn--‍️/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--.İab.xn--‍️.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://b/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://b.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://İ.😀あxn--.😀xn--ab/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://İ.😀あxn--.😀xn--ab.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://0.0aé/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://0.0aé.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://１.中あ0/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://１.中あ0.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://️/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://️.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://0/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://0.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://xn--.İa️/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--.İa️.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://😀.İ­中/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://😀.İ­中.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://́.09İ/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://́.09İ.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://️.️ßxn--/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://️.️ßxn--.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://xn--.​­xn--.中ا0/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--.​­xn--.中ا0.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://xn--.éá.b‍xn--/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://xn--.éá.b‍xn--.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://中.-A️.Ⅻ9​/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://中.-A️.Ⅻ9​.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://0.​xn--a0/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://0.​xn--a0.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://中/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://中.localhost:8080/x",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": true
+   },
+   {
+    "input": {
+     "target": "http://é.0‍́/",
+     "enclaveHosts": [
+      "192.0.2.21",
+      "fe80::1"
+     ]
+    },
+    "output": false
+   },
+   {
+    "input": {
+     "target": "http://é.0‍́.localhost:8080/x",
      "enclaveHosts": [
       "192.0.2.21",
       "fe80::1"

@@ -149,3 +149,4 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 - tests/files.rs: bytes written by save_whitelist, write_judgment_overlay and record_incident/mark_incident_seen equal the TS output (tests/fixtures/files.json from diff/files.ts), plus 0600, BOM, directory and key-order checks.
 - tests/home_env.rs: unset HOME falls back to the passwd home like os.homedir().
 - Differential domains below 10 distinct inputs: judgment_policy.jevActive (8, the whole 4x2 domain) and network_whitelist.emptyStore (nullary).
+- diff/cases_lockdown_route.ts: findings B1/S1 hosts (xn-- non-ASCII label, U+2488, fullwidth, U+00AD, U+FE0F, Roman numeral, uppercase) plus 60 seeded fuzz hosts, added to httpHost, isLoopbackHost and lockdownEgressExempt (90 hosts each).

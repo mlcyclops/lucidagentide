@@ -41,6 +41,26 @@ const voice: [boolean, m.VoiceKind, string, string | null][] = [
   [true, "tts", "local-tts", "http://[::1]:8880"], [true, "stt", "", null],
 ];
 
+// review findings B1/S1 and sec 1-3: UTS46 mapping, xn-- non-ASCII labels, disallowed code points
+const uts46 = ["xn--zz\u00e9.localhost", "xn--\u00e9.localhost", "\u2488.localhost", "\uFF4C\uFF4F\uFF43\uFF41\uFF4C\uFF48\uFF4F\uFF53\uFF54",
+  "\uFF11\uFF12\uFF17.0.0.1", "\uFF11\uFF12\uFF17.\uFF10.\uFF10.\uFF11", "l\u00adocalhost", "local\uFE0Fhost", "\u216B.example", "LOCALHOST", "Local.LocalHost",
+  "\uFE0F-\u00e9.com", "a%C2%ADb.com", "\uFF41.com", "xn--zz\u0301.localhost", "\uFF21\u2488.com", "\u00c9.localhost", "\u1E9E.com", "\u2160.localhost", "\u00b2.com",
+  "\u2100.com", "\uFB01.com", "\u3002localhost", "local\u3002host", "localhost\uFF0E", "\u200Blocalhost", "\u2060localhost", "\u180Elocalhost", "\u{E0001}.com", "\uFDD0.com"];
+let seed = 12345;
+const rnd = (n: number) => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0), seed % n);
+const pool = ["a", "b", "z", "0", "9", "-", "A", "\u00e9", "\u00df", "\u0301", "\u00ad", "\uFE0F", "\u200D", "\u200B", "\uFF41", "\uFF11", "\u2488", "\u216B", "\u3042", "\u4E2D", "\u0627", "xn--", "xn--a", "\u{1F600}", "\uFFFD", "\u0130"];
+const fuzz: string[] = [];
+for (let i = 0; i < 60; i++) {
+  const labels = 1 + rnd(3);
+  const parts: string[] = [];
+  for (let l = 0; l < labels; l++) { let t = ""; for (let k = 1 + rnd(4); k > 0; k--) t += pool[rnd(pool.length)]; parts.push(t); }
+  fuzz.push(rnd(4) === 0 ? parts.join(".") + ".localhost" : parts.join("."));
+}
+const newHosts = [...uts46, ...fuzz];
+urls.push(...newHosts.map((h) => `http://${h}/`));
+hosts.push(...newHosts);
+egress.push(...newHosts.flatMap((h) => [`http://${h}/`, `http://${h}.localhost:8080/x`]));
+
 export default function cases(): Record<string, Case[]> {
   const hostArr = [...m.enclaveHostSet(PROV, false)];
   return {
