@@ -18,7 +18,8 @@ export default function cases(): Record<string, Case[]> {
 
   const hosts = ["", "   ", "https://API.Example.com:8443/x?y=1", "example.com/path", "HTTP://10.0.0.5", "bing.com",
     "http://[::1]:80/", "https://bücher.de/x", "ftp://user:pw@host.org/f", "C:\\Users\\x", "host:22", "mailto:a@b.com",
-    "http://", "//cdn.x.com/a", "  spaced.com  ", "[", "[]", "[::1", "localhost:3000", "host:", ":80", "HTTP://[::1]:80"];
+    "http://", "//cdn.x.com/a", "  spaced.com  ", "[", "[]", "[::1", "localhost:3000", "host:", ":80", "HTTP://[::1]:80",
+    "file://C:/x", "file://C|/x", "file:///C:/x", "foo://u@/x", "file:///", "file://", "file://localhost/x", "file://host/x", "file://c:", "foo:///x", "foo://@/x", "foo://u:p@/x"];
   const ips = ["0.0.0.0", "255.255.255.255", "10.0.0.5", "256.0.0.1", "10.0.0", "example.com", " 1.2.3.4 ", "01.2.3.4",
     "1.2.3.4.5", "", "1..2.3", "1234.1.1.1", "١.٢.٣.٤"];
   const domains: [string, string][] = [["api.example.com", "api.example.com"], ["api.example.com", "www.example.com"],

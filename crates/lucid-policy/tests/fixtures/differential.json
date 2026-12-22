@@ -7013,6 +7013,54 @@
     "output": null
    },
    {
+    "input": "file://C:/x",
+    "output": null
+   },
+   {
+    "input": "file://C|/x",
+    "output": null
+   },
+   {
+    "input": "file:///C:/x",
+    "output": null
+   },
+   {
+    "input": "foo://u@/x",
+    "output": null
+   },
+   {
+    "input": "file:///",
+    "output": null
+   },
+   {
+    "input": "file://",
+    "output": null
+   },
+   {
+    "input": "file://localhost/x",
+    "output": null
+   },
+   {
+    "input": "file://host/x",
+    "output": null
+   },
+   {
+    "input": "file://c:",
+    "output": null
+   },
+   {
+    "input": "foo:///x",
+    "output": null
+   },
+   {
+    "input": "foo://@/x",
+    "output": null
+   },
+   {
+    "input": "foo://u:p@/x",
+    "output": null
+   },
+   {
     "input": "http://xn--zzé.localhost/",
     "output": null
    },
@@ -10396,6 +10444,54 @@
    {
     "input": "HTTP://[::1]:80",
     "output": "::1"
+   },
+   {
+    "input": "file://C:/x",
+    "output": null
+   },
+   {
+    "input": "file://C|/x",
+    "output": null
+   },
+   {
+    "input": "file:///C:/x",
+    "output": null
+   },
+   {
+    "input": "foo://u@/x",
+    "output": "u@"
+   },
+   {
+    "input": "file:///",
+    "output": null
+   },
+   {
+    "input": "file://",
+    "output": null
+   },
+   {
+    "input": "file://localhost/x",
+    "output": null
+   },
+   {
+    "input": "file://host/x",
+    "output": "host"
+   },
+   {
+    "input": "file://c:",
+    "output": null
+   },
+   {
+    "input": "foo:///x",
+    "output": null
+   },
+   {
+    "input": "foo://@/x",
+    "output": "@"
+   },
+   {
+    "input": "foo://u:p@/x",
+    "output": "u"
    }
   ],
   "isIpv4": [

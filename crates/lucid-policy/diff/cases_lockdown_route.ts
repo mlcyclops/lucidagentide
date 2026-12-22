@@ -57,6 +57,7 @@ for (let i = 0; i < 60; i++) {
   fuzz.push(rnd(4) === 0 ? parts.join(".") + ".localhost" : parts.join("."));
 }
 const newHosts = [...uts46, ...fuzz];
+urls.push("file://C:/x", "file://C|/x", "file:///C:/x", "foo://u@/x", "file:///", "file://", "file://localhost/x", "file://host/x", "file://c:", "foo:///x", "foo://@/x", "foo://u:p@/x");
 urls.push(...newHosts.map((h) => `http://${h}/`));
 hosts.push(...newHosts);
 egress.push(...newHosts.flatMap((h) => [`http://${h}/`, `http://${h}.localhost:8080/x`]));
