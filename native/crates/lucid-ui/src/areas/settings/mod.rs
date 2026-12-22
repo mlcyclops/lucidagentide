@@ -57,6 +57,9 @@ pub struct SettingsArea {
     last_pass: Option<u64>,
     /// Focus the active nav item this frame (Settings was just opened).
     focus_nav: bool,
+    /// The search box had focus at the end of the last frame. egui drops focus on Esc when a
+    /// pass begins, so this frame's focus cannot tell whether Esc was pressed in the box.
+    search_had_focus: bool,
 }
 
 impl Default for SettingsArea {
@@ -70,6 +73,7 @@ impl Default for SettingsArea {
             flash: None,
             last_pass: None,
             focus_nav: false,
+            search_had_focus: false,
         }
     }
 }
@@ -133,14 +137,18 @@ impl SettingsArea {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.label(RichText::new("Settings").strong().size(17.0));
-            let (label, tip, next) = match self.layout {
+            // The original's button is icon-only (`sidebar` or `square`) with these aria-labels;
+            // the kit has no icon renderer yet, so it shows a short text and keeps the name.
+            let (label, name, tip, next) = match self.layout {
                 SettingsLayout::Window => (
                     "Side panel",
+                    "Show settings as a side panel",
                     "Side panel|Dock Settings on the right, over the other panels",
                     SettingsLayout::Panel,
                 ),
                 SettingsLayout::Panel => (
                     "Window",
+                    "Show settings as a window",
                     "Window|Show Settings as a large window with the categories on the left",
                     SettingsLayout::Window,
                 ),
@@ -156,6 +164,7 @@ impl SettingsArea {
             );
             ui.ctx()
                 .accesskit_node_builder(resp.id, |n| n.set_label("Search settings"));
+            self.search_had_focus = resp.has_focus();
             if resp.lost_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
                 && let Some(first) = search_settings(&self.query).first()
@@ -163,7 +172,9 @@ impl SettingsArea {
                 self.query.clear();
                 self.open_to(first.sec);
             }
-            if tooltip(button(ui, label), tip).clicked() {
+            let b = button(ui, label);
+            ui.ctx().accesskit_node_builder(b.id, |n| n.set_label(name));
+            if tooltip(b, tip).clicked() {
                 self.layout = next;
             }
         });
@@ -172,10 +183,12 @@ impl SettingsArea {
     /// The category list, or (while the search box has text) the matching cards.
     fn nav(&mut self, ui: &mut Ui) {
         let row = self.layout == SettingsLayout::Panel;
-        let q = self.query.trim().to_owned();
         ui.spacing_mut().item_spacing = vec2(NAV_GAP, NAV_GAP);
+        let q = self.query.trim();
         if !q.is_empty() {
-            let hits = search_settings(&q);
+            // The nav is not drawn, so a pending open-focus would fire later, out of context.
+            self.focus_nav = false;
+            let hits = search_settings(q);
             if hits.is_empty() {
                 one_line_label(ui, &format!("No setting matches \u{201c}{q}\u{201d}."));
             }
@@ -229,8 +242,16 @@ impl SettingsArea {
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let p = ctx.palette();
         let now = ui.input(|i| i.time);
-        if self.flash.is_some_and(|(_, until)| now > until) {
-            self.flash = None;
+        match self.flash {
+            Some((_, until)) if now > until => self.flash = None,
+            // Keep frames coming until the flash ends, whatever wakes the window meanwhile.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::as_conversions,
+                reason = "a delay under 2 s"
+            )]
+            Some((_, until)) => ui.ctx().request_repaint_after_secs((until - now) as f32),
+            None => {}
         }
         let jump = self.jump.take();
         let mut scroll = ScrollArea::vertical()
@@ -261,10 +282,10 @@ impl SettingsArea {
                 } else {
                     card::Look::Plain
                 };
-                let (out, header) = card::card(ui, p, s, fold, look, |ui| {
+                let header = card::card(ui, p, s, fold, look, |ui| {
                     cards::body(self, ui, ctx, s.sec);
                 });
-                if out.toggled {
+                if header.clicked() {
                     self.toggle(s.sec);
                 }
                 if jump == Some(s.sec) {
@@ -273,6 +294,16 @@ impl SettingsArea {
                     self.flash = Some((s.sec, now + f64::from(FLASH_S)));
                     ui.ctx().request_repaint_after_secs(FLASH_S);
                 }
+            }
+            if self.cat == "models" {
+                // `settingsShell`'s footer note under the Models cards (`app.ts:7624`).
+                ui.label(
+                    RichText::new(
+                        "Keys are stored on this machine and passed to omp as env vars - never \
+                         sent anywhere else. OAuth uses omp's own secure credential vault.",
+                    )
+                    .weak(),
+                );
             }
         });
     }
@@ -290,9 +321,10 @@ impl Area for SettingsArea {
             self.focus_nav = true;
         }
         self.last_pass = Some(pass);
-        // Esc with text in the search box clears the search first; the shell's overlay sees no
-        // Esc this frame and stays open (`app.ts` Settings keydown handler).
-        if !self.query.is_empty()
+        // Esc in the focused search box with text in it clears the search first; the shell's
+        // overlay sees no Esc this frame and stays open (`app.ts:8220`). Anywhere else Esc closes.
+        if self.search_had_focus
+            && !self.query.is_empty()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.query.clear();

@@ -14,6 +14,8 @@ Taken: 372. Done in PR 1: 27. Left: 345.
 - Search matches substrings, so "key" also finds "keys" and "api key" finds the vault card through "keys".
 - `parseSettingsLayout` and `parseSettingsCat` are case-sensitive: "PANEL" is the window, "Overview" is not a category.
 - A deep link to the unlisted `asksageQuota` strip resolves to Models with that id as the card, though the strip has no header to scroll to.
+- Esc clears the search only while the search box has focus and holds text (`app.ts:8220`); elsewhere Esc closes Settings even with text in the box.
+- Choosing a category resets the body scroll only when the category changes; the original also resets it on a click of the category already shown.
 
 ## Gaps the area cannot close alone
 
@@ -29,9 +31,9 @@ Taken: 372. Done in PR 1: 27. Left: 345.
 | SECURITY-199 | Settings card "Notifications" (sub "needs you · sound · per kind") in the Appearance category, searchable b... | planned |
 | SETTINGS-162 | Settings overlay with header "Settings" (sliders icon), opening over every panel without closing them (flee... | done |
 | SETTINGS-163 | Window layout (default): large centered modal window with categories on the left, dimmed scrim behind, aria... | done |
-| SETTINGS-164 | Side panel layout: full-height right panel over the other panels, no scrim, not modal | done |
+| SETTINGS-164 | Side panel layout: full-height right panel over the other panels, no scrim, not modal | partial: arrangement only, placement needs the shell |
 | SETTINGS-165 | Clicking the scrim closes Settings (window layout) | planned |
-| SETTINGS-167 | Header layout toggle button: sidebar icon "Side panel\ | done |
+| SETTINGS-167 | Header layout toggle button: sidebar icon "Side panel" or square icon "Window", with its tip | done: short text instead of the icon (no icon renderer in the kit), same accessible names |
 | SETTINGS-168 | Esc closes Settings; with text in the search box Esc clears the search first; an open child overlay or popo... | done |
 | SETTINGS-169 | Tab and Shift+Tab focus trap inside the window layout | planned |
 | SETTINGS-170 | On close, focus returns to the control that opened Settings and the previously lit rail button lights again... | planned |
@@ -256,7 +258,7 @@ Taken: 372. Done in PR 1: 27. Left: 345.
 | SETTINGS-104 | Composer "Persona" chip and dropdown "Persona scanned before use" with "No persona - default behavior", per... | planned |
 | SETTINGS-105 | Applying a persona scans it first (blocked if unscannable); toasts "Persona: <title>" / "Scanned clean - ad... | planned |
 | SETTINGS-161 | Left-rail Settings button (sliders icon, tooltip "Settings"): first click opens Settings, second click clos... | planned |
-| SETTINGS-194 | Models category footer note "Keys are stored on this machine and passed to omp as env vars - never sent any... | planned |
+| SETTINGS-194 | Models category footer note "Keys are stored on this machine and passed to omp as env vars - never sent any... | done in PR 1 |
 | SETTINGS-266 | Providers card mount (skeleton, then hydrated; "Open the Provider Hub", "Sign out of all providers") | planned |
 | SETTINGS-267 | AskSage gov gateway card mount, plus the unlisted monthly-tokens strip shown only when configured | planned |
 | SETTINGS-268 | Local Providers card mount (auto-collapsed, filled by hydrateLocalProviders) | planned |

@@ -63,20 +63,11 @@ pub fn drawn_cards(ctx: &egui::Context) -> Vec<DrawnCard> {
         .unwrap_or_default()
 }
 
-/// What happened to a card this frame.
-#[derive(Debug, Clone, Copy, Default)]
-pub(super) struct CardOut {
-    /// The header was pressed (toggle open).
-    pub(super) toggled: bool,
-    /// The header's rect, for scroll-to and focus.
-    pub(super) header: Option<Rect>,
-}
-
 fn tok(p: &Palette, name: &str, fallback: Color32) -> Color32 {
     p.color(name).unwrap_or(fallback)
 }
 
-/// Draws one card; returns what happened and the header's response.
+/// Draws one card; returns the header's response (pressed: toggle; scroll and focus target).
 pub(super) fn card(
     ui: &mut Ui,
     p: &Palette,
@@ -84,7 +75,7 @@ pub(super) fn card(
     fold: Fold,
     look: Look,
     body: impl FnOnce(&mut Ui),
-) -> (CardOut, Response) {
+) -> Response {
     let open = fold == Fold::Open;
     let flash = look == Look::Flash;
     let line = if flash {
@@ -96,7 +87,6 @@ pub(super) fn card(
             ui.visuals().widgets.noninteractive.bg_stroke.color,
         )
     };
-    let mut out = CardOut::default();
     let inner = Frame::new()
         .fill(tok(p, "bg-1", ui.visuals().faint_bg_color))
         .stroke(Stroke::new(if flash { 2.0 } else { 1.0 }, line))
@@ -104,8 +94,6 @@ pub(super) fn card(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let h = header(ui, p, s, fold);
-            out.toggled = h.clicked();
-            out.header = Some(h.rect);
             if open {
                 Frame::new()
                     .inner_margin(Margin {
@@ -132,7 +120,7 @@ pub(super) fn card(
             (!open).then_some(HEADER_H),
         ));
     });
-    (out, inner.inner)
+    inner.inner
 }
 
 /// The header button: title and sub on one line, ellipsized together (invariant 11), chevron on

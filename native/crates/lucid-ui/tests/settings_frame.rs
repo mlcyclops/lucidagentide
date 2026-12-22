@@ -264,7 +264,8 @@ fn deep_links_resolve_and_unknown_lands_on_overview() {
 fn layout_button_and_card_switch_the_layout() {
     let mut h = harness(lucid_dark(), WIDE, |a| a.open_to("settingsLayout"));
     assert_eq!(h.state().area.layout(), SettingsLayout::Window);
-    h.get_by_role_and_label(Role::Button, "Side panel").click();
+    h.get_by_role_and_label(Role::Button, "Show settings as a side panel")
+        .click();
     h.run();
     assert_eq!(h.state().area.layout(), SettingsLayout::Panel);
     h.get_by_role_and_label(Role::RadioButton, "Window").click();
@@ -301,6 +302,47 @@ fn in_the_shell_esc_clears_the_search_before_closing() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert_eq!(h.state().nav().overlay(), None, "second Esc closes");
+}
+
+#[test]
+fn in_the_shell_esc_outside_the_search_box_closes_even_with_text() {
+    use lucid_ui::areas::AreaId;
+    use lucid_ui::shell::Shell;
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(1320.0, 860.0))
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), Shell::new(Box::new(NoEngine)));
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Settings").click();
+    h.run();
+    h.get_by_label("Search settings").click();
+    h.run();
+    h.get_by_label("Search settings").type_text("vault");
+    h.run();
+    // Focus leaves the box (a search hit takes it), as Tab would.
+    h.get_by_label_contains("Credential vault").focus();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert_eq!(
+        h.state().nav().overlay(),
+        None,
+        "app.ts:8220 clears only from the box"
+    );
+    assert_eq!(h.state().nav().main(), AreaId::Chat);
+}
+
+#[test]
+fn models_category_ends_with_the_key_custody_note() {
+    let h = harness(lucid_dark(), WIDE, |a| a.show_category("models"));
+    assert!(
+        h.query_by_label_contains("Keys are stored on this machine")
+            .is_some()
+    );
+    let h = harness(lucid_dark(), WIDE, |a| a.show_category("voice"));
+    assert!(
+        h.query_by_label_contains("Keys are stored on this machine")
+            .is_none()
+    );
 }
 
 #[test]
