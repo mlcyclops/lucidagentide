@@ -8,10 +8,11 @@
 //! the pick and the shell needs a hook to apply it (see the lead's report).
 //!
 //! Special themes (`secSeason`, P-SEASON.1): the calendar checkbox, the "Today:"/"Next up:" line,
-//! the season listbox and the backdrop selects. The original keeps those prefs in localStorage; there
-//! is no prefs store in the Rust app yet, so they live in the card's memory for now, and painting the
-//! season and its backdrop is the shell's job (see the lead's report). The animated preview tile
-//! needs the shell's backdrop renderer and is not drawn.
+//! the season listbox and the backdrop selects. Their prefs (`lucid.season.auto/pick/scene/where`)
+//! are engine-kept UI preferences: read from `GET /api/ui/prefs` and saved with
+//! `POST /api/ui/prefs {key, value}` (`null` removes, as `setSeasonPref` does). Painting the season
+//! and its backdrop is the shell's job (see the lead's report). The animated preview tile needs the
+//! shell's backdrop renderer and is not drawn.
 
 use egui::{
     Color32, CornerRadius, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind, TextStyle,
@@ -25,11 +26,20 @@ use lucid_ui_kit::widgets::{ToastOpts, one_line_label};
 use serde_json::{Value, json};
 
 use super::chat_scroll::{note, select_row};
+use super::notifications::ui_pref;
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, ready, s};
 use crate::areas::{AreaCtx, EngineCall};
 
 const PATH: &str = "/api/settings";
+const UI_PREFS: &str = "/api/ui/prefs";
+/// `SEASON_AUTO_KEY`, `SEASON_PICK_KEY`, `SEASON_SCENE_KEY`, `SEASON_WHERE_KEY`.
+const SEASON_KEYS: [&str; 4] = [
+    "lucid.season.auto",
+    "lucid.season.pick",
+    "lucid.season.scene",
+    "lucid.season.where",
+];
 /// `.theme-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)) }`.
 const TILE_MIN_W: f32 = 220.0;
 const TILE_H: f32 = 64.0;
@@ -41,6 +51,9 @@ const SYSTEM_SWATCH: [&str; 3] = ["#0a0b0f", "#c64bd6", "#edeff6"];
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(ThemeCard {
         load: Fetch::new(PATH),
+        ui_prefs: Fetch::new(UI_PREFS),
+        season_saves: Default::default(),
+        season_loaded: false,
         save: Call::default(),
         pref: None,
         season: seasons::Prefs::default(),
@@ -70,6 +83,11 @@ fn today(ui: &Ui) -> i64 {
 #[derive(Debug)]
 struct ThemeCard {
     load: Fetch,
+    ui_prefs: Fetch,
+    /// One save per key in [`SEASON_KEYS`], so a second action never drops the first's reply.
+    season_saves: [Call; 4],
+    /// Whether the season prefs were taken from the engine yet.
+    season_loaded: bool,
     save: Call,
     /// The stored choice (`themePref()`); "" when never chosen. Set from the GET, then by picks.
     pref: Option<String>,
@@ -310,15 +328,65 @@ fn season_row(ui: &mut Ui, r: &Row<'_>, role: Role) -> Response {
 }
 
 impl ThemeCard {
+    /// `uiPrefs.setItem`/`removeItem` for season key `i` (an empty value removes it).
+    fn put(&mut self, ctx: &AreaCtx<'_>, i: usize, value: &str) {
+        let v = if value.is_empty() {
+            Value::Null
+        } else {
+            json!(value)
+        };
+        let body = json!({ "key": SEASON_KEYS[i], "value": v }).to_string();
+        self.season_saves[i].send(ctx, EngineCall::post(UI_PREFS, body));
+    }
+
+    /// Takes the season prefs from the engine reply, once.
+    fn load_season(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        for c in &mut self.season_saves {
+            let _ = c.poll();
+        }
+        if self.season_loaded {
+            return true;
+        }
+        let load = self.ui_prefs.poll(ctx);
+        let Some(v) = ready(ui, load) else {
+            return false;
+        };
+        let get = |i: usize| ui_pref(v, SEASON_KEYS[i]).unwrap_or("");
+        self.season = seasons::Prefs {
+            auto: get(0) == "1",
+            pick: get(1).to_owned(),
+        };
+        let scene = get(2);
+        self.scene = std::iter::once("none")
+            .chain(seasons::SCENES.iter().map(|(id, _)| *id))
+            .find(|s| *s == scene)
+            .unwrap_or("");
+        self.place = if get(3) == "everywhere" {
+            "everywhere"
+        } else {
+            "stage"
+        };
+        self.season_loaded = true;
+        true
+    }
+
     /// `secSeason`: the Special themes block under the tiles.
-    fn season_ui(&mut self, ui: &mut Ui) {
-        let day = self.day;
+    fn season_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         one_line_label(ui, "Special themes");
         ui.add_space(4.0);
-        ui.add(egui::Checkbox::new(
-            &mut self.season.auto,
-            egui::RichText::new("Change with U.S. holidays and events").strong(),
-        ));
+        if !self.load_season(ui, ctx) {
+            return;
+        }
+        let day = self.day;
+        if ui
+            .add(egui::Checkbox::new(
+                &mut self.season.auto,
+                egui::RichText::new("Change with U.S. holidays and events").strong(),
+            ))
+            .changed()
+        {
+            self.put(ctx, 0, if self.season.auto { "1" } else { "" });
+        }
         ui.label(
             egui::RichText::new(
                 "Switches to the special theme for today's holiday or event month, then back to \
@@ -391,16 +459,24 @@ impl ThemeCard {
                 self.focus_to = Some(at);
             }
         }
-        if self.menu_open {
-            self.menu(ui, day, none_name, none_when);
+        if self.menu_open && self.menu(ui, day, none_name, none_when) {
+            let pick = self.season.pick.clone();
+            self.put(ctx, 1, &pick);
         }
         ui.add_space(8.0);
+        self.backdrop_ui(ui, ctx);
+    }
+
+    /// The Backdrop and Show it selects.
+    fn backdrop_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let mut scenes: Vec<(&'static str, &'static str)> = vec![("", "Match the theme")];
         scenes.extend_from_slice(seasons::SCENES);
         scenes.push(("none", "No backdrop"));
-        select_row(ui, "Backdrop", &mut self.scene, &scenes);
+        if select_row(ui, "Backdrop", &mut self.scene, &scenes) {
+            self.put(ctx, 2, self.scene);
+        }
         ui.add_space(6.0);
-        select_row(
+        if select_row(
             ui,
             "Show it",
             &mut self.place,
@@ -408,11 +484,20 @@ impl ThemeCard {
                 ("stage", "On the LUCID Agent stage"),
                 ("everywhere", "Behind every chat"),
             ],
-        );
+        ) {
+            // `stage` is the default and is stored as a removal.
+            let v = if self.place == "everywhere" {
+                "everywhere"
+            } else {
+                ""
+            };
+            self.put(ctx, 3, v);
+        }
     }
 
-    /// The `#seasonMenu` listbox: arrow keys move, Escape folds it back to the trigger.
-    fn menu(&mut self, ui: &mut Ui, day: i64, none_name: &str, none_when: &str) {
+    /// The `#seasonMenu` listbox: arrow keys move, Escape folds it back to the trigger. Returns
+    /// true when a row was picked (the pin changed hands).
+    fn menu(&mut self, ui: &mut Ui, day: i64, none_name: &str, none_when: &str) -> bool {
         let auto = self.season.auto;
         let whens: Vec<String> = seasons::SEASONS
             .iter()
@@ -498,11 +583,11 @@ impl ThemeCard {
             self.menu_open = false;
             self.focus_to = Some(usize::MAX);
         }
-        if let Some(id) = picked {
-            self.menu_open = false;
-            id.clone_into(&mut self.season.pick);
-            self.focus_to = Some(usize::MAX);
-        }
+        let Some(id) = picked else { return false };
+        self.menu_open = false;
+        id.clone_into(&mut self.season.pick);
+        self.focus_to = Some(usize::MAX);
+        true
     }
 
     fn pick(&mut self, ctx: &AreaCtx<'_>, id: &str) {
@@ -510,6 +595,13 @@ impl ThemeCard {
         // setting never blocks on the network, and the original ignores a failed write).
         self.pref = Some(id.to_owned());
         let (after, off) = seasons::after_theme_pick(&self.season, self.day);
+        if off.is_some() {
+            // `pickTheme` removes the pin, and the calendar key whenever the result has it off.
+            if !after.auto {
+                self.put(ctx, 0, "");
+            }
+            self.put(ctx, 1, "");
+        }
         self.season = after;
         if let Some(s) = off {
             ctx.toast(
@@ -584,7 +676,7 @@ impl Card for ThemeCard {
              pins it, so a change to your OS setting will no longer move it.",
         );
         ui.add_space(10.0);
-        self.season_ui(ui);
+        self.season_ui(ui, ctx);
     }
 }
 
