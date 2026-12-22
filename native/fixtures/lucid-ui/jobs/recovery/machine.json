@@ -1,0 +1,2836 @@
+{
+ "incident_headline": [
+  {
+   "args": [
+    "unclean-shutdown",
+    "recovered"
+   ],
+   "output": "LUCID did not close cleanly last time."
+  },
+  {
+   "args": [
+    "unclean-shutdown",
+    "not-recovered"
+   ],
+   "output": "LUCID did not close cleanly last time."
+  },
+  {
+   "args": [
+    "unclean-shutdown",
+    "pending"
+   ],
+   "output": "LUCID did not close cleanly last time."
+  },
+  {
+   "args": [
+    "leftover-processes",
+    "recovered"
+   ],
+   "output": "LUCID stopped processes left over from the last run."
+  },
+  {
+   "args": [
+    "leftover-processes",
+    "not-recovered"
+   ],
+   "output": "LUCID stopped processes left over from the last run."
+  },
+  {
+   "args": [
+    "leftover-processes",
+    "pending"
+   ],
+   "output": "LUCID stopped processes left over from the last run."
+  },
+  {
+   "args": [
+    "session-unrecoverable",
+    "recovered"
+   ],
+   "output": "A previous chat session could not be restored."
+  },
+  {
+   "args": [
+    "session-unrecoverable",
+    "not-recovered"
+   ],
+   "output": "A previous chat session could not be restored."
+  },
+  {
+   "args": [
+    "session-unrecoverable",
+    "pending"
+   ],
+   "output": "A previous chat session could not be restored."
+  },
+  {
+   "args": [
+    "engine-unreachable",
+    "recovered"
+   ],
+   "output": "The engine stopped answering and was restarted."
+  },
+  {
+   "args": [
+    "engine-unreachable",
+    "not-recovered"
+   ],
+   "output": "The engine stopped answering and could not be restarted."
+  },
+  {
+   "args": [
+    "engine-unreachable",
+    "pending"
+   ],
+   "output": "The engine stopped answering and was restarted."
+  },
+  {
+   "args": [
+    "agent-child-failed",
+    "recovered"
+   ],
+   "output": "The agent process failed and was restarted."
+  },
+  {
+   "args": [
+    "agent-child-failed",
+    "not-recovered"
+   ],
+   "output": "The agent process failed and could not be restarted."
+  },
+  {
+   "args": [
+    "agent-child-failed",
+    "pending"
+   ],
+   "output": "The agent process failed and was restarted."
+  },
+  {
+   "args": [
+    "recovery-exhausted",
+    "recovered"
+   ],
+   "output": "Automatic recovery ran out of attempts."
+  },
+  {
+   "args": [
+    "recovery-exhausted",
+    "not-recovered"
+   ],
+   "output": "Automatic recovery ran out of attempts."
+  },
+  {
+   "args": [
+    "recovery-exhausted",
+    "pending"
+   ],
+   "output": "Automatic recovery ran out of attempts."
+  }
+ ],
+ "progress_text": [
+  {
+   "args": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    }
+   ],
+   "output": "Checking the engine…"
+  },
+  {
+   "args": [
+    {
+     "type": "reattach"
+    }
+   ],
+   "output": "Reconnecting to the running turn…"
+  },
+  {
+   "args": [
+    {
+     "type": "recover-agent"
+    }
+   ],
+   "output": "Restarting the agent process…"
+  },
+  {
+   "args": [
+    {
+     "type": "restart-engine"
+    }
+   ],
+   "output": "Restarting the engine…"
+  },
+  {
+   "args": [
+    {
+     "type": "resync"
+    }
+   ],
+   "output": "Reloading the conversation from the session…"
+  },
+  {
+   "args": [
+    {
+     "type": "done",
+     "how": "reattached"
+    }
+   ],
+   "output": ""
+  },
+  {
+   "args": [
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    }
+   ],
+   "output": ""
+  }
+ ],
+ "done_text": [
+  {
+   "args": [
+    "reattached"
+   ],
+   "output": "Reconnected to the running turn."
+  },
+  {
+   "args": [
+    "resynced"
+   ],
+   "output": "The turn is no longer running. The conversation was reloaded from the session."
+  },
+  {
+   "args": [
+    "agent-recovered"
+   ],
+   "output": "The agent process was restarted and your session was reloaded."
+  },
+  {
+   "args": [
+    "engine-restarted"
+   ],
+   "output": "The engine was restarted. Reloading the window."
+  },
+  {
+   "args": [
+    "engine-ready"
+   ],
+   "output": "The engine is answering again."
+  }
+ ],
+ "give_up_text": [
+  {
+   "args": [
+    "engine-unreachable",
+    null
+   ],
+   "output": "The engine is not answering and could not be restarted automatically. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "engine-unreachable",
+    "rate-limited"
+   ],
+   "output": "The engine is not answering and could not be restarted automatically. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "engine-unreachable",
+    "spawn failed"
+   ],
+   "output": "The engine is not answering and could not be restarted automatically. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "engine-not-restarted",
+    null
+   ],
+   "output": "The engine is not answering and the restart did not succeed. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "engine-not-restarted",
+    "rate-limited"
+   ],
+   "output": "The engine is not answering. It was already restarted less than a minute ago, so LUCID did not try again. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "engine-not-restarted",
+    "spawn failed"
+   ],
+   "output": "The engine is not answering and the restart did not succeed. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "agent-not-recovered",
+    null
+   ],
+   "output": "The agent process could not be restarted. Start a new session, or restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "agent-not-recovered",
+    "rate-limited"
+   ],
+   "output": "The agent process could not be restarted. Start a new session, or restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "agent-not-recovered",
+    "spawn failed"
+   ],
+   "output": "The agent process could not be restarted. Start a new session, or restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "turn-unreachable",
+    null
+   ],
+   "output": "The running turn could not be reconnected. Stop it, or wait and reconnect again."
+  },
+  {
+   "args": [
+    "turn-unreachable",
+    "rate-limited"
+   ],
+   "output": "The running turn could not be reconnected. Stop it, or wait and reconnect again."
+  },
+  {
+   "args": [
+    "turn-unreachable",
+    "spawn failed"
+   ],
+   "output": "The running turn could not be reconnected. Stop it, or wait and reconnect again."
+  },
+  {
+   "args": [
+    "resync-failed",
+    null
+   ],
+   "output": "The conversation could not be reloaded from the session. Open it again from the sessions list."
+  },
+  {
+   "args": [
+    "resync-failed",
+    "rate-limited"
+   ],
+   "output": "The conversation could not be reloaded from the session. Open it again from the sessions list."
+  },
+  {
+   "args": [
+    "resync-failed",
+    "spawn failed"
+   ],
+   "output": "The conversation could not be reloaded from the session. Open it again from the sessions list."
+  },
+  {
+   "args": [
+    "out-of-time",
+    null
+   ],
+   "output": "The engine did not recover in time. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "out-of-time",
+    "rate-limited"
+   ],
+   "output": "The engine did not recover in time. Restart LUCID if this continues."
+  },
+  {
+   "args": [
+    "out-of-time",
+    "spawn failed"
+   ],
+   "output": "The engine did not recover in time. Restart LUCID if this continues."
+  }
+ ],
+ "is_incident_issue_url": [
+  {
+   "args": [
+    "https://github.com/mlcyclops/lucidagentide/issues/new?title=%5Bincident%5D&labels=incident&body=x"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "https://github.com/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "HTTPS://GitHub.COM/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "https://github.com:443/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "https://github.com:8443/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "http://github.com/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://evil.test/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://github.com.evil.test/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://user:pw@github.com/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://user@github.com/mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://github.com/mlcyclops/lucidagentide/issues"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://github.com/mlcyclops/lucidagentide/issues/new/"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://github.com/other/repo/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://github.com/mlcyclops/lucidagentide/issues/./new"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "https://github.com/mlcyclops/x/../lucidagentide/issues/new"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "https://github.com/mlcyclops/lucidagentide/issues/new#frag"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "  https://github.com/mlcyclops/lucidagentide/issues/new  "
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "https:\\\\github.com\\mlcyclops\\lucidagentide\\issues\\new"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "https://github.com/MLCYCLOPS/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "https://github.com./mlcyclops/lucidagentide/issues/new"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "javascript:alert(1)"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "not a url"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    ""
+   ],
+   "output": false
+  }
+ ],
+ "is_incident_id": [
+  {
+   "args": [
+    "20261221T101500Z-ab12"
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    "20261221T101500Z-AB12"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "x"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "../etc"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "20261221T101500Z-ab1"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "111111111111111111111111111111111111-ab12"
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    "11111111111111111111111111111111111-ab12"
+   ],
+   "output": true
+  }
+ ],
+ "incident_list": [
+  {
+   "args": [
+    [
+     {
+      "id": "20261221T101500Z-ab12",
+      "kind": "agent-child-failed",
+      "outcome": "recovered",
+      "createdAt": 1,
+      "issueTitle": "t",
+      "issueBody": "b",
+      "issueUrl": "u",
+      "reportPath": "p",
+      "seen": false
+     },
+     {
+      "id": "20261221T101500Z-ab12",
+      "kind": "nope",
+      "outcome": "recovered",
+      "createdAt": 1,
+      "issueTitle": "t",
+      "issueBody": "b",
+      "issueUrl": "u",
+      "reportPath": "p",
+      "seen": false
+     },
+     {
+      "id": "bad",
+      "kind": "agent-child-failed",
+      "outcome": "recovered",
+      "createdAt": 1,
+      "issueTitle": "t",
+      "issueBody": "b",
+      "issueUrl": "u",
+      "reportPath": "p",
+      "seen": false
+     },
+     {
+      "id": "20261221T101500Z-ab12",
+      "kind": "agent-child-failed",
+      "outcome": "recovered",
+      "createdAt": 1,
+      "issueTitle": "t",
+      "issueBody": "b",
+      "issueUrl": "u",
+      "reportPath": "p",
+      "seen": "no"
+     },
+     null,
+     3
+    ]
+   ],
+   "output": [
+    {
+     "id": "20261221T101500Z-ab12",
+     "kind": "agent-child-failed",
+     "outcome": "recovered",
+     "createdAt": 1,
+     "issueTitle": "t",
+     "issueBody": "b",
+     "issueUrl": "u",
+     "reportPath": "p",
+     "seen": false
+    }
+   ]
+  },
+  {
+   "args": [
+    {
+     "not": "a list"
+    }
+   ],
+   "output": []
+  }
+ ],
+ "may_start_run": [
+  {
+   "args": [
+    [],
+    1000000000
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    [
+     999999999
+    ],
+    1000000000
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    [
+     999999999,
+     999999998
+    ],
+    1000000000
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    [
+     999999999,
+     999999998,
+     999999997
+    ],
+    1000000000
+   ],
+   "output": false
+  },
+  {
+   "args": [
+    [
+     999700000,
+     999999998,
+     999999997
+    ],
+    1000000000
+   ],
+   "output": true
+  },
+  {
+   "args": [
+    [
+     999700001,
+     999999998,
+     999999997
+    ],
+    1000000000
+   ],
+   "output": false
+  }
+ ],
+ "probe_from": [
+  {
+   "args": [
+    {
+     "reached": false,
+     "data": null
+    },
+    {
+     "reached": false,
+     "ok": false,
+     "data": null
+    }
+   ],
+   "output": {
+    "engineReachable": false,
+    "turnRunning": null,
+    "masterDead": false,
+    "exhausted": false
+   }
+  },
+  {
+   "args": [
+    {
+     "reached": true,
+     "data": {
+      "master": {
+       "dead": true
+      }
+     }
+    },
+    {
+     "reached": true,
+     "ok": true,
+     "data": {
+      "running": true
+     }
+    }
+   ],
+   "output": {
+    "engineReachable": true,
+    "turnRunning": true,
+    "masterDead": true,
+    "exhausted": false
+   }
+  },
+  {
+   "args": [
+    {
+     "reached": true,
+     "data": {
+      "master": {
+       "exhausted": true,
+       "dead": false
+      }
+     }
+    },
+    {
+     "reached": true,
+     "ok": true,
+     "data": null
+    }
+   ],
+   "output": {
+    "engineReachable": true,
+    "turnRunning": false,
+    "masterDead": false,
+    "exhausted": true
+   }
+  },
+  {
+   "args": [
+    {
+     "reached": false,
+     "data": null
+    },
+    {
+     "reached": true,
+     "ok": false,
+     "data": null
+    }
+   ],
+   "output": {
+    "engineReachable": true,
+    "turnRunning": null,
+    "masterDead": false,
+    "exhausted": false
+   }
+  },
+  {
+   "args": [
+    {
+     "reached": true,
+     "data": {
+      "master": {
+       "dead": "yes"
+      }
+     }
+    },
+    {
+     "reached": true,
+     "ok": true,
+     "data": {
+      "running": "no"
+     }
+    }
+   ],
+   "output": {
+    "engineReachable": true,
+    "turnRunning": null,
+    "masterDead": false,
+    "exhausted": false
+   }
+  },
+  {
+   "args": [
+    {
+     "reached": true,
+     "data": null
+    },
+    {
+     "reached": true,
+     "ok": true,
+     "data": {
+      "running": false
+     }
+    }
+   ],
+   "output": {
+    "engineReachable": true,
+    "turnRunning": false,
+    "masterDead": false,
+    "exhausted": false
+   }
+  }
+ ],
+ "runs": [
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "restart-engine"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": true,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "reattach",
+      "ok": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "reattach"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "restart-engine",
+      "ok": false,
+      "reason": "engine-healthy"
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "restart-engine"
+    },
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "give-up",
+     "reason": "engine-unreachable"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "failed"
+   },
+   "waiting": true,
+   "engineRestartUsed": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "give-up",
+     "reason": "engine-unreachable"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "restart-engine",
+      "ok": false,
+      "reason": "rate-limited"
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "restart-engine"
+    },
+    {
+     "type": "give-up",
+     "reason": "engine-not-restarted",
+     "detail": "rate-limited"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "restart-engine",
+      "ok": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "restart-engine"
+    },
+    {
+     "type": "give-up",
+     "reason": "engine-not-restarted"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "restart-engine",
+      "ok": true
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "restart-engine"
+    },
+    {
+     "type": "done",
+     "how": "engine-restarted"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": true,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "recover-agent",
+      "ok": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": true,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "recover-agent"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "give-up",
+     "reason": "agent-not-recovered"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": true
+     }
+    },
+    {
+     "remedy": {
+      "action": "recover-agent",
+      "ok": true
+     }
+    },
+    {
+     "remedy": {
+      "action": "resync",
+      "ok": true
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "recover-agent"
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "done",
+     "how": "agent-recovered"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "send-failed",
+    "reason": "unreachable"
+   },
+   "waiting": false,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": true,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "recover-agent",
+      "ok": true
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "recover-agent"
+    },
+    {
+     "type": "done",
+     "how": "agent-recovered"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": true,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "reattach",
+      "ok": true
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "reattach"
+    },
+    {
+     "type": "done",
+     "how": "reattached"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": true,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "reattach",
+      "ok": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": true,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "reattach",
+      "ok": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": true,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "reattach"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "reattach"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "give-up",
+     "reason": "turn-unreachable"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "resync",
+      "ok": true
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "done",
+     "how": "resynced"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "resync",
+      "ok": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "give-up",
+     "reason": "resync-failed"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "resync"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "send-failed",
+    "reason": "already-running"
+   },
+   "waiting": false,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "recover-agent",
+      "ok": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "recover-agent"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "give-up",
+     "reason": "agent-not-recovered"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "send-failed",
+    "reason": "unreachable"
+   },
+   "waiting": false,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": false,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    },
+    {
+     "type": "done",
+     "how": "engine-ready"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "engineRestartUsed": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": false,
+      "turnRunning": null,
+      "masterDead": false,
+      "exhausted": false
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "resync"
+    },
+    {
+     "type": "probe",
+     "delayMs": 3000
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    },
+    {
+     "type": "give-up",
+     "reason": "out-of-time"
+    }
+   ]
+  },
+  {
+   "trigger": {
+    "kind": "connection",
+    "state": "reconnecting"
+   },
+   "waiting": true,
+   "events": [
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": true,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "reattach",
+      "ok": true
+     }
+    },
+    {
+     "probe": {
+      "engineReachable": true,
+      "turnRunning": false,
+      "masterDead": false,
+      "exhausted": false
+     }
+    },
+    {
+     "remedy": {
+      "action": "resync",
+      "ok": true
+     }
+    }
+   ],
+   "actions": [
+    {
+     "type": "probe",
+     "delayMs": 0
+    },
+    {
+     "type": "reattach"
+    },
+    {
+     "type": "done",
+     "how": "reattached"
+    },
+    {
+     "type": "done",
+     "how": "reattached"
+    },
+    {
+     "type": "done",
+     "how": "reattached"
+    }
+   ]
+  }
+ ]
+}

@@ -9,9 +9,9 @@
 //! here: areas see paths and bodies only.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use lucid_api::{ApiError, Chat, Client};
+use tokio::sync::watch;
 
 use crate::areas::{
     Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall,
@@ -27,7 +27,7 @@ pub struct ApiEngine {
     rt: Arc<tokio::runtime::Runtime>,
     client: Client,
     chat: Chat,
-    running: Arc<AtomicBool>,
+    running: watch::Sender<bool>,
     repaint: Repaint,
 }
 
@@ -69,7 +69,7 @@ impl ApiEngine {
             rt: Arc::new(rt),
             chat: Chat::new(client.clone()),
             client,
-            running: Arc::default(),
+            running: watch::Sender::new(false),
             repaint,
         })
     }
@@ -77,13 +77,13 @@ impl ApiEngine {
     /// Marks the engine up (its health handshake passed), for [`Engine::is_running`] and the
     /// status line.
     pub fn mark_up(&self) {
-        self.running.store(true, Ordering::SeqCst);
+        self.running.send_replace(true);
         (self.repaint)();
     }
 
     /// Marks the engine down (starting, restarting or exited).
     pub fn mark_down(&self) {
-        self.running.store(false, Ordering::SeqCst);
+        self.running.send_replace(false);
         (self.repaint)();
     }
 
@@ -128,14 +128,15 @@ impl Engine for ApiEngine {
     }
 
     fn is_running(&self) -> bool {
-        self.running.load(Ordering::SeqCst)
+        *self.running.borrow()
     }
 
     fn stream(&self, call: StreamCall) -> EngineStream {
         let (stream, sink) = EngineStream::new();
         let repaint = Arc::clone(&self.repaint);
         if !self.is_running() {
-            sink.finish(Err(down()));
+            // Nothing was sent, so no turn can be running.
+            sink.finish(Err(EngineError::NotStarted));
             repaint();
             return stream;
         }
@@ -146,27 +147,33 @@ impl Engine for ApiEngine {
             StreamCall::Attach { turn_id } => match self.chat.begin_attach(turn_id.as_deref()) {
                 Ok(turn) => turn,
                 Err(e) => {
-                    // No turn: Stop on this stream has nothing to cancel.
                     sink.finish(Err(failed(&e)));
                     repaint();
                     return stream;
                 }
             },
         };
+        let turn = turn.while_up(self.running.subscribe());
         let stop = turn.stop();
         // A handle, not the runtime: the hook may be dropped on a runtime thread.
         let rt = self.rt.handle().clone();
-        let running = Arc::clone(&self.running);
-        sink.on_cancel(move || {
-            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn.
-            // CANCEL SEAM: a Stop the engine does not confirm (409, timeout) is not reported to
-            // the area yet; `cancelChat` throws "Stop was not confirmed" there.
-            // A down engine has no turn left to stop.
-            if running.load(Ordering::SeqCst) {
-                rt.spawn(async move {
-                    let _ = stop.cancel().await;
-                });
+        let running = self.running.subscribe();
+        let wake = Arc::clone(&repaint);
+        sink.on_cancel(move |sink| {
+            if !*running.borrow() {
+                // A down engine has no turn left to stop; the read must not resume with the next.
+                stop.end_read();
+                sink.stopped(Ok(()));
+                wake();
+                return;
             }
+            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn.
+            let (stop, wake) = (stop.clone(), Arc::clone(&wake));
+            rt.spawn(async move {
+                let r = stop.cancel().await;
+                sink.stopped(r.map(drop).map_err(|e| failed(&e)));
+                wake();
+            });
         });
         let detached = sink.clone();
         let reader = self.rt.spawn(async move {
@@ -191,6 +198,7 @@ impl Engine for ApiEngine {
 mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::time::Duration;
 

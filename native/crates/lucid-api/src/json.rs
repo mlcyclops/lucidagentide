@@ -59,3 +59,12 @@ fn lone_surrogates_to_fffd(s: &str) -> Option<String> {
     out.push_str(&s[from..]);
     Some(out)
 }
+
+/// [`from_slice`] for a UI reading an engine reply as a value.
+///
+/// # Errors
+///
+/// The `serde_json` error when `s` is not JSON even with half emoji replaced.
+pub fn parse_json(s: &str) -> Result<serde_json::Value, serde_json::Error> {
+    from_slice(s.as_bytes())
+}

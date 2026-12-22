@@ -704,16 +704,18 @@ fn char_whisper_manager_json_error_page_is_rejected() {
 #[cfg(target_os = "linux")]
 #[test]
 fn char_whisper_manager_spawn_prefixes_ld_library_path_with_the_binary_dir() {
-    use std::os::unix::fs::PermissionsExt;
     let root = temp_dir("lucid whisper ldpath ");
     let bin = root.join("whisper-server");
-    std::fs::write(
-        &bin,
-        "#!/bin/sh\nprintf '%s' \"$LD_LIBRARY_PATH\" >&2\nexit 2\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let proc = spawn_whisper_server(&bin.to_string_lossy(), &[]);
+    // A link to the shell, never a script written here: a child forked by another test thread
+    // inherits the write fd until it execs, and our exec then fails with ETXTBSY.
+    std::os::unix::fs::symlink("/bin/sh", &bin).unwrap();
+    let proc = spawn_whisper_server(
+        &bin.to_string_lossy(),
+        &[
+            "-c".into(),
+            "printf '%s' \"$LD_LIBRARY_PATH\" >&2; exit 2".into(),
+        ],
+    );
     let reason = native_failure(&proc);
     let _ = std::fs::remove_dir_all(&root);
     assert!(

@@ -6,20 +6,24 @@
 //! re-attach after a dropped stream and the Reconnect banner. Driven by real clicks and keys
 //! against a scripted engine; snapshot evidence in both themes, wide and narrow.
 
+mod chat_fake;
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+use chat_fake::stream_over;
 use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::chat::turn_end::{
-    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, REATTACHING,
+    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY,
 };
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
+    StreamCall,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
@@ -115,6 +119,10 @@ impl Engine for Script {
 
     fn is_running(&self) -> bool {
         true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        stream_over(self, call)
     }
 }
 
@@ -237,15 +245,16 @@ fn hud_clock_ticks_then_settles_with_figures() {
 #[test]
 fn reasoning_streams_live_then_collapses_after_reattach() {
     // APPA-252, APPA-253, APPA-363, APPA-343, CHAT-128
-    const LIVE: &str = concat!(
+    // The stream re-attaches by itself (tests/chat_stream.rs); the area sees one stream.
+    const BODY: &str = concat!(
         r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
         "\n",
         r#"{"type":"thinking","text":"Weighing the options."}"#,
         "\n",
         r#"{"type":"token","text":"Part"}"#,
-        "\n"
-    );
-    const REST: &str = concat!(
+        "\n",
+        r#"{"type":"connection","state":"reconnecting","message":"re-attaching"}"#,
+        "\n",
         r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"Part","prompt":"p"}}"#,
         "\n",
         r#"{"type":"token","text":" two"}"#,
@@ -253,13 +262,8 @@ fn reasoning_streams_live_then_collapses_after_reattach() {
         r#"{"type":"done"}"#,
         "\n"
     );
-    let engine = Script::default()
-        .on("/api/chat", Reply::Body(LIVE))
-        .on("/api/chat/attach", Reply::Body(REST));
-    let mut h = direct(engine.clone());
+    let mut h = direct(Script::default().on("/api/chat", Reply::Body(BODY)));
     send(&mut h, "think");
-    assert!(has(&h, REATTACHING), "phase says it re-attaches");
-    assert!(has(&h, "Part"), "partial answer streams");
     assert!(
         h.query_by_label_contains("Thought for").is_some(),
         "the first token collapses the reasoning"
@@ -268,14 +272,6 @@ fn reasoning_streams_live_then_collapses_after_reattach() {
         h.query_by_label("Weighing the options.").is_none(),
         "collapsed"
     );
-    assert!(
-        engine.calls_to("/api/chat/attach").is_empty(),
-        "waits a second"
-    );
-    advance(&mut h, 5);
-    let attach = engine.calls_to("/api/chat/attach");
-    assert_eq!(attach.len(), 1);
-    assert_eq!(attach[0].body.as_deref(), Some(r#"{"turnId":"t1"}"#));
     assert!(
         has(&h, "Part two"),
         "same turn continued, no duplicate text"
@@ -495,6 +491,8 @@ fn reconnect_banner_rejoins_or_says_why_not() {
         r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
         "\n",
         r#"{"type":"token","text":"partial"}"#,
+        "\n",
+        r#"{"type":"connection","state":"failed","message":"[backend error 409]"}"#,
         "\n"
     );
     const REST: &str = concat!(
@@ -505,7 +503,6 @@ fn reconnect_banner_rejoins_or_says_why_not() {
     );
     let engine = Script::default()
         .on("/api/chat", Reply::Body(PARTIAL))
-        .on("/api/chat/attach", Reply::Fail("HTTP 409"))
         .on(
             "/api/chat/status",
             Reply::Body(r#"{"data":{"turnId":"t0","running":true}}"#),
@@ -517,8 +514,8 @@ fn reconnect_banner_rejoins_or_says_why_not() {
         .on("/api/chat/attach", Reply::Body(REST));
     let mut h = direct(engine.clone());
     send(&mut h, "q");
-    advance(&mut h, 5);
     assert!(has(&h, CONNECTION_LOST));
+    assert!(has(&h, "[backend error 409]"), "says why, once");
     assert!(has(&h, MAY_STILL_RUN));
     assert!(has(&h, "Stop"), "the turn may still run");
 
@@ -532,7 +529,7 @@ fn reconnect_banner_rejoins_or_says_why_not() {
     h.run();
     assert_eq!(
         engine.calls_to("/api/chat/attach").len(),
-        2,
+        1,
         "re-attached, nothing re-sent"
     );
     assert_eq!(engine.calls_to("/api/chat").len(), 1);
@@ -562,20 +559,20 @@ fn a_rejoin_drops_asks_the_engine_no_longer_waits_on() {
         r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
         "\n",
         r#"{"type":"permission","id":"w1","tool":"fetch","egress":true,"url":"https://old.example","options":[{"optionId":"ok","name":"Allow","kind":"allow_once"}]}"#,
-        "\n"
-    );
-    const REJOIN: &str = concat!(
+        "\n",
+        r#"{"type":"connection","state":"reconnecting","message":"re-attaching"}"#,
+        "\n",
         r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
         "\n"
     );
-    let engine = Script::default()
-        .on("/api/chat", Reply::Body(ASK))
-        .on("/api/chat/attach", Reply::Body(REJOIN));
-    let mut h = direct(engine);
+    let engine = Script::default().on("/api/chat", Reply::Body(ASK));
+    let mut h = direct(engine.clone());
     send(&mut h, "q");
-    assert!(has(&h, "https://old.example"));
-    advance(&mut h, 5);
     assert!(!has(&h, "https://old.example"), "stale card removed");
+    assert!(
+        engine.calls_to("/api/chat/permission").is_empty(),
+        "removed, not denied"
+    );
 }
 
 #[test]
@@ -755,13 +752,15 @@ fn turn_end_scene(theme: &str, size: Vec2, tag: &str) {
 
 /// The Reconnect banner after re-attach failed.
 fn reconnect_scene(theme: &str, size: Vec2, tag: &str) {
-    const PARTIAL: &str = "{\"type\":\"token\",\"text\":\"Partial answer\"}\n";
-    let engine = Script::default()
-        .on("/api/chat", Reply::Body(PARTIAL))
-        .on("/api/chat/attach", Reply::Fail("HTTP 409"));
+    const PARTIAL: &str = concat!(
+        r#"{"type":"token","text":"Partial answer"}"#,
+        "\n",
+        r#"{"type":"connection","state":"failed","message":"[backend error 409]"}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(PARTIAL));
     let mut h = shell(engine, theme, size);
     send(&mut h, "q");
-    advance(&mut h, 5);
     snap(&mut h, &format!("APPA-394-after-{tag}"));
 }
 

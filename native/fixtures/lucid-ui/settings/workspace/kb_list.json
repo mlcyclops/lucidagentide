@@ -1,0 +1,1 @@
+{"ok":true,"data":{"kgs":[{"kg_id":"kg-a","name":"Work notes","read_only":false,"source_kind":"local"},{"kg_id":"kg-b","name":"Security pack","read_only":true,"source_kind":"pack"},{"kg_id":"kg-c","name":"  ","read_only":false,"source_kind":"local"}],"activeId":"kg-b"}}

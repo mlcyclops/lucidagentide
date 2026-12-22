@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_shell::engine::launch::{
-    self, EngineEnvInputs, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
+    self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
     port_explicit, resolve_build_flavor, resolve_engine_spawn, runtime_path, scrub_inherited_env,
     user_data_dir,
 };
@@ -155,12 +155,8 @@ impl Launch {
         let p = platform();
         let mut inherited: Vec<(String, String)> = std::env::vars().collect();
         scrub_inherited_env(&mut inherited, p);
-        let get = |k: &str| {
-            inherited
-                .iter()
-                .find(|(ek, _)| ek == k)
-                .map(|(_, v)| v.clone())
-        };
+        let keys = EnvKeys::for_platform(p);
+        let get = |k: &str| env_value(&inherited, keys, k);
         let flavor = flavor_info(resolve_build_flavor(
             get("LUCID_BUILD_FLAVOR").as_deref(),
             None,
@@ -264,6 +260,14 @@ impl Launch {
     pub(crate) fn log_path(&self) -> PathBuf {
         self.user_data.join("engine.log")
     }
+}
+
+/// The value of `key` in `vars`, comparing names as the platform does: Windows ignores ASCII case,
+/// as `process.env` does.
+fn env_value(vars: &[(String, String)], keys: EnvKeys, key: &str) -> Option<String> {
+    vars.iter()
+        .find(|(k, _)| keys.same(k, key))
+        .map(|(_, v)| v.clone())
 }
 
 fn epoch_ms() -> f64 {
@@ -518,6 +522,14 @@ mod tests {
     use lucid_shell::engine::reaper::{ProcRow, engine_record_from_probe};
 
     use super::*;
+
+    #[test]
+    fn launch_settings_are_found_as_the_platform_names_them() {
+        let vars = [("Lucid_Port".to_owned(), "6001".to_owned())];
+        let get = |p| env_value(&vars, EnvKeys::for_platform(p), "LUCID_PORT");
+        assert_eq!(get("win32").as_deref(), Some("6001"));
+        assert_eq!(get("linux"), None);
+    }
 
     #[test]
     fn last_line_skips_blank_tail_lines() {

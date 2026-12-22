@@ -1,0 +1,103 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The "Developer" card (`secDeveloper` and `crashDumpNote` in `desktop/renderer/app.ts`).
+//! `GET /api/dev` says whether developer mode is on (`loadDev`); the checkbox posts
+//! `{enabled}` (the engine respawns the agent on a real change), then re-reads it. The crash-dump
+//! note shows when `/api/build-info` names a dump folder.
+
+use egui::{Checkbox, RichText, Ui};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
+use serde_json::json;
+
+use super::super::fetch::{Call, Fetch, Load, b, ready, s};
+use super::notifications::note;
+use super::{Card, CardReq};
+use crate::areas::{AreaCtx, EngineCall};
+
+/// Creates this card.
+pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
+    Box::new(Developer {
+        dev: Fetch::new("/api/dev"),
+        build: Fetch::new("/api/build-info"),
+        save: Call::default(),
+        asked: false,
+        mode: None,
+    })
+}
+
+#[derive(Debug)]
+struct Developer {
+    dev: Fetch,
+    build: Fetch,
+    save: Call,
+    /// The value last posted, for the toast once the engine answers.
+    asked: bool,
+    /// The mode the POST reply reported (`data.developerMode`), shown until the re-read lands.
+    mode: Option<bool>,
+}
+
+impl Card for Developer {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        match self.save.poll() {
+            Some(Ok(v)) => {
+                self.mode = v
+                    .get("data")
+                    .and_then(|d| d.get("developerMode"))
+                    .and_then(serde_json::Value::as_bool);
+                self.dev.reload(ctx);
+                let (title, desc) = if self.asked {
+                    (
+                        "Developer mode on",
+                        "A read-only Logs panel is now in the rail (telemetry, lineage, audit).",
+                    )
+                } else {
+                    ("Developer mode off", "The Logs panel is hidden.")
+                };
+                ctx.toast(ToastOpts::new(title, desc).timeout(3000.0));
+            }
+            Some(Err(why)) => {
+                ctx.toast(
+                    ToastOpts::new("Could not change developer mode", why)
+                        .tone(ToastTone::Warn)
+                        .timeout(4000.0),
+                );
+            }
+            None => {}
+        }
+        let busy = self.save.busy();
+        let load = self.dev.poll(ctx);
+        let Some(v) = ready(ui, load) else { return };
+        let mut on = self
+            .mode
+            .unwrap_or_else(|| v.get("data").is_some_and(|d| b(d, "enabled")));
+        let r = ui.add_enabled(
+            !busy,
+            Checkbox::new(&mut on, RichText::new("Developer mode").strong()),
+        );
+        ui.label(
+            RichText::new("reveal a read-only Logs panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on AskSage tool-call diagnostics. Read-only, on this machine, off by default.")
+                .weak(),
+        );
+        if r.changed() {
+            self.asked = on;
+            let body = json!({ "enabled": on }).to_string();
+            self.save.send(ctx, EngineCall::post("/api/dev", body));
+        }
+        note(
+            ui,
+            "Turning this on respawns the agent so the diagnostics take effect immediately, then adds a Logs panel to the left rail. Open it and expand AskSage tool calls to watch each request live.",
+        );
+        if let Load::Ready(v) = self.build.poll(ctx) {
+            let dir = v.get("data").map_or("", |d| s(d, "crashDumpDir"));
+            if !dir.is_empty() {
+                note(
+                    ui,
+                    &format!(
+                        "Crash dumps are kept in {dir}; old ones are pruned at startup. They stay on this machine and are never uploaded, but a dump can hold prompt text and secrets that were in memory, so share one only with someone you trust."
+                    ),
+                );
+            }
+        }
+    }
+}
