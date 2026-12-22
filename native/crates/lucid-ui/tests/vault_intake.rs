@@ -30,6 +30,24 @@ const NO_ENTERPRISE: &str =
 /// Typed into the field; must never show up in Debug output.
 const VALUE: &str = "sk-fake-0000-value-WXYZ";
 
+/// The expected text with this platform's shortcut names.
+fn keys(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        text.replace("Ctrl+", "Cmd+")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// The expected text with this platform's editor name.
+fn editor(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        text.replace("your text editor", "TextEdit")
+    } else {
+        text.to_owned()
+    }
+}
+
 fn pending(reqs: &[&str]) -> String {
     format!(
         r#"{{"ok":true,"data":{{"requests":[{}]}}}}"#,
@@ -202,7 +220,9 @@ fn opens_pending_request_on_first_frame() {
     h.get_by_label("Saved to LUCID's encrypted vault for the fake-shop workspace only. Programs the agent runs can use it as $OPENAI_API_KEY; LUCID hides the value from the agent.");
     h.get_by_label("Secret value");
     h.get_by_label("Show or hide what you pasted");
-    h.get_by_label("Copy the key (Ctrl+C), click the box, then paste it (Ctrl+V).");
+    h.get_by_label(&keys(
+        "Copy the key (Ctrl+C), click the box, then paste it (Ctrl+V).",
+    ));
     assert!(h.query_by_label_contains("Replace my saved").is_none());
 }
 
@@ -274,7 +294,7 @@ fn queue_shows_one_at_a_time_and_skips_answered() {
 #[test]
 fn replace_needs_the_second_confirmation() {
     let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_2]);
-    h.get_by_label("Copy the key (Ctrl+C), click the box, then paste it (Ctrl+V). A key file (.pem, .json) can be picked instead.");
+    h.get_by_label(&keys("Copy the key (Ctrl+C), click the box, then paste it (Ctrl+V). A key file (.pem, .json) can be picked instead."));
     click(&mut h, "Save to vault");
     assert_eq!(engine.count("/api/secret/submit"), 0);
     h.get_by_label("This replaces your saved Deploy key (ends in 9f3c). Tick \"Replace my saved Deploy key (ends in 9f3c)\" first, or cancel.");
@@ -367,12 +387,12 @@ fn text_file_fallback_waits_then_stores() {
         r#"{"ok":true,"data":{"path":"/run/user/1000/lucid-secret-fake/paste-OpenAI-here.txt"}}"#,
     );
     click(&mut h, "Use a text file instead");
-    h.get_by_label("your text editor opened an empty private file. Paste the key into it, save it (Ctrl+S), then close the tab without keeping it (choose \"Don't save\" if asked). LUCID reads the file, overwrites it with zeros and deletes it.");
+    h.get_by_label(&keys(&editor("your text editor opened an empty private file. Paste the key into it, save it (Ctrl+S), then close the tab without keeping it (choose \"Don't save\" if asked). LUCID reads the file, overwrites it with zeros and deletes it.")));
     h.get_by_label("/run/user/1000/lucid-secret-fake/paste-OpenAI-here.txt");
     assert_eq!(engine.body("/api/secret/fallback/wait")["id"], "req-1");
     engine.reply("/api/secret/fallback/wait", STORED);
     h.run();
-    h.get_by_label("OpenAI API key is in the vault as OPENAI_API_KEY (ends in WXYZ). LUCID read the text file, overwrote it with zeros and deleted it. Close the your text editor tab without keeping it.");
+    h.get_by_label(&editor("OpenAI API key is in the vault as OPENAI_API_KEY (ends in WXYZ). LUCID read the text file, overwrote it with zeros and deleted it. Close the your text editor tab without keeping it."));
 }
 
 #[test]
@@ -440,6 +460,8 @@ fn next_request_starts_empty_and_undo_cannot_bring_back_a_value() {
     click(&mut h, "Save to vault");
     click(&mut h, "Skip");
     engine.reply("/api/secret/manager", NO_ENTERPRISE);
+    // Twice: a poll sent before the close may still be waiting, and its answer is dropped.
+    engine.reply("/api/secret/pending", &pending(&[&req_3]));
     engine.reply("/api/secret/pending", &pending(&[&req_3]));
     h.run();
     h.get_by_label("A secret is needed");
@@ -534,4 +556,60 @@ fn snapshot_manager_step() {
     h.get_by_label("Azure Key Vault").click();
     h.run();
     evidence("SETTINGS-152-request-manager-light-wide-after", &mut h);
+}
+
+#[test]
+fn a_key_press_on_the_opening_frame_does_not_answer_the_request() {
+    let engine = FakeEngine::default();
+    engine.reply("/api/secret/manager", NO_ENTERPRISE);
+    let mut h = harness("lucid-dark", WIDE, &engine);
+    engine.reply("/api/secret/pending", &pending(&[REQ_1]));
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(engine.count("/api/secret/cancel"), 0);
+    h.get_by_label("A secret is needed");
+}
+
+#[test]
+fn a_poll_from_before_a_close_opens_nothing() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1]);
+    jump(&mut h, 3.5);
+    click(&mut h, "Cancel");
+    engine.reply("/api/secret/pending", &pending(&[REQ_2]));
+    h.run();
+    assert!(h.query_by_label("A secret is needed").is_none());
+}
+
+#[test]
+fn a_long_key_leaves_the_buttons_on_screen() {
+    let (mut h, _) = opened("lucid-dark", NARROW, &[REQ_2]);
+    type_into(&mut h, "Secret value", &"MIIfake\n".repeat(500));
+    let save = h
+        .get_by_role_and_label(Role::Button, "Save to vault")
+        .rect();
+    assert!(save.bottom() <= NARROW.y, "{save:?}");
+}
+
+#[test]
+fn undo_cannot_bring_back_a_sent_value() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_2]);
+    h.get_by_label("Replace my saved Deploy key (ends in 9f3c)")
+        .click();
+    h.run();
+    type_into(&mut h, "Secret value", VALUE);
+    // Long enough for the field to record an undo point.
+    jump(&mut h, 20.0);
+    jump(&mut h, 22.0);
+    engine.reply(
+        "/api/secret/submit",
+        r#"{"ok":false,"error":"the vault is locked","code":"refused"}"#,
+    );
+    click(&mut h, "Save to vault");
+    field(&h, "Secret value").focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+    h.run();
+    engine.reply("/api/secret/submit", STORED);
+    click(&mut h, "Save to vault");
+    assert_eq!(engine.body("/api/secret/submit")["value"], "");
 }

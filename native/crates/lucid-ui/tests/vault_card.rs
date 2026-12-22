@@ -210,11 +210,14 @@ fn engine_down() {
 
 #[test]
 fn unreadable_list_and_locked_vault() {
-    let (h, _) = opened(
-        "lucid-dark",
-        WIDE,
-        Some(r#"{"ok":true,"data":{"entries":[]}}"#),
-    );
+    let engine = FakeEngine::default();
+    // Twice: opening a card whose load failed loads it again.
+    for _ in 0..2 {
+        engine.reply("/api/vault/list", r#"{"ok":true,"data":{"entries":[]}}"#);
+    }
+    let mut h = harness("lucid-dark", WIDE, &engine);
+    h.get_by_label("Credential vault").click();
+    h.run();
     h.get_by_label("The engine answered with a vault list this build cannot read.");
     let (h, _) = opened(
         "lucid-dark",
@@ -709,4 +712,29 @@ fn snapshot_empty() {
 fn snapshot_error() {
     let (mut h, _) = opened("lucid-dark", WIDE, None);
     evidence("SETTINGS-570-error-dark-wide-after", &mut h);
+}
+
+#[test]
+fn opening_rotate_with_enter_does_not_submit() {
+    let (mut h, _) = opened("lucid-dark", WIDE, Some(LIST));
+    h.get_all_by_role_and_label(Role::Button, "Rotate")
+        .next()
+        .expect("button")
+        .focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.get_by_label("Rotate secret");
+    assert!(h.state().toasts.is_empty(), "nothing submitted");
+}
+
+#[test]
+fn a_failed_load_is_retried_on_the_next_open() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, None);
+    engine.reply("/api/vault/list", LIST);
+    h.get_by_label("Credential vault").click();
+    h.run();
+    h.get_by_label("Credential vault").click();
+    h.run();
+    h.get_by_label("OpenAI API key");
 }

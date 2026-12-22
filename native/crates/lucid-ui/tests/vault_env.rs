@@ -526,13 +526,18 @@ fn snapshot_offer() {
 #[test]
 fn rescan_after_import_waits_for_a_scan_in_flight() {
     let (mut h, engine) = scanned("lucid-dark", WIDE, SCAN);
-    *engine.hold.lock().expect("lock") = Some(SCAN_PATH.into());
-    click(&mut h, "Scan .env");
+    // Import is disabled during a scan, so the scan starts while the import is in flight.
+    *engine.hold.lock().expect("lock") = Some(IMPORT_PATH.into());
     engine.reply(IMPORT_PATH, IMPORTED);
     click(&mut h, "Import selected");
+    *engine.hold.lock().expect("lock") = Some(SCAN_PATH.into());
+    click(&mut h, "Scan .env");
+    let import = engine.held.lock().expect("lock").remove(0);
+    import(Ok(IMPORTED.into()));
+    h.run();
     assert_eq!(
         engine.paths(),
-        [SCAN_PATH, SCAN_PATH, IMPORT_PATH],
+        [SCAN_PATH, IMPORT_PATH, SCAN_PATH],
         "rescan waits"
     );
     let held = engine.held.lock().expect("lock").pop().expect("held");
@@ -540,7 +545,7 @@ fn rescan_after_import_waits_for_a_scan_in_flight() {
     h.run();
     assert_eq!(
         engine.paths(),
-        [SCAN_PATH, SCAN_PATH, IMPORT_PATH, SCAN_PATH],
+        [SCAN_PATH, IMPORT_PATH, SCAN_PATH, SCAN_PATH],
         "the post-import rescan runs once the earlier scan lands"
     );
 }
@@ -576,5 +581,17 @@ fn offer_before_any_frame_repaints_and_lands() {
     assert_eq!(
         t.first().map(|t| t.title.as_str()),
         Some("This workspace has a .env file")
+    );
+}
+
+#[test]
+fn import_is_disabled_while_a_rescan_runs() {
+    let (mut h, engine) = scanned("lucid-dark", WIDE, SCAN);
+    *engine.hold.lock().expect("lock") = Some(SCAN_PATH.into());
+    click(&mut h, "Scan .env");
+    assert!(
+        h.get_by_label("Import selected")
+            .accesskit_node()
+            .is_disabled()
     );
 }

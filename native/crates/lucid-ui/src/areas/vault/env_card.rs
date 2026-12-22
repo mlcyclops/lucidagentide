@@ -61,8 +61,8 @@ fn api_result(r: Result<String, EngineError>) -> ApiResult {
         Err(EngineError::NotStarted) => Err(UNREACHABLE.into()),
         Err(EngineError::Failed(why)) => Err(why),
         Ok(body) => {
-            let mut v: Value =
-                serde_json::from_str(&body).map_err(|_| UNREADABLE_REPLY.to_owned())?;
+            let mut v: Value = lucid_api::from_json_slice(body.as_bytes())
+                .map_err(|_| UNREADABLE_REPLY.to_owned())?;
             match v.get("ok") {
                 Some(Value::Bool(true)) => Ok(v["data"].take()),
                 _ => Err(v
@@ -103,6 +103,8 @@ pub struct EnvCard {
     offer: Option<usize>,
     ectx: Option<Context>,
     rescan: bool,
+    /// Counts the scans shown, to give each its own widget ids.
+    scans: u64,
 }
 
 // No field holds a value; names are left out too.
@@ -142,6 +144,7 @@ impl EnvCard {
             offer: None,
             ectx: None,
             rescan: false,
+            scans: 0,
         }
     }
 
@@ -232,6 +235,7 @@ impl EnvCard {
     }
 
     fn land_scan(&mut self, res: ApiResult) {
+        self.scans += 1;
         self.out = match res.and_then(|d| scan_from(&d).ok_or_else(|| UNREADABLE_REPLY.into())) {
             Err(e) => Out::Error(scan_error(&e)),
             Ok(scan) => {
@@ -425,7 +429,9 @@ impl EnvCard {
 
     fn scan_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let muted = color(ctx, "txt-3", ui.visuals().weak_text_color());
-        let import_busy = self.busy.contains(&Action::Import);
+        // While a scan runs, the one on screen is about to be replaced.
+        let import_busy = self.busy.contains(&Action::Import) || self.busy.contains(&Action::Scan);
+        let scans = self.scans;
         let Out::Scan {
             scan,
             ticked,
@@ -462,7 +468,10 @@ impl EnvCard {
             .zip(ticked.iter_mut())
             .zip(confirmed.iter_mut())
         {
-            scan_row(ui, ctx, r, tick, conf);
+            // Ids per scan: a press on the old list cannot release on the new one.
+            ui.push_id(scans, |ui| {
+                ui.push_id(&r.name, |ui| scan_row(ui, ctx, r, tick, conf));
+            });
             ui.add_space(4.0);
         }
         ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
@@ -477,7 +486,9 @@ impl EnvCard {
             tooltip(r, &tip_esc(&l));
         }
         let mut go_import = false;
-        ui.add_enabled_ui(!import_busy, |ui| go_import = button(ui, IMPORT).clicked());
+        ui.push_id(scans, |ui| {
+            ui.add_enabled_ui(!import_busy, |ui| go_import = button(ui, IMPORT).clicked());
+        });
         ui.add_space(4.0);
         let (go_write, go_blank) = write_block(ui, ctx, &file, &mut self.minutes, &self.busy);
         if go_import {

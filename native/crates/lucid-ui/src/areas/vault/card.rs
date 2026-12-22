@@ -79,8 +79,8 @@ fn api_result(r: Result<String, EngineError>) -> ApiResult {
         Err(EngineError::NotStarted) => Err(UNREACHABLE.into()),
         Err(EngineError::Failed(why)) => Err(why),
         Ok(body) => {
-            let mut v: Value =
-                serde_json::from_str(&body).map_err(|_| UNREADABLE_REPLY.to_owned())?;
+            let mut v: Value = lucid_api::from_json_slice(body.as_bytes())
+                .map_err(|_| UNREADABLE_REPLY.to_owned())?;
             match (v.get("ok"), v.get("data")) {
                 (Some(Value::Bool(true)), Some(_)) => Ok(v["data"].take()),
                 _ => Err(str_at(&v, "error").unwrap_or(UNREADABLE_REPLY).to_owned()),
@@ -365,7 +365,7 @@ impl VaultArea {
         let filename = str_at(&d, "filename").unwrap_or("lucid-vault.lucidvault");
         let count = num_at(&d, "count").unwrap_or(0.0);
         let target = if self.bk_path.trim().is_empty() {
-            home().map(|h| h.join(filename))
+            home().map(|h| default_target(&h, filename))
         } else {
             expand(self.bk_path.trim())
         };
@@ -506,6 +506,11 @@ impl VaultArea {
         resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, "Credential vault"));
         if resp.clicked() {
             self.open = !self.open;
+            // A load that failed (the engine was not up yet) is tried again on the next open.
+            if self.open && matches!(self.load, Load::Error(_)) {
+                self.load = Load::Loading;
+                self.load_list(ui.ctx(), actx.engine(), Refresh::Force);
+            }
         }
         let txt = color(actx, "txt", ui.visuals().text_color());
         let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
@@ -716,13 +721,16 @@ impl VaultArea {
             let r = ui.add(Label::new(reference.as_str()).truncate());
             tooltip(r, &tip_esc(reference));
             let field = secret_field(ui, value, "Paste the new value");
-            if std::mem::take(focus) {
+            // The key press that opened the popover is still "pressed" on this first frame.
+            let first = std::mem::take(focus);
+            if first {
                 field.request_focus();
             }
             let rotate = ui.add_enabled_ui(!*busy, |ui| button(ui, "Rotate")).inner;
             submit |= rotate.clicked();
             // Enter anywhere in the card (its field or its button) submits.
-            if (field.has_focus() || field.lost_focus() || rotate.has_focus())
+            if !first
+                && (field.has_focus() || field.lost_focus() || rotate.has_focus())
                 && ui.input(|i| i.key_pressed(Key::Enter))
             {
                 submit = true;
@@ -919,6 +927,16 @@ fn home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The engine's backup name inside `home`: its last component only, so a reply cannot steer the
+/// write out of the folder.
+fn default_target(home: &Path, filename: &str) -> PathBuf {
+    home.join(
+        Path::new(filename)
+            .file_name()
+            .unwrap_or_else(|| "lucid-vault.lucidvault".as_ref()),
+    )
+}
+
 /// `~/x` against the home folder; other paths as typed.
 fn expand(p: &str) -> Option<PathBuf> {
     match p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
@@ -986,6 +1004,18 @@ mod tests {
         assert_eq!(
             api_result(Ok("<html>".into())),
             Err(UNREADABLE_REPLY.into())
+        );
+    }
+
+    #[test]
+    fn backup_name_stays_in_the_home_folder() {
+        let home = Path::new("/home/dev");
+        for name in ["../../x.lucidvault", "/etc/x.lucidvault", "x.lucidvault"] {
+            assert_eq!(default_target(home, name), home.join("x.lucidvault"));
+        }
+        assert_eq!(
+            default_target(home, ".."),
+            home.join("lucid-vault.lucidvault")
         );
     }
 

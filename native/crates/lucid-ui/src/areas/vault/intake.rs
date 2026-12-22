@@ -43,7 +43,8 @@ type StoreResult = Result<StoredView, (String, String)>;
 
 /// A reply landed by an engine callback, read on a later frame.
 enum Landed {
-    Pending(Vec<RequestView>),
+    /// The pending list, with [`RequestDialog::closes`] when it was asked for.
+    Pending(u64, Vec<RequestView>),
     Store {
         id: String,
         how: String,
@@ -67,7 +68,7 @@ type Inbox = Arc<Mutex<Vec<Landed>>>;
 
 /// `getData`/`post`: the reply's `data`, or nothing.
 fn data_of(r: Result<String, EngineError>) -> Option<Value> {
-    let mut v: Value = serde_json::from_str(&r.ok()?).ok()?;
+    let mut v: Value = lucid_api::from_json_slice(r.ok()?.as_bytes()).ok()?;
     v.get_mut("data").map(Value::take).filter(|d| !d.is_null())
 }
 
@@ -83,7 +84,7 @@ fn store_result(r: Result<String, EngineError>) -> StoreResult {
         Err(EngineError::Failed(why)) => return Err((why, "refused".into())),
         Err(_) => return Err(unreachable()),
     };
-    let j: Value = serde_json::from_str(&body).map_err(|_| unreachable())?;
+    let j: Value = lucid_api::from_json_slice(body.as_bytes()).map_err(|_| unreachable())?;
     if j.get("ok") == Some(&Value::Bool(true))
         && let Some(s) = j.get("data").and_then(stored_from)
     {
@@ -102,7 +103,8 @@ fn fallback_result(r: Result<String, EngineError>) -> Result<String, String> {
     let Ok(body) = r else {
         return Err(UNREACHABLE.into());
     };
-    let j: Value = serde_json::from_str(&body).map_err(|_| UNREACHABLE.to_owned())?;
+    let j: Value =
+        lucid_api::from_json_slice(body.as_bytes()).map_err(|_| UNREACHABLE.to_owned())?;
     match j.get("data").and_then(|d| str_at(d, "path")) {
         Some(p) if !p.is_empty() => Ok(p),
         _ => Err(str_at(&j, "error").unwrap_or_else(|| FALLBACK_UNPREPARED.into())),
@@ -159,6 +161,8 @@ struct Open {
     focus: Option<Focus>,
     /// The value field's id, to drop its undo history on close.
     field_id: Option<Id>,
+    /// Not drawn yet: a key press on this frame was meant for the previous screen.
+    fresh: bool,
 }
 
 impl Drop for Open {
@@ -188,6 +192,7 @@ impl Open {
             enterprise_note: false,
             focus: Some(Focus::Input),
             field_id: None,
+            fresh: true,
         }
     }
 
@@ -225,6 +230,8 @@ pub struct RequestDialog {
     /// Time of the last pending check; `None` asks for one now.
     last_poll: Option<f64>,
     polling: bool,
+    /// Dialogs closed so far: a poll sent before the last close is stale.
+    closes: u64,
 }
 
 // Never prints the typed value or a path.
@@ -260,6 +267,7 @@ impl RequestDialog {
             done: Vec::new(),
             last_poll: None,
             polling: false,
+            closes: 0,
         }
     }
 
@@ -308,6 +316,7 @@ impl RequestDialog {
             self.done.push(std::mem::take(&mut o.view.id));
         }
         // The next request opens only once the engine lists it again (`showNext`).
+        self.closes += 1;
         self.queue.clear();
         self.last_poll = None;
         ectx.request_repaint();
@@ -326,12 +335,14 @@ impl RequestDialog {
                 _ => {
                     self.polling = true;
                     self.last_poll = Some(now);
+                    let closes = self.closes;
                     self.send(
                         &ectx,
                         ctx.engine(),
                         EngineCall::get("/api/secret/pending"),
-                        |r| {
+                        move |r| {
                             Some(Landed::Pending(
+                                closes,
                                 data_of(r).map(|d| pending_from(&d)).unwrap_or_default(),
                             ))
                         },
@@ -369,8 +380,12 @@ impl RequestDialog {
         };
         for l in landed {
             match l {
-                Landed::Pending(list) => {
+                Landed::Pending(closes, list) => {
                     self.polling = false;
+                    if closes != self.closes {
+                        self.last_poll = None;
+                        continue;
+                    }
                     if let Some(o) = &self.open
                         && !o.finished
                         && !list.iter().any(|p| p.id == o.view.id)
@@ -543,6 +558,7 @@ impl RequestDialog {
 
     fn draw(&mut self, ectx: &Context, actx: &AreaCtx<'_>) -> Option<Act> {
         let o = self.open.as_mut()?;
+        let fresh = std::mem::take(&mut o.fresh);
         // Esc closes an open select first, not the dialog.
         let esc = ectx.input(|i| i.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ectx);
         let mut act = esc.then_some(Act::Cancel);
@@ -583,7 +599,7 @@ impl RequestDialog {
             match &o.step {
                 Step::Enter => enter_step(ui, o, muted, red, &mut act),
                 Step::Wait(path) => {
-                    ui.label(wait_text(editor(), MAC));
+                    ui.label(spell_cmd(wait_text(editor(), MAC)));
                     let r =
                         ui.add(Label::new(RichText::new(path).monospace().color(muted)).truncate());
                     tooltip(r, &tip_esc(path));
@@ -600,7 +616,8 @@ impl RequestDialog {
                 }
             }
         });
-        act
+        // A key pressed before this dialog was ever on screen answers nothing.
+        act.filter(|_| !fresh)
     }
 }
 
@@ -612,12 +629,19 @@ fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut
             let r = ui
                 .push_id(&o.view.id, |ui| {
                     if multiline {
-                        let r = ui.add(
-                            TextEdit::multiline(&mut o.value)
-                                .password(!o.show)
-                                .desired_rows(4)
-                                .desired_width(w),
-                        );
+                        // Four rows that scroll, so a long key never pushes the buttons out.
+                        let rows = 4.0 * ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+                        let r = egui::ScrollArea::vertical()
+                            .max_height(rows)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    TextEdit::multiline(&mut o.value)
+                                        .password(!o.show)
+                                        .desired_rows(4)
+                                        .desired_width(w),
+                                )
+                            })
+                            .inner;
                         ui.ctx()
                             .accesskit_node_builder(r.id, |n| n.set_label("Secret value"));
                         r
@@ -632,6 +656,11 @@ fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut
                 })
                 .inner;
             o.field_id = Some(r.id);
+            // No undo history, shown or multiline: Ctrl+Z must not bring back a sent value.
+            if let Some(mut state) = TextEdit::load_state(ui.ctx(), r.id) {
+                state.clear_undoer();
+                TextEdit::store_state(ui.ctx(), r.id, state);
+            }
             if eye_button(ui, o.show).clicked() {
                 o.show = !o.show;
             }
@@ -651,7 +680,7 @@ fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut
     {
         *act = Some(Act::Save);
     }
-    ui.label(RichText::new(help_line(MAC, multiline)).color(muted));
+    ui.label(RichText::new(spell_cmd(help_line(MAC, multiline))).color(muted));
     if let Some(path) = o.key_path.as_mut() {
         ui.horizontal(|ui| {
             ui.spacing_mut().text_edit_width = (ui.available_width() - 130.0).max(80.0);
@@ -786,6 +815,15 @@ fn labeled(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> egui::Response
     });
 }
 
+/// The kit's fonts have no glyph for the Command sign, so the dialog spells it out.
+fn spell_cmd(text: String) -> String {
+    if text.contains('\u{2318}') {
+        text.replace('\u{2318}', "Cmd+")
+    } else {
+        text
+    }
+}
+
 fn editor() -> &'static str {
     editor_label(UA, MAC)
 }
@@ -803,6 +841,20 @@ fn color(actx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_sign_is_spelled_out() {
+        assert_eq!(
+            spell_cmd(help_line(true, false)),
+            "Copy the key (Cmd+C), click the box, then paste it (Cmd+V)."
+        );
+    }
+
+    #[test]
+    fn half_an_emoji_in_last4_still_reads_as_stored() {
+        let cut = r#"{"ok":true,"data":{"stored":true,"ref":"key:x","kind":"apikey","label":"X","envName":null,"last4":"\ude00xyz"}}"#;
+        assert!(store_result(Ok(cut.into())).is_ok());
+    }
 
     #[test]
     fn store_reading() {

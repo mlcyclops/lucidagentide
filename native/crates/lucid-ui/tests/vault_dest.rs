@@ -681,3 +681,63 @@ fn snapshot_error() {
     let (mut h, _) = opened("lucid-dark", NARROW, None);
     evidence("SETTINGS-623-vault-dest-error-dark-narrow-after", &mut h);
 }
+
+#[test]
+fn save_stays_disabled_until_the_list_has_reloaded() {
+    let (mut h, engine) = rows_open();
+    click(&mut h, "Edit", 0);
+    engine.reply(
+        "/api/vault/destinations/save",
+        r#"{"ok":true,"data":{"name":"Fake Team KV"}}"#,
+    );
+    engine.hold(&["/api/vault/destinations"]);
+    click(&mut h, "Save destination", 0);
+    assert!(
+        h.get_by_label("Saving\u{2026}")
+            .accesskit_node()
+            .is_disabled()
+    );
+}
+
+#[test]
+fn a_test_result_from_before_an_edit_is_dropped() {
+    let (mut h, engine) = rows_open();
+    engine.reply(
+        "/api/vault/destinations/check",
+        r#"{"ok":true,"data":{"ok":true,"detail":"OLD RESULT"}}"#,
+    );
+    engine.hold(&["/api/vault/destinations/check"]);
+    click(&mut h, "Test", 0);
+    click(&mut h, "Edit", 0);
+    engine.reply(
+        "/api/vault/destinations/save",
+        r#"{"ok":true,"data":{"name":"Fake Team KV"}}"#,
+    );
+    click(&mut h, "Save destination", 0);
+    for (reply, r) in engine.take_held() {
+        reply(r);
+    }
+    h.run();
+    assert!(h.query_by_label_contains("OLD RESULT").is_none());
+}
+
+#[test]
+fn push_all_recounts_before_it_can_be_confirmed() {
+    let (mut h, engine) = rows_open();
+    engine.hold(&["/api/vault/list"]);
+    click(&mut h, "Push all now", 0);
+    assert!(
+        h.get_by_role_and_label(Role::Button, "Push")
+            .accesskit_node()
+            .is_disabled()
+    );
+    for (reply, r) in engine.take_held() {
+        reply(r);
+    }
+    h.run();
+    assert!(
+        !h.get_by_role_and_label(Role::Button, "Push")
+            .accesskit_node()
+            .is_disabled()
+    );
+}

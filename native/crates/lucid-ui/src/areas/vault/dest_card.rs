@@ -104,6 +104,8 @@ enum Landed {
         res: ApiResult,
     },
     Row {
+        /// [`DestCard::revision`] when the action was sent.
+        revision: u64,
         id: String,
         name: String,
         act: Act,
@@ -115,6 +117,8 @@ enum Landed {
     },
     Remove(ApiResult),
     Auto(ApiResult),
+    /// A fresh vault list for the entry count and the secret picker.
+    Count(ApiResult),
 }
 
 /// What the card shows.
@@ -140,13 +144,14 @@ impl Confirm {
 }
 
 /// What a row asked for this frame.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum RowAsk {
     Run(Act),
     Edit,
     Remove,
     Auto(bool),
-    Confirmed,
+    /// The confirmation the user pressed, so it cannot turn into another action.
+    Confirmed(Confirm),
     Canceled,
 }
 
@@ -155,8 +160,8 @@ fn api_result(r: Result<String, EngineError>) -> ApiResult {
         Err(EngineError::NotStarted) => Err(UNREACHABLE.into()),
         Err(EngineError::Failed(why)) => Err(why),
         Ok(body) => {
-            let mut v: Value =
-                serde_json::from_str(&body).map_err(|_| UNREADABLE_REPLY.to_owned())?;
+            let mut v: Value = lucid_api::from_json_slice(body.as_bytes())
+                .map_err(|_| UNREADABLE_REPLY.to_owned())?;
             match (v.get("ok"), v.get("data")) {
                 (Some(Value::Bool(true)), Some(_)) => Ok(v["data"].take()),
                 _ => Err(v
@@ -193,6 +198,10 @@ pub struct DestCard {
     editing: Option<String>,
     focus_name: bool,
     saving: bool,
+    /// Bumped by each saved form: an older action's outcome describes settings now gone.
+    revision: u64,
+    /// The vault is being re-read before a push is confirmed.
+    counting: bool,
 }
 
 // Prints counts and flags only: names and form contents stay out of logs.
@@ -241,6 +250,8 @@ impl DestCard {
             editing: None,
             focus_name: false,
             saving: false,
+            revision: 0,
+            counting: false,
         }
     }
 
@@ -322,12 +333,28 @@ impl DestCard {
                     self.pending_refs = Some(res);
                 }
                 Landed::View { .. } | Landed::Refs { .. } => {}
-                Landed::Row { id, name, act, res } => self.land_row(actx, id, &name, act, res),
+                Landed::Row {
+                    revision,
+                    id,
+                    name,
+                    act,
+                    res,
+                } => self.land_row(actx, revision, id, &name, act, res),
+                Landed::Count(res) => {
+                    self.counting = false;
+                    if let Ok(d) = res {
+                        self.refs = parse_refs(&d);
+                    }
+                }
                 Landed::Save { editing, res } => {
-                    self.saving = false;
                     match res {
-                        Err(e) => actx.toast(danger("Destination not saved", e, 7000.0)),
+                        Err(e) => {
+                            self.saving = false;
+                            actx.toast(danger("Destination not saved", e, 7000.0));
+                        }
+                        // `saving` stays set until the reload clears the filled form.
                         Ok(d) => {
+                            self.revision += 1;
                             let title = if editing {
                                 "Destination updated"
                             } else {
@@ -386,7 +413,15 @@ impl DestCard {
         self.saving = false;
     }
 
-    fn land_row(&mut self, actx: &AreaCtx<'_>, id: String, name: &str, act: Act, res: ApiResult) {
+    fn land_row(
+        &mut self,
+        actx: &AreaCtx<'_>,
+        revision: u64,
+        id: String,
+        name: &str,
+        act: Act,
+        res: ApiResult,
+    ) {
         self.busy.retain(|(i, a)| !(i == &id && *a == act));
         let (ok, line) = match res {
             Err(e) if e.is_empty() => (false, NO_ANSWER.to_owned()),
@@ -411,19 +446,37 @@ impl DestCard {
                 (reply_ok(&d), line)
             }
         };
-        self.results.retain(|(i, _, _)| i != &id);
-        self.results.push((id, ok, line));
+        if revision == self.revision {
+            self.results.retain(|(i, _, _)| i != &id);
+            self.results.push((id, ok, line));
+        }
     }
 
     fn run(&mut self, ectx: &Context, actx: &AreaCtx<'_>, d: &DestRow, act: Act) {
         self.busy.push((d.id.clone(), act));
-        let (id, name) = (d.id.clone(), d.name.clone());
+        let (id, name, revision) = (d.id.clone(), d.name.clone(), self.revision);
         let body = json!({ "id": id }).to_string();
         self.send(
             ectx,
             actx.engine(),
             EngineCall::post(act.path(), body),
-            move |res| Landed::Row { id, name, act, res },
+            move |res| Landed::Row {
+                revision,
+                id,
+                name,
+                act,
+                res,
+            },
+        );
+    }
+
+    fn recount(&mut self, ectx: &Context, engine: &dyn Engine) {
+        self.counting = true;
+        self.send(
+            ectx,
+            engine,
+            EngineCall::get("/api/vault/list"),
+            Landed::Count,
         );
     }
 
@@ -434,6 +487,15 @@ impl DestCard {
         resp.widget_info(|| WidgetInfo::selected(Role::Button, true, open, TITLE));
         if resp.clicked() {
             self.open = !self.open;
+            // Secrets may have been added elsewhere since the card loaded.
+            if self.open {
+                if matches!(self.load, Load::Error(_)) {
+                    self.load = Load::Loading;
+                    self.hydrate(ui.ctx(), actx.engine());
+                } else {
+                    self.recount(ui.ctx(), actx.engine());
+                }
+            }
         }
         let txt = color(actx, "txt", ui.visuals().text_color());
         let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
@@ -494,6 +556,7 @@ impl DestCard {
         }
         let mut asks: Vec<(DestRow, RowAsk)> = Vec::new();
         for d in &data.destinations {
+            // By id, not position: a reload must not move a pressed button to another row.
             let result = self.results.iter().find(|(i, _, _)| i == &d.id);
             let busy: Vec<Act> = self
                 .busy
@@ -507,10 +570,10 @@ impl DestCard {
                 auto_busy: self.auto_busy.contains(&d.id),
                 confirm: self.confirm.as_ref().filter(|c| c.id() == d.id),
                 result: result.map(|(_, ok, l)| (*ok, l.as_str())),
-                entries: self.refs.len(),
+                entries: (!self.counting).then_some(self.refs.len()),
                 red,
             };
-            if let Some(a) = row(ui, actx, d, &st) {
+            if let Some(a) = ui.push_id(&d.id, |ui| row(ui, actx, d, &st)).inner {
                 asks.push((d.clone(), a));
             }
             ui.add_space(6.0);
@@ -526,11 +589,16 @@ impl DestCard {
     fn on_ask(&mut self, ectx: &Context, actx: &AreaCtx<'_>, d: &DestRow, ask: RowAsk) {
         let (id, name) = (d.id.clone(), d.name.clone());
         match ask {
-            RowAsk::Run(Act::Push) => self.confirm = Some(Confirm::Push { id, name }),
+            RowAsk::Run(Act::Push) => {
+                self.confirm = Some(Confirm::Push { id, name });
+                self.recount(ectx, actx.engine());
+            }
             RowAsk::Run(act) => self.run(ectx, actx, d, act),
             RowAsk::Remove => self.confirm = Some(Confirm::Remove { id, name }),
             RowAsk::Canceled => self.confirm = None,
-            RowAsk::Confirmed => match self.confirm.take() {
+            // Another request replaced this confirmation in the same frame: do nothing.
+            RowAsk::Confirmed(c) if c.id() != id || self.confirm.as_ref() != Some(&c) => {}
+            RowAsk::Confirmed(_) => match self.confirm.take() {
                 Some(Confirm::Push { .. }) => self.run(ectx, actx, d, Act::Push),
                 Some(Confirm::Remove { id, .. }) => {
                     let body = json!({ "id": id }).to_string();
@@ -663,7 +731,8 @@ struct RowState<'a> {
     auto_busy: bool,
     confirm: Option<&'a Confirm>,
     result: Option<(bool, &'a str)>,
-    entries: usize,
+    /// Vault entries a push would send; `None` while they are being re-read.
+    entries: Option<usize>,
     red: Color32,
 }
 
@@ -732,13 +801,18 @@ fn row(ui: &mut Ui, actx: &AreaCtx<'_>, d: &DestRow, st: &RowState<'_>) -> Optio
     ask
 }
 
-fn confirm_row(ui: &mut Ui, actx: &AreaCtx<'_>, c: &Confirm, entries: usize) -> Option<RowAsk> {
+fn confirm_row(
+    ui: &mut Ui,
+    actx: &AreaCtx<'_>,
+    c: &Confirm,
+    entries: Option<usize>,
+) -> Option<RowAsk> {
     let amber = color(actx, "amber", ui.visuals().warn_fg_color);
     let red = color(actx, "red-txt", ui.visuals().error_fg_color);
     let (title, desc, label, danger) = match c {
         Confirm::Push { name, .. } => (
             PUSH_TITLE.to_owned(),
-            push_desc(entries, name),
+            push_desc(entries.unwrap_or_default(), name),
             "Push",
             false,
         ),
@@ -754,7 +828,11 @@ fn confirm_row(ui: &mut Ui, actx: &AreaCtx<'_>, c: &Confirm, entries: usize) -> 
             ui.set_min_width(ui.available_width());
             let r = ui.add(Label::new(RichText::new(&title).strong()).truncate());
             tooltip(r, &tip_esc(&title));
-            ui.label(desc);
+            if entries.is_none() && matches!(c, Confirm::Push { .. }) {
+                ui.label("Counting the vault entries\u{2026}");
+            } else {
+                ui.label(desc);
+            }
             ui.horizontal(|ui| {
                 if button(ui, "Cancel").clicked() {
                     return Some(RowAsk::Canceled);
@@ -764,8 +842,10 @@ fn confirm_row(ui: &mut Ui, actx: &AreaCtx<'_>, c: &Confirm, entries: usize) -> 
                 } else {
                     RichText::new(label)
                 };
-                let r = ui.add(egui::Button::new(text).min_size(vec2(0.0, 28.0)));
-                r.clicked().then_some(RowAsk::Confirmed)
+                // A push waits for the fresh count it states.
+                let ready = entries.is_some() || !matches!(c, Confirm::Push { .. });
+                let r = ui.add_enabled(ready, egui::Button::new(text).min_size(vec2(0.0, 28.0)));
+                r.clicked().then(|| RowAsk::Confirmed(c.clone()))
             })
             .inner
         })
