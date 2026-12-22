@@ -17,10 +17,6 @@ pub(crate) fn js_round(x: f64) -> f64 {
 
 /// JavaScript `Number.prototype.toFixed` for |x| < 1e21: the exact binary value rounded half up
 /// on its magnitude (Rust's `{:.N}` breaks exact ties to even, so 1.25 would read 1.2, not 1.3).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first used by steps.rs on a stacked branch")
-)]
 pub(crate) fn to_fixed(x: f64, digits: usize) -> String {
     let exact = format!("{:.1100}", x.abs());
     let (int, frac) = exact.split_once('.').unwrap_or((&exact, ""));

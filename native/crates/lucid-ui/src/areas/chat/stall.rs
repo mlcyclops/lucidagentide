@@ -31,7 +31,7 @@ pub struct SnapshotView<'a> {
 
 /// How the chat stream that carried a snapshot attached to its turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 pub enum StreamJoin {
     /// The stream opened for a fresh send.
     Fresh,
