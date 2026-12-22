@@ -8,7 +8,7 @@
 //! The shell draws it inside its overlay and owns Esc and the close button. Cards that are not
 //! ported yet show an honest one-line note instead of a body.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use egui::{
     Align, CornerRadius, Frame, Margin, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, vec2,
@@ -20,6 +20,11 @@ use super::{Area, AreaCtx, AreaId};
 mod card;
 pub use card::{DrawnCard, drawn_cards};
 mod cards;
+#[expect(
+    dead_code,
+    reason = "the card contract lands before the cards that use it"
+)]
+mod fetch;
 pub mod nav;
 
 use nav::{
@@ -60,6 +65,8 @@ pub struct SettingsArea {
     /// The search box had focus at the end of the last frame. egui drops focus on Esc when a
     /// pass begins, so this frame's focus cannot tell whether Esc was pressed in the box.
     search_had_focus: bool,
+    /// Ported cards, created on first draw.
+    cards: HashMap<&'static str, Box<dyn cards::Card>>,
 }
 
 impl Default for SettingsArea {
@@ -74,6 +81,7 @@ impl Default for SettingsArea {
             last_pass: None,
             focus_nav: false,
             search_had_focus: false,
+            cards: HashMap::new(),
         }
     }
 }
@@ -267,12 +275,29 @@ impl SettingsArea {
             ui.spacing_mut().item_spacing.y = card::CARD_GAP;
             let label = settings_category(self.cat).map_or("", |c| c.label);
             ui.add(egui::Label::new(RichText::new(label).strong().size(16.0)).truncate());
+            let mut req = cards::CardReq::default();
             for s in sections_of(self.cat) {
-                if s.unlisted {
-                    // The AskSage quota strip: drawn by its own card's port, never a header.
+                if !self.cards.contains_key(s.sec)
+                    && let Some(c) = cards::create(s.sec)
+                {
+                    self.cards.insert(s.sec, c);
+                }
+                let mut ported = self.cards.get_mut(s.sec);
+                if let Some(c) = ported.as_mut()
+                    && !c.shown(ctx)
+                {
                     continue;
                 }
-                let fold = if self.open.contains(s.sec) {
+                if s.unlisted {
+                    // A helper strip (the AskSage quota bar): no header, drawn only once ported.
+                    if let Some(c) = ported {
+                        c.ui(ui, ctx, &mut req);
+                    }
+                    continue;
+                }
+                let fold = if ported.as_ref().is_some_and(|c| !c.collapsible()) {
+                    card::Fold::Fixed
+                } else if self.open.contains(s.sec) {
                     card::Fold::Open
                 } else {
                     card::Fold::Collapsed
@@ -282,9 +307,18 @@ impl SettingsArea {
                 } else {
                     card::Look::Plain
                 };
-                let header = card::card(ui, p, s, fold, look, |ui| {
-                    cards::body(self, ui, ctx, s.sec);
+                let layout = self.layout;
+                let mut picked = None;
+                let header = card::card(ui, p, s, fold, look, |ui| match ported {
+                    Some(c) => c.ui(ui, ctx, &mut req),
+                    None if s.sec == "settingsLayout" => {
+                        picked = cards::settings_layout(ui, layout);
+                    }
+                    None => cards::not_ported(ui),
                 });
+                if let Some(l) = picked {
+                    self.layout = l;
+                }
                 if header.clicked() {
                     self.toggle(s.sec);
                 }
@@ -294,6 +328,9 @@ impl SettingsArea {
                     self.flash = Some((s.sec, now + f64::from(FLASH_S)));
                     ui.ctx().request_repaint_after_secs(FLASH_S);
                 }
+            }
+            if let Some(target) = req.jump {
+                self.open_to(target);
             }
             if self.cat == "models" {
                 // `settingsShell`'s footer note under the Models cards (`app.ts:7624`).

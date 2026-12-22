@@ -6,10 +6,14 @@
 
 use egui::{Label, RadioButton, RichText, Ui};
 
-use super::super::SettingsArea;
 use super::super::nav::SettingsLayout;
 
-pub(super) fn body(area: &mut SettingsArea, ui: &mut Ui) {
+/// Draws the radios for `layout`; returns the layout picked this frame, if any.
+pub(in crate::areas::settings) fn draw(
+    ui: &mut Ui,
+    layout: SettingsLayout,
+) -> Option<SettingsLayout> {
+    let mut picked = None;
     for (v, label, d) in [
         (
             SettingsLayout::Window,
@@ -22,12 +26,10 @@ pub(super) fn body(area: &mut SettingsArea, ui: &mut Ui) {
             "a full-height panel on the right, over the other panels",
         ),
     ] {
-        if ui
-            .add(RadioButton::new(area.layout() == v, label))
-            .clicked()
-        {
-            area.set_layout(v);
+        if ui.add(RadioButton::new(layout == v, label)).clicked() {
+            picked = Some(v);
         }
         ui.add(Label::new(RichText::new(d).weak()).truncate());
     }
+    picked
 }

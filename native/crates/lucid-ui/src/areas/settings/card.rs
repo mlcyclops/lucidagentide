@@ -29,6 +29,8 @@ pub(super) enum Fold {
     Collapsed,
     /// Header and body.
     Open,
+    /// Not collapsible (`setCard(..., false)`): a plain title and the body, always.
+    Fixed,
 }
 
 /// How a card's border is painted.
@@ -76,7 +78,7 @@ pub(super) fn card(
     look: Look,
     body: impl FnOnce(&mut Ui),
 ) -> Response {
-    let open = fold == Fold::Open;
+    let open = fold != Fold::Collapsed;
     let flash = look == Look::Flash;
     let line = if flash {
         tok(p, "accent-2", ui.visuals().selection.stroke.color)
@@ -117,7 +119,7 @@ pub(super) fn card(
         reg.cards.push((
             format!("card \"{}\"", s.title),
             rect,
-            (!open).then_some(HEADER_H),
+            (fold == Fold::Collapsed).then_some(HEADER_H),
         ));
     });
     inner.inner
@@ -127,9 +129,18 @@ pub(super) fn card(
 /// the right. Its accessible name is the title; expanded state rides on `selected`.
 fn header(ui: &mut Ui, p: &Palette, s: &SettingsSection, fold: Fold) -> Response {
     let open = fold == Fold::Open;
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::click());
+    let fixed = fold == Fold::Fixed;
+    let sense = if fixed {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), sense);
     let enabled = resp.enabled();
     resp.widget_info(|| {
+        if fixed {
+            return WidgetInfo::labeled(Role::Label, enabled, s.title);
+        }
         let mut info = WidgetInfo::labeled(Role::Button, enabled, s.title);
         info.selected = Some(open);
         info
@@ -138,7 +149,7 @@ fn header(ui: &mut Ui, p: &Palette, s: &SettingsSection, fold: Fold) -> Response
         return resp;
     }
     let painter = ui.painter_at(rect);
-    if resp.hovered() {
+    if resp.hovered() && !fixed {
         painter.rect_filled(
             rect,
             10.0,
@@ -156,7 +167,7 @@ fn header(ui: &mut Ui, p: &Palette, s: &SettingsSection, fold: Fold) -> Response
     let txt = tok(p, "txt", ui.visuals().text_color());
     let weak = tok(p, "txt-4", ui.visuals().weak_text_color());
     let font = TextStyle::Body.resolve(ui.style());
-    let chev_w = 22.0;
+    let chev_w = if fixed { 0.0 } else { 22.0 };
     let max_w = (rect.width() - 2.0 * PAD - chev_w).max(0.0);
     let mut job = egui::text::LayoutJob::default();
     job.append(
@@ -185,6 +196,9 @@ fn header(ui: &mut Ui, p: &Palette, s: &SettingsSection, fold: Fold) -> Response
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let y = rect.center().y - galley.size().y / 2.0;
     painter.galley(pos2(rect.left() + PAD, y), galley, txt);
+    if fixed {
+        return resp;
+    }
     // The chevron (`icon("chevron")`): points down when collapsed, up when open.
     let c = pos2(rect.right() - PAD - chev_w / 2.0, rect.center().y);
     let dy = if open { -2.5 } else { 2.5 };

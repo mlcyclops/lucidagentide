@@ -1,0 +1,168 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Engine calls for the cards: one [`Fetch`] per route a card reads, plus [`Call`] for the
+//! one-shot actions (save, test, remove). Both land the reply in a shared slot the card reads on a
+//! later frame, as the `Engine` contract asks. Replies are parsed with `serde_json`; a body that
+//! is not JSON is an error the card shows, never a silent default.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::{RichText, Spinner, Ui};
+use lucid_ui_kit::widgets::one_line_label;
+use serde_json::Value;
+
+use crate::areas::{AreaCtx, EngineCall, EngineError};
+
+type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
+
+/// Where a read stands. Every card draws all four honestly.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) enum Load {
+    /// Not asked yet.
+    #[default]
+    Idle,
+    /// Asked, no reply yet.
+    Loading,
+    /// The parsed reply.
+    Ready(Value),
+    /// The call failed or the body was not JSON; the text is safe to show.
+    Failed(String),
+}
+
+fn start(ctx: &AreaCtx<'_>, call: EngineCall) -> Slot {
+    let slot: Slot = Arc::default();
+    let sink = Arc::clone(&slot);
+    ctx.engine().call(
+        call,
+        Box::new(move |r| {
+            *sink.lock().unwrap_or_else(PoisonError::into_inner) = Some(r);
+        }),
+    );
+    slot
+}
+
+fn take(slot: &Slot) -> Option<Load> {
+    let r = slot.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+    Some(match r {
+        Ok(body) => match serde_json::from_str(&body) {
+            Ok(v) => Load::Ready(v),
+            Err(_) => Load::Failed("The engine sent a reply LUCID could not read.".to_owned()),
+        },
+        Err(EngineError::NotStarted) => Load::Failed("The engine is not running.".to_owned()),
+        Err(e) => Load::Failed(e.to_string()),
+    })
+}
+
+/// One GET route a card reads, fetched the first time it is shown and again on [`Fetch::reload`].
+#[derive(Debug, Default)]
+pub(super) struct Fetch {
+    path: &'static str,
+    slot: Option<Slot>,
+    state: Load,
+}
+
+impl Fetch {
+    /// A fetch of `path` (not started).
+    pub(super) fn new(path: &'static str) -> Self {
+        Self {
+            path,
+            slot: None,
+            state: Load::Idle,
+        }
+    }
+
+    /// Starts the call if it never ran, lands a reply if one came, and returns the state.
+    /// The previous value stays shown while a reload is in flight (`hydrateSettings`).
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>) -> &Load {
+        if self.state == Load::Idle && self.slot.is_none() {
+            self.state = Load::Loading;
+            self.slot = Some(start(ctx, EngineCall::get(self.path)));
+        }
+        if let Some(slot) = &self.slot
+            && let Some(l) = take(slot)
+        {
+            self.state = l;
+            self.slot = None;
+        }
+        &self.state
+    }
+
+    /// The current state without polling.
+    pub(super) fn state(&self) -> &Load {
+        &self.state
+    }
+
+    /// Asks again; the old value stays until the new one lands.
+    pub(super) fn reload(&mut self, ctx: &AreaCtx<'_>) {
+        if self.state == Load::Idle {
+            self.state = Load::Loading;
+        }
+        self.slot = Some(start(ctx, EngineCall::get(self.path)));
+    }
+}
+
+/// A one-shot action (POST or DELETE). [`Call::poll`] returns its result once.
+#[derive(Debug, Default)]
+pub(super) struct Call {
+    slot: Option<Slot>,
+}
+
+impl Call {
+    /// Sends `call`, replacing any action still in flight.
+    pub(super) fn send(&mut self, ctx: &AreaCtx<'_>, call: EngineCall) {
+        self.slot = Some(start(ctx, call));
+    }
+
+    /// Whether an action is in flight (its button shows busy and stays disabled).
+    pub(super) fn busy(&self) -> bool {
+        self.slot.is_some()
+    }
+
+    /// The result, once: `Ok(reply)` or `Err(message to show)`.
+    pub(super) fn poll(&mut self) -> Option<Result<Value, String>> {
+        let l = take(self.slot.as_ref()?)?;
+        self.slot = None;
+        Some(match l {
+            Load::Ready(v) => Ok(v),
+            Load::Failed(why) => Err(why),
+            Load::Idle | Load::Loading => return None,
+        })
+    }
+}
+
+/// Draws the loading and error states every card shares; returns the value when ready.
+pub(super) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
+    match load {
+        Load::Ready(v) => Some(v),
+        Load::Idle | Load::Loading => {
+            ui.horizontal(|ui| {
+                ui.add(Spinner::new());
+                one_line_label(ui, "Reading the current state");
+            });
+            None
+        }
+        Load::Failed(why) => {
+            one_line_label(ui, "Could not load this card.");
+            ui.label(RichText::new(why.as_str()).weak());
+            None
+        }
+    }
+}
+
+/// `v[key]` as a string, or "".
+pub(super) fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+/// `v[key]` as a bool, or false.
+pub(super) fn b(v: &Value, key: &str) -> bool {
+    v.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// `v[key]` as an array, or empty.
+pub(super) fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
