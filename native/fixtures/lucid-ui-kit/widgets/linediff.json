@@ -1,0 +1,342 @@
+{
+ "diffs": [
+  {
+   "old": "a\nb\nc",
+   "new": "a\nB\nc",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": "a"
+    },
+    {
+     "type": "del",
+     "text": "b"
+    },
+    {
+     "type": "add",
+     "text": "B"
+    },
+    {
+     "type": "ctx",
+     "text": "c"
+    }
+   ],
+   "stat": {
+    "add": 1,
+    "del": 1
+   }
+  },
+  {
+   "old": "a\nb",
+   "new": "a\nb\nc\nd",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": "a"
+    },
+    {
+     "type": "ctx",
+     "text": "b"
+    },
+    {
+     "type": "add",
+     "text": "c"
+    },
+    {
+     "type": "add",
+     "text": "d"
+    }
+   ],
+   "stat": {
+    "add": 2,
+    "del": 0
+   }
+  },
+  {
+   "old": "a\nb\nc",
+   "new": "a",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": "a"
+    },
+    {
+     "type": "del",
+     "text": "b"
+    },
+    {
+     "type": "del",
+     "text": "c"
+    }
+   ],
+   "stat": {
+    "add": 0,
+    "del": 2
+   }
+  },
+  {
+   "old": "x\ny",
+   "new": "x\ny",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": "x"
+    },
+    {
+     "type": "ctx",
+     "text": "y"
+    }
+   ],
+   "stat": {
+    "add": 0,
+    "del": 0
+   }
+  },
+  {
+   "old": "a\n",
+   "new": "a\n",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": "a"
+    }
+   ],
+   "stat": {
+    "add": 0,
+    "del": 0
+   }
+  },
+  {
+   "old": "",
+   "new": "a\nb",
+   "rows": [
+    {
+     "type": "add",
+     "text": "a"
+    },
+    {
+     "type": "add",
+     "text": "b"
+    }
+   ],
+   "stat": {
+    "add": 2,
+    "del": 0
+   }
+  },
+  {
+   "old": "a\nb",
+   "new": "",
+   "rows": [
+    {
+     "type": "del",
+     "text": "a"
+    },
+    {
+     "type": "del",
+     "text": "b"
+    }
+   ],
+   "stat": {
+    "add": 0,
+    "del": 2
+   }
+  },
+  {
+   "old": "a\nc",
+   "new": "a\nb\nc",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": "a"
+    },
+    {
+     "type": "add",
+     "text": "b"
+    },
+    {
+     "type": "ctx",
+     "text": "c"
+    }
+   ],
+   "stat": {
+    "add": 1,
+    "del": 0
+   }
+  },
+  {
+   "old": "",
+   "new": "",
+   "rows": [],
+   "stat": {
+    "add": 0,
+    "del": 0
+   }
+  },
+  {
+   "old": "\n",
+   "new": "\n\n",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": ""
+    },
+    {
+     "type": "add",
+     "text": ""
+    }
+   ],
+   "stat": {
+    "add": 1,
+    "del": 0
+   }
+  },
+  {
+   "old": "a\nb\na\nb",
+   "new": "b\na\nb\na",
+   "rows": [
+    {
+     "type": "del",
+     "text": "a"
+    },
+    {
+     "type": "ctx",
+     "text": "b"
+    },
+    {
+     "type": "ctx",
+     "text": "a"
+    },
+    {
+     "type": "ctx",
+     "text": "b"
+    },
+    {
+     "type": "add",
+     "text": "a"
+    }
+   ],
+   "stat": {
+    "add": 1,
+    "del": 1
+   }
+  },
+  {
+   "old": "one\r\ntwo",
+   "new": "one\ntwo",
+   "rows": [
+    {
+     "type": "del",
+     "text": "one\r"
+    },
+    {
+     "type": "add",
+     "text": "one"
+    },
+    {
+     "type": "ctx",
+     "text": "two"
+    }
+   ],
+   "stat": {
+    "add": 1,
+    "del": 1
+   }
+  },
+  {
+   "old": "x\n\ny\n",
+   "new": "x\ny",
+   "rows": [
+    {
+     "type": "ctx",
+     "text": "x"
+    },
+    {
+     "type": "del",
+     "text": ""
+    },
+    {
+     "type": "ctx",
+     "text": "y"
+    }
+   ],
+   "stat": {
+    "add": 0,
+    "del": 1
+   }
+  }
+ ],
+ "lines": [
+  {
+   "line": "+<h1>Hi</h1>",
+   "type": "add"
+  },
+  {
+   "line": "-<h1>Old</h1>",
+   "type": "del"
+  },
+  {
+   "line": "−removed",
+   "type": "del"
+  },
+  {
+   "line": "[C:/x.html#1B0F]",
+   "type": "meta"
+  },
+  {
+   "line": "SWAP 5.=5:",
+   "type": "meta"
+  },
+  {
+   "line": "  unchanged",
+   "type": "ctx"
+  },
+  {
+   "line": "",
+   "type": "ctx"
+  },
+  {
+   "line": "@@ -1 +1 @@",
+   "type": "meta"
+  },
+  {
+   "line": "KEEPER",
+   "type": "meta"
+  },
+  {
+   "line": "+-",
+   "type": "add"
+  },
+  {
+   "line": "INSERT",
+   "type": "meta"
+  },
+  {
+   "line": "ins",
+   "type": "ctx"
+  }
+ ],
+ "patches": [
+  {
+   "patch": "[file#ab]\nSWAP 5.=5:\n-old line\n+new line\n+extra",
+   "stat": {
+    "add": 2,
+    "del": 1
+   }
+  },
+  {
+   "patch": "",
+   "stat": {
+    "add": 0,
+    "del": 0
+   }
+  },
+  {
+   "patch": "+a\n−b\n-c\nctx",
+   "stat": {
+    "add": 1,
+    "del": 2
+   }
+  }
+ ]
+}

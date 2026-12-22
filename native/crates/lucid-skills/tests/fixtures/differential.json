@@ -1,0 +1,5246 @@
+{
+ "guides": {
+  "entries": [
+   [
+    "choosing",
+    "choosing_a_provider.html"
+   ],
+   [
+    "google",
+    "gemini_plans.html"
+   ],
+   [
+    "google-vertex",
+    "gemini_plans.html"
+   ],
+   [
+    "antigravity-cli",
+    "gemini_plans.html"
+   ],
+   [
+    "openai",
+    "openai_plans.html"
+   ],
+   [
+    "anthropic",
+    "anthropic_plans.html"
+   ],
+   [
+    "xai",
+    "xai_plans.html"
+   ],
+   [
+    "github-copilot",
+    "github_copilot_plans.html"
+   ],
+   [
+    "azure",
+    "azure_openai_plans.html"
+   ],
+   [
+    "perplexity",
+    "perplexity_plans.html"
+   ],
+   [
+    "openrouter",
+    "openweight_plans.html"
+   ],
+   [
+    "deepseek",
+    "openweight_plans.html"
+   ],
+   [
+    "moonshot",
+    "openweight_plans.html"
+   ],
+   [
+    "qwen-portal",
+    "openweight_plans.html"
+   ],
+   [
+    "zai",
+    "openweight_plans.html"
+   ],
+   [
+    "minimax",
+    "openweight_plans.html"
+   ],
+   [
+    "groq",
+    "openweight_plans.html"
+   ],
+   [
+    "elevenlabs",
+    "choosing_a_provider.html"
+   ],
+   [
+    "typesafe",
+    "typesafe_plans.html"
+   ]
+  ],
+  "cases": [
+   {
+    "id": "choosing",
+    "out": "choosing_a_provider.html"
+   },
+   {
+    "id": "google",
+    "out": "gemini_plans.html"
+   },
+   {
+    "id": "google-vertex",
+    "out": "gemini_plans.html"
+   },
+   {
+    "id": "antigravity-cli",
+    "out": "gemini_plans.html"
+   },
+   {
+    "id": "openai",
+    "out": "openai_plans.html"
+   },
+   {
+    "id": "anthropic",
+    "out": "anthropic_plans.html"
+   },
+   {
+    "id": "xai",
+    "out": "xai_plans.html"
+   },
+   {
+    "id": "github-copilot",
+    "out": "github_copilot_plans.html"
+   },
+   {
+    "id": "azure",
+    "out": "azure_openai_plans.html"
+   },
+   {
+    "id": "perplexity",
+    "out": "perplexity_plans.html"
+   },
+   {
+    "id": "openrouter",
+    "out": "openweight_plans.html"
+   },
+   {
+    "id": "deepseek",
+    "out": "openweight_plans.html"
+   },
+   {
+    "id": "moonshot",
+    "out": "openweight_plans.html"
+   },
+   {
+    "id": "qwen-portal",
+    "out": "openweight_plans.html"
+   },
+   {
+    "id": "zai",
+    "out": "openweight_plans.html"
+   },
+   {
+    "id": "minimax",
+    "out": "openweight_plans.html"
+   },
+   {
+    "id": "groq",
+    "out": "openweight_plans.html"
+   },
+   {
+    "id": "elevenlabs",
+    "out": "choosing_a_provider.html"
+   },
+   {
+    "id": "typesafe",
+    "out": "typesafe_plans.html"
+   },
+   {
+    "id": "",
+    "out": null
+   },
+   {
+    "id": "Choosing",
+    "out": null
+   },
+   {
+    "id": " choosing",
+    "out": null
+   },
+   {
+    "id": "google ",
+    "out": null
+   },
+   {
+    "id": "unknown",
+    "out": null
+   },
+   {
+    "id": "__proto__",
+    "out": null
+   },
+   {
+    "id": "constructor",
+    "out": null
+   },
+   {
+    "id": "toString",
+    "out": null
+   },
+   {
+    "id": "hasOwnProperty",
+    "out": null
+   },
+   {
+    "id": "valueOf",
+    "out": null
+   },
+   {
+    "id": "gemini",
+    "out": null
+   },
+   {
+    "id": "\u00e9lan",
+    "out": null
+   },
+   {
+    "id": "openai\n",
+    "out": null
+   },
+   {
+    "id": "OPENAI",
+    "out": null
+   }
+  ]
+ },
+ "ports": {
+  "cases": [
+   {
+    "url": "http://localhost:47100",
+    "out": "http://localhost:47100"
+   },
+   {
+    "url": "http://localhost:47100/",
+    "out": "http://localhost:47100"
+   },
+   {
+    "url": "http://127.0.0.1:47899/x?y=1#z",
+    "out": "http://127.0.0.1:47899"
+   },
+   {
+    "url": "http://localhost:47099/",
+    "out": null
+   },
+   {
+    "url": "http://localhost:47900/",
+    "out": null
+   },
+   {
+    "url": "http://localhost/",
+    "out": null
+   },
+   {
+    "url": "http://localhost:80/",
+    "out": null
+   },
+   {
+    "url": "https://localhost:47100/",
+    "out": null
+   },
+   {
+    "url": "http://example.com:47100/",
+    "out": null
+   },
+   {
+    "url": "http://LOCALHOST:47500/path",
+    "out": "http://localhost:47500"
+   },
+   {
+    "url": "http://[::1]:47100/",
+    "out": null
+   },
+   {
+    "url": "http://user:pw@localhost:47100/",
+    "out": "http://localhost:47100"
+   },
+   {
+    "url": "http://localhost:047100/",
+    "out": "http://localhost:47100"
+   },
+   {
+    "url": "http://localhost:47100.5/",
+    "out": null
+   },
+   {
+    "url": "not a url",
+    "out": null
+   },
+   {
+    "url": "",
+    "out": null
+   },
+   {
+    "url": "ftp://localhost:47100/",
+    "out": null
+   },
+   {
+    "url": "http://127.0.0.1:47100",
+    "out": "http://127.0.0.1:47100"
+   },
+   {
+    "url": "http://0.0.0.0:47100/",
+    "out": null
+   },
+   {
+    "url": "http://127.1:47100/",
+    "out": "http://127.0.0.1:47100"
+   },
+   {
+    "url": "http://2130706433:47100/",
+    "out": "http://127.0.0.1:47100"
+   },
+   {
+    "url": "http://localhost.:47100/",
+    "out": null
+   },
+   {
+    "url": "HTTP://localhost:47500",
+    "out": "http://localhost:47500"
+   },
+   {
+    "url": "http://localhost:65536/",
+    "out": null
+   },
+   {
+    "url": "http://localhost:0/",
+    "out": null
+   },
+   {
+    "url": "//localhost:47100/",
+    "out": null
+   }
+  ]
+ },
+ "mcp": [
+  {
+   "name": "empty",
+   "ops": [],
+   "removes": [],
+   "servers": [],
+   "byteOrder": [],
+   "divergent": false
+  },
+  {
+   "name": "one",
+   "ops": [
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "sorted_input",
+   "ops": [
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "b",
+     "server": {
+      "name": "b",
+      "command": "bin-b",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "c",
+     "server": {
+      "name": "c",
+      "command": "bin-c",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "c",
+     "command": "bin-c",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "c",
+     "command": "bin-c",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "reverse_input",
+   "ops": [
+    {
+     "op": "set",
+     "id": "c",
+     "server": {
+      "name": "c",
+      "command": "bin-c",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "b",
+     "server": {
+      "name": "b",
+      "command": "bin-b",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "c",
+     "command": "bin-c",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "c",
+     "command": "bin-c",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "replace_same_id",
+   "ops": [
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "one",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "b",
+     "server": {
+      "name": "b",
+      "command": "bin-b",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "two",
+      "args": [
+       "--x"
+      ],
+      "env": [
+       {
+        "name": "K",
+        "value": "V"
+       }
+      ]
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "a",
+     "command": "two",
+     "args": [
+      "--x"
+     ],
+     "env": [
+      {
+       "name": "K",
+       "value": "V"
+      }
+     ]
+    },
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a",
+     "command": "two",
+     "args": [
+      "--x"
+     ],
+     "env": [
+      {
+       "name": "K",
+       "value": "V"
+      }
+     ]
+    },
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "remove_present",
+   "ops": [
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "b",
+     "server": {
+      "name": "b",
+      "command": "bin-b",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "remove",
+     "id": "a"
+    }
+   ],
+   "removes": [
+    true
+   ],
+   "servers": [
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "b",
+     "command": "bin-b",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "remove_missing",
+   "ops": [
+    {
+     "op": "remove",
+     "id": "nope"
+    },
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "remove",
+     "id": "nope"
+    }
+   ],
+   "removes": [
+    false,
+    false
+   ],
+   "servers": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "remove_twice",
+   "ops": [
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "remove",
+     "id": "a"
+    },
+    {
+     "op": "remove",
+     "id": "a"
+    }
+   ],
+   "removes": [
+    true,
+    false
+   ],
+   "servers": [],
+   "byteOrder": [],
+   "divergent": false
+  },
+  {
+   "name": "remove_then_readd",
+   "ops": [
+    {
+     "op": "set",
+     "id": "b",
+     "server": {
+      "name": "b",
+      "command": "bin-b",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "remove",
+     "id": "b"
+    },
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "b",
+     "server": {
+      "name": "b",
+      "command": "again",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [
+    true
+   ],
+   "servers": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "b",
+     "command": "again",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "b",
+     "command": "again",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "digits",
+   "ops": [
+    {
+     "op": "set",
+     "id": "a2",
+     "server": {
+      "name": "a2",
+      "command": "bin-a2",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "a10",
+     "server": {
+      "name": "a10",
+      "command": "bin-a10",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "a1",
+     "server": {
+      "name": "a1",
+      "command": "bin-a1",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "a1",
+     "command": "bin-a1",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "a10",
+     "command": "bin-a10",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "a2",
+     "command": "bin-a2",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a1",
+     "command": "bin-a1",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "a10",
+     "command": "bin-a10",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "a2",
+     "command": "bin-a2",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "hyphen",
+   "ops": [
+    {
+     "op": "set",
+     "id": "a-b",
+     "server": {
+      "name": "a-b",
+      "command": "bin-a-b",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "ab",
+     "server": {
+      "name": "ab",
+      "command": "bin-ab",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "a_b",
+     "server": {
+      "name": "a_b",
+      "command": "bin-a_b",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "a_b",
+     "command": "bin-a_b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "a-b",
+     "command": "bin-a-b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "ab",
+     "command": "bin-ab",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a-b",
+     "command": "bin-a-b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "a_b",
+     "command": "bin-a_b",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "ab",
+     "command": "bin-ab",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": true
+  },
+  {
+   "name": "dotted",
+   "ops": [
+    {
+     "op": "set",
+     "id": "x.y",
+     "server": {
+      "name": "x.y",
+      "command": "bin-x.y",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "x",
+     "server": {
+      "name": "x",
+      "command": "bin-x",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "x.a",
+     "server": {
+      "name": "x.a",
+      "command": "bin-x.a",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "x",
+     "command": "bin-x",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "x.a",
+     "command": "bin-x.a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "x.y",
+     "command": "bin-x.y",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "x",
+     "command": "bin-x",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "x.a",
+     "command": "bin-x.a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "x.y",
+     "command": "bin-x.y",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "mixed_case",
+   "ops": [
+    {
+     "op": "set",
+     "id": "B",
+     "server": {
+      "name": "B",
+      "command": "bin-B",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "B",
+     "command": "bin-B",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "B",
+     "command": "bin-B",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": true
+  },
+  {
+   "name": "mixed_case_2",
+   "ops": [
+    {
+     "op": "set",
+     "id": "Zeta",
+     "server": {
+      "name": "Zeta",
+      "command": "bin-Zeta",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "alpha",
+     "server": {
+      "name": "alpha",
+      "command": "bin-alpha",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "Beta",
+     "server": {
+      "name": "Beta",
+      "command": "bin-Beta",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "gamma",
+     "server": {
+      "name": "gamma",
+      "command": "bin-gamma",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "alpha",
+     "command": "bin-alpha",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "Beta",
+     "command": "bin-Beta",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "gamma",
+     "command": "bin-gamma",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "Zeta",
+     "command": "bin-Zeta",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "Beta",
+     "command": "bin-Beta",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "Zeta",
+     "command": "bin-Zeta",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "alpha",
+     "command": "bin-alpha",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "gamma",
+     "command": "bin-gamma",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": true
+  },
+  {
+   "name": "accent",
+   "ops": [
+    {
+     "op": "set",
+     "id": "\u00e9",
+     "server": {
+      "name": "\u00e9",
+      "command": "bin-\u00e9",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "f",
+     "server": {
+      "name": "f",
+      "command": "bin-f",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "e",
+     "server": {
+      "name": "e",
+      "command": "bin-e",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "e",
+     "command": "bin-e",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "\u00e9",
+     "command": "bin-\u00e9",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "f",
+     "command": "bin-f",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "e",
+     "command": "bin-e",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "f",
+     "command": "bin-f",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "\u00e9",
+     "command": "bin-\u00e9",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": true
+  },
+  {
+   "name": "empty_id",
+   "ops": [
+    {
+     "op": "set",
+     "id": "",
+     "server": {
+      "name": "",
+      "command": "bin-",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "a",
+     "server": {
+      "name": "a",
+      "command": "bin-a",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "remove",
+     "id": ""
+    }
+   ],
+   "removes": [
+    true
+   ],
+   "servers": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "a",
+     "command": "bin-a",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  },
+  {
+   "name": "unicode_names",
+   "ops": [
+    {
+     "op": "set",
+     "id": "plugin-\u65e5\u672c",
+     "server": {
+      "name": "plugin-\u65e5\u672c",
+      "command": "bin-plugin-\u65e5\u672c",
+      "args": [],
+      "env": []
+     }
+    },
+    {
+     "op": "set",
+     "id": "plugin-abc",
+     "server": {
+      "name": "plugin-abc",
+      "command": "bin-plugin-abc",
+      "args": [],
+      "env": []
+     }
+    }
+   ],
+   "removes": [],
+   "servers": [
+    {
+     "name": "plugin-abc",
+     "command": "bin-plugin-abc",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "plugin-\u65e5\u672c",
+     "command": "bin-plugin-\u65e5\u672c",
+     "args": [],
+     "env": []
+    }
+   ],
+   "byteOrder": [
+    {
+     "name": "plugin-abc",
+     "command": "bin-plugin-abc",
+     "args": [],
+     "env": []
+    },
+    {
+     "name": "plugin-\u65e5\u672c",
+     "command": "bin-plugin-\u65e5\u672c",
+     "args": [],
+     "env": []
+    }
+   ],
+   "divergent": false
+  }
+ ],
+ "blocked": [
+  {
+   "ip": "0.0.0.0",
+   "out": "an unspecified address"
+  },
+  {
+   "ip": "127.0.0.1",
+   "out": "a loopback address"
+  },
+  {
+   "ip": "10.1.2.3",
+   "out": "a private network address"
+  },
+  {
+   "ip": "172.16.0.1",
+   "out": "a private network address"
+  },
+  {
+   "ip": "172.31.255.255",
+   "out": "a private network address"
+  },
+  {
+   "ip": "172.32.0.1",
+   "out": null
+  },
+  {
+   "ip": "192.168.1.1",
+   "out": "a private network address"
+  },
+  {
+   "ip": "169.254.169.254",
+   "out": "a link-local address"
+  },
+  {
+   "ip": "100.64.0.1",
+   "out": "a carrier-grade NAT address"
+  },
+  {
+   "ip": "100.128.0.1",
+   "out": null
+  },
+  {
+   "ip": "224.0.0.1",
+   "out": "a multicast address"
+  },
+  {
+   "ip": "240.0.0.1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "255.255.255.255",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "192.0.0.1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "192.0.2.1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "198.18.0.1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "198.19.255.255",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "198.51.100.7",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "203.0.113.9",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "8.8.8.8",
+   "out": null
+  },
+  {
+   "ip": "1.2.3.4",
+   "out": null
+  },
+  {
+   "ip": "010.1.1.1",
+   "out": "a private network address"
+  },
+  {
+   "ip": "8.8.8.8\n",
+   "out": "not an IP address"
+  },
+  {
+   "ip": " 8.8.8.8",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "1.2.3",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "1.2.3.4.5",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "256.1.1.1",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "999.1.1.1",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "1.2.3.-4",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "\u0661.2.3.4",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "example.com",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "localhost",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "::",
+   "out": "an unspecified address"
+  },
+  {
+   "ip": "::1",
+   "out": "a loopback address"
+  },
+  {
+   "ip": "0:0:0:0:0:0:0:0",
+   "out": "an unspecified address"
+  },
+  {
+   "ip": "::2",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "fc00::1",
+   "out": "a private network address"
+  },
+  {
+   "ip": "fdff::1",
+   "out": "a private network address"
+  },
+  {
+   "ip": "fe00::1",
+   "out": null
+  },
+  {
+   "ip": "fe80::1",
+   "out": "a link-local address"
+  },
+  {
+   "ip": "fe80::1%eth0",
+   "out": "a link-local address"
+  },
+  {
+   "ip": "fe80::1%",
+   "out": "a link-local address"
+  },
+  {
+   "ip": "febf::1",
+   "out": "a link-local address"
+  },
+  {
+   "ip": "fec0::1",
+   "out": "a site-local address"
+  },
+  {
+   "ip": "feff::1",
+   "out": "a site-local address"
+  },
+  {
+   "ip": "ff02::1",
+   "out": "a multicast address"
+  },
+  {
+   "ip": "::ffff:127.0.0.1",
+   "out": "a loopback address"
+  },
+  {
+   "ip": "::ffff:8.8.8.8",
+   "out": null
+  },
+  {
+   "ip": "::FFFF:7F00:1",
+   "out": "a loopback address"
+  },
+  {
+   "ip": "::ffff:1.2.3",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "::ffff:1.2.3.4.5",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "::ffff:0:0",
+   "out": "an unspecified address"
+  },
+  {
+   "ip": "::127.0.0.1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "::8.8.8.8",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "64:ff9b::10.0.0.1",
+   "out": "a private network address"
+  },
+  {
+   "ip": "64:ff9b::808:808",
+   "out": null
+  },
+  {
+   "ip": "64:ff9b:1::1",
+   "out": null
+  },
+  {
+   "ip": "2002:7f00:1::",
+   "out": "a loopback address"
+  },
+  {
+   "ip": "2002:808:808::1",
+   "out": null
+  },
+  {
+   "ip": "2001::1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "2001:0:1::1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "2001:db8::1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "2001:4860:4860::8888",
+   "out": null
+  },
+  {
+   "ip": "100::1",
+   "out": "a reserved address"
+  },
+  {
+   "ip": "100:0:0:1::1",
+   "out": null
+  },
+  {
+   "ip": "2606:4700:4700::1111",
+   "out": null
+  },
+  {
+   "ip": "[::1]",
+   "out": "a loopback address"
+  },
+  {
+   "ip": "[2606:4700:4700::1111]",
+   "out": null
+  },
+  {
+   "ip": "[",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "[::1",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "::1]",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "1:2:3:4:5:6:7:8",
+   "out": null
+  },
+  {
+   "ip": "1:2:3:4:5:6:7::",
+   "out": null
+  },
+  {
+   "ip": "::1:2:3:4:5:6:7",
+   "out": null
+  },
+  {
+   "ip": "1:2:3:4:5:6:7:8:9",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "1::2::3",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "12345::",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "::g",
+   "out": "not an IP address"
+  },
+  {
+   "ip": ":::",
+   "out": "not an IP address"
+  },
+  {
+   "ip": ":",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "1:2",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "g::1",
+   "out": "not an IP address"
+  },
+  {
+   "ip": "::0001",
+   "out": "a loopback address"
+  },
+  {
+   "ip": "0:0:0:0:0:0:0:00001",
+   "out": "not an IP address"
+  }
+ ],
+ "html": [
+  {
+   "html": "",
+   "out": {
+    "text": "",
+    "title": ""
+   }
+  },
+  {
+   "html": "plain text",
+   "out": {
+    "text": "plain text",
+    "title": ""
+   }
+  },
+  {
+   "html": "<p>hi</p>",
+   "out": {
+    "text": "hi",
+    "title": ""
+   }
+  },
+  {
+   "html": "<title>T</title>",
+   "out": {
+    "text": "",
+    "title": "T"
+   }
+  },
+  {
+   "html": "<TITLE>Up &amp; Down</TITLE><p>x</p>",
+   "out": {
+    "text": "x",
+    "title": "Up & Down"
+   }
+  },
+  {
+   "html": "<title>a <b>b</b> c</title>body",
+   "out": {
+    "text": "body",
+    "title": "a b c"
+   }
+  },
+  {
+   "html": "<title>never closed",
+   "out": {
+    "text": "never closed",
+    "title": ""
+   }
+  },
+  {
+   "html": "<head><title>t</title></head><body>b</body>",
+   "out": {
+    "text": "b",
+    "title": "t"
+   }
+  },
+  {
+   "html": "<script>x</script>after",
+   "out": {
+    "text": "after",
+    "title": ""
+   }
+  },
+  {
+   "html": "<script>unclosed",
+   "out": {
+    "text": "",
+    "title": ""
+   }
+  },
+  {
+   "html": "<style>a{}</style>text<style>b",
+   "out": {
+    "text": "text",
+    "title": ""
+   }
+  },
+  {
+   "html": "<!-- c --><p>x</p>",
+   "out": {
+    "text": "x",
+    "title": ""
+   }
+  },
+  {
+   "html": "<!-- unclosed comment <p>x</p>",
+   "out": {
+    "text": "",
+    "title": ""
+   }
+  },
+  {
+   "html": "a<br>b<br/>c<BR >d",
+   "out": {
+    "text": "a\nb\nc\nd",
+    "title": ""
+   }
+  },
+  {
+   "html": "<p>a</p><p>b</p><p>c</p>",
+   "out": {
+    "text": "a\n\nb\n\nc",
+    "title": ""
+   }
+  },
+  {
+   "html": "<div>a</div>\n\n\n\n<div>b</div>",
+   "out": {
+    "text": "a\n\nb",
+    "title": ""
+   }
+  },
+  {
+   "html": "<ul><li>one</li><li>two</li></ul>",
+   "out": {
+    "text": "one\n\ntwo",
+    "title": ""
+   }
+  },
+  {
+   "html": "<table><tr><td>a</td><td>b</td></tr></table>",
+   "out": {
+    "text": "a\n\nb",
+    "title": ""
+   }
+  },
+  {
+   "html": "<pre>  keep   spaces\n  here </pre>",
+   "out": {
+    "text": "keep spaces\nhere",
+    "title": ""
+   }
+  },
+  {
+   "html": "a   b \t c\u00a0d",
+   "out": {
+    "text": "a b c d",
+    "title": ""
+   }
+  },
+  {
+   "html": "&amp;&lt;&gt;&quot;&apos;&nbsp;&copy;&reg;&trade;&hellip;&mdash;&ndash;&lsquo;&rsquo;&ldquo;&rdquo;&laquo;&raquo;&middot;&bull;&deg;&times;",
+   "out": {
+    "text": "&<>\"' \u00a9\u00ae\u2122\u2026\u2014\u2013\u2018\u2019\u201c\u201d\u00ab\u00bb\u00b7\u2022\u00b0\u00d7",
+    "title": ""
+   }
+  },
+  {
+   "html": "&AMP; &Amp; &LT;",
+   "out": {
+    "text": "& & <",
+    "title": ""
+   }
+  },
+  {
+   "html": "&#65;&#x41;&#X41;&#0;&#x0;&#xD800;&#xDFFF;&#x110000;&#1114111;&#128512;&#xZZ;",
+   "out": {
+    "text": "AAA\ufffd\ufffd\ufffd\ufffd\ufffd\udbff\udfff\ud83d\ude00&#xZZ;",
+    "title": ""
+   }
+  },
+  {
+   "html": "&#12345678;",
+   "out": {
+    "text": "&#12345678;",
+    "title": ""
+   }
+  },
+  {
+   "html": "&unknown; &a; &toolongname;",
+   "out": {
+    "text": "&unknown; &a; &toolongname;",
+    "title": ""
+   }
+  },
+  {
+   "html": "&amp",
+   "out": {
+    "text": "&amp",
+    "title": ""
+   }
+  },
+  {
+   "html": "&&amp;;",
+   "out": {
+    "text": "&&;",
+    "title": ""
+   }
+  },
+  {
+   "html": "<a href=\"x>y\">link</a>",
+   "out": {
+    "text": "y\">link",
+    "title": ""
+   }
+  },
+  {
+   "html": "<svg><path/></svg>after",
+   "out": {
+    "text": "after",
+    "title": ""
+   }
+  },
+  {
+   "html": "<iframe src=x></iframe>z",
+   "out": {
+    "text": "z",
+    "title": ""
+   }
+  },
+  {
+   "html": "<object>o</object>p",
+   "out": {
+    "text": "p",
+    "title": ""
+   }
+  },
+  {
+   "html": "<template>t</template>u",
+   "out": {
+    "text": "u",
+    "title": ""
+   }
+  },
+  {
+   "html": "<noscript>n</noscript>v",
+   "out": {
+    "text": "v",
+    "title": ""
+   }
+  },
+  {
+   "html": "x <3 y > z",
+   "out": {
+    "text": "x z",
+    "title": ""
+   }
+  },
+  {
+   "html": "1 < 2",
+   "out": {
+    "text": "1 < 2",
+    "title": ""
+   }
+  },
+  {
+   "html": "<p\n>multi\nline</p\n>",
+   "out": {
+    "text": "multi\nline",
+    "title": ""
+   }
+  },
+  {
+   "html": "caf\u00e9 \u65e5\u672c\u8a9e \ud83d\ude00",
+   "out": {
+    "text": "caf\u00e9 \u65e5\u672c\u8a9e \ud83d\ude00",
+    "title": ""
+   }
+  },
+  {
+   "html": "\ufeff<p>bom</p>",
+   "out": {
+    "text": "bom",
+    "title": ""
+   }
+  },
+  {
+   "html": "a\u0085b",
+   "out": {
+    "text": "a\u0085b",
+    "title": ""
+   }
+  },
+  {
+   "html": "a\ufeffb",
+   "out": {
+    "text": "a b",
+    "title": ""
+   }
+  },
+  {
+   "html": " \ufeff trimmed \ufeff ",
+   "out": {
+    "text": "trimmed",
+    "title": ""
+   }
+  },
+  {
+   "html": "a\u2028b\u2029c",
+   "out": {
+    "text": "a b c",
+    "title": ""
+   }
+  },
+  {
+   "html": "<p>a</p>\r\n<p>b</p>",
+   "out": {
+    "text": "a\n\nb",
+    "title": ""
+   }
+  },
+  {
+   "html": "line1\r\nline2",
+   "out": {
+    "text": "line1\nline2",
+    "title": ""
+   }
+  },
+  {
+   "html": "<h1>t</h1><h2>u</h2>text",
+   "out": {
+    "text": "t\n\nu\ntext",
+    "title": ""
+   }
+  },
+  {
+   "html": "<p>one</p>   <p>two</p>",
+   "out": {
+    "text": "one\n\ntwo",
+    "title": ""
+   }
+  },
+  {
+   "html": "<body>\n\n\n  <p>x</p>\n\n\n\n<p>y</p></body>",
+   "out": {
+    "text": "x\n\ny",
+    "title": ""
+   }
+  },
+  {
+   "html": "<title>  spaced \n title </title>",
+   "out": {
+    "text": "",
+    "title": "spaced title"
+   }
+  },
+  {
+   "html": "<title></title>x",
+   "out": {
+    "text": "x",
+    "title": ""
+   }
+  },
+  {
+   "html": "<title>&#xD800;</title>",
+   "out": {
+    "text": "",
+    "title": "\ufffd"
+   }
+  },
+  {
+   "html": "<scripty>keep</scripty>",
+   "out": {
+    "text": "keep",
+    "title": ""
+   }
+  },
+  {
+   "html": "<headline>h</headline>",
+   "out": {
+    "text": "h",
+    "title": ""
+   }
+  },
+  {
+   "html": "<p>a<!--x-->b</p>",
+   "out": {
+    "text": "a b",
+    "title": ""
+   }
+  },
+  {
+   "html": "<p>a</p><!--x",
+   "out": {
+    "text": "a",
+    "title": ""
+   }
+  },
+  {
+   "html": "<style>x</style",
+   "out": {
+    "text": "",
+    "title": ""
+   }
+  },
+  {
+   "html": "</script>stray",
+   "out": {
+    "text": "stray",
+    "title": ""
+   }
+  },
+  {
+   "html": "<br",
+   "out": {
+    "text": "<br",
+    "title": ""
+   }
+  }
+ ],
+ "fetch": [
+  {
+   "name": "html_page",
+   "url": "https://example.com/page?q=1",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHRpdGxlPlRpZGVzPC90aXRsZT48cD5Mb3cgdGlkZTwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "Low tide",
+    "title": "Tides",
+    "finalUrl": "https://example.com/page?q=1"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/page?q=1",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "html_no_title_root",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "html_no_title_path",
+   "url": "http://example.com/a/b.html",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com/a/b.html",
+    "finalUrl": "http://example.com/a/b.html"
+   },
+   "calls": [
+    {
+     "url": "http://93.184.216.34/a/b.html",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "plain_text",
+   "url": "https://example.com/n.txt",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "ICBhDQpiDWMgIA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "a\nb\nc",
+    "title": "example.com/n.txt",
+    "finalUrl": "https://example.com/n.txt"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/n.txt",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "markdown",
+   "url": "https://example.com/r.md",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/markdown"
+     },
+     "chunks": [
+      "IyBUCgpib2R5Cg=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "# T\n\nbody",
+    "title": "example.com/r.md",
+    "finalUrl": "https://example.com/r.md"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/r.md",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "json",
+   "url": "https://example.com/d.json",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "application/json; charset=utf-8"
+     },
+     "chunks": [
+      "eyJhIjogMX0="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "{\"a\": 1}",
+    "title": "example.com/d.json",
+    "finalUrl": "https://example.com/d.json"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/d.json",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "upper_media_type",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "TEXT/HTML"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "empty_body",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "multi_chunk",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "YWI=",
+      "Y2Q=",
+      "ZWY="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "abcdef",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "latin1_charset",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain; charset=iso-8859-1"
+     },
+     "chunks": [
+      "Y2Fm6Q=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "caf\u00e9",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "quoted_charset",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain; charset=\"utf-8\""
+     },
+     "chunks": [
+      "Y2Fmw6k="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "caf\u00e9",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "unknown_charset_falls_back",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain; charset=bogus-xyz"
+     },
+     "chunks": [
+      "Y2Fmw6k="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "caf\u00e9",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "utf8_bom",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "77u/aGk="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "hi",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "invalid_utf8",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "Yf9iww=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "a\ufffdb\ufffd",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "utf8_split_across_chunks",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "ww==",
+      "qQ=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "\u00e9",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "ftp_scheme",
+   "url": "ftp://example.com/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "Only http and https web pages can be fetched."
+   },
+   "calls": []
+  },
+  {
+   "name": "not_a_url",
+   "url": "not a url",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That is not a web address."
+   },
+   "calls": []
+  },
+  {
+   "name": "empty_url",
+   "url": "",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That is not a web address."
+   },
+   "calls": []
+  },
+  {
+   "name": "credentials",
+   "url": "https://user:pw@example.com/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "A web address with a user name or password in it is not fetched."
+   },
+   "calls": []
+  },
+  {
+   "name": "user_only",
+   "url": "https://user@example.com/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "A web address with a user name or password in it is not fetched."
+   },
+   "calls": []
+  },
+  {
+   "name": "bad_port_8080",
+   "url": "http://example.com:8080/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "Only web pages on the standard ports (80 and 443) are fetched."
+   },
+   "calls": []
+  },
+  {
+   "name": "port_443_on_http",
+   "url": "http://example.com:443/b",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com:443/b",
+    "finalUrl": "http://example.com:443/b"
+   },
+   "calls": [
+    {
+     "url": "http://93.184.216.34:443/b",
+     "host": "example.com:443"
+    }
+   ]
+  },
+  {
+   "name": "port_80_on_https",
+   "url": "https://example.com:80/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com:80",
+    "finalUrl": "https://example.com:80/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34:80/",
+     "host": "example.com:80"
+    }
+   ]
+  },
+  {
+   "name": "unresolved_host",
+   "url": "https://nothing.example/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "nothing.example could not be found."
+   },
+   "calls": []
+  },
+  {
+   "name": "empty_address_list",
+   "url": "https://empty.example/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "empty.example could not be found."
+   },
+   "calls": []
+  },
+  {
+   "name": "mixed_addresses",
+   "url": "https://mixed.example/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "mixed.example points to a private network address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "internal_host",
+   "url": "https://internal.example/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "internal.example points to a private network address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "v6_host",
+   "url": "http://six.example/x",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+djY8L3A+"
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "v6",
+    "title": "six.example/x",
+    "finalUrl": "http://six.example/x"
+   },
+   "calls": [
+    {
+     "url": "http://[2606:4700:4700::1111]/x",
+     "host": "six.example"
+    }
+   ]
+  },
+  {
+   "name": "literal_loopback",
+   "url": "http://127.0.0.1/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "127.0.0.1 points to a loopback address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "literal_decimal",
+   "url": "http://2130706433/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "127.0.0.1 points to a loopback address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "literal_hex",
+   "url": "http://0x7f.1/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "127.0.0.1 points to a loopback address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "literal_v6_loopback",
+   "url": "http://[::1]/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "[::1] points to a loopback address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "literal_v6_mapped",
+   "url": "http://[::ffff:7f00:1]/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "[::ffff:7f00:1] points to a loopback address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "literal_public_v4",
+   "url": "https://93.184.216.34/x",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+bGl0PC9wPg=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "lit",
+    "title": "93.184.216.34/x",
+    "finalUrl": "https://93.184.216.34/x"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/x",
+     "host": "93.184.216.34"
+    }
+   ]
+  },
+  {
+   "name": "literal_public_v6",
+   "url": "http://[2606:4700:4700::1111]/x",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+bGl0NjwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "lit6",
+    "title": "[2606:4700:4700::1111]/x",
+    "finalUrl": "http://[2606:4700:4700::1111]/x"
+   },
+   "calls": [
+    {
+     "url": "http://[2606:4700:4700::1111]/x",
+     "host": "[2606:4700:4700::1111]"
+    }
+   ]
+  },
+  {
+   "name": "literal_metadata",
+   "url": "http://169.254.169.254/latest/meta-data/",
+   "responses": [],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "169.254.169.254 points to a link-local address, so it is not fetched. Only public web pages are."
+   },
+   "calls": []
+  },
+  {
+   "name": "uppercase_host_and_scheme",
+   "url": "HTTPS://EXAMPLE.COM/Path",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com/Path",
+    "finalUrl": "https://example.com/Path"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/Path",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "trailing_dot_host",
+   "url": "https://example.com./",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "example.com. could not be found."
+   },
+   "calls": []
+  },
+  {
+   "name": "idn_host",
+   "url": "https://b\u00fccher.example/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "xn--bcher-kva.example",
+    "finalUrl": "https://xn--bcher-kva.example/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.36/",
+     "host": "xn--bcher-kva.example"
+    }
+   ]
+  },
+  {
+   "name": "fragment_and_query",
+   "url": "https://example.com/a?b=c#frag",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com/a",
+    "finalUrl": "https://example.com/a?b=c#frag"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/a?b=c#frag",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_relative_chain",
+   "url": "https://example.com/first",
+   "responses": [
+    {
+     "status": 301,
+     "headers": {
+      "location": "/second"
+     },
+     "chunks": []
+    },
+    {
+     "status": 302,
+     "headers": {
+      "location": "https://other.example/third"
+     },
+     "chunks": []
+    },
+    {
+     "status": 308,
+     "headers": {
+      "location": "fourth"
+     },
+     "chunks": []
+    },
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+ZG9uZTwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "done",
+    "title": "other.example/fourth",
+    "finalUrl": "https://other.example/fourth"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/first",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/second",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.35/third",
+     "host": "other.example"
+    },
+    {
+     "url": "https://93.184.216.35/fourth",
+     "host": "other.example"
+    }
+   ]
+  },
+  {
+   "name": "redirect_to_internal",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 302,
+     "headers": {
+      "location": "http://internal.example/admin"
+     },
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "internal.example points to a private network address, so it is not fetched. Only public web pages are."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_to_file",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 301,
+     "headers": {
+      "location": "file:///etc/passwd"
+     },
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "Only http and https web pages can be fetched."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_to_literal",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 307,
+     "headers": {
+      "location": "http://127.0.0.1:80/"
+     },
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "127.0.0.1 points to a loopback address, so it is not fetched. Only public web pages are."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_loop_limit",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 302,
+     "headers": {
+      "location": "/loop"
+     },
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page redirected more than 3 times."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/loop",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/loop",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/loop",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_three_then_ok",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 302,
+     "headers": {
+      "location": "/a"
+     },
+     "chunks": []
+    },
+    {
+     "status": 302,
+     "headers": {
+      "location": "/b"
+     },
+     "chunks": []
+    },
+    {
+     "status": 302,
+     "headers": {
+      "location": "/c"
+     },
+     "chunks": []
+    },
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+ZmluPC9wPg=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "fin",
+    "title": "example.com/c",
+    "finalUrl": "https://example.com/c"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/a",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/b",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/c",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_no_location",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 303,
+     "headers": {},
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page redirected without saying where."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_invalid_location",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 302,
+     "headers": {
+      "location": "http://"
+     },
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page redirected to an address that is not valid."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "redirect_protocol_relative",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 302,
+     "headers": {
+      "location": "//other.example/x"
+     },
+     "chunks": []
+    },
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "other.example/x",
+    "finalUrl": "https://other.example/x"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.35/x",
+     "host": "other.example"
+    }
+   ]
+  },
+  {
+   "name": "redirect_query_only",
+   "url": "https://example.com/a?x=1",
+   "responses": [
+    {
+     "status": 302,
+     "headers": {
+      "location": "?y=2"
+     },
+     "chunks": []
+    },
+    {
+     "headers": {
+      "content-type": "text/html; charset=utf-8"
+     },
+     "chunks": [
+      "PHA+eDwvcD4="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com/a",
+    "finalUrl": "https://example.com/a?y=2"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/a?x=1",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/a?y=2",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "status_300_not_followed",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 300,
+     "headers": {
+      "content-type": "text/html",
+      "location": "/x"
+     },
+     "chunks": [
+      "eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page answered with status 300."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "status_404",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 404,
+     "headers": {
+      "content-type": "text/html"
+     },
+     "chunks": [
+      "bWlzc2luZw=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page answered with status 404."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "status_500",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 500,
+     "headers": {
+      "content-type": "text/html"
+     },
+     "chunks": []
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page answered with status 500."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "status_201_ok",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 201,
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "bWFkZQ=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "made",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "image_type",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "image/png"
+     },
+     "chunks": [
+      "eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That page is image/png; only web pages, plain text, Markdown and JSON are read."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "missing_type",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {},
+     "chunks": [
+      "eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That page is of an unknown type; only web pages, plain text, Markdown and JSON are read."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "empty_type_params_only",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "headers": {
+      "content-type": "; charset=utf-8"
+     },
+     "chunks": [
+      "eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That page is of an unknown type; only web pages, plain text, Markdown and JSON are read."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "declared_over_cap",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 100
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/html",
+      "content-length": "500"
+     },
+     "chunks": [
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That page is over the 0 KB limit."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "declared_at_cap",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 100
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain",
+      "content-length": "100"
+     },
+     "chunks": [
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "streamed_over_cap",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 100
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA==",
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That page is over the 0 KB limit."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "streamed_at_cap",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 100
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain"
+     },
+     "chunks": [
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4",
+      "eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eQ=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "cap_kb_message",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 5000
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain",
+      "content-length": "6000"
+     },
+     "chunks": [
+      "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That page is over the 5 KB limit."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "cap_mb_message",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 3145728
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain",
+      "content-length": "4194304"
+     },
+     "chunks": [
+      "eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "That page is over the 3 MB limit."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "content_length_garbage",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 100
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain",
+      "content-length": "abc"
+     },
+     "chunks": [
+      "eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "content_length_empty",
+   "url": "https://example.com/",
+   "options": {
+    "maxBytes": 100
+   },
+   "responses": [
+    {
+     "headers": {
+      "content-type": "text/plain",
+      "content-length": ""
+     },
+     "chunks": [
+      "eA=="
+     ]
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": true,
+    "text": "x",
+    "title": "example.com",
+    "finalUrl": "https://example.com/"
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "transport_throws",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "throw": "connect ECONNREFUSED\nmore   lines"
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page could not be fetched (connect ECONNREFUSED more lines)."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "transport_throws_long",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "throw": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page could not be fetched (eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee)."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "transport_throws_unicode",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "throw": "caf\u00e9 \u65e5\u672c zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page could not be fetched (caf\u00e9 \u65e5\u672c zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz)."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    }
+   ]
+  },
+  {
+   "name": "throw_on_second_hop",
+   "url": "https://example.com/",
+   "responses": [
+    {
+     "status": 302,
+     "headers": {
+      "location": "/x"
+     },
+     "chunks": []
+    },
+    {
+     "throw": "boom"
+    }
+   ],
+   "dns": {
+    "example.com": [
+     "93.184.216.34"
+    ],
+    "other.example": [
+     "93.184.216.35"
+    ],
+    "internal.example": [
+     "10.0.0.5"
+    ],
+    "six.example": [
+     "2606:4700:4700::1111"
+    ],
+    "mixed.example": [
+     "93.184.216.34",
+     "10.0.0.1"
+    ],
+    "empty.example": [],
+    "xn--bcher-kva.example": [
+     "93.184.216.36"
+    ]
+   },
+   "result": {
+    "ok": false,
+    "reason": "The page could not be fetched (boom)."
+   },
+   "calls": [
+    {
+     "url": "https://93.184.216.34/",
+     "host": "example.com"
+    },
+    {
+     "url": "https://93.184.216.34/x",
+     "host": "example.com"
+    }
+   ]
+  }
+ ]
+}

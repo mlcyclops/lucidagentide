@@ -1,0 +1,140 @@
+{
+  "kind_label": {
+    "needs-approval": "Needs approval",
+    "needs-input": "Waiting on you",
+    "stuck": "Likely stuck",
+    "done": "Finished",
+    "failed": "Failed"
+  },
+  "age": [
+    {
+      "at": 1791468000000,
+      "now": 1791468000000,
+      "out": "now"
+    },
+    {
+      "at": 1791467999000,
+      "now": 1791468000000,
+      "out": "now"
+    },
+    {
+      "at": 1791467956000,
+      "now": 1791468000000,
+      "out": "now"
+    },
+    {
+      "at": 1791467955000,
+      "now": 1791468000000,
+      "out": "1m"
+    },
+    {
+      "at": 1791467911000,
+      "now": 1791468000000,
+      "out": "1m"
+    },
+    {
+      "at": 1791467910000,
+      "now": 1791468000000,
+      "out": "2m"
+    },
+    {
+      "at": 1791464431000,
+      "now": 1791468000000,
+      "out": "59m"
+    },
+    {
+      "at": 1791464430000,
+      "now": 1791468000000,
+      "out": "1h"
+    },
+    {
+      "at": 1791462600000,
+      "now": 1791468000000,
+      "out": "2h"
+    },
+    {
+      "at": 1791383401000,
+      "now": 1791468000000,
+      "out": "1d"
+    },
+    {
+      "at": 1791383400000,
+      "now": 1791468000000,
+      "out": "1d"
+    },
+    {
+      "at": 1791208800000,
+      "now": 1791468000000,
+      "out": "3d"
+    },
+    {
+      "at": 1791468005000,
+      "now": 1791468000000,
+      "out": "now"
+    }
+  ],
+  "prefs": [
+    {
+      "input": null,
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": "",
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": "not json",
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": "[]",
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": 42,
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": [],
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": {},
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": {
+        "enabled": false
+      },
+      "out": "{\"enabled\":false,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": {
+        "sound": true,
+        "enabled": "yes"
+      },
+      "out": "{\"enabled\":true,\"sound\":true,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": {
+        "kinds": {
+          "stuck": false,
+          "done": 0,
+          "needs-input": false,
+          "bogus": true
+        }
+      },
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":false,\"stuck\":false,\"done\":true}}"
+    },
+    {
+      "input": "{\"enabled\":false,\"sound\":true,\"kinds\":{\"needs-approval\":false}}",
+      "out": "{\"enabled\":false,\"sound\":true,\"kinds\":{\"needs-approval\":false,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    },
+    {
+      "input": {
+        "kinds": []
+      },
+      "out": "{\"enabled\":true,\"sound\":false,\"kinds\":{\"needs-approval\":true,\"needs-input\":true,\"stuck\":true,\"done\":true}}"
+    }
+  ]
+}

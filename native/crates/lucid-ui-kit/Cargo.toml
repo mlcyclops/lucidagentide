@@ -8,6 +8,23 @@ publish.workspace = true
 
 [dependencies]
 lucid-base.workspace = true
+egui.workspace = true
+egui_extras.workspace = true
+pulldown-cmark.workspace = true
+# Optional so the app binary does not carry wgpu; tests turn it on through dev-dependencies.
+egui_kittest = { workspace = true, optional = true }
+
+[features]
+# `kittest` exposes the `audit` module: the box audit over an egui_kittest harness.
+kittest = ["dep:egui_kittest"]
+
+[dev-dependencies]
+egui_kittest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "gallery"
+required-features = ["kittest"]

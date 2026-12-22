@@ -1,0 +1,230 @@
+//! Differential harness: every module replays the TS-generated cases from fixtures/differential.json.
+#[path = "differential/browser_keys.rs"]
+mod browser_keys;
+#[path = "differential/cli_forwarder.rs"]
+mod cli_forwarder;
+#[path = "differential/device_stt_policy.rs"]
+mod device_stt_policy;
+#[path = "differential/drive_file.rs"]
+mod drive_file;
+#[path = "differential/drive_relay_codes.rs"]
+mod drive_relay_codes;
+#[path = "differential/fleet_status.rs"]
+mod fleet_status;
+#[path = "differential/headed_browser_reveal.rs"]
+mod headed_browser_reveal;
+#[path = "differential/link.rs"]
+mod link;
+#[path = "differential/net_addrs.rs"]
+mod net_addrs;
+#[path = "differential/preview_snapshot.rs"]
+mod preview_snapshot;
+#[path = "differential/qr.rs"]
+mod qr;
+#[path = "differential/relay_auth.rs"]
+mod relay_auth;
+#[path = "differential/relay_presence.rs"]
+mod relay_presence;
+#[path = "differential/relay_token_cache.rs"]
+mod relay_token_cache;
+#[path = "differential/share_awareness.rs"]
+mod share_awareness;
+#[path = "differential/signaling.rs"]
+mod signaling;
+#[path = "differential/store.rs"]
+mod store;
+
+use serde_json::Value;
+
+fn cases(module: &str) -> Vec<Value> {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/differential.json"
+    ))
+    .expect("fixture present; run `bun native/crates/lucid-relay-client/diff/gen.ts`");
+    let all: Value = serde_json::from_str(&text).expect("fixture is JSON");
+    all[module].as_array().cloned().unwrap_or_default()
+}
+
+#[test]
+fn differential_browser_keys() {
+    let c = cases("browser_keys");
+    assert!(
+        c.len() >= 10,
+        "browser_keys needs at least 10 cases, has {}",
+        c.len()
+    );
+    browser_keys::run(&c);
+}
+
+#[test]
+fn differential_cli_forwarder() {
+    let c = cases("cli_forwarder");
+    assert!(
+        c.len() >= 10,
+        "cli_forwarder needs at least 10 cases, has {}",
+        c.len()
+    );
+    cli_forwarder::run(&c);
+}
+
+#[test]
+fn differential_device_stt_policy() {
+    let c = cases("device_stt_policy");
+    assert!(
+        c.len() >= 10,
+        "device_stt_policy needs at least 10 cases, has {}",
+        c.len()
+    );
+    device_stt_policy::run(&c);
+}
+
+#[test]
+fn differential_drive_file() {
+    let c = cases("drive_file");
+    assert!(
+        c.len() >= 10,
+        "drive_file needs at least 10 cases, has {}",
+        c.len()
+    );
+    drive_file::run(&c);
+}
+
+#[test]
+fn differential_drive_relay_codes() {
+    let c = cases("drive_relay_codes");
+    assert!(
+        c.len() >= 10,
+        "drive_relay_codes needs at least 10 cases, has {}",
+        c.len()
+    );
+    drive_relay_codes::run(&c);
+}
+
+#[test]
+fn differential_fleet_status() {
+    let c = cases("fleet_status");
+    assert!(
+        c.len() >= 10,
+        "fleet_status needs at least 10 cases, has {}",
+        c.len()
+    );
+    fleet_status::run(&c);
+}
+
+#[test]
+fn differential_link() {
+    let c = cases("link");
+    assert!(
+        c.len() >= 10,
+        "link needs at least 10 cases, has {}",
+        c.len()
+    );
+    link::run(&c);
+}
+
+#[test]
+fn differential_net_addrs() {
+    let c = cases("net_addrs");
+    assert!(
+        c.len() >= 10,
+        "net_addrs needs at least 10 cases, has {}",
+        c.len()
+    );
+    net_addrs::run(&c);
+}
+
+#[test]
+fn differential_preview_snapshot() {
+    let c = cases("preview_snapshot");
+    assert!(
+        c.len() >= 10,
+        "preview_snapshot needs at least 10 cases, has {}",
+        c.len()
+    );
+    preview_snapshot::run(&c);
+}
+
+#[test]
+fn differential_qr() {
+    let c = cases("qr");
+    assert!(c.len() >= 10, "qr needs at least 10 cases, has {}", c.len());
+    qr::run(&c);
+}
+
+#[test]
+fn differential_relay_auth() {
+    let c = cases("relay_auth");
+    assert!(
+        c.len() >= 10,
+        "relay_auth needs at least 10 cases, has {}",
+        c.len()
+    );
+    relay_auth::run(&c);
+}
+
+#[test]
+fn differential_relay_presence() {
+    let c = cases("relay_presence");
+    assert!(
+        c.len() >= 10,
+        "relay_presence needs at least 10 cases, has {}",
+        c.len()
+    );
+    relay_presence::run(&c);
+}
+
+#[test]
+fn differential_relay_token_cache() {
+    let c = cases("relay_token_cache");
+    assert!(
+        c.len() >= 10,
+        "relay_token_cache needs at least 10 cases, has {}",
+        c.len()
+    );
+    relay_token_cache::run(&c);
+}
+
+#[test]
+fn differential_share_awareness() {
+    let c = cases("share_awareness");
+    assert!(
+        c.len() >= 10,
+        "share_awareness needs at least 10 cases, has {}",
+        c.len()
+    );
+    share_awareness::run(&c);
+}
+
+#[test]
+fn differential_signaling() {
+    let c = cases("signaling");
+    assert!(
+        c.len() >= 10,
+        "signaling needs at least 10 cases, has {}",
+        c.len()
+    );
+    signaling::run(&c);
+}
+
+#[test]
+fn differential_store() {
+    let c = cases("store");
+    assert!(
+        c.len() >= 10,
+        "store needs at least 10 cases, has {}",
+        c.len()
+    );
+    store::run(&c);
+}
+
+#[test]
+fn differential_headed_browser_reveal() {
+    let c = cases("headed_browser_reveal");
+    assert!(
+        c.len() >= 10,
+        "headed_browser_reveal needs at least 10 cases, has {}",
+        c.len()
+    );
+    headed_browser_reveal::run(&c);
+}

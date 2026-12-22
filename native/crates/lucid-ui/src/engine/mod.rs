@@ -1,0 +1,488 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! [`ApiEngine`]: the [`Engine`] the window calls, over `lucid-api`.
+//!
+//! A background tokio runtime owns the HTTP client; the UI thread only queues work and reads
+//! results on a later frame. Every reply and every stream event requests an egui repaint. The
+//! per-launch token lives inside the [`lucid_api::Client`] the app hands in and is never read
+//! here: areas see paths and bodies only.
+
+use std::sync::Arc;
+
+use lucid_api::{ApiError, Chat, Client};
+use tokio::sync::watch;
+
+use crate::areas::{
+    Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall,
+};
+
+/// Wakes the UI thread (egui's `Context::request_repaint`).
+pub type Repaint = Arc<dyn Fn() + Send + Sync>;
+
+/// An [`Engine`] backed by the real engine through `lucid-api`. Cheap to clone; clones share the
+/// runtime, the client, the chat turn state and the running flag.
+#[derive(Clone)]
+pub struct ApiEngine {
+    rt: Arc<tokio::runtime::Runtime>,
+    client: Client,
+    chat: Chat,
+    running: watch::Sender<bool>,
+    repaint: Repaint,
+}
+
+impl std::fmt::Debug for ApiEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiEngine")
+            .field("client", &self.client)
+            .field("running", &self.is_running())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The user-facing line of an API failure ([`ApiError`]'s `Display` never carries a body or the
+/// token).
+fn failed(e: &ApiError) -> EngineError {
+    EngineError::Failed(e.to_string())
+}
+
+/// Why nothing goes out while the engine is down: its port may belong to another program until a
+/// new engine has passed the nonce check.
+fn down() -> EngineError {
+    EngineError::Failed("the engine is not running".into())
+}
+
+impl ApiEngine {
+    /// An engine over `client` that calls `repaint` whenever a result lands. Not running until
+    /// [`ApiEngine::mark_up`] says so (the app does once the health handshake passed).
+    ///
+    /// # Errors
+    ///
+    /// The background runtime could not be started.
+    pub fn new(client: Client, repaint: Repaint) -> std::io::Result<Self> {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("lucid-engine-io")
+            .enable_all()
+            .build()?;
+        Ok(Self {
+            rt: Arc::new(rt),
+            chat: Chat::new(client.clone()),
+            client,
+            running: watch::Sender::new(false),
+            repaint,
+        })
+    }
+
+    /// Marks the engine up (its health handshake passed), for [`Engine::is_running`] and the
+    /// status line.
+    pub fn mark_up(&self) {
+        self.running.send_replace(true);
+        (self.repaint)();
+    }
+
+    /// Marks the engine down (starting, restarting or exited).
+    pub fn mark_down(&self) {
+        self.running.send_replace(false);
+        (self.repaint)();
+    }
+
+    async fn send(client: &Client, call: EngineCall) -> Result<String, EngineError> {
+        let req = match call.method {
+            Method::Get => client.get(&call.path),
+            Method::Post => {
+                client.post_bytes(&call.path, call.body.unwrap_or_default().into_bytes())
+            }
+            // ponytail: no area issues PUT or DELETE yet and lucid-api has no builder for them;
+            // add them to `Client` when the first area needs one.
+            _ => {
+                return Err(EngineError::Failed(
+                    "this request type is not supported".into(),
+                ));
+            }
+        };
+        let res = req
+            .send()
+            .await
+            .map_err(|e| failed(&ApiError::Transport(e)))?;
+        let res = Client::check_status(res).await.map_err(|e| failed(&e))?;
+        res.text()
+            .await
+            .map_err(|e| failed(&ApiError::Transport(e)))
+    }
+}
+
+impl Engine for ApiEngine {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let client = self.client.clone();
+        let repaint = Arc::clone(&self.repaint);
+        let up = self.is_running();
+        self.rt.spawn(async move {
+            reply(if up {
+                Self::send(&client, call).await
+            } else {
+                Err(down())
+            });
+            repaint();
+        });
+    }
+
+    fn is_running(&self) -> bool {
+        *self.running.borrow()
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let (stream, sink) = EngineStream::new();
+        let repaint = Arc::clone(&self.repaint);
+        if !self.is_running() {
+            // Nothing was sent, so no turn can be running.
+            sink.finish(Err(EngineError::NotStarted));
+            repaint();
+            return stream;
+        }
+        // Registered here, not on the runtime, so turns follow the order of the clicks and a Stop
+        // right after Send stops this turn.
+        let turn = match call {
+            StreamCall::Send(p) => self.chat.begin_prompt(&p),
+            StreamCall::Attach { turn_id } => match self.chat.begin_attach(turn_id.as_deref()) {
+                Ok(turn) => turn,
+                Err(e) => {
+                    sink.finish(Err(failed(&e)));
+                    repaint();
+                    return stream;
+                }
+            },
+        };
+        let turn = turn.while_up(self.running.subscribe());
+        let stop = turn.stop();
+        // A handle, not the runtime: the hook may be dropped on a runtime thread.
+        let rt = self.rt.handle().clone();
+        let running = self.running.subscribe();
+        let wake = Arc::clone(&repaint);
+        sink.on_cancel(move |sink| {
+            if !*running.borrow() {
+                // A down engine has no turn left to stop; the read must not resume with the next.
+                stop.end_read();
+                sink.stopped(Ok(()));
+                wake();
+                return;
+            }
+            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn.
+            let (stop, wake) = (stop.clone(), Arc::clone(&wake));
+            rt.spawn(async move {
+                let r = stop.cancel().await;
+                sink.stopped(r.map(drop).map_err(|e| failed(&e)));
+                wake();
+            });
+        });
+        let detached = sink.clone();
+        let reader = self.rt.spawn(async move {
+            let on_event = {
+                let sink = sink.clone();
+                let repaint = Arc::clone(&repaint);
+                move |ev| {
+                    sink.push(ev);
+                    repaint();
+                }
+            };
+            let r = turn.read(on_event).await;
+            sink.finish(r.map_err(|e| failed(&e)));
+            repaint();
+        });
+        detached.on_detach(move || reader.abort());
+        stream
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::areas::StreamItem;
+
+    /// A one-shot HTTP server on loopback: answers the first request with `status` and `body`
+    /// and returns the raw request it read.
+    fn serve_once(
+        status: &'static str,
+        ctype: &'static str,
+        body: &'static str,
+    ) -> (u16, mpsc::Receiver<String>) {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().expect("accept");
+            s.set_read_timeout(Some(Duration::from_millis(500)))
+                .expect("timeout");
+            let mut buf = vec![0_u8; 8192];
+            let mut req = Vec::new();
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                req.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&req);
+                if let Some((head, rest)) = text.split_once("\r\n\r\n") {
+                    let len = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                        })
+                        .unwrap_or(0);
+                    if rest.len() >= len {
+                        break;
+                    }
+                }
+            }
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status}\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = tx.send(String::from_utf8_lossy(&req).into_owned());
+        });
+        (port, rx)
+    }
+
+    fn engine(port: u16) -> (ApiEngine, Arc<std::sync::atomic::AtomicU32>) {
+        let wakes = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let w = Arc::clone(&wakes);
+        let e = ApiEngine::new(
+            Client::new(port, "TOKEN-MARKER-7").expect("client"),
+            Arc::new(move || {
+                w.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .expect("engine");
+        e.mark_up();
+        wakes.store(0, Ordering::SeqCst);
+        (e, wakes)
+    }
+
+    #[test]
+    fn call_sends_the_token_and_replies_with_the_body_then_repaints() {
+        let (port, req) = serve_once("200 OK", "application/json", r#"{"ok":true}"#);
+        let (e, wakes) = engine(port);
+        let (tx, rx) = mpsc::channel();
+        e.call(
+            EngineCall::post("/api/x", r#"{"a":1}"#),
+            Box::new(move |r| tx.send(r).expect("send")),
+        );
+        let got = rx.recv_timeout(Duration::from_secs(10)).expect("reply");
+        assert_eq!(got, Ok(r#"{"ok":true}"#.to_owned()));
+        let raw = req.recv_timeout(Duration::from_secs(10)).expect("request");
+        assert!(raw.starts_with("POST /api/x "), "{raw}");
+        assert!(raw.contains("x-lucid-token: TOKEN-MARKER-7"), "{raw}");
+        assert!(raw.ends_with(r#"{"a":1}"#), "{raw}");
+        // The repaint follows the reply on the same task.
+        for _ in 0..100 {
+            if wakes.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(wakes.load(Ordering::SeqCst) > 0);
+        assert!(!format!("{e:?}").contains("TOKEN-MARKER-7"));
+    }
+
+    #[test]
+    fn call_failure_is_a_short_line_without_the_body() {
+        let (port, _req) = serve_once(
+            "500 Internal Server Error",
+            "application/json",
+            r#"{"error":"boom","secret":"BODY-MARKER"}"#,
+        );
+        let (e, _) = engine(port);
+        let (tx, rx) = mpsc::channel();
+        e.call(
+            EngineCall::get("/api/x"),
+            Box::new(move |r| tx.send(r).expect("send")),
+        );
+        let got = rx.recv_timeout(Duration::from_secs(10)).expect("reply");
+        let Err(EngineError::Failed(why)) = got else {
+            panic!("expected a failure, got {got:?}");
+        };
+        assert!(why.contains("500"), "{why}");
+        assert!(!why.contains("BODY-MARKER"), "{why}");
+    }
+
+    #[test]
+    fn stream_delivers_ndjson_events_then_the_end() {
+        let (port, req) = serve_once(
+            "200 OK",
+            "application/x-ndjson",
+            "{\"type\":\"token\",\"text\":\"Hel\"}\n{\"type\":\"token\",\"text\":\"lo\"}\n{\"type\":\"done\",\"text\":\"Hello\"}\n",
+        );
+        let (e, _) = engine(port);
+        let s = e.stream(StreamCall::Send(lucid_api::SendPrompt::new("hi")));
+        let mut items = Vec::new();
+        for _ in 0..500 {
+            items.extend(s.poll());
+            if matches!(items.last(), Some(StreamItem::End(_))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(items.last(), Some(&StreamItem::End(Ok(()))), "{items:?}");
+        let tokens: String = items
+            .iter()
+            .filter_map(|i| match i {
+                StreamItem::Event(lucid_api::ChatEvent::Token(t)) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tokens, "Hello");
+        let raw = req.recv_timeout(Duration::from_secs(10)).expect("request");
+        assert!(raw.starts_with("POST /api/chat "), "{raw}");
+    }
+
+    /// Runs `stream` to its end.
+    fn drain(s: &EngineStream) {
+        for _ in 0..500 {
+            if matches!(s.poll().last(), Some(StreamItem::End(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the stream did not end");
+    }
+
+    /// Answers every request with a finished turn and logs it.
+    fn serve_turns() -> (u16, mpsc::Receiver<String>) {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.expect("accept");
+                let mut buf = vec![0_u8; 8192];
+                let mut req = String::new();
+                // The bodies here end with the JSON object.
+                while !req.ends_with('}') {
+                    let n = s.read(&mut buf).expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    req.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+                let body = "{\"type\":\"done\",\"text\":\"ok\"}\n";
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                if tx.send(req).is_err() {
+                    return;
+                }
+            }
+        });
+        (port, rx)
+    }
+
+    fn body(raw: &str) -> serde_json::Value {
+        let (_, body) = raw.split_once("\r\n\r\n").expect("body");
+        serde_json::from_str(body).expect("json")
+    }
+
+    #[test]
+    fn stop_on_an_old_turn_names_that_turn_and_not_the_current_one() {
+        let (port, req) = serve_turns();
+        let next = || req.recv_timeout(Duration::from_secs(10)).expect("request");
+        let (e, _) = engine(port);
+        let a = e.stream(StreamCall::Send(lucid_api::SendPrompt::new("a")));
+        drain(&a);
+        let first = body(&next());
+        let b = e.stream(StreamCall::Send(lucid_api::SendPrompt::new("b")));
+        drain(&b);
+        let second = body(&next());
+        assert_ne!(first["requestId"], second["requestId"]);
+        a.cancel();
+        let stop = next();
+        assert!(stop.starts_with("POST /api/chat/cancel "), "{stop}");
+        assert_eq!(body(&stop)["requestId"], first["requestId"]);
+    }
+
+    #[test]
+    fn stop_on_an_attach_without_a_turn_sends_nothing() {
+        let (port, req) = serve_turns();
+        let (e, _) = engine(port);
+        let s = e.stream(StreamCall::Attach { turn_id: None });
+        drain(&s);
+        s.cancel();
+        assert!(req.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    /// A down engine gets nothing: its port may belong to another program by now.
+    #[test]
+    fn nothing_is_sent_while_the_engine_is_down() {
+        let (port, req) = serve_turns();
+        let (e, _) = engine(port);
+        e.mark_down();
+        let (tx, rx) = mpsc::channel();
+        e.call(
+            EngineCall::post("/api/x", "{}"),
+            Box::new(move |r| tx.send(r).expect("send")),
+        );
+        let got = rx.recv_timeout(Duration::from_secs(10)).expect("reply");
+        assert!(matches!(got, Err(EngineError::Failed(_))), "{got:?}");
+        drain(&e.stream(StreamCall::Send(lucid_api::SendPrompt::new("a"))));
+        assert!(req.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    /// Leaving a view drops its stream (`detachChat`): the read stops, the turn is not cancelled.
+    #[test]
+    fn dropping_a_stream_closes_its_connection_without_cancelling() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().expect("accept");
+            let mut buf = vec![0_u8; 8192];
+            let _ = s.read(&mut buf).expect("request");
+            // A turn that never ends: one event, then silence until the client hangs up.
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\n\r\n{{\"type\":\"token\",\"text\":\"a\"}}\n"
+            );
+            while s.read(&mut buf).is_ok_and(|n| n > 0) {}
+            tx.send(()).expect("closed");
+            // A cancel would be a second connection.
+            l.set_nonblocking(true).expect("nonblocking");
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(l.accept().is_err(), "the turn was cancelled");
+            tx.send(()).expect("not cancelled");
+        });
+        let (e, _) = engine(port);
+        let s = e.stream(StreamCall::Send(lucid_api::SendPrompt::new("a")));
+        for _ in 0..500 {
+            if !s.poll().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(s);
+        rx.recv_timeout(Duration::from_secs(10)).expect("closed");
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("not cancelled");
+    }
+
+    #[test]
+    fn put_is_refused_honestly() {
+        let (e, _) = engine(9);
+        let (tx, rx) = mpsc::channel();
+        let mut c = EngineCall::get("/api/x");
+        c.method = Method::Put;
+        e.call(c, Box::new(move |r| tx.send(r).expect("send")));
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(10)).expect("reply"),
+            Err(EngineError::Failed(_))
+        ));
+    }
+}
