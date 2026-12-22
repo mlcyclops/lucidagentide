@@ -164,6 +164,11 @@ impl Transcript {
         self.live.is_some()
     }
 
+    /// Index in [`Transcript::entries`] of the streaming turn.
+    pub fn live_index(&self) -> Option<usize> {
+        self.live
+    }
+
     /// Adds the user's prompt and opens the assistant turn that answers it.
     pub fn push_user(&mut self, text: impl Into<String>) {
         self.settle();
@@ -203,6 +208,17 @@ impl Transcript {
                 if let Some(turn) = self.live_turn() {
                     turn.text.push_str(t);
                     turn.generation += 1;
+                }
+            }
+            // A snapshot (every attach opens with one) carries the whole answer so far.
+            ChatEvent::TurnSnapshot(raw) => {
+                let text = serde_json::from_str::<serde_json::Value>(raw)
+                    .ok()
+                    .and_then(|v| v["snapshot"]["text"].as_str().map(str::to_owned));
+                if let (Some(text), Some(turn)) = (text, self.live_turn())
+                    && turn.text != text
+                {
+                    turn.set_text(text);
                 }
             }
             ChatEvent::Thinking(t) => {
@@ -248,42 +264,10 @@ impl Transcript {
                 };
                 self.push_notice(notice);
             }
-            ChatEvent::Permission { tool, detail, .. } => {
-                // createPermissionCard: head "Approve tool call?", body `<b>tool</b> · detail`.
-                let body = if detail.is_empty() {
-                    tool.clone()
-                } else {
-                    format!("{tool} \u{b7} {detail}")
-                };
-                self.push_notice(Notice::new(
-                    NoticeKind::Permission,
-                    format!(
-                        "Approve tool call? {body}. Answer it in the Electron app, or press Stop."
-                    ),
-                ));
-            }
-            // app.ts shows the connection message as the turn's phase.
-            ChatEvent::Connection { message, .. } => {
+            // Permission asks and no-response are cards (`approvals`, `turn_end`). A reconnecting
+            // connection is only the HUD phase; a failed one also leaves its line here.
+            ChatEvent::Connection { state, message } if state == "failed" => {
                 self.push_notice(Notice::new(NoticeKind::Connection, message.clone()));
-            }
-            ChatEvent::NoResponse {
-                model,
-                stop_reason,
-                reason,
-                ..
-            } => {
-                // renderNoResponseNotice, without its switch buttons. Quirk kept: the TS text ends
-                // in a colon that introduced those buttons.
-                let text = match (reason, stop_reason) {
-                    (Some(r), _) => format!(
-                        "{model} didn't respond ({r}). The provider may be overloaded, or this model may be unavailable right now. Switch to another model and try again:"
-                    ),
-                    (None, sr) => format!(
-                        "{model} returned nothing. The provider may be overloaded or oversubscribed right now{}. Switch to another model and try again:",
-                        sr.as_ref().map(|s| format!(" ({s})")).unwrap_or_default()
-                    ),
-                };
-                self.push_notice(Notice::new(NoticeKind::NoResponse, text));
             }
             ChatEvent::Error(message) => {
                 self.push_notice(Notice::new(NoticeKind::Error, message.clone()));
@@ -312,6 +296,11 @@ impl Transcript {
 
     /// Draws the conversation, newest at the bottom.
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.ui_with(ui, &mut |_, _| {});
+    }
+
+    /// [`Transcript::ui`] with `hook` drawing around each assistant answer and at the tail.
+    pub fn ui_with(&mut self, ui: &mut Ui, hook: &mut dyn FnMut(&mut Ui, Slot<'_>)) {
         if self.entries.is_empty() {
             ui.with_layout(Layout::top_down(Align::Center), |ui| {
                 ui.add_space(ui.available_height() * 0.35);
@@ -324,15 +313,28 @@ impl Transcript {
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for e in &mut self.entries {
-                    entry_ui(ui, e);
+                for (i, e) in self.entries.iter_mut().enumerate() {
+                    entry_ui(ui, i, e, hook);
                     ui.add_space(8.0);
                 }
+                hook(ui, Slot::Tail);
             });
     }
 }
 
-fn entry_ui(ui: &mut Ui, e: &mut Entry) {
+/// Where [`Transcript::ui_with`] calls its hook.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum Slot<'a> {
+    /// Above the answer of the turn at this entry index.
+    BeforeAnswer(usize, &'a AssistantTurn),
+    /// Below it.
+    AfterAnswer(usize, &'a AssistantTurn),
+    /// After every entry.
+    Tail,
+}
+
+fn entry_ui(ui: &mut Ui, i: usize, e: &mut Entry, hook: &mut dyn FnMut(&mut Ui, Slot<'_>)) {
     match e {
         Entry::User(text) => {
             ui.with_layout(Layout::top_down(Align::Max), |ui| {
@@ -347,10 +349,7 @@ fn entry_ui(ui: &mut Ui, e: &mut Entry) {
             });
         }
         Entry::Assistant(t) => {
-            if t.live && !t.thinking.is_empty() {
-                let last = t.thinking.lines().last().unwrap_or_default();
-                one_line_label(ui, &format!("Thinking: {last}"));
-            }
+            hook(ui, Slot::BeforeAnswer(i, t));
             for step in &t.tools {
                 let mark = match step.ok {
                     Some(true) => "ok",
@@ -366,6 +365,7 @@ fn entry_ui(ui: &mut Ui, e: &mut Entry) {
             } else {
                 markdown::show(ui, t.doc());
             }
+            hook(ui, Slot::AfterAnswer(i, t));
         }
         Entry::Notice(n) => {
             one_line_label(ui, &n.text);
@@ -444,6 +444,10 @@ mod tests {
             )
             .unwrap(),
         );
+        t.apply(
+            &ChatEvent::parse(r#"{"type":"connection","state":"failed","message":"Gone"}"#)
+                .unwrap(),
+        );
         let texts: Vec<_> = t
             .entries()
             .iter()
@@ -452,14 +456,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            texts,
-            [
-                "Blocked bash \u{b7} secret in args",
-                "Approve tool call? edit \u{b7} a.ts. Answer it in the Electron app, or press Stop.",
-                "Reconnecting"
-            ]
-        );
+        assert_eq!(texts, ["Blocked bash \u{b7} secret in args", "Gone"]);
     }
 
     #[test]

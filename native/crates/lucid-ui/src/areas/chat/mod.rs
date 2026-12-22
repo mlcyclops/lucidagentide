@@ -4,8 +4,10 @@
 //! The `chat` area: transcript and main composer. Porting notes: `PORTING.md` here.
 
 pub mod answer;
+pub mod approvals;
 pub mod composer;
 pub mod events;
+pub mod hud;
 pub mod images;
 pub mod judgment;
 pub mod queue;
@@ -15,32 +17,66 @@ pub mod stop_guard;
 pub mod subagent;
 pub mod toolfail;
 pub mod transcript;
+pub mod turn_end;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use egui::{OutputCommand, Ui};
-use lucid_ui_kit::widgets::ToastOpts;
+use egui::{OutputCommand, Ui, vec2};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
+use serde_json::Value as Json;
 
+use self::approvals::{Answer, Approvals, RADAR_URL};
 use self::composer::{Composer, ComposerAction, ComposerOpts};
 use self::events::{ChatEvent, NdjsonSplitter, STREAM_DROPPED_NOTICE};
-use self::transcript::{Notice, NoticeKind, Transcript};
+use self::hud::{Hud, HudAction, STATUS_ASK};
+use self::stall::{SlowPending, SnapshotView, StreamJoin, snapshot_phase_label};
+use self::transcript::{Notice, NoticeKind, Slot, Transcript};
+use self::turn_end::{
+    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, REATTACHING, Reasoning,
+};
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+
+/// `ndjson_stream.ts`: re-attach tries after a drop, one a second.
+const REATTACH_HOPS: u32 = 60;
 
 /// What an engine reply lands in the area's inbox.
 #[derive(Debug)]
 enum Incoming {
     Event(ChatEvent),
     Notice(Notice),
-    /// The reply body ended; settles a turn that sent no `done`.
+    /// The reply body ended after a terminal event, or the call failed; settles the turn.
     End,
+    /// The body ended with no terminal event: the turn may still run.
+    Dropped,
+    /// `/api/chat/attach` could not be read.
+    AttachFailed,
+    /// `/api/chat/status` for Reconnect.
+    ReconnectStatus(Result<String, String>),
+    /// `/api/chat/status` after a refused send.
+    RecoveryChecked,
+    /// Stop was not confirmed.
+    StopFailed(String),
+    /// `/api/interject` answered.
+    Interject(Result<String, String>),
 }
 
 /// Inbox items tagged with the send they belong to; [`ChatArea::drain`] drops older ones.
 type Inbox = Arc<Mutex<VecDeque<(u64, Incoming)>>>;
+
+/// Per-turn views around an assistant answer.
+#[derive(Debug)]
+struct TurnView {
+    hud: Hud,
+    reasoning: Reasoning,
+    no_response: Option<(String, String)>,
+    notes: Vec<String>,
+    /// Replaces the empty answer of a turn that was never sent.
+    end_text: Option<String>,
+}
 
 /// The conversation area.
 #[derive(Debug)]
@@ -52,6 +88,15 @@ pub struct ChatArea {
     seq: u64,
     request_id: Option<String>,
     turn_id: Option<String>,
+    turns: HashMap<usize, TurnView>,
+    approvals: Approvals,
+    /// The turn-reconnect banner (`#turnReconnect`).
+    banner: Option<String>,
+    saw_snapshot: bool,
+    rejoined: bool,
+    hops: u32,
+    reattach_at: Option<f64>,
+    last_prompt: String,
 }
 
 impl Default for ChatArea {
@@ -63,6 +108,14 @@ impl Default for ChatArea {
             seq: 0,
             request_id: None,
             turn_id: None,
+            turns: HashMap::new(),
+            approvals: Approvals::default(),
+            banner: None,
+            saw_snapshot: false,
+            rejoined: false,
+            hops: 0,
+            reattach_at: None,
+            last_prompt: String::new(),
         }
     }
 }
@@ -82,11 +135,25 @@ fn request_id() -> String {
     format!("req-{t:x}-{}", N.fetch_add(1, Ordering::Relaxed))
 }
 
+fn epoch_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+}
+
 fn push(inbox: &Inbox, seq: u64, items: impl IntoIterator<Item = Incoming>) {
     inbox
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .extend(items.into_iter().map(|i| (seq, i)));
+}
+
+/// The error's own message, as app.ts shows `error.message` (no "engine call failed" prefix).
+fn err_text(e: EngineError) -> String {
+    match e {
+        EngineError::Failed(why) => why,
+        other => other.to_string(),
+    }
 }
 
 fn failure_notice(e: &EngineError) -> Notice {
@@ -96,8 +163,8 @@ fn failure_notice(e: &EngineError) -> Notice {
     )
 }
 
-/// The inbox items of a `/api/chat` reply body: its events up to and including the first
-/// terminal one, or (no terminal event) the dropped-stream notice, then the end marker.
+/// The inbox items of a `/api/chat` or `/api/chat/attach` reply body: its events up to and
+/// including the first terminal one, then the end marker, or (no terminal event) the drop marker.
 fn reply_items(body: &str) -> Vec<Incoming> {
     let mut sp = NdjsonSplitter::new();
     let mut items = Vec::new();
@@ -115,20 +182,56 @@ fn reply_items(body: &str) -> Vec<Incoming> {
             break;
         }
     }
-    if !terminal {
-        // stream_end.ts: no terminal event means the stream dropped mid-turn; readChat reports it
-        // through onRecovery as a failed connection.
-        items.push(Incoming::Event(ChatEvent::Connection {
-            state: "failed".to_owned(),
-            message: STREAM_DROPPED_NOTICE.to_owned(),
-        }));
-    }
-    items.push(Incoming::End);
+    items.push(if terminal {
+        Incoming::End
+    } else {
+        Incoming::Dropped
+    });
     items
 }
 
+/// The `data` of a `/api/chat/status` reply, when it names `turn_id` (`canAdoptTurn`).
+fn can_adopt(body: &str, turn_id: &str) -> bool {
+    serde_json::from_str::<Json>(body)
+        .ok()
+        .and_then(|v| v["data"]["turnId"].as_str().map(|t| t == turn_id))
+        .unwrap_or(false)
+}
+
+/// A snapshot's fields the HUD reads: `startedAt`, `running`, `sessionId`, `pending`.
+fn snapshot_fields(raw: &str) -> Option<(f64, bool, Option<String>, Vec<SlowPending>)> {
+    let v: Json = serde_json::from_str(raw).ok()?;
+    let s = v.get("snapshot")?;
+    let pending = s["pending"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|p| SlowPending {
+            label: p["label"].as_str().unwrap_or_default().to_owned(),
+            elapsed_ms: p["elapsedMs"].as_f64().unwrap_or(0.0),
+        })
+        .collect();
+    Some((
+        s["startedAt"].as_f64()?,
+        s["running"].as_bool().unwrap_or(false),
+        s["sessionId"].as_str().map(str::to_owned),
+        pending,
+    ))
+}
+
 impl ChatArea {
-    fn drain(&mut self, ctx: &AreaCtx<'_>) {
+    fn call(
+        &self,
+        ctx: &AreaCtx<'_>,
+        call: EngineCall,
+        map: fn(Result<String, EngineError>) -> Vec<Incoming>,
+    ) {
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
+        ctx.engine()
+            .call(call, Box::new(move |reply| push(&inbox, seq, map(reply))));
+    }
+
+    fn drain(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         let items: Vec<_> = self
             .inbox
             .lock()
@@ -139,55 +242,306 @@ impl ChatArea {
             .collect();
         for item in items {
             match item {
-                Incoming::Event(e) => {
-                    if let Some(id) = e.turn_id() {
-                        self.turn_id = Some(id);
-                    }
-                    if let ChatEvent::Block {
-                        tool,
-                        reason,
-                        severity,
-                        findings,
-                        quarantined,
-                        ..
-                    } = &e
-                        && *quarantined != Some(false)
-                    {
-                        // app.ts onBlock: the inline line plus this toast.
-                        let mut meta = format!("tool={tool} \u{b7} severity={severity}");
-                        if !findings.is_empty() {
-                            let _ = write!(meta, " \u{b7} {findings}");
-                        }
-                        let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
-                        t.meta = Some(meta);
-                        ctx.toast(t);
-                    }
-                    self.transcript.apply(&e);
-                }
+                Incoming::Event(e) => self.on_event(&e, ctx, now),
                 Incoming::Notice(n) => self.transcript.push_notice(n),
-                Incoming::End => self.transcript.settle(),
+                Incoming::End => self.finish_turn(ctx, now),
+                Incoming::Dropped => self.on_dropped(ctx, now),
+                Incoming::AttachFailed => {
+                    if let Some(v) = self.live_view() {
+                        v.hud.set_phase(CONNECTION_LOST, now);
+                    }
+                    self.banner = Some(MAY_STILL_RUN.to_owned());
+                }
+                Incoming::ReconnectStatus(r) => {
+                    let id = self.turn_id.clone().unwrap_or_default();
+                    match r {
+                        Ok(body) if can_adopt(&body, &id) => self.attach(ctx),
+                        Ok(_) => {
+                            self.banner = Some("Unable to reconnect: The original turn is no longer available; Stop to release this composer".to_owned());
+                        }
+                        Err(e) => self.banner = Some(format!("Unable to reconnect: {e}")),
+                    }
+                }
+                Incoming::RecoveryChecked => {
+                    self.composer.resume();
+                    if self.composer.text().trim().is_empty() && !self.last_prompt.is_empty() {
+                        self.composer.set_text(self.last_prompt.clone());
+                        self.add_note(BACK_IN_COMPOSER.to_owned());
+                    }
+                }
+                Incoming::StopFailed(e) => {
+                    self.banner = Some(format!(
+                        "Stop was not confirmed: {e}. Reconnect or try Stop again."
+                    ));
+                }
+                Incoming::Interject(r) => self.on_interject(r, ctx),
             }
         }
     }
 
-    fn send(&mut self, text: String, ctx: &AreaCtx<'_>) {
+    fn live_view(&mut self) -> Option<&mut TurnView> {
+        let i = self.transcript.live_index()?;
+        self.turns.get_mut(&i)
+    }
+
+    /// A note chip on the newest turn (app.ts `addNoteChip`).
+    fn add_note(&mut self, text: String) {
+        let last = self
+            .transcript
+            .live_index()
+            .or_else(|| self.turns.keys().max().copied());
+        if let Some(v) = last.and_then(|i| self.turns.get_mut(&i)) {
+            v.notes.push(text);
+        }
+    }
+
+    fn on_event(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {
+        let live = self.transcript.live_index();
+        match e {
+            ChatEvent::TurnSnapshot(raw) => {
+                self.saw_snapshot = true;
+                if let Some(id) = e.turn_id() {
+                    self.turn_id = Some(id);
+                }
+                let join = if self.rejoined {
+                    StreamJoin::Rejoined
+                } else {
+                    StreamJoin::Fresh
+                };
+                if let (Some((started, running, session, pending)), Some(v)) =
+                    (snapshot_fields(raw), self.live_view())
+                {
+                    let at = epoch_ms();
+                    v.hud.restart_from(at - started, now);
+                    let snap = SnapshotView {
+                        running,
+                        session_id: session.as_deref(),
+                        started_at: started,
+                        pending: &pending,
+                    };
+                    let phase = snapshot_phase_label(&snap, join, v.hud.phase(), at);
+                    v.hud.set_phase(phase, now);
+                    v.hud.set_pending(pending);
+                }
+            }
+            // A stream error before any snapshot: the engine refused the send.
+            ChatEvent::Error(_) if !self.saw_snapshot => {
+                self.refused_send(ctx, now);
+                return;
+            }
+            ChatEvent::Permission { options, raw, .. } => {
+                if let Some(i) = live {
+                    self.approvals.add(raw, i, options.clone());
+                }
+            }
+            ChatEvent::Health { .. } => {
+                if let Some(n) = turn_end::health_note(e) {
+                    self.add_note(n);
+                }
+            }
+            ChatEvent::NoResponse {
+                model,
+                stop_reason,
+                reason,
+                ..
+            } => {
+                if let Some(v) = self.live_view() {
+                    v.no_response = Some(turn_end::no_response(
+                        model,
+                        stop_reason.as_deref(),
+                        reason.as_deref(),
+                    ));
+                }
+            }
+            ChatEvent::Token(_) => {
+                if let Some(v) = self.live_view() {
+                    let ms = v.hud.elapsed_ms(now);
+                    v.reasoning.finish(Some(ms));
+                }
+            }
+            ChatEvent::Block {
+                tool,
+                reason,
+                severity,
+                findings,
+                quarantined,
+                ..
+            } if *quarantined != Some(false) => {
+                // app.ts onBlock: the inline line plus this toast.
+                let mut meta = format!("tool={tool} \u{b7} severity={severity}");
+                if !findings.is_empty() {
+                    let _ = write!(meta, " \u{b7} {findings}");
+                }
+                let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
+                t.meta = Some(meta);
+                ctx.toast(t);
+            }
+            _ => {}
+        }
+        if let Some(v) = self.live_view() {
+            v.hud.apply(e, now);
+        }
+        let terminal = e.is_terminal();
+        self.transcript.apply(e);
+        if terminal && let Some(i) = live {
+            self.finish_view(i, ctx, now);
+        }
+    }
+
+    /// app.ts `finishHud` for the turn at entry `i`.
+    fn finish_view(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) {
+        if let Some(v) = self.turns.get_mut(&i) {
+            let ms = v.hud.elapsed_ms(now);
+            v.hud.finish(now);
+            v.reasoning.finish(Some(ms));
+        }
+        for a in self.approvals.finalize(i) {
+            respond(ctx, a);
+        }
+        self.banner = None;
+        self.reattach_at = None;
+    }
+
+    /// Settles the live turn (a body that ended, a confirmed Stop, a failed send).
+    fn finish_turn(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        if let Some(i) = self.transcript.live_index() {
+            self.finish_view(i, ctx, now);
+        }
+        self.transcript.settle();
+    }
+
+    /// The engine refused the send (another turn was running): say so, check the engine, give
+    /// the prompt back (app.ts `refused` + masterRecoveryHooks).
+    fn refused_send(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        let Some(i) = self.transcript.live_index() else {
+            return;
+        };
+        self.finish_turn(ctx, now);
+        if let Some(v) = self.turns.get_mut(&i) {
+            v.end_text = Some(NOT_SENT_BUSY.to_owned());
+            v.hud.set_phase("Not sent", now);
+        }
+        self.composer.pause();
+        self.call(ctx, EngineCall::get("/api/chat/status"), |_| {
+            vec![Incoming::RecoveryChecked]
+        });
+    }
+
+    fn on_dropped(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        if self.transcript.live_index().is_none() {
+            return;
+        }
+        if self.hops < REATTACH_HOPS {
+            self.hops += 1;
+            if self.hops == 1
+                && let Some(v) = self.live_view()
+            {
+                v.hud.set_phase(REATTACHING, now);
+            }
+            self.reattach_at = Some(now + 1.0);
+        } else {
+            // streamEndEvents: the notice, then the `done` the wire never delivered.
+            self.on_event(
+                &ChatEvent::Connection {
+                    state: "failed".to_owned(),
+                    message: STREAM_DROPPED_NOTICE.to_owned(),
+                },
+                ctx,
+                now,
+            );
+            self.finish_turn(ctx, now);
+        }
+    }
+
+    fn attach(&mut self, ctx: &AreaCtx<'_>) {
+        self.rejoined = true;
+        let body = match (&self.turn_id, &self.request_id) {
+            (Some(t), _) => serde_json::json!({ "turnId": t }).to_string(),
+            (None, Some(r)) => serde_json::json!({ "requestId": r }).to_string(),
+            (None, None) => "{}".to_owned(),
+        };
+        self.call(
+            ctx,
+            EngineCall::post("/api/chat/attach", body),
+            |r| match r {
+                Ok(body) => reply_items(&body),
+                Err(_) => vec![Incoming::AttachFailed],
+            },
+        );
+    }
+
+    fn reconnect(&mut self, ctx: &AreaCtx<'_>) {
+        self.banner = None;
+        self.hops = 0;
+        if self.turn_id.is_some() {
+            self.call(ctx, EngineCall::get("/api/chat/status"), |r| {
+                vec![Incoming::ReconnectStatus(r.map_err(err_text))]
+            });
+        } else {
+            self.attach(ctx);
+        }
+    }
+
+    fn on_interject(&mut self, r: Result<String, String>, ctx: &AreaCtx<'_>) {
+        let reason = match r {
+            Ok(body) => {
+                let v: Json = serde_json::from_str(&body).unwrap_or_default();
+                if v["ok"].as_bool() == Some(true) {
+                    let open = self.live_view().is_some_and(|v| v.hud.open_calls() > 0);
+                    self.add_note(if open {
+                        "Check-in queued - the agent is inside a running tool call and reads it when that call returns.".to_owned()
+                    } else {
+                        "Check-in sent - the agent will answer at its next tool boundary.".to_owned()
+                    });
+                    return;
+                }
+                v["error"]
+                    .as_str()
+                    .unwrap_or("the engine refused it")
+                    .to_owned()
+            }
+            Err(e) => e,
+        };
+        let mut chars = reason.chars();
+        let cap = chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+            .unwrap_or_default();
+        ctx.toast(
+            ToastOpts::new("Check-in not delivered", format!("{cap}."))
+                .tone(ToastTone::Warn)
+                .timeout(6000.0),
+        );
+    }
+
+    fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
         let id = request_id();
         let body = serde_json::json!({ "text": text, "requestId": id }).to_string();
         self.seq += 1;
         self.request_id = Some(id);
         self.turn_id = None;
-        self.transcript.push_user(text);
-        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
-        ctx.engine().call(
-            EngineCall::post("/api/chat", body),
-            Box::new(move |reply| {
-                let items = match reply {
-                    Ok(body) => reply_items(&body),
-                    Err(e) => vec![Incoming::Notice(failure_notice(&e)), Incoming::End],
-                };
-                push(&inbox, seq, items);
-            }),
+        self.banner = None;
+        self.saw_snapshot = false;
+        self.rejoined = false;
+        self.hops = 0;
+        self.reattach_at = None;
+        let seed = usize::try_from(self.seq).unwrap_or_default();
+        self.turns.insert(
+            self.transcript.entries().len() + 1,
+            TurnView {
+                hud: Hud::new(&text, seed, now),
+                reasoning: Reasoning::default(),
+                no_response: None,
+                notes: Vec::new(),
+                end_text: None,
+            },
         );
+        self.last_prompt.clone_from(&text);
+        self.transcript.push_user(text);
+        self.call(ctx, EngineCall::post("/api/chat", body), |r| match r {
+            Ok(body) => reply_items(&body),
+            Err(e) => vec![Incoming::Notice(failure_notice(&e)), Incoming::End],
+        });
     }
 
     fn stop(&mut self, ctx: &AreaCtx<'_>) {
@@ -198,21 +552,50 @@ impl ChatArea {
             (None, None) => "{}".to_owned(),
         };
         self.seq += 1;
-        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
-        ctx.engine().call(
+        self.reattach_at = None;
+        self.call(
+            ctx,
             EngineCall::post("/api/chat/cancel", body),
-            Box::new(move |reply| {
-                let items = match reply {
-                    Ok(_) => vec![Incoming::End],
-                    // app.ts showTurnReconnect text on a failed Stop.
-                    Err(e) => vec![Incoming::Notice(Notice::new(
-                        NoticeKind::Error,
-                        format!("Stop was not confirmed: {e}. Reconnect or try Stop again."),
-                    ))],
-                };
-                push(&inbox, seq, items);
-            }),
+            |r| match r {
+                Ok(_) => vec![Incoming::End],
+                Err(e) => vec![Incoming::StopFailed(err_text(e))],
+            },
         );
+    }
+
+    /// Fires a due re-attach; keeps a frame coming until it is.
+    fn tick(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
+        if let Some(at) = self.reattach_at {
+            if now >= at {
+                self.reattach_at = None;
+                self.attach(ctx);
+            } else {
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(at - now));
+            }
+        }
+    }
+}
+
+/// Sends a permission answer (bridge.respondPermission: fire and forget; the engine fails
+/// closed on its own) and shows a docked card's toast.
+fn respond(ctx: &AreaCtx<'_>, a: Answer) {
+    ctx.engine().call(
+        EngineCall::post("/api/chat/permission", a.body()),
+        Box::new(|_| {}),
+    );
+    if let Some(t) = a.toast {
+        ctx.toast(t);
+    }
+}
+
+/// A blinking stream cursor (app.ts `.cursor`).
+fn cursor(ui: &mut Ui, now: f64) {
+    ui.ctx().request_repaint_after(Duration::from_millis(500));
+    let (rect, _) = ui.allocate_exact_size(vec2(7.0, 14.0), egui::Sense::hover());
+    if (now * 2.0).floor() % 2.0 == 0.0 {
+        ui.painter()
+            .rect_filled(rect, 1.0, ui.visuals().text_color());
     }
 }
 
@@ -222,11 +605,69 @@ impl Area for ChatArea {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.drain(ctx);
+        let now = ui.input(|i| i.time);
+        self.drain(ctx, now);
+        self.tick(ui, ctx, now);
         // The kit's markdown opens links itself (egui OpenUrl); areas never do. Take the ones the
         // transcript emitted this draw and hand each to the shell's checked opener instead.
         let before = ui.ctx().output(|o| o.commands.len());
-        self.transcript.ui(ui);
+        let mut picked = None;
+        let mut ask = false;
+        let mut reconnect = false;
+        {
+            let (turns, approvals, banner) = (&mut self.turns, &self.approvals, &self.banner);
+            self.transcript.ui_with(ui, &mut |ui, slot| match slot {
+                Slot::BeforeAnswer(i, t) => {
+                    if let Some(v) = turns.get_mut(&i)
+                        && !t.thinking().is_empty()
+                    {
+                        v.reasoning.ui(ui, t.thinking(), i);
+                    }
+                }
+                Slot::AfterAnswer(i, t) => {
+                    if t.is_live() && !t.text().is_empty() {
+                        cursor(ui, now);
+                    }
+                    let Some(v) = turns.get_mut(&i) else { return };
+                    if let Some(text) = &v.end_text {
+                        ui.label(text.as_str());
+                    }
+                    if let Some((head, body)) = &v.no_response {
+                        turn_end::no_response_ui(ui, head, body);
+                    }
+                    if let Some(p) = approvals.inline_ui(ui, i) {
+                        picked = Some(p);
+                    }
+                    if v.hud.ui(ui) == Some(HudAction::AskStatus) {
+                        ask = true;
+                    }
+                    v.notes.retain(|n| !turn_end::note_chip_ui(ui, n));
+                }
+                Slot::Tail => {
+                    if let Some(msg) = banner {
+                        ui.horizontal(|ui| {
+                            reconnect = button(ui, "Reconnect").clicked();
+                            one_line_label(ui, msg);
+                        });
+                    }
+                }
+            });
+        }
+        if let Some((id, oid)) = picked
+            && let Some(a) = self.approvals.pick(&id, Some(&oid))
+        {
+            respond(ctx, a);
+        }
+        if ask {
+            let body = serde_json::json!({ "target": "master", "text": STATUS_ASK, "live": true })
+                .to_string();
+            self.call(ctx, EngineCall::post("/api/interject", body), |r| {
+                vec![Incoming::Interject(r.map_err(err_text))]
+            });
+        }
+        if reconnect {
+            self.reconnect(ctx);
+        }
         let urls = ui.ctx().output_mut(|o| {
             let tail = o.commands.split_off(before.min(o.commands.len()));
             let mut urls = Vec::new();
@@ -246,11 +687,31 @@ impl Area for ChatArea {
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.drain(ctx);
+        let now = ui.input(|i| i.time);
+        self.drain(ctx, now);
+        if self.approvals.has_dock() {
+            let mut radar = false;
+            let picked = self.approvals.dock_ui(ui, &mut |_| radar = true);
+            if radar {
+                let _ = ctx.open_external(RADAR_URL);
+                ctx.toast(
+                    ToastOpts::new(
+                        "URL copied \u{b7} Radar opened",
+                        "Paste the URL into Cloudflare Radar to vet the site before allowing.",
+                    )
+                    .timeout(4000.0),
+                );
+            }
+            if let Some((id, oid)) = picked
+                && let Some(a) = self.approvals.pick(&id, Some(&oid))
+            {
+                respond(ctx, a);
+            }
+        }
         match self.composer.ui(ui, self.transcript.is_running()) {
             Some(ComposerAction::Send(text)) => {
-                self.send(text, ctx);
-                self.drain(ctx);
+                self.send(text, ctx, now);
+                self.drain(ctx, now);
             }
             Some(ComposerAction::Stop) => self.stop(ctx),
             None => {}
@@ -269,9 +730,11 @@ mod tests {
         );
         assert_eq!(items.len(), 3, "{items:?}");
         let items = reply_items("{\"type\":\"token\",\"text\":\"a\"}\n");
-        assert!(
-            matches!(&items[1], Incoming::Event(ChatEvent::Connection { message, .. }) if message == STREAM_DROPPED_NOTICE),
-            "{items:?}"
-        );
+        assert!(matches!(items[1], Incoming::Dropped), "{items:?}");
+        assert!(can_adopt(
+            r#"{"data":{"turnId":"t1","running":true}}"#,
+            "t1"
+        ));
+        assert!(!can_adopt(r#"{"data":null}"#, "t1"));
     }
 }

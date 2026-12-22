@@ -174,14 +174,29 @@ fn enter_while_running_leaves_text_unchanged() {
 #[test]
 fn dropped_stream_shows_a_notice_not_answer_text() {
     let engine = FakeEngine::answering("{\"type\":\"token\",\"text\":\"partial\"}\n");
+    let calls = Arc::clone(&engine.calls);
     let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
     send(&mut h, "q");
+    // Every re-attach drops too; after 60 tries, one a second, the turn gives up.
+    for _ in 0..80 * 4 {
+        h.step();
+    }
+    h.run();
+    assert_eq!(
+        calls.lock().expect("calls lock").len(),
+        61,
+        "send + 60 re-attaches"
+    );
     assert!(
         h.query_by_label_contains("connection to the engine dropped mid-turn")
             .is_some(),
         "notice shown"
     );
-    assert!(h.query_by_label("partial").is_some(), "answer text alone");
+    // The fake replays the same body on every re-attach (a real attach opens with a snapshot).
+    assert!(
+        h.query_by_label_contains("partialpartial").is_some(),
+        "answer text alone"
+    );
     assert!(h.query_by_label("Send").is_some(), "turn settled");
 }
 

@@ -8,7 +8,7 @@
 pub mod attachments;
 
 use egui::{Id, Key, TextEdit, Ui};
-use lucid_ui_kit::widgets::button;
+use lucid_ui_kit::widgets::{button, tooltip};
 
 /// The prompt field's placeholder in app.ts (`#input`).
 pub const PLACEHOLDER: &str = "Ask the agent\u{2026} every tool call is scanned";
@@ -60,6 +60,7 @@ pub enum ComposerAction {
 pub struct Composer {
     opts: ComposerOpts,
     text: String,
+    paused: bool,
 }
 
 impl Composer {
@@ -68,7 +69,18 @@ impl Composer {
         Self {
             opts,
             text: String::new(),
+            paused: false,
         }
+    }
+
+    /// Pauses Send while the session status is checked (app.ts `recoveryChecking`).
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    /// Ends [`Composer::pause`].
+    pub fn resume(&mut self) {
+        self.paused = false;
     }
 
     /// The prompt as typed.
@@ -112,10 +124,23 @@ impl Composer {
                 )
                 .show(ui, |ui| ui.add(field));
             let pressed = if running {
-                button(ui, "Stop").clicked()
+                tooltip(button(ui, "Stop"), "Stop|Interrupt the reply + tool calls").clicked()
             } else {
-                button(ui, "Send").clicked()
+                let b = ui
+                    .add_enabled_ui(!self.paused, |ui| button(ui, "Send"))
+                    .inner;
+                if self.paused {
+                    // A disabled control shows only its disabled-hover tip.
+                    b.on_disabled_hover_ui(|ui| {
+                        ui.strong("Checking connection");
+                        ui.label("Sending is paused until session status is confirmed");
+                    })
+                    .clicked()
+                } else {
+                    tooltip(b, "Send|Enter").clicked()
+                }
             };
+            let enter = enter && !self.paused;
             act = match (running, pressed, enter) {
                 (true, true, _) => Some(ComposerAction::Stop),
                 (false, true, _) | (false, _, true) if !self.text.trim().is_empty() => {

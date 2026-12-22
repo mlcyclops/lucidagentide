@@ -62,3 +62,32 @@ Ported with their `*.test.ts` cases; golden JSON from bun scripts under
 kept and marked `// Quirk kept:` at the line. The TS HTML builders become plain-text label models
 (egui draws text, nothing to escape). JS `toFixed` rounding (ties up) and UTF-16 lengths are
 emulated where the TS output depends on them.
+
+## PR 9: turn HUD, approvals, turn end
+
+- `hud.rs`: the clock ticks from egui time (`ui.input(|i| i.time)`) with `request_repaint_after`, so
+  kittest steps it. Phase lines are picked by the send sequence, not at random, so tests can name
+  them. Output tokens use the `estimateTokens` count (UTF-16 units, like the JS regex).
+- `approvals.rs`: answers go to `POST /api/chat/permission {id, optionId}`, fire and forget. Asks
+  still open when a turn ends are denied with a null option. Website, local-file and command asks
+  dock above the composer.
+- `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
+- Reconnect: a body with no terminal event re-attaches through `POST /api/chat/attach`, one try a
+  second, 60 at most (`ndjson_stream.ts`). Reconnect checks `GET /api/chat/status` first.
+- The bundled font has no emoji or dingbats; the HUD mark is painted.
+
+### Left, with reason
+
+- CHAT-130 (heartbeat, 45 s idle deadline): needs a streaming `Engine` call.
+- APPA-296 (usage-limit card): needs the provider of the model (`providerForModel` over auth
+  state) for `/api/accounts/after-limit`, and the account switch.
+- APPA-377 (answer once, dismissed everywhere): no cross-surface bus in the Rust shell yet; replays
+  of a known ask id are ignored.
+- APPA-356, APPA-396 (lane turns): fleet lane attach belongs to the fleet plan.
+- APPA-364 (tool step window): PR 6 views.
+- APPA-350 Full detail: `Hud::set_detail(Detail::Full)` works; the area cannot read the setting.
+- APPA-401: the composer row does not grow in kittest (Send's centre stays put at 1 to 6 lines),
+  so the 3-row cap is unverified; the field's `max_height` uses `text_style_height`, which is
+  taller than the laid-out line step (about 14.7 px).
+- Not ported: no-response model-switch buttons, exec TLDR, Stop command and Restart agent rows,
+  ETA and progress ring.
