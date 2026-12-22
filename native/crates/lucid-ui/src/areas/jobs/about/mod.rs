@@ -341,7 +341,7 @@ impl UpdateCard {
         }
     }
 
-    /// The polite live-region line, "Update <v> ready", once an unasked update is ready.
+    /// The polite live-region line, "Update `<v>` ready", once an unasked update is ready.
     pub fn announcement(&self) -> Option<&str> {
         self.announce.as_deref()
     }
