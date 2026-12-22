@@ -109,6 +109,8 @@ struct Card {
     queued: Option<Vec<queue::Staged>>,
     /// A parallel push from this lane is in flight.
     pushing: bool,
+    /// A push from this lane waiting for its new lane to take the prompt.
+    accept: Option<queue::Accept>,
     /// The composer's text.
     draft: String,
     /// Images riding the next prompt (from an Update).
@@ -181,6 +183,9 @@ impl Lanes {
             lanes.iter().any(|l| &l.id == id) || !c.log.turns.is_empty() && !c.read.once
         });
         let fresh = std::mem::take(&mut self.landed);
+        if fresh {
+            self.accept_started(ctx, lanes);
+        }
         let cands: Vec<FollowCandidate> = lanes
             .iter()
             .filter(|l| {

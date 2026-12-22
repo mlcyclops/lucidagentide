@@ -129,15 +129,8 @@ pub(crate) enum Ev {
         push::Source,
         Result<(String, String, String), (String, Option<String>)>,
     ),
-    /// The new lane (name, branch) took item n's prompt, or why not.
-    Prompted(
-        Item,
-        usize,
-        String,
-        String,
-        push::Source,
-        Result<(), String>,
-    ),
+    /// The new lane (name) took the pushed prompt, or why not.
+    Prompted(Item, String, Result<(), String>),
     /// The pushed item left this queue (`true`) with the notice to show.
     PushRemoved(String, bool),
 }
@@ -345,8 +338,18 @@ impl Lanes {
                     if !item.attachments.is_empty() {
                         body["attachments"] = json!(item.attachments);
                     }
+                    // Accepted once the new lane reports a turn on a status poll, or its prompt reply comes back
+                    // clean, whichever is first; the reply alone would hold the chip for the whole pushed turn.
+                    self.cards.entry(id.clone()).or_default().accept = Some(Accept {
+                        new_id,
+                        item: item.clone(),
+                        i,
+                        name: name.clone(),
+                        branch,
+                        src,
+                    });
                     post(ctx, &events, &id, "/api/fleet/prompt", &body, move |r| {
-                        Some(Ev::Prompted(item, i, name, branch, src, first_event(r)))
+                        Some(Ev::Prompted(item, name, first_event(r)))
                     });
                 }
                 _ => on_push(&s, self.cards.entry(id).or_default(), ev),
@@ -564,7 +567,11 @@ fn on_push(s: &Step<'_, '_>, card: &mut Card, ev: Ev) {
                 &push::parallel_push_refusal(&why, code.as_deref(), item.images.len()),
             );
         }
-        Ev::Prompted(item, _, name, _, _, Err(why)) => {
+        Ev::Prompted(item, name, Err(why)) => {
+            // Already accepted on a poll: the turn ran, so its later error is the new lane's own.
+            if card.accept.take().is_none() {
+                return;
+            }
             card.pushing = false;
             let r = format!("the new agent {name} started but did not take the prompt: {why}");
             card.note(
@@ -572,16 +579,10 @@ fn on_push(s: &Step<'_, '_>, card: &mut Card, ev: Ev) {
                 &push::parallel_push_refusal(&r, None, item.images.len()),
             );
         }
-        Ev::Prompted(item, i, name, branch, src, Ok(())) => {
-            let notice = push::parallel_push_notice(&lane.name, &name, Some(&branch), src);
-            post(
-                s.ctx,
-                s.events,
-                id,
-                "/api/fleet/queue/remove",
-                &remove_body(id, i, &item.text),
-                move |r| Some(Ev::PushRemoved(notice, ok_of(data(r).as_ref()))),
-            );
+        Ev::Prompted(..) => {
+            if let Some(acc) = card.accept.take() {
+                accept(s.ctx, s.events, lane, &acc);
+            }
         }
         Ev::PushRemoved(notice, gone) => {
             card.pushing = false;
@@ -599,6 +600,52 @@ fn on_push(s: &Step<'_, '_>, card: &mut Card, ev: Ev) {
             );
         }
         _ => {}
+    }
+}
+
+/// A pushed prompt waiting for the new lane to take it.
+#[derive(Debug)]
+pub(crate) struct Accept {
+    new_id: String,
+    item: Item,
+    i: usize,
+    name: String,
+    branch: String,
+    src: push::Source,
+}
+
+/// The new lane took the prompt: the item leaves the source's queue, guarded by its text.
+fn accept(ctx: &AreaCtx<'_>, events: &Events, lane: &Lane, a: &Accept) {
+    let notice = push::parallel_push_notice(&lane.name, &a.name, Some(&a.branch), a.src);
+    let id = lane.id.as_str();
+    post(
+        ctx,
+        events,
+        id,
+        "/api/fleet/queue/remove",
+        &remove_body(id, a.i, &a.item.text),
+        move |r| Some(Ev::PushRemoved(notice, ok_of(data(r).as_ref()))),
+    );
+}
+
+impl Lanes {
+    /// On a status poll: a pushed lane that reports a turn (working, or turns run) took its prompt.
+    pub(super) fn accept_started(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane]) {
+        for (id, card) in &mut self.cards {
+            let started = card.accept.as_ref().is_some_and(|a| {
+                lanes
+                    .iter()
+                    .any(|l| l.id == a.new_id && (l.status == "working" || l.turns > 0))
+            });
+            if !started {
+                continue;
+            }
+            if let (Some(acc), Some(lane)) =
+                (card.accept.take(), lanes.iter().find(|l| &l.id == id))
+            {
+                accept(ctx, &self.events, lane, &acc);
+            }
+        }
     }
 }
 
