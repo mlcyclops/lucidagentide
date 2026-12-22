@@ -424,10 +424,10 @@ impl ChatArea {
 
     /// Stages the composer's text as a "next turn" item; a refusal is a toast and the text stays.
     fn stage_composer(&mut self, ctx: &AreaCtx<'_>) {
-        let text = self.composer.text().to_owned();
-        if text.trim().is_empty() {
+        if !self.composer.has_draft() {
             return;
         }
+        let text = self.composer.text().to_owned();
         let opts = AddOpts {
             before: self.restage_before.take(),
             ..AddOpts::default()
