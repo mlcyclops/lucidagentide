@@ -4,7 +4,7 @@
 //! Port of `desktop/model_roles.test.ts` plus characterization tests (expected values taken from running the TS).
 //! Skipped: the three "modelRolesOverlayYaml through omp's resolver" tests load the overlay through omp's real
 //! Settings loader and resolveRoleChain (@oh-my-pi/pi-coding-agent), which has no Rust counterpart. The exact
-//! YAML text those tests feed omp is pinned below instead (`characterization_overlay`_*).
+//! YAML text those tests feed omp is pinned below instead (`characterization_overlay_*`).
 use std::cell::RefCell;
 use std::path::PathBuf;
 

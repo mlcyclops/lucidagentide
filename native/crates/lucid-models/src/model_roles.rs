@@ -58,8 +58,8 @@ pub fn model_roles_overlay_yaml(heavy: Option<&str>) -> String {
     let mut chains = String::new();
     for r in GEMINI_HEAVY_ROLES {
         // Writing to a String cannot fail.
-        let _ = writeln!(roles, "  {r}: {quoted}");
-        let _ = writeln!(chains, "    {r}: [\"@default\"]");
+        writeln!(roles, "  {r}: {quoted}").expect("writing to a String cannot fail");
+        writeln!(chains, "    {r}: [\"@default\"]").expect("writing to a String cannot fail");
     }
     format!("{head}modelRoles:\n{roles}retry:\n  fallbackChains:\n{chains}")
 }

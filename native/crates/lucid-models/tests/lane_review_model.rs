@@ -857,3 +857,9 @@ fn characterization_quote_row_length_and_clip_count_utf16_units() {
         )
     );
 }
+
+#[test]
+fn characterization_huge_hunk_numbers_saturate_instead_of_overflowing() {
+    let d = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -99999999999999999999,1 +99999999999999999999,1 @@\n x\n";
+    let _ = parse_unified_diff(d, 100);
+}

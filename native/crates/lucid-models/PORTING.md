@@ -212,7 +212,7 @@ assumed_cache_rate_bounds_are_inclusive. Differential list_price covers every TA
 
 ## lane_review_model (desktop/lane_review_model.ts ede07831f0dd6625ed2c2ae408b536fc1360064f)
 
-TS: desktop/lane_review_model.ts, desktop/lane_review_model.test.ts (14 tests). Rust: crates/lucid-models/tests/lane_review_model.rs (14 ported + 26 characterization = 40). Differential: diff/cases_lane_review_model.ts + tests/differential/lane_review_model.rs (178 cases).
+TS: desktop/lane_review_model.ts, desktop/lane_review_model.test.ts (14 tests). Rust: native/crates/lucid-models/tests/lane_review_model.rs (14 ported + 26 characterization = 40). Differential: diff/cases_lane_review_model.ts + tests/differential/lane_review_model.rs (178 cases).
 
 | TS test | Rust test | note |
 | --- | --- | --- |
@@ -268,7 +268,7 @@ Characterization tests (values from running the TS under bun): characterization_
 ## local_providers (desktop/local_providers.ts 1271580cd255df187969cc05b1ab5485d4a72dfc)
 
 TS: desktop/local_providers.ts, tests desktop/local_providers.test.ts (+ local_providers_runtime.test.ts).
-Rust: crates/lucid-models/tests/local_providers.rs (41 ts_ + 10 characterization_), differential tests/differential/local_providers.rs, cases diff/cases_local_providers.ts (387 cases over 19 fns).
+Rust: native/crates/lucid-models/tests/local_providers.rs (41 ts_ + 10 characterization_), differential tests/differential/local_providers.rs, cases diff/cases_local_providers.ts (387 cases over 19 fns).
 
 ### local_providers test mapping
 

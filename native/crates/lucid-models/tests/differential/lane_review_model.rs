@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential runner for `lane_review_model`. Encoding is documented in ``diff/cases_lane_review_model.ts``:
+//! Differential runner for `lane_review_model`. Encoding is documented in `diff/cases_lane_review_model.ts`:
 //! absent `note` is null, "NaN" / "Infinity" / "-Infinity" strings are those f64 values, `firstLine`'s
 //! Infinity is null, `findRows`' no-match is null.
 use lucid_models::lane_review_model::*;

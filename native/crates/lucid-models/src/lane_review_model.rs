@@ -388,8 +388,8 @@ fn diff_row(mark: Option<u8>, text: String, old_no: &mut u64, new_no: &mut u64) 
                 new: Some(*new_no),
                 text,
             };
-            *old_no += 1;
-            *new_no += 1;
+            *old_no = old_no.saturating_add(1); // num() saturates; never overflow
+            *new_no = new_no.saturating_add(1);
             r
         }
         Some(b'+') => {
@@ -399,7 +399,7 @@ fn diff_row(mark: Option<u8>, text: String, old_no: &mut u64, new_no: &mut u64) 
                 new: Some(*new_no),
                 text,
             };
-            *new_no += 1;
+            *new_no = new_no.saturating_add(1);
             r
         }
         _ => {
@@ -409,7 +409,7 @@ fn diff_row(mark: Option<u8>, text: String, old_no: &mut u64, new_no: &mut u64) 
                 new: None,
                 text,
             };
-            *old_no += 1;
+            *old_no = old_no.saturating_add(1); // num() saturates; never overflow
             r
         }
     }
