@@ -8,6 +8,7 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 // @ts-ignore untyped .mjs
+// liveTree and killIfSame read /proc, which exists on Linux only; the bench measures on Linux.
 import * as proc from "./proc.mjs";
 
 test("parseStat handles a comm with spaces and parens", () => {
@@ -53,7 +54,7 @@ test("isGpuProcess matches --type=gpu-process only", () => {
   expect(proc.isGpuProcess(["/app/x"])).toBe(false);
 });
 
-test("liveTree finds a real child and grandchild of a spawned shell", async () => {
+test.skipIf(process.platform !== "linux")("liveTree finds a real child and grandchild of a spawned shell", async () => {
   const p = spawn("sh", ["-c", "sleep 30 & sleep 30; wait"], { stdio: "ignore" });
   try {
     await Bun.sleep(300);
@@ -77,7 +78,7 @@ test("parseStat exposes the start time (field 22)", () => {
   expect(String(proc.parseStat(line).startTime)).toBe("12345");
 });
 
-test("killIfSame refuses a pid whose start time differs and kills one that matches", async () => {
+test.skipIf(process.platform !== "linux")("killIfSame refuses a pid whose start time differs and kills one that matches", async () => {
   const p = spawn("sleep", ["30"], { stdio: "ignore" });
   try {
     await Bun.sleep(100);
