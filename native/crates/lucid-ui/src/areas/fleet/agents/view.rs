@@ -40,7 +40,7 @@ const NOT_YET: &str = "Arrives in a later fleet PR";
 const TOGGLE_ON: &str = "Metrics|Back to the live metrics";
 const TOGGLE_OFF: &str = "Agents|Show your Agents: one Lucid per folder you work in";
 const INTRO_1: &str = "An Agent is a mini Lucid that lives in one folder on this computer: an application's repo, a project, or a set of documents.";
-const INTRO_2: &str = "Everything it starts (taking over the main composer, a Fleet session, an Agent World session) works inside that folder, and its box here shows when any agent is working there.";
+const INTRO_2: &str = "Everything it starts (taking over the main composer, a Fleet session) works inside that folder, and its box here shows when any agent is working there.";
 
 fn c(p: &Palette, token: &str) -> Color32 {
     p.color(token).unwrap_or(Color32::GRAY)
@@ -342,10 +342,17 @@ fn tiles(ui: &mut Ui, p: &Palette, s: &mut Agents, now: f64) {
     let agents = s.doc.agents.clone();
     let mut rects: Vec<Rect> = Vec::with_capacity(agents.len() + 1);
     let mut hovered_any = false;
-    let mut key: Option<(usize, KeyAct)> = None;
-    for (i, a) in agents.iter().enumerate() {
+    let mut key: Option<(String, KeyAct)> = None;
+    for a in &agents {
         let name = names.get(&a.id).map_or(a.path.as_str(), String::as_str);
-        let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::click_and_drag());
+        // The tile's widget id is its folder, so focus and clicks follow the Agent when the list
+        // changes around it.
+        let (_, rect) = ui.allocate_space(vec2(w, TILE_H));
+        let resp = ui.interact(
+            rect,
+            Id::unique(("agent-tile", &a.id)),
+            Sense::click_and_drag(),
+        );
         // A tile scrolled out of the list is not announced: its box would sit under the arrows.
         if ui.clip_rect().contains_rect(rect) {
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
@@ -385,7 +392,7 @@ fn tiles(ui: &mut Ui, p: &Palette, s: &mut Agents, now: f64) {
         if resp.has_focus()
             && let Some(k) = arrow_key(ui)
         {
-            key = Some((i, k));
+            key = Some((a.id.clone(), k));
         }
         tile_drag(ui, s, &resp, &a.id, rect, &rects);
     }
@@ -393,8 +400,8 @@ fn tiles(ui: &mut Ui, p: &Palette, s: &mut Agents, now: f64) {
     if !hovered_any {
         s.hover = None;
     }
-    if let Some((i, k)) = key {
-        key_move(ui, s, i, k);
+    if let Some((id, k)) = key {
+        key_move(ui, s, &id, k);
     }
     s.tile_rects = rects;
 }
@@ -448,7 +455,10 @@ fn arrow_key(ui: &Ui) -> Option<KeyAct> {
 }
 
 /// Alt+Arrow moves the focused Agent; Arrow moves focus (`keyMove`, the list keydown).
-fn key_move(ui: &Ui, s: &mut Agents, i: usize, k: KeyAct) {
+fn key_move(ui: &Ui, s: &mut Agents, id: &str, k: KeyAct) {
+    let Some(i) = s.doc.agents.iter().position(|a| a.id == id) else {
+        return;
+    };
     let (KeyAct::Focus(dir) | KeyAct::Move(dir)) = k;
     let to = i.checked_add_signed(dir);
     if matches!(k, KeyAct::Move(_)) {
@@ -726,11 +736,6 @@ fn module_actions(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &
                     Activate::Fleet,
                     "Start new Fleet session",
                     "A fresh lane in this folder",
-                ),
-                (
-                    Activate::World,
-                    "Agent World session",
-                    "A lane plus its Agent Worlds prompt",
                 ),
             ] {
                 let r = row(ui, t);
