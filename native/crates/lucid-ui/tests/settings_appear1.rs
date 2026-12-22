@@ -72,6 +72,11 @@ fn theme_tiles_show_registry_and_pick_saves() {
     h.get_by_label("Lucid Light").click();
     h.run();
     assert_eq!(body(&h, "/api/settings"), [r#"{"theme":"lucid-light"}"#]);
+    // The pick switches the window, not only the tile.
+    assert_eq!(
+        h.state().requests.take_theme().as_deref(),
+        Some("lucid-light")
+    );
     assert_eq!(
         h.get_by_label("Lucid Light").accesskit_node().toggled(),
         Some(Toggled::True)
@@ -117,6 +122,26 @@ fn chat_bg_remove_and_refused_save_toasts() {
     assert_eq!(toasts[0].title, "Couldn't update background");
     // Refused: the old value stays.
     assert!(h.query_by_label("image set").is_some());
+}
+
+#[test]
+fn chat_bg_refused_mode_change_goes_back_to_the_saved_mode() {
+    let e = engine().post("/api/chat-bg", &fixture("appear1/chat-bg-refused.json"));
+    let mut h = open(lucid_dark(), WIDE, "appearance", e);
+    h.get_by_label("Display").click();
+    h.run();
+    h.get_by_label("Flashlight - reveal on hover").click();
+    h.run();
+    assert_eq!(body(&h, "/api/chat-bg"), [r#"{"mode":"flashlight"}"#]);
+    assert_eq!(h.state().requests.take_toasts().len(), 1);
+    // The engine kept ambient, so the select shows ambient again.
+    assert_eq!(
+        h.get_by_label("Display")
+            .accesskit_node()
+            .value()
+            .as_deref(),
+        Some("Ambient - faint 25% wash")
+    );
 }
 
 #[test]
