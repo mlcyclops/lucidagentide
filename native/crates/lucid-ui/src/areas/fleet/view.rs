@@ -15,28 +15,18 @@ use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{icon_button, tooltip};
 
 use super::Fleet;
+use super::dock;
 use super::headroom::{Meter, lanes_chip, meters};
-use super::model::boards::{
-    AgentState, EVERYTHING, LiveAgent, agents_on, board_has_needs, find_board, needs_you,
-};
+use super::model::boards::{LiveAgent, agents_on, board_layout_of, find_board};
 use super::wire::{FleetStatus, Lane};
 
-/// `CARD_DEF_W` in `lane_layout.ts`.
-const CARD_W: f32 = 300.0;
-/// `CARD_GAP`.
-const CARD_GAP: f32 = 10.0;
-/// `CARD_MIN_H`.
-const CARD_MIN_H: f32 = 150.0;
 /// `.fleet-cwd-chip` in the roomy card head: `max-width: 110px`.
 const CHIP_MAX_W: f32 = 110.0;
-/// `.fleet-board-tab`: `max-width: 180px`.
-const TAB_MAX_W: f32 = 180.0;
 /// Shown on every control this read-only slice draws but does not wire.
 const NOT_YET: &str = "Arrives in the next fleet PR";
 
 const EMPTY_NONE: &str = "No agents yet - start one with + Agent. Each agent is a headless LUCID engine working its own folder.";
 const EMPTY_BOARD: &str = "No agents on this board yet. Open Everything and use the board button on an agent's card, or start a new agent while this board is shown.";
-const EVERYTHING_TIP: &str = "Everything|Every agent on this computer and on your remote computers. A board shows just the ones you pick.";
 const HEADROOM_TIP: &str = "Local headroom|Live CPU and memory. Agents are UNLIMITED - a new one is refused only while a metric stays at or above the tick for 30 seconds straight, so a burst never blocks you.";
 
 fn c(p: &Palette, token: &str) -> Color32 {
@@ -44,7 +34,7 @@ fn c(p: &Palette, token: &str) -> Color32 {
 }
 
 /// The lane color (`--lane`) and card border of a shown status (`.fleet-card.lane-*`).
-fn lane_colors(p: &Palette, shown: &str) -> (Color32, Color32) {
+pub(super) fn lane_colors(p: &Palette, shown: &str) -> (Color32, Color32) {
     let line = c(p, "line");
     match shown {
         "working" => (c(p, "cyan"), c(p, "cyan").gamma_multiply(0.5)),
@@ -59,30 +49,17 @@ fn lane_colors(p: &Palette, shown: &str) -> (Color32, Color32) {
 pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
     // The kit audit wants 6 px between any two controls; egui's default row gap is 3.
     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-    let live: Vec<LiveAgent> = f
-        .last
-        .as_ref()
-        .map(|st| {
-            st.lanes
-                .iter()
-                .map(|l| LiveAgent {
-                    key: l.id.clone(),
-                    needs: needs_you(AgentState::Local {
-                        displayed: &l.shown,
-                    }),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let live = dock::live_agents(f);
     header(ui, p, f, &live);
-    tabs(ui, p, f, &live);
+    dock::tabs(ui, p, f, &live);
     ui.separator();
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| body(ui, p, f, &live));
+    dock::overlays(ui, f);
 }
 
-fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     ui.horizontal(|ui| {
         ui.add(Label::new(RichText::new("LUCID Fleet").strong().size(14.0)).selectable(false));
         let hr = ui.horizontal(|ui| {
@@ -94,15 +71,7 @@ fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
             }
         });
         tooltip(hr.response, HEADROOM_TIP);
-        // "Next that needs you (N)", shown only when N > 0. Jumping arrives with the write side.
-        let n = live.iter().filter(|a| a.needs).count();
-        if n > 0 {
-            ui.add_enabled(
-                false,
-                Button::new(format!("Next that needs you ({n})")).min_size(vec2(0.0, 24.0)),
-            )
-            .on_disabled_hover_text(NOT_YET);
-        }
+        dock::header_controls(ui, f, live);
     });
 }
 
@@ -162,57 +131,7 @@ fn meter(ui: &mut Ui, p: &Palette, m: &Meter, line: f64) {
     }
 }
 
-/// The tab row: Everything plus one tab per board. With no boards there is no row, as with
-/// the TS handle hidden (P-FLEET.HEAD1).
-fn tabs(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
-    let Some(view) = &f.boards else { return };
-    if view.boards.is_empty() {
-        return;
-    }
-    // Deliberate: the row shows open. The TS slides it open from a handle under the header
-    // and remembers that in storage; the handle arrives with the write side.
-    let mut pick = None;
-    ui.horizontal_wrapped(|ui| {
-        let everything = std::iter::once((EVERYTHING, "Everything", None));
-        let boards = view
-            .boards
-            .iter()
-            .map(|b| (b.id.as_str(), b.name.as_str(), Some(b)));
-        for (id, name, board) in everything.chain(boards) {
-            let on = f.current == id;
-            let text = RichText::new(name).color(if on { c(p, "accent-2") } else { c(p, "txt-3") });
-            let resp = ui
-                .scope(|ui| {
-                    ui.set_max_width(TAB_MAX_W);
-                    ui.add(
-                        Button::selectable(on, text)
-                            .truncate()
-                            .min_size(vec2(0.0, 24.0)),
-                    )
-                })
-                .inner;
-            let resp = if board.is_none() {
-                tooltip(resp, EVERYTHING_TIP)
-            } else {
-                resp
-            };
-            if resp.clicked() {
-                pick = Some(id.to_owned());
-            }
-            // `paintNeeds`: a tab's dot shows whenever an agent it shows needs you.
-            if board_has_needs(board, live) {
-                let (rect, dot) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.5, c(p, "red"));
-                dot.on_hover_text("An agent here needs you");
-            }
-        }
-    });
-    if let Some(id) = pick {
-        f.current = id;
-    }
-}
-
-fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     // PORT-QUIRK: an offline first poll paints no empty text and no cards, only "fleet
     // offline" in the header: `refresh()` returns before `paintEmpty`.
     let Some(st) = &f.last else { return };
@@ -233,27 +152,19 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
         ui.add(Label::new(RichText::new(text).size(12.0).color(c(p, "txt-3"))).wrap());
         return;
     }
-    let avail = ui.available_width();
-    let w = CARD_W.min(avail);
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a small positive column count"
-    )]
-    let cols = (((avail + CARD_GAP) / (w + CARD_GAP)).floor() as usize).max(1);
-    ui.spacing_mut().item_spacing.y = CARD_GAP;
-    for row in shown.chunks(cols) {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-            for lane in row {
-                ui.push_id(("fleet-lane", &lane.id), |ui| card(ui, p, lane, w));
-            }
-        });
-    }
+    let lay = board_layout_of(f.boards.as_ref(), &f.current);
+    dock::body(ui, p, &mut f.dock, &lay, &shown);
 }
 
-fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
+/// One lane card at `w` by at least `h`; `extra` adds the dock's chips beside the status.
+pub(super) fn card(
+    ui: &mut Ui,
+    p: &Palette,
+    lane: &Lane,
+    w: f32,
+    h: f32,
+    extra: impl FnOnce(&mut Ui),
+) {
     let (accent, border) = lane_colors(p, &lane.shown);
     ui.scope(|ui| {
         if lane.shown == "stopped" {
@@ -266,9 +177,9 @@ fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(w - 2.0);
-                    ui.set_min_height(CARD_MIN_H - 2.0);
+                    ui.set_min_height(h - 2.0);
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    card_head(ui, p, lane, accent);
+                    card_head(ui, p, lane, accent, extra);
                     if lane.status == "needs-approval" {
                         approval(ui, p, lane);
                     }
@@ -278,7 +189,7 @@ fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
     });
 }
 
-fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
+fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32, extra: impl FnOnce(&mut Ui)) {
     let fill = if lane.shown == "needs-approval" {
         c(p, "red").gamma_multiply(0.14)
     } else {
@@ -365,7 +276,10 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
             });
             // The status, in words a glance reads; the TS says it with the LED and the border
             // only, and in the name's tooltip.
-            ui.label(RichText::new(&lane.shown).size(11.0).color(accent));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&lane.shown).size(11.0).color(accent));
+                extra(ui);
+            });
         });
 }
 

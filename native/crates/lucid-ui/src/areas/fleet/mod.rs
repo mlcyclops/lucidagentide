@@ -4,10 +4,11 @@
 //! The `fleet` area: the Fleet grid dock's read side (`desktop/renderer/fleet_grid.ts`).
 //!
 //! It polls `GET /api/fleet/status` every 2.5 s and `GET /api/fleet/boards` every 10 s, as
-//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. Nothing here
-//! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
-//! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
+//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. Board writes,
+//! minimize, groups and layouts live in `dock`; the approval and prompt controls show disabled
+//! until their fleet PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
+mod dock;
 mod headroom;
 mod model;
 pub mod status;
@@ -53,6 +54,8 @@ struct Fleet {
     boards: Option<BoardsView>,
     /// The board tab shown (`currentBoard`); [`EVERYTHING`] or a board id.
     current: String,
+    /// The dock chrome, boards writes, groups and layout ([`dock`]).
+    dock: dock::Dock,
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
@@ -153,7 +156,13 @@ impl Area for FleetArea {
         self.poll(now, ctx);
         self.land();
         ui.ctx().request_repaint_after(POLL);
-        view::draw(ui, ctx.palette(), &mut self.fleet);
+        dock::land(&mut self.fleet, ctx);
+        if dock::minimized(&self.fleet) {
+            dock::pill(ui, ctx.palette(), &mut self.fleet);
+        } else {
+            view::draw(ui, ctx.palette(), &mut self.fleet);
+        }
+        dock::apply(&mut self.fleet, ctx, now);
     }
 }
 
