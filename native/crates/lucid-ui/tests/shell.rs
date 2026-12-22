@@ -10,7 +10,7 @@ use egui_kittest::SnapshotOptions;
 use egui_kittest::kittest::Queryable;
 use lucid_ui::areas::{AreaId, NoEngine};
 use lucid_ui::shell::{MIN_SIZE, Nav, Shell};
-use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, audit_harness, collect_boxes};
+use lucid_ui_kit::audit::audit_harness;
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
@@ -57,7 +57,6 @@ fn shell_lucid_light_narrow() {
 fn settings_overlay_covers_main_and_esc_closes() {
     let mut h = harness("lucid-dark", WIDE);
     assert!(h.state().main_rect().is_some(), "main area is free");
-    let under = collect_boxes(&h);
     h.get_by_label("Settings").click();
     h.run();
     assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings));
@@ -65,10 +64,7 @@ fn settings_overlay_covers_main_and_esc_closes() {
         h.state().main_rect().is_none(),
         "web views hide under the overlay"
     );
-    // The modal covers the shell, so only the boxes the overlay added can touch.
-    let mut boxes = collect_boxes(&h);
-    boxes.retain(|b| !under.iter().any(|u| u.name == b.name && u.rect == b.rect));
-    let report = audit_boxes(&boxes, MIN_GAP);
+    let report = audit_harness(&h);
     assert!(report.is_clean(), "overlay: {report:?}");
     h.snapshot_options(
         "SHELL-settings-overlay",
