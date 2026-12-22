@@ -566,8 +566,8 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
   if (sub === "job") {
     // P-WAKE.1 (ADR-0483): the one command an OS or cloud scheduler runs. It never starts omp: it wakes an
     // armed job on LUCID's own engine (starting the headless engine when none answers).
-    const { runJobCli, attachEngine } = await import("./job_cli.ts");
-    return runJobCli(rest, env, { attach: attachEngine });
+    const { runJobCli, wakeEngines } = await import("./job_cli.ts");
+    return runJobCli(rest, env, { engines: wakeEngines });
   }
   if (sub === "herd") {
     // ADR-0541: Herd is an optional add-on; core only launches its INSTALLED client, or says how to
