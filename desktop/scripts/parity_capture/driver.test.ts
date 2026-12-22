@@ -1,11 +1,20 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore .mjs without types
 import { runEntry, runStep } from "./driver.mjs";
+// @ts-ignore .mjs without types
+import { SCROLLER, SCROLL_PLAN, engineHref, revealTarget } from "./electron_backend.mjs";
+// @ts-ignore .mjs without types
+import { assertPortFree, clearStaleProfileLock, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
+// @ts-ignore .mjs without types
+import { createNativeBackend } from "./native_backend.mjs";
 
 let dir: string;
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "parity-driver-")); });
@@ -172,5 +181,190 @@ describe("runEntry", () => {
     expect((await run(a.backend, entry({ id: "UNIT-APPROX" }))).box_approximate).toBe(true);
     const b = fake();
     expect((await run(b.backend, entry({ id: "UNIT-EXACT" }))).box_approximate).toBeFalsy();
+  });
+});
+
+describe("scroll step", () => {
+  const withScroll = () => {
+    const f = fake();
+    (f.stage as any).scroll = async (o: any) => { f.calls.push(`scroll:${o.target?.name ?? ""}:${o.container?.name ?? ""}:${o.dy ?? ""}:${o.seconds ?? ""}`); };
+    return f;
+  };
+  test("runStep hands target, container, dy and seconds to stage.scroll", async () => {
+    const { stage, calls } = withScroll();
+    await runStep(stage, { do: "scroll", target: T("Deep") });
+    await runStep(stage, { do: "scroll", container: T("List"), dy: 400, seconds: 1 });
+    await runStep(stage, { do: "scroll", dy: -120 });
+    expect(calls).toEqual(["scroll:Deep:::", "scroll::List:400:1", "scroll:::-120:"]);
+  });
+  test("an optional scroll by delta is skipped when its container is absent", async () => {
+    const { stage, calls } = withScroll();
+    (stage as any).rect = async () => null;
+    await runStep(stage, { do: "scroll", container: T("Gone"), dy: 100, optional: true });
+    expect(calls).toEqual([]);
+  }, 15_000);
+  test("native: a scroll by delta is refused as unsupported, without touching the app", async () => {
+    const b = createNativeBackend({ cmd: "true" });
+    await expect(b.__stage.scroll({ dy: 200 })).rejects.toThrow(/unsupported on native/);
+  });
+});
+
+describe("revealTarget (scroll into view before click, hover, type)", () => {
+  test("scrolls each container the plan names, re-resolves, and returns the in-view resolution", async () => {
+    const log: string[] = [];
+    let y = 2400; // the control starts far below a 900 px viewport
+    const r = await revealTarget(
+      async () => { log.push(`resolve:${y}`); return { css: "#deep", rect: { x: 0, y, w: 10, h: 10 } }; },
+      async (res: any) => (res.rect.y > 900 ? { css: "#pane", dy: res.rect.y - 450 } : null),
+      async (st: any) => { log.push(`scroll:${st.css}:${st.dy}`); y -= st.dy; },
+    );
+    expect(log).toEqual(["resolve:2400", "scroll:#pane:1950", "resolve:450"]);
+    expect(r.rect.y).toBe(450);
+  });
+  test("a target already in view is not scrolled", async () => {
+    let scrolls = 0;
+    await revealTarget(async () => ({ rect: { y: 10 } }), async () => null, async () => { scrolls++; });
+    expect(scrolls).toBe(0);
+  });
+  test("gives up after a bounded number of scrolls when the plan never settles", async () => {
+    let scrolls = 0;
+    await revealTarget(async () => ({}), async () => ({ css: null, dy: 1 }), async () => { scrolls++; });
+    expect(scrolls).toBe(6);
+  });
+});
+
+describe("in-page scroll plan (headless Chromium)", () => {
+  const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
+  test.skipIf(!existsSync(CHROMIUM))("finds the pane to scroll, by how much, and ends with the control in view", async () => {
+    const puppeteer = createRequire(join(import.meta.dir, "..", "..", "..", "package.json"))("puppeteer-core");
+    const browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, userDataDir: join(dir, "chromium-plan"), args: ["--disable-gpu", "--no-first-run", "--window-size=800,600"] });
+    try {
+      const page = await browser.newPage();
+      await page.setViewport({ width: 800, height: 600 });
+      await page.setContent(`<body style="margin:0;overflow:hidden"><div style="height:100px"></div>
+        <div id="pane" style="height:300px;overflow-y:auto"><div style="height:2000px"></div><button id="b">Deep</button><div style="height:500px"></div></div></body>`);
+      const plan = (apply: boolean) => page.evaluate(`(${SCROLL_PLAN}).call(document.querySelector("#b"), ${apply})`);
+      const inPane = () => page.evaluate(`(() => { const r = document.querySelector("#b").getBoundingClientRect(), p = document.querySelector("#pane").getBoundingClientRect(); const m = r.top + r.height / 2; return m >= p.top && m < p.bottom && m < innerHeight; })()`);
+      expect(await inPane()).toBe(false);
+      const first: any = await plan(false);
+      expect(first.css).toBe("#pane");
+      expect(first.dy).toBeGreaterThan(1700);
+      expect(await page.evaluate(`document.querySelector("#pane").scrollTop`)).toBe(0); // planning moves nothing
+      expect(await plan(true)).toEqual({ applied: true });
+      expect(await inPane()).toBe(true);
+      expect(await plan(false)).toBeNull();
+      // scroll step by delta: the named control's nearest scrolling ancestor is the container
+      expect(await page.evaluate(`(${SCROLLER}).call(document.querySelector("#b"), null)`)).toBe("#pane");
+      const y0: any = await page.evaluate(`document.querySelector("#pane").scrollTop`);
+      await page.evaluate(`(${SCROLLER}).call(document.querySelector("#b"), -150)`);
+      expect(await page.evaluate(`document.querySelector("#pane").scrollTop`)).toBe(y0 - 150);
+      // a page that scrolls as a whole: css null names the page
+      await page.setContent(`<body style="margin:0"><div style="height:3000px"></div><button id="b">Deep</button></body>`);
+      const whole: any = await plan(false);
+      expect(whole.css).toBeNull();
+      expect(whole.dy).toBeGreaterThan(2000);
+    } finally { await browser.close(); }
+  }, 60_000);
+});
+
+describe("navigate stays on the run's engine origin", () => {
+  const E = "http://127.0.0.1:7841/";
+  test("paths and same-origin URLs resolve against the engine", () => {
+    expect(engineHref("/phone", E)).toBe("http://127.0.0.1:7841/phone");
+    expect(engineHref("phone?x=1#top", E)).toBe("http://127.0.0.1:7841/phone?x=1#top");
+    expect(engineHref("http://127.0.0.1:7841/a/b", E)).toBe("http://127.0.0.1:7841/a/b");
+  });
+  for (const to of ["http://127.0.0.1:7842/", "http://localhost:7841/", "https://127.0.0.1:7841/", "https://example.com/", "//example.com/x", "javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "http://127.0.0.1:7841@example.com/"]) {
+    test(`refuses ${to}`, () => { expect(() => engineHref(to, E)).toThrow(/refused|not a URL/); });
+  }
+});
+
+describe("run hygiene (lifecycle)", () => {
+  const profileDir = (name: string) => { const p = join(dir, name); mkdirSync(p, { recursive: true }); return p; };
+  const deadPid = () => spawnSync("true").pid;
+  test("a lock whose process is gone is cleared", () => {
+    const p = profileDir("prof-stale");
+    symlinkSync(`${hostname()}-${deadPid()}`, join(p, "SingletonLock"));
+    symlinkSync("cookie", join(p, "SingletonCookie"));
+    expect(clearStaleProfileLock(p)).toBe(true);
+    expect(() => readlinkSync(join(p, "SingletonLock"))).toThrow();
+    expect(() => readlinkSync(join(p, "SingletonCookie"))).toThrow();
+    expect(clearStaleProfileLock(p)).toBe(false); // nothing left to clear
+  });
+  test("a lock held by a live process on this profile is refused by PID and the process is not signalled", async () => {
+    const p = profileDir("prof-live");
+    const withArg = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", `--user-data-dir=${p}`], { stdio: "ignore" }); // the profile path is in its argv, as in Chromium's
+    try {
+      symlinkSync(`${hostname()}-${withArg.pid}`, join(p, "SingletonLock"));
+      expect(() => clearStaleProfileLock(p)).toThrow(new RegExp(`PID ${withArg.pid}\\b`));
+      expect(readlinkSync(join(p, "SingletonLock"))).toBe(`${hostname()}-${withArg.pid}`);
+      expect(pidAlive(withArg.pid!)).toBe(true);
+    } finally { withArg.kill(); }
+  });
+  test("a lock whose PID now belongs to a process that does not use the profile is stale", () => {
+    const p = profileDir("prof-reused");
+    symlinkSync(`${hostname()}-${process.pid}`, join(p, "SingletonLock")); // this test runner: alive, unrelated
+    expect(clearStaleProfileLock(p)).toBe(true);
+  });
+  test("a held port is refused naming the holder's PID; a free port passes", async () => {
+    const srv = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    try {
+      expect((await portHolder(srv.port))?.pid).toBe(process.pid);
+      await expect(assertPortFree(srv.port, "QA engine")).rejects.toThrow(new RegExp(`port ${srv.port} \\(QA engine\\) is held by PID ${process.pid}\\b.*did not start`));
+    } finally { srv.stop(true); }
+    expect(await portHolder(srv.port)).toBeNull();
+    await assertPortFree(srv.port, "QA engine");
+  });
+  test("killStarted ends a tracked group, its grandchild included, and leaves untracked processes alone", async () => {
+    const group = spawn("sh", ["-c", "sleep 30 & echo $!; wait"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const [line] = await once(group.stdout!, "data");
+    const grandchild = Number(String(line));
+    const gone = once(group, "exit");
+    const kept = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+    const bystander = spawn("sleep", ["30"], { stdio: "ignore" });
+    try {
+      track(group, { group: true });
+      track(kept, { group: true });
+      untrack(kept); // what --keep does to the engine
+      expect(signalStarted(bystander, "SIGKILL")).toBe(false); // never tracked: never signalled
+      killStarted();
+      await gone;
+      for (let i = 0; i < 200 && pidAlive(grandchild); i++) await Bun.sleep(10); // a real process: the kernel reaps the orphan a moment after the signal
+      expect(pidAlive(grandchild)).toBe(false);
+      expect(pidAlive(kept.pid!)).toBe(true);
+      expect(pidAlive(bystander.pid!)).toBe(true);
+    } finally { kept.kill("SIGKILL"); bystander.kill("SIGKILL"); }
+  });
+});
+
+describe("optional steps skip on any resolve failure", () => {
+  for (const msg of ["#deep: not found or outside the viewport (scroll to it first)", 'target not found: {"role":"button","name":"Hidden"}']) {
+    test(`skips and logs when the stage fails with "${msg.slice(0, 30)}"`, async () => {
+      const { stage } = fake(); // rect finds the target: it exists, but is hidden or off screen
+      (stage as any).click = async () => { throw new Error(msg); };
+      const log: string[] = [];
+      await runStep(stage, { do: "click", target: T("Hidden"), optional: true }, (s: string) => log.push(s));
+      expect(log.length).toBe(1);
+      expect(log[0]).toContain("skip optional click");
+      expect(log[0]).toContain("Hidden");
+      expect(log[0]).toContain(msg);
+    });
+  }
+  test("an absent target is skipped with a log line too", async () => {
+    const { stage, calls } = fake({ rects: { Gone: null } });
+    const log: string[] = [];
+    await runStep(stage, { do: "hover", target: T("Gone"), optional: true }, (s: string) => log.push(s));
+    expect(calls.some((c) => c.startsWith("hover:"))).toBe(false);
+    expect(log).toEqual([expect.stringMatching(/skip optional hover .*Gone.*target absent/)]);
+  }, 15_000);
+  test("the same resolve failure on a step that is not optional still throws", async () => {
+    const { stage } = fake();
+    (stage as any).click = async () => { throw new Error("#deep: not found or outside the viewport (scroll to it first)"); };
+    await expect(runStep(stage, { do: "click", target: T("Hidden") }, () => {})).rejects.toThrow(/outside the viewport/);
+  });
+  test("an optional step that fails for another reason still throws", async () => {
+    const { stage } = fake();
+    (stage as any).click = async () => { throw new Error("Protocol error: Target closed"); };
+    await expect(runStep(stage, { do: "click", target: T("Here"), optional: true }, () => {})).rejects.toThrow(/Target closed/);
   });
 });

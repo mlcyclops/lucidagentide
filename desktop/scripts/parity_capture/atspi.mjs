@@ -127,8 +127,8 @@ export function createAtspi(addr) {
   };
   const roots = async () => children(["org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root"]);
 
-  // All visible nodes matching target {role,name,exact,nth}; DFS, document order. Skips non-showing subtrees.
-  async function findAll(target, { limit = 2000 } = {}) {
+  // All visible nodes matching target {role,name,exact,nth}; DFS, document order. Skips non-showing subtrees unless hidden is set.
+  async function findAll(target, { limit = 2000, hidden = false } = {}) {
     const want = atspiRoles(target.role);
     const needle = String(target.name ?? "").toLowerCase();
     const hits = [];
@@ -137,13 +137,13 @@ export function createAtspi(addr) {
       if (seen++ > limit || depth > 40) return;
       let n;
       try { n = await info(ref); } catch { return; }
-      if (depth > 0 && !n.showing && n.role !== "application") return;
+      if (!hidden && depth > 0 && !n.showing && n.role !== "application") return;
       // Toolkits that report real screen coords (rect0) win. GTK4 reports (0,0) there and parent-relative window extents: sum the chain.
       const abs = n.rect ? { x: acc.x + n.rect.x, y: acc.y + n.rect.y, w: n.rect.w, h: n.rect.h } : null;
       n.trusted = !!n.rect0;
       n.rect = n.rect0 ?? abs;
       const next = n.rect0 ? { x: 0, y: 0 } : abs ?? acc;
-      if (n.showing && want.includes(n.role)) {
+      if ((hidden || n.showing) && want.includes(n.role)) {
         const nm = n.name.toLowerCase();
         if (target.exact ? n.name === target.name : nm.includes(needle)) hits.push(n);
       }
@@ -158,8 +158,8 @@ export function createAtspi(addr) {
   }
 
   // An exact (case-insensitive) name match wins over substring matches, as on the electron backend.
-  async function find(target) {
-    const hits = await findAll(target);
+  async function find(target, opts) {
+    const hits = await findAll(target, opts);
     const needle = String(target.name ?? "").toLowerCase();
     const exact = hits.filter((h) => h.name.toLowerCase() === needle);
     return (exact.length ? exact : hits)[target.nth ?? 0] ?? null;
@@ -183,5 +183,9 @@ export function createAtspi(addr) {
     try { return (await call(d, p, "org.a11y.atspi.Component", "GrabFocus"))[0]; } catch {}
     try { return await doAction(ref, 0); } catch { return false; }
   };
-  return { addr, findAll, find, dump, info, children, roots, doAction, grabFocus };
+  // Component.ScrollTo(ATSPI_SCROLL_ANYWHERE = 6). False when the toolkit does not implement it or refuses.
+  const scrollTo = async ([d, p]) => {
+    try { return (await call(d, p, "org.a11y.atspi.Component", "ScrollTo", "u", "6"))[0] === true; } catch { return false; }
+  };
+  return { addr, findAll, find, dump, info, children, roots, doAction, grabFocus, scrollTo };
 }

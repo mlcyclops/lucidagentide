@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 export const DEFAULT_MANIFEST = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "docs", "parity", "captures", "manifest.json");
 export const BUILTIN_DEFAULTS = { width: 1440, height: 900, fps: 30, theme: "dark", fixed_time: "2026-01-15T10:00:00Z" };
-export const STEP_KINDS = ["navigate", "click", "hover", "type", "key", "wait_for", "settle"];
+export const STEP_KINDS = ["navigate", "click", "hover", "type", "scroll", "key", "wait_for", "settle"];
 export const ID_RE = /^[A-Z]+-[A-Z0-9]+(-[A-Z0-9]+)*$/;
 const ROW_RE = /^[A-Z]+-\d{3,4}$/; // three or four digits, as tools/parity_inventory_check.ts on parity/inventory (WORLDS, VIZ and PLAY rows have four)
 const TARGET_STEPS = new Set(["click", "hover", "type", "wait_for"]);
@@ -46,6 +46,13 @@ function checkSteps(steps, where, out) {
     if (s.do === "key" && (typeof s.keys !== "string" || !s.keys)) out.push(`${w}: key needs a keys string`);
     if (s.do === "navigate" && (typeof s.to !== "string" || !s.to)) out.push(`${w}: navigate needs a "to" string`);
     if (s.do === "settle" && !(Number.isFinite(s.seconds) && s.seconds > 0)) out.push(`${w}: settle needs seconds > 0`);
+    if (s.do === "scroll") { // { target }: bring it into view; { dy, container? }: scroll that container (or the page) by dy CSS px, positive down
+      if (s.target !== undefined && (s.dy !== undefined || s.container !== undefined)) out.push(`${w}: scroll takes a target, or a dy with an optional container, not both`);
+      else if (s.target !== undefined) checkTarget(s.target, w, out);
+      else if (!(Number.isFinite(s.dy) && s.dy !== 0)) out.push(`${w}: scroll needs a target, or a non-zero dy (CSS px, positive scrolls down)`);
+      else if (s.container !== undefined) checkTarget(s.container, `${w}.container`, out);
+      if (s.seconds !== undefined && !(Number.isFinite(s.seconds) && s.seconds > 0)) out.push(`${w}: scroll seconds must be > 0`);
+    }
     if (s.do === "wait_for") {
       if (s.state !== undefined && s.state !== "visible" && s.state !== "gone") out.push(`${w}: wait_for state must be "visible" or "gone"`);
       if (s.timeout_s !== undefined && !(typeof s.timeout_s === "number" && s.timeout_s > 0)) out.push(`${w}: wait_for timeout_s must be > 0`);

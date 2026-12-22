@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore .mjs without types
@@ -170,5 +170,63 @@ describe("compare and contactSheet", () => {
     const out = join(ev, "contact-sheet-before.png");
     expect(existsSync(out)).toBe(true);
     expect(await post.isBlank(out)).toBe(false);
+  });
+});
+
+describe("writeIndex across runs", () => {
+  const e = (n: number, extra: any = {}) => ({ rows: ["SHELL-001"], title: "t", caption: "c", mp4: "x.mp4", png: "x.png", frames: n, fps: 30, seconds: 1, bytes: 1, frame_stepped: true, ...extra });
+  const mk = (name: string) => { const ev = join(dir, name); mkdirSync(ev, { recursive: true }); return ev; };
+  const read = (ev: string) => JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8"));
+  test("runs writing at the same time lose no record", async () => {
+    const ev = mk("ev-index-race");
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "OLD-1": e(9) } });
+    await Promise.all(Array.from({ length: 14 }, (_, i) =>
+      post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { [`RUN-${i}`]: e(30 + i) } })));
+    const idx = read(ev);
+    expect(Object.keys(idx.entries).length).toBe(15);
+    expect(idx.entries["OLD-1"].frames).toBe(9);
+    expect(idx.entries["RUN-13"].frames).toBe(43);
+    expect(readdirSync(ev).filter((f) => /\.lock$|\.tmp$/.test(f))).toEqual([]);
+  });
+  test("an --only re-record replaces its own record and keeps the others", async () => {
+    const ev = mk("ev-index-only");
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": e(30), "B-2": e(40) } });
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "def", frameStepped: true, entries: { "B-2": e(41) } });
+    const idx = read(ev);
+    expect(idx.entries["A-1"].frames).toBe(30);
+    expect(idx.entries["B-2"].frames).toBe(41);
+    expect(idx.commit).toBe("def");
+  });
+  test("frame_stepped stays false while an earlier live record is in the index", async () => {
+    const ev = mk("ev-index-live");
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: false, entries: { "LIVE-1": e(30, { frame_stepped: false }) } });
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": e(30) } });
+    expect(read(ev).frame_stepped).toBe(false);
+  });
+  test("an unreadable index is reported and left as it is", async () => {
+    const ev = mk("ev-index-bad");
+    writeFileSync(join(ev, "index-before.json"), "{ not json");
+    await expect(post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": e(30) } })).rejects.toThrow(/index-before\.json/);
+    expect(readFileSync(join(ev, "index-before.json"), "utf8")).toBe("{ not json");
+  });
+});
+
+describe("writeIndex lock", () => {
+  const rec = { rows: ["SHELL-001"], title: "t", caption: "c", mp4: "x.mp4", png: "x.png", frames: 30, fps: 30, seconds: 1, bytes: 1, frame_stepped: true };
+  test("a lock left by a dead run is taken over and removed", async () => {
+    const ev = join(dir, "ev-index-stale-lock");
+    mkdirSync(ev, { recursive: true });
+    const dead = Bun.spawnSync(["true"]).pid;
+    symlinkSync(String(dead), join(ev, "index-before.json.lock"));
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": rec } });
+    expect(JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8")).entries["A-1"].frames).toBe(30);
+    expect(readdirSync(ev).filter((f) => /\.lock|\.break|\.tmp$/.test(f))).toEqual([]);
+  });
+  test("a valid JSON file that is not an index is reported and left as it is", async () => {
+    const ev = join(dir, "ev-index-array");
+    mkdirSync(ev, { recursive: true });
+    writeFileSync(join(ev, "index-before.json"), "[]");
+    await expect(post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": rec } })).rejects.toThrow(/not a JSON index/);
+    expect(readFileSync(join(ev, "index-before.json"), "utf8")).toBe("[]");
   });
 });

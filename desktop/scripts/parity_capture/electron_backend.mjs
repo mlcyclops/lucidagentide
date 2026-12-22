@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { runStep } from "./driver.mjs";
+import { assertPortFree, clearStaleProfileLock, track, untrack } from "./lifecycle.mjs";
 
 const sh = promisify(execFile);
 const REPO = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
@@ -31,6 +32,64 @@ const CSS_PATH = (el) => {
   }
   return parts.join(" > ");
 };
+
+// In-page scrolling, run with `this` = the resolved element (Runtime.callFunctionOn). Scroll offsets only, no DOM writes.
+const SCROLLABLE = "(n) => /auto|scroll|overlay/.test(getComputedStyle(n).overflowY) && n.scrollHeight > n.clientHeight + 1";
+/** Walks the scroll containers from the element outward. A container whose visible box does not hold the element's
+ *  center needs a scroll: with apply false the first one is returned as { css (null: the page), dy } and nothing
+ *  moves; with apply true every one is scrolled at once and { applied: true } is returned. null: already in view. */
+export const SCROLL_PLAN = `function (apply) {
+  const cssPath = ${CSS_PATH.toString()}, scrollable = ${SCROLLABLE}, root = document.scrollingElement;
+  let moved = false;
+  if (getComputedStyle(this).position === "fixed") return null; // laid out against the viewport: no pane scroll moves it
+  for (let n = this.parentElement; n; n = n.parentElement) {
+    const isRoot = n === root;
+    if (!isRoot && !scrollable(n)) continue;
+    const r = this.getBoundingClientRect();
+    const top = isRoot ? 0 : n.getBoundingClientRect().top + n.clientTop, h = isRoot ? innerHeight : n.clientHeight;
+    const mid = r.top + r.height / 2;
+    if (mid >= top && mid < top + h) continue;
+    const dy = Math.round(Math.max(-n.scrollTop, Math.min(n.scrollHeight - n.clientHeight - n.scrollTop, mid - (top + h / 2))));
+    if (!dy) continue;
+    if (!apply) return { css: isRoot ? null : cssPath(n), dy };
+    n.scrollTo({ top: n.scrollTop + dy, behavior: "instant" });
+    moved = true;
+  }
+  return moved ? { applied: true } : null;
+}`;
+/** The scroll container a `scroll` step's container target names: the element itself when it scrolls, else its nearest
+ *  scrolling ancestor, else the page. dy null: returns its css path (null: the page). dy a number: scrolls it by dy. */
+export const SCROLLER = `function (dy) {
+  const cssPath = ${CSS_PATH.toString()}, scrollable = ${SCROLLABLE}, root = document.scrollingElement;
+  let n = this;
+  while (n && n !== root && !scrollable(n)) n = n.parentElement;
+  n = n ?? root;
+  if (dy === null) return n === root ? null : cssPath(n);
+  n.scrollTo({ top: n.scrollTop + dy, behavior: "instant" });
+  return null;
+}`;
+
+/** Resolves a target and scrolls until it is in view: plan(resolved) names the next scroll or null, scroll(step)
+ *  performs it, then the target is resolved again (its rect moved). Returns the last resolution. */
+export async function revealTarget(resolve, plan, scroll, max = 6) {
+  let r = await resolve();
+  for (let i = 0; i < max; i++) {
+    const step = await plan(r);
+    if (!step) break;
+    await scroll(step);
+    r = await resolve();
+  }
+  return r;
+}
+
+/** The URL a navigate step may open: `to` resolved against the run's engine URL, refused unless it stays on that origin. */
+export function engineHref(to, engineUrl) {
+  const base = new URL(engineUrl);
+  let u;
+  try { u = new URL(to, base); } catch { throw new Error(`navigate: ${JSON.stringify(to)} is not a URL or path`); }
+  if (u.origin !== base.origin) throw new Error(`navigate refused: ${JSON.stringify(to)} is outside this run's engine origin ${base.origin}`);
+  return u.href;
+}
 
 const TV = "scale=in_range=pc:out_range=tv,format=yuv420p"; // jpeg frames are full range; the contract is limited-range yuv420p, converted in one place
 const KEY_ALIASES = { Ctrl: "Control", Cmd: "Meta", Esc: "Escape", Return: "Enter" };
@@ -83,8 +142,16 @@ export function createElectronBackend(opts = {}) {
         objectId: object.objectId, returnByValue: true,
         functionDeclaration: `function () { const css = (${CSS_PATH.toString()})(this); const b = this.getBoundingClientRect(); return { css, rect: { x: b.x, y: b.y, w: b.width, h: b.height } }; }`,
       });
-      return r.result.value;
+      return { ...r.result.value, node };
     } finally { await send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => {}); }
+  }
+  async function callOn(r, fn, ...args) {
+    const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: r.node });
+    try {
+      const res = await cdp.send("Runtime.callFunctionOn", { objectId: object.objectId, returnByValue: true, functionDeclaration: fn, arguments: args.map((value) => ({ value })) });
+      if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text);
+      return res.result.value;
+    } finally { await cdp.send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => {}); }
   }
   async function resolve(t, { optional = false } = {}) {
     const send = (m, p) => cdp.send(m, p);
@@ -107,6 +174,15 @@ export function createElectronBackend(opts = {}) {
   const cssOf = (r) => r.css;
   const rectOf = async (t) => (await resolve(t, { optional: true }))?.rect ?? null;
   const center = (r) => [r.rect.x + r.rect.w / 2, r.rect.y + r.rect.h / 2];
+  // A target below the fold or scrolled out of its pane is brought into view before the pointer goes to it.
+  // film(css, dy, seconds) records one container scroll; without it the scrolls are applied at once (setup, live takes).
+  const reveal = (t, film, seconds = 0.6) => revealTarget(() => resolve(t), (r) => callOn(r, SCROLL_PLAN, !film), film ? (st) => film(st.css, st.dy, seconds) : async () => {});
+  async function scrollStep({ target, container, dy, seconds = 0.6 }, film) {
+    if (target) return void (await reveal(target, film, seconds));
+    if (film) return film(container ? await callOn(await resolve(container), SCROLLER, null) : null, dy, seconds);
+    if (container) await callOn(await resolve(container), SCROLLER, dy);
+    else await page.evaluate((d) => document.scrollingElement.scrollTo({ top: document.scrollingElement.scrollTop + d, behavior: "instant" }), dy);
+  }
 
   async function pressKeys(keys) {
     const { mods, key } = parseKeys(keys);
@@ -132,7 +208,7 @@ export function createElectronBackend(opts = {}) {
   const common = (extra) => ({
     rect: rectOf,
     still: stillTo,
-    async navigate(to) { await page.goto(new URL(to, ctx.engineUrl).href, { waitUntil: "load" }); },
+    async navigate(to) { await page.goto(engineHref(to, ctx.engineUrl), { waitUntil: "load" }); },
     async key(keys) { await pressKeys(keys); },
     ...extra,
   });
@@ -180,11 +256,14 @@ export function createElectronBackend(opts = {}) {
       const cdpPort = (c.port ?? 7841) + 1500;
       const profile = join(c.workDir, "chromium-profile");
       mkdirSync(profile, { recursive: true });
-      chrome = spawn(CHROMIUM, [
+      clearStaleProfileLock(profile); // a killed run's lock; throws naming the PID when that Chromium is still alive
+      await assertPortFree(cdpPort, "Chromium debugging");
+      chrome = track(spawn(CHROMIUM, [
         "--headless=new", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, `--window-size=${c.width},${c.height}`,
         "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--force-color-profile=srgb", "--disable-gpu", "--disable-dev-shm-usage",
         "--force-prefers-color-scheme=" + (c.theme === "light" ? "light" : "dark"), "about:blank",
-      ], { stdio: ["ignore", "ignore", "ignore"] });
+      ], { stdio: ["ignore", "ignore", "ignore"] }));
+      chrome.once("exit", () => untrack(chrome));
       const puppeteer = createRequire(join(c.repoRoot ?? REPO, "package.json"))("puppeteer-core");
       for (let i = 0; ; i++) {
         try { browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${cdpPort}`, defaultViewport: null }); break; }
@@ -209,9 +288,10 @@ export function createElectronBackend(opts = {}) {
     },
     async runSetup(steps) {
       const real = common({
-        async click(t) { await page.mouse.click(...center(await resolve(t))); await sleep(200); },
-        async hover(t) { await page.mouse.move(...center(await resolve(t))); await sleep(200); },
-        async type(t, text) { await page.mouse.click(...center(await resolve(t))); await page.keyboard.type(text); },
+        async click(t) { await page.mouse.click(...center(await reveal(t))); await sleep(200); },
+        async hover(t) { await page.mouse.move(...center(await reveal(t))); await sleep(200); },
+        async type(t, text) { await page.mouse.click(...center(await reveal(t))); await page.keyboard.type(text); },
+        async scroll(o) { await scrollStep(o); },
         async waitFor(t, state, s) { await pollFor(t, state, s, () => sleep(100)); },
         async settle(s) { await sleep(s * 1000); },
       });
@@ -224,10 +304,12 @@ export function createElectronBackend(opts = {}) {
       const raw = join(ctx.workDir, basename(outMp4) + ".raw.mp4"); // scratch (raw take, jpeg frames) stays under <out>/.work, never in the evidence dir
       const take = await fsc.frameStepRecord(tab, raw, { fps: o.fps, width: ctx.width, height: ctx.height, review: false, label: `parity-${ctx.side ?? "x"}` }, async (s) => {
         s0 = s;
+        const film = (css, dy, seconds) => { ctx.log?.(`scroll ${css ?? "page"} by ${dy} px`); return s.scroll(dy, seconds, css); }; // frames are stepped while the container scrolls
         const stage = common({
-          async click(t) { await s.click(await cssOf(await resolve(t))); },
-          async hover(t) { await s.hover(await cssOf(await resolve(t))); },
-          async type(t, text) { await s.type(await cssOf(await resolve(t)), text, 16); },
+          async click(t) { await s.click(await cssOf(await reveal(t, film))); },
+          async hover(t) { await s.hover(await cssOf(await reveal(t, film))); },
+          async type(t, text) { await s.type(await cssOf(await reveal(t, film)), text, 16); },
+          async scroll(o) { await scrollStep(o, film); },
           async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); }, // real-time poll, no frames: a wait on the network or the agent must not change the clip length
           async settle(sec) { await s.hold(sec); },
         });
@@ -264,9 +346,10 @@ export function createElectronBackend(opts = {}) {
       }
     })();
     const stage = common({
-      async click(t) { const b = await rectOf(t); if (!b) throw new Error("target not found"); await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2); },
-      async hover(t) { const b = await rectOf(t); if (!b) throw new Error("target not found"); await page.mouse.move(b.x + b.w / 2, b.y + b.h / 2); },
-      async type(t, text) { const b = await rectOf(t); if (!b) throw new Error("target not found"); await page.mouse.click(b.x + b.w / 2, b.y + b.h / 2); await page.keyboard.type(text, { delay: 60 }); },
+      async click(t) { await page.mouse.click(...center(await reveal(t))); },
+      async hover(t) { await page.mouse.move(...center(await reveal(t))); },
+      async type(t, text) { await page.mouse.click(...center(await reveal(t))); await page.keyboard.type(text, { delay: 60 }); },
+      async scroll(o) { await scrollStep(o); if (!o.target) await sleep((o.seconds ?? 0.6) * 1000); },
       async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); },
       async settle(sec) { await sleep(sec * 1000); },
     });

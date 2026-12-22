@@ -26,7 +26,16 @@ That one command is the whole boot. It starts an isolated QA engine with
 provider calls) and a headless Chromium with its own profile under `/tmp/parity-out/.work/`, at 1440x900 in the
 dark theme with the page clock pinned to the manifest's `fixed_time`. `--port N` moves the engine to another port;
 Chromium's debugging port is N + 1500. The engine wipes its temp folder for that port at start, so two runs at
-once need two ports. `--only ID,ID` captures a subset.
+once need two ports. `--only ID,ID` captures a subset and adds its records to the index already in `--out`:
+records of other entries stay, and a re-recorded entry replaces its old record. Several runs may write into one
+`--out` at the same time.
+
+The run stops the engine and the Chromium it started when it ends, when an entry fails, and on Ctrl+C, SIGTERM
+or SIGHUP. `--keep` leaves the engine running after a normal end and prints its URL and PID; stop it with `kill
+<PID>` before the next run on that port. A run killed with SIGKILL cannot clean up. The next run on the same
+`--out` and port then removes the dead Chromium's profile lock by itself, and if the old engine or Chromium is
+still alive it stops before starting anything and names the PID to kill. The harness never signals a process it
+did not start.
 
 The renderer runs in Chromium against the QA engine, the same way the repo's `demo_*.mjs` scripts drive it. The
 Electron shell itself (native title bar, tray, menus, installer) is not in these captures.
@@ -41,6 +50,10 @@ step, so a clip has the same frame count on every run and machine. The engine an
 time, so `wait_for` polls in real time and records no frames while it waits: a clip cuts from the action to its
 result, however long the engine took. An entry marked `live` is recorded in real time instead, and its index
 record says `frame_stepped: false`.
+
+A control below the fold, or scrolled out of its pane, is scrolled into view before `click`, `hover` or `type`
+goes to it. In a frame-stepped take the scroll is on film (0.6 s per pane). In setup and in a `live` take the
+pane jumps.
 
 The QA engine runs the scripted fake agent without the bubblewrap sandbox. Inside the sandbox HOME is the QA home
 and the agent script, which lives in this repository, cannot be read, so the agent exits before it answers. The
@@ -67,6 +80,10 @@ What has been run end to end, against a zenity dialog as a stand-in for the Rust
 `key`, `wait_for` (visible and gone), `settle`, the still, and the recording. What waits on the Rust app:
 
 - `navigate`. The Rust app has no routes yet, so the step fails with a message saying so.
+- `scroll`. With a target, the backend asks the control to scroll itself into view through AT-SPI
+  (`Component.ScrollTo`). A toolkit that does not offer that call makes the step fail with "unsupported", and so
+  does a scroll by `dy`, which AT-SPI cannot express. No toolkit has answered this call in a run yet. `click`,
+  `hover` and `type` do not scroll on this backend.
 - `--hook-url`. With it, each step is first POSTed to that URL as JSON, and a 200 means the app performed it. The
   code path exists and has never met a real hook. Whether the Rust app offers one is an open question.
 - Pointer clicks at a control's own coordinates. GTK 4 reports unusable screen positions, so on the stand-in the
@@ -114,8 +131,19 @@ An entry is one object in `entries`:
 `setup` runs off camera and `steps` on camera, after a half-second hold so the first action is on film;
 `defaults.setup`, when present, runs before every entry's own setup. The first-run dialogs are not in the manifest:
 the Electron backend clears them itself, and the Rust app will need its own way to start past them. The step kinds
-are `navigate`, `click`, `hover`, `type`, `key`, `wait_for` and `settle`. A step
-with `"optional": true` is skipped when its target is absent. `still_at` is `"end"` or the index of the step after
+are `navigate`, `click`, `hover`, `type`, `scroll`, `key`, `wait_for` and `settle`. A step
+with `"optional": true` is skipped when its target is absent, hidden, or cannot be brought into view, and the run
+logs `skip optional ...` with the reason. Any other failure of an optional step still fails the entry.
+
+`navigate` takes `"to"`: a path such as `/phone`, or a full URL on the run's own engine (same host and port).
+The Electron backend refuses any other address.
+
+`scroll` has two forms. `{ "do": "scroll", "target": {...} }` brings that control into view. `{ "do": "scroll",
+"dy": 400, "container": {...} }` scrolls a pane by `dy` CSS pixels, down when positive: the pane is the named
+control if it scrolls, otherwise the nearest scrolling pane around it, and without `container` the page. Both
+take an optional `"seconds"` for the filmed scroll (default 0.6).
+
+`still_at` is `"end"` or the index of the step after
 which the still is taken. `annotate` names the control to box, or gives `box: [x, y, w, h]`, plus a one-line
 caption.
 
@@ -137,6 +165,10 @@ row covered by a screen entry points to the screen's files. An entry written bef
 
 ## Check
 
-`make demo-P-PARITY-CAPTURE` runs the unit tests, then captures `SEARCH-PALETTE` on the Electron backend and the
-zenity stand-in on the native backend, and asserts that the clips and stills exist, that each clip's frame count
-equals the count in its index, and that nothing is blank.
+`make demo-P-PARITY-CAPTURE` runs the unit tests, then three things. It starts a capture and sends it SIGTERM, and
+checks that the run exits and leaves the engine port and Chromium's debugging port free. It captures two entries
+from `desktop/scripts/parity_capture/fixtures/electron.manifest.json` on the Electron backend, into the same
+`--out` and port: `SEARCH-PALETTE`, and `SCROLL-REVEAL`, whose target is the last card of a long Settings category
+and has to be scrolled into view on film. It captures the zenity stand-in on the native backend. For every clip it
+asserts that the clip and still exist, that the frame count equals the count in the index, and that nothing is
+blank.

@@ -128,6 +128,18 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       if (await postHook({ do: "navigate", to })) return;
       throw new Error(`navigate unsupported on native until the Rust app defines routes (to=${to})`);
     },
+    async scroll({ target, container, dy, seconds }) {
+      if (await postHook({ do: "scroll", target, container, dy, seconds })) return;
+      if (!target) throw new Error(`scroll by a delta is unsupported on native: AT-SPI has no scroll-by (dy=${dy}); name a scroll target instead`);
+      const end = Date.now() + 10_000; // a control scrolled out of view is usually not "showing", so look among hidden nodes too
+      let n;
+      while (!(n = await at.find(target, { hidden: true }))) {
+        if (Date.now() > end) throw new Error(`target not found: ${target.role} "${target.name}"`);
+        await sleep(250);
+      }
+      if (!(await at.scrollTo(n.ref))) throw new Error(`scroll unsupported on native: the toolkit offers no AT-SPI ScrollTo for ${target.role} "${target.name}"`);
+      await sleep(300);
+    },
     async click(target) {
       if (await postHook({ do: "click", target })) return;
       const n = await mustNode(target);
@@ -213,6 +225,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       } finally { if (ff?.exitCode === null) ff.kill("SIGKILL"); release(slot); }
     },
     get __at() { return at; },
+    get __stage() { return stage; },
     async dumpTree() { return at.dump(); },
     async close() {
       await killApp();

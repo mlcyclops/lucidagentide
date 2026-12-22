@@ -71,6 +71,23 @@ describe("validateManifest", () => {
     });
   }
 
+  test("scroll step: a target, or a dy with an optional container", () => {
+    const t = { role: "button", name: "Deep" };
+    const ok = [{ do: "scroll", target: t }, { do: "scroll", container: { role: "list", name: "Sessions" }, dy: 400, seconds: 1 }, { do: "scroll", dy: -200 }, { do: "scroll", target: t, optional: true }];
+    expect(validateManifest(withEntry((e) => e.steps.push(...ok))).errors).toEqual([]);
+    const bad: [any, RegExp][] = [
+      [{ do: "scroll" }, /scroll needs a target/],
+      [{ do: "scroll", dy: 0 }, /non-zero dy/],
+      [{ do: "scroll", dy: "far" }, /non-zero dy/],
+      [{ do: "scroll", container: t }, /scroll needs a target/],
+      [{ do: "scroll", target: t, dy: 100 }, /not both/],
+      [{ do: "scroll", target: { selector: "#x" } }, /role and name/],
+      [{ do: "scroll", container: { role: "list" }, dy: 100 }, /container: target needs/],
+      [{ do: "scroll", target: t, seconds: 0 }, /seconds/],
+    ];
+    for (const [step, needle] of bad) expect(validateManifest(withEntry((e) => e.steps.push(step))).errors.join("\n")).toMatch(needle);
+  });
+
   test("a four-digit inventory row id is accepted", () => {
     expect(validateManifest(withEntry((e) => (e.rows = ["WORLDS-1154", "WORLDS-0001", "VIZ-1045", "SHELL-001"]))).errors).toEqual([]);
     for (const bad of ["SHELL-12", "SHELL-12345"]) expect(validateManifest(withEntry((e) => (e.rows = [bad]))).errors.join("\n")).toContain(bad);

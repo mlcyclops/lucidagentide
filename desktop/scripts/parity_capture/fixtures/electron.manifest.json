@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "defaults": { "width": 1440, "height": 900, "fps": 30, "theme": "dark", "fixed_time": "2026-01-15T10:00:00Z" },
+  "entries": [
+    {
+      "id": "SEARCH-PALETTE",
+      "rows": ["SHELL-249", "SHELL-250"],
+      "title": "Command palette opens by shortcut, takes a query, lists results",
+      "setup": [],
+      "steps": [
+        { "do": "key", "keys": "Control+K" },
+        { "do": "settle", "seconds": 1.5 },
+        { "do": "type", "target": { "role": "textbox", "name": "Search views, settings, sessions, agents and commands" }, "text": "fleet" },
+        { "do": "settle", "seconds": 2.5 }
+      ],
+      "still_at": "end",
+      "annotate": { "target": { "role": "textbox", "name": "Search views, settings, sessions, agents and commands" }, "caption": "Ctrl+K search lists matching views and commands" }
+    },
+    {
+      "id": "SCROLL-REVEAL",
+      "rows": [],
+      "rows_pending": "harness check for scrolling, not an inventory row",
+      "title": "Settings: the last card of the Connectors category is scrolled into view before it is clicked",
+      "setup": [],
+      "steps": [
+        { "do": "click", "target": { "role": "button", "name": "Settings" } },
+        { "do": "settle", "seconds": 1.2 },
+        { "do": "click", "target": { "role": "button", "name": "Connectors" } },
+        { "do": "settle", "seconds": 1 },
+        { "do": "click", "target": { "role": "button", "name": "Chrome browser relay" } },
+        { "do": "settle", "seconds": 0.8 },
+        { "do": "scroll", "dy": -400, "container": { "role": "group", "name": "settings body (found by selector)", "selector": "#setBody" } },
+        { "do": "settle", "seconds": 0.8 }
+      ],
+      "still_at": 5,
+      "annotate": { "target": { "role": "button", "name": "Chrome browser relay" }, "caption": "A card below the fold is scrolled into view, on film, before the click" }
+    }
+  ]
+}

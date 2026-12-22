@@ -6,17 +6,33 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-export async function runStep(stage, step) {
-  if (step.optional && step.target) { // first-run dialogs: skip silently when the target is absent after a 1.5 s look
+// What a backend says when a target cannot be resolved to a point on screen: absent, hidden, or outside the viewport.
+const UNRESOLVED = /target not found|not found or outside the viewport/;
+
+/** Runs one step. An optional step is skipped, with a log line, when its target is absent (after a 1.5 s look) or
+ *  cannot be resolved (hidden, outside the viewport); any other failure of an optional step still throws. */
+export async function runStep(stage, step, log = console.error) {
+  if (!step.optional) return perform(stage, step);
+  const probe = step.target ?? step.container; // a scroll step by delta names its container instead of a target
+  const skipped = (why) => log(`skip optional ${step.do} ${JSON.stringify(probe ?? {})}: ${why}`);
+  if (probe) {
     let seen = null;
-    for (let i = 0; i < 5 && !seen; i++) { seen = await stage.rect(step.target); if (!seen) await new Promise((r) => setTimeout(r, 300)); }
-    if (!seen) return;
+    for (let i = 0; i < 5 && !seen; i++) { seen = await stage.rect(probe); if (!seen) await new Promise((r) => setTimeout(r, 300)); }
+    if (!seen) return skipped("target absent");
   }
+  try { return await perform(stage, step); } catch (e) {
+    if (!UNRESOLVED.test(String(e?.message))) throw e;
+    skipped(e.message);
+  }
+}
+
+function perform(stage, step) {
   switch (step.do) {
     case "navigate": return stage.navigate(step.to);
     case "click": return stage.click(step.target);
     case "hover": return stage.hover(step.target);
     case "type": return stage.type(step.target, step.text);
+    case "scroll": return stage.scroll({ target: step.target, container: step.container, dy: step.dy, seconds: step.seconds });
     case "key": return stage.key(step.keys);
     case "wait_for": return stage.waitFor(step.target, step.state ?? "visible", step.timeout_s ?? 10);
     case "settle": return stage.settle(step.seconds);
