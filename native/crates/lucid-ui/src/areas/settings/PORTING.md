@@ -6,7 +6,7 @@ Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/rende
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
 
-Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason), planned in later PRs 89, moved between subs 0.
+Taken: 372. Through PR 5: done 108, partial 31, left 140 (each with its reason), planned in later PRs 93, moved between subs 0.
 
 ## Quirks kept from the original
 
@@ -133,7 +133,7 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SETTINGS-381 | Trivia Wire "Show the Trivia Wire" toggle; toast "Trivia Wire on/off"; off-state note | done (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
 | SETTINGS-382 | Trivia sources checkboxes "Past sessions & chats", "Knowledge Graph", "Code graph" | done (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
 | SETTINGS-383 | "Recycle trivia" (disabled without a model, "Generating…"); toasts "Fresh trivia ready", "Re-seed blocked",... | done (trivia_recycle_keeps_the_pack_when_blocked_or_short) |
-| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | done; kept deviation: tooltip names the raw model id, modelLabel needs session config (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it) |
+| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | done (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it, model_label_matches_the_typescript) |
 | SETTINGS-385 | Settings window card radios "Window" (recommended) / "Side panel" | left: drawn by the lead's settings_layout.rs |
 | SETTINGS-386 | Developer card "Developer mode" checkbox: respawns the agent, shows/hides the Logs rail panel, AskSage tool... | partial: Logs rail show/hide is the shell (developer_mode_posts_rereads_and_toasts) |
 | SETTINGS-387 | Developer crash-dump note naming the dump folder and its caveat | done (developer_without_a_dump_dir_has_no_crash_note) |
@@ -157,11 +157,11 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SECURITY-255 | Gov dialog choice "Yes - set up CUI (gov) mode" ("Route through AskSage gov gateway (lockdown). We'll help... | left: first-run gov dialog (onboarding) |
 | SECURITY-256 | Gov dialog choice "No - standard use"; toast "Standard mode" / "You can enable AskSage gov lockdown any tim... | left: first-run gov dialog (onboarding) |
 | SETTINGS-196 | Workspace pill (folder/git icon, folder name, sliders icon, repo push line) opens Settings > Workspace card | left: the workspace pill is in the title bar (shell) |
-| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | done (workspace_shows_current_folder_and_opens_a_typed_path) |
+| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | partial: folder name shown in the body; cards cannot set their header sub yet (workspace_shows_current_folder_and_opens_a_typed_path) |
 | SETTINGS-243 | Workspace "Folder path" input with "Browse" (native dialog "Choose or create a workspace folder", confirm "... | partial: Browse uses the engine native dialog; the in-app folder browser fallback is not ported (workspace_shows_current_folder_and_opens_a_typed_path) |
 | SETTINGS-244 | Workspace "Clone a git repo" URL input + "Clone"; toasts "Cloning…", "Cloned & opened" "Agent now works in... | done (workspace_clone_sends_the_inline_token_and_never_shows_it) |
-| SETTINGS-245 | Workspace "Git access token" password field + "Save" (to the OS vault as git_pat) + "Remove" when saved; no... | done (workspace_token_saves_to_the_vault_and_clones_with_it) |
-| SETTINGS-246 | Recent workspaces chip row (tooltip = path), click opens, small X "Remove from recents" | done (workspace_recent_chip_opens_and_x_removes) |
+| SETTINGS-245 | Workspace "Git access token" password field + "Save" (to the OS vault as git_pat) + "Remove" when saved; no... | done (workspace_token_saves_to_the_vault_and_clones_with_it, workspace_token_save_failure_and_remove, workspace_remove_with_nothing_deleted_still_clears) |
+| SETTINGS-246 | Recent workspaces chip row (tooltip = path), click opens, small X "Remove from recents" | done (workspace_recent_chip_opens_and_x_removes, workspace_recent_chip_tip_is_its_path) |
 | SETTINGS-247 | Profile card: "Name" and "Email" fields with "Save"; invalid email toast "Check the email"; success toast "... | partial: relabeling existing chat turns belongs to the chat area (profile_save_greets_with_the_attribution) |
 | SETTINGS-248 | Profile managed-policy note "Managed by <org> - a corporate email is required (@domains)" | done (profile_shows_managed_policy_and_attribution) |
 | SETTINGS-249 | Profile attribution note "Code activity is attributed to <identity>" (workstation hint when no email) | done (profile_shows_managed_policy_and_attribution) |
@@ -173,9 +173,9 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SETTINGS-256 | Personalization unlock row: "Passphrase" + "Unlock" (Enter submits), optional "Unlock with <Windows Hello/T... | partial: Hello or Touch ID unlock is main process kgDevice (personal_unlock_on_enter_clears_the_passphrase) |
 | SETTINGS-257 | Compartment selector Personal Life / Work / Combined / CUI with tone notes; switching asks for confirmation... | partial: confirmation asked inline, the kit toast has no actions (personal_scope_switch_asks_first) |
 | SETTINGS-258 | KG hero button (active KG name, "select · edit · upload") opens the knowledge-graph picker | partial: KG button opens the Knowledge area, the picker popover is not ported (personal_tiles_match_personal_stat_tiles) |
-| SETTINGS-259 | Personalization stat tiles with per-KG page counts filled in a second pass | done (personal_tiles_match_personal_stat_tiles) |
+| SETTINGS-259 | Personalization stat tiles with per-KG page counts filled in a second pass | done (personal_tiles_match_personal_stat_tiles, personal_tiles_show_dashes_until_page_counts_land) |
 | SETTINGS-260 | Toggle "Richer graph (uses the model)" (one extra model call per turn, off by default) | partial: wired like the toggle, no dedicated test (personal_toggle_on_saves_and_toasts) |
-| SETTINGS-261 | "Change passphrase" collapsible (current/new/confirm + "Change") for the main and the CUI store; mismatch t... | done (personal_passphrase_change_sends_when_matching) |
+| SETTINGS-261 | "Change passphrase" collapsible (current/new/confirm + "Change") for the main and the CUI store; mismatch t... | done (personal_passphrase_change_sends_when_matching, personal_cui_passphrase_change_sends_cui, personal_transport_error_names_the_action_and_skips_refresh) |
 | SETTINGS-262 | Device unlock block: enroll "Turn on <label>" with passphrase, "Also allow my Apple Watch", "Unlock with <l... | left: device unlock is main process kgDevice |
 | SETTINGS-263 | "Lock" button wipes both in-memory keys; toast "Locked" | partial: wired, no dedicated test (personal_scope_switch_asks_first) |
 | SETTINGS-264 | CUI store: create, unlock, lock, "Destroy CUI records" (confirmation toast, irreversible), "Move into the C... | partial: destroy confirmed inline; create, unlock, lock and migrate wired without their own tests (personal_cui_destroy_asks_then_destroys) |
@@ -188,7 +188,7 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SECURITY-111 | Add folder toasts: "Folder added" / warn "Folder not added" with refusal reason; cancel of picker shows no... | left: workspace folder toasts, not a providers row |
 | SECURITY-162 | Show-code device login for OpenAI Codex (openai-codex-device, stored as openai-codex) | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SECURITY-248 | Command palette entry "Open AI-authored code ledger" opens Memory with the section expanded | left: command palette and memory surface |
-| SETTINGS-001 | AskSage gateway key card "AskSage · Gov gateway" (ASKSAGE_API_KEY password box, Save, Clear), shown inside... | done (asksage_key_row_saves_and_refuses) |
+| SETTINGS-001 | AskSage gateway key card "AskSage · Gov gateway" (ASKSAGE_API_KEY password box, Save, Clear), shown inside... | done (asksage_key_row_saves_and_refuses, not_saved_toast_lasts_and_clear_empties_the_field, debug_redacts_the_typed_key) |
 | SETTINGS-002 | Providers card listing the U.S. frontier providers as collapsible per-provider cards, subtitle "U.S. fronti... | partial: summary lines and empty state done; per-provider collapsible cards are provCard in port/ui-providers (providers_lists_majors_with_status_and_custody) |
 | SETTINGS-003 | "OpenAI · ChatGPT" card: OPENAI_API_KEY box, "Connect via OAuth" (openai-codex) and "Connect with a device... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SETTINGS-004 | "Google · Gemini" card, key only (GEMINI_API_KEY), no OAuth button | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
@@ -222,7 +222,7 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SETTINGS-032 | "Z.AI · GLM" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SETTINGS-033 | "MiniMax" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SETTINGS-034 | "Groq" card, key only | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
-| SETTINGS-036 | "TypeSafe · Jev judgment" key card in the Judgment card; whether its key is saved drives the judge chain (t... | done (judgment_select_reset_and_typesafe_key) |
+| SETTINGS-036 | "TypeSafe · Jev judgment" key card in the Judgment card; whether its key is saved drives the judge chain (t... | done (judgment_select_reset_and_typesafe_key, judge_chain_follows_a_typesafe_key_save) |
 | SETTINGS-037 | Per-provider status badges "OAuth active", "key ••<last4>", "configured" (only extra fields set), "not set" | partial: badges on the summary line; card header is provCard (providers_lists_majors_with_status_and_custody) |
 | SETTINGS-038 | Saved fields pre-fill: non-secret values fill the input; secret fields show placeholder "saved ••<last4> -... | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
 | SETTINGS-039 | A connected card shows the OAuth identity (identity_key) or "connected" | left: drawn by areas/providers provCard (port/ui-providers); Settings mounts it once that lands |
@@ -249,13 +249,13 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SETTINGS-079 | "Continue on" click: toast "A turn is still running" if busy; "The account did not switch" on failure; on s... | left: usage-limit card is in chat |
 | SETTINGS-086 | Re-login re-check (throttled to 15 s) on boot, window focus and every config adopt | left: shell background re-check |
 | SETTINGS-091 | After a re-login the displaced model comes back, toast "Back on <model>" / "You logged in to <provider> aga... | left: shell re-login restore toast |
-| SETTINGS-093 | AskSage base URL input (placeholder "https://api.civ.asksage.ai/server") + "Save URL"; toast "AskSage base... | done (asksage_base_url_saves_with_toast) |
-| SETTINGS-094 | "CUI lockdown" toggle ("Only AskSage (CUI-authorized) and local DGX enclave services. Direct providers are... | partial: the chat model switch and the DoD banner belong to the chat area and the shell (lockdown_toggle_turns_on_with_an_enclave_and_off) |
+| SETTINGS-093 | AskSage base URL input (placeholder "https://api.civ.asksage.ai/server") + "Save URL"; toast "AskSage base... | done (asksage_base_url_saves_with_toast, base_url_placeholder_when_blank) |
+| SETTINGS-094 | "CUI lockdown" toggle ("Only AskSage (CUI-authorized) and local DGX enclave services. Direct providers are... | planned in PR 6 |
 | SETTINGS-096 | Gateway status note "Gov gateway active - AskSage models appear in the picker, with monthly-usage and scann... | done (asksage_status_note_and_quota_strip_follow_configured) |
-| SETTINGS-097 | "AskSage Monthly Token Usage" bar above Providers: "<used> / <limit>", "<pct>% used · <n> left", green/ambe... | done (asksage_status_note_and_quota_strip_follow_configured) |
+| SETTINGS-097 | "AskSage Monthly Token Usage" bar above Providers: "<used> / <limit>", "<pct>% used · <n> left", green/ambe... | done (asksage_status_note_and_quota_strip_follow_configured, quota_strip_and_datasets_reload_after_the_key_lands, ramp_matches_quota_display) |
 | SETTINGS-100 | Gov usage refreshes on the 5-minute budget poll | left: shell budget poll |
-| SETTINGS-101 | "Gov datasets & persona" accordion: dataset chips toggle RAG grounding, "<n>/<m> selected", empty "No datas... | done (datasets_toggle_and_rag_persona) |
-| SETTINGS-102 | "RAG persona" button and dropdown ("RAG persona native · /query", "No persona - plain grounded RAG"); toast... | done (datasets_toggle_and_rag_persona) |
+| SETTINGS-101 | "Gov datasets & persona" accordion: dataset chips toggle RAG grounding, "<n>/<m> selected", empty "No datas... | planned in PR 6 |
+| SETTINGS-102 | "RAG persona" button and dropdown ("RAG persona native · /query", "No persona - plain grounded RAG"); toast... | done (datasets_toggle_and_rag_persona, rag_persona_cleared) |
 | SETTINGS-103 | Titlebar datasets chip "Datasets" / "<n> dataset(s)": dropdown "RAG datasets ground the AskSage RAG model",... | left: titlebar datasets chip, drawn by the shell titlebar |
 | SETTINGS-104 | Composer "Persona" chip and dropdown "Persona scanned before use" with "No persona - default behavior", per... | left: composer persona chip, drawn by the composer |
 | SETTINGS-105 | Applying a persona scans it first (blocked if unscannable); toasts "Persona: <title>" / "Scanned clean - ad... | left: composer persona apply and scan, drawn by the composer |
@@ -266,8 +266,8 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SETTINGS-268 | Local Providers card mount (auto-collapsed, filled by hydrateLocalProviders) | partial: mount is a note plus Open Providers; the local providers UI module lives in the providers area and needs mounting at integration (local_providers_mount_opens_providers) |
 | SETTINGS-269 | "More providers" gate: danger note + "Type ACKNOWLEDGE to reveal" input, "Reveal" enabled only for exact te... | done (more_providers_relock) |
 | SETTINGS-270 | "Restricted-origin models" card (only when China-origin models exist): "<n> hidden" + "Type ACKNOWLEDGE to... | partial: header subtitle stays static nav text, count shown in body (sovereignty_counts_and_unlocks) |
-| SETTINGS-271 | Subagents card select "Subagents may pick their model": Off (default) / Only in eval agents / On; lockdown... | done (subagents_select_and_clamp) |
-| SETTINGS-272 | Judgment card select "Judgment backend": None / Auto / Jev (TypeSafe) / Your models; lockdown note; effecti... | done (judgment_select_reset_and_typesafe_key) |
+| SETTINGS-271 | Subagents card select "Subagents may pick their model": Off (default) / Only in eval agents / On; lockdown... | planned in PR 6 |
+| SETTINGS-272 | Judgment card select "Judgment backend": None / Auto / Jev (TypeSafe) / Your models; lockdown note; effecti... | planned in PR 6 |
 | SETTINGS-273 | Token compression card: "Compress context with headroom" toggle with "running · :<port>" badge when install... | done (compression_toggle_posts_and_toasts) |
 | SETTINGS-409 | Model list re-loaded once the link stabilizes during boot (at most every 15 s); engine probe recovery hides... | left: shell boot model reload |
 | SETTINGS-434 | Ask Lucid action open_view "local-models" opens Settings at Local Providers | left: Ask Lucid open_view handler, Ask Lucid area |
@@ -299,7 +299,7 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 
 | Row | Function | Status |
 |---|---|---|
-| SECURITY-022 | Managed `mcpCatalog`: org-authorized https MCP servers replace community catalog in Settings > Connectors "... | done (quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected) |
+| SECURITY-022 | Managed `mcpCatalog`: org-authorized https MCP servers replace community catalog in Settings > Connectors "... | done (quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected, org_catalog_matches_the_spec) |
 | SETTINGS-035 | "ElevenLabs · Voice" key card, shown in the Voice card and never in the model-provider lists | partial: name, key badge, Save/Clear via /api/auth/key, hint and links; full provider card (accounts, quota) is the providers card port (elevenlabs_key_saves_through_the_engine) |
 | SETTINGS-124 | Embeddings key reaches the engine as LUCID_EMBEDDINGS_KEY only when embeddings are enabled with bearer or a... | left: key reaches the engine as LUCID_EMBEDDINGS_KEY in the main process (cred_env.ts), not a Settings surface |
 | SETTINGS-274 | Quick connect card "Quick connect", sub "official MCP servers", not collapsible | done (quick_connect_shows_the_community_catalog_and_filters_by_chip) |
@@ -317,20 +317,20 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SETTINGS-325 | "Add a remote agent" form: Name, kind (hermes/openclaw/acp), Command, Args, permissions deny/allow, "Connec... | done (agents_empty_state_and_add_form) |
 | SETTINGS-326 | Remote agents firewall note (scanned both ways, UNTRUSTED_CONTENT, default deny, prefer --token-file) | done (agent_rows_show_policy_and_command_and_toggle_and_remove) |
 | SETTINGS-328 | Semantic search card: intro note with active/off/"needs a key / relaunch" pill; "Enable semantic search" to... | done (embeddings_pill_and_reindex_follow_the_engine) |
-| SETTINGS-329 | Semantic search fields Base URL, Embedding model, Dims, Auth (No auth/Bearer key/API-key header), key field... | done (embeddings_cloud_key_is_vaulted_then_saved_with_its_ref) |
+| SETTINGS-329 | Semantic search fields Base URL, Embedding model, Dims, Auth (No auth/Bearer key/API-key header), key field... | done (embeddings_cloud_key_is_vaulted_then_saved_with_its_ref, auth_select_sends_the_api_key_header_kind, second_save_keeps_the_vault_ref_from_the_save_reply) |
 | SETTINGS-330 | Semantic search "Test": probes one vector, fills Dims; toasts "Endpoint reachable", "Couldn't reach the end... | done (embeddings_test_fills_dims_and_toasts) |
 | SETTINGS-331 | Semantic search "Save": vaults a key, toasts "Semantic search saved/off" with "Relaunch"/"Later" when a clo... | partial: no Relaunch/Later toast actions in the kit (embeddings_cloud_key_is_vaulted_then_saved_with_its_ref) |
 | SETTINGS-332 | Semantic search "Re-index knowledge graphs" (only when active); toasts "Semantic index rebuilt" (<n> passag... | done (embeddings_reindex_toasts_counts) |
-| SETTINGS-347 | Voice card: ElevenLabs key row, STT note, "STT engine" select (Offline Whisper - air-gap / DoD; Whistle (in... | done (voice_shows_key_engines_whisper_and_voices) |
-| SETTINGS-348 | "Whisper URL" field (only for Offline Whisper), default http://localhost:9000 | done (voice_shows_key_engines_whisper_and_voices) |
+| SETTINGS-347 | Voice card: ElevenLabs key row, STT note, "STT engine" select (Offline Whisper - air-gap / DoD; Whistle (in... | done (stt_engine_choice_is_posted_and_hides_the_whisper_url) |
+| SETTINGS-348 | "Whisper URL" field (only for Offline Whisper), default http://localhost:9000 | done (url_fields_show_the_engine_defaults, url_edits_compare_to_the_last_saved_value) |
 | SETTINGS-349 | Local Whisper block: hardware summary, model tier select (unrunnable tiers greyed with reason), "Install &... | partial: all drawn and wired; only Remove tested, Install and start, Stop and live progress untested (removing_a_whisper_model_posts_its_tier) |
 | SETTINGS-350 | "TTS engine" select: ElevenLabs, ChatGPT / OpenAI, Kokoro - offline, dots.tts; engines that cannot speak ar... | done (unready_tts_engine_is_greyed) |
-| SETTINGS-351 | "dots.tts URL" field (only for dots.tts), default http://127.0.0.1:8084 | done (choosing_dots_tts_shows_its_url_and_endpoints) |
+| SETTINGS-351 | "dots.tts URL" field (only for dots.tts), default http://127.0.0.1:8084 | done (url_fields_show_the_engine_defaults, activation_shows_the_endpoint_url) |
 | SETTINGS-352 | Imported voice endpoints: "Endpoints" select (choosing one activates it, toast "Endpoint activated"), "Impo... | partial: import is a paste field, no OS file dialog in native crates (pasted_endpoint_imports_or_is_rejected) |
-| SETTINGS-353 | "Voice" picker (Favorites optgroup first, then All voices; "loading voices…"; "no voices to list" with an e... | done (favorite_toggles_the_selected_voice) |
+| SETTINGS-353 | "Voice" picker (Favorites optgroup first, then All voices; "loading voices…"; "no voices to list" with an e... | partial: favorites first, failed list note and favorite toggle tested; "loading voices" state untested because the fake engine answers synchronously (favorites_list_first_and_a_failed_list_says_so, favorite_toggles_the_selected_voice) |
 | SETTINGS-354 | "Auto-speak" checkbox: read every reply aloud as it streams | done (turning_auto_speak_off_clears_conversation) |
 | SETTINGS-355 | "Conversation" checkbox (hands-free turn-taking), disabled unless auto-speak | done (turning_auto_speak_off_clears_conversation) |
-| SETTINGS-356 | "Spoken digest" checkbox, disabled unless auto-speak | done (read_aloud_matches_voice_flags_ts) |
+| SETTINGS-356 | "Spoken digest" checkbox, disabled unless auto-speak | done (spoken_digest_checkbox_posts_the_flag, read_aloud_matches_voice_flags_ts) |
 
 ## PR 6: Security: Network Whitelist and the security panels (sandbox, review, network, GPU, meters, CUI onboarding) (89 rows)
 

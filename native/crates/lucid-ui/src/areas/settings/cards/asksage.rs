@@ -7,8 +7,6 @@
 //! helpers the Models cards share: the engine reply unwrap, the note paragraph and the provider
 //! key row (`provCard`'s key part).
 
-use std::collections::BTreeSet;
-
 use egui::{Color32, ComboBox, RichText, Ui};
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
@@ -24,6 +22,8 @@ const KEY_NOT_SAVED: &str = "The OS vault could not store it, so nothing was sav
                              are signed in to this account's keychain, then try again.";
 
 /// `LOCKDOWN_LABEL` and `LOCKDOWN_DETAIL` (`desktop/lockdown_route.ts:27`).
+/// The base URL field's placeholder, the gov default (`desktop/asksage.ts:19`).
+const DEFAULT_BASE: &str = "https://api.civ.asksage.ai/server";
 const LOCKDOWN_LABEL: &str = "CUI lockdown";
 const LOCKDOWN_DETAIL: &str = "Only AskSage (CUI-authorized) and local DGX enclave services";
 const LOCKDOWN_TIP: &str = "Turns, voice and agent web access may only reach AskSage (CUI-authorized) \
@@ -56,6 +56,18 @@ pub(super) fn lockdown_refusal(
     } else {
         "CUI lockdown needs an allowed model route first: add your AskSage API key (AskSage gov gateway card), or mark an enabled Local Provider as a DGX enclave host. Without one every turn would be refused."
     })
+}
+
+/// Bumped (in the egui context's temp data, so per Settings area) when a gateway key save or
+/// clear lands, so the quota strip (its own card) reads the gateway config and tokens again, as
+/// `app.ts:20634` `loadConfig()` + `loadAsksage()` do.
+fn key_gen_id() -> egui::Id {
+    egui::Id::unique("lucid-settings-asksage-key-gen")
+}
+
+/// The current key generation.
+pub(super) fn asksage_key_gen(ctx: &egui::Context) -> u64 {
+    ctx.data(|d| d.get_temp::<u64>(key_gen_id())).unwrap_or(0)
 }
 
 /// Width every text field and select in the Models cards shares (stacked fields line up).
@@ -146,13 +158,32 @@ pub(super) fn select(
 
 /// The key part of a provider row (`provCard`, `app.ts:5059`): name, saved state, the masked
 /// key box, Save and (when a key is saved) Clear. Posts `/api/auth/key` (`dev.ts:6211`).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct KeyRow {
     text: String,
     save: Call,
     /// Whether the call in flight is a Clear (no toast, `app.ts:20962`).
     clearing: bool,
     env: String,
+}
+
+/// Never prints the typed key.
+impl std::fmt::Debug for KeyRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyRow")
+            .field(
+                "text",
+                &if self.text.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field("busy", &self.save.busy())
+            .field("clearing", &self.clearing)
+            .field("env", &self.env)
+            .finish()
+    }
 }
 
 impl KeyRow {
@@ -217,6 +248,7 @@ impl KeyRow {
             return false;
         };
         if self.clearing {
+            self.text.clear();
             return true;
         }
         let env = &self.env;
@@ -231,7 +263,9 @@ impl KeyRow {
             );
         } else {
             ctx.toast(
-                ToastOpts::new(format!("{env} not saved"), KEY_NOT_SAVED).tone(ToastTone::Danger),
+                ToastOpts::new(format!("{env} not saved"), KEY_NOT_SAVED)
+                    .tone(ToastTone::Danger)
+                    .timeout(6000.0),
             );
         }
         true
@@ -316,8 +350,9 @@ impl Default for AskSage {
 
 impl AskSage {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
-        // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts;
-        // a failed read counts as no providers (fail closed).
+        // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts.
+        // A failed read counts as no providers: stricter than the original, which falls back to
+        // its cached list.
         if let Some(r) = self.lp_call.poll() {
             let providers = r
                 .ok()
@@ -336,6 +371,7 @@ impl AskSage {
                 None => self.send_only(ctx, &Value::Bool(true)),
             }
         }
+        // `app.ts:20671`: the ON/off toast does not wait on the reply's outcome (kept quirk).
         if self.only_call.poll().is_some() {
             let (title, desc) = if self.only_sent {
                 (
@@ -446,10 +482,13 @@ impl AskSage {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let sel: BTreeSet<&str> = arr(a, "datasets")
-            .iter()
-            .filter_map(Value::as_str)
-            .collect();
+        // Kept in the engine's order: it restarts omp when the joined list changes (`dev.ts:6384`).
+        let mut sel: Vec<&str> = Vec::new();
+        for d in arr(a, "datasets").iter().filter_map(Value::as_str) {
+            if !sel.contains(&d) {
+                sel.push(d);
+            }
+        }
         egui::CollapsingHeader::new(format!("Gov datasets & persona  {}/{} selected", sel.len(), list.len()))
             .id_salt("set.datasets")
             .show(ui, |ui| {
@@ -460,7 +499,7 @@ impl AskSage {
                 let mut toggled = None;
                 ui.horizontal_wrapped(|ui| {
                     for d in list.iter().filter_map(Value::as_str) {
-                        let on = sel.contains(d);
+                        let on = sel.contains(&d);
                         let tip = format!("Click to {} RAG grounding", if on { "remove from" } else { "use for" });
                         let r = ui.selectable_label(on, tidy(d)).on_hover_text(format!("{d}\n{tip}"));
                         if r.clicked() {
@@ -470,7 +509,7 @@ impl AskSage {
                 });
                 if let Some(d) = toggled {
                     let mut next: Vec<&str> = sel.iter().copied().filter(|x| *x != d).collect();
-                    if !sel.contains(d.as_str()) {
+                    if !sel.contains(&d.as_str()) {
                         next.push(&d);
                     }
                     self.ds_call
@@ -531,6 +570,10 @@ impl Card for AskSage {
         {
             self.auth.reload(ctx);
             self.cfg.reload(ctx);
+            self.datasets = Fetch::new("/api/asksage/datasets");
+            self.personas = Fetch::new("/api/asksage/personas");
+            ui.ctx()
+                .data_mut(|d| *d.get_temp_mut_or_default::<u64>(key_gen_id()) += 1);
         }
         let Some(a) = ready(ui, self.cfg.poll(ctx)).cloned() else {
             return;
@@ -546,6 +589,10 @@ impl Card for AskSage {
         ui.horizontal(|ui| {
             ui.spacing_mut().text_edit_width = field_width(ui);
             text_field(ui, &mut self.base, "AskSage base URL");
+            if self.base.trim().is_empty() {
+                // The placeholder (the kit field has none yet).
+                ui.label(RichText::new(DEFAULT_BASE).weak());
+            }
             ui.add_enabled_ui(!self.save_base.busy(), |ui| {
                 if button(ui, "Save URL").clicked() {
                     self.base.trim().clone_into(&mut self.base_sent);
@@ -609,6 +656,17 @@ mod tests {
                 .is_some_and(|r| r.starts_with("Your organization"))
         );
         assert_eq!(lockdown_refusal(Some(&on), &[], Some(&org)), None);
+    }
+
+    #[test]
+    fn debug_redacts_the_typed_key() {
+        let k = super::KeyRow {
+            text: "sk-gov-SECRETVALUE".to_owned(),
+            ..super::KeyRow::default()
+        };
+        let shown = format!("{k:?}");
+        assert!(!shown.contains("SECRETVALUE"), "{shown}");
+        assert!(shown.contains("<redacted>"));
     }
 
     #[test]
