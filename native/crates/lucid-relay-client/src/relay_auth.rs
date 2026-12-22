@@ -389,7 +389,7 @@ fn max_age_secs(cc: &str) -> Option<i64> {
     Some(digits.parse().unwrap_or(i64::MAX / 1000))
 }
 
-/// WebCrypto-style JWK import for RSASSA-PKCS1-v1_5 / SHA-256 verification.
+/// WebCrypto-style JWK import for RSASSA-PKCS1-v1_5 / SHA-256 verification. `ring` only verifies 2048 to 8192 bit moduli; an empty `n` or `e` after stripping leading zeros is left for `ring` to reject.
 fn import_jwk(jwk: &Value) -> Result<RsaPublicKeyComponents<Vec<u8>>, String> {
     let s = |k: &str| jwk.get(k).and_then(Value::as_str);
     if s("kty") != Some("RSA") {

@@ -62,7 +62,7 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
   `Err(<io message>)` where the TS `#save` throws; none swallows a failed save. I/O error texts are Rust's, not Node's.
 - `cli_forwarder`: file contents are read as lossy UTF-8, like `readFileSync(..., "utf8")`.
 
-- `relay_auth` (deviation): `ring` verifies RS256 only for 2048 to 8192 bit keys; the TS (`importKey`/`verify`, `relay_auth.ts` ~165-180, no size check) also accepts smaller keys, so a 1024-bit JWK is accepted by TS and refused by Rust ("bad signature", fail-closed). Firebase signing keys are 2048-bit. Characterized in `tests/char_rsa_1024.rs`. A malformed key (for example an even modulus) is now also reported as "bad signature" rather than a JWK import error; both refuse.
+- `relay_auth` (deviation): `ring` verifies RS256 only for 2048 to 8192 bit keys; the TS (`importKey`/`verify`, `relay_auth.ts` ~165-180, no size check) also accepts smaller keys, so a 1024-bit JWK is accepted by TS and refused by Rust ("bad signature", fail-closed). Firebase signing keys are 2048-bit. The old `rsa` crate capped the modulus at 4096 bits, so 4097 to 8192 bit keys were refused before and are verified now (closer to TS). `ring` also requires an odd exponent of at most 33 bits (at least 3); other exponents are refused as "bad signature", where WebCrypto accepts them. Characterized in `tests/char_rsa_1024.rs`. A malformed key (for example an even modulus) is now also reported as "bad signature" rather than a JWK import error; both refuse.
 
 ## Kept bugs and ambiguities
 
