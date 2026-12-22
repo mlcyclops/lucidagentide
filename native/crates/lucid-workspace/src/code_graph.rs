@@ -12,39 +12,61 @@ use std::fs;
 use std::path::Path;
 use std::sync::LazyLock;
 
+/// One source file in the graph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CodeNode {
+    /// Workspace-relative POSIX path.
     pub id: String,
+    /// File base name.
     pub name: String,
+    /// First path segment, or `"root"` for top-level files.
     pub kind: String,
+    /// Trust label (always `"trusted"`).
     pub trust: String,
+    /// Import degree (in + out edges).
     pub count: u32,
 }
 
+/// One internal import between two files.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CodeEdge {
+    /// Importing file id.
     pub from: String,
+    /// Imported file id.
     pub to: String,
+    /// Edge relation (always `"imports"`).
     pub relation: String,
 }
 
+/// File-level import graph of a workspace.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeGraph {
+    /// Source files.
     pub nodes: Vec<CodeNode>,
+    /// Internal imports.
     pub edges: Vec<CodeEdge>,
+    /// Workspace root path.
     pub root: String,
+    /// Number of nodes.
     pub file_count: usize,
+    /// Number of edges.
     pub edge_count: usize,
+    /// Build time in epoch milliseconds.
     pub updated_at: u64,
 }
 
+/// Summary of the persisted graph.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeGraphStatus {
+    /// Whether a persisted graph was found.
     pub ingested: bool,
+    /// Persisted file count (0 when absent).
     pub file_count: usize,
+    /// Persisted edge count (0 when absent).
     pub edge_count: usize,
+    /// Persisted build time (0 when absent).
     pub updated_at: u64,
 }
 
@@ -54,6 +76,10 @@ fn graph_path(root: &Path) -> std::path::PathBuf {
 
 const MAX_FILES: usize = 3000; // safety ceiling for a very large tree
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "constant regex literal, verified by tests"
+)]
 static SKIP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(^|/)(node_modules|\.git|\.claude|worktrees|dist|build|release|vendor|\.omp|\.venv|__pycache__|coverage|\.next|out|\.turbo|\.cache)(/|$)").unwrap()
 });
@@ -66,14 +92,26 @@ fn is_src(name: &str) -> bool {
 // JS `\s` (ECMAScript WhiteSpace + LineTerminator) and an ASCII-only `\b`, as in the TS regexes.
 const WS: &str = r"[\t\n\x0B\x0C\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]";
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "constant regex literal, verified by tests"
+)]
 static FROM_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r#"(?-u:\b)from{WS}+['"]([^'"]+)['"]"#)).unwrap());
+#[expect(
+    clippy::unwrap_used,
+    reason = "constant regex literal, verified by tests"
+)]
 static IMPORT_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r#"(?-u:\b)import{WS}*\({WS}*['"]([^'"]+)['"]{WS}*\)"#
     ))
     .unwrap()
 });
+#[expect(
+    clippy::unwrap_used,
+    reason = "constant regex literal, verified by tests"
+)]
 static REQUIRE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r#"(?-u:\b)require{WS}*\({WS}*['"]([^'"]+)['"]{WS}*\)"#
@@ -137,7 +175,11 @@ pub fn list_source_files(root: &Path) -> Vec<String> {
 }
 
 /// Resolve a RELATIVE specifier against the file set (external packages -> None).
-pub fn resolve_import(spec: &str, from_rel: &str, files: &HashSet<String>) -> Option<String> {
+pub fn resolve_import<S: std::hash::BuildHasher>(
+    spec: &str,
+    from_rel: &str,
+    files: &HashSet<String, S>,
+) -> Option<String> {
     if !spec.starts_with('.') {
         return None; // external package: not part of the internal graph
     }
@@ -157,6 +199,7 @@ pub fn resolve_import(spec: &str, from_rel: &str, files: &HashSet<String>) -> Op
         .find(|c| files.contains(c))
 }
 
+/// Scan `root` and build the file import graph, stamped with `now_ms`.
 pub fn build_code_graph(root: &Path, now_ms: u64) -> CodeGraph {
     let rels = list_source_files(root);
     let files: HashSet<String> = rels.iter().cloned().collect();
@@ -222,10 +265,12 @@ pub fn ingest_code_graph(root: &Path, now_ms: u64) -> CodeGraph {
     g
 }
 
+/// Read the persisted graph, `None` if missing or invalid.
 pub fn load_code_graph(root: &Path) -> Option<CodeGraph> {
     serde_json::from_slice(&fs::read(graph_path(root)).ok()?).ok()
 }
 
+/// Status of the persisted graph.
 pub fn code_graph_status(root: &Path) -> CodeGraphStatus {
     match load_code_graph(root) {
         Some(g) => CodeGraphStatus {

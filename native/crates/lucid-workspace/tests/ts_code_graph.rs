@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ports of desktop/code_graph.test.ts plus characterization tests.
+#![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 mod common;
 
 use common::Tmp;

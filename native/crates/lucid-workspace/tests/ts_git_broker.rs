@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ports of desktop/git_broker.test.ts (every test.each row is its own test) plus characterization tests.
+#![expect(
+    missing_docs,
+    clippy::assert_is_empty,
+    clippy::items_after_statements,
+    clippy::redundant_closure_for_method_calls,
+    clippy::semicolon_if_nothing_returned,
+    reason = "test file: lints not enforced on tests"
+)]
 use lucid_workspace::git_broker::*;
 use std::collections::BTreeMap;
 

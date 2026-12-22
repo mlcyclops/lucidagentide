@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ports of desktop/update_schedule.test.ts plus characterization tests.
+#![expect(
+    missing_docs,
+    clippy::clone_on_ref_ptr,
+    clippy::many_single_char_names,
+    clippy::redundant_clone,
+    reason = "test file: lints not enforced on tests"
+)]
 use lucid_workspace::update_schedule::CheckTrigger::{Launch, Manual, Resume, Timer};
 use lucid_workspace::update_schedule::PromptChoice::{Dismiss, Install, Later};
 use lucid_workspace::update_schedule::*;

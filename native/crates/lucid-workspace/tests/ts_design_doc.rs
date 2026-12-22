@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ports of desktop/design_doc.test.ts plus characterization tests.
+#![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 use lucid_workspace::design_doc::*;
 
 #[test]

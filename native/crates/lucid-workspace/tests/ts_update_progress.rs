@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ports of desktop/update_progress.test.ts plus characterization tests.
+#![expect(
+    missing_docs,
+    clippy::as_conversions,
+    clippy::cast_lossless,
+    clippy::many_single_char_names,
+    reason = "test file: lints not enforced on tests"
+)]
 use lucid_workspace::update_progress::UpdatePhase::{Download, Ready, Verify};
 use lucid_workspace::update_progress::*;
 

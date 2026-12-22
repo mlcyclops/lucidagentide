@@ -3,6 +3,14 @@
 
 // Ports of desktop/symbol_graph.test.ts (graph assembly with a caller-supplied parse) plus characterization tests.
 // The TS tests parse with the TypeScript compiler; here the parse of the same fixture is written out by hand.
+#![expect(
+    missing_docs,
+    clippy::default_trait_access,
+    clippy::no_effect_underscore_binding,
+    clippy::redundant_closure_for_method_calls,
+    elided_lifetimes_in_paths,
+    reason = "test file: lints not enforced on tests"
+)]
 mod common;
 
 use common::Tmp;

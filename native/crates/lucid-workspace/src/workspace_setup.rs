@@ -1,8 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Port of desktop/workspace_setup.ts.
-// Deviation from TS: the scaffold date is injected (today, "YYYY-MM-DD") instead of read from the clock.
+//! Port of desktop/workspace_setup.ts: workspace profiling and `.agents` framework scaffolding.
+//!
+//! Deviation from TS: the scaffold date is injected (today, "YYYY-MM-DD") instead of read from the clock.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -11,39 +12,65 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+/// What the user says the workspace is for; picks the scaffold's wording.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum WorkspacePurpose {
+    /// An application or library codebase.
     App,
+    /// A documentation or writing project.
     Docs,
+    /// A data analysis project.
     Analysis,
+    /// Anything else.
     Other,
 }
 
+/// What a scan of the workspace folder found.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the TS profile JSON shape field for field"
+)]
 pub struct WorkspaceProfile {
+    /// The scanned folder path.
     pub path: String,
+    /// Whether the folder has a `.git` entry.
     pub is_git: bool,
+    /// Whether the folder has no meaningful entries.
     pub is_empty: bool,
+    /// Whether a `.agents` framework already exists.
     pub has_agents_framework: bool,
+    /// Whether any source code files were found.
     pub has_code: bool,
+    /// Detected stack labels, in detection order.
     pub stack: Vec<String>,
+    /// Number of meaningful top-level files.
     pub file_count: usize,
 }
 
+/// Outcome of scaffolding the `.agents` framework.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AgentsInitResult {
+    /// True when no write failed.
     pub ok: bool,
+    /// Workspace-relative paths written.
     pub created: Vec<String>,
+    /// Workspace-relative paths left alone because they already existed.
     pub skipped: Vec<String>,
+    /// The first write failure, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
+/// Options for `scaffold_agents_framework`.
 #[derive(Debug, Clone, Copy)]
 pub struct ScaffoldOpts {
+    /// The workspace purpose shaping the generated text.
     pub purpose: WorkspacePurpose,
+    /// Whether to scan the folder for stack and commands.
     pub scan: bool,
 }
 
@@ -132,6 +159,11 @@ fn read_package_json(path: &Path) -> Option<Pkg> {
     })
 }
 
+/// Scans the top level of `path` for git, code, an `.agents` framework and the stack in use.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "TS parity: endsWith(\".csproj\") is case-sensitive"
+)]
 pub fn profile_workspace(path: &Path) -> WorkspaceProfile {
     let p = path.to_string_lossy().into_owned();
     let Some(entries) = read_entries(path) else {
@@ -257,6 +289,10 @@ fn intro(p: WorkspacePurpose) -> &'static str {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "mirrors the TS opts.scan flag"
+)]
 fn agents_md(path: &Path, purpose: WorkspacePurpose, scan: bool) -> String {
     let mut md = format!(
         "# AGENTS.md\n\n{}\n\n## How agents work here\n\nAny agent working in this folder, LUCID or any other tool, follows the same loop:\n\n- Read `.agents/CONTEXT.md` before starting work.\n- When ending a session, append a short entry to `.agents/PROGRESS.md`: what shipped, what is next.\n- Record non-obvious choices in `.agents/DECISIONS.md`.\n- Save reusable skills, prompts, and procedures under `.agents/skills/`.\n\nThis keeps context portable: any agent on any machine, and any future developer, inherits the project's record instead of starting cold.\n",
@@ -266,14 +302,18 @@ fn agents_md(path: &Path, purpose: WorkspacePurpose, scan: bool) -> String {
         let p = profile_workspace(path);
         if !p.stack.is_empty() {
             let list: Vec<String> = p.stack.iter().map(|s| format!("- {s}")).collect();
-            md += &format!("\n## Detected stack\n\n{}\n", list.join("\n"));
+            md.push_str("\n## Detected stack\n\n");
+            md.push_str(&list.join("\n"));
+            md.push('\n');
         }
         let scripts = read_package_json(path)
             .map(|p| p.scripts)
             .unwrap_or_default();
         if !scripts.is_empty() {
             let list: Vec<String> = scripts.iter().map(|s| format!("- `npm run {s}`")).collect();
-            md += &format!("\n## Commands\n\n{}\n", list.join("\n"));
+            md.push_str("\n## Commands\n\n");
+            md.push_str(&list.join("\n"));
+            md.push('\n');
         }
     }
     md
@@ -307,7 +347,7 @@ fn sources_md() -> &'static str {
     "# Skill sources\n\nProvenance for every skill saved under .agents/skills/: where it came from and how much to trust it.\n\n| skill | origin | trust | added |\n| --- | --- | --- | --- |\n"
 }
 
-/// Never overwrites (create_new); existing files land in `skipped`. Result paths are workspace-relative, '/'-separated.
+/// Never overwrites (`create_new`); existing files land in `skipped`. Result paths are workspace-relative, '/'-separated.
 /// `today` MUST be the UTC date `YYYY-MM-DD` (TS: `new Date().toISOString().slice(0, 10)`).
 /// A failed scaffold's `error` is Rust io text ("Permission denied (os error 13)"), not Node's "EACCES: ...".
 pub fn scaffold_agents_framework(path: &Path, opts: ScaffoldOpts, today: &str) -> AgentsInitResult {
@@ -340,7 +380,7 @@ pub fn scaffold_agents_framework(path: &Path, opts: ScaffoldOpts, today: &str) -
         {
             Ok(()) => created.push(rel.to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                skipped.push(rel.to_string())
+                skipped.push(rel.to_string());
             }
             Err(e) => error = error.or(Some(format!("{rel}: {e}"))),
         }

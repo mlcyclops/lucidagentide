@@ -1,9 +1,10 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Port of the PURE policy of desktop/git_broker.ts.
-// Paths are Windows strings with node `path.win32` semantics on any host (hand-written in `w`, see PORTING.md).
-// Not ported: hold/Held (Win32 FFI), runBrokeredGit/run/serialize/emptyHooksDir/realish (process spawn, Bun runtime).
+//! Port of the PURE policy of desktop/git_broker.ts.
+//!
+//! Paths are Windows strings with node `path.win32` semantics on any host (hand-written in `w`, see PORTING.md).
+//! Not ported: hold/Held (Win32 FFI), runBrokeredGit/run/serialize/emptyHooksDir/realish (process spawn, Bun runtime).
 
 use regex::RegexSet;
 use serde::Serialize;
@@ -124,7 +125,7 @@ const TEXT_OPTS: &[&str] = &[
     "--pretty",
 ];
 
-/// CONFIG_ALLOW, lowercased. JS `/i` without the `u` flag folds ASCII letters only, so keys are ASCII-lowered
+/// `CONFIG_ALLOW`, lowercased. JS `/i` without the `u` flag folds ASCII letters only, so keys are ASCII-lowered
 /// and matched case-sensitively. `ANY` is JS `.` (every char except the four JS line terminators).
 static CONFIG_ALLOW: LazyLock<RegexSet> = LazyLock::new(|| {
     const ANY: &str = r"[^\n\r\x{2028}\x{2029}]";
@@ -178,6 +179,16 @@ mod w {
     }
 
     /// node normalizeString with `\` as separator.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "mirrors node's normalizeString(path, allowAboveRoot) signature"
+    )]
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "JS-parity signed indices (-1 sentinel); string lengths never exceed isize::MAX"
+    )]
     fn normalize_string(path: &str, allow_above_root: bool) -> String {
         let b = path.as_bytes();
         let mut res = String::new();
@@ -250,13 +261,13 @@ mod w {
         res
     }
 
-    pub fn is_absolute(p: &str) -> bool {
+    pub(super) fn is_absolute(p: &str) -> bool {
         let b = p.as_bytes();
         !b.is_empty()
             && (sep(b[0]) || (b.len() > 2 && device_root(b[0]) && b[1] == b':' && sep(b[2])))
     }
 
-    pub fn normalize(path: &str) -> String {
+    pub(super) fn normalize(path: &str) -> String {
         let b = path.as_bytes();
         let len = b.len();
         if len == 0 {
@@ -331,7 +342,7 @@ mod w {
         }
     }
 
-    pub fn join(args: &[&str]) -> String {
+    pub(super) fn join(args: &[&str]) -> String {
         let mut joined: Option<String> = None;
         let mut first_part = "";
         for a in args.iter().filter(|a| !a.is_empty()) {
@@ -380,12 +391,16 @@ mod w {
     /// `process.cwd()`. Node's `process.env["=X:"]` per-drive cwd lookup is not consulted: it only exists on
     /// Windows hosts, and the fixtures were generated where it is unset.
     fn process_cwd() -> String {
-        std::env::current_dir()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| "/".into())
+        std::env::current_dir().map_or_else(|_| "/".into(), |p| p.to_string_lossy().into_owned())
     }
 
-    pub fn resolve(args: &[&str]) -> String {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "JS-parity loop down to -1 (the cwd slot); arg counts never exceed isize::MAX"
+    )]
+    pub(super) fn resolve(args: &[&str]) -> String {
         let mut resolved_device = String::new();
         let mut resolved_tail = String::new();
         let mut resolved_absolute = false;
@@ -457,12 +472,10 @@ mod w {
                 }
             }
             if !device.is_empty() {
-                if !resolved_device.is_empty() {
-                    if device.to_lowercase() != resolved_device.to_lowercase() {
-                        continue;
-                    }
-                } else {
+                if resolved_device.is_empty() {
                     resolved_device = device;
+                } else if device.to_lowercase() != resolved_device.to_lowercase() {
+                    continue;
                 }
             }
             if resolved_absolute {
@@ -497,7 +510,14 @@ mod w {
 
     /// node win32.relative. Indices come from the LOWERCASED strings and are applied to the original, in UTF-16
     /// code units, exactly as node does (lowercasing can change the length).
-    pub fn relative(from: &str, to: &str) -> String {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "JS-parity signed lastCommonSep (-1 sentinel); lengths never exceed isize::MAX"
+    )]
+    pub(super) fn relative(from: &str, to: &str) -> String {
+        const BS: u16 = b'\\' as u16;
         if from == to {
             return String::new();
         }
@@ -512,7 +532,6 @@ mod w {
             return String::new();
         }
         let to_o: Vec<u16> = to_orig.encode_utf16().collect();
-        const BS: u16 = b'\\' as u16;
         let mut from_start = 0;
         while from_start < f.len() && f[from_start] == BS {
             from_start += 1;
@@ -543,11 +562,7 @@ mod w {
             }
             i += 1;
         }
-        if i != length {
-            if last_common_sep == -1 {
-                return to_orig;
-            }
-        } else {
+        if i == length {
             if to_len > length {
                 if t[to_start + i] == BS {
                     return slice16(&to_o, to_start + i + 1, to_o.len());
@@ -566,6 +581,8 @@ mod w {
             if last_common_sep == -1 {
                 last_common_sep = 0;
             }
+        } else if last_common_sep == -1 {
+            return to_orig;
         }
         let mut out = String::new();
         let mut k = from_start + last_common_sep as usize + 1;
@@ -577,7 +594,8 @@ mod w {
         }
         let mut ts = to_start + last_common_sep as usize;
         if !out.is_empty() {
-            return out + &slice16(&to_o, ts, to_end);
+            out.push_str(&slice16(&to_o, ts, to_end));
+            return out;
         }
         if to_o.get(ts) == Some(&BS) {
             ts += 1;
@@ -585,7 +603,13 @@ mod w {
         slice16(&to_o, ts, to_end)
     }
 
-    pub fn dirname(path: &str) -> String {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "JS-parity signed rootEnd/end (-1 sentinel); lengths never exceed isize::MAX"
+    )]
+    pub(super) fn dirname(path: &str) -> String {
         let b = path.as_bytes();
         let len = b.len();
         if len == 0 {
@@ -651,7 +675,7 @@ mod w {
         path[..end as usize].into()
     }
 
-    pub fn basename(path: &str) -> String {
+    pub(super) fn basename(path: &str) -> String {
         let b = path.as_bytes();
         let mut start = 0;
         let mut end: Option<usize> = None;
@@ -754,7 +778,7 @@ pub fn arg_path(value: &str, cwd: &str) -> Option<String> {
             .chars()
             .next()
             .map_or(String::new(), |c| c.to_lowercase().collect());
-        if (b[0].to_ascii_lowercase() as char).to_string() != cwd_drive {
+        if char::from(b[0].to_ascii_lowercase()).to_string() != cwd_drive {
             return Some(v.into());
         }
         return Some(w::resolve(&[cwd, &v[2..]]));
@@ -765,46 +789,68 @@ pub fn arg_path(value: &str, cwd: &str) -> Option<String> {
     None
 }
 
+/// Whether a subcommand needs a repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum SubRepo {
+    /// Must run inside a repository.
     Required,
+    /// Runs inside a repository when one is found.
     Optional,
+    /// Never uses a repository.
     None,
 }
 
+/// Upstreams to set after a `push -u`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PushUpstream {
+    /// Remote pushed to.
     pub remote: String,
+    /// Refspecs pushed (empty means the current branch).
     pub refs: Vec<String>,
 }
 
 /// `Some("")` is kept apart from `None`: TS keeps "" (falsy) in the plan, and its checks treat it as unset.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Track {
+    /// New branch name.
     pub branch: Option<String>,
+    /// Start point.
     pub start: Option<String>,
+    /// `--track` was given.
     pub explicit: bool,
+    /// `--no-track` was given.
     pub none: bool,
+    /// Remote-tracking branch guessed from the start point.
     pub guess: Option<String>,
 }
 
+/// An accepted git call: what to run and what it needs.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitPlan {
+    /// Subcommand.
     pub sub: String,
+    /// Arguments after the subcommand.
     pub args: Vec<String>,
+    /// Repository requirement.
     pub repo: SubRepo,
+    /// Needs network access.
     pub network: bool,
+    /// Runs under the repository hold.
     pub held: bool,
+    /// Upstreams to set after a `push -u`.
     pub push_upstream: Option<PushUpstream>,
+    /// Branch tracking for a branch-creating call.
     pub track: Option<Track>,
+    /// Resolved path arguments.
     pub paths: Vec<String>,
 }
 
 /// JS truthiness of an optional string.
-fn truthy(s: &Option<String>) -> bool {
-    s.as_deref().is_some_and(|s| !s.is_empty())
+fn truthy(s: Option<&str>) -> bool {
+    s.is_some_and(|s| !s.is_empty())
 }
 
 /// `/^-[^-]/`
@@ -845,6 +891,17 @@ fn strip_remote_prefix(s: &str) -> String {
 }
 
 /// Ok(plan) or Err(the refusal text the agent reads).
+///
+/// # Errors
+/// The refusal text when the call is not allowed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "line-for-line port of planGitCall; splitting would obscure parity"
+)]
+#[expect(
+    clippy::similar_names,
+    reason = "`argv`/`args` names mirror the TS source"
+)]
 pub fn plan_git_call(argv: &[&str], cwd: &str, workspace: &str) -> Result<GitPlan, String> {
     if argv.is_empty() {
         return Err("usage: git <subcommand> [<args>]".into());
@@ -864,7 +921,7 @@ pub fn plan_git_call(argv: &[&str], cwd: &str, workspace: &str) -> Result<GitPla
             BROKERED_SUBCOMMANDS.join(", ")
         ));
     };
-    let mut args: Vec<String> = argv[1..].iter().map(|s| s.to_string()).collect();
+    let mut args: Vec<String> = argv[1..].iter().map(ToString::to_string).collect();
     let mut paths: Vec<String> = Vec::new();
     let mut skip_next = false;
     for a in &args {
@@ -1050,7 +1107,7 @@ pub fn plan_git_call(argv: &[&str], cwd: &str, workspace: &str) -> Result<GitPla
             kept.push(a.clone());
             if create.contains(&a.as_str()) {
                 branch = args.get(i + 1).cloned();
-                if truthy(&branch) {
+                if truthy(branch.as_deref()) {
                     kept.push(branch.clone().unwrap_or_default());
                 }
                 i += 2;
@@ -1062,7 +1119,7 @@ pub fn plan_git_call(argv: &[&str], cwd: &str, workspace: &str) -> Result<GitPla
             i += 1;
         }
         args = kept;
-        if truthy(&branch) {
+        if truthy(branch.as_deref()) {
             start = pos.first().cloned();
         } else if explicit && pos.first().is_some_and(|p| !p.is_empty()) {
             let p0 = pos[0].clone();
@@ -1074,10 +1131,12 @@ pub fn plan_git_call(argv: &[&str], cwd: &str, workspace: &str) -> Result<GitPla
             start = Some(p0);
             branch = Some(b);
         }
-        let guess =
-            (!truthy(&branch) && !explicit && pos.len() == 1 && !args.iter().any(|a| a == "--"))
-                .then(|| pos[0].clone());
-        if explicit && !truthy(&branch) {
+        let guess = (!truthy(branch.as_deref())
+            && !explicit
+            && pos.len() == 1
+            && !args.iter().any(|a| a == "--"))
+        .then(|| pos[0].clone());
+        if explicit && !truthy(branch.as_deref()) {
             return Err(format!("`{sub} --track` needs a start point"));
         }
         track = Some(Track {
@@ -1123,16 +1182,27 @@ pub fn forced_config(hooks_dir: &str, proxy_url: Option<&str>) -> Vec<String> {
     out
 }
 
+/// Git locations and proxy for [`broker_env`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BrokerEnvOpts<'a> {
+    /// `GIT_DIR`.
     pub git_dir: Option<&'a str>,
+    /// `GIT_COMMON_DIR` (defaults to `git_dir`).
     pub common_dir: Option<&'a str>,
+    /// `GIT_WORK_TREE`.
     pub work_tree: Option<&'a str>,
+    /// Proxy URL for HTTP(S).
     pub proxy_url: Option<&'a str>,
 }
 
-/// `base` entries with an undefined value in TS are simply absent here.
-pub fn broker_env(base: &BTreeMap<String, String>, o: BrokerEnvOpts) -> BTreeMap<String, String> {
+/// The environment git runs with. `base` entries with an undefined value in TS are simply absent here.
+pub fn broker_env(
+    base: &BTreeMap<String, String>,
+    o: BrokerEnvOpts<'_>,
+) -> BTreeMap<String, String> {
+    fn nonempty(s: Option<&str>) -> Option<&str> {
+        s.filter(|s| !s.is_empty())
+    }
     let is_proxy = |k: &str| {
         let k = k.to_ascii_lowercase();
         matches!(
@@ -1159,9 +1229,6 @@ pub fn broker_env(base: &BTreeMap<String, String>, o: BrokerEnvOpts) -> BTreeMap
     ] {
         set(k, v);
     }
-    fn nonempty(s: Option<&str>) -> Option<&str> {
-        s.filter(|s| !s.is_empty())
-    }
     if let (Some(git_dir), Some(work_tree)) = (nonempty(o.git_dir), nonempty(o.work_tree)) {
         set("GIT_DIR", git_dir);
         set("GIT_COMMON_DIR", o.common_dir.unwrap_or(git_dir));
@@ -1175,11 +1242,12 @@ pub fn broker_env(base: &BTreeMap<String, String>, o: BrokerEnvOpts) -> BTreeMap
     env
 }
 
+/// `branch --set-upstream-to` calls to run after a `push -u`.
 pub fn push_upstream_calls(up: &PushUpstream, current: Option<&str>) -> Vec<Vec<String>> {
-    let refs: Vec<&str> = if !up.refs.is_empty() {
-        up.refs.iter().map(String::as_str).collect()
-    } else {
+    let refs: Vec<&str> = if up.refs.is_empty() {
         current.filter(|c| !c.is_empty()).into_iter().collect()
+    } else {
+        up.refs.iter().map(String::as_str).collect()
     };
     let mut out = Vec::new();
     for r in refs {
@@ -1205,14 +1273,19 @@ pub fn push_upstream_calls(up: &PushUpstream, current: Option<&str>) -> Vec<Vec<
     out
 }
 
+/// The worktree the engine created for a lane.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineWorktree {
+    /// Worktree top folder.
     pub top: String,
+    /// Its git directory under `.git\worktrees`.
     pub git_dir: String,
+    /// The main repository's `.git`.
     pub common_dir: String,
 }
 
+/// The record of a worktree at `top` made from the repository at `root`.
 pub fn worktree_record(root: &str, top: &str) -> EngineWorktree {
     let common_dir = w::join(&[root, ".git"]);
     EngineWorktree {
@@ -1241,37 +1314,54 @@ pub fn is_engine_worktree(v: &serde_json::Value) -> bool {
         && w::relative(&made.common_dir, common_dir).is_empty()
 }
 
+/// A repository git may run in.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundRepo {
+    /// Work tree top.
     pub top: String,
+    /// Git directory.
     pub git_dir: String,
+    /// Common git directory.
     pub common_dir: String,
 }
 
+/// What a path on disk is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum PathKind {
+    /// A real directory.
     Dir,
+    /// A regular file.
     File,
+    /// A link or other reparse point.
     Reparse,
 }
 
-/// What find_repo may ask of the disk. `read` defaults to "unreadable".
+/// What `find_repo` may ask of the disk. `read` defaults to "unreadable".
 pub trait RepoIo {
+    /// Kind of `p`, or None when absent.
     fn kind(&self, p: &str) -> Option<PathKind>;
+    /// Text of `p`, or None when unreadable.
     fn read(&self, _p: &str) -> Option<String> {
         None
     }
 }
 
+/// Outcome of [`find_repo`].
 #[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::exhaustive_enums, reason = "tests match FindRepo exhaustively")]
 pub enum FindRepo {
+    /// A repository to run in.
     Found(FoundRepo),
+    /// Refused, with the reason.
     Refuse(String),
+    /// No repository found.
     NotFound,
 }
 
+/// Finds the repository for `cwd` inside `workspace` (or the lane's worktree).
 pub fn find_repo(
     cwd: &str,
     workspace: &str,
@@ -1395,28 +1485,41 @@ fn worktree_repo(d: &str, wt: Option<&EngineWorktree>, io: &dyn RepoIo) -> FindR
     })
 }
 
+/// A lane's folder and worktree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaneGitScope {
+    /// Lane folder.
     pub folder: String,
+    /// Lane worktree, if any.
     pub worktree: Option<EngineWorktree>,
 }
 
+/// Who is calling the broker, and from where.
 #[derive(Debug, Clone, Copy)]
 pub struct BrokerCall<'a> {
+    /// Lane id of the calling channel.
     pub lane_id: Option<&'a str>,
+    /// Agent the call targets.
     pub target: &'a str,
+    /// Working directory.
     pub cwd: &'a str,
 }
 
+/// Where a broker call may run git.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrokerScope {
+    /// Workspace root.
     pub workspace: String,
+    /// Engine worktree, if any.
     pub worktree: Option<EngineWorktree>,
 }
 
 /// Ok(scope) or Err(reason).
+///
+/// # Errors
+/// The reason when the call has no scope to run in.
 pub fn broker_scope(
-    call: BrokerCall,
+    call: BrokerCall<'_>,
     lane_scope: &dyn Fn(&str) -> Option<LaneGitScope>,
     main_workspace: &str,
 ) -> Result<BrokerScope, String> {
@@ -1452,15 +1555,22 @@ pub fn broker_scope(
     })
 }
 
+/// What a brokered git call returned.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrokerResult {
+    /// Exit code.
     pub code: i32,
+    /// Standard output.
     pub stdout: Vec<u8>,
+    /// Standard error.
     pub stderr: String,
+    /// Refusal reason, if refused.
     pub refused: Option<String>,
+    /// Subcommand.
     pub sub: String,
 }
 
+/// The result of a refused call.
 pub fn refused_git_call(args: &[&str], why: &str) -> BrokerResult {
     BrokerResult {
         code: 128,

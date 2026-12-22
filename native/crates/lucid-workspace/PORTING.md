@@ -3,8 +3,7 @@
 Port of seven `desktop/*.ts` modules. All seven are implemented; this file records the Rust API, the test mapping, preserved quirks and deliberate deviations.
 
 Layout is location independent: `diff/gen.ts` finds the repo root by walking up to `desktop/git_broker.ts` and writes next to
-itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`. The crate can be `git mv`ed (the empty `[workspace]` table in
-Cargo.toml goes away once it joins `native/Cargo.toml`).
+itself; Rust tests use `env!("CARGO_MANIFEST_DIR")`.
 
 ## Dependencies
 
@@ -76,7 +75,7 @@ Test-to-test mapping is by title: each Rust name is the TS `test(...)` title in 
 
 ## Differential test
 
-`bun crates/lucid-workspace/diff/gen.ts` runs the original modules (Date frozen to 1_700_000_000_000) and writes `tests/fixtures/differential.json` (deterministic, no temp paths: roots print as `<ROOT>`, em/en dashes as JSON escapes). `tests/differential.rs` replays every input through the Rust port, numbers compared numerically.
+`bun native/crates/lucid-workspace/diff/gen.ts` runs the original modules (Date frozen to 1_700_000_000_000) and writes `tests/fixtures/differential.json` (deterministic, no temp paths: roots print as `<ROOT>`, em/en dashes as JSON escapes). `tests/differential.rs` replays every input through the Rust port, numbers compared numerically.
 
 | function | cases |
 | --- | --- |

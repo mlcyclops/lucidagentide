@@ -5,8 +5,10 @@
 
 use crate::js::{js_trim, posix_join};
 
+/// File name of the design invariants document.
 pub const DESIGN_DOC_NAME: &str = "DESIGN.md";
-pub const MAX_DESIGN_CHARS: usize = 12_000; // UTF-16 code units, as in TS
+/// Clip length for the design block, in UTF-16 code units as in TS.
+pub const MAX_DESIGN_CHARS: usize = 12_000;
 
 /// node:path join(workspaceDir, "DESIGN.md") (normalizing, POSIX).
 pub fn design_doc_path(workspace_dir: &str) -> String {
@@ -22,7 +24,7 @@ pub fn is_design_doc_path(p: &str) -> bool {
         return false;
     }
     let t = &u[n - 9..];
-    let eq = |a: u16, b: u8| a < 128 && (a as u8).eq_ignore_ascii_case(&b);
+    let eq = |a: u16, b: u8| a < 128 && u8::try_from(a).is_ok_and(|x| x.eq_ignore_ascii_case(&b));
     let ok = "DESIGN".bytes().zip(&t[..6]).all(|(b, &a)| eq(a, b))
         && !matches!(t[6], 0x0A | 0x0D | 0x2028 | 0x2029)
         && eq(t[7], b'M')
@@ -30,7 +32,7 @@ pub fn is_design_doc_path(p: &str) -> bool {
     ok && (n == 9 || matches!(u[n - 10], 0x5C | 0x2F))
 }
 
-/// "" for None / blank (JS trim semantics); clipped at MAX_DESIGN_CHARS UTF-16 units.
+/// "" for None / blank (JS trim semantics); clipped at `MAX_DESIGN_CHARS` UTF-16 units.
 pub fn design_invariants_block(design_md: Option<&str>) -> String {
     let body = js_trim(design_md.unwrap_or(""));
     if body.is_empty() {

@@ -6,7 +6,7 @@
 // Deterministic: Date is frozen, temp roots are written as "<ROOT>", directory listings are sorted.
 // Paths resolve from this file, so the crate can move (repo root = nearest ancestor holding desktop/git_broker.ts).
 //
-//   bun crates/lucid-workspace/diff/gen.ts
+//   bun native/crates/lucid-workspace/diff/gen.ts
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

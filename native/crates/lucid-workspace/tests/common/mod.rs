@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "shared helpers: each test crate uses a subset")]
+#![expect(clippy::unwrap_used, unreachable_pub, reason = "test helpers")]
 
 use std::fs;
 use std::path::{Path, PathBuf};

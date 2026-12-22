@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Ports of desktop/workspace_setup.test.ts plus characterization tests (real temp dirs).
+#![expect(
+    missing_docs,
+    clippy::assert_is_empty,
+    clippy::fn_params_excessive_bools,
+    reason = "test file: lints not enforced on tests"
+)]
 mod common;
 
 use common::Tmp;

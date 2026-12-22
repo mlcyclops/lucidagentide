@@ -3,7 +3,7 @@
 
 //! JavaScript string, number and node:path (POSIX) semantics the ports need.
 
-/// ECMAScript WhiteSpace + LineTerminator (what `String.prototype.trim` strips). Not Rust's `char::is_whitespace`:
+/// ECMAScript `WhiteSpace` + `LineTerminator` (what `String.prototype.trim` strips). Not Rust's `char::is_whitespace`:
 /// that one strips U+0085 and keeps U+FEFF.
 pub(crate) fn is_js_ws(c: char) -> bool {
     matches!(
@@ -55,6 +55,11 @@ pub(crate) fn js_number(s: &str) -> f64 {
                     .and_then(|v| v.checked_add(u128::from(d)));
                 approx = approx * f64::from(radix) + f64::from(d);
             }
+            #[expect(
+                clippy::cast_precision_loss,
+                clippy::as_conversions,
+                reason = "JS rounds the exact integer to the nearest f64"
+            )]
             return exact.map_or(approx, |v| v as f64);
         }
     }

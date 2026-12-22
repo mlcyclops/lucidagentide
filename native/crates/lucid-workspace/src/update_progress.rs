@@ -1,32 +1,46 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Port of desktop/update_progress.ts (clock injected, as in TS).
+//! Port of desktop/update_progress.ts: weighted update progress bar with an ETA (clock injected, as in TS).
 
 use crate::js::{js_max, js_min, js_number_to_string, js_round};
 use serde::Serialize;
 
+/// Stage of an update, in the order the bar fills.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum UpdatePhase {
+    /// Downloading the update payload.
     Download,
+    /// Verifying the downloaded payload.
     Verify,
+    /// Installed and ready to restart.
     Ready,
 }
 
+/// Relative share of the bar each phase takes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Weights {
+    /// Weight of the download phase.
     pub download: f64,
+    /// Weight of the verify phase.
     pub verify: f64,
+    /// Weight of the ready phase.
     pub ready: f64,
 }
 
+/// What the UI shows after a progress report.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressView {
+    /// The phase that was reported.
     pub phase: UpdatePhase,
+    /// Overall fill, 0..=1, never moving backwards.
     pub fraction: f64,
+    /// Estimated milliseconds remaining, once the estimate is trusted.
     pub eta_ms: Option<f64>,
+    /// Human text for `eta_ms`.
     pub eta: Option<String>,
 }
 
@@ -42,6 +56,8 @@ const ALPHA: f64 = 0.3;
 /// At or above this share of CPU time busy, the estimate takes the slower rate.
 const BUSY: f64 = 0.75;
 
+/// Tracks a monotonic progress fraction and a smoothed rate for the ETA.
+#[derive(Debug)]
 pub struct UpdateProgress {
     weights: [f64; 3],
     fraction: f64,
@@ -52,11 +68,16 @@ pub struct UpdateProgress {
     start_ms: f64,
 }
 
-fn idx(p: UpdatePhase) -> usize {
-    p as usize
+const fn idx(p: UpdatePhase) -> usize {
+    match p {
+        UpdatePhase::Download => 0,
+        UpdatePhase::Verify => 1,
+        UpdatePhase::Ready => 2,
+    }
 }
 
 impl UpdateProgress {
+    /// Starts tracking with initial phase weights at clock time `start_ms`.
     pub fn new(weights: Weights, start_ms: f64) -> Self {
         Self {
             weights: [weights.download, weights.verify, weights.ready],
@@ -130,7 +151,7 @@ impl UpdateProgress {
     }
 }
 
-/// "under a minute" below 60_000 ms, else "about N min" (JS Math.round).
+/// "under a minute" below `60_000` ms, else "about N min" (JS Math.round).
 pub fn eta_text(ms: f64) -> String {
     if ms < 60_000.0 {
         "under a minute".to_string()
@@ -139,16 +160,27 @@ pub fn eta_text(ms: f64) -> String {
     }
 }
 
+/// Cumulative CPU time counters for one CPU, as from `os.cpus()`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CpuTimes {
+    /// Time in user mode.
     pub user: f64,
+    /// Time in niced user mode.
     pub nice: f64,
+    /// Time in kernel mode.
     pub sys: f64,
+    /// Idle time.
     pub idle: f64,
+    /// Time servicing interrupts.
     pub irq: f64,
 }
 
 /// Mean busy share across the next-list's CPUs, 0..=1; a CPU missing from prev counts 0 busy but still divides.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::as_conversions,
+    reason = "JS parity: array length as a Number; CPU counts are far below 2^52"
+)]
 pub fn cpu_busy(prev: &[CpuTimes], next: &[CpuTimes]) -> f64 {
     if next.is_empty() {
         return 0.0;
