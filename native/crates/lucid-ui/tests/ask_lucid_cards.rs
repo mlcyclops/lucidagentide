@@ -275,6 +275,21 @@ fn dismiss_removes_the_card() {
 }
 
 #[test]
+fn a_second_enter_does_not_dismiss_the_next_card() {
+    let mut h = panel(Fake::new("with_actions"), theme::lucid_dark(), WIDE);
+    h.query_all_by_role_and_label(Role::Button, "Dismiss")
+        .next()
+        .expect("Dismiss")
+        .focus();
+    h.run();
+    for _ in 0..2 {
+        h.key_press(egui::Key::Enter);
+        h.run();
+    }
+    assert_eq!(count(&h, "Dismiss"), 2, "one card is gone");
+}
+
+#[test]
 fn spawn_confirm_stages_the_first_prompt_and_opens_fleet() {
     let fake = Fake::new("with_actions")
         .data("/api/workspace", &json!({"current": "/w"}))
