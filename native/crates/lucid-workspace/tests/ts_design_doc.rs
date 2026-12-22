@@ -92,6 +92,7 @@ fn char_design_doc_trim_follows_js_whitespace() {
     assert!(design_invariants_block(Some("\u{85}")).contains('\u{85}'));
 }
 
+#[cfg(not(windows))]
 #[test]
 fn char_design_doc_path_normalizes_like_posix_join() {
     assert_eq!(design_doc_path("/work/proj/"), "/work/proj/DESIGN.md");

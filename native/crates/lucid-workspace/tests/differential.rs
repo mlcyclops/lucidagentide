@@ -93,6 +93,8 @@ fn to<T: Serialize>(t: &T) -> Value {
 
 // ---------- design_doc ----------
 
+// The fixtures are generated on POSIX; the win32 join is pinned by the unit test in design_doc.rs.
+#[cfg(not(windows))]
 #[test]
 fn diff_design_doc_design_doc_path() {
     check("design_doc", "design_doc_path", 10, |i| {
@@ -134,12 +136,39 @@ fn build(tree: &Value) -> (Tmp, PathBuf) {
     (t, root)
 }
 
-/// Serialize, swap the temp root for <ROOT>, parse back.
+/// Replace `from` with `to` in every string of a parsed value. Done after parsing because a Windows
+/// path is escaped inside JSON text. Toward `<ROOT>`, separators follow the POSIX-made fixtures.
+fn swap_root(v: &mut Value, from: &str, to: &str) {
+    match v {
+        Value::String(s) if s.contains(from) => {
+            *s = s.replace(from, to);
+            if to == "<ROOT>" {
+                *s = s.replace('\\', "/");
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(|x| swap_root(x, from, to)),
+        Value::Object(o) => o.values_mut().for_each(|x| swap_root(x, from, to)),
+        _ => {}
+    }
+}
+
+/// Serialize and swap the temp root for <ROOT>.
 fn scrub<T: Serialize>(v: &T, root: &Path) -> Value {
-    let s = serde_json::to_string(v)
-        .unwrap()
-        .replace(root.to_str().unwrap(), "<ROOT>");
-    serde_json::from_str(&s).unwrap()
+    let mut v = to(v);
+    swap_root(&mut v, root.to_str().unwrap(), "<ROOT>");
+    v
+}
+
+/// A persisted file's text with the temp root swapped for <ROOT>.
+fn scrub_text(text: &str, root: &Path) -> Value {
+    scrub(&serde_json::from_str::<Value>(text).unwrap(), root)
+}
+
+/// TS-written fixture text with <ROOT> swapped for a real root.
+fn at_root(text: &str, root: &Path) -> String {
+    let mut v: Value = serde_json::from_str(text).unwrap();
+    swap_root(&mut v, "<ROOT>", root.to_str().unwrap());
+    v.to_string()
 }
 
 fn canon(mut g: Value) -> Value {
@@ -239,9 +268,7 @@ fn code_graph_cases() -> (Vec<String>, usize) {
         );
         let persisted: Value = std::fs::read_to_string(root.join(".omp/codegraph.json"))
             .ok()
-            .map_or(Value::Null, |s| {
-                serde_json::from_str(&s.replace(root.to_str().unwrap(), "<ROOT>")).unwrap()
-            });
+            .map_or(Value::Null, |s| scrub_text(&s, &root));
         cmp_field(
             &mut bad,
             name,
@@ -267,10 +294,7 @@ fn code_graph_cases() -> (Vec<String>, usize) {
         if let Some(text) = c["persistedText"].as_str() {
             let t2 = Tmp::new("diffload");
             let r2 = t2.path();
-            t2.write(
-                ".omp/codegraph.json",
-                &text.replace("<ROOT>", r2.to_str().unwrap()),
-            );
+            t2.write(".omp/codegraph.json", &at_root(text, r2));
             cmp_field(
                 &mut bad,
                 name,
@@ -348,9 +372,9 @@ fn diff_symbol_graph_build_ingest_load() {
             )),
         );
         let path = root.join(".omp/codegraph-symbol.json");
-        let persisted = std::fs::read_to_string(&path).ok().map(|s| {
-            canon(serde_json::from_str(&s.replace(root.to_str().unwrap(), "<ROOT>")).unwrap())
-        });
+        let persisted = std::fs::read_to_string(&path)
+            .ok()
+            .map(|s| canon(scrub_text(&s, &root)));
         let want = c["persistedText"]
             .as_str()
             .map(|s| canon(serde_json::from_str(s).unwrap()));
@@ -370,10 +394,7 @@ fn diff_symbol_graph_build_ingest_load() {
         );
         if let Some(text) = c["persistedText"].as_str() {
             let t2 = Tmp::new("diffsym");
-            t2.write(
-                ".omp/codegraph-symbol.json",
-                &text.replace("<ROOT>", t2.path().to_str().unwrap()),
-            );
+            t2.write(".omp/codegraph-symbol.json", &at_root(text, t2.path()));
             cmp_field(
                 &mut bad,
                 name,

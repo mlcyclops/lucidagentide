@@ -170,7 +170,7 @@ pub fn refused_config_key<'a>(keys: &[&'a str]) -> Option<&'a str> {
 }
 
 /// node `path.win32`, hand-written (byte indices are safe: every boundary is an ASCII separator, dot or colon).
-mod w {
+pub(crate) mod w {
     fn sep(c: u8) -> bool {
         c == b'/' || c == b'\\'
     }
@@ -342,7 +342,7 @@ mod w {
         }
     }
 
-    pub(super) fn join(args: &[&str]) -> String {
+    pub(crate) fn join(args: &[&str]) -> String {
         let mut joined: Option<String> = None;
         let mut first_part = "";
         for a in args.iter().filter(|a| !a.is_empty()) {

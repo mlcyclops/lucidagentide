@@ -1,8 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Port of desktop/design_doc.ts (POSIX path semantics for join).
+// Port of desktop/design_doc.ts (join follows the host, as node:path does).
 
+use crate::git_broker::w;
 use crate::js::{js_trim, posix_join};
 
 /// File name of the design invariants document.
@@ -10,9 +11,10 @@ pub const DESIGN_DOC_NAME: &str = "DESIGN.md";
 /// Clip length for the design block, in UTF-16 code units as in TS.
 pub const MAX_DESIGN_CHARS: usize = 12_000;
 
-/// node:path join(workspaceDir, "DESIGN.md") (normalizing, POSIX).
+/// The host's node:path join(workspaceDir, "DESIGN.md"): win32 on Windows (keeps UNC shares), else POSIX.
 pub fn design_doc_path(workspace_dir: &str) -> String {
-    posix_join(&[workspace_dir, DESIGN_DOC_NAME])
+    let join: fn(&[&str]) -> String = if cfg!(windows) { w::join } else { posix_join };
+    join(&[workspace_dir, DESIGN_DOC_NAME])
 }
 
 /// /(^|[\\/])DESIGN.md$/i with the TS quirk kept: the name is interpolated unescaped, so the "." matches any
@@ -50,4 +52,18 @@ pub fn design_invariants_block(design_md: Option<&str>) -> String {
     format!(
         "<design-invariants>\nThis project has DESIGN.md invariants. Honor them in ALL UI / design / styling work \u{2014} layout, spacing, color, typography, components, copy tone, and accessibility. If a request would conflict with them, say so and propose an option that fits rather than silently violating them.\n\n{clipped}\n</design-invariants>"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::w;
+
+    #[test]
+    fn windows_join_keeps_unc_share_and_uses_backslashes() {
+        assert_eq!(
+            w::join(&["//server/share/ws", "DESIGN.md"]),
+            r"\\server\share\ws\DESIGN.md"
+        );
+        assert_eq!(w::join(&[r"C:\work", "DESIGN.md"]), r"C:\work\DESIGN.md");
+    }
 }
