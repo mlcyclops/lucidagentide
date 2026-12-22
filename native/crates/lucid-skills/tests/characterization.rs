@@ -1,8 +1,8 @@
 //! Characterization tests for the modules the TS tree has no tests for (`guides_manifest`, plugins/mcp, plugins/ports).
 
+use lucid_base::url_policy::{PLUGIN_PORT_MAX, PLUGIN_PORT_MIN, plugin_origin};
 use lucid_skills::guides_manifest::{GUIDE_FILES, guide_file};
 use lucid_skills::mcp::{EnvVar, PluginMcpRegistry, PluginMcpServer};
-use lucid_skills::ports::{PLUGIN_PORT_MAX, PLUGIN_PORT_MIN, plugin_origin};
 
 // ---- guides_manifest ----
 

@@ -9,7 +9,7 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-use super::url_policy::external_http_url;
+use lucid_base::url_policy::external_http_url;
 
 /// The OS opener (Electron `shell.openExternal`, `shell.openPath`, `shell.showItemInFolder`).
 pub trait Opener {

@@ -2345,6 +2345,7 @@ name = "lucid-base"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -2448,6 +2449,7 @@ name = "lucid-skills"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
+ "lucid-base",
  "regex",
  "serde_json",
  "url",
@@ -2462,6 +2464,7 @@ dependencies = [
  "jiff",
  "lucid-api",
  "lucid-audio",
+ "lucid-base",
  "lucid-scene",
  "lucid-skills",
  "lucid-ui-kit",
