@@ -650,7 +650,7 @@ pub struct SecretRequest {
 /// The envelope of `GET /api/secret/pending`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct PendingSecrets {
-    requests: Vec<SecretRequest>,
+    requests: Vec<Value>,
 }
 
 /// Stored metadata after a secret landed in the vault (`SecretStoredView`). Never the value.
@@ -685,15 +685,6 @@ pub enum SecretCallResult {
         /// The refusal code.
         code: String,
     },
-}
-
-/// The engine's answer to a secret-dialog POST: `{ ok, data }` on success, else `{ ok: false, error, code }`.
-#[derive(Debug, Deserialize)]
-struct SecretReply {
-    ok: Option<bool>,
-    data: Option<SecretStored>,
-    error: Option<String>,
-    code: Option<String>,
 }
 
 /// The answer to "Do you keep another secrets manager or vault?" (`SecretManagerAnswer`).
@@ -767,6 +758,11 @@ fn body(v: Value) -> Value {
         Value::Object(m) => Value::Object(m.into_iter().filter(|(_, v)| !v.is_null()).collect()),
         other => other,
     }
+}
+
+/// An enum as its wire value. `json!` would panic on a `skip_serializing` variant (`Unknown`); this errors instead.
+fn wire(v: impl Serialize) -> Result<Value, ApiError> {
+    serde_json::to_value(v).map_err(ApiError::Decode)
 }
 
 /// `engineeringBrief` options.
@@ -874,6 +870,7 @@ impl Client {
         &self,
         mode: GrantMode,
     ) -> Result<Option<GrantAddOutcome>, ApiError> {
+        let mode = wire(mode)?;
         self.post_data("/api/security/sandbox-grant/add", &json!({ "mode": mode }))
             .await
     }
@@ -1091,6 +1088,7 @@ impl Client {
         kind: ReportKind,
         rel: &str,
     ) -> Result<Option<ReportMove>, ApiError> {
+        let kind = wire(kind)?;
         self.post_data(
             &format!("/api/report/{verb}"),
             &json!({ "kind": kind, "rel": rel }),
@@ -1110,6 +1108,7 @@ impl Client {
         scope: &str,
         archived: Option<bool>,
     ) -> Result<Option<ReportToKgOutcome>, ApiError> {
+        let kind = wire(kind)?;
         self.post_data(
             "/api/report/to-kg",
             &body(json!({ "kind": kind, "rel": rel, "scope": scope, "archived": archived })),
@@ -1185,7 +1184,12 @@ impl Client {
         Ok(self
             .get_data::<PendingSecrets>("/api/secret/pending")
             .await?
-            .map(|p| p.requests)
+            .map(|p| {
+                p.requests
+                    .into_iter()
+                    .filter_map(|r| serde_json::from_value(r).ok())
+                    .collect()
+            })
             .unwrap_or_default())
     }
 
@@ -1226,24 +1230,41 @@ impl Client {
         Ok(self
             .post_data::<Value>("/api/secret/cancel", &json!({ "id": id }))
             .await?
-            .is_some())
+            .is_some_and(|d| d["cancelled"] == true))
     }
 
     /// Open the user-only fallback text file for a request (`secretFallback`).
     ///
     /// # Errors
     ///
-    /// As [`Client::post_data`].
+    /// [`ApiError::Refused`] with the engine's words (whatever the status) when no path came back;
+    /// [`ApiError::Transport`] or [`ApiError::Decode`] when there is no JSON answer.
     pub async fn secret_fallback(
         &self,
         id: &str,
         confirm_replace: Replace,
-    ) -> Result<Option<SecretFallbackFile>, ApiError> {
-        self.post_data(
-            "/api/secret/fallback",
-            &json!({ "id": id, "confirmReplace": confirm_replace.confirmed() }),
-        )
-        .await
+    ) -> Result<SecretFallbackFile, ApiError> {
+        let res = self
+            .post(
+                "/api/secret/fallback",
+                &json!({ "id": id, "confirmReplace": confirm_replace.confirmed() }),
+            )?
+            .send()
+            .await
+            .map_err(ApiError::from_reqwest)?;
+        let bytes = res.bytes().await.map_err(ApiError::from_reqwest)?;
+        let j: Value = serde_json::from_slice(&bytes).map_err(ApiError::Decode)?;
+        match j["data"]["path"].as_str() {
+            Some(path) if !path.is_empty() => Ok(SecretFallbackFile {
+                path: path.to_owned(),
+            }),
+            _ => Err(ApiError::Refused(
+                j["error"]
+                    .as_str()
+                    .unwrap_or("the text file could not be prepared")
+                    .to_owned(),
+            )),
+        }
     }
 
     /// Wait until the fallback file was read and wiped, then store it (`secretFallbackWait`).
@@ -1279,32 +1300,51 @@ impl Client {
         .await
     }
 
-    /// Call a vault route and read its own `{ ok, data, error }` envelope (`vaultDest`). Transport failure answers
-    /// `ok: false` with the bridge's wording, as the bridge does.
+    /// Call a vault route and read its own `{ ok, data, error }` envelope (`vaultDest`), whatever the status. A body
+    /// without `ok` answers `the engine answered HTTP <status>`; only a transport failure answers "the engine did not
+    /// answer". `data` that is not a `T` is dropped; on an `ok` reply `error` then says so.
     pub async fn vault_dest<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
         body: Option<&Value>,
     ) -> VaultEnvelope<T> {
-        let res = match body {
-            Some(b) => self.post(path, b).map(reqwest::RequestBuilder::send),
-            None => Ok(self.get(path).send()),
+        const NO_ANSWER: &str = "the engine did not answer";
+        let rb = match body {
+            Some(b) => self.post(path, b),
+            None => Ok(self.get(path)),
         };
-        let Ok(send) = res else {
-            return VaultEnvelope::failed("the engine did not answer");
+        let Ok(rb) = rb else {
+            return VaultEnvelope::failed(NO_ANSWER);
         };
-        let Ok(res) = send.await else {
-            return VaultEnvelope::failed("the engine did not answer");
+        let Ok(res) = rb.send().await else {
+            return VaultEnvelope::failed(NO_ANSWER);
         };
-        let Ok(bytes) = res.bytes().await else {
-            return VaultEnvelope::failed("the engine did not answer");
+        let status = res.status().as_u16();
+        let mut envelope = match res.bytes().await.map(|b| serde_json::from_slice(&b)) {
+            Ok(Ok(Value::Object(m))) if m.contains_key("ok") => m,
+            _ => return VaultEnvelope::failed(&format!("the engine answered HTTP {status}")),
         };
-        serde_json::from_slice(&bytes)
-            .unwrap_or_else(|_| VaultEnvelope::failed("the engine did not answer"))
+        let ok = envelope.get("ok") == Some(&Value::Bool(true));
+        let mut error = match envelope.remove("error") {
+            Some(Value::String(e)) => Some(e),
+            _ => None,
+        };
+        let data = match envelope
+            .remove("data")
+            .map(serde_json::from_value::<Option<T>>)
+        {
+            Some(Ok(data)) => data,
+            Some(Err(_)) if ok => {
+                error = Some("the engine sent data that is not the expected shape".to_owned());
+                None
+            }
+            _ => None,
+        };
+        VaultEnvelope { ok, data, error }
     }
 
     /// POST a secret-dialog route and map its answer to [`SecretCallResult`]. The dialog never sees a transport
-    /// error as an exception: an unreachable engine is a refusal with code `unreachable`.
+    /// error as an exception: no JSON answer is a refusal with code `unreachable`, as in the bridge.
     async fn secret_store(&self, path: &str, body: &Value) -> SecretCallResult {
         const UNREACHABLE: &str = "the LUCID engine could not be reached";
         let Ok(rb) = self.post(path, body) else {
@@ -1313,23 +1353,25 @@ impl Client {
         let Ok(res) = rb.send().await else {
             return refused(UNREACHABLE, "unreachable");
         };
+        let status = res.status().as_u16();
         let Ok(bytes) = res.bytes().await else {
             return refused(UNREACHABLE, "unreachable");
         };
-        match serde_json::from_slice::<SecretReply>(&bytes) {
-            Ok(SecretReply {
-                ok: Some(true),
-                data: Some(stored),
-                ..
-            }) => SecretCallResult::Stored(stored),
-            Ok(SecretReply { error, code, .. }) => SecretCallResult::Refused {
-                error: error.unwrap_or_else(|| "the engine refused the call".to_owned()),
-                code: code.unwrap_or_else(|| "refused".to_owned()),
-            },
-            Err(_) => refused(
-                "the engine sent a body that is not the expected JSON",
-                "refused",
-            ),
+        let Ok(mut j) = serde_json::from_slice::<Value>(&bytes) else {
+            return refused(UNREACHABLE, "unreachable");
+        };
+        if j["ok"] == true
+            && let Ok(stored) = SecretStored::deserialize(&j["data"])
+        {
+            return SecretCallResult::Stored(stored);
+        }
+        let mut text = |key: &str| match j.get_mut(key).map(Value::take) {
+            Some(Value::String(s)) => Some(s),
+            _ => None,
+        };
+        SecretCallResult::Refused {
+            error: text("error").unwrap_or_else(|| format!("the engine answered {status}")),
+            code: text("code").unwrap_or_else(|| "refused".to_owned()),
         }
     }
 }
