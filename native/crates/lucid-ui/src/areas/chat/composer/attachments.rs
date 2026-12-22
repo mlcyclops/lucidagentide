@@ -9,7 +9,7 @@
 
 use std::fmt;
 
-use super::super::images::{base64_bytes, parse_image_data_url};
+use crate::areas::chat::images::{base64_bytes, parse_image_data_url};
 
 /// One staged image.
 #[derive(Debug, Clone, PartialEq, Eq)]
