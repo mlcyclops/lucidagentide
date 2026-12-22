@@ -567,12 +567,11 @@ fn module_head(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &mut
                 if !resp.has_focus() && !resp.lost_focus() && ui.memory(|m| m.focused().is_none()) {
                     resp.request_focus();
                 }
-                if resp.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-                {
-                    ev.rename_done = Some(false);
-                } else if resp.lost_focus() {
-                    // Enter and blur both save.
-                    ev.rename_done = Some(true);
+                if resp.lost_focus() {
+                    // Enter and blur save; Escape (egui turns it into a focus loss before any
+                    // widget runs) discards.
+                    let esc = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                    ev.rename_done = Some(!esc);
                 }
             } else {
                 ui.add(Label::new(RichText::new(h.name).strong()).truncate());
@@ -749,6 +748,7 @@ fn module(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect
         s.commit(ui.ctx(), next);
     }
     let locked = md.rename.is_some() || md.confirm_remove;
+    let entered = md.entered;
     s.module = Some(md);
     if let Some(k) = ev.act {
         s.activate(ctx, k);
@@ -759,11 +759,24 @@ fn module(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect
         s.focus = Some(agent.id);
     } else if outside {
         s.module = None;
-    } else if locked || ptr.is_some_and(|q| pop.contains(q) || anchor.contains(q)) {
+    } else if ptr.is_some_and(|q| pop.contains(q) || anchor.contains(q)) {
+        s.away_since = None;
+        if let Some(m) = &mut s.module {
+            m.entered = true;
+        }
+    } else if locked || !entered || focus_inside(ui, pop) {
         s.away_since = None;
     } else {
         grace(ui, s, now);
     }
+}
+
+/// Keyboard focus is on a widget inside the module (TS: `pop.contains(document.activeElement)`).
+fn focus_inside(ui: &Ui, pop: Rect) -> bool {
+    let ctx = ui.ctx();
+    ctx.memory(egui::Memory::focused)
+        .and_then(|f| ctx.read_response(f))
+        .is_some_and(|r| pop.contains_rect(r.rect))
 }
 
 /// Hover grace: once the pointer is outside the tile and the module, it closes after 260 ms.
