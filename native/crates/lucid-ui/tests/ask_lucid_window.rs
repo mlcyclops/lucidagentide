@@ -402,6 +402,23 @@ fn pill_shows_working_then_unread_and_open_clears_it() {
 }
 
 #[test]
+fn opening_into_the_pill_clears_the_dot_for_good() {
+    let mut h = harness(Fake::default());
+    ask(&mut h, "Hello");
+    click(&mut h, Role::Button, "Minimize");
+    h.state().engine.release(&golden("answered"));
+    h.run();
+    assert!(h.state().panel.pill_unread(), "dot on");
+    toggle_key(&mut h);
+    toggle_key(&mut h);
+    assert!(state(&h).minimized, "opened straight into the pill");
+    assert!(
+        !h.state().panel.pill_unread(),
+        "open cleared the dot and it stays off"
+    );
+}
+
+#[test]
 fn figure_states_follow_the_question() {
     let mut h = harness(Fake::default());
     h.get_by_role_and_label(Role::Image, "Lucid: idle");

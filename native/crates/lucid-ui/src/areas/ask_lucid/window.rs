@@ -180,8 +180,10 @@ impl AskLucid {
     pub fn open_dock(&mut self, ctx: &AreaCtx<'_>) {
         self.window.open = true;
         self.window.dot = false;
-        if !self.dock_minimized() {
-            self.open();
+        // `open` clears the panel's unread flag too; a dock that opens into its pill stays hidden.
+        self.open();
+        if self.dock_minimized() {
+            self.close();
         }
         warm(ctx);
     }
