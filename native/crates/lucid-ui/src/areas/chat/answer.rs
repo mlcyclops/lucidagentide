@@ -138,7 +138,7 @@ pub struct ChipCode {
 }
 
 /// Chip category; drives icon and accent.
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChipKind {
     /// Read a file.
@@ -299,7 +299,7 @@ pub(crate) fn collapse_ws(s: &str) -> String {
 
 /// Whether a tool call ran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 pub enum ToolOutcome {
     /// It ran.
     Ran,
@@ -348,7 +348,7 @@ pub struct ToolMark<T> {
 
 /// One ordered piece of a settled turn.
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 pub enum TurnPart<T> {
     /// Answer prose (trimmed markdown).
     Prose(String),
