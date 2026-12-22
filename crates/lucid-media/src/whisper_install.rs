@@ -79,19 +79,23 @@ pub const OFFERED_TIERS: [WhisperTier; 3] =
 
 /// TS `WHISPER_MODELS[tier]`.
 pub fn whisper_model(tier: WhisperTier) -> &'static WhisperModel {
-    let _ = tier;
-    todo!()
+    WHISPER_MODELS
+        .iter()
+        .find(|m| m.tier == tier)
+        .expect("catalog covers every tier")
 }
 
 pub fn is_offered_tier(tier: WhisperTier) -> bool {
-    let _ = tier;
-    todo!()
+    OFFERED_TIERS.contains(&tier)
 }
 
 /// The capability recommendation clamped to the offered set.
 pub fn offered_recommendation(caps: &WhisperCapability) -> Option<WhisperTier> {
-    let _ = caps;
-    todo!()
+    let offered = || caps.tiers.iter().filter(|t| is_offered_tier(t.tier));
+    if let Some(t) = offered().rfind(|t| t.comfortable) {
+        return Some(t.tier);
+    }
+    offered().find(|t| t.runnable).map(|t| t.tier)
 }
 
 /// TS `InstallPlan` (the `ok: true` arm). Serializes without the `ok` tag.
@@ -121,8 +125,38 @@ pub fn plan_whisper_install(
     caps: &WhisperCapability,
     opts: &InstallOpts<'_>,
 ) -> Result<InstallPlan, InstallBlocked> {
-    let _ = (caps, opts);
-    todo!()
+    if !caps.capable {
+        return Err(InstallBlocked {
+            reason: "This machine can't run on-device Whisper (needs ~2GB+ free RAM).".to_string(),
+        });
+    }
+    let tier = opts.tier.unwrap_or(DEFAULT_WHISPER_TIER);
+    let name = tier.as_str();
+    if !is_offered_tier(tier) {
+        return Err(InstallBlocked {
+            reason: format!(
+                "The {name} model is no longer offered (slow and unstable through the local whisper server) - use tiny, base, or small."
+            ),
+        });
+    }
+    let cap = caps.tiers.iter().find(|t| t.tier == tier);
+    match cap {
+        Some(c) if c.runnable => {}
+        _ => {
+            let why = cap.map_or("insufficient resources", |c| c.reason.as_str());
+            return Err(InstallBlocked {
+                reason: format!("The {name} model won't run here: {why}."),
+            });
+        }
+    }
+    let model = whisper_model(tier);
+    Ok(InstallPlan {
+        tier,
+        model,
+        already_installed: opts
+            .present_models
+            .is_some_and(|s| s.contains(model.file_name)),
+    })
 }
 
 /// Capability + plan in one call.
@@ -130,20 +164,24 @@ pub fn plan_from_specs(
     specs: &MachineSpecs,
     opts: &InstallOpts<'_>,
 ) -> Result<InstallPlan, InstallBlocked> {
-    let _ = (specs, opts);
-    todo!()
+    plan_whisper_install(&crate::whisper_capability::whisper_capability(specs), opts)
 }
 
 /// OpenAI-compatible base URL of the managed server (no trailing `/v1`).
 pub fn whisper_serve_url(port: u16) -> String {
-    let _ = port;
-    todo!()
+    format!("http://127.0.0.1:{port}")
 }
 
 /// Spawn argv for whisper-server (binary path prepended by the manager).
 pub fn whisper_server_args(model_path: &str, port: u16) -> Vec<String> {
-    let _ = (model_path, port);
-    todo!()
+    vec![
+        "-m".to_string(),
+        model_path.to_string(),
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+        "--port".to_string(),
+        port.to_string(),
+    ]
 }
 
 /// Result of [`looks_like_whisper_model`] (TS `{ ok, reason? }`).
@@ -156,11 +194,26 @@ pub struct ModelCheck {
 
 /// Fail-closed integrity check for a downloaded weights file: shape + size gate, not a checksum.
 pub fn looks_like_whisper_model(head: &[u8], size_bytes: u64, expected_mb: f64) -> ModelCheck {
-    let _ = (head, size_bytes, expected_mb);
-    todo!()
+    let floor = f64::max(1_000_000.0, (expected_mb * 1024.0 * 1024.0 * 0.5).floor());
+    if (size_bytes as f64) < floor {
+        return ModelCheck {
+            ok: false,
+            reason: Some("download is far smaller than expected (incomplete or an error page)"),
+        };
+    }
+    if matches!(head.first(), Some(0x3c | 0x7b)) {
+        return ModelCheck {
+            ok: false,
+            reason: Some("the download looks like an HTML/JSON error page, not model weights"),
+        };
+    }
+    ModelCheck {
+        ok: true,
+        reason: None,
+    }
 }
 
 /// Every model filename in the catalog, in tier order.
 pub fn whisper_model_file_names() -> Vec<&'static str> {
-    todo!()
+    WHISPER_MODELS.iter().map(|m| m.file_name).collect()
 }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -123,43 +123,122 @@ pub const TRACK_MIME: [(&str, &str); 7] = [
 pub const MAX_TRACK_BYTES: u64 = 200 * 1024 * 1024;
 
 pub fn library_dir(base: &str) -> String {
-    let _ = base;
-    todo!()
+    join(&[base, "library"])
 }
 
 pub fn library_ledger(base: &str) -> String {
-    let _ = base;
-    todo!()
+    join(&[&library_dir(base), "tracks.jsonl"])
 }
 
 pub fn library_audio_dir(base: &str) -> String {
-    let _ = base;
-    todo!()
+    join(&[&library_dir(base), "audio"])
 }
 
 /// Tags are lowercase, trimmed, deduped, and bounded (12 tags, 40 UTF-16 units each).
 /// Takes untyped JSON like TS `raw: unknown`: a non-array yields `[]`, non-string items are skipped.
 pub fn normalize_tags(raw: &Value) -> Vec<String> {
-    let _ = raw;
-    todo!()
+    match raw {
+        Value::Array(items) => normalize_strs(items.iter().map(Value::as_str)),
+        _ => Vec::new(),
+    }
 }
 
 /// Extension of a picked file, lowercased and without the dot; "" when it has none.
 pub fn extension_of(path: &str) -> String {
-    let _ = path;
-    todo!()
+    let norm = path.replace('\\', "/");
+    let base = norm.rsplit('/').next().unwrap_or("");
+    match base.rfind('.') {
+        Some(dot) if dot > 0 => base[dot + 1..].to_lowercase(),
+        _ => String::new(),
+    }
 }
 
 /// Fold the append-only ledger into the live library. Newest first.
 pub fn fold_library(jsonl: &str) -> Vec<CreatorTrack> {
-    let _ = jsonl;
-    todo!()
+    let mut by_id: Vec<CreatorTrack> = Vec::new();
+    for line in jsonl.split('\n') {
+        let raw = line.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        let Some(op) = rec.get("op").and_then(Value::as_str) else {
+            continue;
+        };
+        let id = rec.get("id").and_then(Value::as_str);
+        if op == "add"
+            && let Some(track) = rec.get("track")
+            && track.get("id").is_some_and(Value::is_string)
+        {
+            let Ok(mut track) = serde_json::from_value::<CreatorTrack>(track.clone()) else {
+                continue;
+            };
+            track.tags = normalize_strs(track.tags.iter().map(|t| Some(t.as_str())));
+            match by_id.iter_mut().find(|t| t.id == track.id) {
+                Some(slot) => *slot = track,
+                None => by_id.push(track),
+            }
+            continue;
+        }
+        if op == "remove"
+            && let Some(id) = id
+        {
+            by_id.retain(|t| t.id != id);
+            continue;
+        }
+        if op == "update"
+            && let Some(id) = id
+            && let Some(patch) = rec.get("patch").filter(|p| js_truthy(p))
+        {
+            let Some(cur) = by_id.iter_mut().find(|t| t.id == id) else {
+                continue;
+            };
+            let Ok(patch) = serde_json::from_value::<TrackPatch>(patch.clone()) else {
+                continue;
+            };
+            let at = rec
+                .get("at")
+                .and_then(Value::as_f64)
+                .map_or(cur.updated_at, |n| n as i64);
+            *cur = apply_patch(cur, &patch, at);
+        }
+    }
+    by_id.sort_by_key(|t| std::cmp::Reverse(t.created_at));
+    by_id
 }
 
 /// Only the editable fields move, each clamped.
 pub fn apply_patch(track: &CreatorTrack, patch: &TrackPatch, at: i64) -> CreatorTrack {
-    let _ = (track, patch, at);
-    todo!()
+    let rating = match patch.rating {
+        Some(None) => None,
+        Some(Some(n)) if n.is_finite() => Some((n + 0.5).floor().clamp(1.0, 5.0)),
+        _ => track.rating,
+    };
+    let mut out = track.clone();
+    if let Some(t) = &patch.title {
+        let t = slice_utf16(t, 200);
+        let t = js_trim(&t);
+        if !t.is_empty() {
+            out.title = t.to_string();
+        }
+    }
+    if let Some(v) = &patch.prompt {
+        out.prompt = slice_utf16(v, 4000);
+    }
+    if let Some(v) = &patch.lyrics {
+        out.lyrics = slice_utf16(v, 20000);
+    }
+    if let Some(v) = &patch.tags {
+        out.tags = normalize_strs(v.iter().map(|t| Some(t.as_str())));
+    }
+    out.rating = rating;
+    if let Some(v) = &patch.review {
+        out.review = slice_utf16(v, 4000);
+    }
+    out.updated_at = at;
+    out
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -195,8 +274,90 @@ pub struct LibraryResult {
 
 /// Import a file into the library under a generated id.
 pub fn add_track(io: &mut impl LibraryIo, base: &str, input: &AddTrackInput) -> LibraryResult {
-    let _ = (io, base, input);
-    todo!()
+    let src = js_trim(&input.source_path);
+    if src.is_empty() {
+        return fail("Pick an audio file to add.");
+    }
+    let ext = extension_of(src);
+    let Some(mime) = TRACK_MIME.iter().find(|(e, _)| *e == ext).map(|(_, m)| *m) else {
+        let what = if ext.is_empty() {
+            "That file".to_string()
+        } else {
+            format!(".{ext}")
+        };
+        return fail(&format!(
+            "{what} is not an audio container LUCID takes (mp3, wav, flac, ogg, opus, m4a, aac)."
+        ));
+    };
+    if !io.exists(src) {
+        return fail("That file is not there any more.");
+    }
+    let origin = input.origin.unwrap_or(TrackOrigin::Local);
+    let kind = match input.kind {
+        Some(k @ (TrackKind::Remix | TrackKind::Reprompt)) => k,
+        _ => TrackKind::Original,
+    };
+    let parent_id = match kind {
+        TrackKind::Original => None,
+        _ => input.parent_id.clone().filter(|p| !p.is_empty()),
+    };
+    if kind != TrackKind::Original && parent_id.is_none() {
+        return fail("A remix or re-prompt needs the track it came from.");
+    }
+    let id = io.id();
+    let file = format!("{id}.{ext}");
+    let audio_dir = library_audio_dir(base);
+    io.ensure_dir(&audio_dir);
+    let dest = join(&[&audio_dir, &file]);
+    let Ok(bytes) = io.copy_in(src, &dest) else {
+        return fail("Could not copy that file into the library.");
+    };
+    if bytes > MAX_TRACK_BYTES {
+        // ponytail: TS lets a rollback throw escape; Rust ignores it and returns the same error.
+        let _ = io.remove_file(&dest);
+        return fail(&format!(
+            "That file is larger than the {} MB library limit.",
+            MAX_TRACK_BYTES / (1024 * 1024)
+        ));
+    }
+    let at = io.now();
+    let norm = src.replace('\\', "/");
+    let base_name = norm.rsplit('/').next().unwrap_or("");
+    let fallback = match base_name.rfind('.') {
+        Some(dot) if dot + 1 < base_name.len() => &base_name[..dot],
+        _ => base_name,
+    };
+    let title = slice_utf16(input.title.as_deref().unwrap_or(""), 200);
+    let title = js_trim(&title);
+    let track = CreatorTrack {
+        id,
+        title: if title.is_empty() { fallback } else { title }.to_string(),
+        origin,
+        file,
+        mime: mime.to_string(),
+        bytes,
+        created_at: at,
+        updated_at: at,
+        prompt: slice_utf16(input.prompt.as_deref().unwrap_or(""), 4000),
+        lyrics: slice_utf16(input.lyrics.as_deref().unwrap_or(""), 20000),
+        tags: input
+            .tags
+            .as_ref()
+            .map(|t| normalize_strs(t.iter().map(|s| Some(s.as_str()))))
+            .unwrap_or_default(),
+        rating: None,
+        review: String::new(),
+        parent_id,
+        kind,
+    };
+    let line = json!({ "op": "add", "at": at, "track": track });
+    io.append_line(&library_ledger(base), &line.to_string());
+    LibraryResult {
+        ok: true,
+        error: None,
+        track: Some(track),
+        tracks: None,
+    }
 }
 
 pub fn update_track(
@@ -205,13 +366,33 @@ pub fn update_track(
     id: &str,
     patch: &TrackPatch,
 ) -> LibraryResult {
-    let _ = (io, base, id, patch);
-    todo!()
+    let Some(cur) = find(io, base, id) else {
+        return fail("That track is not in the library.");
+    };
+    let at = io.now();
+    let line = json!({ "op": "update", "at": at, "id": id, "patch": patch });
+    io.append_line(&library_ledger(base), &line.to_string());
+    LibraryResult {
+        ok: true,
+        error: None,
+        track: Some(apply_patch(&cur, patch, at)),
+        tracks: None,
+    }
 }
 
 pub fn remove_track(io: &mut impl LibraryIo, base: &str, id: &str) -> LibraryResult {
-    let _ = (io, base, id);
-    todo!()
+    let Some(cur) = find(io, base, id) else {
+        return fail("That track is not in the library.");
+    };
+    let line = json!({ "op": "remove", "at": io.now(), "id": id });
+    io.append_line(&library_ledger(base), &line.to_string());
+    let _ = io.remove_file(&join(&[&library_audio_dir(base), &cur.file]));
+    LibraryResult {
+        ok: true,
+        error: None,
+        track: Some(cur),
+        tracks: None,
+    }
 }
 
 /// TS `{ ok; error?; audioB64?; mime?; title? }`.
@@ -231,14 +412,54 @@ pub struct TrackAudio {
 
 /// Playable bytes for one track, base64.
 pub fn track_audio(io: &mut impl LibraryIo, base: &str, id: &str) -> TrackAudio {
-    let _ = (io, base, id);
-    todo!()
+    let err = |e: &str| TrackAudio {
+        ok: false,
+        error: Some(e.to_string()),
+        audio_b64: None,
+        mime: None,
+        title: None,
+    };
+    let Some(cur) = find(io, base, id) else {
+        return err("That track is not in the library.");
+    };
+    let path = join(&[&library_audio_dir(base), &cur.file]);
+    if !io.exists(&path) {
+        return err("The audio file for that track is missing.");
+    }
+    match io.read_base64(&path) {
+        Ok(b64) => TrackAudio {
+            ok: true,
+            error: None,
+            audio_b64: Some(b64),
+            mime: Some(cur.mime),
+            title: Some(cur.title),
+        },
+        Err(_) => err("Could not read that track."),
+    }
 }
 
 /// Oldest ancestor first, ending at `id`. Cycle-safe and bounded to 20.
 pub fn lineage_of(tracks: &[CreatorTrack], id: &str) -> Vec<CreatorTrack> {
-    let _ = (tracks, id);
-    todo!()
+    let mut by_id: std::collections::HashMap<&str, &CreatorTrack> = Default::default();
+    for t in tracks {
+        by_id.insert(&t.id, t);
+    }
+    let mut chain: Vec<CreatorTrack> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut cur = by_id.get(id).copied();
+    while let Some(t) = cur {
+        if chain.len() >= 20 || !seen.insert(t.id.as_str()) {
+            break;
+        }
+        chain.push(t.clone());
+        cur = t
+            .parent_id
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .and_then(|p| by_id.get(p).copied());
+    }
+    chain.reverse();
+    chain
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -251,6 +472,126 @@ pub struct LibraryStats {
 }
 
 pub fn library_stats(tracks: &[CreatorTrack]) -> LibraryStats {
-    let _ = tracks;
-    todo!()
+    let mut st = LibraryStats {
+        tracks: tracks.len(),
+        remixes: 0,
+        reviewed: 0,
+        bytes: 0,
+        origins: BTreeMap::new(),
+    };
+    for t in tracks {
+        let key = json!(t.origin).as_str().unwrap_or("").to_string();
+        *st.origins.entry(key).or_insert(0) += 1;
+        if t.kind != TrackKind::Original {
+            st.remixes += 1;
+        }
+        if !js_trim(&t.review).is_empty() || t.rating.is_some() {
+            st.reviewed += 1;
+        }
+        st.bytes += t.bytes;
+    }
+    st
+}
+
+/// TS `parts.join("/")` then collapse runs of `/`.
+fn join(parts: &[&str]) -> String {
+    let joined = parts.join("/");
+    let mut out = String::with_capacity(joined.len());
+    for c in joined.chars() {
+        if c == '/' && out.ends_with('/') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// JS `s.slice(0, max)` in UTF-16 units; a surrogate pair split at the boundary drops its dangling half.
+fn slice_utf16(s: &str, max: usize) -> String {
+    let mut n = 0;
+    for (i, c) in s.char_indices() {
+        n += c.len_utf16();
+        if n > max {
+            return s[..i].to_string();
+        }
+    }
+    s.to_string()
+}
+
+/// JS `\s` / `trim` whitespace set (includes U+FEFF, excludes U+0085).
+fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+    )
+}
+
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(is_js_ws)
+}
+
+fn js_truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+/// Core of `normalizeTags`; `None` items (non-strings) normalize to "" and are skipped.
+fn normalize_strs<'a>(items: impl Iterator<Item = Option<&'a str>>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in items {
+        let v = match t {
+            Some(t) => {
+                let lower = js_trim(t).to_lowercase();
+                let mut collapsed = String::with_capacity(lower.len());
+                let mut in_ws = false;
+                for c in lower.chars() {
+                    if is_js_ws(c) {
+                        if !in_ws {
+                            collapsed.push(' ');
+                        }
+                        in_ws = true;
+                    } else {
+                        collapsed.push(c);
+                        in_ws = false;
+                    }
+                }
+                slice_utf16(&collapsed, 40)
+            }
+            None => String::new(),
+        };
+        if !v.is_empty() && !out.contains(&v) {
+            out.push(v);
+        }
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
+}
+
+fn fail(e: &str) -> LibraryResult {
+    LibraryResult {
+        ok: false,
+        error: Some(e.to_string()),
+        track: None,
+        tracks: None,
+    }
+}
+
+fn find(io: &mut impl LibraryIo, base: &str, id: &str) -> Option<CreatorTrack> {
+    fold_library(&io.read_text(&library_ledger(base)))
+        .into_iter()
+        .find(|t| t.id == id)
 }

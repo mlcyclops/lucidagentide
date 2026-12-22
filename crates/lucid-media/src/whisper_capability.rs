@@ -20,7 +20,13 @@ pub enum WhisperTier {
 impl WhisperTier {
     /// The TS string id ("tiny", "base", "small", "medium", "large-turbo").
     pub fn as_str(self) -> &'static str {
-        todo!()
+        match self {
+            WhisperTier::Tiny => "tiny",
+            WhisperTier::Base => "base",
+            WhisperTier::Small => "small",
+            WhisperTier::Medium => "medium",
+            WhisperTier::LargeTurbo => "large-turbo",
+        }
     }
 }
 
@@ -75,6 +81,87 @@ pub struct WhisperCapability {
 
 /// Decide the on-device Whisper capability from machine specs. Pure.
 pub fn whisper_capability(specs: &MachineSpecs) -> WhisperCapability {
-    let _ = specs;
-    todo!()
+    let ram = if specs.total_ram_gb.is_finite() {
+        specs.total_ram_gb
+    } else {
+        0.0
+    };
+    let tiers: Vec<TierCapability> = WHISPER_TIERS
+        .iter()
+        .map(|&tier| {
+            let (run, comfort) = ram_floor(tier);
+            let runnable = ram >= run as f64;
+            let comfortable = ram >= comfort as f64;
+            let reason = if runnable {
+                if comfortable {
+                    format!("runs comfortably (~{comfort}GB+ RAM)")
+                } else {
+                    format!("runs, but tight (< ~{comfort}GB RAM)")
+                }
+            } else {
+                let have = if ram != 0.0 {
+                    format!("{}GB", js_round(ram))
+                } else {
+                    "unknown".to_string()
+                };
+                format!("needs ~{run}GB+ RAM (have {have})")
+            };
+            TierCapability {
+                tier,
+                runnable,
+                comfortable,
+                reason,
+            }
+        })
+        .collect();
+    let first_runnable = tiers.iter().find(|t| t.runnable).map(|t| t.tier);
+    let capable = first_runnable.is_some();
+    let recommended = tiers
+        .iter()
+        .rev()
+        .find(|t| t.comfortable)
+        .map(|t| t.tier)
+        .or(first_runnable);
+    let summary = if capable {
+        let ram_part = if ram != 0.0 {
+            format!("{}GB RAM · ", js_round(ram))
+        } else {
+            String::new()
+        };
+        let accel_part = match specs.accel {
+            Some(Accel::Metal) => " · metal",
+            Some(Accel::Cuda) => " · cuda",
+            _ => "",
+        };
+        let rec = recommended.map_or("null", WhisperTier::as_str);
+        format!(
+            "{ram_part}{}{accel_part} - recommended model: {rec}",
+            specs.arch
+        )
+    } else {
+        "This machine may be too constrained for on-device Whisper (needs ~2GB+ free RAM)."
+            .to_string()
+    };
+    WhisperCapability {
+        capable,
+        recommended,
+        tiers,
+        summary,
+    }
+}
+
+/// RAM floors (GB): (run, comfort).
+fn ram_floor(tier: WhisperTier) -> (u32, u32) {
+    match tier {
+        WhisperTier::Tiny => (2, 3),
+        WhisperTier::Base => (3, 4),
+        WhisperTier::Small => (4, 6),
+        WhisperTier::Medium => (6, 12),
+        WhisperTier::LargeTurbo => (8, 16),
+    }
+}
+
+/// JS `Math.round` (half toward +infinity), as an integer for printing. `-0` prints as `0` like JS.
+fn js_round(x: f64) -> i64 {
+    (x + 0.5).floor() as i64
 }

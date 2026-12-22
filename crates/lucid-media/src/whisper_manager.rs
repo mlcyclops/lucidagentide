@@ -6,10 +6,14 @@
 
 use std::collections::HashMap;
 use std::io::Read;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::whisper_install::WhisperModel;
+use crate::whisper_install::{WhisperModel, looks_like_whisper_model};
 use crate::whisper_runtime::WhisperProc;
 
 /// Injected I/O for [`resolve_whisper_bin`]. An empty string in `env`, `resources_path` or `staged_dir`
@@ -43,8 +47,36 @@ pub struct ResolvedBin {
 
 /// Find the whisper.cpp server binary (env -> bundled -> staged -> PATH), or None. Pure (I/O injected).
 pub fn resolve_whisper_bin(io: &BinResolveIo) -> Option<ResolvedBin> {
-    let _ = io;
-    todo!()
+    let exe = if io.platform == "win32" {
+        "whisper-server.exe"
+    } else {
+        "whisper-server"
+    };
+    let found = |path: String, source| Some(ResolvedBin { path, source });
+    if let Some(env_bin) = io.env.get("LUCID_WHISPER_BIN")
+        && !env_bin.is_empty()
+        && (io.exists)(env_bin)
+    {
+        return found(env_bin.clone(), BinSource::Env);
+    }
+    if let Some(res) = io.resources_path.filter(|p| !p.is_empty()) {
+        let bundled = format!("{res}/whisper/{exe}");
+        if (io.exists)(&bundled) {
+            return found(bundled, BinSource::Bundled);
+        }
+    }
+    if let Some(dir) = io.staged_dir.filter(|p| !p.is_empty()) {
+        let staged = format!("{dir}/{exe}");
+        if (io.exists)(&staged) {
+            return found(staged, BinSource::Staged);
+        }
+    }
+    // TS `which(exe) ?? which("whisper-server")`: only a missing result falls back; an empty one is falsy.
+    let on_path = (io.which)(exe).or_else(|| (io.which)("whisper-server"))?;
+    if on_path.is_empty() {
+        return None;
+    }
+    found(on_path, BinSource::Path)
 }
 
 /// Start the native server without a shell (stdin/stdout ignored, stderr piped and bounded to its last
@@ -53,8 +85,358 @@ pub fn resolve_whisper_bin(io: &BinResolveIo) -> Option<ResolvedBin> {
 /// `Could not start whisper-server: <message>`, an exit as `whisper-server exited (<code|signal>)`, each
 /// followed by `: <trimmed stderr>` when stderr is non-empty.
 pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
-    let _ = (bin, args);
-    todo!()
+    let mut cmd = Command::new(bin);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if cfg!(target_os = "linux") {
+        // ELF needs an explicit library directory; macOS uses @loader_path and Windows the exe directory.
+        let mut lib_path = std::ffi::OsString::from(posix_dirname(bin));
+        if let Some(prev) = std::env::var_os("LD_LIBRARY_PATH").filter(|p| !p.is_empty()) {
+            lib_path.push(":");
+            lib_path.push(prev);
+        }
+        cmd.env("LD_LIBRARY_PATH", lib_path);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW (Node windowsHide)
+    }
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let reason = format!(
+                "Could not start whisper-server: {}",
+                spawn_error_message(bin, &e)
+            );
+            return WhisperProc {
+                pid: 0,
+                kill: Box::new(|| {}),
+                failure: Some(Box::new(move || Some(reason.clone()))),
+            };
+        }
+    };
+    let stderr = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    if let Some(mut pipe) = child.stderr.take() {
+        let buf = Arc::clone(&stderr);
+        std::thread::spawn(move || {
+            let _done = done_tx; // dropped at EOF: disconnects the receiver
+            let mut chunk = [0u8; 4096];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut b = buf.lock().unwrap_or_else(PoisonError::into_inner);
+                        b.extend_from_slice(&chunk[..n]);
+                        if b.len() > STDERR_KEEP_BYTES {
+                            let cut = b.len() - STDERR_KEEP_BYTES;
+                            b.drain(..cut);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+    let pid = child.id();
+    let native = Arc::new(Mutex::new(Native {
+        child,
+        exit: None,
+        stderr_done: done_rx,
+    }));
+    let for_kill = Arc::clone(&native);
+    WhisperProc {
+        pid,
+        kill: Box::new(move || {
+            let mut n = for_kill.lock().unwrap_or_else(PoisonError::into_inner);
+            if n.poll_exit().is_none() {
+                terminate(&mut n.child);
+            }
+        }),
+        failure: Some(Box::new(move || {
+            let mut n = native.lock().unwrap_or_else(PoisonError::into_inner);
+            let exit = n.poll_exit()?;
+            let raw = stderr.lock().unwrap_or_else(PoisonError::into_inner);
+            let text = String::from_utf8_lossy(&raw);
+            let tail = js_trim(last_utf16_units(&text, STDERR_KEEP_UNITS));
+            Some(if tail.is_empty() {
+                exit
+            } else {
+                format!("{exit}: {tail}")
+            })
+        })),
+    }
+}
+
+/// Node keeps the last 2000 UTF-16 units of decoded stderr. Raw bytes are bounded well above that
+/// (2000 units never span more than 8000 bytes) and decoded when a failure is read.
+const STDERR_KEEP_UNITS: usize = 2000;
+const STDERR_KEEP_BYTES: usize = 8192;
+
+/// A spawned native child plus its first observed exit reason.
+struct Native {
+    child: Child,
+    exit: Option<String>,
+    stderr_done: Receiver<()>,
+}
+
+impl Native {
+    /// The recorded exit reason, reaping the child the first time it is seen exited. On that first
+    /// sighting, give the stderr reader a moment to drain what the child wrote before exiting.
+    fn poll_exit(&mut self) -> Option<String> {
+        if self.exit.is_none()
+            && let Ok(Some(status)) = self.child.try_wait()
+        {
+            self.exit = Some(format!("whisper-server exited ({})", exit_label(status)));
+            let _ = self.stderr_done.recv_timeout(Duration::from_millis(250));
+        }
+        self.exit.clone()
+    }
+}
+
+/// Node's `signal ?? code ?? "unknown"` for an exit event.
+fn exit_label(status: ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            return signal_name(sig);
+        }
+    }
+    status
+        .code()
+        .map_or_else(|| "unknown".to_string(), |c| c.to_string())
+}
+
+/// Node's signal name for a signal number; an unnamed signal prints its number.
+#[cfg(unix)]
+fn signal_name(sig: i32) -> String {
+    #[cfg(target_os = "linux")]
+    const NAMES: [&str; 31] = [
+        "SIGHUP",
+        "SIGINT",
+        "SIGQUIT",
+        "SIGILL",
+        "SIGTRAP",
+        "SIGABRT",
+        "SIGBUS",
+        "SIGFPE",
+        "SIGKILL",
+        "SIGUSR1",
+        "SIGSEGV",
+        "SIGUSR2",
+        "SIGPIPE",
+        "SIGALRM",
+        "SIGTERM",
+        "SIGSTKFLT",
+        "SIGCHLD",
+        "SIGCONT",
+        "SIGSTOP",
+        "SIGTSTP",
+        "SIGTTIN",
+        "SIGTTOU",
+        "SIGURG",
+        "SIGXCPU",
+        "SIGXFSZ",
+        "SIGVTALRM",
+        "SIGPROF",
+        "SIGWINCH",
+        "SIGPOLL",
+        "SIGPWR",
+        "SIGSYS",
+    ];
+    #[cfg(not(target_os = "linux"))]
+    const NAMES: [&str; 31] = [
+        "SIGHUP",
+        "SIGINT",
+        "SIGQUIT",
+        "SIGILL",
+        "SIGTRAP",
+        "SIGABRT",
+        "SIGEMT",
+        "SIGFPE",
+        "SIGKILL",
+        "SIGBUS",
+        "SIGSEGV",
+        "SIGSYS",
+        "SIGPIPE",
+        "SIGALRM",
+        "SIGTERM",
+        "SIGURG",
+        "SIGSTOP",
+        "SIGTSTP",
+        "SIGCONT",
+        "SIGCHLD",
+        "SIGTTIN",
+        "SIGTTOU",
+        "SIGIO",
+        "SIGXCPU",
+        "SIGXFSZ",
+        "SIGVTALRM",
+        "SIGPROF",
+        "SIGWINCH",
+        "SIGINFO",
+        "SIGUSR1",
+        "SIGUSR2",
+    ];
+    usize::try_from(sig - 1)
+        .ok()
+        .and_then(|i| NAMES.get(i))
+        .map_or_else(|| sig.to_string(), |n| (*n).to_string())
+}
+
+/// Node `proc.kill()`: SIGTERM on unix. The child is not reaped yet, so its pid cannot be recycled.
+#[cfg(unix)]
+fn terminate(child: &mut Child) {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    const SIGTERM: i32 = 15;
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: kill(2) takes plain integers and touches no memory; the pid is our unreaped child.
+        unsafe {
+            kill(pid, SIGTERM);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn terminate(child: &mut Child) {
+    let _ = child.kill();
+}
+
+/// Node's spawn error message: `spawn <file> <ERRNO>` for the common codes.
+fn spawn_error_message(bin: &str, e: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::NotFound => format!("spawn {bin} ENOENT"),
+        ErrorKind::PermissionDenied => format!("spawn {bin} EACCES"),
+        _ => format!("spawn {bin} {e}"),
+    }
+}
+
+/// Node `path.posix.dirname`.
+fn posix_dirname(p: &str) -> &str {
+    if p.is_empty() {
+        return ".";
+    }
+    let has_root = p.starts_with('/');
+    let trimmed = p.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return "/";
+    }
+    match trimmed.rfind('/') {
+        None => {
+            if has_root {
+                "/"
+            } else {
+                "."
+            }
+        }
+        Some(i) => {
+            let dir = trimmed[..i].trim_end_matches('/');
+            if dir.is_empty() { "/" } else { dir }
+        }
+    }
+}
+
+/// JS `s.slice(-n)` over UTF-16 units; a surrogate pair cut in half is dropped whole.
+fn last_utf16_units(s: &str, n: usize) -> &str {
+    let mut units = 0;
+    for (i, c) in s.char_indices().rev() {
+        units += c.len_utf16();
+        if units > n {
+            return &s[i + c.len_utf8()..];
+        }
+    }
+    s
+}
+
+/// JS whitespace (WhiteSpace + LineTerminator), used by `trim()` and `Number()`.
+pub(crate) fn is_js_whitespace(c: char) -> bool {
+    c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}')
+}
+
+/// JS `String.prototype.trim`.
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(is_js_whitespace)
+}
+
+/// JS `Number(string)`: trimmed, empty is 0, `0x`/`0o`/`0b` integers, `Infinity`, decimal literals,
+/// NaN for anything else.
+pub(crate) fn js_number(s: &str) -> f64 {
+    let t = s.trim_matches(is_js_whitespace);
+    if t.is_empty() {
+        return 0.0;
+    }
+    let radix = match t.get(..2) {
+        Some("0x" | "0X") => 16,
+        Some("0o" | "0O") => 8,
+        Some("0b" | "0B") => 2,
+        _ => 0,
+    };
+    if radix != 0 {
+        let digits = &t[2..];
+        if digits.is_empty() {
+            return f64::NAN;
+        }
+        // ponytail: f64 accumulation, exact up to 2^53 (JS rounds huge literals exactly).
+        return digits
+            .chars()
+            .try_fold(0.0, |acc, c| {
+                c.to_digit(radix)
+                    .map(|d| acc * f64::from(radix) + f64::from(d))
+            })
+            .unwrap_or(f64::NAN);
+    }
+    let unsigned = t.strip_prefix(['+', '-']).unwrap_or(t);
+    if unsigned == "Infinity" {
+        return if t.starts_with('-') {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    if is_decimal_literal(unsigned) {
+        t.parse().unwrap_or(f64::NAN)
+    } else {
+        f64::NAN
+    }
+}
+
+/// JS StrUnsignedDecimalLiteral without `Infinity`: `1`, `1.`, `.5`, `1.5e-3`.
+fn is_decimal_literal(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let digits = |i: &mut usize| {
+        let start = *i;
+        while *i < b.len() && b[*i].is_ascii_digit() {
+            *i += 1;
+        }
+        *i - start
+    };
+    let mut mantissa = digits(&mut i);
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        mantissa += digits(&mut i);
+    }
+    if mantissa == 0 {
+        return false;
+    }
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        i += 1;
+        if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+            i += 1;
+        }
+        if digits(&mut i) == 0 {
+            return false;
+        }
+    }
+    i == b.len()
 }
 
 /// The subset of a fetch `Response` the download flow reads.
@@ -90,7 +472,7 @@ pub enum DownloadResult {
 impl DownloadResult {
     /// TS `r.ok`.
     pub fn is_ok(&self) -> bool {
-        todo!()
+        matches!(self, DownloadResult::Ok { .. })
     }
 }
 
@@ -103,6 +485,50 @@ pub fn download_whisper_model(
     io: &DownloadIo,
     on_progress: Option<&mut dyn FnMut(f64)>,
 ) -> DownloadResult {
-    let _ = (model, dest_path, io, on_progress);
-    todo!()
+    let tmp = format!("{dest_path}.part");
+    let mut on_progress = on_progress;
+    let mut attempt = || -> Result<DownloadResult, String> {
+        let res = (io.fetch)(model.url)?;
+        let body = match res.body {
+            Some(body) if res.ok => body,
+            _ => {
+                return Ok(DownloadResult::Err {
+                    reason: format!("download failed (HTTP {})", res.status),
+                });
+            }
+        };
+        let length = js_number(res.content_length.as_deref().unwrap_or("0"));
+        // JS `Number(..) || fallback`: 0 and NaN are falsy.
+        let total = if length == 0.0 || length.is_nan() {
+            f64::from(model.approx_mb) * 1024.0 * 1024.0
+        } else {
+            length
+        };
+        let mut seen = 0.0;
+        let bytes = (io.write_stream)(&tmp, body, &mut |n| {
+            seen += n as f64;
+            if let Some(cb) = on_progress.as_mut() {
+                let f = seen / total;
+                // JS Math.min(1, f): NaN stays NaN.
+                cb(if f > 1.0 { 1.0 } else { f });
+            }
+        })?;
+        let head = (io.read_head)(&tmp, 16)?;
+        let check = looks_like_whisper_model(&head, bytes, f64::from(model.approx_mb));
+        if !check.ok {
+            let _ = (io.remove)(&tmp);
+            return Ok(DownloadResult::Err {
+                reason: check.reason.unwrap_or("integrity check failed").to_string(),
+            });
+        }
+        (io.rename)(&tmp, dest_path)?;
+        Ok(DownloadResult::Ok {
+            path: dest_path.to_string(),
+            bytes,
+        })
+    };
+    attempt().unwrap_or_else(|reason| {
+        let _ = (io.remove)(&tmp);
+        DownloadResult::Err { reason }
+    })
 }

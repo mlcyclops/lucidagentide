@@ -71,12 +71,43 @@ pub const WHISPER_BINARIES: [(&str, WhisperBinarySpec); 5] = [
 
 /// Spec for a Node platform/arch pair, or None.
 pub fn whisper_binary_spec(platform: &str, arch: &str) -> Option<WhisperBinarySpec> {
-    let _ = (platform, arch);
-    todo!()
+    let key = format!("{platform}-{arch}");
+    WHISPER_BINARIES
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, s)| s.clone())
 }
 
 /// Which extracted archive members to keep when staging.
 pub fn keep_whisper_member(basename: &str) -> bool {
-    let _ = basename;
-    todo!()
+    if basename == "whisper-server" || basename == "whisper-server.exe" {
+        return true;
+    }
+    let is_shared_lib = so_dylib_suffix(basename) || basename.ends_with(".dll");
+    if !is_shared_lib {
+        return false;
+    }
+    basename.starts_with("libwhisper")
+        || basename.starts_with("libggml")
+        || basename == "whisper.dll"
+        || (basename.starts_with("ggml")
+            && basename.ends_with(".dll")
+            && !basename[4..basename.len() - 4].contains(['\n', '\r', '\u{2028}', '\u{2029}']))
+}
+
+/// `/\.(so|dylib)(\.[0-9]+)*$/`: strip trailing `.<digits>` groups, then require `.so` or `.dylib`.
+/// Regex backtracking is irrelevant: any match ends in such a run, and stripping all groups greedily
+/// still leaves the `.so`/`.dylib` (digits never contain the letters of the extension).
+fn so_dylib_suffix(s: &str) -> bool {
+    let mut rest = s;
+    loop {
+        if rest.ends_with(".so") || rest.ends_with(".dylib") {
+            return true;
+        }
+        let trimmed = rest.trim_end_matches(|c: char| c.is_ascii_digit());
+        if trimmed.len() == rest.len() || !trimmed.ends_with('.') {
+            return false;
+        }
+        rest = &trimmed[..trimmed.len() - 1];
+    }
 }

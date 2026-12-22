@@ -609,3 +609,116 @@ Not ported:
 
 New deps: none.
 
+
+## Implementation notes
+
+Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.
+
+### creator_jobs
+
+# creator_jobs impl notes
+- Fold parses each line as serde_json Value, checks string op and id, then handles per op; create deserializes job into CreatorJob (typed: unknown kind/state or missing fields skip the record, TS would fold it).
+- Insertion order kept with a Vec plus linear find; re-create replaces in place. Stable sort_by_key Reverse(created_at), truncate 200.
+- start: admission null or missing keeps cur.admission; an admission that fails to deserialize skips the record. startedAt / endedAt take rec.at via as_i64 (non-integer at becomes None, TS keeps the float).
+- artifact: only non-empty strings (TS would also push a truthy non-string).
+- Slices are UTF-16 unit counts; a surrogate pair straddling the limit drops the whole char (no lone surrogate).
+- start_job omits the admission key when None. Kinds: Rust enum, so the unknown-kind to image branch is unreachable.
+
+
+### creator_library
+
+# creator_library impl notes
+- JS whitespace set (\s and trim) hand-coded: includes U+FEFF and U+1680, U+2000..U+200A, U+2028/2029, U+202F, U+205F, U+3000, U+00A0; excludes U+0085.
+- Lowercase via str::to_lowercase (handles final sigma and dotted I like JS).
+- Math.round as floor(n + 0.5), then clamp 1..5.
+- Fold: ordered Vec like a JS Map: a repeated add replaces in its original slot; remove deletes, so a later add goes to the end.
+- update requires a JS-truthy patch; patch deserialized into TrackPatch, failure skips the record. at taken as f64 cast to i64.
+- Oversize rollback ignores a remove_file error (TS would throw).
+- Fallback title mirrors /\.[^.]+$/: strip from last dot only when at least one char follows it.
+- lineage_of treats empty parentId as no parent (JS falsy).
+- Slices count UTF-16 units; a straddling surrogate pair is dropped whole.
+
+
+### creator_preamble
+
+- Straight port: returns the constant only when creator_build and active, else "".
+
+
+### figma_client
+
+- parse_figma_file_key is regex free: ASCII case insensitive scan for every "figma.com/" occurrence followed by file/, design/ or proto/, then greedy ASCII alnum run of at least 10. Same result as the unanchored /i regex. Input trimmed with Rust trim (Unicode whitespace, near JS trim).
+- Bare key check: whole trimmed string ASCII alnum, length at least 10.
+- `(x || fallback).trim()`: empty string falls back, whitespace only trims to "" (quirk kept).
+- Node type uses Rust to_uppercase (differs from JS only in rare cases like ß, untested). Empty id skipped like JS falsy.
+- data URL check: first 11 bytes equal "data:image/" ignoring ASCII case, no trim.
+- Board HTML is a byte exact raw string template with literal U+00B7.
+
+
+### voice_flags
+
+- Option<bool> maps TS undefined to None; non boolean values not representable.
+- apply: set present keys, then auto off wins, else conversation on forces auto on, then no auto means no conversation.
+- touches_read_aloud checks key presence only (null counts).
+
+
+### whisper_binaries
+
+- Lookup builds `<platform>-<arch>` and scans WHISPER_BINARIES linearly; exact, case-sensitive; returns a clone.
+- `/\.(so|dylib)(\.[0-9]+)*$/` done by hand: strip trailing `.<digits>` groups, then require `.so` or `.dylib`. Empty digit group (`lib.so.`) does not match, as in JS.
+- `/^ggml.*\.dll$/` done by hand; JS `.` excludes \n, \r, U+2028, U+2029, so a middle containing those is rejected (mirrors the regex).
+- No regex crate.
+
+
+### whisper_capability
+
+- JS Math.round mirrored as floor(x + 0.5) cast to i64; -0 prints `0` like JS.
+- Non-finite RAM becomes 0; only exactly 0 prints `unknown`.
+- recommended = last comfortable tier, else first runnable; summary prints `null` if somehow none (unreachable when capable).
+- Huge RAM (>= 1e21) exponent formatting not mirrored (i64 cast saturates).
+
+
+### whistle_assets
+
+- join_path reimplements Node posix path.join: drop empty args, join with "/", normalize (collapse slashes, drop ".", resolve "..", keep ".." above root when relative, drop at root when absolute, keep trailing slash, empty result becomes ".").
+- Empty env, resourcesPath or stagedDir skipped (JS falsy). Env and staged dirs returned unnormalized; bundled normalized.
+- Hash reason slices 12 chars (not UTF-16 units); lowercase via Rust to_lowercase on input only.
+
+
+### whisper_install
+
+- whisper_model scans WHISPER_MODELS (always found).
+- looks_like_whisper_model compares size as f64 against max(1e6, floor(mb*1024*1024*0.5)); empty head passes the shape check.
+- plan blocked reasons copied verbatim; cap lookup is the first tier entry matching, missing entry gives `insufficient resources`.
+- already_installed is an exact, case-sensitive set membership on the planned file name.
+
+
+### whisper_runtime
+
+# whisper_runtime impl notes
+
+- Module state lives in `WhisperRuntime { default_port, state: Mutex<RuntimeState> }`. The lock is never held while a dep closure or a `WhisperProc` closure runs, so callbacks may call `whisper_install_state()` / `whisper_status()` mid call.
+- The running proc is stored as `Arc<Mutex<WhisperProc>>` (private field type changed from the skeleton's `Option<WhisperProc>`; no public signature touched). Reason: its `failure`/`kill` closures must run outside the runtime lock, and `Box<dyn Fn>` cannot be cloned. `Arc::ptr_eq` mirrors the TS `proc === started` check. `WhisperRuntime` stays `Send + Sync`.
+- `stop_whisper` takes the proc out of state BEFORE calling `kill` (TS nulls it after). Only observable if a kill callback reads status; avoids a self deadlock on the proc mutex.
+- `failure()` results follow JS truthiness: `Some("")` counts as no failure (status and the health poll loop).
+- `default_port_from_env` uses a JS `Number()` port (`whisper_manager::js_number`, pub(crate)): hex/octal/binary prefixes, exponents, surrounding JS whitespace; then requires an integer in 1..=65535, else 9111 (documented deviation from TS which keeps fractions and > 65535).
+- `TS setInstall({ ...reason: undefined })` maps to `reason = None`.
+- Summary rewrite uses `replacen(.., 1)` (JS String.replace with a string pattern replaces the first match only).
+- `should_autostart_whisper` uses a hand written WHATWG `new URL(x).hostname` reduction (no `url` crate dep; spec says prefer std): C0/space trim, tab/newline removal, scheme validation, special vs non special vs `file:` authority handling, userinfo strip, port validation (digits, <= 65535, leading zeros ok), percent decoding, forbidden host/domain code points, IPv4 (dec/octal/hex, 1 to 4 parts, trailing dot), IPv6 via `std::net::Ipv6Addr` with WHATWG compression serialization, `file://localhost` reading as empty. Cross checked against Bun `new URL().hostname` on 32 extra edge inputs (all equal) plus the 24 fixture cases.
+- Deviation: non ASCII domains skip full UTS 46 IDNA (no punycode/NFKC/disallowed checks); only fullwidth ASCII (U+FF01..U+FF5E) and ideographic dots map. A non ASCII host is never a loopback name, so the gate only differs where TS IDNA would reject the URL outright (TS then returns true, Rust false).
+- Invalid UTF-8 after host percent decoding fails the parse (TS: U+FFFD then IDNA rejects).
+
+
+### whisper_manager
+
+# whisper_manager impl notes
+
+- `resolve_whisper_bin`: exact TS order env, bundled, staged, PATH. `which(exe) ?? which("whisper-server")` kept: only a missing (None) result falls back; `Some("")` stops the chain and resolves to None.
+- `download_whisper_model`: `?`-style inner closure models the TS try/catch; every `Err` from fetch/write/read_head/rename runs a best-effort `remove(.part)` and returns its message. HTTP error / missing body returns `download failed (HTTP <status>)` with no cleanup. `content-length` parsed with JS `Number()` (`js_number`, pub(crate), shared with whisper_runtime); 0 or NaN falls back to `approxMB * 1024 * 1024`. Progress is `seen / total` clamped like `Math.min(1, f)` (NaN passes through, negative totals kept).
+- `js_number`: JS whitespace trim (Unicode White_Space minus U+0085, plus U+FEFF), empty = 0, `0x/0o/0b` (no sign) accumulated as f64 (exact to 2^53; JS rounds huge literals exactly, flag), `[+-]Infinity`, decimal grammar validated by hand then `str::parse::<f64>` (rejects Rust-only spellings like `inf`/`nan`).
+- `spawn_whisper_server`: `std::process::Command`, no shell, stdin/stdout null, stderr piped. Linux prefixes `LD_LIBRARY_PATH` with Node `path.posix.dirname(bin)` (`<dir>:<old>` when the old value is non empty). Windows sets CREATE_NO_WINDOW (Node windowsHide).
+- Launch error: `pid 0`, no-op kill, failure `Could not start whisper-server: spawn <bin> ENOENT` (Node message shape; NotFound -> ENOENT, PermissionDenied -> EACCES, other kinds print the io error).
+- Exit detection is lazy: `failure()` and `kill()` call `try_wait` under a per-child mutex. On the first exit sighting, failure waits up to 250 ms for the stderr reader thread to reach EOF (so stderr written right before exit is included; Node has the same race but delivers buffered data first). A grandchild holding stderr open only costs that 250 ms once.
+- Exit label: Node `signal ?? code ?? "unknown"`; signal names from per OS tables (Linux, else BSD/macOS numbering), unnamed signals print their number.
+- `kill()`: SIGTERM via `kill(2)` declared in an `unsafe extern "C"` block (std links libc; no new dep), only while `try_wait` says the child is still running, so the pid cannot be a recycled one. Non unix uses `Child::kill`. Never panics.
+- Stderr: raw bytes bounded to 8192 (always more than 2000 UTF-16 units), decoded lossily when failure is read, last 2000 UTF-16 units kept (`slice(-2000)`), a surrogate pair cut in half is dropped whole, then JS `trim()`. Invalid UTF-8 split across reads decodes as U+FFFD per bad byte (Node's streaming decoder may differ on malformed input).
+

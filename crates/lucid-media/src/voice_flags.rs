@@ -27,18 +27,40 @@ pub struct ReadAloudPatch {
 
 /// Effective flags from stored values: conversation only counts while auto-speak is on.
 pub fn effective_read_aloud(stored: &ReadAloudPatch) -> ReadAloudFlags {
-    let _ = stored;
-    todo!()
+    let auto = stored.tts_auto_speak == Some(true);
+    ReadAloudFlags {
+        tts_auto_speak: auto,
+        tts_conversation: auto && stored.tts_conversation == Some(true),
+        tts_digest: stored.tts_digest == Some(true),
+    }
 }
 
 /// Apply one change to the effective flags (auto-speak off wins; conversation on brings auto-speak).
 pub fn apply_read_aloud_patch(cur: ReadAloudFlags, patch: &ReadAloudPatch) -> ReadAloudFlags {
-    let _ = (cur, patch);
-    todo!()
+    let mut f = cur;
+    if let Some(v) = patch.tts_auto_speak {
+        f.tts_auto_speak = v;
+    }
+    if let Some(v) = patch.tts_conversation {
+        f.tts_conversation = v;
+    }
+    if let Some(v) = patch.tts_digest {
+        f.tts_digest = v;
+    }
+    if patch.tts_auto_speak == Some(false) {
+        f.tts_conversation = false;
+    } else if patch.tts_conversation == Some(true) {
+        f.tts_auto_speak = true;
+    }
+    if !f.tts_auto_speak {
+        f.tts_conversation = false;
+    }
+    f
 }
 
 /// True when the object has any read-aloud key (TS `in` check: key presence, value ignored).
 pub fn touches_read_aloud(patch: &serde_json::Map<String, serde_json::Value>) -> bool {
-    let _ = patch;
-    todo!()
+    ["ttsAutoSpeak", "ttsConversation", "ttsDigest"]
+        .iter()
+        .any(|k| patch.contains_key(*k))
 }

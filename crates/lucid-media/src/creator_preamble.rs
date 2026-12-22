@@ -33,6 +33,9 @@ You MUST preserve artifact provenance and use real render, playback, build, or t
 
 /// Return Creator standing guidance only for Creator build plus active Creator UI mode, else "".
 pub fn creator_mode_preamble(opts: &CreatorPreambleOptions) -> &'static str {
-    let _ = opts;
-    todo!()
+    if opts.creator_build && opts.active {
+        CREATOR_MODE_PREAMBLE
+    } else {
+        ""
+    }
 }

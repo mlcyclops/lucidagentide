@@ -85,8 +85,30 @@ pub struct WhistleDir {
 
 /// env LUCID_WHISTLE_DIR, then `<resourcesPath>/whistle`, then stagedDir; first dir holding all three wins.
 pub fn resolve_whistle_dir(io: &WhistleDirIo) -> Option<WhistleDir> {
-    let _ = io;
-    todo!()
+    let mut candidates = Vec::new();
+    if let Some(d) = io.env.get("LUCID_WHISTLE_DIR").filter(|d| !d.is_empty()) {
+        candidates.push(WhistleDir {
+            dir: d.clone(),
+            source: WhistleDirSource::Env,
+        });
+    }
+    if let Some(r) = io.resources_path.filter(|r| !r.is_empty()) {
+        candidates.push(WhistleDir {
+            dir: join_path(r, "whistle"),
+            source: WhistleDirSource::Bundled,
+        });
+    }
+    if let Some(s) = io.staged_dir.filter(|s| !s.is_empty()) {
+        candidates.push(WhistleDir {
+            dir: s.to_string(),
+            source: WhistleDirSource::Staged,
+        });
+    }
+    candidates.into_iter().find(|c| {
+        WHISTLE_ASSETS
+            .iter()
+            .all(|spec| (io.exists)(&join_path(&c.dir, spec.name.as_str())))
+    })
 }
 
 /// TS `{ ok: true } | { ok: false; reason }`: Ok(()) or Err(reason).
@@ -98,12 +120,63 @@ pub fn verify_whistle_asset(
     bytes: &[u8],
     sha256_hex: &str,
 ) -> AssetVerdict {
-    let _ = (spec, bytes, sha256_hex);
-    todo!()
+    if bytes.len() as u64 != spec.bytes {
+        return Err(format!(
+            "{}: size mismatch (got {} bytes, pinned {})",
+            spec.name.as_str(),
+            bytes.len(),
+            spec.bytes
+        ));
+    }
+    let got = sha256_hex.to_lowercase();
+    if got != spec.sha256 {
+        let head = |s: &str| s.chars().take(12).collect::<String>();
+        return Err(format!(
+            "{}: sha256 mismatch (got {}, pinned {})",
+            spec.name.as_str(),
+            head(&got),
+            head(spec.sha256)
+        ));
+    }
+    Ok(())
 }
 
 /// Node `path.join` (posix) as used by the resolver; exposed so tests build the same paths.
 pub fn join_path(a: &str, b: &str) -> String {
-    let _ = (a, b);
-    todo!()
+    let joined = [a, b]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("/");
+    if joined.is_empty() {
+        return ".".to_string();
+    }
+    let absolute = joined.starts_with('/');
+    let trailing = joined.ends_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in joined.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if parts.last().is_some_and(|p| *p != "..") {
+                    parts.pop();
+                } else if !absolute {
+                    parts.push("..");
+                }
+            }
+            s => parts.push(s),
+        }
+    }
+    let mut out = parts.join("/");
+    if out.is_empty() && !absolute {
+        out.push('.');
+    }
+    if !out.is_empty() && trailing {
+        out.push('/');
+    }
+    if absolute {
+        out.insert(0, '/');
+    }
+    out
 }
