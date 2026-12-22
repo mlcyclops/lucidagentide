@@ -1,13 +1,25 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `ask_lucid` area. Not ported yet: shows the shared "not ported yet" state.
+//! The `ask_lucid` area: Ask Lucid, the side conversation (`desktop/renderer/ask_lucid_panel.ts`).
 //!
-//! Its port unit replaces [`area`] with its own [`Area`] and owns this folder.
+//! [`panel`] draws the panel body and talks to the engine through [`wire`]; [`dock`] holds the
+//! pure dock geometry the shell places it with.
 
-use super::{Area, AreaId, NotPorted};
+pub mod attach;
+pub mod cards;
+pub mod dock;
+pub mod image_card;
+pub mod panel;
+pub mod recs;
+pub mod window;
+pub mod wire;
+
+pub use panel::AskLucid;
+
+use super::Area;
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
-    Box::new(NotPorted::new(AreaId::AskLucid))
+    Box::new(AskLucid::new())
 }

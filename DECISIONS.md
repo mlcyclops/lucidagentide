@@ -30261,6 +30261,20 @@ Relates to ADR-R001.
 
 Relates to ADR-R001 and ADR-R002.
 
+## ADR-R003: UI views are egui native views, no embedded browser
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Relates:** ADR-R001, ADR-R002
+
+### Context
+
+The port plan says UI views are egui native views (ADR-R002), not embedded browser views, and `lucid-vault`'s port is a pure Rust module with no UI.
+
+### Decision
+
+- **Views are egui native views, not embedded browser views.**
+- **`lucid-vault` is a pure Rust module, no UI.**
 ## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
 
 **Status:** Accepted. The owner's answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).

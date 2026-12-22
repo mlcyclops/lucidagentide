@@ -5,9 +5,9 @@
 //! `preview-external-link` listener; the guides' external-link rows such as PLAY-780, PLAY-791,
 //! PLAY-820 and PLAY-832). The page can only ask: the user confirms before anything opens.
 
+use lucid_base::url_policy;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use lucid_webview::message::LucidMessage;
-use lucid_webview::nav;
 
 /// A link the user is asked to confirm.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,7 +25,7 @@ pub fn link_request(msg: &LucidMessage) -> Option<LinkRequest> {
     if msg.kind != "preview-external-link" {
         return None;
     }
-    let url = nav::external_http_url(msg.fields.get("url")?.as_str()?)?;
+    let url = url_policy::external_http_url(msg.fields.get("url")?.as_str()?)?;
     let mut toast = ToastOpts::new("Open this preview link in your browser?", url.clone());
     toast = toast.tone(ToastTone::Info);
     toast.meta =

@@ -34,7 +34,17 @@ const here = dirname(new URL(import.meta.url).pathname);
 const j = (v: unknown): unknown => JSON.parse(JSON.stringify(v, (_k, x) => (x === undefined ? null : x)));
 
 // ── sandbox: the accordion's visible text (tags and whitespace removed) ──
-const decode = (h: string): string => h.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+// Tags are removed until none is left, then each entity is decoded once in one pass, so decoding cannot
+// create a tag and "&amp;lt;" stays "&lt;".
+const ENTITY: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&amp;": "&" };
+const decode = (h: string): string => {
+  let prev: string;
+  do {
+    prev = h;
+    h = h.replace(/<[^>]*>/g, "");
+  } while (h !== prev);
+  return h.replace(/&(?:lt|gt|quot|#39|amp);/g, (m) => ENTITY[m]!);
+};
 const iso = { backend: "bwrap", isolated: true, disclosed: false, platform: "linux", execBlocked: null, proxied: true, at: "t" };
 const win = { backend: "noop", isolated: false, disclosed: true, platform: "win32", execBlocked: null, proxied: false, at: "t" };
 const ctl = { available: true, userOff: false, policyLocked: false, registered: false };
