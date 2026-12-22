@@ -70,6 +70,9 @@ struct GateState {
     expected: Option<String>,
     /// The URL the view last navigated to with permission.
     current: String,
+    /// Origin of a host load that has been allowed but not yet committed. Server redirects
+    /// within it pass, as Electron's `will-redirect` lets a host-initiated load redirect.
+    in_flight: Option<String>,
 }
 
 /// Per-view navigation gate, the native form of `will-frame-navigate` in
@@ -99,8 +102,10 @@ impl NavGate {
         self
     }
 
-    /// Send blocked http(s) URLs outside `app_origin` to the OS browser, as `openOutsideApp`
-    /// does for the app window. Without it, blocked URLs are dropped.
+    /// Send `window.open` requests for http(s) URLs outside `app_origin` to the OS browser, as
+    /// `openOutsideApp` does. Set it only on views whose sandbox allows popups. Page-initiated
+    /// navigations are never sent outside: that would turn a script's `location.href` into
+    /// egress with no user action.
     #[must_use]
     pub fn with_open_outside(mut self, app_origin: impl Into<String>) -> Self {
         self.open_outside = Some(app_origin.into());
@@ -117,9 +122,22 @@ impl NavGate {
     /// Decide one navigation of the view to `to`.
     pub fn navigate(&self, to: &str) -> NavDecision {
         let mut st = self.state();
-        let normalized = Url::parse(to).map_or_else(|_| to.to_owned(), String::from);
+        let parsed = Url::parse(to).ok();
+        // Opaque origins (file:, data:) all serialize as "null", so they never match.
+        let origin = parsed
+            .as_ref()
+            .map(Url::origin)
+            .filter(url::Origin::is_tuple)
+            .map(|o| o.ascii_serialization());
+        let normalized = parsed.map_or_else(|| to.to_owned(), String::from);
         let allowed = if st.expected.as_deref() == Some(normalized.as_str()) {
             st.expected = None;
+            st.in_flight = origin;
+            true
+        } else if st.in_flight.is_some() && st.in_flight == origin {
+            // A same-origin server redirect of the announced load (`/` -> `/login`).
+            // Cross-origin redirects stay blocked: nothing tells them apart from a
+            // navigation the old document starts while the load is in flight.
             true
         } else {
             self.plugin_self_navigation && plugin_self_navigation(&st.current, to)
@@ -128,16 +146,17 @@ impl NavGate {
             st.current = normalized;
             return NavDecision::Allow;
         }
-        drop(st);
-        self.blocked(to)
+        NavDecision::Block
+    }
+
+    /// The view committed a document (wry `PageLoadEvent::Started`, which `WebKitGTK` sends on
+    /// commit). Ends the redirect window of the last host load.
+    pub fn committed(&self) {
+        self.state().in_flight = None;
     }
 
     /// Decide a `window.open` or `target=_blank` request: never a new view.
     pub fn new_window(&self, to: &str) -> NavDecision {
-        self.blocked(to)
-    }
-
-    fn blocked(&self, to: &str) -> NavDecision {
         match (external_http_url(to), &self.open_outside) {
             (Some(url), Some(app))
                 if Url::parse(&url).is_ok_and(|u| u.origin().ascii_serialization() != *app) =>
@@ -211,6 +230,7 @@ mod tests {
         );
         g.host_load("http://127.0.0.1:3000/x");
         assert_eq!(g.navigate("http://127.0.0.1:3000/x"), NavDecision::Allow);
+        g.committed();
         // Same-origin page-initiated navigation is blocked, as will-frame-navigate does.
         assert_eq!(g.navigate("http://127.0.0.1:3000/y"), NavDecision::Block);
         assert_eq!(
@@ -230,14 +250,31 @@ mod tests {
     }
 
     #[test]
-    fn outside_urls_open_externally_but_not_the_app() {
+    fn only_new_windows_open_outside() {
         let g = NavGate::new().with_open_outside("http://127.0.0.1:3000");
         assert_eq!(
-            g.navigate("https://example.com"),
+            g.new_window("https://example.com"),
             NavDecision::OpenExternal("https://example.com/".into())
         );
-        assert_eq!(g.navigate("http://127.0.0.1:3000/z"), NavDecision::Block);
+        // A page script setting location.href must not reach the OS browser.
+        assert_eq!(g.navigate("https://example.com/?leak"), NavDecision::Block);
+        assert_eq!(g.new_window("http://127.0.0.1:3000/z"), NavDecision::Block);
         assert_eq!(g.new_window("javascript:alert(1)"), NavDecision::Block);
+    }
+
+    #[test]
+    fn host_load_may_redirect_within_its_origin_until_commit() {
+        let g = NavGate::new();
+        g.host_load("http://127.0.0.1:3000/");
+        assert_eq!(g.navigate("http://127.0.0.1:3000/"), NavDecision::Allow);
+        assert_eq!(g.navigate("http://127.0.0.1:3000/login"), NavDecision::Allow);
+        assert_eq!(g.navigate("https://example.com/"), NavDecision::Block);
+        g.committed();
+        assert_eq!(g.navigate("http://127.0.0.1:3000/other"), NavDecision::Block);
+
+        g.host_load("file:///tmp/a.html");
+        assert_eq!(g.navigate("file:///tmp/a.html"), NavDecision::Allow);
+        assert_eq!(g.navigate("file:///etc/passwd"), NavDecision::Block);
     }
 
     #[test]

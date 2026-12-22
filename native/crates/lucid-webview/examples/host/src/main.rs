@@ -79,7 +79,7 @@ fn build<'a>(
     attr: &str,
 ) -> WebViewBuilder<'a> {
     let sb = Sandbox::parse(attr);
-    let (policy, p2) = (Rc::clone(gate), Rc::clone(gate));
+    let (policy, p2, p3) = (Rc::clone(gate), Rc::clone(gate), Rc::clone(gate));
     gate.host_load(url);
     ctx.map_or_else(WebViewBuilder::new, WebViewBuilder::new_with_web_context)
         .with_url(url)
@@ -91,6 +91,11 @@ fn build<'a>(
             let d = policy.navigate(&to);
             ev(&format!("nav {id} {to} -> {d:?}"));
             d == NavDecision::Allow
+        })
+        .with_on_page_load_handler(move |event, _| {
+            if matches!(event, wry::PageLoadEvent::Started) {
+                p3.committed();
+            }
         })
         .with_new_window_req_handler(move |to, _| {
             ev(&format!("new-window {id} {to} -> {:?}", p2.new_window(&to)));
