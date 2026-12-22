@@ -580,7 +580,7 @@ fn providers_mcp_no_engine_state() {
     );
     assert!(h.query_by_label("Retry").is_some());
     chip(&mut h, "Payments");
-    snap(&mut h, "SETTINGS-319-connectors-after-no-engine");
+    snap(&mut h, "SETTINGS-319-connectors-no-engine-after-lucid-dark-wide");
 }
 
 #[test]
@@ -588,5 +588,5 @@ fn providers_mcp_error_state() {
     let mut h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Fail)));
     assert!(h.query_by_label_contains("engine said no").is_some());
     chip(&mut h, "Payments");
-    snap(&mut h, "SETTINGS-319-connectors-after-error");
+    snap(&mut h, "SETTINGS-319-connectors-error-after-lucid-dark-wide");
 }
