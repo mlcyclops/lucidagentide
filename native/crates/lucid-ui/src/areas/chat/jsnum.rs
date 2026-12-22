@@ -5,10 +5,6 @@
 //! `lucid_ui_kit::widgets::format` (kit candidate: make those pub and drop this copy).
 
 /// JavaScript `Math.round`: halves round toward positive infinity.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first used by judgment.rs on a stacked branch")
-)]
 pub(crate) fn js_round(x: f64) -> f64 {
     let f = x.floor();
     let r = if x - f >= 0.5 { f + 1.0 } else { f };
