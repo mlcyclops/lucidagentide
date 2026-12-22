@@ -203,13 +203,24 @@ pub enum AcctAction {
     Remove(String),
 }
 
-/// Typing state of the block for the open tile.
-#[derive(Debug, Default)]
+/// Typing state of the block for the open tile. `Debug` leaves out the typed key.
+#[derive(Default)]
 pub struct AcctEdit {
     add_name: String,
     add_key: String,
     renaming: Option<(String, String)>,
     removing: Option<String>,
+}
+
+impl std::fmt::Debug for AcctEdit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AcctEdit")
+            .field("add_name", &self.add_name)
+            .field("add_key", &super::hub_ui::Redacted(self.add_key.len()))
+            .field("renaming", &self.renaming)
+            .field("removing", &self.removing)
+            .finish()
+    }
 }
 
 impl AcctEdit {
