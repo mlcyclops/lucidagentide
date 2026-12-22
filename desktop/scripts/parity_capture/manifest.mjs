@@ -10,7 +10,7 @@ export const DEFAULT_MANIFEST = join(dirname(fileURLToPath(import.meta.url)), ".
 export const BUILTIN_DEFAULTS = { width: 1440, height: 900, fps: 30, theme: "dark", fixed_time: "2026-01-15T10:00:00Z" };
 export const STEP_KINDS = ["navigate", "click", "hover", "type", "key", "wait_for", "settle"];
 export const ID_RE = /^[A-Z]+-[A-Z0-9]+(-[A-Z0-9]+)*$/;
-const ROW_RE = /^[A-Z]+-\d{3}$/;
+const ROW_RE = /^[A-Z]+-\d{3,4}$/; // three or four digits, as tools/parity_inventory_check.ts on parity/inventory (WORLDS, VIZ and PLAY rows have four)
 const TARGET_STEPS = new Set(["click", "hover", "type", "wait_for"]);
 
 /** Parses and validates; throws one Error listing every problem. */

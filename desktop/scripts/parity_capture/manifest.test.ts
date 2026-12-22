@@ -71,6 +71,11 @@ describe("validateManifest", () => {
     });
   }
 
+  test("a four-digit inventory row id is accepted", () => {
+    expect(validateManifest(withEntry((e) => (e.rows = ["WORLDS-1154", "WORLDS-0001", "VIZ-1045", "SHELL-001"]))).errors).toEqual([]);
+    for (const bad of ["SHELL-12", "SHELL-12345"]) expect(validateManifest(withEntry((e) => (e.rows = [bad]))).errors.join("\n")).toContain(bad);
+  });
+
   test("empty rows with rows_pending is accepted", () => {
     const r = validateManifest(withEntry((e) => { e.rows = []; e.rows_pending = "inventory not landed"; }));
     expect(r.errors).toEqual([]);
