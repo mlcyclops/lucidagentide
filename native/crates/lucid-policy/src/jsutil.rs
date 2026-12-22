@@ -228,8 +228,11 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         o.mode(0o600);
         let mut f = o.open(path)?;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        f.write_all(bytes)
+        // Write first, then tighten (an existing file keeps its old mode on open). A failed
+        // chmod is ignored as in the TS; failing before the write left an empty policy file.
+        f.write_all(bytes)?;
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+        Ok(())
     }
     #[cfg(not(unix))]
     {

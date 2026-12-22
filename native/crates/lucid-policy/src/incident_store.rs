@@ -141,10 +141,37 @@ pub fn engine_data_root(data_root: Option<&str>, home: impl HomeArg) -> Option<P
     }
     let root = resolve(Path::new(dr));
     let home = home.home().map_or_else(os_home, str::to_string);
-    if root.starts_with(resolve(&Path::new(&home).join(".omp"))) {
+    if inside(&root, &resolve(&Path::new(&home).join(".omp")), cfg!(windows)) {
         return None;
     }
     Some(root)
+}
+
+/// `root` is `base` or below it. `ignore_case` (Windows) compares components without case, as
+/// `path.win32.relative` does, so `C:\Users\Bob\.OMP` is still inside `C:\Users\bob\.omp`.
+fn inside(root: &Path, base: &Path, ignore_case: bool) -> bool {
+    if !ignore_case {
+        return root.starts_with(base);
+    }
+    let fold = |c: Component<'_>| c.as_os_str().to_string_lossy().to_lowercase();
+    let mut r = root.components();
+    base.components()
+        .all(|b| r.next().is_some_and(|c| fold(c) == fold(b)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inside;
+    use std::path::Path;
+
+    #[test]
+    fn inside_ignores_case_only_when_asked() {
+        let (root, base) = (Path::new("/Users/Bob/.OMP/data"), Path::new("/Users/bob/.omp"));
+        assert!(inside(root, base, true));
+        assert!(!inside(root, base, false));
+        assert!(!inside(Path::new("/Users/bob/.ompx"), base, true));
+        assert!(!inside(Path::new("/Users/bob"), base, true));
+    }
 }
 
 /// The incidents folder under the engine data root, or None when there is no valid root.

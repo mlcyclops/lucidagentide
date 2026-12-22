@@ -309,16 +309,30 @@ pub fn redact(text: &str, home: Option<&str>) -> String {
     }
     for (re, rep) in rules() {
         out = if *rep == KV_RULE {
-            // JS counts `{8,}` in UTF-16 units; the regex crate counts scalars. Match the run
-            // with `+` and apply the 8-unit minimum here (a short run can hide no inner match).
-            re.replace_all(&out, |c: &regex::Captures<'_>| {
+            // JS counts `{8,}` in UTF-16 units; the regex crate counts scalars. Match the run with
+            // `+` and apply the 8-unit minimum here. A short run is a failed match at that start,
+            // so retry one character later: `password= token="abcdefghijkl"` still hides an inner
+            // `token=` match, as in the TS.
+            let mut res = String::with_capacity(out.len());
+            let mut last = 0;
+            let mut pos = 0;
+            while let Some(c) = re.captures_at(&out, pos) {
+                let m = c.get(0).expect("group 0");
                 if utf16_len(&c[2]) >= 8 {
-                    format!("{}<redacted>", &c[1])
+                    res.push_str(&out[last..m.start()]);
+                    res.push_str(&c[1]);
+                    res.push_str("<redacted>");
+                    last = m.end();
+                    pos = m.end();
                 } else {
-                    c[0].to_string()
+                    pos = m.start() + out[m.start()..].chars().next().map_or(1, char::len_utf8);
                 }
-            })
-            .into_owned()
+                if pos > out.len() {
+                    break;
+                }
+            }
+            res.push_str(&out[last..]);
+            res
         } else {
             re.replace_all(&out, *rep).into_owned()
         };

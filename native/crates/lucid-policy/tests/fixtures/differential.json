@@ -1729,6 +1729,48 @@
    },
    {
     "input": {
+     "text": "password= token=\"abcdefghijkl\"",
+     "home": null
+    },
+    "output": "password= token=<redacted>\""
+   },
+   {
+    "input": {
+     "text": "password= token=\"abcdefghijkl\"",
+     "home": "C:\\Users\\alice"
+    },
+    "output": "password= token=<redacted>\""
+   },
+   {
+    "input": {
+     "text": "secret=token: abcdefghijkl",
+     "home": null
+    },
+    "output": "secret=token: <redacted>"
+   },
+   {
+    "input": {
+     "text": "secret=token: abcdefghijkl",
+     "home": "C:\\Users\\alice"
+    },
+    "output": "secret=token: <redacted>"
+   },
+   {
+    "input": {
+     "text": "password=secret: Tr0ub4dor3xyz",
+     "home": null
+    },
+    "output": "password=secret: <redacted>"
+   },
+   {
+    "input": {
+     "text": "password=secret: Tr0ub4dor3xyz",
+     "home": "C:\\Users\\alice"
+    },
+    "output": "password=secret: <redacted>"
+   },
+   {
+    "input": {
      "text": "key sk-ant-api03-SECRETSECRET and sk-short",
      "home": null
     },
