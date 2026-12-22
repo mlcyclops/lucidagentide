@@ -24,6 +24,10 @@ fn color(ctx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {
     ctx.palette().color(token).unwrap_or(fallback)
 }
 
+/// Shown while times are drawn at UTC (no local time zone yet; PORTING.md), since the engine
+/// fires cron at local time and the two can disagree by hours.
+pub(super) const UTC_NOTE: &str = "Times are shown in UTC.";
+
 /// The whole area: a heading, the tile (or its honest empty and error states), the sheet.
 pub(super) fn area(
     ui: &mut Ui,
@@ -31,6 +35,7 @@ pub(super) fn area(
     a: &mut JobsArea,
     now: i64,
     tz: i32,
+    zone: Option<&str>,
 ) -> Vec<Action> {
     let mut out = Vec::new();
     ui.heading("Jobs");
@@ -38,10 +43,13 @@ pub(super) fn area(
         ui,
         "The jobs tile of the right rail lives here until the shell has a metrics rail.",
     );
+    if let Some(zone) = zone {
+        one_line_label(ui, zone);
+    }
     ui.add_space(8.0);
     match (&a.data, view::jobs_tile(a.data.as_ref(), now, tz)) {
         (Some(d), Some(t)) => {
-            if tile(ui, ctx, &t, d, now, tz) {
+            if tile(ui, ctx, &t, d, now, tz, zone) {
                 out.push(Action::Open);
             }
         }
@@ -71,7 +79,7 @@ pub(super) fn area(
     }
     if let Some(sh) = a.sheet.as_mut() {
         let r = Modal::new(ui.scope_id().with("jobs_sheet"))
-            .show(ui.ctx(), |ui| sheet(ui, ctx, sh, now, tz, &mut out));
+            .show(ui.ctx(), |ui| sheet(ui, ctx, sh, now, tz, zone, &mut out));
         // `should_close` also fires for presses on parts of the sheet outside the modal area's
         // hit rect (the form's Save and Cancel): close only on Esc or a press off the card.
         let esc =
@@ -95,6 +103,7 @@ fn tile(
     d: &view::JobsData,
     now: i64,
     tz: i32,
+    zone: Option<&str>,
 ) -> bool {
     let stroke = if t.attn {
         (1.5, color(ctx, "amber", Color32::YELLOW))
@@ -104,15 +113,25 @@ fn tile(
     let text = RichText::new(format!("{}\n{}", t.n, t.label));
     let resp = ui.add(Button::new(text).stroke(stroke).min_size(vec2(88.0, 48.0)));
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Scheduled jobs"));
-    let resp = resp.on_hover_ui(|ui| hover_card(ui, ctx, d, now, tz));
+    let resp = resp.on_hover_ui(|ui| hover_card(ui, ctx, d, now, tz, zone));
     resp.clicked()
 }
 
 /// The hover card (`jobsHoverHtml`): the 7 by 24 grid, the next five runs, the summary.
-fn hover_card(ui: &mut Ui, ctx: &AreaCtx<'_>, d: &view::JobsData, now: i64, tz: i32) {
+fn hover_card(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    d: &view::JobsData,
+    now: i64,
+    tz: i32,
+    zone: Option<&str>,
+) {
     let card = view::jobs_hover(d, now, tz);
     ui.set_max_width(340.0);
     ui.label(RichText::new("Scheduled jobs").strong());
+    if let Some(zone) = zone {
+        ui.label(RichText::new(zone).weak());
+    }
     let label_w = 22.0;
     let head_h = 14.0;
     let size = vec2(
@@ -186,7 +205,15 @@ fn f32_of(n: usize) -> f32 {
 }
 
 /// The sheet body (`jobsSheetHtml`).
-fn sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out: &mut Vec<Action>) {
+fn sheet(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    sh: &mut Sheet,
+    now: i64,
+    tz: i32,
+    zone: Option<&str>,
+    out: &mut Vec<Action>,
+) {
     let w = SHEET_W.min(ui.ctx().content_rect().width() - 48.0);
     ui.set_width(w);
     ui.horizontal(|ui| {
@@ -198,6 +225,9 @@ fn sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out:
         });
     });
     ui.label(RichText::new(view::jobs_sub_text(&sh.data.jobs)).weak());
+    if let Some(zone) = zone {
+        ui.label(RichText::new(zone).weak());
+    }
     ui.separator();
     let max_h = ui.ctx().content_rect().height() - 120.0;
     // An Area sizes from its last frame, so without a floor the viewport never grows past it.

@@ -151,7 +151,15 @@ impl State {
 }
 
 fn harness(mode: Mode, theme_id: &str, size: Vec2) -> Harness<'static, State> {
-    let area = JobsArea::with_clock(NOW, 0);
+    harness_with(JobsArea::with_clock(NOW, 0), mode, theme_id, size)
+}
+
+fn harness_with(
+    area: Box<dyn Area>,
+    mode: Mode,
+    theme_id: &str,
+    size: Vec2,
+) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
         area,
@@ -612,5 +620,74 @@ fn fleet_691_long_name_keeps_pill_in_the_row() {
     assert!(
         pill.max.x < meta.min.x && meta.max.x <= close.max.x && meta.width() >= 100.0,
         "pill {pill:?} and meta {meta:?} inside the card (close {close:?})"
+    );
+}
+
+#[test]
+fn wall_clock_says_times_are_utc() {
+    let mut h = harness_with(Box::new(JobsArea::new()), FULL, "lucid-dark", TALL);
+    assert!(has_text(&h, "Times are shown in UTC."), "area note");
+    open_sheet(&mut h);
+    assert!(
+        h.query_all_by_label("Times are shown in UTC.").count() >= 2,
+        "sheet note too"
+    );
+}
+
+#[test]
+fn pinned_clock_has_no_utc_note() {
+    let mut h = harness(FULL, "lucid-dark", TALL);
+    open_sheet(&mut h);
+    assert!(!has_text(&h, "Times are shown in UTC."));
+}
+
+#[test]
+fn fleet_695_edit_then_save_posts_patch() {
+    let mut h = harness(FULL, "lucid-dark", TALL);
+    open_sheet(&mut h);
+    h.get_all_by_label("Edit").next().unwrap().click();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Name").click();
+    h.run();
+    h.key_press(egui::Key::End);
+    h.get_by_role_and_label(Role::TextInput, "Name")
+        .type_text(" v2");
+    h.run();
+    h.get_by_label("Save changes").click();
+    h.run();
+    let calls = h.state().calls();
+    assert!(
+        calls.contains(&(
+            "POST".into(),
+            "/api/jobs/update".into(),
+            Some(r#"{"id":"job-1a2b","patch":{"name":"Nightly ticket triage v2"}}"#.into())
+        )),
+        "{calls:?}"
+    );
+    h.run();
+    assert!(
+        has_text(&h, "New job"),
+        "the form returns to New job after saving"
+    );
+}
+
+#[test]
+fn fleet_689_backdrop_click_closes_the_sheet() {
+    let mut h = harness(FULL, "lucid-dark", WIDE);
+    open_sheet(&mut h);
+    let corner = egui::pos2(5.0, 5.0);
+    h.event(egui::Event::PointerMoved(corner));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: corner,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run();
+    }
+    assert!(
+        h.query_by_label("Close").is_none(),
+        "a press off the card closes"
     );
 }
