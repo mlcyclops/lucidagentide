@@ -14,6 +14,7 @@ use egui::{
     ScrollArea, TextEdit, TextWrapMode, Ui, vec2,
 };
 use lucid_ui_kit::markdown::{self, Doc};
+use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
 use super::recs::{Asked, Picked, Recs, WelcomeItem, welcome_items};
@@ -426,12 +427,17 @@ impl AskLucid {
             ui.label(WELCOME_TEXT);
             ui.horizontal_wrapped(|ui| {
                 for w in welcome_items(self.recs.shown(), &ASK_SUGGESTIONS) {
-                    let b = ui.add(
-                        Button::new(w.text.as_str())
-                            .wrap_mode(TextWrapMode::Truncate)
-                            .min_size(vec2(0.0, 28.0)),
-                    );
-                    if tooltip(b, &w.text).clicked() {
+                    // Keyed by the question (as the chips): a set replaced mid-click hits nothing.
+                    let b = ui
+                        .push_id(&w.text, |ui| {
+                            ui.add(
+                                Button::new(w.text.as_str())
+                                    .wrap_mode(TextWrapMode::Truncate)
+                                    .min_size(vec2(0.0, 28.0)),
+                            )
+                        })
+                        .inner;
+                    if tooltip(b, &tip_value(&w.text, None)).clicked() {
                         picked = Some(w);
                     }
                 }
