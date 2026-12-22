@@ -1,0 +1,186 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The Overview card, "What's connected" (`secOverview`, `desktop/renderer/app.ts:7486-7560`).
+//! Fixture replies follow the route handlers' `{ ok, data }` envelopes: `/api/workspace`
+//! `desktop/dev.ts:5970`, `/api/auth` `desktop/dev.ts:6210`, `/api/asksage` `desktop/dev.ts:6365`,
+//! `/api/local-providers` `desktop/dev.ts:3737`, `/api/mcp` `desktop/dev.ts:3397`, `/api/agents`
+//! `desktop/dev.ts:3411`, `/api/voice-settings` `desktop/dev.ts:4221`, `/api/embeddings-config`
+//! `desktop/dev.ts:6117`.
+
+#[path = "settings_support.rs"]
+mod support;
+
+use egui_kittest::kittest::Queryable;
+use lucid_ui::areas::Method;
+use lucid_ui_kit::theme::{lucid_dark, lucid_light};
+use support::{FakeEngine, NARROW, WIDE, evidence, fixture, harness, panel};
+
+fn f(name: &str) -> String {
+    fixture(&format!("overview/{name}"))
+}
+
+/// Every route answered with the "everything connected" fixtures.
+fn full() -> FakeEngine {
+    FakeEngine::default()
+        .get("/api/workspace", &f("workspace.json"))
+        .get("/api/auth", &f("auth-full.json"))
+        .get("/api/asksage", &f("asksage.json"))
+        .get("/api/local-providers", &f("local.json"))
+        .get("/api/mcp", &f("mcp.json"))
+        .get("/api/agents", &f("agents.json"))
+        .get("/api/voice-settings", &f("voice.json"))
+        .get("/api/embeddings-config", &f("embeddings.json"))
+}
+
+fn has(h: &egui_kittest::Harness<'_, support::St>, label: &str) -> bool {
+    h.query_by_label(label).is_some()
+}
+
+#[test]
+fn tiles_read_each_route_like_the_original() {
+    let mut h = harness(lucid_dark(), WIDE, full(), |_| {});
+    h.run();
+    for l in [
+        "Workspace: Open. Open its settings",
+        "Providers: 3 connected. Open its settings",
+        "AskSage gateway: Connected. Open its settings",
+        "Local providers: 2 added. Open its settings",
+        "MCP servers: 1/2 on. Open its settings",
+        "Remote agents: 0/1 on. Open its settings",
+        "Voice: Auto-speak on. Open its settings",
+        "Credential vault: Protected. Open its settings",
+        "Semantic search: On. Open its settings",
+    ] {
+        assert!(has(&h, l), "{l}");
+    }
+    for p in [
+        "/api/workspace",
+        "/api/auth",
+        "/api/asksage",
+        "/api/local-providers",
+        "/api/mcp",
+        "/api/agents",
+        "/api/voice-settings",
+        "/api/embeddings-config",
+    ] {
+        assert_eq!(h.state().engine.calls_to(p).len(), 1, "{p} fetched once");
+    }
+}
+
+#[test]
+fn empty_and_failed_routes() {
+    // A failed call is `null` to the original's getData: auth and AskSage stay "Checking",
+    // the workspace reads "No folder", local providers, MCP and agents read empty, embeddings Off.
+    let e = FakeEngine::default()
+        .fail(Method::Get, "/api/workspace", "down")
+        .fail(Method::Get, "/api/auth", "down")
+        .fail(Method::Get, "/api/asksage", "down")
+        .fail(Method::Get, "/api/local-providers", "down")
+        .get("/api/mcp", &f("empty-list.json"))
+        .get("/api/agents", &f("empty-list.json"))
+        .fail(Method::Get, "/api/voice-settings", "down")
+        .fail(Method::Get, "/api/embeddings-config", "down");
+    let mut h = harness(lucid_dark(), WIDE, e, |_| {});
+    h.run();
+    for l in [
+        "Workspace: No folder. Open its settings",
+        "Providers: Checking. Open its settings",
+        "AskSage gateway: Checking. Open its settings",
+        "Local providers: None. Open its settings",
+        "MCP servers: None. Open its settings",
+        "Remote agents: None. Open its settings",
+        "Voice: Checking. Open its settings",
+        "Credential vault: Checking. Open its settings",
+        "Semantic search: Off. Open its settings",
+    ] {
+        assert!(has(&h, l), "{l}");
+    }
+}
+
+#[test]
+fn providers_vault_and_embeddings_variants() {
+    let e = full()
+        .get("/api/auth", &f("auth-empty.json"))
+        .get("/api/embeddings-config", &f("embeddings-saved.json"));
+    let mut h = harness(lucid_dark(), WIDE, e, |_| {});
+    h.run();
+    // ElevenLabs is excluded from the hub even with a key.
+    assert!(has(&h, "Providers: Not connected. Open its settings"));
+    assert!(has(&h, "Credential vault: Not reported. Open its settings"));
+    assert!(has(
+        &h,
+        "Semantic search: Needs attention. Open its settings"
+    ));
+
+    let mut h = harness(
+        lucid_dark(),
+        WIDE,
+        full().get("/api/auth", &f("auth-plain.json")),
+        |_| {},
+    );
+    h.run();
+    assert!(has(&h, "Credential vault: Plain file. Open its settings"));
+
+    let mut h = harness(
+        lucid_dark(),
+        WIDE,
+        full().get("/api/auth", &f("auth-unreadable.json")),
+        |_| {},
+    );
+    h.run();
+    assert!(has(&h, "Credential vault: Unavailable. Open its settings"));
+}
+
+#[test]
+fn clicking_a_tile_opens_its_card() {
+    let mut h = harness(lucid_dark(), WIDE, full(), |_| {});
+    h.run();
+    h.get_by_label("MCP servers: 1/2 on. Open its settings")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(h.state().area.category(), "connectors");
+    assert!(h.state().area.is_open("mcp"));
+
+    let mut h = harness(lucid_dark(), WIDE, full(), |_| {});
+    h.run();
+    h.get_by_label("Credential vault: Protected. Open its settings")
+        .click();
+    h.run();
+    assert!(h.state().area.is_open("vault"));
+}
+
+fn snap(pal: &'static lucid_ui_kit::theme::Palette, theme: &str, w: &str) {
+    let (size, setup): (_, fn(&mut lucid_ui::areas::settings::SettingsArea)) = if w == "narrow" {
+        (NARROW, panel)
+    } else {
+        (WIDE, |_| {})
+    };
+    let mut h = harness(pal, size, full(), setup);
+    h.run();
+    evidence(
+        &mut h,
+        &format!("SETTINGS-229-overview-lucid-{theme}-{w}-after"),
+    );
+}
+
+#[test]
+fn evidence_dark_wide() {
+    snap(lucid_dark(), "dark", "wide");
+}
+
+#[test]
+fn evidence_dark_narrow() {
+    snap(lucid_dark(), "dark", "narrow");
+}
+
+#[test]
+fn evidence_light_wide() {
+    snap(lucid_light(), "light", "wide");
+}
+
+#[test]
+fn evidence_light_narrow() {
+    snap(lucid_light(), "light", "narrow");
+}
