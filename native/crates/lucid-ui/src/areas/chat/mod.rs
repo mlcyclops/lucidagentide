@@ -16,20 +16,32 @@ pub mod stop_guard;
 pub mod subagent;
 pub mod toolfail;
 pub mod transcript;
+pub mod views;
 
 use std::collections::VecDeque;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{OutputCommand, Ui};
-use lucid_ui_kit::widgets::ToastOpts;
+use egui::{Id, Key, OutputCommand, Ui};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use self::composer::attach_menu::PlusMenuConfig;
 use self::composer::{Composer, ComposerAction, ComposerOpts};
 use self::events::{ChatEvent, NdjsonSplitter, STREAM_DROPPED_NOTICE};
+use self::queue::{
+    AddOpts, EditRefusal, PushCtx, PushKeep, PushRefusalCode, QueueEntry, QueueMode, QueuedItem,
+    add_queued, edit_queued, next_hold, push_recovery,
+};
+use self::stall::{SlowPending, slow_toast_copy};
+use self::stop_guard::{StopClick, StopIntent, stop_click_intent};
+use self::subagent::delegation_settled;
 use self::transcript::{Notice, NoticeKind, Transcript};
+use self::views::images::{Download, downloads_dir, save};
+use self::views::queue::{QueueAct, stack_ui};
+use self::views::subagent::{RunView, parse_runs};
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 
 /// What an engine reply lands in the area's inbox.
@@ -39,7 +51,16 @@ enum Incoming {
     Notice(Notice),
     /// The reply body ended; settles a turn that sent no `done`.
     End,
+    /// A `/api/subagents` poll answered.
+    Runs(Vec<RunView>),
+    /// A Steer (`/api/interject`) was refused; the text and the engine's reason.
+    SteerRefused(String, PushRefusalCode, String),
+    /// A Steer landed.
+    Steered(String),
 }
+
+/// How often delegation cards poll their runs (app.ts `setInterval(..., 2500)`).
+const RUNS_POLL_MS: f64 = 2_500.0;
 
 /// Inbox items tagged with the send they belong to; [`ChatArea::drain`] drops older ones.
 type Inbox = Arc<Mutex<VecDeque<(u64, Incoming)>>>;
@@ -54,6 +75,26 @@ pub struct ChatArea {
     seq: u64,
     request_id: Option<String>,
     turn_id: Option<String>,
+    /// Prompts staged while a turn runs, in run order.
+    staged: Vec<QueueEntry>,
+    /// The user pressed Stop: staged prompts wait until they send again.
+    stop_holds: bool,
+    /// A turn ran at the last composer draw.
+    was_running: bool,
+    /// When the button last turned from Send to Stop, ms on the egui clock.
+    stop_shown_at: f64,
+    /// When the pointer last went down, ms on the egui clock.
+    pressed_at: Option<f64>,
+    /// The slow-provider toast showed this turn.
+    slow_toasted: bool,
+    /// When delegation runs were last polled, ms on the egui clock.
+    runs_polled_at: f64,
+    /// Where Download saves; `None` resolves the user's Downloads folder.
+    downloads: Option<PathBuf>,
+    /// The item an Update pulled out sat before this one; re-staging keeps its place.
+    restage_before: Option<QueueEntry>,
+    /// When the latest turn ended, epoch ms; arms the delegation settle check.
+    turn_ended_at: Option<f64>,
 }
 
 impl Default for ChatArea {
@@ -67,6 +108,16 @@ impl Default for ChatArea {
             seq: 0,
             request_id: None,
             turn_id: None,
+            staged: Vec::new(),
+            stop_holds: false,
+            was_running: false,
+            stop_shown_at: 0.0,
+            pressed_at: None,
+            slow_toasted: false,
+            runs_polled_at: f64::NEG_INFINITY,
+            downloads: None,
+            restage_before: None,
+            turn_ended_at: None,
         }
     }
 }
@@ -84,6 +135,13 @@ fn request_id() -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     format!("req-{t:x}-{}", N.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Now, epoch ms.
+fn epoch_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
 fn push(inbox: &Inbox, seq: u64, items: impl IntoIterator<Item = Incoming>) {
@@ -166,10 +224,35 @@ impl ChatArea {
                         t.meta = Some(meta);
                         ctx.toast(t);
                     }
+                    if let ChatEvent::Slow { waited_ms, pending } = &e
+                        && !self.slow_toasted
+                    {
+                        // stall_notice.ts: the once-per-turn toast; Stop is the way out.
+                        self.slow_toasted = true;
+                        let pending: Vec<SlowPending> = pending
+                            .iter()
+                            .map(|p| SlowPending {
+                                label: p.label.clone(),
+                                elapsed_ms: p.elapsed_ms,
+                            })
+                            .collect();
+                        let c = slow_toast_copy(*waited_ms, &pending);
+                        let mut t = ToastOpts::new(c.title, c.desc);
+                        t.tone = ToastTone::Info;
+                        ctx.toast(t);
+                    }
                     self.transcript.apply(&e);
                 }
                 Incoming::Notice(n) => self.transcript.push_notice(n),
                 Incoming::End => self.transcript.settle(),
+                Incoming::Runs(runs) => self.transcript.set_runs(&runs),
+                Incoming::Steered(text) => self.transcript.push_notice(Notice::new(
+                    NoticeKind::Note,
+                    format!("Pushed mid-turn: {text}"),
+                )),
+                Incoming::SteerRefused(text, code, reason) => {
+                    self.steer_refused(text, code, &reason, ctx);
+                }
             }
         }
     }
@@ -195,6 +278,9 @@ impl ChatArea {
         self.seq += 1;
         self.request_id = Some(id);
         self.turn_id = None;
+        self.stop_holds = false;
+        self.slow_toasted = false;
+        self.turn_ended_at = None;
         self.transcript.push_user(text);
         let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
         ctx.engine().call(
@@ -247,8 +333,9 @@ impl Area for ChatArea {
         self.drain(ctx);
         // The kit's markdown opens links itself (egui OpenUrl); areas never do. Take the ones the
         // transcript emitted this draw and hand each to the shell's checked opener instead.
+        self.poll_runs(ui, ctx);
         let before = ui.ctx().output(|o| o.commands.len());
-        self.transcript.ui(ui);
+        let download = self.transcript.ui(ui, epoch_ms());
         let urls = ui.ctx().output_mut(|o| {
             let tail = o.commands.split_off(before.min(o.commands.len()));
             let mut urls = Vec::new();
@@ -265,19 +352,319 @@ impl Area for ChatArea {
                 ctx.toast(ToastOpts::new("Link not opened", format!("{e}.")));
             }
         }
+        if let Some(d) = download {
+            self.download(&d, ctx);
+        }
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
-        match self.composer.ui_with(ui, self.transcript.is_running(), ctx) {
+        let now = ui.input(|i| i.time) * 1000.0;
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.pressed_at = Some(now);
+        }
+        let running = self.transcript.is_running();
+        if running && !self.was_running {
+            self.stop_shown_at = now;
+        }
+        if !running && self.was_running {
+            self.release_held(ctx);
+        }
+        self.was_running = self.transcript.is_running();
+        if let Some(act) = stack_ui(ui, &self.staged, running, self.stop_holds) {
+            self.queue_act(act, ui, ctx);
+        }
+        // Enter while a turn runs stages the prompt (app.ts send() mid-turn) instead of sending.
+        let field = Id::unique("lucid-composer");
+        if running
+            && !self.composer.text().trim().is_empty()
+            && ui.memory(|m| m.has_focus(field))
+            && ui.input_mut(|i| {
+                let mods = i.modifiers;
+                !mods.shift && i.consume_key(mods, Key::Enter)
+            })
+        {
+            self.stage_composer(ctx);
+        }
+        match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {
                 self.send(text, ctx);
                 self.drain(ctx);
             }
-            Some(ComposerAction::Stop) => self.stop(ctx),
+            Some(ComposerAction::Stop) => {
+                let intent = stop_click_intent(StopClick {
+                    streaming: running,
+                    stop_shown_at: self.stop_shown_at,
+                    pressed_at: self.pressed_at.take(),
+                    now,
+                });
+                match intent {
+                    StopIntent::Stop => {
+                        self.stop_holds = true;
+                        self.stop(ctx);
+                    }
+                    StopIntent::Send => self.stage_composer(ctx),
+                }
+            }
             None => {}
         }
     }
+}
+
+impl ChatArea {
+    /// Where image Download saves (default: the user's Downloads folder).
+    pub fn set_downloads_dir(&mut self, dir: PathBuf) {
+        self.downloads = Some(dir);
+    }
+
+    /// The staged prompts, in run order.
+    pub fn staged(&self) -> &[QueueEntry] {
+        &self.staged
+    }
+
+    /// Stages the composer's text as a "next turn" item; a refusal is a toast and the text stays.
+    fn stage_composer(&mut self, ctx: &AreaCtx<'_>) {
+        let text = self.composer.text().to_owned();
+        if text.trim().is_empty() {
+            return;
+        }
+        let opts = AddOpts {
+            before: self.restage_before.take(),
+            ..AddOpts::default()
+        };
+        match add_queued(&self.staged, &text, QueueMode::Hold, opts) {
+            Ok(q) => {
+                self.staged = q;
+                self.composer.set_text("");
+            }
+            Err(e) => {
+                let mut t = ToastOpts::new("Not staged", format!("{e}."));
+                t.tone = ToastTone::Warn;
+                ctx.toast(t);
+            }
+        }
+    }
+
+    /// app.ts releaseHeldPrompt: at turn end the first "next turn" item runs, unless Stop held the
+    /// queue or the composer holds a draft.
+    fn release_held(&mut self, ctx: &AreaCtx<'_>) {
+        if self.stop_holds || !self.composer.text().trim().is_empty() {
+            return;
+        }
+        if let Some((next, rest)) = next_hold(&self.staged) {
+            self.staged = rest;
+            self.send(next.text.clone(), ctx);
+        }
+    }
+
+    fn queue_act(&mut self, act: QueueAct, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let item = |i: usize| self.staged.get(i).cloned();
+        let without = |s: &[QueueEntry], i: usize| {
+            s.iter()
+                .enumerate()
+                .filter(|&(n, _)| n != i)
+                .map(|(_, q)| Arc::clone(q))
+                .collect::<Vec<_>>()
+        };
+        match act {
+            QueueAct::Remove(i) => self.staged = without(&self.staged, i),
+            QueueAct::Update(i) => match edit_queued(&self.staged, i, self.composer.text(), 0) {
+                Ok(e) => {
+                    self.staged = e.rest;
+                    self.restage_before = e.before;
+                    self.composer.set_text(e.item.text.clone());
+                    ctx.toast(ToastOpts::new(
+                            "Staged prompt back in the composer",
+                            "Edit the text or its images. Staged again, it keeps its place in the stack.",
+                        ));
+                }
+                Err(EditRefusal::Draft) => {
+                    let mut t = ToastOpts::new(
+                        "Composer has a draft",
+                        "Update never overwrites what you are writing. Send, stage or clear the composer, then press Update.",
+                    );
+                    t.tone = ToastTone::Warn;
+                    ctx.toast(t);
+                }
+                Err(_) => {}
+            },
+            QueueAct::SendNow(i) => {
+                // Never clobbers a draft: the item stays staged.
+                if let Some(q) = item(i).filter(|_| self.composer.text().trim().is_empty()) {
+                    self.staged = without(&self.staged, i);
+                    self.send(q.text.clone(), ctx);
+                }
+            }
+            QueueAct::CopyPrompt(i) => {
+                if let Some(q) = item(i) {
+                    ui.ctx().copy_text(q.text.clone());
+                    let desc = if q.atts.is_empty() {
+                        "The staged prompt is on your clipboard."
+                    } else {
+                        "The prompt text is on your clipboard. Its images stay with the staged prompt."
+                    };
+                    ctx.toast(ToastOpts::new("Copied", desc));
+                }
+            }
+            QueueAct::CopyAndRemove(i) => {
+                if let Some(q) = item(i) {
+                    ui.ctx().copy_text(q.text.clone());
+                    self.staged = without(&self.staged, i);
+                    let n = q.atts.len();
+                    let imgs = match n {
+                        0 => String::new(),
+                        1 => " Its 1 image was removed with it.".to_owned(),
+                        n => format!(" Its {n} images were removed with it."),
+                    };
+                    ctx.toast(ToastOpts::new(
+                        "Copied and removed",
+                        format!(
+                            "Paste it into the prompt bar to edit it, or keep it for later.{imgs}"
+                        ),
+                    ));
+                }
+            }
+            QueueAct::Steer(i) => {
+                if let Some(q) = item(i) {
+                    self.staged = without(&self.staged, i);
+                    self.steer(q.text.clone(), ctx);
+                }
+            }
+        }
+    }
+
+    /// pushMidTurn: interject `text` into the running turn (dev.ts `/api/interject`).
+    fn steer(&mut self, text: String, ctx: &AreaCtx<'_>) {
+        let body =
+            serde_json::json!({ "target": "master", "text": text, "live": true }).to_string();
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
+        ctx.engine().call(
+            EngineCall::post("/api/interject", body),
+            Box::new(move |reply| {
+                let item = match reply {
+                    Ok(body) => steer_reply(text, &body),
+                    Err(_) => Incoming::SteerRefused(
+                        text,
+                        PushRefusalCode::Unreachable,
+                        "LUCID could not reach its engine".to_owned(),
+                    ),
+                };
+                push(&inbox, seq, [item]);
+            }),
+        );
+    }
+
+    /// ADR-0414: a refused Steer never loses the text (pushRecovery).
+    fn steer_refused(
+        &mut self,
+        text: String,
+        code: PushRefusalCode,
+        reason: &str,
+        ctx: &AreaCtx<'_>,
+    ) {
+        let draft = !self.composer.text().trim().is_empty();
+        let plan = push_recovery(
+            code,
+            reason,
+            PushCtx {
+                draft,
+                own_turn_open: self.transcript.is_running(),
+            },
+        );
+        match plan.keep {
+            PushKeep::Stage => {
+                self.staged.insert(
+                    0,
+                    Arc::new(QueuedItem {
+                        text,
+                        mode: QueueMode::Hold,
+                        atts: Vec::new(),
+                    }),
+                );
+            }
+            PushKeep::Send => self.send(text, ctx),
+            PushKeep::Composer => self.composer.set_text(text),
+        }
+        let mut t = ToastOpts::new(plan.title, plan.desc);
+        t.tone = if plan.keep == PushKeep::Send {
+            ToastTone::Info
+        } else {
+            ToastTone::Warn
+        };
+        ctx.toast(t);
+    }
+
+    fn download(&self, d: &Download, ctx: &AreaCtx<'_>) {
+        let Some(dir) = self.downloads.clone().or_else(downloads_dir) else {
+            let mut t = ToastOpts::new("Image not saved", "No Downloads folder was found.");
+            t.tone = ToastTone::Warn;
+            ctx.toast(t);
+            return;
+        };
+        match save(&dir, d) {
+            Ok(path) => ctx.toast(ToastOpts::new("Image saved", path.display().to_string())),
+            Err(e) => {
+                let mut t = ToastOpts::new("Image not saved", format!("{e}."));
+                t.tone = ToastTone::Warn;
+                ctx.toast(t);
+            }
+        }
+    }
+
+    /// Polls `/api/subagents` every [`RUNS_POLL_MS`] while a delegation card is live: during the
+    /// turn, then until its runs finish or go quiet (`delegationSettled`).
+    fn poll_runs(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        if !self.transcript.has_delegation() {
+            return;
+        }
+        if !self.transcript.is_running() {
+            let ended = *self.turn_ended_at.get_or_insert_with(epoch_ms);
+            if delegation_settled(&self.transcript.delegation_runs(), Some(ended), epoch_ms()) {
+                return;
+            }
+        }
+        let now = ui.input(|i| i.time) * 1000.0;
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(2_500));
+        if now - self.runs_polled_at < RUNS_POLL_MS {
+            return;
+        }
+        self.runs_polled_at = now;
+        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
+        ctx.engine().call(
+            EngineCall::get("/api/subagents"),
+            Box::new(move |reply| {
+                // A failed poll keeps the last rows (app.ts `.catch(() => null)`).
+                if let Ok(body) = reply {
+                    push(&inbox, seq, [Incoming::Runs(parse_runs(&body))]);
+                }
+            }),
+        );
+    }
+}
+
+/// The inbox item of an `/api/interject` reply body (`{ok, code?, error?}`).
+fn steer_reply(text: String, body: &str) -> Incoming {
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    if v.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Incoming::Steered(text);
+    }
+    let code = match v.get("code").and_then(serde_json::Value::as_str) {
+        Some("no-target") => PushRefusalCode::NoTarget,
+        Some("empty") => PushRefusalCode::Empty,
+        Some("too-long") => PushRefusalCode::TooLong,
+        Some("cap") => PushRefusalCode::Cap,
+        Some("unknown-target") => PushRefusalCode::UnknownTarget,
+        Some("idle") => PushRefusalCode::Idle,
+        _ => PushRefusalCode::Unreachable,
+    };
+    let reason = v
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .filter(|e| !e.is_empty())
+        .unwrap_or("the engine refused the note")
+        .to_owned();
+    Incoming::SteerRefused(text, code, reason)
 }
 
 #[cfg(test)]
