@@ -1,0 +1,408 @@
+{
+  "official": [
+    [
+      "aws-knowledge",
+      true
+    ],
+    [
+      "microsoft-learn",
+      true
+    ],
+    [
+      "google-bigquery",
+      true
+    ],
+    [
+      "cloudflare",
+      true
+    ],
+    [
+      "vercel",
+      true
+    ],
+    [
+      "netlify",
+      true
+    ],
+    [
+      "supabase",
+      true
+    ],
+    [
+      "huggingface",
+      true
+    ],
+    [
+      "github",
+      true
+    ],
+    [
+      "gitlab",
+      true
+    ],
+    [
+      "linear",
+      true
+    ],
+    [
+      "sentry",
+      true
+    ],
+    [
+      "atlassian",
+      true
+    ],
+    [
+      "notion",
+      true
+    ],
+    [
+      "asana",
+      true
+    ],
+    [
+      "gmail",
+      true
+    ],
+    [
+      "google-calendar",
+      true
+    ],
+    [
+      "microsoft-365",
+      true
+    ],
+    [
+      "fastmail",
+      true
+    ],
+    [
+      "superhuman-mail",
+      true
+    ],
+    [
+      "nylas",
+      true
+    ],
+    [
+      "calendly",
+      true
+    ],
+    [
+      "cal-com",
+      true
+    ],
+    [
+      "intercom",
+      true
+    ],
+    [
+      "stripe",
+      true
+    ],
+    [
+      "paypal",
+      true
+    ],
+    [
+      "square",
+      true
+    ],
+    [
+      "figma",
+      true
+    ],
+    [
+      "webflow",
+      true
+    ],
+    [
+      "wix",
+      true
+    ],
+    [
+      "x",
+      true
+    ],
+    [
+      "meta-ads",
+      true
+    ],
+    [
+      "whatsapp-business",
+      true
+    ],
+    [
+      "buffer",
+      true
+    ]
+  ],
+  "orgRaw": [
+    {
+      "name": "Internal Tools",
+      "url": "https://mcp.corp.example.com/mcp",
+      "docsUrl": "https://docs.corp.example.com/mcp",
+      "category": "developer",
+      "auth": "token",
+      "vendor": "Corp IT",
+      "note": "  Our tools.  "
+    },
+    {
+      "id": "Wiki!!",
+      "name": "Wiki",
+      "url": "https://Wiki.Example.COM./sse",
+      "transport": "sse",
+      "category": "bogus",
+      "auth": "bogus"
+    },
+    {
+      "name": "Plain http",
+      "url": "http://mcp.example.com/mcp"
+    },
+    {
+      "name": "Creds",
+      "url": "https://user:pw@mcp.example.com/mcp"
+    },
+    {
+      "name": "",
+      "url": "https://noname.example.com/mcp"
+    },
+    {
+      "name": "Wiki",
+      "url": "https://dup.example.com/mcp"
+    },
+    {
+      "name": "Port",
+      "url": "https://mcp.example.com:8443/mcp",
+      "docsUrl": "ftp://x.example.com",
+      "verifiedOn": "2026-01-02"
+    },
+    {
+      "name": "Same host",
+      "url": "https://tools.example.org/mcp",
+      "docsUrl": "https://tools.example.org/docs",
+      "auth": "none",
+      "category": "data"
+    },
+    "not an object",
+    null,
+    [
+      "array"
+    ]
+  ],
+  "org": [
+    {
+      "id": "internal-tools",
+      "name": "Internal Tools",
+      "vendor": "Corp IT",
+      "category": "developer",
+      "url": "https://mcp.corp.example.com/mcp",
+      "transport": "http",
+      "auth": "token",
+      "docsUrl": "https://docs.corp.example.com/mcp",
+      "officialDomains": [
+        "mcp.corp.example.com"
+      ],
+      "verifiedOn": "",
+      "note": "Our tools.",
+      "source": "org",
+      "official": false
+    },
+    {
+      "id": "wiki",
+      "name": "Wiki",
+      "vendor": "Wiki",
+      "category": "saas",
+      "url": "https://Wiki.Example.COM./sse",
+      "transport": "sse",
+      "auth": "oauth",
+      "docsUrl": "",
+      "officialDomains": [
+        "wiki.example.com"
+      ],
+      "verifiedOn": "",
+      "source": "org",
+      "official": false
+    },
+    {
+      "id": "port",
+      "name": "Port",
+      "vendor": "Port",
+      "category": "saas",
+      "url": "https://mcp.example.com:8443/mcp",
+      "transport": "http",
+      "auth": "oauth",
+      "docsUrl": "",
+      "officialDomains": [
+        "mcp.example.com"
+      ],
+      "verifiedOn": "2026-01-02",
+      "source": "org",
+      "official": false
+    },
+    {
+      "id": "same-host",
+      "name": "Same host",
+      "vendor": "Same host",
+      "category": "data",
+      "url": "https://tools.example.org/mcp",
+      "transport": "http",
+      "auth": "none",
+      "docsUrl": "https://tools.example.org/docs",
+      "officialDomains": [
+        "tools.example.org"
+      ],
+      "verifiedOn": "",
+      "source": "org",
+      "official": true
+    }
+  ],
+  "servers": [
+    {
+      "url": "HTTPS://API.GITHUBCOPILOT.COM/mcp/",
+      "enabled": false
+    },
+    {
+      "url": "https://mcp.notion.com/mcp?x=1",
+      "enabled": true
+    }
+  ],
+  "configured": [
+    [
+      "aws-knowledge",
+      -1
+    ],
+    [
+      "microsoft-learn",
+      -1
+    ],
+    [
+      "google-bigquery",
+      -1
+    ],
+    [
+      "cloudflare",
+      -1
+    ],
+    [
+      "vercel",
+      -1
+    ],
+    [
+      "netlify",
+      -1
+    ],
+    [
+      "supabase",
+      -1
+    ],
+    [
+      "huggingface",
+      -1
+    ],
+    [
+      "github",
+      0
+    ],
+    [
+      "gitlab",
+      -1
+    ],
+    [
+      "linear",
+      -1
+    ],
+    [
+      "sentry",
+      -1
+    ],
+    [
+      "atlassian",
+      -1
+    ],
+    [
+      "notion",
+      -1
+    ],
+    [
+      "asana",
+      -1
+    ],
+    [
+      "gmail",
+      -1
+    ],
+    [
+      "google-calendar",
+      -1
+    ],
+    [
+      "microsoft-365",
+      -1
+    ],
+    [
+      "fastmail",
+      -1
+    ],
+    [
+      "superhuman-mail",
+      -1
+    ],
+    [
+      "nylas",
+      -1
+    ],
+    [
+      "calendly",
+      -1
+    ],
+    [
+      "cal-com",
+      -1
+    ],
+    [
+      "intercom",
+      -1
+    ],
+    [
+      "stripe",
+      -1
+    ],
+    [
+      "paypal",
+      -1
+    ],
+    [
+      "square",
+      -1
+    ],
+    [
+      "figma",
+      -1
+    ],
+    [
+      "webflow",
+      -1
+    ],
+    [
+      "wix",
+      -1
+    ],
+    [
+      "x",
+      -1
+    ],
+    [
+      "meta-ads",
+      -1
+    ],
+    [
+      "whatsapp-business",
+      -1
+    ],
+    [
+      "buffer",
+      -1
+    ]
+  ]
+}
