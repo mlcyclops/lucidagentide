@@ -8,7 +8,7 @@
 //! What a row may show: label, reference, kind, where it is used, last 4, dates and source. Never
 //! a value: `/api/vault/list` never sends one, and the parser reads only the named fields.
 
-use super::json::{self, Value};
+use serde_json::{Map, Value};
 
 /// One entry of `/api/vault/list` (`VaultMetaView`): metadata only.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,23 +73,24 @@ pub struct VaultList {
 /// Narrow the JSON text of `/api/vault/list`'s `data`; `None` when it is not the expected shape
 /// (`parseVaultList`).
 pub fn parse_vault_list(data: &str) -> Option<VaultList> {
-    list_from(&json::parse(data)?)
+    list_from(&serde_json::from_str(data).ok()?)
 }
 
-pub(crate) fn list_from(data: &Value) -> Option<VaultList> {
-    let Value::Obj(_) = data else { return None };
-    let Some(Value::Arr(raw)) = data.get("entries") else {
-        return None;
-    };
-    let status = data.get("status")?;
-    let state = status.str_at("state")?.to_owned();
+/// [`parse_vault_list`] over an already parsed `data` value.
+pub fn list_from(data: &Value) -> Option<VaultList> {
+    let data = data.as_object()?;
+    let raw = data.get("entries")?.as_array()?;
+    let status = data.get("status")?.as_object()?;
+    let state = str_at(status, "state")?.to_owned();
     let mut entries = Vec::with_capacity(raw.len());
     for e in raw {
-        let reference = e.str_at("ref")?.to_owned();
-        let str_of = |k: &str| e.str_at(k).map(str::to_owned);
+        let e = e.as_object()?;
+        let reference = str_at(e, "ref")?.to_owned();
+        let str_of = |k: &str| str_at(e, k).map(str::to_owned);
         let workspace = e
             .get("scope")
-            .and_then(|s| s.str_at("workspace"))
+            .and_then(Value::as_object)
+            .and_then(|s| str_at(s, "workspace"))
             .filter(|w| !w.is_empty())
             .map(str::to_owned);
         entries.push(VaultMeta {
@@ -97,41 +98,53 @@ pub(crate) fn list_from(data: &Value) -> Option<VaultList> {
             kind: str_of("kind").unwrap_or_else(|| "other".into()),
             source: str_of("source").unwrap_or_else(|| "typed".into()),
             env_name: str_of("envName"),
-            last4: str_of("last4"),
-            added_at: e.num_at("addedAt").unwrap_or(0.0),
-            updated_at: e.num_at("updatedAt").unwrap_or(0.0),
-            rotated_at: e.num_at("rotatedAt"),
-            expires_at: e.num_at("expiresAt"),
-            rotation_interval_days: e.num_at("rotationIntervalDays"),
+            // The row shows last 4 only when truthy: "" is absent.
+            last4: str_of("last4").filter(|l| !l.is_empty()),
+            added_at: num_at(e, "addedAt").unwrap_or(0.0),
+            updated_at: num_at(e, "updatedAt").unwrap_or(0.0),
+            rotated_at: num_at(e, "rotatedAt"),
+            expires_at: num_at(e, "expiresAt"),
+            rotation_interval_days: num_at(e, "rotationIntervalDays"),
             workspace,
             reference,
         });
     }
-    let crypto = status.get("crypto").and_then(|c| {
-        Some(CryptoModule {
-            module: c.str_at("module")?.to_owned(),
-            fips: c.get("fips") == Some(&Value::Bool(true)),
-        })
-    });
-    let count = match status.get("entries") {
+    let crypto = status
+        .get("crypto")
+        .and_then(Value::as_object)
+        .and_then(|c| {
+            Some(CryptoModule {
+                module: str_at(c, "module")?.to_owned(),
+                fips: c.get("fips") == Some(&Value::Bool(true)),
+            })
+        });
+    let count = match status.get("entries").and_then(Value::as_f64) {
         #[expect(
             clippy::as_conversions,
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a count; out-of-range numbers saturate"
         )]
-        Some(Value::Num(n)) => *n as u64,
-        _ => u64::try_from(entries.len()).unwrap_or(u64::MAX),
+        Some(n) => n as u64,
+        None => u64::try_from(entries.len()).unwrap_or(u64::MAX),
     };
     Some(VaultList {
         status: VaultStatus {
             state,
-            custody: status.str_at("custody").map(str::to_owned),
+            custody: str_at(status, "custody").map(str::to_owned),
             entries: count,
             crypto,
         },
         entries,
     })
+}
+
+fn str_at<'a>(o: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
+    o.get(k).and_then(Value::as_str)
+}
+
+fn num_at(o: &Map<String, Value>, k: &str) -> Option<f64> {
+    o.get(k).and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
 /// A source id's label (`sourceLabel`); unknown ids show as they are.
@@ -182,8 +195,8 @@ pub fn where_used(m: &VaultMeta) -> String {
     if r.starts_with("ws:") {
         let env = m
             .env_name
-            .clone()
-            .unwrap_or_else(|| r.split(':').skip(2).collect::<Vec<_>>().join(":"));
+            .as_deref()
+            .unwrap_or_else(|| r.splitn(3, ':').nth(2).unwrap_or(""));
         let folder = m
             .workspace
             .as_deref()
@@ -238,7 +251,7 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// A short date such as `Dec 21, 2026`, or an en dash for a missing/invalid time (`shortDate`).
-/// Rendered in UTC (the original uses local time).
+/// Rendered in UTC with en-US month names (the original follows the OS time zone and locale).
 pub fn short_date(ms: Option<f64>) -> String {
     let Some(ms) = ms.filter(|m| m.is_finite() && *m > 0.0) else {
         return NO_DATE.into();

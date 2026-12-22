@@ -34,8 +34,9 @@ Filled in per PR below as each screen lands.
 
 ### PR 1: Credential vault card
 
-- Dates render in UTC (`Dec 21, 2026`); the original's `toLocaleDateString` uses local time, so a
-  time near midnight can show the neighboring day. A missing or non-positive time shows the
+- Dates render in UTC with en-US month names (`Dec 21, 2026`); the original's
+  `toLocaleDateString` follows the OS time zone and locale, so a time near midnight can show the
+  neighboring day and a non-English OS shows other month names. A missing or non-positive time shows the
   original's en dash; a time past 8.64e15 ms shows `Invalid Date`, as the original does.
 - Remove asks with an inline confirm row under the entry (Cancel, Remove), not a toast: the kit's
   toasts have no action buttons. The texts are the original's.
@@ -50,6 +51,9 @@ Filled in per PR below as each screen lands.
   something this build cannot read"; the original names the HTTP status, which an `Engine` reply
   does not carry. `EngineError::Failed(why)` shows `why`; `NotStarted` shows the original's "the
   engine could not be reached".
-- JSON is read by a small private reader (`json.rs`): `lucid-ui` does not depend on `serde_json`.
+- The list is parsed with `serde_json`, which refuses some text `JSON.parse` accepts (a lone
+  surrogate escape, a number beyond f64 such as `1e400`): such a list reads as unreadable
+  (fail-closed) where the original would show it.
+- An empty `last4` is treated as absent, matching the original's truthy check.
 - No icons on buttons or notes (the original draws shield, refresh, close, download glyphs).
 - Restore clears its passphrase when the request is sent, not when the reply lands; same end state.
