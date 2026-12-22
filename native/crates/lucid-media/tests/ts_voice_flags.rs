@@ -164,3 +164,18 @@ fn char_voice_flags_touches_read_aloud_checks_key_presence_only() {
     assert!(touches_read_aloud(&m(json!({ "ttsConversation": false }))));
     assert!(touches_read_aloud(&m(json!({ "ttsAutoSpeak": 1 }))));
 }
+
+#[test]
+fn char_voice_flags_null_patch_turns_the_flag_off() {
+    let p: ReadAloudPatch = serde_json::from_str(r#"{"ttsAutoSpeak": null}"#).unwrap();
+    assert_eq!(p.tts_auto_speak, Some(false));
+    let on = ReadAloudFlags {
+        tts_auto_speak: true,
+        tts_conversation: true,
+        tts_digest: false,
+    };
+    let r = apply_read_aloud_patch(on, &p);
+    assert!(!r.tts_auto_speak && !r.tts_conversation);
+    let absent: ReadAloudPatch = serde_json::from_str("{}").unwrap();
+    assert_eq!(absent.tts_auto_speak, None);
+}

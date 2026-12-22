@@ -17,19 +17,36 @@ pub struct ReadAloudFlags {
     pub tts_digest: bool,
 }
 
-/// TS `Partial<ReadAloudFlags>`: None means the key is absent (or undefined).
+/// TS `Partial<ReadAloudFlags>`: None means the key is absent (or undefined); `null` reads as `false`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadAloudPatch {
     /// `ttsAutoSpeak`, when present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "null_is_false",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub tts_auto_speak: Option<bool>,
     /// `ttsConversation`, when present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "null_is_false",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub tts_conversation: Option<bool>,
     /// `ttsDigest`, when present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "null_is_false",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub tts_digest: Option<bool>,
+}
+
+/// A present `null` is `Some(false)`: the TS applies `null === true`, which turns the flag off.
+fn null_is_false<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<bool>, D::Error> {
+    Ok(Some(Option::<bool>::deserialize(d)?.unwrap_or(false)))
 }
 
 /// Effective flags from stored values: conversation only counts while auto-speak is on.

@@ -347,13 +347,22 @@ impl WhisperRuntime {
     /// Snapshot for the UI. Clears a proc whose `failure()` reports a reason (phase becomes error).
     pub fn whisper_status(&self, deps: &WhisperRuntimeDeps<'_>) -> WhisperStatusView {
         let current = lock(&self.state).proc.clone();
-        if let Some(reason) = current.as_deref().and_then(proc_failure) {
-            {
+        if let Some(cur) = current
+            && let Some(reason) = proc_failure(&cur)
+        {
+            let cleared = {
                 let mut st = lock(&self.state);
-                st.proc = None;
-                st.tier = None;
+                // A restart may have stored a new server since the clone; never forget that one.
+                let same = st.proc.as_ref().is_some_and(|p| Arc::ptr_eq(p, &cur));
+                if same {
+                    st.proc = None;
+                    st.tier = None;
+                }
+                same
+            };
+            if cleared {
+                self.set_install_error(&reason);
             }
-            self.set_install_error(&reason);
         }
         let caps = whisper_capability(&(deps.specs)());
         let present: HashSet<String> = (deps.list_models)().into_iter().collect();

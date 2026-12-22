@@ -734,3 +734,27 @@ fn char_whisper_manager_running_child_reports_no_failure_until_killed() {
     let reason = native_failure(&proc);
     assert_eq!(reason, "whisper-server exited (SIGTERM)");
 }
+
+#[cfg(unix)]
+#[test]
+fn char_whisper_manager_a_killed_server_is_reaped_not_left_a_zombie() {
+    let proc = lucid_media::whisper_manager::spawn_whisper_server("sleep", &["60".to_owned()]);
+    (proc.kill)();
+    let pid = proc.pid.to_string();
+    drop(proc);
+    // `ps` still lists a zombie, so an empty answer means the child was waited on.
+    let listed = || {
+        std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output()
+            .is_ok_and(|o| !o.stdout.is_empty())
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while listed() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "pid {pid} is still in the process table"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

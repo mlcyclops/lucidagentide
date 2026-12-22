@@ -171,6 +171,20 @@ pub fn spawn_whisper_server(bin: &str, args: &[String]) -> WhisperProc {
             let mut n = for_kill.lock().unwrap_or_else(PoisonError::into_inner);
             if n.poll_exit().is_none() {
                 terminate(&mut n.child);
+                drop(n);
+                // Reap off-thread so a stopped server never lingers as a zombie, without
+                // blocking the caller (or `failure()`) while it shuts down.
+                let reap = Arc::clone(&for_kill);
+                std::thread::spawn(move || {
+                    while reap
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .poll_exit()
+                        .is_none()
+                    {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                });
             }
         }),
         failure: Some(Box::new(move || {

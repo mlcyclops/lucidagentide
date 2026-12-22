@@ -232,7 +232,7 @@ Differential: effectiveReadAloud 27 (every absent/false/true combo), applyReadAl
 
 Behavior notes and kept quirks:
 - The last three TS tests drive `settings_store.ts` (file-backed, not part of this port). They are ported against a small in-test store that copies the read-aloud lines of `setVoiceSettings` / `voiceSettings` verbatim (touches -> apply(effective(stored), patch) -> store; `ttsReadAloudChosen` only ever set to true; view digest = digest && auto). This pins the rule the store applies, not the store's disk IO. `ttsReadAloudChosen` stickiness is store behavior, mirrored in the test helper only.
-- TS `=== true` on non-boolean values (e.g. `1`) reads false; the Rust patch type is `Option<bool>` so non-boolean values are not representable (they fail serde). JSON has no `undefined`, so "key present with undefined" maps to None for apply, while `touches_read_aloud` sees key presence (a `null` value counts, like TS `in`).
+- TS `=== true` on non-boolean values (e.g. `1`) reads false; the Rust patch type is `Option<bool>` so non-boolean values other than `null` are not representable (they fail serde). A present `null` deserializes to `Some(false)` (TS `null === true` turns the flag off). JSON has no `undefined`, so "key present with undefined" maps to None for apply, while `touches_read_aloud` sees key presence (a `null` value counts, like TS `in`).
 - `effective_read_aloud` does NOT gate digest on auto-speak (the store's view does).
 
 Not ported: settings_store integration (out of scope). New deps: none.
