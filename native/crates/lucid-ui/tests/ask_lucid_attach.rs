@@ -257,12 +257,12 @@ fn image_card_rules_match_the_ts() {
         assert_eq!(read_saved_image_model(Some(v)), s["read"].as_str(), "{v}");
     }
     assert_eq!(read_saved_image_model(None), None);
-    let urls: Vec<String> = [
+    let urls: Vec<std::sync::Arc<str>> = [
         "data:image/png;base64,iVBORw0KGgo=",
         "data:image/jpg;base64,/9j/4AA=",
         "data:text/html;base64,PGI+",
     ]
-    .map(str::to_owned)
+    .map(std::sync::Arc::from)
     .to_vec();
     for a in g["action"].as_array().expect("action") {
         let n = a["n"].as_f64().expect("n");

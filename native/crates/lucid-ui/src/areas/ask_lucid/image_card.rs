@@ -8,6 +8,8 @@
 //! The remembered choice is a string the caller keeps (the TS keeps it in localStorage under
 //! [`IMAGE_MODEL_KEY`]); [`read_saved_image_model`] only checks its shape.
 
+use std::sync::Arc;
+
 use serde_json::Value as Json;
 
 /// The storage key of the remembered model choice.
@@ -192,7 +194,7 @@ pub enum ActionImage {
 }
 
 /// The image a card names, `n` 1-based among the data URLs of its question (`imageForAction`).
-pub fn image_for_action(urls: Option<&[String]>, n: f64) -> ActionImage {
+pub fn image_for_action(urls: Option<&[Arc<str>]>, n: f64) -> ActionImage {
     #[expect(
         clippy::float_cmp,
         reason = "JS `Number.isInteger(n)`, then `urls[n - 1]`"

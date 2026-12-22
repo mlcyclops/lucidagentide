@@ -316,7 +316,7 @@ enum Next {
 }
 
 /// The first call of a confirmed action, or its result when it needs none.
-fn start(a: &Action, model: Option<&str>, images: &[String], ctx: &AreaCtx<'_>) -> Next {
+fn start(a: &Action, model: Option<&str>, images: &[Arc<str>], ctx: &AreaCtx<'_>) -> Next {
     let call =
         |step, path: &str, body: Json| Next::Call(step, EngineCall::post(path, body.to_string()));
     match a.kind {
@@ -574,13 +574,13 @@ struct Card {
 pub struct Cards {
     list: Vec<Card>,
     /// The data URLs of the question these answer, for `edit_image`.
-    images: Vec<String>,
+    images: Vec<Arc<str>>,
 }
 
 impl Cards {
     /// The cards of `reply`; `images` are the data URLs attached to its question. `None` when there
     /// is nothing to show.
-    pub fn new(reply: &Reply, images: Vec<String>) -> Option<Self> {
+    pub fn new(reply: &Reply, images: Vec<Arc<str>>) -> Option<Self> {
         let list: Vec<Card> = reply
             .actions
             .iter()
@@ -696,7 +696,7 @@ impl Card {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, images: &[String], now: f64) {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, images: &[Arc<str>], now: f64) {
         let kind = self.action.kind;
         {
             let a = &self.action;

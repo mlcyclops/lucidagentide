@@ -239,7 +239,11 @@ impl AskLucid {
         }
         let answered = reply.as_ref().is_some_and(|r| r.answer().is_some());
         // Each card keeps the images of the question it answers, for edit_image.
-        let images: Vec<String> = sent.images.iter().map(|i| i.data_url.clone()).collect();
+        let images: Vec<Arc<str>> = sent
+            .images
+            .iter()
+            .map(|i| Arc::clone(&i.data_url))
+            .collect();
         // Unanswered: the files are ready again and the images come back to retry.
         if answered {
             self.attach.answered(&sent);

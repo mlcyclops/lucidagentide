@@ -407,7 +407,7 @@ fn alone_with(
     size: Vec2,
 ) -> Harness<'static, Alone> {
     let app = Alone {
-        cards: Cards::new(reply, vec![PNG.to_owned()]).expect("cards"),
+        cards: Cards::new(reply, vec![PNG.into()]).expect("cards"),
         engine,
         requests: Requests::default(),
         palette,
@@ -471,7 +471,7 @@ fn edit_card_remembers_the_pick() {
     click_nth(&mut h, "Confirm", 0);
     // A second card of the same reply in the same window reads the remembered model.
     let reply = parse_answer(&body("edit_image")).reply.expect("reply");
-    h.state_mut().cards = Cards::new(&reply, vec![PNG.to_owned()]).expect("cards");
+    h.state_mut().cards = Cards::new(&reply, vec![PNG.into()]).expect("cards");
     h.run();
     h.run();
     assert!(has(&h, "Uses Model b"));
