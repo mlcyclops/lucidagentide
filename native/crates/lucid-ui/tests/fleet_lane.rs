@@ -39,6 +39,27 @@ const STREAM: &str = "{\"type\":\"token\",\"text\":\"On it.\"}\n{\"type\":\"done
 struct FakeEngine {
     asked: Arc<Mutex<Vec<String>>>,
     posts: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    /// lane-a's transcript when a test swaps it (a new turn landed); the fixture otherwise.
+    t_a: Option<String>,
+    /// The status reply when a test swaps it; the fixture otherwise.
+    status: Option<String>,
+    /// The new lane's prompt reply when a test swaps it; a clean stream otherwise.
+    prompt: Option<&'static str>,
+    /// Hold prompt replies for the test to answer later (the pushed turn still runs).
+    defer: bool,
+    deferred: Deferred,
+    /// Spawns so far: the n-th new lane is `lane-p` then `lane-p2`, `lane-p3`.
+    spawns: Mutex<usize>,
+}
+
+/// Held replies (not `Debug` themselves).
+#[derive(Default)]
+struct Deferred(Mutex<Vec<EngineReply>>);
+
+impl std::fmt::Debug for Deferred {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Deferred")
+    }
 }
 
 impl Engine for FakeEngine {
@@ -51,20 +72,34 @@ impl Engine for FakeEngine {
                 .lock()
                 .expect("lock")
                 .push((call.path.clone(), body));
+            if call.path == "/api/fleet/prompt" && self.defer {
+                self.deferred.0.lock().expect("lock").push(reply);
+                return;
+            }
             let r = match call.path.as_str() {
-                "/api/fleet/queue/peek" | "/api/fleet/queue/take" => ITEM,
-                "/api/fleet/spawn" => SPAWNED,
-                "/api/fleet/prompt" => STREAM,
-                "/api/interject" => r#"{"ok":true,"data":{"pending":1}}"#,
-                _ => OK,
+                "/api/fleet/queue/peek" | "/api/fleet/queue/take" => ITEM.to_owned(),
+                "/api/fleet/spawn" => {
+                    let mut n = self.spawns.lock().expect("lock");
+                    *n += 1;
+                    if *n == 1 {
+                        SPAWNED.to_owned()
+                    } else {
+                        SPAWNED.replace(r#""id":"lane-p""#, &format!(r#""id":"lane-p{n}""#))
+                    }
+                }
+                "/api/fleet/prompt" => self.prompt.unwrap_or(STREAM).to_owned(),
+                "/api/interject" => r#"{"ok":true,"data":{"pending":1}}"#.to_owned(),
+                _ => OK.to_owned(),
             };
-            reply(Ok(r.to_owned()));
+            reply(Ok(r));
             return;
         }
+        let t_a = self.t_a.as_deref().unwrap_or(T_A);
+        let status = self.status.as_deref().unwrap_or(STATUS);
         let body = match call.path.as_str() {
-            "/api/fleet/status" => Some(STATUS),
+            "/api/fleet/status" => Some(status),
             "/api/fleet/boards" => Some(BOARDS_NONE),
-            "/api/fleet/transcript?laneId=lane-a" => Some(T_A),
+            "/api/fleet/transcript?laneId=lane-a" => Some(t_a),
             "/api/fleet/transcript?laneId=lane-b" => Some(T_B),
             "/api/fleet/transcript?laneId=lane-d" => Some(T_D),
             "/api/fleet/transcript?laneId=lane-e" => Some(T_EMPTY),
@@ -91,6 +126,8 @@ struct State {
     engine: FakeEngine,
     palette: &'static Palette,
     applied: bool,
+    /// URLs the area asked to open through `AreaCtx::open_external`.
+    opened: Vec<String>,
 }
 
 fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
@@ -100,6 +137,7 @@ fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
         engine: FakeEngine::default(),
         palette,
         applied: false,
+        opened: Vec::new(),
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
@@ -116,6 +154,7 @@ fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
                     ui.set_min_size(ui.available_size());
                     s.area.ui(ui, &ctx);
                 });
+            s.opened.extend(requests.take_external());
         },
         state,
     );
@@ -193,7 +232,7 @@ fn lane_states_show_as_the_engine_reports_them() {
 fn lane_chip_open_survives_polls_and_nothing_paints_twice() {
     let mut h = harness("lucid-dark", WIDE);
     let prompts = h.query_all_by_label("Copy this prompt").count();
-    assert_eq!(h.query_all_by_label("Copy this reply").count(), 2);
+    assert_eq!(h.query_all_by_label("Copy this reply").count(), 3);
     h.get_by_label(EDIT_CHIP).click();
     h.run();
     // FLEET-721: a chip with no code shows its command once opened.
@@ -203,7 +242,7 @@ fn lane_chip_open_survives_polls_and_nothing_paints_twice() {
         h.step();
     }
     h.get_by_label("bun test routes");
-    assert_eq!(h.query_all_by_label("Copy this reply").count(), 2);
+    assert_eq!(h.query_all_by_label("Copy this reply").count(), 3);
     assert_eq!(h.query_all_by_label("Copy this prompt").count(), prompts);
 }
 
@@ -447,4 +486,226 @@ fn lane_staged_menu_copies_and_steers() {
         p[2].1,
         serde_json::json!({ "target": "lane-a", "text": "Write the docs for the users route, all of them", "live": true })
     );
+}
+
+#[test]
+fn lane_reply_links_go_through_open_external() {
+    let mut h = harness("lucid-dark", WIDE);
+    let opened_by_egui = |h: &Harness<'_, State>| {
+        h.output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+    };
+    h.get_by_label("mail us").click();
+    h.step();
+    assert!(!opened_by_egui(&h), "egui never opens a reply link itself");
+    h.step();
+    assert!(
+        h.state().opened.is_empty(),
+        "mailto is refused by the policy"
+    );
+    h.get_by_label("the guide").click();
+    h.step();
+    assert!(!opened_by_egui(&h));
+    h.step();
+    assert_eq!(h.state().opened, ["https://example.com/guide"]);
+}
+
+#[test]
+fn lane_keeps_following_within_28_px_of_the_end() {
+    let mut h = harness("lucid-dark", WIDE);
+    // Open diffs make the pane scroll; it follows to the end.
+    h.get_by_label("edit: Editing src/routes/users.ts").click();
+    h.run();
+    h.get_by_label("bash: Running the route tests").click();
+    h.run();
+    // A small scroll up, inside the lane's at-the-end distance (28 px).
+    let at = h.get_by_label("api-server").rect().center() + egui::vec2(60.0, 120.0);
+    h.hover_at(at);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 12.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    for _ in 0..8 {
+        h.step();
+    }
+    assert!(
+        h.query_by_label("Jump to the end").is_none(),
+        "12 px is still at the end"
+    );
+    // A new turn lands on the next followed read: the pane follows it.
+    h.state_mut().engine.t_a = Some(T_A.replace(
+        "]}}",
+        r#",{"role":"user","text":"Now document it."},{"role":"assistant","text":"Done: README has a users section with every parameter."}]}}"#,
+    ));
+    for _ in 0..16 {
+        h.step();
+    }
+    h.get_by_label("Now document it.");
+    assert!(
+        h.query_by_label("Jump to the end").is_none(),
+        "the new turn is followed"
+    );
+}
+
+#[test]
+fn lane_queue_takes_no_second_press_until_the_next_status() {
+    let mut h = harness("lucid-dark", WIDE);
+    let removes = |h: &Harness<'_, State>| {
+        posts(h)
+            .iter()
+            .filter(|(p, _)| p == "/api/fleet/queue/remove")
+            .count()
+    };
+    // Enter twice on the first Remove: the row below moves into its place, and must not go too.
+    h.get_by_label("Remove staged prompt 1").focus();
+    h.step();
+    h.key_press(egui::Key::Enter);
+    h.step();
+    h.key_press(egui::Key::Enter);
+    h.step();
+    assert_eq!(removes(&h), 1, "{:?}", posts(&h));
+    // The next status (asked after the remove) lifts the hold.
+    for _ in 0..12 {
+        h.step();
+    }
+    h.hover_at(egui::pos2(2.0, 2.0));
+    h.step();
+    h.get_by_label("Remove staged prompt 1").click();
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(removes(&h), 2, "a press after the next status goes through");
+}
+
+/// The fixture status with one more lane (a pushed one) in `state`.
+fn status_with(id: &str, state: &str, turns: u32) -> String {
+    STATUS.replacen(
+        "\"lanes\":[",
+        &format!(
+            r#""lanes":[{{"id":"{id}","name":"api-server-push-1","cwd":"/home/alex/projects/api.lucid-worktrees/api-server-push-1","status":"{state}","lastActivityAt":1766300500000,"turns":{turns},"respawns":0,"queued":[],"promoted":false}},"#
+        ),
+        1,
+    )
+}
+
+fn removes(h: &Harness<'_, State>) -> usize {
+    posts(h)
+        .iter()
+        .filter(|(p, _)| p == "/api/fleet/queue/remove")
+        .count()
+}
+
+#[test]
+fn lane_pushed_item_stays_out_of_the_strip_until_the_next_status() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.get_by_label("Push staged prompt 1 to a new parallel agent on its own worktree")
+        .click();
+    while removes(&h) == 0 {
+        h.step();
+    }
+    // The remove's answer settles on the next frame. The status shown still lists the pushed item; the strip
+    // does not, until a status asked after the remove lands.
+    h.step();
+    assert!(
+        h.query_by_label("Write the docs for the users route")
+            .is_none()
+    );
+    assert!(h.query_by_label("Remove staged prompt 2").is_none());
+}
+
+#[test]
+fn lane_a_late_push_answer_settles_only_its_own_push() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.state_mut().engine.defer = true;
+    h.get_by_label("Push staged prompt 1 to a new parallel agent on its own worktree")
+        .click();
+    for _ in 0..4 {
+        h.step();
+    }
+    // Push A's lane reports its turn on a status poll: A is accepted, its item leaves the queue.
+    h.state_mut().engine.status = Some(status_with("lane-p", "working", 1));
+    for _ in 0..24 {
+        h.step();
+    }
+    assert_eq!(removes(&h), 1, "A accepted on the poll");
+    // Push B, still waiting for its lane.
+    h.hover_at(egui::pos2(2.0, 2.0));
+    h.step();
+    h.get_by_label("Push staged prompt 2 to a new parallel agent on its own worktree")
+        .click();
+    for _ in 0..4 {
+        h.step();
+    }
+    // A's prompt reply arrives now, at the end of A's turn: it must not settle B.
+    let held: Vec<EngineReply> =
+        std::mem::take(&mut *h.state().engine.deferred.0.lock().expect("lock"));
+    assert_eq!(held.len(), 2, "A's and B's prompts are both out");
+    let mut held = held.into_iter();
+    (held.next().expect("A"))(Ok(STREAM.to_owned()));
+    for _ in 0..4 {
+        h.step();
+    }
+    assert_eq!(removes(&h), 1, "B was not accepted by A's answer");
+    // B's own refusal still lands as a refusal.
+    (held.next().expect("B"))(Ok(
+        "{\"type\":\"error\",\"message\":\"file gone\"}\n".to_owned()
+    ));
+    for _ in 0..4 {
+        h.step();
+    }
+    h.get_by_label_contains("did not take the prompt: file gone");
+}
+
+#[test]
+fn lane_refused_push_drops_the_turn_the_new_card_showed() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.state_mut().engine.prompt =
+        Some("{\"type\":\"ping\"}\n{\"type\":\"error\",\"message\":\"file gone\"}\n");
+    h.state_mut().engine.status = Some(status_with("lane-p", "idle", 0));
+    for _ in 0..12 {
+        h.step();
+    }
+    h.get_by_label("Push staged prompt 1 to a new parallel agent on its own worktree")
+        .click();
+    for _ in 0..6 {
+        h.step();
+    }
+    assert_eq!(removes(&h), 0, "a heartbeat then an error is a refusal");
+    h.get_by_label_contains("did not take the prompt: file gone");
+    assert!(h.query_by_label_contains("[LUCID parallel push]").is_none());
+}
+
+#[test]
+fn lane_copy_and_remove_removes_only_after_the_copy() {
+    let mut h = harness("lucid-dark", WIDE);
+    h.get_by_label("Write the docs for the users route")
+        .click_secondary();
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("Copy and remove").click();
+    let (mut copied_at, mut removed_at) = (None, None);
+    for step in 0..8 {
+        h.step();
+        let copied = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(_)));
+        if copied && copied_at.is_none() {
+            copied_at = Some(step);
+        }
+        if removes(&h) > 0 && removed_at.is_none() {
+            removed_at = Some(step);
+        }
+    }
+    let (c, r) = (copied_at.expect("copied"), removed_at.expect("removed"));
+    assert!(c < r, "copy on step {c}, remove on step {r}");
 }
