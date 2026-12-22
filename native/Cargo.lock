@@ -1770,11 +1770,6 @@ name = "lucid-skills"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
- "lucid-attach",
- "lucid-base",
- "lucid-policy",
- "lucid-vault",
- "lucid-workspace",
  "regex",
  "serde_json",
  "url",
