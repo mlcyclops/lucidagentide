@@ -327,3 +327,43 @@ fn agents_alt_arrow_reorders_and_rename_saves() {
     h.run_steps(3);
     tile(&h, "notes box");
 }
+
+#[test]
+fn agents_take_over_while_main_is_busy_asks_first() {
+    let mut h = harness("lucid-dark", WIDE);
+    tile(&h, "web").click();
+    h.run_steps(2);
+    // A click on a tile opens its module with Activate already open.
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    h.get_by_label("Main is still working");
+    let moved = |h: &Harness<'static, State>| {
+        h.state()
+            .engine
+            .calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|c| c.method == Method::Post && c.path == "/api/workspace")
+    };
+    assert!(!moved(&h), "nothing moves before the answer");
+    h.get_by_label("Move it now").click();
+    h.run_steps(3);
+    assert!(moved(&h));
+    assert!(h.query_by_label("Main is still working").is_none());
+}
+
+#[test]
+fn agents_change_folder_opens_the_folder_form() {
+    let mut h = harness("lucid-dark", WIDE);
+    module(&mut h);
+    h.run_steps(2);
+    h.get_by_label("Change folder").click();
+    h.run_steps(3);
+    h.get_by_label("Point here").click();
+    h.run_steps(2);
+    h.get_by_label("Choose the new folder first.");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Point here").is_none());
+}

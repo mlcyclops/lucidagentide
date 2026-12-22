@@ -17,6 +17,8 @@ use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::tooltip;
 
 use super::super::super::AreaCtx;
+use super::super::activate::folder::FolderOutcome;
+use super::super::activate::takeover::{busy_sheet, folder_name};
 use super::art::{AgentPalette, ArtState, agent_art, palette_of, theme_palette, toggle_art};
 use super::geom::{arrow_state, page_target, place_module, scroll_target, slot_for};
 use super::store::{self, AgentColor, AgentRecord, Purpose, Theme};
@@ -97,6 +99,53 @@ pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
         let screen = ui.ctx().content_rect();
         module(ui, ctx, s, now, screen);
         add_popout(ui, ctx, s, screen);
+        takeover_sheet(ui, ctx, s, screen);
+        folder_popout(ui, ctx, s, screen);
+    }
+}
+
+/// The tile rect of agent `id` and its accent, for a popout anchored on it.
+fn anchor_of(s: &Agents, id: &str) -> Option<(Rect, Color32)> {
+    let idx = s.doc.agents.iter().position(|a| a.id == id)?;
+    Some((*s.tile_rects.get(idx)?, palette_of(&s.doc.agents[idx]).g))
+}
+
+/// Take over while Main is busy (`askTakeover`): the busy confirm beside the tile. It never
+/// times out and an outside click never answers it.
+fn takeover_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
+    let Some(id) = s.takeover.clone() else { return };
+    let Some((anchor, accent)) = anchor_of(s, &id) else {
+        s.takeover = None;
+        return;
+    };
+    let from = s
+        .main
+        .as_deref()
+        .map_or("this folder", folder_name)
+        .to_owned();
+    let to = s.name_of(&id);
+    let p = ctx.palette();
+    let out = popout(ui, "agents-takeover", anchor, accent, screen, |ui| {
+        busy_sheet(ui, p, &from, &to)
+    });
+    if let Some(choice) = out.inner {
+        s.answer_takeover(ctx, choice);
+    }
+}
+
+/// The Change folder form beside the tile; Back or Esc closes it.
+fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
+    let Some((id, mut form)) = s.folder.take() else {
+        return;
+    };
+    let Some((anchor, accent)) = anchor_of(s, &id) else {
+        return;
+    };
+    let out = popout(ui, "agents-folder", anchor, accent, screen, |ui| {
+        form.ui(ui, ctx)
+    });
+    if out.inner == FolderOutcome::Open {
+        s.folder = Some((id, form));
     }
 }
 
@@ -533,6 +582,8 @@ fn popout<R>(
 struct ModuleEvents {
     act: Option<Activate>,
     remove: bool,
+    /// Change folder was clicked.
+    folder: bool,
     recolor: Option<AgentColor>,
     /// The rename field finished: `true` saves.
     rename_done: Option<bool>,
@@ -638,7 +689,7 @@ fn module_actions(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &
     if md.rename.is_none() && row(ui, "Rename").clicked() {
         md.rename = Some(h.a.name.clone().unwrap_or_else(|| h.name.to_owned()));
     }
-    row_later(ui, "Change folder");
+    ev.folder = row(ui, "Change folder").clicked();
     let r = row(ui, "Activate");
     let tip = r.rect.right_center() - vec2(14.0, 0.0);
     let dir = if md.activate_open {
@@ -752,6 +803,8 @@ fn module(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect
     s.module = Some(md);
     if let Some(k) = ev.act {
         s.activate(ctx, k);
+    } else if ev.folder {
+        s.open_folder();
     } else if ev.remove {
         s.remove(ui.ctx(), ctx, now);
     } else if escape {

@@ -1,5 +1,5 @@
 {"ok":true,"data":{"lanes":[
-{"id":"lane-1","name":"Ada","cwd":"/home/alex/projects/api","model":"claude-sonnet","status":"starting","turns":0,"respawns":0},
-{"id":"lane-2","name":"","cwd":"/home/alex/projects/web-frontend/","model":"claude-sonnet","status":"working","turns":3,"respawns":0},
-{"id":"lane-3","name":"A very long agent name that keeps on going","cwd":"/home/alex/projects/docs","model":"claude-sonnet","status":"starting","turns":0,"respawns":0}
+{"id":"lane-1","name":"Ada","cwd":"/home/alex/projects/api","model":"claude-sonnet","status":"starting","turns":0,"respawns":0,"lastActivityAt":1766300400000},
+{"id":"lane-2","name":"","cwd":"/home/alex/projects/web-frontend/","model":"claude-sonnet","status":"working","turns":3,"respawns":0,"lastActivityAt":1766300400000},
+{"id":"lane-3","name":"A very long agent name that keeps on going","cwd":"/home/alex/projects/docs","model":"claude-sonnet","status":"starting","turns":0,"respawns":0,"lastActivityAt":1766300400000}
 ],"resources":{"cpuPct":41.2,"memPct":55.0,"pressurePct":90,"sustainMs":30000,"cpuHotMs":0,"memHotMs":0}}}

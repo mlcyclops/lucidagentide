@@ -21,6 +21,8 @@ use egui::{Context, Id};
 use serde_json::Value as Json;
 
 use super::super::{AreaCtx, EngineCall};
+use super::activate::folder::FolderForm;
+use super::activate::takeover::{BusyChoice, TakeoverQueue, same_folder};
 use super::wire::FleetStatus;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use store::{AgentsDoc, LaneLike, LaneMemo, Purpose, RemovedAgent};
@@ -135,6 +137,12 @@ pub(super) struct Agents {
     drag: Option<(String, f32)>,
     /// Each tile's rect last frame, the add tile last; the popouts anchor on them.
     tile_rects: Vec<egui::Rect>,
+    /// Take over asked while Main is busy: the agent id the busy sheet is open for.
+    takeover: Option<String>,
+    /// "After this turn": the agent id waiting for Main's turn to end.
+    queued: TakeoverQueue<String>,
+    /// The Change folder form: the agent id and the form.
+    folder: Option<(String, FolderForm)>,
 }
 
 /// The add tile's focus id.
@@ -266,6 +274,9 @@ impl Agents {
         if let Some(b) = busy {
             self.main_busy = b;
         }
+        if let Some(id) = self.queued.on_turn_end(self.main_busy) {
+            self.start(ctx, &id, Activate::Takeover);
+        }
         if let Some(recent) = &self.recent {
             let lanes = store::lane_source_folders(&self.lanes);
             let next = store::merge_sources(
@@ -332,10 +343,58 @@ impl Agents {
         }
     }
 
-    /// Starts an Activate choice (`runActivate`): the module gets out of the way at once.
+    /// Starts an Activate choice (`runActivate`): the module gets out of the way at once. Take
+    /// over while Main is busy in another folder asks first (`planTakeover`'s `ask`).
     fn activate(&mut self, ctx: &AreaCtx<'_>, kind: Activate) {
         let Some(m) = self.module.take() else { return };
+        let path = self
+            .doc
+            .agents
+            .iter()
+            .find(|a| a.id == m.id)
+            .map(|a| a.path.clone());
+        if kind == Activate::Takeover
+            && self.main_busy
+            && !same_folder(self.main.as_deref(), path.as_deref())
+        {
+            self.takeover = Some(m.id);
+            return;
+        }
+        self.start(ctx, &m.id, kind);
+    }
+
+    /// The busy sheet's answer. ponytail: "Move it now" moves Main without stopping its turn
+    /// or handing the session to a lane first; that run (`runTakeover`) belongs to the shell's
+    /// Main composer, which this area cannot reach.
+    fn answer_takeover(&mut self, ctx: &AreaCtx<'_>, choice: BusyChoice) {
+        let Some(id) = self.takeover.take() else {
+            return;
+        };
+        match choice {
+            BusyChoice::Now => {
+                self.queued.cancel();
+                self.start(ctx, &id, Activate::Takeover);
+            }
+            BusyChoice::After => {
+                self.queued.queue(id);
+            }
+            BusyChoice::Stay => {}
+        }
+    }
+
+    /// Opens the Change folder form for the module's agent.
+    fn open_folder(&mut self) {
+        let Some(m) = self.module.take() else { return };
         let Some(a) = self.doc.agents.iter().find(|a| a.id == m.id) else {
+            return;
+        };
+        let form = FolderForm::new(a.path.clone(), self.name_of(&a.id));
+        self.folder = Some((m.id, form));
+    }
+
+    /// Posts an Activate choice for agent `id`.
+    fn start(&mut self, ctx: &AreaCtx<'_>, id: &str, kind: Activate) {
+        let Some(a) = self.doc.agents.iter().find(|a| a.id == id) else {
             return;
         };
         let name = self.name_of(&a.id);
