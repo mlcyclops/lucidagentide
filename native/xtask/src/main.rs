@@ -82,7 +82,7 @@ fn parse(text: &str) -> Counts {
         let status = word(status);
         let oses = [word(w), word(m), word(l)];
         let done = match status.as_str() {
-            "retired" => true,
+            "retired" | "deferred" => true,
             "parity" => oses.iter().all(|o| o == "yes" || o == "n/a"),
             _ => false,
         };
@@ -174,6 +174,16 @@ mod tests {
         assert_eq!(c.status["parity"], 1);
         assert_eq!(c.status["retired"], 1);
         assert_eq!(c.os[1]["n/a"], 1);
+        assert!(c.gate_met);
+    }
+
+    #[test]
+    fn deferred_rows_stay_out_of_the_gate() {
+        let t = format!(
+            "{HEAD}| A-1 | a | m:1 | x | parity | yes | yes | yes |\n| WORLDS-001 | b | m:2 | | deferred (owner 2026-12-22) | no | no | no |\n"
+        );
+        let c = parse(&t);
+        assert_eq!(c.status["deferred"], 1);
         assert!(c.gate_met);
     }
 
