@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/preview_activity.test.ts (P-PREVIEW.6a, ADR-0153).
+//! Port of `desktop/preview_activity.test.ts` (P-PREVIEW.6a, ADR-0153).
 
 use lucid_attach::preview_activity::{
     PreviewActivityKind, is_preview_activity, preview_activity_label, preview_activity_label_for,

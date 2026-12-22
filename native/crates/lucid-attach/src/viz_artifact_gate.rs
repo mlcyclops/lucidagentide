@@ -4,28 +4,42 @@
 //! Engine side of the Visualize artifact popup: shape check, fail-closed scan gate, store, frame shell.
 
 use std::collections::VecDeque;
+use std::fmt::Write as _;
 
 /// The frame policy; base-uri and form-action closed.
 pub const VIZ_ARTIFACT_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 /// The only sandbox token either frame gets.
 pub const VIZ_ARTIFACT_SANDBOX: &str = "allow-scripts";
+/// Largest artifact accepted, in characters.
 pub const VIZ_ARTIFACT_MAX_CHARS: usize = 256_000;
 /// A held artifact is served this long after it passed.
 pub const VIZ_ARTIFACT_TTL_MS: u64 = 30 * 60_000;
+/// Artifacts kept before the oldest is dropped.
 pub const VIZ_ARTIFACT_KEEP: usize = 24;
 
 /// What the scanner said about an artifact.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactScanVerdict {
+    /// Whether the artifact is refused.
     pub block: bool,
+    /// Why it was refused; empty when allowed.
     pub reason: String,
 }
 
 /// Gate outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum VizArtifactGate {
+    /// Artifact allowed.
     Ok,
-    Blocked { reason: String },
+    /// Artifact refused.
+    Blocked {
+        /// Why it was refused.
+        reason: String,
+    },
 }
 
 fn is_word(c: char) -> bool {
@@ -110,7 +124,10 @@ fn uuid_v4() -> String {
     getrandom::fill(&mut b).expect("the OS random source is unavailable");
     b[6] = b[6] & 0x0f | 0x40;
     b[8] = b[8] & 0x3f | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let h = b.iter().fold(String::new(), |mut s, x| {
+        let _ = write!(s, "{x:02x}");
+        s
+    });
     format!(
         "{}-{}-{}-{}-{}",
         &h[..8],
@@ -122,6 +139,7 @@ fn uuid_v4() -> String {
 }
 
 impl VizArtifactStore {
+    /// A store with an injected clock (ms) and id source.
     pub fn new(now: Box<dyn Fn() -> u64>, mint_id: Box<dyn Fn() -> String>) -> Self {
         Self {
             items: VecDeque::new(),
@@ -135,11 +153,12 @@ impl VizArtifactStore {
         let now = || {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         };
         Self::new(Box::new(now), Box::new(uuid_v4))
     }
 
+    /// Store `html`; returns its id.
     pub fn put(&mut self, html: &str) -> String {
         self.sweep();
         while self.items.len() >= VIZ_ARTIFACT_KEEP {
@@ -155,11 +174,13 @@ impl VizArtifactStore {
         id
     }
 
+    /// Fetch an artifact by id, if still stored.
     pub fn get(&mut self, id: &str) -> Option<String> {
         self.sweep();
         self.items.iter().find(|i| i.0 == id).map(|i| i.1.clone())
     }
 
+    /// Remove an artifact; true if it existed.
     pub fn drop_id(&mut self, id: &str) -> bool {
         let before = self.items.len();
         self.items.retain(|i| i.0 != id);

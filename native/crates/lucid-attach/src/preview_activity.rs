@@ -5,10 +5,18 @@
 
 /// A kind of preview activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum PreviewActivityKind {
+    /// Opening a page.
     Open,
+    /// Taking a screenshot.
     Screenshot,
+    /// Inspecting the page.
     Inspect,
+    /// Acting on the page.
     Act,
 }
 

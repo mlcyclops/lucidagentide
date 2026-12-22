@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/viz_artifact_gate.test.ts (P-WORLDS.BUILD1, ADR-0653).
-//! The three host sample games come from tests/fixtures/viz_samples.json (generated from the renderer
+//! Port of `desktop/viz_artifact_gate.test.ts` (P-WORLDS.BUILD1, ADR-0653).
+//! The three host sample games come from `tests/fixtures/viz_samples.json` (generated from the renderer
 //! constants by diff/gen.ts). The TS regexes are hand-matched below on ASCII word boundaries.
 
 use lucid_attach::viz_artifact_gate::{
@@ -19,7 +19,8 @@ const SAMPLES: &str = include_str!("fixtures/viz_samples.json");
 
 fn samples() -> (usize, Vec<String>) {
     let v: Value = serde_json::from_str(SAMPLES).expect("samples json");
-    let max = v["max_bytes"].as_u64().expect("max_bytes") as usize;
+    let max =
+        usize::try_from(v["max_bytes"].as_u64().expect("max_bytes")).expect("max_bytes fits usize");
     let list = v["samples"]
         .as_array()
         .expect("samples")
@@ -29,6 +30,10 @@ fn samples() -> (usize, Vec<String>) {
     (max, list)
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "signature fixed by the scan callback type"
+)]
 fn pass(_: &str) -> Result<Option<ArtifactScanVerdict>, ()> {
     Ok(Some(ArtifactScanVerdict {
         block: false,

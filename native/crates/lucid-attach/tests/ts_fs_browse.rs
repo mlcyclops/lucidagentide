@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/fs_browse.test.ts (P-FS.1, ADR-0103).
+//! Port of `desktop/fs_browse.test.ts` (P-FS.1, ADR-0103).
 
 use lucid_attach::fs_browse::{COMPUTER, FsDeps, FsListing, Platform, list_dir};
 use std::fs;

@@ -1,20 +1,20 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Differential fixture generator for crates/lucid-attach. Run from the repo root:
-//   bun crates/lucid-attach/diff/gen.ts
+// Differential fixture generator for native/crates/lucid-attach. Run from the repo root:
+//   bun native/crates/lucid-attach/diff/gen.ts
 // Runs the TS originals over scripted inputs and writes tests/fixtures/*.json. Output is byte-stable
 // (no clocks, no random ids; the store uses scripted ids and time).
 
-import { ATTACH_EXT, ATTACH_LIMITS, ATTACH_REFUSED_EXT, attachExt, attachKindOf, attachRefusal, formatBytes } from "../../../desktop/attach_kinds.ts";
-import { COMPUTER, listDir } from "../../../desktop/fs_browse.ts";
-import { PREVIEW_ACTIVITY, isPreviewActivity, previewActivityLabel } from "../../../desktop/preview_activity.ts";
-import { InspectRelay, type InspectCommand } from "../../../desktop/preview_inspect_relay.ts";
+import { ATTACH_EXT, ATTACH_LIMITS, ATTACH_REFUSED_EXT, attachExt, attachKindOf, attachRefusal, formatBytes } from "../../../../desktop/attach_kinds.ts";
+import { COMPUTER, listDir } from "../../../../desktop/fs_browse.ts";
+import { PREVIEW_ACTIVITY, isPreviewActivity, previewActivityLabel } from "../../../../desktop/preview_activity.ts";
+import { InspectRelay, type InspectCommand } from "../../../../desktop/preview_inspect_relay.ts";
 import {
   ARTIFACT_GONE_DOC, VIZ_ARTIFACT_CSP, VIZ_ARTIFACT_KEEP, VIZ_ARTIFACT_MAX_CHARS, VIZ_ARTIFACT_SANDBOX, VIZ_ARTIFACT_TTL_MS, VizArtifactStore,
   artifactFrameDoc, artifactFrameHeaders, artifactShapeProblem, gateVizArtifact,
-} from "../../../desktop/viz_artifact_gate.ts";
-import { DEFAULT_MINI_GAMES, SAMPLE_MAX_BYTES } from "../../../desktop/renderer/viz_build_model.ts";
+} from "../../../../desktop/viz_artifact_gate.ts";
+import { DEFAULT_MINI_GAMES, SAMPLE_MAX_BYTES } from "../../../../desktop/renderer/viz_build_model.ts";
 import { join } from "node:path";
 
 const OUT = join(import.meta.dir, "..", "tests", "fixtures");

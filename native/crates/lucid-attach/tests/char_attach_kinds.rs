@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Characterization tests for desktop/attach_kinds.ts (it has no TS tests): the table, the limits and the
+//! Characterization tests for `desktop/attach_kinds.ts` (it has no TS tests): the table, the limits and the
 //! pure functions, with the edge cases that pin current behavior.
 
 use lucid_attach::attach_kinds::{

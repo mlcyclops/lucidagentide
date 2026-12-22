@@ -9,38 +9,58 @@ use std::cmp::Ordering;
 pub const COMPUTER: &str = "computer:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// One folder in a listing.
 pub struct FsEntry {
+    /// Display name.
     pub name: String,
+    /// Full path.
     pub path: String,
+    /// Whether it holds a `.git` entry.
     pub is_git: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Result of [`list_dir`].
 pub struct FsListing {
     /// The directory listed, or `COMPUTER` at the Windows drive level.
     pub path: String,
     /// Where "up" goes, or `None` at the top.
     pub parent: Option<String>,
+    /// The home directory.
     pub home: String,
+    /// Whether it holds a `.git` entry.
     pub is_git: bool,
+    /// Child folders, sorted by name.
     pub dirs: Vec<FsEntry>,
 }
 
 /// Path semantics to use, whatever the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum Platform {
+    /// POSIX paths.
     Posix,
+    /// Windows paths.
     Win32,
 }
 
 /// Injected environment; every `None` falls back to the real host.
 #[derive(Default)]
 pub struct FsDeps<'a> {
+    /// Path flavour.
     pub platform: Option<Platform>,
+    /// Home directory.
     pub home: Option<String>,
+    /// Whether a path exists.
     pub exists: Option<&'a dyn Fn(&str) -> bool>,
+    /// Whether a path is a directory.
     pub is_dir: Option<&'a dyn Fn(&str) -> bool>,
+    /// Lists a directory.
     pub readdir: Option<&'a ReaddirFn<'a>>,
+    /// Lists drive roots (Windows).
     pub drives: Option<&'a dyn Fn() -> Vec<String>>,
     /// Managed roots; `None` or empty means the whole filesystem.
     pub allowed_roots: Option<Vec<String>>,
@@ -103,6 +123,10 @@ impl Pm {
         (String::new(), p.starts_with(|c| self.is_sep(c)), p)
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "private helper mirroring Node path internals"
+    )]
     fn parts(self, rest: &str, abs: bool, collapse: bool) -> Vec<&str> {
         let mut out: Vec<&str> = Vec::new();
         for s in rest.split(|c| self.is_sep(c)).filter(|s| !s.is_empty()) {
@@ -122,12 +146,16 @@ impl Pm {
         out
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "private helper mirroring Node path internals"
+    )]
     fn build(self, device: &str, abs: bool, parts: &[&str]) -> String {
         let root = if abs { self.sep() } else { "" };
         format!("{device}{root}{}", parts.join(self.sep()))
     }
 
-    fn cwd(self) -> String {
+    fn cwd() -> String {
         std::env::current_dir()
             .map_or_else(|_| "/".to_string(), |p| p.to_string_lossy().into_owned())
     }
@@ -139,7 +167,7 @@ impl Pm {
             // ponytail: drive-relative "C:foo" is treated as "C:\foo"; Node consults per-drive cwd env.
             abs = true;
         } else if !abs {
-            joined = format!("{}{}{p}", self.cwd(), self.sep());
+            joined = format!("{}{}{p}", Self::cwd(), self.sep());
             let (d, a, r) = self.split_root(&joined);
             // Re-split on the owned string; the root of the cwd decides the device.
             device = d;
@@ -247,7 +275,7 @@ fn host_readdir(p: &str) -> Vec<String> {
 
 fn host_drives() -> Vec<String> {
     (b'C'..=b'Z')
-        .map(|c| format!("{}:\\", c as char))
+        .map(|c| format!("{}:\\", char::from(c)))
         .filter(|r| host_exists(r))
         .collect()
 }
@@ -259,7 +287,7 @@ fn host_home() -> String {
 }
 
 /// List `want` for the folder browser. `None` or empty starts at home (or the first allowed root).
-pub fn list_dir(want: Option<&str>, deps: &FsDeps) -> FsListing {
+pub fn list_dir(want: Option<&str>, deps: &FsDeps<'_>) -> FsListing {
     let platform = deps.platform.unwrap_or(if cfg!(windows) {
         Platform::Win32
     } else {
@@ -282,7 +310,7 @@ pub fn list_dir(want: Option<&str>, deps: &FsDeps) -> FsListing {
         .map(|r| r.iter().map(|x| pm.resolve(x)).collect());
 
     if platform == Platform::Win32 && want == Some(COMPUTER) {
-        let list = roots.clone().unwrap_or_else(drives);
+        let list = roots.unwrap_or_else(drives);
         let mut dirs: Vec<FsEntry> = list
             .into_iter()
             .filter(|d| exists(d) && is_dir(d))
@@ -322,7 +350,7 @@ pub fn list_dir(want: Option<&str>, deps: &FsDeps) -> FsListing {
     if let Some(r) = &roots
         && !r.iter().any(|root| within(pm, root, &base))
     {
-        base = first_root.clone();
+        base.clone_from(&first_root);
     }
     if !exists(&base) || !is_dir(&base) {
         base = first_root;

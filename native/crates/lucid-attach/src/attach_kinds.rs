@@ -5,17 +5,32 @@
 
 /// Broad kind of an attachment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum AttachKind {
+    /// PDF document.
     Pdf,
+    /// Word document.
     Word,
+    /// Spreadsheet.
     Sheet,
+    /// Slide deck.
     Slides,
+    /// Markdown text.
     Markdown,
+    /// Plain text.
     Text,
+    /// Source code.
     Code,
+    /// Structured data.
     Data,
+    /// Web page.
     Web,
+    /// Image.
     Image,
+    /// Anything else.
     Other,
 }
 
@@ -40,12 +55,22 @@ impl AttachKind {
 
 /// How a kind's text is obtained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum AttachExtract {
+    /// PDF document.
     Pdf,
+    /// Word document, unzipped.
     Docx,
+    /// Excel workbook, unzipped.
     Xlsx,
+    /// `PowerPoint` deck, unzipped.
     Pptx,
+    /// Read as UTF-8 text.
     Utf8,
+    /// Image.
     Image,
 }
 
@@ -66,8 +91,11 @@ impl AttachExtract {
 /// Kind, display label and extractor for one file name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachKindInfo {
+    /// Broad kind.
     pub kind: AttachKind,
+    /// Display label.
     pub label: String,
+    /// Extractor to use.
     pub extract: AttachExtract,
 }
 
@@ -169,15 +197,23 @@ pub fn refused_table() -> &'static [(&'static str, &'static str)] {
 /// Attachment limits; a managed policy may lower them, never raise them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttachLimits {
+    /// Most files per message.
     pub files: u32,
+    /// Most bytes per file.
     pub bytes: u64,
+    /// Prompt characters allowed per file.
     pub prompt_chars_per_file: u32,
+    /// Prompt characters allowed across all files.
     pub prompt_chars_total: u32,
+    /// Most characters extracted from one file.
     pub extract_chars: u32,
+    /// Days an attachment is kept.
     pub retention_days: u32,
+    /// Most files taken from one folder.
     pub folder_files: u32,
 }
 
+/// Default limits, equal to the TypeScript `ATTACH_LIMITS`.
 pub const ATTACH_LIMITS: AttachLimits = AttachLimits {
     files: 10,
     bytes: 25 * 1024 * 1024,
@@ -259,7 +295,7 @@ pub fn format_bytes(n: f64) -> String {
         return format!("{} B", js_small(n));
     }
     if n < 1024.0 * 1024.0 {
-        let digits = if n < 10.0 * 1024.0 { 1 } else { 0 };
+        let digits = usize::from(n < 10.0 * 1024.0);
         return format!("{} KB", to_fixed(n / 1024.0, digits));
     }
     format!("{} MB", to_fixed(n / 1024.0 / 1024.0, 1))

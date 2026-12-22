@@ -9,23 +9,31 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 /// A bounded preview command: a read (`what`, `selector`) or a structured action.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InspectCommand {
+    /// CSS selector.
     pub selector: Option<String>,
+    /// What to read.
     pub what: Option<String>,
+    /// Action to perform.
     pub action: Option<String>,
+    /// Value for the action.
     pub value: Option<String>,
 }
 
 /// A command waiting for the renderer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedInspect {
+    /// Command id.
     pub id: String,
+    /// The command.
     pub command: InspectCommand,
 }
 
 /// Queue depth and waiter count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayStats {
+    /// Commands waiting for the page to poll.
     pub queued: usize,
+    /// Callers waiting for a result.
     pub waiting: usize,
 }
 
@@ -44,8 +52,8 @@ impl<R> Default for InspectRelay<R> {
 }
 
 /// JS `slice(0, n)` in UTF-16 units; a cut inside a surrogate pair drops the whole pair.
-fn clip(s: &Option<String>, n: usize) -> Option<String> {
-    let s = s.as_deref()?;
+fn clip(s: Option<&str>, n: usize) -> Option<String> {
+    let s = s?;
     let mut units = 0;
     let end = s
         .char_indices()
@@ -58,6 +66,7 @@ fn clip(s: &Option<String>, n: usize) -> Option<String> {
 }
 
 impl<R> InspectRelay<R> {
+    /// An empty relay.
     pub fn new() -> Self {
         Self {
             queue: VecDeque::new(),
@@ -71,10 +80,10 @@ impl<R> InspectRelay<R> {
         self.seq += 1;
         let id = format!("insp_{}", self.seq);
         let clean = InspectCommand {
-            selector: clip(&command.selector, 400),
-            what: clip(&command.what, 40),
-            action: clip(&command.action, 20),
-            value: clip(&command.value, 2000),
+            selector: clip(command.selector.as_deref(), 400),
+            what: clip(command.what.as_deref(), 40),
+            action: clip(command.action.as_deref(), 20),
+            value: clip(command.value.as_deref(), 2000),
         };
         let (tx, rx) = channel();
         self.waiters.insert(id.clone(), tx);
@@ -114,6 +123,7 @@ impl<R> InspectRelay<R> {
         }
     }
 
+    /// Counts of queued and waiting entries.
     pub fn stats(&self) -> RelayStats {
         RelayStats {
             queued: self.queue.len(),

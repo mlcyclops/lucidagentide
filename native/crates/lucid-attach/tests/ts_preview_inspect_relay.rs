@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/preview_inspect_relay.test.ts (P-PREVIEW.6b, ADR-0153).
+//! Port of `desktop/preview_inspect_relay.test.ts` (P-PREVIEW.6b, ADR-0153).
 //! The TS promise is an mpsc receiver here. TS "non-string field dropped" cases are unrepresentable
 //! (fields are `Option<String>`), so those asserts check the absent fields stay `None`.
 

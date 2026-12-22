@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Differential tests: the Rust port against fixtures the TS originals produced (diff/gen.ts).
-//! Regenerate with `bun crates/lucid-attach/diff/gen.ts` from the repo root.
+//! Regenerate with `bun native/crates/lucid-attach/diff/gen.ts` from the repo root.
 
 use lucid_attach::attach_kinds::{
     ATTACH_LIMITS, attach_ext, attach_kind_of, attach_refusal, ext_table, format_bytes,
@@ -287,7 +287,8 @@ fn expand(h: &Value) -> Option<String> {
         o => Some(format!(
             "{}{}{}",
             st(&o["pre"]),
-            st(&o["fill"]).repeat(o["n"].as_u64().expect("n") as usize),
+            st(&o["fill"])
+                .repeat(usize::try_from(o["n"].as_u64().expect("n")).expect("n fits usize")),
             st(&o["post"])
         )),
     }
@@ -346,7 +347,7 @@ fn diff_viz_artifact_gate_gate_cases() {
         assert_eq!(got_json, c["out"], "{name} out");
         assert_eq!(
             scanned.get(),
-            c["scanned"].as_u64().expect("scanned") as u32,
+            u32::try_from(c["scanned"].as_u64().expect("scanned")).expect("scanned fits u32"),
             "{name} scanned"
         );
     }
