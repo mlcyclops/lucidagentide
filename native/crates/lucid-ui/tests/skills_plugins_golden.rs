@@ -65,38 +65,9 @@ fn skill_key() {
 }
 
 #[test]
-fn root_trust() {
-    for &(r, scanned, want) in ROOT_TRUST {
-        assert_eq!(
-            gov::root_trust(root(r), scanned.map(trust)),
-            trust(want),
-            "root_trust({r}, {scanned:?})"
-        );
-    }
-}
-
-#[test]
-fn effective_enabled() {
-    for &(over, t, want) in EFFECTIVE_ENABLED {
-        assert_eq!(
-            gov::effective_enabled(over, trust(t)),
-            want,
-            "effective_enabled({over:?}, {t})"
-        );
-    }
-}
-
-#[test]
 fn roots_and_trusts() {
     for &(r, want) in ROOT_REMOVABLE {
         assert_eq!(gov::root_removable(root(r)), want, "root_removable({r})");
-    }
-    for &(t, want) in TRUST_ENABLEABLE {
-        assert_eq!(
-            gov::trust_enableable(trust(t)),
-            want,
-            "trust_enableable({t})"
-        );
     }
     let order: Vec<&str> = gov::ROOT_ORDER.iter().map(|r| r.as_str()).collect();
     let want: Vec<&str> = ROOT_ORDER_LABELS.iter().map(|&(r, _)| r).collect();

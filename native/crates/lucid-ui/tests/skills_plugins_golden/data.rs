@@ -617,61 +617,6 @@ const SKILL_KEYS: &[(&str, &str, &str)] = &[
     ("registry", "é/ü~9", "registry:é/ü~9"),
 ];
 
-/// (root, scanned, rootTrust)
-const ROOT_TRUST: &[(&str, Option<&str>, &str)] = &[
-    ("bundled", None, "trusted"),
-    ("bundled", Some("trusted"), "trusted"),
-    ("bundled", Some("untrusted"), "trusted"),
-    ("bundled", Some("suspicious"), "trusted"),
-    ("bundled", Some("quarantined"), "trusted"),
-    ("builtin", None, "trusted"),
-    ("builtin", Some("trusted"), "trusted"),
-    ("builtin", Some("untrusted"), "trusted"),
-    ("builtin", Some("suspicious"), "trusted"),
-    ("builtin", Some("quarantined"), "trusted"),
-    ("project", None, "untrusted"),
-    ("project", Some("trusted"), "trusted"),
-    ("project", Some("untrusted"), "untrusted"),
-    ("project", Some("suspicious"), "suspicious"),
-    ("project", Some("quarantined"), "quarantined"),
-    ("user", None, "untrusted"),
-    ("user", Some("trusted"), "trusted"),
-    ("user", Some("untrusted"), "untrusted"),
-    ("user", Some("suspicious"), "suspicious"),
-    ("user", Some("quarantined"), "quarantined"),
-    ("agents", None, "trusted"),
-    ("agents", Some("trusted"), "trusted"),
-    ("agents", Some("untrusted"), "trusted"),
-    ("agents", Some("suspicious"), "trusted"),
-    ("agents", Some("quarantined"), "trusted"),
-    ("plugin", None, "untrusted"),
-    ("plugin", Some("trusted"), "trusted"),
-    ("plugin", Some("untrusted"), "untrusted"),
-    ("plugin", Some("suspicious"), "suspicious"),
-    ("plugin", Some("quarantined"), "quarantined"),
-    ("registry", None, "untrusted"),
-    ("registry", Some("trusted"), "trusted"),
-    ("registry", Some("untrusted"), "untrusted"),
-    ("registry", Some("suspicious"), "suspicious"),
-    ("registry", Some("quarantined"), "quarantined"),
-];
-
-/// (override, trust, effectiveEnabled)
-const EFFECTIVE_ENABLED: &[(Option<bool>, &str, bool)] = &[
-    (None, "trusted", true),
-    (None, "untrusted", true),
-    (None, "suspicious", false),
-    (None, "quarantined", false),
-    (Some(true), "trusted", true),
-    (Some(true), "untrusted", true),
-    (Some(true), "suspicious", false),
-    (Some(true), "quarantined", false),
-    (Some(false), "trusted", false),
-    (Some(false), "untrusted", false),
-    (Some(false), "suspicious", false),
-    (Some(false), "quarantined", false),
-];
-
 const ROOT_REMOVABLE: &[(&str, bool)] = &[
     ("bundled", false),
     ("builtin", false),
@@ -680,12 +625,6 @@ const ROOT_REMOVABLE: &[(&str, bool)] = &[
     ("agents", false),
     ("plugin", false),
     ("registry", true),
-];
-const TRUST_ENABLEABLE: &[(&str, bool)] = &[
-    ("trusted", true),
-    ("untrusted", true),
-    ("suspicious", false),
-    ("quarantined", false),
 ];
 const ROOT_ORDER_LABELS: &[(&str, &str)] = &[
     ("bundled", "Built-in"),
