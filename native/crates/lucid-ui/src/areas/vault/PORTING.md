@@ -144,3 +144,7 @@ Filled in per PR below as each screen lands.
   error) is copied verbatim and covered by unit and UI tests, not golden cases.
 - On Linux and Windows the editor name comes from compile-time `cfg` flags, not a user agent. The
   original's "Close the your text editor tab" wording is kept.
+- The typed value is wiped when the request is sent and when the dialog closes (also on drop), and
+  the field's undo history is dropped on close. The serialized request body (the `json!` value and
+  its `String`) is not zeroized, same as PR 1's rotate body.
+- Esc with a select open closes the select, not the dialog.

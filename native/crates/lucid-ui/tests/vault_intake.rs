@@ -264,9 +264,9 @@ fn queue_shows_one_at_a_time_and_skips_answered() {
     h.get_by_label("Main agent asks for OpenAI API key. In its words:");
     assert!(h.query_by_label_contains("Deploy key").is_none());
     // Closing re-checks the pending list before the next one opens.
-    engine.reply("/api/secret/pending", &pending(&[REQ_1, REQ_2]));
-    engine.reply("/api/secret/manager", NO_ENTERPRISE);
     click(&mut h, "Cancel");
+    engine.reply("/api/secret/manager", NO_ENTERPRISE);
+    engine.reply("/api/secret/pending", &pending(&[REQ_1, REQ_2]));
     h.run();
     h.get_by_label("Main agent asks for Deploy key. In its words:");
 }
@@ -415,6 +415,57 @@ fn unreadable_manager_answer_says_so() {
         serde_json::json!({"answer":"none","config":{}})
     );
     h.get_by_label("Your answer could not be saved; the secret itself is stored.");
+}
+
+#[test]
+fn a_request_that_ended_meanwhile_never_opens() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1, REQ_2]);
+    click(&mut h, "Cancel");
+    h.run();
+    assert!(
+        h.query_by_label("A secret is needed").is_none(),
+        "waits for a fresh list"
+    );
+    engine.reply("/api/secret/pending", &pending(&[]));
+    h.run();
+    assert!(h.query_by_label("A secret is needed").is_none());
+}
+
+#[test]
+fn next_request_starts_empty_and_undo_cannot_bring_back_a_value() {
+    let req_3 = REQ_1.replace("req-1", "req-3");
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1]);
+    type_into(&mut h, "Secret value", VALUE);
+    engine.reply("/api/secret/submit", STORED);
+    click(&mut h, "Save to vault");
+    click(&mut h, "Skip");
+    engine.reply("/api/secret/manager", NO_ENTERPRISE);
+    engine.reply("/api/secret/pending", &pending(&[&req_3]));
+    h.run();
+    h.get_by_label("A secret is needed");
+    assert_eq!(
+        engine.count("/api/secret/manager"),
+        2,
+        "the next request opened"
+    );
+    click(&mut h, "Show or hide what you pasted");
+    h.get_by_label("Secret value").focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.query_all_by_value(VALUE).count(), 0, "nothing restored");
+}
+
+#[test]
+fn escape_closes_an_open_select_not_the_dialog() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1]);
+    engine.reply("/api/secret/submit", STORED);
+    click(&mut h, "Save to vault");
+    h.get_by_label("Secrets manager").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_by_label("Do you keep another secrets manager or vault?");
 }
 
 #[test]

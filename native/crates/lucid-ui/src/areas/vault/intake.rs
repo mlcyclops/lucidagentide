@@ -157,6 +157,14 @@ struct Open {
     auth: usize,
     enterprise_note: bool,
     focus: Option<Focus>,
+    /// The value field's id, to drop its undo history on close.
+    field_id: Option<Id>,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        wipe(&mut self.value);
+    }
 }
 
 impl Open {
@@ -179,6 +187,7 @@ impl Open {
             auth: 0,
             enterprise_note: false,
             focus: Some(Focus::Input),
+            field_id: None,
         }
     }
 
@@ -292,10 +301,14 @@ impl RequestDialog {
 
     fn close(&mut self, ectx: &Context) {
         if let Some(mut o) = self.open.take() {
-            wipe(&mut o.value);
-            self.done.push(o.view.id);
+            // The field's undo history holds what was typed: drop it with the dialog.
+            if let Some(id) = o.field_id.take() {
+                ectx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(id));
+            }
+            self.done.push(std::mem::take(&mut o.view.id));
         }
-        // The next queued request opens only once the engine lists it again (`showNext`).
+        // The next request opens only once the engine lists it again (`showNext`).
+        self.queue.clear();
         self.last_poll = None;
         ectx.request_repaint();
     }
@@ -530,13 +543,14 @@ impl RequestDialog {
 
     fn draw(&mut self, ectx: &Context, actx: &AreaCtx<'_>) -> Option<Act> {
         let o = self.open.as_mut()?;
-        let esc = ectx.input(|i| i.key_pressed(Key::Escape));
+        // Esc closes an open select first, not the dialog.
+        let esc = ectx.input(|i| i.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ectx);
         let mut act = esc.then_some(Act::Cancel);
         let muted = color(actx, "txt-3", ectx.global_style().visuals.weak_text_color());
         let red = color(actx, "red-txt", ectx.global_style().visuals.error_fg_color);
         let green = color(actx, "green-txt", ectx.global_style().visuals.text_color());
         let width = DIALOG_W.min(ectx.content_rect().width() - 48.0).max(200.0);
-        Modal::new(Id::unique("lucid-secret-intake")).show(ectx, |ui| {
+        Modal::new(Id::unique("lucid-secret-intake").with(&o.view.id)).show(ectx, |ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.label(RichText::new(TITLE).heading());
@@ -595,27 +609,29 @@ fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut
     let field = ui
         .horizontal(|ui| {
             let w = ui.available_width() - 40.0;
-            let r = if multiline {
-                let r = ui.add(
-                    TextEdit::multiline(&mut o.value)
-                        .password(!o.show)
-                        .desired_rows(4)
-                        .desired_width(w),
-                );
-                ui.ctx()
-                    .accesskit_node_builder(r.id, |n| n.set_label("Secret value"));
-                r
-            } else {
-                ui.scope(|ui| {
-                    ui.spacing_mut().text_edit_width = w;
-                    if o.show {
-                        text_field(ui, &mut o.value, "Secret value")
+            let r = ui
+                .push_id(&o.view.id, |ui| {
+                    if multiline {
+                        let r = ui.add(
+                            TextEdit::multiline(&mut o.value)
+                                .password(!o.show)
+                                .desired_rows(4)
+                                .desired_width(w),
+                        );
+                        ui.ctx()
+                            .accesskit_node_builder(r.id, |n| n.set_label("Secret value"));
+                        r
                     } else {
-                        secret_field(ui, &mut o.value, "Secret value")
+                        ui.spacing_mut().text_edit_width = w;
+                        if o.show {
+                            text_field(ui, &mut o.value, "Secret value")
+                        } else {
+                            secret_field(ui, &mut o.value, "Secret value")
+                        }
                     }
                 })
-                .inner
-            };
+                .inner;
+            o.field_id = Some(r.id);
             if eye_button(ui, o.show).clicked() {
                 o.show = !o.show;
             }
