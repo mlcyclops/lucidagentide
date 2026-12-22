@@ -19,11 +19,10 @@ use std::sync::{Arc, Mutex};
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
-use super::catalog::{
-    self, AddonAction, CardAction, DrawerTab, FreePlugin, InstalledFacts, PremiumPlugin,
-};
+use super::catalog::{self, AddonAction, CardAction, DrawerTab, FreePlugin, PremiumPlugin};
 use super::json::{self, Value, quote};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
+use installed::InstalledPlugin;
 
 /// Title of the toast a store press shows (no store seam in the Rust app).
 pub const STORE_TITLE: &str = "Store not available yet";
@@ -54,13 +53,6 @@ fn note(tone: Tone, text: impl Into<String>) -> Note {
         tone,
         text: text.into(),
     }
-}
-
-/// One `GET /api/plugins` row the drawer reads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Row {
-    pub(crate) name: String,
-    pub(crate) facts: InstalledFacts,
 }
 
 /// An open sheet over the drawer.
@@ -126,8 +118,11 @@ pub struct PluginsDrawer {
     focus_tab: bool,
     /// `None` until the engine's list first answers (`offered === null`).
     offered: Option<HashMap<String, String>>,
-    installed: Vec<Row>,
+    /// `GET /api/plugins` rows, the one copy both tabs read; `None` until the first answer.
+    installed: Option<Vec<InstalledPlugin>>,
     busy: Vec<String>,
+    /// Installed add-ons that stay busy until the next list lands, so Install cannot post twice.
+    settling: Vec<String>,
     notes: HashMap<String, Note>,
     sheet: Option<Sheet>,
     installed_tab: installed::InstalledTab,
@@ -171,13 +166,16 @@ impl PluginsDrawer {
     /// Draws the drawer into `ui` while open.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
+        self.installed_tab.drain(ctx);
+        if self.installed_tab.take_wants_list() {
+            self.refresh(ctx);
+        }
         if !self.open {
             return;
         }
         let fresh = std::mem::take(&mut self.fresh);
         if fresh {
             self.refresh(ctx);
-            self.installed_tab.refresh(ctx);
             self.installed_tab.restore_auto(ctx);
         }
         let had_sheet = self.sheet.is_some();
@@ -237,8 +235,11 @@ impl PluginsDrawer {
     fn land(&mut self, ctx: &AreaCtx<'_>, m: Msg) {
         match m {
             Msg::List(v) => {
+                self.busy.retain(|b| !self.settling.contains(b));
+                self.settling.clear();
+                // `installed.clear()` then the rows: a failed list reads as nothing installed.
+                self.installed = Some(v.as_ref().map(rows_of).unwrap_or_default());
                 let Some(v) = v else { return };
-                self.installed = rows_of(&v);
                 self.offered = Some(
                     v.get("offered")
                         .and_then(Value::as_array)
@@ -270,7 +271,7 @@ impl PluginsDrawer {
                     .as_ref()
                     .and_then(|v| v.get("version").and_then(Value::as_str))
                     .map(str::to_owned)
-                    .or_else(|| self.row(&id).map(|r| r.facts.version.clone()))
+                    .or_else(|| self.row(&id).map(|r| r.version.clone()))
                     .unwrap_or_default();
                 self.sheet = Some(Sheet::License(p.name.to_owned(), version, text.to_owned()));
             }
@@ -294,7 +295,6 @@ impl PluginsDrawer {
                 }
                 self.notes.remove(&id);
                 self.refresh(ctx);
-                self.installed_tab.refresh(ctx);
                 let desc = if keep {
                     "Its data folder was kept."
                 } else {
@@ -306,7 +306,17 @@ impl PluginsDrawer {
     }
 
     fn addon_installed(&mut self, ctx: &AreaCtx<'_>, id: &'static str, v: Option<Value>) {
-        self.busy.retain(|b| b != id);
+        let ok = v
+            .as_ref()
+            .and_then(|v| v.get("ok"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if ok {
+            // `finally` runs after `await refresh()`: busy until the list lands.
+            self.settling.push(id.to_owned());
+        } else {
+            self.busy.retain(|b| b != id);
+        }
         let name = addon(id).map_or(id, |p| p.name);
         let Some(v) = v else {
             self.notes
@@ -369,16 +379,16 @@ impl PluginsDrawer {
         match addon(id).filter(|_| via == Via::Addon) {
             Some(a) => {
                 if a.page {
-                    ctx.toast(tabs_toast());
+                    ctx.toast(tabs_toast(&name));
                 }
                 self.sheet = Some(Sheet::AddonRunning(a.id));
             }
-            None => ctx.toast(tabs_toast()),
+            None => ctx.toast(tabs_toast(&name)),
         }
     }
 
-    fn row(&self, id: &str) -> Option<&Row> {
-        self.installed.iter().find(|r| r.facts.id == id)
+    fn row(&self, id: &str) -> Option<&InstalledPlugin> {
+        self.installed.as_deref()?.iter().find(|r| r.id == id)
     }
 
     fn external(ctx: &AreaCtx<'_>, url: &str) {
@@ -396,7 +406,8 @@ impl PluginsDrawer {
 
     /// `actionFor`: signed out, nothing entitled, gov `none`.
     pub(crate) fn action_for(&self, p: &PremiumPlugin) -> CardAction {
-        let installed = self.row(p.id).map(|r| &r.facts);
+        let facts = self.row(p.id).map(InstalledPlugin::facts);
+        let installed = facts.as_ref();
         catalog::decide_card_action(
             p,
             &catalog::CardFacts {
@@ -413,6 +424,7 @@ impl PluginsDrawer {
 
     /// `addonActionFor`.
     pub(crate) fn addon_action_for(&self, id: &str) -> AddonAction {
+        let facts = self.row(id).map(InstalledPlugin::facts);
         catalog::decide_addon_action(&catalog::AddonFacts {
             listed: self.offered.is_some(),
             offered_version: self
@@ -420,7 +432,7 @@ impl PluginsDrawer {
                 .as_ref()
                 .and_then(|o| o.get(id))
                 .map(String::as_str),
-            installed: self.row(id).map(|r| &r.facts),
+            installed: facts.as_ref(),
             busy: self.busy.iter().any(|b| b == id),
         })
     }
@@ -435,7 +447,8 @@ impl PluginsDrawer {
             Act::CloseSheet => self.sheet = None,
             Act::ToggleWorlds => self.worlds_open = !self.worlds_open,
             Act::License(id) => {
-                if catalog::store_installed_version(self.row(id).map(|r| &r.facts)).is_none() {
+                let facts = self.row(id).map(InstalledPlugin::facts);
+                if catalog::store_installed_version(facts.as_ref()).is_none() {
                     Self::external(ctx, catalog::PLUGIN_LICENSE_URL);
                 } else {
                     let path = format!("/api/plugins/license?id={}", encode(id));
@@ -447,10 +460,7 @@ impl PluginsDrawer {
             Act::Card(id) => self.card(ctx, id),
             Act::Addon(id) => self.addon_act(ctx, id),
             Act::AskRemove(id) => {
-                if let Some(r) = self
-                    .row(&id)
-                    .filter(|r| r.facts.source == catalog::Source::Private)
-                {
+                if let Some(r) = self.row(&id).filter(|r| r.private) {
                     self.sheet = Some(Sheet::Remove(id, r.name.clone(), false));
                 }
             }
@@ -534,34 +544,24 @@ fn store_toast() -> ToastOpts {
         .timeout(6000.0)
 }
 
-fn tabs_toast() -> ToastOpts {
+/// The toast after the engine started a plugin: there is no web view seam to show it in a tab.
+fn tabs_toast(name: &str) -> ToastOpts {
     ToastOpts::new(
         TABS_TITLE,
-        "It is running. Open it from the Electron app to see it.",
+        format!("{name} is running. Open it in the Electron app to see it."),
     )
+    .tone(ToastTone::Info)
     .timeout(6000.0)
 }
 
 /// `GET /api/plugins` rows.
-fn rows_of(v: &Value) -> Vec<Row> {
+fn rows_of(v: &Value) -> Vec<InstalledPlugin> {
     v.get("plugins")
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
-        .map(|p| Row {
-            name: json::str_or_empty(p, "name"),
-            facts: InstalledFacts {
-                id: json::str_or_empty(p, "id"),
-                version: json::str_or_empty(p, "version"),
-                source: if p.get("source").and_then(Value::as_str) == Some("private") {
-                    catalog::Source::Private
-                } else {
-                    catalog::Source::Catalog
-                },
-                signed: p.get("signed").and_then(Value::as_bool) == Some(true),
-            },
-        })
+        .map(InstalledPlugin::from_value)
         .collect()
 }
 

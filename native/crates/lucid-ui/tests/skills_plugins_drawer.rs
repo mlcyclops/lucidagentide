@@ -260,6 +260,11 @@ fn arrow_keys_move_between_tabs_and_wrap() {
     h.run();
     assert_eq!(h.state().drawer.tab(), DrawerTab::Installed, "wraps left");
     h.run();
+    assert!(
+        h.query_all_by_label("Installed").any(|n| n.is_focused()),
+        "focus follows the tab"
+    );
+    h.run();
     h.key_press(Key::ArrowRight);
     h.run();
     assert_eq!(h.state().drawer.tab(), DrawerTab::Premium, "wraps right");
@@ -267,6 +272,11 @@ fn arrow_keys_move_between_tabs_and_wrap() {
     h.key_press(Key::ArrowRight);
     h.run();
     assert_eq!(h.state().drawer.tab(), DrawerTab::Free);
+    h.run();
+    assert!(
+        h.query_all_by_label("Free").any(|n| n.is_focused()),
+        "focus follows the tab"
+    );
 }
 
 #[test]
@@ -761,15 +771,25 @@ fn signed_out_label(p: &catalog::PremiumPlugin) -> String {
 
 /// PLUGINS-147 to 249: every catalog card draws, found by its name, with its name, its kicker
 /// (premium) or description (free), and its signed-out action; no price anywhere.
+/// Replaces the search text (select all, then type).
+fn set_search(h: &mut Harness<'_, Rig>, q: &str) {
+    h.get_by_label("Search plugins").focus();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_label("Search plugins").type_text(q);
+    h.run();
+}
+
 #[test]
 fn every_catalog_card_draws_with_its_action() {
+    let mut h = rig(
+        FakeEngine::with_list(reply!("list_offered.json")),
+        "lucid-dark",
+        TALL,
+    );
     for p in catalog::PREMIUM_PLUGINS {
-        let mut h = rig(
-            FakeEngine::with_list(reply!("list_offered.json")),
-            "lucid-dark",
-            TALL,
-        );
-        search(&mut h, p.name);
+        set_search(&mut h, p.name);
         assert!(has(&h, p.name), "name {}", p.id);
         assert!(has(&h, p.kicker), "kicker {}", p.id);
         let label = signed_out_label(p);
@@ -784,14 +804,10 @@ fn every_catalog_card_draws_with_its_action() {
             p.id
         );
     }
+    h.state_mut().drawer.open_tab(DrawerTab::Free);
+    h.run();
     for p in catalog::FREE_PLUGINS {
-        let mut h = rig(
-            FakeEngine::with_list(reply!("list_offered.json")),
-            "lucid-dark",
-            TALL,
-        );
-        press(&mut h, "Free");
-        search(&mut h, p.name);
+        set_search(&mut h, p.name);
         assert!(has(&h, p.name), "name {}", p.id);
         assert!(has(&h, p.desc), "desc {}", p.id);
         if p.status == catalog::FreeStatus::AddOn {
@@ -806,11 +822,7 @@ fn every_catalog_card_draws_with_its_action() {
                 p.id
             );
         } else {
-            assert!(
-                h.query_all_by_label("In LUCID now").count() >= 1,
-                "built in {}",
-                p.id
-            );
+            assert!(has(&h, "In LUCID now"), "built in {}", p.id);
         }
         assert!(
             h.query_by_label_contains("$").is_none(),
@@ -818,6 +830,75 @@ fn every_catalog_card_draws_with_its_action() {
             p.id
         );
     }
+}
+
+#[test]
+fn an_automatic_restore_reports_while_premium_is_on_screen() {
+    let e = FakeEngine::with_list(reply!("list_offered.json"));
+    let health = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/lucid-ui/skills_plugins/installed/health_broken.json"
+    ));
+    e.on(Method::Get, "/api/plugins/health", health);
+    e.on(Method::Post, "/api/plugins/restore", health);
+    let mut h = rig(e, "lucid-dark", TALL);
+    h.run();
+    assert_eq!(h.state().drawer.tab(), DrawerTab::Premium);
+    assert!(
+        h.state()
+            .toasts
+            .iter()
+            .any(|t| t.title == "1 purchased item needs restoring"),
+        "restore toast without the Installed tab: {:?}",
+        h.state()
+            .toasts
+            .iter()
+            .map(|t| &t.title)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        h.state()
+            .toasts
+            .iter()
+            .any(|t| t.title == "1 item could not be restored"),
+        "not-in-store toast without the Installed tab"
+    );
+}
+
+#[test]
+fn addon_stays_busy_until_the_list_lands() {
+    let e = FakeEngine::with_list(reply!("list_offered.json"));
+    e.on(
+        Method::Post,
+        "/api/plugins/install-offered",
+        reply!("install_ok.json"),
+    );
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    press(&mut h, "Free");
+    e.hold();
+    press(&mut h, "Install: Herd");
+    // The install answers; the list it triggers is held.
+    e.release();
+    e.hold();
+    h.run();
+    h.run();
+    assert!(
+        h.get_by_label("Installing: Herd")
+            .accesskit_node()
+            .is_disabled(),
+        "still busy while the list is out"
+    );
+    h.get_by_label("Installing: Herd").click();
+    h.run();
+    assert_eq!(
+        e.posts_to("/api/plugins/install-offered").len(),
+        1,
+        "no second post"
+    );
+    e.set(Method::Get, "/api/plugins", reply!("list_installed.json"));
+    e.release();
+    h.run();
+    assert!(has(&h, "Open: Herd"), "the list landed");
 }
 
 #[test]
@@ -908,6 +989,7 @@ fn addon_shows_installing_while_it_installs() {
         "Checking the signature, checksums, and security scan."
     ));
     e.release();
+    h.run();
     h.run();
     assert!(!has(&h, "Installing: Herd"));
 }

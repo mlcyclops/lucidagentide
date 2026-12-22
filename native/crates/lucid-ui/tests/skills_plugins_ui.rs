@@ -724,7 +724,7 @@ fn the_overlay_switches_between_skills_and_plugins() {
     e.on(
         Method::Get,
         "/api/plugins",
-        r#"{"ok":true,"data":{"installed":[],"offered":[]}}"#,
+        r#"{"ok":true,"data":{"plugins":[],"offered":[]}}"#,
     );
     let mut h = rig(e, "lucid-dark", TALL);
     h.run();

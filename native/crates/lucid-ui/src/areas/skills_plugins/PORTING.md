@@ -20,7 +20,7 @@ Most used screens first. Each PR stays under about 1,500 added lines.
 | 5 | `port/ui-skills_plugins-drawer` | Plugins drawer: Premium and Free tabs, cards, sheets, license view; the overlay's Skills / Plugins switch |
 | 6 | `port/ui-skills_plugins-installed` | Installed tab and Restore purchases |
 
-Rows: taken 374. Done: 248 (47 in 1b, 201 in 3 to 6). Left: 126, each with its reason in "Row status" below (13 of them need a composer seam, most of the rest a store seam). Not taken: 36 (8 owned by other areas, 28 engine rows). Total 410.
+Rows: taken 374. Done: 247 (47 in 1b, 200 in 3 to 6). Left: 127, each with its reason in "Row status" below (13 of them need a composer seam, most of the rest a store seam). Not taken: 36 (8 owned by other areas, 28 engine rows). Total 410.
 
 Seams the left rows wait for (each needs an ADR from the integration lead):
 - Store: sign-in, entitlements, checkout, credits, government access. The drawer acts as the renderer's `nullProvider` (signed out) and a store action toasts "Store not available yet".
@@ -148,7 +148,7 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
 
 ### Deliberate differences (PRs 3 to 6)
 
-- No add-on price is drawn anywhere (owner rule). `price_label` is ported and golden-tested only. The Premium intro sentence that mentions pricing is kept as the TS wrote it.
+- No add-on price is drawn anywhere (owner rule). `price_label` is ported and golden-tested only. The Premium intro drops its clause about prices on the cards.
 - Posters are painted tiles (glyph letter on the tone color), not the bundled webp loops.
 - Installed cards sit in one full-width column.
 - `localeCompare` is a small comparator that matches every golden vector, not full ICU.
@@ -173,8 +173,7 @@ Every row taken after PR 1b, one line each: done with the test that exercises it
 | PLUGINS-008 | left | host anchoring/layering/focus is the area mod.rs's (lead); drawer exposes open/close/is_open |
 | PLUGINS-009 | left | host anchoring/layering/focus is the area mod.rs's (lead); drawer exposes open/close/is_open |
 | PLUGINS-010 | left | host anchoring/layering/focus is the area mod.rs's (lead); drawer exposes open/close/is_open |
-| PLUGINS-011 | left | host anchoring/layering/focus is the area mod.rs's (lead); drawer exposes open/close/is_open |
-| PLUGINS-012 | done | opens_on_premium_with_its_sections_and_refreshes_every_open |
+| PLUGINS-012 | done | opens_on_premium_with_its_sections_and_refreshes_every_open (text only, no icon) |
 | PLUGINS-013 | done | opens_on_premium_with_its_sections_and_refreshes_every_open |
 | PLUGINS-014 | done | arrow_keys_move_between_tabs_and_wrap |
 | PLUGINS-015 | done | opens_on_premium_with_its_sections_and_refreshes_every_open (tab switch; body is InstalledTab::ui) |
@@ -189,7 +188,7 @@ Every row taken after PR 1b, one line each: done with the test that exercises it
 | PLUGINS-024 | left | host anchoring/layering/focus is the area mod.rs's (lead); drawer exposes open/close/is_open |
 | PLUGINS-025 | done | opens_on_premium_with_its_sections_and_refreshes_every_open |
 | PLUGINS-026 | left | webp posters and loops do not port (no image decoding); generated poster painted instead |
-| PLUGINS-027 | done | evidence_free_dark_wide (painted poster, not in accesskit tree) |
+| PLUGINS-027 | left | deliberate difference: a painted tile with the name's first letter, not the glyph, gradient and ring poster |
 | PLUGINS-028 | left | webp posters and loops do not port (no image decoding); generated poster painted instead |
 | PLUGINS-029 | left | webp posters and loops do not port (no image decoding); generated poster painted instead |
 | PLUGINS-030 | done | premium_sections_in_order_and_the_lede_links_the_license |
@@ -263,7 +262,7 @@ Every row taken after PR 1b, one line each: done with the test that exercises it
 | PLUGINS-098 | done | free_tab_lists_sorted_cards_with_chips_downloads_and_links |
 | PLUGINS-099 | done | free_tab_lists_sorted_cards_with_chips_downloads_and_links |
 | PLUGINS-100 | done | free_tab_lists_sorted_cards_with_chips_downloads_and_links |
-| PLUGINS-101 | done | free_tab_lists_sorted_cards_with_chips_downloads_and_links |
+| PLUGINS-101 | done | free_tab_lists_sorted_cards_with_chips_downloads_and_links (text only, no icon) |
 | PLUGINS-102 | done | free_tab_lists_sorted_cards_with_chips_downloads_and_links |
 | PLUGINS-103 | done | free_tab_lists_sorted_cards_with_chips_downloads_and_links |
 | PLUGINS-104 | done | addon_checks_then_installs_with_a_note_and_toast |
@@ -299,11 +298,11 @@ Every row taken after PR 1b, one line each: done with the test that exercises it
 | PLUGINS-134 | done | remove_sheet_keeps_or_deletes_data (+ evidence_134_*) |
 | PLUGINS-135 | done | remove_sheet_keeps_or_deletes_data |
 | PLUGINS-136 | done | remove_sheet_keeps_or_deletes_data, remove_failure_is_a_card_note |
-| PLUGINS-137 | done | automatic_restore_reports_pending_and_not_in_store_once |
-| PLUGINS-138 | done | engine_repairs_are_announced_once (once per session: no storage seam) |
+| PLUGINS-137 | done | automatic_restore_reports_pending_and_not_in_store_once, an_automatic_restore_reports_while_premium_is_on_screen |
+| PLUGINS-138 | done | engine_repairs_are_announced_once, drained on any tab (once per session: no storage seam) |
 | PLUGINS-139 | left | needs a store seam (ADR to write); never reachable without entitlement |
 | PLUGINS-140 | left | needs a store seam (ADR to write); never reachable without an entitlement answer |
-| PLUGINS-141 | done | automatic_restore_reports_pending_and_not_in_store_once |
+| PLUGINS-141 | done | automatic_restore_reports_pending_and_not_in_store_once, an_automatic_restore_reports_while_premium_is_on_screen |
 | PLUGINS-142 | left | toast shows and is not stacked (tested in automatic_restore_reports_pending_and_not_in_store_once), but Sign in and Retry actions need kit toast actions and a store seam |
 | PLUGINS-143 | done | manual_restore_all_clear_and_engine_down |
 | PLUGINS-144 | done | manual_restore_all_clear_and_engine_down |
@@ -469,9 +468,9 @@ Every row taken after PR 1b, one line each: done with the test that exercises it
 | PLUGINS-304 | left | needs a store seam (ADR to write); copy golden in RestoreMarketModel |
 | PLUGINS-305 | done | engine_repairs_are_announced_once |
 | PLUGINS-306 | left | needs a store seam (ADR to write): signed-out copy is never chosen because nullProvider is unconfigured (offline wins) |
-| PLUGINS-307 | done | automatic_restore_reports_pending_and_not_in_store_once (Retry action left: kit toast has no actions) |
+| PLUGINS-307 | done | an_automatic_restore_reports_while_premium_is_on_screen (Retry action left: kit toast has no actions) |
 | PLUGINS-308 | left | needs a store seam (ADR to write) |
-| PLUGINS-309 | done | automatic_restore_reports_pending_and_not_in_store_once |
+| PLUGINS-309 | done | automatic_restore_reports_pending_and_not_in_store_once, an_automatic_restore_reports_while_premium_is_on_screen |
 | PLUGINS-310 | done | automatic_restore_reports_pending_and_not_in_store_once (session memory, not localStorage) |
 | PLUGINS-311 | done | automatic_restore_reports_pending_and_not_in_store_once (single name; multi-name lists golden in RestoreMarketModel) |
 | PLUGINS-429 | left | needs a composer seam in AreaCtx (the picker writes into the chat composer and reads the active skill) |

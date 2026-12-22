@@ -89,8 +89,8 @@ pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, d: &mut PluginsDrawer) -> Vec
             ui.spacing_mut().item_spacing = vec2(GAP, GAP);
             match d.tab {
                 DrawerTab::Installed => {
-                    let q = d.query.clone();
-                    d.installed_tab.ui(ui, ctx, &q);
+                    d.installed_tab
+                        .ui(ui, ctx, &d.query, d.installed.as_deref());
                 }
                 DrawerTab::Free => free_body(ui, ctx, d, &mut acts),
                 DrawerTab::Premium => premium_body(ui, ctx, d, &mut acts),
@@ -230,7 +230,7 @@ fn premium_body(ui: &mut Ui, ctx: &AreaCtx<'_>, d: &PluginsDrawer, acts: &mut Ve
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let c = tok(ctx, "txt-2", Color32::GRAY);
-        ui.label(RichText::new("Lucid Agent World Packs and Lucid Agent Worlds for the Visualize view, then full LUCID apps that install in one click and open in a Preview tab. Each is priced on its card, one-time or monthly, under the ").color(c));
+        ui.label(RichText::new("Lucid Agent World Packs and Lucid Agent Worlds for the Visualize view, then full LUCID apps that install in one click and open in a Preview tab, under the ").color(c));
         if ui.link(catalog::PLUGIN_LICENSE_NAME).clicked() {
             acts.push(Act::External(catalog::PLUGIN_LICENSE_URL.to_owned()));
         }
@@ -447,7 +447,7 @@ fn premium_card(
     let (d, w) = (dr, width);
     let action = d.action_for(p);
     let a = &action;
-    let installed = catalog::store_installed_version(d.row(p.id).map(|r| &r.facts)).is_some();
+    let installed = d.row(p.id).is_some_and(|r| !r.private);
     let meta = match (&p.sale, &a) {
         (
             Sale::LinkOut {
@@ -578,7 +578,7 @@ fn free_card(
         p.name,
         p.tone,
         |ui| {
-            ui.label(RichText::new(p.category).color(muted(ctx)));
+            ui.add(Label::new(RichText::new(p.category).color(muted(ctx))).truncate());
             pill(
                 ui,
                 status_chip(p.status),

@@ -54,7 +54,7 @@ pub(crate) struct InstalledPlugin {
 }
 
 impl InstalledPlugin {
-    fn from_value(v: &Value) -> Self {
+    pub(crate) fn from_value(v: &Value) -> Self {
         Self {
             id: json::str_or_empty(v, "id"),
             name: json::str_or_empty(v, "name"),
@@ -66,7 +66,7 @@ impl InstalledPlugin {
         }
     }
 
-    fn facts(&self) -> InstalledFacts {
+    pub(crate) fn facts(&self) -> InstalledFacts {
         InstalledFacts {
             id: self.id.clone(),
             version: self.version.clone(),
@@ -84,14 +84,14 @@ impl InstalledPlugin {
     }
 }
 
-/// `KIND_LABEL`.
-fn kind_label(kind: &str) -> &'static str {
+/// `KIND_LABEL`; an unknown kind shows as the engine sent it.
+fn kind_label(kind: &str) -> &str {
     match kind {
         "web" => "Web app",
         "server" => "Local server",
         "daemon" => "Local program",
         "world" => "Lucid Agent World",
-        _ => "",
+        other => other,
     }
 }
 
@@ -135,7 +135,6 @@ enum Mode {
 /// A reply landed by an engine callback, read on a later frame.
 #[derive(Debug)]
 enum Msg {
-    List(Option<Value>),
     Health(Mode, Option<Value>),
     Restored(Mode, Value, Option<Value>),
     Started(String, String, Result<Option<Value>, EngineError>),
@@ -171,8 +170,8 @@ enum Act {
 #[derive(Debug, Default)]
 pub(crate) struct InstalledTab {
     inbox: Arc<Mutex<Vec<Msg>>>,
-    list: Vec<InstalledPlugin>,
-    listed: bool,
+    /// The drawer owns the installed list; this asks it to list again after a change here.
+    wants_list: bool,
     notes: HashMap<String, (NoteTone, String)>,
     sheet: Option<RemoveSheet>,
     /// A restore check is in flight; another press joins it (`restoring ??=`).
@@ -182,7 +181,7 @@ pub(crate) struct InstalledTab {
     /// `RESTORE_GIVEN_UP_KEY`: held for the session (no storage seam).
     given_up: HashSet<String>,
     /// The key of the "needs restoring" toast last shown, so an automatic re-check does not stack it.
-    pending_key: Option<String>,
+    needs_restoring_key: Option<String>,
     /// An installed add-on's Open, for the drawer to open through its add-on sheet.
     open_addon: Option<String>,
 }
@@ -203,11 +202,23 @@ impl InstalledTab {
         );
     }
 
-    /// `refresh`'s list part: `GET /api/plugins`.
-    pub(crate) fn refresh(&mut self, ctx: &AreaCtx<'_>) {
-        self.send(ctx, EngineCall::get("/api/plugins"), |r| {
-            Msg::List(r.ok().and_then(|b| json::envelope_data(&b)))
-        });
+    /// `refresh`: the drawer lists again (it owns `GET /api/plugins`).
+    fn refresh(&mut self) {
+        self.wants_list = true;
+    }
+
+    /// Whether something here changed what is installed; the drawer then lists again.
+    pub(crate) fn take_wants_list(&mut self) -> bool {
+        std::mem::take(&mut self.wants_list)
+    }
+
+    /// Lands every engine reply. The drawer calls this every frame, so an automatic restore
+    /// reports while another tab is on screen.
+    pub(crate) fn drain(&mut self, ctx: &AreaCtx<'_>) {
+        let msgs = std::mem::take(&mut *self.inbox.lock().expect("inbox lock poisoned"));
+        for m in msgs {
+            self.on_msg(m, ctx);
+        }
     }
 
     /// `restorePurchases("auto")`: every drawer open.
@@ -240,16 +251,6 @@ impl InstalledTab {
 
     fn on_msg(&mut self, msg: Msg, ctx: &AreaCtx<'_>) {
         match msg {
-            Msg::List(v) => {
-                // `list?.plugins ?? []`: a failed list reads as nothing installed.
-                self.list = v
-                    .as_ref()
-                    .and_then(|v| v.get("plugins"))
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().map(InstalledPlugin::from_value).collect())
-                    .unwrap_or_default();
-                self.listed = true;
-            }
             Msg::Health(mode, None) => {
                 self.restoring = false;
                 if mode == Mode::Manual {
@@ -286,14 +287,7 @@ impl InstalledTab {
                 Ok(Some(v)) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
                     self.set_note(&id, None);
                     // ponytail: no ADR-R002 web view seam; the plugin runs but cannot show in a tab.
-                    ctx.toast(
-                        ToastOpts::new(
-                            "Plugin tabs are not in the Rust app yet",
-                            format!("{name} is running. Open it in the Electron app to see it."),
-                        )
-                        .tone(ToastTone::Info)
-                        .timeout(6000.0),
-                    );
+                    ctx.toast(super::tabs_toast(&name));
                 }
                 other => {
                     let err = match other {
@@ -315,7 +309,7 @@ impl InstalledTab {
                     .and_then(Value::as_bool);
                 if ok == Some(true) {
                     self.notes.remove(&id);
-                    self.refresh(ctx);
+                    self.refresh();
                     let desc = match keep {
                         KeepData::Keep => "Its data folder was kept.",
                         KeepData::Delete => "Its data folder was deleted too.",
@@ -348,8 +342,8 @@ impl InstalledTab {
             .filter(|i| json::str_or_empty(i, "status") != "ok")
             .collect();
         if broken.is_empty() {
-            self.pending_key = None;
-            self.refresh(ctx);
+            self.needs_restoring_key = None;
+            self.refresh();
             if mode == Mode::Manual {
                 let n = all.len();
                 let desc = match n {
@@ -412,7 +406,7 @@ impl InstalledTab {
                 0.0,
             );
         }
-        let pending: Vec<String> = plan
+        let still_missing: Vec<String> = plan
             .signin
             .iter()
             .chain(&plan.offline)
@@ -420,11 +414,11 @@ impl InstalledTab {
             .cloned()
             .collect();
         let signed_out = !plan.signin.is_empty();
-        if pending.is_empty() {
-            self.pending_key = None;
+        if still_missing.is_empty() {
+            self.needs_restoring_key = None;
         } else {
-            let key = format!("{signed_out}:{}", pending.join(","));
-            if mode == Mode::Manual || self.pending_key.as_deref() != Some(key.as_str()) {
+            let key = format!("{signed_out}:{}", still_missing.join(","));
+            if mode == Mode::Manual || self.needs_restoring_key.as_deref() != Some(key.as_str()) {
                 let why = if signed_out {
                     Pending::SignedOut
                 } else {
@@ -432,14 +426,14 @@ impl InstalledTab {
                 };
                 toast_copy(
                     ctx,
-                    restore::pending_copy(&names(&pending), why),
+                    restore::pending_copy(&names(&still_missing), why),
                     ToastTone::Warn,
                     0.0,
                 );
             }
-            self.pending_key = Some(key);
+            self.needs_restoring_key = Some(key);
         }
-        self.refresh(ctx);
+        self.refresh();
     }
 
     /// `announceRepairs`: each engine reinstall from backup, announced once.
@@ -453,8 +447,9 @@ impl InstalledTab {
             .map(|r| RepairView {
                 id: json::str_or_empty(r, "id"),
                 name: json::str_or_empty(r, "name"),
-                kind: PluginKind::parse(&json::str_or_empty(r, "kind"))
-                    .unwrap_or(PluginKind::World),
+                // An unknown kind is not a world (`purchaseNoun` counts only "world"), so it
+                // reads as a plugin.
+                kind: PluginKind::parse(&json::str_or_empty(r, "kind")).unwrap_or(PluginKind::Web),
                 version: json::str_or_empty(r, "version"),
                 at: json::str_or_empty(r, "at"),
             })
@@ -477,11 +472,11 @@ impl InstalledTab {
         toast_copy(ctx, restore::repaired_copy(&named), ToastTone::Ok, 10_000.0);
     }
 
-    fn act(&mut self, act: Act, ctx: &AreaCtx<'_>) {
+    fn act(&mut self, act: Act, ctx: &AreaCtx<'_>, list: &[InstalledPlugin]) {
         match act {
             Act::Restore => self.restore(ctx, Mode::Manual),
             Act::Open(id) => {
-                let Some(p) = self.list.iter().find(|p| p.id == id).cloned() else {
+                let Some(p) = list.iter().find(|p| p.id == id).cloned() else {
                     return;
                 };
                 if p.is_world() {
@@ -512,7 +507,7 @@ impl InstalledTab {
                 }
             }
             Act::AskRemove(id) => {
-                if let Some(p) = self.list.iter().find(|p| p.id == id && p.private) {
+                if let Some(p) = list.iter().find(|p| p.id == id && p.private) {
                     self.sheet = Some(RemoveSheet {
                         id,
                         name: p.name.clone(),
@@ -523,7 +518,7 @@ impl InstalledTab {
             Act::CloseSheet => self.sheet = None,
             Act::Remove => {
                 let Some(s) = self.sheet.take() else { return };
-                if !self.list.iter().any(|p| p.id == s.id && p.private) {
+                if !list.iter().any(|p| p.id == s.id && p.private) {
                     return;
                 }
                 let keep = if s.delete_data {
@@ -552,12 +547,17 @@ impl InstalledTab {
         }
     }
 
-    /// Draws the tab body for `query` and its remove sheet.
-    pub(crate) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, query: &str) {
-        let msgs = std::mem::take(&mut *self.inbox.lock().expect("inbox lock poisoned"));
-        for m in msgs {
-            self.on_msg(m, ctx);
-        }
+    /// Draws the tab body for `query` over the drawer's `list` (`None` until it first answers)
+    /// and its remove sheet.
+    pub(crate) fn ui(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        query: &str,
+        list: Option<&[InstalledPlugin]>,
+    ) {
+        let listed = list.is_some();
+        let list = list.unwrap_or_default();
         let mut acts = Vec::new();
         ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
         ui.label(LEDE);
@@ -569,16 +569,15 @@ impl InstalledTab {
             one_line_label(ui, "Installing from a file needs the LUCID desktop app.");
         });
         let muted = ctx.palette().color("txt-3").unwrap_or(Color32::GRAY);
-        let shown: Vec<&InstalledPlugin> = self
-            .list
+        let shown: Vec<&InstalledPlugin> = list
             .iter()
             .filter(|p| {
                 let chip = provenance_chip(&p.facts());
                 matches_query(&[&p.name, &p.id, kind_label(&p.kind), chip.label], query)
             })
             .collect();
-        if self.list.is_empty() {
-            if self.listed {
+        if list.is_empty() {
+            if listed {
                 ui.label(RichText::new("No plugins are installed yet.").color(muted));
             }
         } else if shown.is_empty() {
@@ -592,7 +591,7 @@ impl InstalledTab {
             remove_sheet(ui, s, &mut acts);
         }
         for a in acts {
-            self.act(a, ctx);
+            self.act(a, ctx, list);
         }
     }
 }
@@ -665,12 +664,12 @@ fn card(
 /// a download seam the app does not have, so it is not drawn.
 fn foot(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &InstalledPlugin, acts: &mut Vec<Act>) {
     let muted = tok(ctx, "txt-3", Color32::GRAY);
+    // Right to left: the buttons keep their size and the meta line ellipsizes in what is left.
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), 28.0),
-        egui::Layout::left_to_right(egui::Align::Center),
+        egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            if p.is_world() {
-                ui.label(RichText::new(format!("Version {}", p.version)).color(muted));
+            let meta = if p.is_world() {
                 if named_button(
                     ui,
                     "Open in Visualize",
@@ -680,15 +679,20 @@ fn foot(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &InstalledPlugin, acts: &mut Vec<Act>
                 {
                     acts.push(Act::Open(p.id.clone()));
                 }
-                return;
-            }
-            ui.label(RichText::new(state_label(&p.state)).color(muted));
-            if p.private && named_button(ui, "Remove", &format!("Remove {}", p.name)).clicked() {
-                acts.push(Act::AskRemove(p.id.clone()));
-            }
-            if named_button(ui, "Open", &format!("Open {}", p.name)).clicked() {
-                acts.push(Act::Open(p.id.clone()));
-            }
+                format!("Version {}", p.version)
+            } else {
+                if named_button(ui, "Open", &format!("Open {}", p.name)).clicked() {
+                    acts.push(Act::Open(p.id.clone()));
+                }
+                if p.private && named_button(ui, "Remove", &format!("Remove {}", p.name)).clicked()
+                {
+                    acts.push(Act::AskRemove(p.id.clone()));
+                }
+                state_label(&p.state).to_owned()
+            };
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(meta).color(muted)).truncate());
+            });
         },
     );
 }

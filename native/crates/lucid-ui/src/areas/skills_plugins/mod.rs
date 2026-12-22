@@ -215,6 +215,8 @@ pub struct SkillsArea {
     last_frame: Option<u64>,
     surface: Surface,
     plugins: plugins::PluginsDrawer,
+    /// The overlay reopened on Plugins: the skills list reloads when the user switches to it.
+    skills_stale: bool,
 }
 
 /// Which surface of the overlay shows.
@@ -663,6 +665,7 @@ impl Area for SkillsArea {
             // A reopen refreshes the drawer the way every drawer open does.
             self.plugins.close();
             self.plugins.open();
+            self.skills_stale = true;
         }
         self.surface_tabs(ui);
         if self.surface == Surface::Plugins {
@@ -672,7 +675,7 @@ impl Area for SkillsArea {
             }
             return;
         }
-        if opened {
+        if opened || std::mem::take(&mut self.skills_stale) {
             if self.discovered.is_none() {
                 self.send(ctx, EngineCall::get("/api/build-info"), |r| {
                     Msg::BuildInfo(data_of(r))
