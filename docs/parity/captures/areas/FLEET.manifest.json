@@ -81,6 +81,54 @@
       "name": "LUCID Fleet - local and remote agents"
      },
      "timeout_s": 10
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Agent",
+      "exact": true
+     }
+    },
+    {
+     "do": "wait_for",
+     "target": {
+      "role": "button",
+      "name": "Spawn"
+     },
+     "timeout_s": 10
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Spawn"
+     }
+    },
+    {
+     "do": "wait_for",
+     "target": {
+      "role": "textbox",
+      "name": "Prompt this agent"
+     },
+     "timeout_s": 60
+    },
+    {
+     "do": "type",
+     "target": {
+      "role": "textbox",
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
+     },
+     "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
+    },
+    {
+     "do": "key",
+     "keys": "Enter"
+    },
+    {
+     "do": "settle",
+     "seconds": 4
     }
    ],
    "steps": [
@@ -129,7 +177,8 @@
      "name": "Restore the fleet panel"
     },
     "caption": "Minimized Fleet pill: per-state dots, tooltip, click restores the dock"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-DOCK-ESC",
@@ -152,6 +201,54 @@
       "name": "LUCID Fleet - local and remote agents"
      },
      "timeout_s": 10
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Agent",
+      "exact": true
+     }
+    },
+    {
+     "do": "wait_for",
+     "target": {
+      "role": "button",
+      "name": "Spawn"
+     },
+     "timeout_s": 10
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Spawn"
+     }
+    },
+    {
+     "do": "wait_for",
+     "target": {
+      "role": "textbox",
+      "name": "Prompt this agent"
+     },
+     "timeout_s": 60
+    },
+    {
+     "do": "type",
+     "target": {
+      "role": "textbox",
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
+     },
+     "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
+    },
+    {
+     "do": "key",
+     "keys": "Enter"
+    },
+    {
+     "do": "settle",
+     "seconds": 4
     }
    ],
    "steps": [
@@ -175,7 +272,8 @@
      "name": "Restore the fleet panel"
     },
     "caption": "Esc minimizes the Fleet dock; agents keep running"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-DOCK-TOGGLE",
@@ -292,7 +390,7 @@
      "seconds": 2.5
     }
    ],
-   "still_at": "end",
+   "still_at": 2,
    "annotate": {
     "target": {
      "role": "menu",
@@ -322,6 +420,41 @@
       "name": "LUCID Fleet - local and remote agents"
      },
      "timeout_s": 10
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Agent",
+      "exact": true
+     }
+    },
+    {
+     "do": "wait_for",
+     "target": {
+      "role": "button",
+      "name": "Spawn"
+     },
+     "timeout_s": 10
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Spawn"
+     }
+    },
+    {
+     "do": "wait_for",
+     "target": {
+      "role": "textbox",
+      "name": "Prompt this agent"
+     },
+     "timeout_s": 60
+    },
+    {
+     "do": "settle",
+     "seconds": 2
     }
    ],
    "steps": [
@@ -355,14 +488,14 @@
    ],
    "still_at": "end",
    "annotate": {
-    "box": [
-     646,
-     420,
-     148,
-     148
-    ],
-    "caption": "More > Orbit view: the same fleet as a hub-and-spoke map"
-   }
+    "target": {
+     "role": "generic",
+     "name": "orbit spoke",
+     "selector": ".orbit-node"
+    },
+    "caption": "More > Orbit view: the same fleet as a hub with its agent spoke"
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-MORE-VISUALIZE",
@@ -419,8 +552,9 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Worlds"
+     "role": "group",
+     "name": "View",
+     "selector": ".viz-seg"
     },
     "caption": "More > Visualize opens the 2D/3D view of the fleet"
    }
@@ -732,14 +866,27 @@
      "seconds": 2
     }
    ],
-   "still_at": 8,
+   "still_at": 2,
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Delete board"
+     "role": "menuitem",
+     "name": "Rename"
     },
-    "caption": "Board options: Rename, Move left/right, Delete with a confirm"
-   }
+    "caption": "Board options: Rename, Move left/right, Delete"
+   },
+   "stills": [
+    {
+     "name": "confirm",
+     "after_step": 8,
+     "annotate": {
+      "target": {
+       "role": "button",
+       "name": "Delete board"
+      },
+      "caption": "Delete asks for a confirm"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-BOARD-RENAME",
@@ -990,7 +1137,7 @@
      "seconds": 1.5
     }
    ],
-   "still_at": 3,
+   "still_at": 4,
    "annotate": {
     "target": {
      "role": "button",
@@ -1016,6 +1163,62 @@
    ],
    "title": "A working lane card streams its transcript with progress strip, ring, Cancel and Stage",
    "setup": [
+    {
+     "do": "key",
+     "keys": "Control+k"
+    },
+    {
+     "do": "settle",
+     "seconds": 1
+    },
+    {
+     "do": "type",
+     "target": {
+      "role": "textbox",
+      "name": "Search views, settings, sessions, agents and commands"
+     },
+     "text": "Working status"
+    },
+    {
+     "do": "settle",
+     "seconds": 1.5
+    },
+    {
+     "do": "key",
+     "keys": "Enter"
+    },
+    {
+     "do": "settle",
+     "seconds": 2
+    },
+    {
+     "do": "type",
+     "target": {
+      "role": "combobox",
+      "name": "While the agent works",
+      "selector": "#statusDetail"
+     },
+     "text": "Full"
+    },
+    {
+     "do": "key",
+     "keys": "Enter"
+    },
+    {
+     "do": "settle",
+     "seconds": 1
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Close settings"
+     }
+    },
+    {
+     "do": "settle",
+     "seconds": 1
+    },
     {
      "do": "click",
      "target": {
@@ -1066,8 +1269,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
@@ -1128,7 +1331,7 @@
      "name": "card",
      "selector": ".fleet-card[data-lane]"
     },
-    "caption": "Working lane: live transcript, progress strip, ring, Cancel, Stage for later"
+    "caption": "Working lane (Full detail): live transcript, progress strip, ring, Cancel, Stage for later"
    },
    "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
@@ -1192,8 +1395,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
@@ -1343,6 +1546,18 @@
      "seconds": 2
     },
     {
+     "do": "key",
+     "keys": "Tab"
+    },
+    {
+     "do": "key",
+     "keys": "Shift+Tab"
+    },
+    {
+     "do": "settle",
+     "seconds": 1
+    },
+    {
      "do": "click",
      "target": {
       "role": "checkbox",
@@ -1376,13 +1591,14 @@
      "seconds": 2.5
     }
    ],
-   "still_at": 3,
+   "still_at": 5,
    "annotate": {
     "target": {
      "role": "button",
-     "name": "Accept risk and enable"
+     "name": "Cancel",
+     "selector": "[data-auto-cancel]"
     },
-    "caption": "Enable full auto-mode? risk modal: Cancel focused, Accept risk"
+    "caption": "Enable full auto-mode? risk modal: Cancel holds focus, beside Accept risk"
    },
    "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
@@ -1474,8 +1690,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
@@ -1549,16 +1765,30 @@
      "seconds": 2.5
     }
    ],
-   "still_at": 2,
+   "still_at": "end",
    "annotate": {
     "target": {
      "role": "generic",
-     "name": "ctx chip",
-     "selector": ".fleet-card[data-lane] [data-fleet-usage]"
+     "name": "tool chip",
+     "selector": ".fleet-card[data-lane] [data-fleet-chip]"
     },
-    "caption": "Finished lane: ctx % chip, copy transcript or one reply, tool chips"
+    "caption": "Finished lane: a tool chip expanded in the transcript"
    },
-   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them",
+   "stills": [
+    {
+     "name": "ctx",
+     "after_step": 2,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "ctx chip",
+       "selector": ".fleet-card[data-lane] [data-fleet-usage]"
+      },
+      "caption": "Finished lane: context % chip tooltip"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-LANE-CHECKIN",
@@ -1618,8 +1848,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
@@ -1729,8 +1959,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
@@ -1762,6 +1992,18 @@
     {
      "do": "hover",
      "target": {
+      "role": "generic",
+      "name": "dock title",
+      "selector": ".share-dock-title"
+     }
+    },
+    {
+     "do": "settle",
+     "seconds": 0.5
+    },
+    {
+     "do": "hover",
+     "target": {
       "role": "button",
       "name": "Dismiss this agent"
      }
@@ -1782,15 +2024,28 @@
      "seconds": 2.5
     }
    ],
-   "still_at": 4,
+   "still_at": 6,
    "annotate": {
     "target": {
      "role": "button",
-     "name": "Respawn"
+     "name": "Dismiss this agent"
     },
-    "caption": "Stopped lane: Respawn bar, x becomes Dismiss and removes the card"
+    "caption": "Stopped lane: the x is relabelled Dismiss; Respawn bar below"
    },
-   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them",
+   "stills": [
+    {
+     "name": "removed",
+     "after_step": 8,
+     "annotate": {
+      "target": {
+       "role": "dialog",
+       "name": "LUCID Fleet - local and remote agents"
+      },
+      "caption": "Second click removes the card"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-LANE-RESPAWN",
@@ -1850,8 +2105,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script commit-draft] Draft the commit message"
     },
@@ -1993,10 +2248,10 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
-     "text": "[script commit-draft] Draft the commit message"
+     "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
     {
      "do": "key",
@@ -2010,8 +2265,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script commit-draft] And a second message"
     },
@@ -2109,8 +2364,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
@@ -2126,8 +2381,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script commit-draft] Draft the commit message"
     },
@@ -2186,7 +2441,6 @@
    "id": "FLEET-LANE-HEADER",
    "rows": [
     "FLEET-060",
-    "FLEET-061",
     "FLEET-066",
     "FLEET-076"
    ],
@@ -2249,23 +2503,16 @@
      "seconds": 1.5
     },
     {
-     "do": "click",
+     "do": "hover",
      "target": {
-      "role": "button",
-      "name": "This agent's repository and push target"
+      "role": "generic",
+      "name": "repo-name chip",
+      "selector": ".fleet-card[data-lane] [data-fleet-cwd]"
      }
     },
     {
      "do": "settle",
      "seconds": 2.5
-    },
-    {
-     "do": "key",
-     "keys": "Escape"
-    },
-    {
-     "do": "settle",
-     "seconds": 1
     },
     {
      "do": "click",
@@ -2316,12 +2563,26 @@
    "still_at": 2,
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "This agent's repository and push target"
+     "role": "generic",
+     "name": "repo-name chip",
+     "selector": ".fleet-card[data-lane] [data-fleet-cwd]"
     },
-    "caption": "Card header: repo and push target, model picker, collapse"
+    "caption": "Card header: repo-name chip with folder tooltip, model picker, collapse"
    },
-   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them",
+   "stills": [
+    {
+     "name": "collapsed",
+     "after_step": 9,
+     "annotate": {
+      "target": {
+       "role": "button",
+       "name": "Collapse the agent card"
+      },
+      "caption": "Collapsed card keeps its header"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-LANE-PROMOTE",
@@ -2504,8 +2765,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script commit-draft] Draft the commit message"
     },
@@ -2835,9 +3096,22 @@
      "role": "tab",
      "name": "Board 2"
     },
-    "caption": "Boards menu on a card; a board with no agents says how to fill it"
+    "caption": "A board with no agents says how to fill it"
    },
-   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them",
+   "stills": [
+    {
+     "name": "menu",
+     "after_step": 2,
+     "annotate": {
+      "target": {
+       "role": "menuitem",
+       "name": "Add to a new board"
+      },
+      "caption": "Card Boards menu: add the agent to a new board"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-LANE-BOARDJOIN",
@@ -2937,6 +3211,18 @@
     {
      "do": "settle",
      "seconds": 2.5
+    },
+    {
+     "do": "hover",
+     "target": {
+      "role": "generic",
+      "name": "dock title",
+      "selector": ".share-dock-title"
+     }
+    },
+    {
+     "do": "settle",
+     "seconds": 2
     }
    ],
    "still_at": "end",
@@ -3367,7 +3653,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "Add files and more"
+      "name": "lane add files",
+      "selector": ".fleet-card[data-lane] [aria-label='Add files and more']"
      }
     },
     {
@@ -3378,8 +3665,8 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Add files and more"
+     "role": "menu",
+     "name": "Add to this prompt"
     },
     "caption": "Lane + menu: add files, a folder, Knowledge, Skills, Connectors"
    },
@@ -3393,7 +3680,16 @@
     "APPD-326"
    ],
    "title": "Agents rail: Activate > Start new Fleet session starts an agent in the Fleet and opens the grid",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "settle",
@@ -3403,8 +3699,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -3683,8 +3979,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "Ask Lucid",
-      "exact": true
+      "name": "orbit Ask Lucid",
+      "selector": "[data-ask-lucid]"
      }
     },
     {
@@ -3723,11 +4019,11 @@
    "still_at": 3,
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Ask Lucid",
-     "exact": true
+     "role": "generic",
+     "name": "Ask Lucid panel",
+     "selector": ".al-panel"
     },
-    "caption": "Ask Lucid opens on top of the orbit map"
+    "caption": "Orbit header Ask Lucid opens Ask Lucid beside the orbit map"
    }
   },
   {
@@ -3793,8 +4089,19 @@
      "seconds": 1.2
     },
     {
+     "do": "click",
+     "target": {
+      "role": "textbox",
+      "name": "repo url"
+     }
+    },
+    {
      "do": "key",
-     "keys": "Control+A"
+     "keys": "Control+a"
+    },
+    {
+     "do": "key",
+     "keys": "Backspace"
     },
     {
      "do": "type",
@@ -3837,7 +4144,7 @@
      "seconds": 1
     }
    ],
-   "still_at": 8,
+   "still_at": 12,
    "annotate": {
     "target": {
      "role": "textbox",
@@ -4005,8 +4312,19 @@
      "seconds": 1.5
     },
     {
+     "do": "click",
+     "target": {
+      "role": "textbox",
+      "name": "A GitHub, GitLab or Azure DevOps repository URL"
+     }
+    },
+    {
      "do": "key",
-     "keys": "Control+A"
+     "keys": "Control+a"
+    },
+    {
+     "do": "key",
+     "keys": "Backspace"
     },
     {
      "do": "type",
@@ -4140,11 +4458,12 @@
      "seconds": 1.5
     }
    ],
-   "still_at": 6,
+   "still_at": 9,
    "annotate": {
     "target": {
      "role": "textbox",
-     "name": "Prompt this agent"
+     "name": "lane composer",
+     "selector": ".fleet-card[data-lane] textarea"
     },
     "caption": "Enter spawned the agent: its lane card joins the grid"
    }
@@ -4215,7 +4534,8 @@
      "do": "hover",
      "target": {
       "role": "button",
-      "name": "Dictate"
+      "name": "lane dictate",
+      "selector": ".fleet-card[data-lane] [data-fleet-mic]"
      }
     },
     {
@@ -4226,7 +4546,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "Dictate"
+      "name": "lane dictate",
+      "selector": ".fleet-card[data-lane] [data-fleet-mic]"
      }
     },
     {
@@ -4237,7 +4558,8 @@
      "do": "click",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      }
     },
     {
@@ -4253,7 +4575,8 @@
    "annotate": {
     "target": {
      "role": "button",
-     "name": "Dictate"
+     "name": "lane dictate",
+     "selector": ".fleet-card[data-lane] [data-fleet-mic]"
     },
     "caption": "Lane composer Dictate button (Ctrl+D in the lane box)"
    }
@@ -4713,7 +5036,8 @@
      "name": "Respawn"
     },
     "caption": "Stopped spoke: Respawn button, and the X now dismisses"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-HUBMAP-RECOVER-LIST",
@@ -4966,7 +5290,8 @@
      "name": "Unhide"
     },
     "caption": "Past agents: archived and hidden rows wait in their own sections"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-HUBMAP-RECOVER-RUN",
@@ -5127,7 +5452,8 @@
      "name": "Recover a past agent"
     },
     "caption": "Empty ring with ledger history: Recover a past agent, with its count"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-HUBMAP-HUBS",
@@ -5497,14 +5823,23 @@
     "FLEET-112"
    ],
    "title": "Agents rail Activate, Start new Fleet session: the dock opens and the new lane is revealed and focused",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -5623,16 +5958,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Build a Lucid Agent World mini game: penalty shootout"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "wait_for",
@@ -5759,16 +6092,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Build a Lucid Agent World mini game: penalty shootout"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "wait_for",
@@ -5909,16 +6240,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Build a Lucid Agent World mini game: penalty shootout"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "wait_for",
@@ -6205,12 +6534,13 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Cancel task",
+     "role": "generic",
+     "name": "task row",
      "selector": ".orbit-task"
     },
     "caption": "Task board row: status, assignee, attempts and acceptance checks"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-HUBMAP-THEME",
@@ -6251,6 +6581,28 @@
     {
      "do": "key",
      "keys": "Enter"
+    },
+    {
+     "do": "settle",
+     "seconds": 1.5
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Lucid Light"
+     }
+    },
+    {
+     "do": "settle",
+     "seconds": 1
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Close settings"
+     }
     },
     {
      "do": "settle",
@@ -6330,6 +6682,14 @@
    "title": "Agents rail: lane folder auto-added, tile types while its agent works, ring when a turn ends",
    "live": "tile state follows the engine's 2.5 s lane poll, which needs real time",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -6461,7 +6821,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script commit-draft] Draft the commit message"
     },
@@ -7024,7 +7385,7 @@
      "role": "alertdialog",
      "name": "Agent approval"
     },
-    "caption": "billing-api wants to run a gated action: Allow once, for session, or Deny"
+    "caption": "The driven agent asks for a gated action: Allow once, for session, or Deny"
    }
   },
   {
@@ -7768,8 +8129,22 @@
      "name": "Cancel task",
      "selector": "[data-task-cancel]"
     },
-    "caption": "Cancel task (x) on a task row; it moves to canceled"
-   }
+    "caption": "Cancel task (x) on a task row"
+   },
+   "stills": [
+    {
+     "name": "canceled",
+     "after_step": 4,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "task row",
+       "selector": ".orbit-task"
+      },
+      "caption": "After x the task is canceled"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-SPOKE-HUBS",
@@ -7919,6 +8294,18 @@
      }
     },
     {
+     "do": "settle",
+     "seconds": 1.5
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Restore the fleet panel"
+     },
+     "optional": true
+    },
+    {
      "do": "wait_for",
      "target": {
       "role": "button",
@@ -8026,7 +8413,16 @@
     "APPA-601"
    ],
    "title": "Agent hover module opens on hover; preset swatches and hue slider recolor the Agent; Escape closes",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "settle",
@@ -8036,8 +8432,8 @@
      "do": "hover",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8112,14 +8508,23 @@
     "FLEET-315"
    ],
    "title": "Rename an Agent inline: Enter saves, Escape cancels, an empty name goes back to the folder name",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8246,14 +8651,23 @@
     "FLEET-428"
    ],
    "title": "Activate submenu toggles; Start new Fleet session opens the Fleet with a lane in the Agent's folder",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8331,14 +8745,23 @@
     "FLEET-426"
    ],
    "title": "Activate > Agent World session opens Agent Worlds with a lane",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8360,11 +8783,11 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "sample-platform: ideas",
-     "nth": 1
+     "role": "generic",
+     "name": "agent panel",
+     "selector": ".viz-panel-card"
     },
-    "caption": "Agent World session: the lane stands in Agent Worlds with its buddy"
+    "caption": "Agent World session: the lane stands in Agent Worlds with its prompt panel"
    }
   },
   {
@@ -8379,14 +8802,23 @@
     "FLEET-331"
    ],
    "title": "Schedule this Agent form: repeat segment, per-repeat fields, instructions, auto-approve, note, Back",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8508,14 +8940,23 @@
     "FLEET-330"
    ],
    "title": "Save a schedule, then pause, resume and delete it from the Agent's schedule list",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8604,14 +9045,23 @@
     "FLEET-339"
    ],
    "title": "Change folder form: Point at / Copy / Move, folder field, picker button, update-paths box, Back",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8720,14 +9170,23 @@
     "FLEET-341"
    ],
    "title": "Remove from rail asks Remove? Yes / Cancel; the Agent removed toast's Undo puts it back",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -8820,7 +9279,8 @@
      "do": "hover",
      "target": {
       "role": "button",
-      "name": "sample-platform: ideas"
+      "name": "sample-platform: ideas",
+      "selector": ".abd"
      }
     },
     {
@@ -8832,10 +9292,12 @@
    "annotate": {
     "target": {
      "role": "button",
-     "name": "sample-platform: ideas"
+     "name": "sample-platform: ideas",
+     "selector": ".abd"
     },
     "caption": "Floating Agent buddy above the composer; hover says what it is doing"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BUDDY-ASK",
@@ -8893,7 +9355,8 @@
      "do": "hover",
      "target": {
       "role": "button",
-      "name": "sample-platform: ideas"
+      "name": "sample-platform: ideas",
+      "selector": ".abd"
      }
     },
     {
@@ -8942,7 +9405,8 @@
      "name": "Show floating Agents"
     },
     "caption": "Settings > Floating Agents: show buddies and ideas after each turn"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BUDDY-LANE",
@@ -8957,8 +9421,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -9002,16 +9474,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Add a health check test"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -9038,7 +9508,8 @@
      "nth": 1
     },
     "caption": "Floating buddy over the lane card composer, busy while the lane works"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BUDDY-IDEAS-AUTO",
@@ -9054,8 +9525,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -9099,16 +9578,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script buddy-ideas] Say hello"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -9123,7 +9600,8 @@
      "nth": 1
     },
     "caption": "After the lane's turn the buddy fetched ideas: N ideas chip and unseen badge"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BUDDY-IDEAS-POP",
@@ -9142,8 +9620,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -9181,16 +9667,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script buddy-ideas] Say hello"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -9245,7 +9729,8 @@
      "name": "sample-platform: ideas"
     },
     "caption": "Ideas bubble: what it is doing, up to three ideas, New ideas and the model"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BUDDY-IDEAS-ASK",
@@ -9258,8 +9743,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -9297,16 +9790,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script buddy-ideas] Say hello"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -9350,7 +9841,8 @@
      "name": "Ask Lucid"
     },
     "caption": "Ask Lucid opens prefilled with the buddy's idea and its folder"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BUDDY-IDEAS-RUN",
@@ -9364,8 +9856,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -9403,16 +9903,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script buddy-ideas] Say hello"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -9459,7 +9957,8 @@
      "name": "LUCID Fleet - local and remote agents"
     },
     "caption": "Run in parallel worktree: a new worktree lane starts on the idea"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BOARD-NEW-2",
@@ -9746,8 +10245,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -9789,8 +10296,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -9919,7 +10426,8 @@
      "name": "LUCID Fleet - local and remote agents"
     },
     "caption": "Board layout from More: Side by side, Grid of four, Focus one, Free"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BOARD-CARD",
@@ -9932,8 +10440,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -10051,7 +10567,8 @@
      "name": "LUCID Fleet - local and remote agents"
     },
     "caption": "Lane card Boards button: Add to board, then the board shows the agent"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BOARD-LIMIT",
@@ -10564,7 +11081,8 @@
      "name": "Board"
     },
     "caption": "24 boards: + Board is disabled, Board limit reached"
-   }
+   },
+   "live": "the 24 board creations each wait on the engine; a frame-stepped setup freezes the dock's timers"
   },
   {
    "id": "FLEET-GOAL-SET",
@@ -10649,14 +11167,28 @@
      "seconds": 2
     }
    ],
-   "still_at": 4,
+   "still_at": 3,
    "annotate": {
     "target": {
      "role": "button",
      "name": "Start goal"
     },
     "caption": "Fleet goal form: goal, success criteria, spend and time caps, heartbeat"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them",
+   "stills": [
+    {
+     "name": "running",
+     "after_step": 5,
+     "annotate": {
+      "target": {
+       "role": "button",
+       "name": "Cancel goal"
+      },
+      "caption": "Running fleet goal: spend, time and task board with Pause and Cancel"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-GOAL-CONTROL",
@@ -10803,7 +11335,8 @@
      "name": "Every test passes on CI"
     },
     "caption": "Goal criteria ticked met; Pause, Resume, Cancel goal and Dismiss"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-GOAL-TASK",
@@ -10817,8 +11350,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -10851,18 +11392,6 @@
     {
      "do": "settle",
      "seconds": 2
-    },
-    {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Open LUCID Fleet",
-      "selector": "#ctFleet"
-     }
-    },
-    {
-     "do": "settle",
-     "seconds": 1.5
     },
     {
      "do": "click",
@@ -11005,7 +11534,8 @@
      "selector": ".orbit-goal-h2"
     },
     "caption": "Goal task board: a task ran and waits for the human check"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-AGR-ACTIVATE-TAKEOVER",
@@ -11018,8 +11548,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11128,8 +11666,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11223,7 +11769,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11300,7 +11847,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11348,14 +11896,23 @@
     "FLEET-305"
    ],
    "title": "Change folder Copy makes a new Agent with a result message; Alt+Arrow moves it, Arrow moves focus",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11458,8 +12015,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 1
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11741,13 +12306,14 @@
      "seconds": 2
     }
    ],
-   "still_at": 3,
+   "still_at": 1,
    "annotate": {
     "target": {
-     "role": "textbox",
-     "name": "Message the agent"
+     "role": "generic",
+     "name": "spin-up walker",
+     "selector": ".spw-host .spw-bubble"
     },
-    "caption": "Mini Lucid walks the composer edge with a status bubble and timer while Main starts"
+    "caption": "Mini Lucid on the composer edge with a status bubble and timer while Main starts"
    },
    "prerequisite": "Run with QA_AGENT_START_MS=6000 in the environment (a 6 s agent start, like a real handshake), in a separate --only run.",
    "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
@@ -11768,16 +12334,23 @@
     "APPD-647"
    ],
    "title": "Agents rail: an Agent's module with Activate choices; Take over on Main's own folder focuses the composer",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true,
-      "nth": 1,
-      "selector": ".tile.agent[data-path]"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11840,16 +12413,23 @@
     "APPD-326"
    ],
    "title": "Activate > Start new Fleet session opens the Fleet on a new lane",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true,
-      "nth": 1,
-      "selector": ".tile.agent[data-path]"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11891,10 +12471,11 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "LUCID Fleet - hub and agents"
+     "role": "generic",
+     "name": "lane card",
+     "selector": ".fleet-card[data-lane]"
     },
-    "caption": "Start new Fleet session: new lane card in the Fleet dock, spin-up walker then ready"
+    "caption": "Start new Fleet session: the new lane card in the Fleet dock"
    },
    "prerequisite": "Run with QA_AGENT_START_MS=6000 in the environment (a 6 s agent start, like a real handshake), in a separate --only run.",
    "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
@@ -11907,16 +12488,23 @@
     "APPA-436"
    ],
    "title": "Activate > Agent World session opens Agent Worlds on the new lane",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true,
-      "nth": 1,
-      "selector": ".tile.agent[data-path]"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -11950,10 +12538,11 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Worlds"
+     "role": "generic",
+     "name": "agent panel",
+     "selector": ".viz-panel-card"
     },
-    "caption": "Agent World session: the new lane shows in Agent Worlds with its prompt panel"
+    "caption": "Agent World session: the new lane opens in Agent Worlds with its prompt panel"
    },
    "prerequisite": "Run with QA_AGENT_START_MS=6000 in the environment (a 6 s agent start, like a real handshake), in a separate --only run.",
    "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
@@ -11973,6 +12562,14 @@
    ],
    "title": "Take over main composer from another folder's Agent while Main is idle and the Fleet dock covers the composer",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -12114,6 +12711,18 @@
     {
      "do": "settle",
      "seconds": 2
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Skip"
+     },
+     "optional": true
+    },
+    {
+     "do": "settle",
+     "seconds": 1
     }
    ],
    "still_at": "end",
@@ -12125,7 +12734,8 @@
     "caption": "Take over: the Fleet dock closes, Main moves to games and its agent restarts"
    },
    "prerequisite": "Run with QA_AGENT_START_MS=6000 in the environment (a 6 s agent start, like a real handshake), in a separate --only run. Setup starts a Fleet lane in <workspace>/games by typing the path, which adds games to the Agents rail.",
-   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
+   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take.",
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-TAKEOVER-BUSY-QUEUE",
@@ -12148,6 +12758,14 @@
    ],
    "title": "Take over while Main runs a turn: the busy sheet, Stay here, then After this turn queues the handoff",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -12350,6 +12968,18 @@
     {
      "do": "settle",
      "seconds": 2.5
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Skip"
+     },
+     "optional": true
+    },
+    {
+     "do": "settle",
+     "seconds": 1
     }
    ],
    "still_at": "end",
@@ -12361,7 +12991,8 @@
     "caption": "After the turn ends Main moves to games; the old session continues in a Fleet lane"
    },
    "prerequisite": "Run with QA_AGENT_START_MS=6000 in the environment (a 6 s agent start, like a real handshake), in a separate --only run.",
-   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
+   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take.",
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-TAKEOVER-BUSY-NOW",
@@ -12375,6 +13006,14 @@
    ],
    "title": "Take over while Main runs a turn: Move it now stops the turn, moves Main and resumes the session in a lane",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -12534,6 +13173,18 @@
     {
      "do": "settle",
      "seconds": 2.5
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Skip"
+     },
+     "optional": true
+    },
+    {
+     "do": "settle",
+     "seconds": 1
     }
    ],
    "still_at": "end",
@@ -12545,7 +13196,8 @@
     "caption": "Move it now: Main is on games, the interrupted session continues in a Fleet lane"
    },
    "prerequisite": "Run with QA_AGENT_START_MS=6000 in the environment (a 6 s agent start, like a real handshake), in a separate --only run.",
-   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
+   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take.",
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPINUP-SLOW",
@@ -12555,16 +13207,23 @@
     "FLEET-472"
    ],
    "title": "Spin-up walker on a lane card turns honest after 30 s of a slow start",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true,
-      "nth": 1,
-      "selector": ".tile.agent[data-path]"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -12619,16 +13278,23 @@
     "APPD-324"
    ],
    "title": "Schedule this Agent form: repeat choices, days, time, instructions, preview",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true,
-      "nth": 1,
-      "selector": ".tile.agent[data-path]"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -12766,16 +13432,23 @@
     "APPD-324"
    ],
    "title": "Save a schedule: empty-prompt refusal, then saved and listed with pause and delete",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "exact": true,
-      "nth": 1,
-      "selector": ".tile.agent[data-path]"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -12854,8 +13527,22 @@
      "role": "button",
      "name": "Resume this schedule"
     },
-    "caption": "Empty instructions refused; saved schedule listed, paused, with resume and delete"
-   }
+    "caption": "Saved schedule listed, paused, with resume and delete"
+   },
+   "stills": [
+    {
+     "name": "refused",
+     "after_step": 5,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "toast",
+       "selector": ".toast"
+      },
+      "caption": "Saving with empty instructions is refused"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-LUCIDROLE-ENTER",
@@ -13122,8 +13809,9 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Delete node"
+     "role": "generic",
+     "name": "branch hint",
+     "selector": ".ab-conn-note"
     },
     "caption": "Branch node editor asks to connect at least two next steps"
    }
@@ -13195,7 +13883,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13225,19 +13913,45 @@
     {
      "do": "settle",
      "seconds": 2
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Dismiss notification",
+      "nth": 0
+     },
+     "optional": true
+    },
+    {
+     "do": "settle",
+     "seconds": 1.5
     }
    ],
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "More \u25be",
-     "exact": true,
-     "selector": "#abMoreBtn"
+     "role": "generic",
+     "name": "errors banner",
+     "selector": "#abErrs"
     },
-    "caption": "Validate shows the workflow errors banner; Save refuses until fixed"
+    "caption": "Validate and Save list the workflow errors in the banner"
    },
-   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
+   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take.",
+   "stills": [
+    {
+     "name": "refused",
+     "after_step": 14,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "toast",
+       "selector": ".toast"
+      },
+      "caption": "Save refuses the invalid workflow: Can't save yet"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-ABUILD-TOOLS",
@@ -13268,7 +13982,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13352,7 +14066,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13409,7 +14123,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13477,7 +14191,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13529,7 +14243,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13590,7 +14304,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13639,7 +14353,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13683,7 +14397,7 @@
     "APPD-158",
     "APPC-061"
    ],
-   "title": "Branch node with named choices on the canvas; Connect mode toggle",
+   "title": "Branch node editor names each outgoing choice; the canvas draws no edge labels",
    "setup": [],
    "steps": [
     {
@@ -13701,7 +14415,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13786,7 +14500,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13810,7 +14524,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13837,7 +14551,7 @@
      "role": "textbox",
      "name": "Choice"
     },
-    "caption": "Branch node editor names each outgoing choice; edges carry the choice labels"
+    "caption": "Branch editor names each choice (yes / no); the canvas draws no edge labels"
    },
    "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
   },
@@ -13869,7 +14583,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -13930,7 +14644,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -14003,7 +14717,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "Run \u25b8"
+      "name": "Run ▸"
      }
     },
     {
@@ -14090,7 +14804,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -14131,7 +14845,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -14172,7 +14886,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -14185,7 +14899,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "n8n \u21e9"
+      "name": "n8n ⇩"
      }
     },
     {
@@ -14213,7 +14927,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "More \u25be",
+      "name": "More ▾",
       "exact": true,
       "selector": "#abMoreBtn"
      }
@@ -14226,7 +14940,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "n8n \u21e7"
+      "name": "n8n ⇧"
      }
     },
     {
@@ -14234,17 +14948,65 @@
      "seconds": 2.5
     }
    ],
-   "still_at": "end",
+   "still_at": 3,
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "More \u25be",
-     "exact": true,
-     "selector": "#abMoreBtn"
+     "role": "menu",
+     "name": "More Agent Builder actions"
     },
-    "caption": "Export packages the agent; Share and n8n save portable JSON; n8n push needs the add-on"
+    "caption": "More menu offers Export, Share, n8n export and n8n push"
    },
-   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take."
+   "not_recorded": "Authored; capture stopped by owner order before this entry was recorded (or its last take failed). Not yet verified on a take.",
+   "stills": [
+    {
+     "name": "exported",
+     "after_step": 5,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "toast",
+       "selector": ".toast"
+      },
+      "caption": "Export packages the agent as a bundle"
+     }
+    },
+    {
+     "name": "shared",
+     "after_step": 12,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "toast",
+       "selector": ".toast"
+      },
+      "caption": "Share saves a portable .lucid-agent.json"
+     }
+    },
+    {
+     "name": "n8n",
+     "after_step": 19,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "toast",
+       "selector": ".toast"
+      },
+      "caption": "n8n saves an importable workflow JSON"
+     }
+    },
+    {
+     "name": "push",
+     "after_step": 26,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "toast",
+       "selector": ".toast"
+      },
+      "caption": "n8n push needs the enterprise add-on"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-JOBSHEET-EMPTY",
@@ -14535,8 +15297,20 @@
      }
     },
     {
+     "do": "click",
+     "target": {
+      "role": "spinbutton",
+      "name": "Cap",
+      "selector": "input[name=maxMinutes]"
+     }
+    },
+    {
      "do": "key",
      "keys": "Control+a"
+    },
+    {
+     "do": "key",
+     "keys": "Backspace"
     },
     {
      "do": "type",
@@ -14614,11 +15388,13 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Disarm"
+     "role": "generic",
+     "name": "job row",
+     "selector": ".job-row"
     },
     "caption": "Saved job row: armed pill, schedule, agent, cap, missed policy and OS task line"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-JOBSHEET-BADCRON",
@@ -14803,8 +15579,20 @@
      }
     },
     {
+     "do": "click",
+     "target": {
+      "role": "textbox",
+      "name": "When",
+      "selector": "input[name=cron]"
+     }
+    },
+    {
      "do": "key",
      "keys": "Control+a"
+    },
+    {
+     "do": "key",
+     "keys": "Backspace"
     },
     {
      "do": "type",
@@ -14838,7 +15626,8 @@
      "name": "Save job"
     },
     "caption": "Bad schedules are refused: unknown cron, then a date that never fires"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-JOBSHEET-RUN",
@@ -15050,7 +15839,8 @@
      "name": "History"
     },
     "caption": "Run now fires the job; History lists the run and its outcome"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-JOBSHEET-WAIT",
@@ -15124,7 +15914,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Build the penalty shootout mini game"
     },
@@ -15273,7 +16064,8 @@
      "name": "History"
     },
     "caption": "Job on a busy agent is marked waiting; the run starts when it is idle"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-JOBSHEET-EDITDEL",
@@ -15502,7 +16294,8 @@
      "name": "Scheduled jobs"
     },
     "caption": "Job edited in place, then deleted from its row"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-JOBSHEET-TILE",
@@ -15518,6 +16311,14 @@
    ],
    "title": "Jobs rail tile with next fire, hover card with the week grid, click opens the sheet",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show metrics"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -15728,7 +16529,8 @@
      "selector": "[data-tile=\"jobs\"]"
     },
     "caption": "Jobs tile: next fire time; hover shows the week grid and next runs"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-RAILAG-REMOVE",
@@ -15737,13 +16539,23 @@
     "FLEET-570"
    ],
    "title": "Remove an Agent from the rail with a confirm, then Undo puts it back",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -15789,7 +16601,8 @@
    "annotate": {
     "target": {
      "role": "button",
-     "name": "sample-platform"
+     "name": "rail tile sample-platform",
+     "selector": ".agr-tile[data-agent]"
     },
     "caption": "Removed Agent comes back in place after Undo"
    }
@@ -15807,7 +16620,16 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -15858,8 +16680,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "nth": 0
+      "name": "recent folder",
+      "selector": "[data-add-path]"
      }
     },
     {
@@ -15874,8 +16696,19 @@
      }
     },
     {
+     "do": "click",
+     "target": {
+      "role": "textbox",
+      "name": "Agent name"
+     }
+    },
+    {
      "do": "key",
      "keys": "Control+a"
+    },
+    {
+     "do": "key",
+     "keys": "Backspace"
     },
     {
      "do": "type",
@@ -15929,13 +16762,23 @@
     "FLEET-576"
    ],
    "title": "Recolor an Agent with a preset swatch and rename it",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -16019,6 +16862,14 @@
    ],
    "title": "A Fleet lane's folder joins the Agents list at the top and shows working; Alt+Arrow reorders",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -16164,7 +17015,8 @@
      "exact": true
     },
     "caption": "Lane folder src appears as an Agent; Alt+Arrow moves it in the list"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-FOLDCHG-COPY",
@@ -16178,13 +17030,23 @@
     "APPD-323"
    ],
    "title": "Change folder: Copy the Agent's folder to a new place; the copy becomes a new Agent with a parent-hint name",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -16255,13 +17117,23 @@
     "FLEET-633"
    ],
    "title": "Change folder refuses a relative path and a missing folder; Move asks before removing the old folder",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -16351,8 +17223,19 @@
      }
     },
     {
+     "do": "click",
+     "target": {
+      "role": "textbox",
+      "name": "New folder (LUCID makes it)"
+     }
+    },
+    {
      "do": "key",
      "keys": "Control+a"
+    },
+    {
+     "do": "key",
+     "keys": "Backspace"
     },
     {
      "do": "type",
@@ -16485,7 +17368,8 @@
      "name": "LUCID Fleet - local and remote agents"
     },
     "caption": "Own worktree spawn: the agent runs on its own lucid/ branch"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-WTSPAWN-NOREPO",
@@ -16667,7 +17551,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Build the penalty shootout mini game"
     },
@@ -16715,7 +17600,7 @@
      "target": {
       "role": "button",
       "name": "Add a note on this line",
-      "nth": 2
+      "nth": 0
      }
     },
     {
@@ -16762,7 +17647,8 @@
      "name": "Review changes"
     },
     "caption": "Review changes: files since base, a line note with its location"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-GRIDBRD-LAYOUT",
@@ -16890,14 +17776,39 @@
      "seconds": 1.5
     }
    ],
-   "still_at": "end",
+   "still_at": 1,
    "annotate": {
     "target": {
-     "role": "dialog",
-     "name": "LUCID Fleet - local and remote agents"
+     "role": "menu",
+     "name": "Fleet options"
     },
-    "caption": "Board layouts from More: Side by side, Grid of four, Focus one, Free"
-   }
+    "caption": "More menu: layouts Side by side, Grid of four, Focus one, Free"
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them",
+   "stills": [
+    {
+     "name": "grid4",
+     "after_step": 5,
+     "annotate": {
+      "target": {
+       "role": "dialog",
+       "name": "LUCID Fleet - local and remote agents"
+      },
+      "caption": "Grid of four applied to the board"
+     }
+    },
+    {
+     "name": "focus",
+     "after_step": 9,
+     "annotate": {
+      "target": {
+       "role": "dialog",
+       "name": "LUCID Fleet - local and remote agents"
+      },
+      "caption": "Focus one applied to the board"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-GRIDBRD-NAME",
@@ -17016,7 +17927,8 @@
      "name": "Boards"
     },
     "caption": "New board is Board 1; an empty name gets 'Give the board a name.'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-GRIDBRD-NEEDS",
@@ -17092,7 +18004,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Build the penalty shootout mini game"
     },
@@ -17179,7 +18092,8 @@
      "name": "Next that needs you"
     },
     "caption": "Dot on the board with the waiting agent; Next that needs you jumps there"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-FLTBTN-CYCLE",
@@ -17332,6 +18246,18 @@
      "seconds": 2.5
     },
     {
+     "do": "scroll",
+     "target": {
+      "role": "generic",
+      "name": "automation row",
+      "selector": ".goal-auto"
+     }
+    },
+    {
+     "do": "settle",
+     "seconds": 1
+    },
+    {
      "do": "click",
      "target": {
       "role": "button",
@@ -17355,14 +18281,14 @@
      "seconds": 1.5
     }
    ],
-   "still_at": 12,
+   "still_at": 14,
    "annotate": {
     "target": {
-     "role": "dialog",
-     "name": "goal",
-     "selector": ".goal-modal"
+     "role": "generic",
+     "name": "automation row",
+     "selector": ".goal-auto"
     },
-    "caption": "Goal saved as a daily automation; enable toggle and delete"
+    "caption": "Saved daily automation: enable toggle, run now and delete (disabled until enabled)"
    }
   },
   {
@@ -17421,14 +18347,28 @@
      "seconds": 1.5
     }
    ],
-   "still_at": "end",
+   "still_at": 5,
    "annotate": {
     "target": {
      "role": "button",
-     "name": "Agent Builder"
+     "name": "Delete node"
     },
-    "caption": "Delete node removes the selected step from the canvas"
-   }
+    "caption": "A new step is selected; Delete node removes it"
+   },
+   "stills": [
+    {
+     "name": "deleted",
+     "after_step": 7,
+     "annotate": {
+      "target": {
+       "role": "generic",
+       "name": "canvas",
+       "selector": "#agentBuilder .kg-svg"
+      },
+      "caption": "After Delete node only Start remains"
+     }
+    }
+   ]
   },
   {
    "id": "FLEET-AGENTCMD-SLASH",
@@ -17459,25 +18399,18 @@
      "seconds": 0.5
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send"
-     },
-     "optional": true
-    },
-    {
      "do": "settle",
-     "seconds": 6
+     "seconds": 1.5
     }
    ],
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "textbox",
-     "name": "Message the agent"
+     "role": "generic",
+     "name": "sent message",
+     "selector": ".msg.user"
     },
-    "caption": "/agent sends the build-an-agent interview prompt to the chat agent"
+    "caption": "/agent starts a chat turn; the interview prompt behind it is not shown in the transcript"
    }
   },
   {
@@ -17487,13 +18420,23 @@
     "APPD-324"
    ],
    "title": "A one-time schedule for an Agent lands in the jobs list",
-   "setup": [],
+   "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    }
+   ],
    "steps": [
     {
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform"
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -17514,7 +18457,7 @@
     {
      "do": "click",
      "target": {
-      "role": "button",
+      "role": "radio",
       "name": "Once"
      }
     },
@@ -17712,9 +18655,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -17797,9 +18739,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -17988,9 +18929,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -18182,9 +19122,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -18360,9 +19299,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -18474,7 +19412,8 @@
      "do": "hover",
      "target": {
       "role": "button",
-      "name": "Scroll down one page"
+      "name": "lane Scroll down one page",
+      "selector": ".fleet-card[data-lane] [aria-label^='Scroll down one page']"
      }
     },
     {
@@ -18485,7 +19424,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "Scroll down one page"
+      "name": "lane Scroll down one page",
+      "selector": ".fleet-card[data-lane] [aria-label^='Scroll down one page']"
      }
     },
     {
@@ -18496,7 +19436,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "Scroll to the newest line"
+      "name": "lane Scroll to the newest line",
+      "selector": ".fleet-card[data-lane] [aria-label^='Scroll to the newest line']"
      }
     },
     {
@@ -18508,7 +19449,8 @@
    "annotate": {
     "target": {
      "role": "button",
-     "name": "Scroll down one page"
+     "name": "lane Scroll down one page",
+     "selector": ".fleet-card[data-lane] [aria-label^='Scroll down one page']"
     },
     "caption": "Catch-up buttons show while scrolled up: down one page, jump to the end"
    }
@@ -18595,9 +19537,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -18628,9 +19569,8 @@
      "do": "click",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      }
     },
     {
@@ -18734,9 +19674,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -18768,9 +19707,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Add a per-merchant rate limit to checkout"
     },
@@ -18786,9 +19724,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Write the on-call runbook for checkout"
     },
@@ -18905,9 +19842,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -18933,9 +19869,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Add a per-merchant rate limit to checkout"
     },
@@ -19058,9 +19993,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -19086,9 +20020,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Add a per-merchant rate limit to checkout"
     },
@@ -19141,10 +20074,9 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Agent",
-     "exact": true,
-     "selector": "[data-fleet-add]"
+     "role": "generic",
+     "name": "parallel card",
+     "selector": ".fleet-card[data-lane]:nth-of-type(2)"
     },
     "caption": "Push now starts a second agent on its own worktree for the staged prompt"
    }
@@ -19214,9 +20146,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Add a per-merchant rate limit to the checkout service, keep the PCI scope minimal, write tests for the limiter, document the new setting in the runbook, and report the p95 latency before and after the change."
     },
@@ -19303,9 +20234,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent",
-      "selector": "[data-fleet-input]",
-      "nth": 0
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "Ship a PCI-safe checkout microservice"
     },
@@ -19385,7 +20315,7 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "Replacing the raw card input",
+      "name": "Form.tsx",
       "nth": 0
      }
     },
@@ -19398,7 +20328,7 @@
    "annotate": {
     "target": {
      "role": "button",
-     "name": "Replacing the raw card input",
+     "name": "Form.tsx",
      "nth": 0
     },
     "caption": "Promoted lane in the main chat: settled tool chips with tool line"
@@ -21791,10 +22721,10 @@
    "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Save job"
+     "role": "combobox",
+     "name": "Agent"
     },
-    "caption": "Save refused inline: pick an agent (start one in Fleet first)"
+    "caption": "No agent: the browser's required-field bubble blocks Save; no inline error"
    }
   },
   {
@@ -21945,7 +22875,7 @@
      "role": "button",
      "name": "Run now"
     },
-    "caption": "Saved job: Job armed toast and its row with Disarm, Run now, Edit, History"
+    "caption": "Saved job: 'Job saved (disarmed)' toast and its row with Arm, Run now, Edit, History"
    }
   },
   {
@@ -22412,7 +23342,8 @@
      "selector": ".fleet-spawn-card [data-spawn-err]"
     },
     "caption": "Spawn with an empty Folder: 'Pick the folder the agent works in, or paste a repo URL'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-GRID-BADURL",
@@ -22651,7 +23582,8 @@
      "name": "Personal access token for this repository host"
     },
     "caption": "After the failed clone the token field is empty again"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-MORE-TIPS",
@@ -22932,7 +23864,7 @@
      "seconds": 2
     }
    ],
-   "still_at": 9,
+   "still_at": "end",
    "annotate": {
     "target": {
      "role": "textbox",
@@ -23098,7 +24030,8 @@
      "name": "Agent model"
     },
     "caption": "Card header: the model dropdown names the agent's model; group chip beside it"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-CARD-SEND",
@@ -23159,7 +24092,8 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script release-notes] Draft the release notes for 2.3.1"
     },
@@ -23168,11 +24102,8 @@
      "seconds": 0.5
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -23183,10 +24114,12 @@
    "annotate": {
     "target": {
      "role": "textbox",
-     "name": "Prompt this agent"
+     "name": "lane composer",
+     "selector": ".fleet-card[data-lane] textarea"
     },
     "caption": "Send clears the box and the prompt shows as a user turn while the card works"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-CARD-STOP",
@@ -23262,7 +24195,8 @@
      "name": "Prompt this agent"
     },
     "caption": "Once the agent is stopped its prompt box and Dictate are disabled"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-REVIEW-COMMIT",
@@ -23358,7 +24292,8 @@
      "name": "Review changes"
     },
     "caption": "Review > Commit opens the commit panel; Esc closes it and leaves the review"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-JOBS-WAKE",
@@ -23521,7 +24456,8 @@
      "selector": ".orbit-node"
     },
     "caption": "Spoke card footer: 'open in composer'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-ORBIT-DRIVE",
@@ -23668,7 +24604,8 @@
      "selector": ".spoke-chip-mem"
     },
     "caption": "Driving an agent: the ctx chip opens its vitals; a second click closes them"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-ORBIT-RESPAWN",
@@ -23776,7 +24713,7 @@
      "seconds": 3
     }
    ],
-   "still_at": 3,
+   "still_at": "end",
    "annotate": {
     "target": {
      "role": "button",
@@ -23784,7 +24721,8 @@
      "selector": ".orbit-node"
     },
     "caption": "Respawn on the stopped spoke: the agent shows again shortly after"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-RECOVER",
@@ -23924,7 +24862,8 @@
      "selector": "[data-orbit-recover]"
     },
     "caption": "Past agent row tooltip: folder and model; Recover stays reachable once all are hidden"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-CARD-HEADCLICK",
@@ -24002,7 +24941,8 @@
      "selector": ".fleet-card [data-fleet-name]"
     },
     "caption": "A click on the header (no drag) leaves the card and the composer as they were"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-BOARDS",
@@ -24048,8 +24988,20 @@
      "seconds": 1
     },
     {
+     "do": "click",
+     "target": {
+      "role": "textbox",
+      "name": "board",
+      "selector": ".fleet-board-tab input, [data-fleet-boards] input"
+     }
+    },
+    {
      "do": "key",
      "keys": "Control+a"
+    },
+    {
+     "do": "key",
+     "keys": "Backspace"
     },
     {
      "do": "type",
@@ -24135,6 +25087,14 @@
      "do": "click",
      "target": {
       "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
       "name": "LUCID Fleet - hub and agents"
      }
     },
@@ -24190,9 +25150,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "selector": ".agr-tile[data-agent]",
-      "exact": true
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -24268,7 +25227,8 @@
      "selector": ".agr-fold [data-ap-msg]"
     },
     "caption": "Move refused: 'Stop the Fleet lane(s) in this folder first (billing-api)'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-AGENT-COPYBUSY",
@@ -24277,6 +25237,14 @@
    ],
    "title": "Change folder > Copy refused while an agent is mid-turn in the folder",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -24323,16 +25291,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script release-notes] Draft the release notes for 2.3.1"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -24355,9 +25321,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "selector": ".agr-tile[data-agent]",
-      "exact": true
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -24420,7 +25385,8 @@
      "selector": ".agr-fold [data-ap-msg]"
     },
     "caption": "Copy refused: 'An agent is working in this folder (billing-api)...'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-AGENT-MAINBUSY",
@@ -24429,6 +25395,14 @@
    ],
    "title": "Change folder refused while Main works in the folder",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "type",
      "target": {
@@ -24455,9 +25429,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "selector": ".agr-tile[data-agent]",
-      "exact": true
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -24709,7 +25682,8 @@
      "selector": ".job-hist"
     },
     "caption": "Run history: '<when>: <outcome> (N min) - <note>'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-ORBIT-ASK",
@@ -24765,16 +25739,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script release-notes] Draft the release notes for 2.3.1"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -24838,7 +25810,8 @@
      "selector": "[data-spoke-ask=once]"
     },
     "caption": "Ask dock of the driven agent: Allow once disables every button at once"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-PUSH",
@@ -24893,16 +25866,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script release-notes] Draft the release notes for 2.3.1"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -24912,16 +25883,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script pci-checkout] Ship a PCI-safe checkout microservice"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -24956,14 +25925,16 @@
      "seconds": 5
     }
    ],
-   "still_at": 1,
+   "still_at": "end",
    "annotate": {
     "target": {
-     "role": "button",
-     "name": "Push staged prompt 1"
+     "role": "generic",
+     "name": "parallel card",
+     "selector": ".fleet-card[data-lane]:nth-of-type(2)"
     },
     "caption": "Push now: the staged prompt runs at once in a new parallel agent card"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-ORBIT-LITE",
@@ -25068,7 +26039,8 @@
      "selector": "#spokeBanner"
     },
     "caption": "Lite orbit: the takeover banner's beacon and ornaments do not animate"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-ORBIT-SWITCH",
@@ -25213,7 +26185,8 @@
      "selector": "#spokeBanner"
     },
     "caption": "Switching agents: vitals close, chips reset to 'ctx --'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-RECOVER-ARCHIVE",
@@ -25387,7 +26360,8 @@
      "selector": ".orbit-ghost"
     },
     "caption": "Unhide puts the once-archived agent back on the main Recover list"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-ORBIT-GOAL",
@@ -25600,6 +26574,14 @@
      "do": "click",
      "target": {
       "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
       "name": "LUCID Fleet - hub and agents"
      }
     },
@@ -25663,9 +26645,8 @@
      "do": "click",
      "target": {
       "role": "button",
-      "name": "sample-platform",
-      "selector": ".agr-tile[data-agent]",
-      "exact": true
+      "name": "rail tile sample-platform",
+      "selector": ".agr-tile[data-agent]"
      }
     },
     {
@@ -25729,7 +26710,8 @@
      "nth": 1
     },
     "caption": "Copy done: the result notes the linked worktrees were dropped"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-SPAWNX-HUBS",
@@ -25801,16 +26783,14 @@
      "do": "type",
      "target": {
       "role": "textbox",
-      "name": "Prompt this agent"
+      "name": "lane composer",
+      "selector": ".fleet-card[data-lane] textarea"
      },
      "text": "[script release-notes] Draft the release notes for 2.3.1"
     },
     {
-     "do": "click",
-     "target": {
-      "role": "button",
-      "name": "Send to this agent"
-     }
+     "do": "key",
+     "keys": "Enter"
     },
     {
      "do": "settle",
@@ -25947,7 +26927,8 @@
      "selector": ".spoke-menu-btn"
     },
     "caption": "Switch menu: Other hubs rows with agent count and 'N waiting'"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-DOCK-DRAG",
@@ -26059,7 +27040,7 @@
      },
      "to": {
       "x": 0.05,
-      "y": 0.0
+      "y": 0
      },
      "seconds": 0.8
     },
@@ -26075,7 +27056,8 @@
      "name": "LUCID Fleet - local and remote agents"
     },
     "caption": "Dock dragged by its header to a new spot"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-DOCK-RESIZE",
@@ -26238,7 +27220,8 @@
       "caption": "Dock narrowed by dragging its west edge inward"
      }
     }
-   ]
+   ],
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-DOCK-NARROW-FOCUS",
@@ -26388,8 +27371,9 @@
      "role": "dialog",
      "name": "LUCID Fleet - local and remote agents"
     },
-    "caption": "Focus one in a narrow dock: large card on top, strip below"
-   }
+    "caption": "Focus one in a narrow dock: the focused card takes the full width"
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-LAYOUT-SIDE-RESIZE",
@@ -26545,7 +27529,8 @@
      "nth": 0
     },
     "caption": "East edge of the first card dragged: siblings share the rest"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-LAYOUT-SIDE-RESET",
@@ -26745,7 +27730,8 @@
       "caption": "Shares after the drag, before the double-click"
      }
     }
-   ]
+   ],
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-LAYOUT-FREE-RESIZE",
@@ -26939,7 +27925,8 @@
       "caption": "Free layout: card width follows the east-edge drag"
      }
     }
-   ]
+   ],
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-CARD-REORDER",
@@ -27083,7 +28070,8 @@
      "selector": "#fleetGrid"
     },
     "caption": "First card dragged by its grip past the second: order swapped"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-LAYOUT-PERLAYOUT",
@@ -27288,7 +28276,8 @@
      "nth": 0
     },
     "caption": "Back in Side by side: the dragged shares are still there"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-BUDDY-DRAG",
@@ -27556,7 +28545,8 @@
      "name": "LUCID Fleet - local and remote agents"
     },
     "caption": "After a reload the Fleet reopens with the dragged shares"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-AGRAIL-REORDER",
@@ -27565,6 +28555,14 @@
    ],
    "title": "Dragging an Agent tile in the rail reorders it",
    "setup": [
+    {
+     "do": "click",
+     "target": {
+      "role": "button",
+      "name": "Show Agents"
+     },
+     "optional": true
+    },
     {
      "do": "click",
      "target": {
@@ -27697,7 +28695,7 @@
    "rows": [
     "FLEET-527"
    ],
-   "title": "Agent Builder panel resized from its left edge",
+   "title": "Dragging the Agent Builder left edge does not resize the panel",
    "setup": [],
    "steps": [
     {
@@ -27737,10 +28735,10 @@
    "annotate": {
     "target": {
      "role": "generic",
-     "name": "Agent Builder panel",
-     "selector": "#agentBuilder"
+     "name": "builder resize handle",
+     "selector": "#agentBuilder .resizer-l"
     },
-    "caption": "Agent Builder panel narrowed by dragging its left edge"
+    "caption": "Left-edge handle dragged 380 px right: panel width unchanged (product defect)"
    }
   },
   {
@@ -27877,7 +28875,8 @@
      "selector": "[data-f=\"0\"][data-h=\"0\"]"
     },
     "caption": "Gutter drag selects several rows of one hunk"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   },
   {
    "id": "FLEET-REVIEW-SHIFT",
@@ -28027,7 +29026,8 @@
      "selector": "[data-f=\"0\"][data-h=\"0\"]"
     },
     "caption": "Shift-click selects a range of rows"
-   }
+   },
+   "live": "Lane setup needs the page's own timers (2.5 s status poll, stream painting) running off camera; a frame-stepped setup freezes them"
   }
  ]
 }

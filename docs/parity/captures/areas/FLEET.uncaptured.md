@@ -281,3 +281,4 @@ APPD-340: renderer-only discard, nothing on screen
 APPD-344: Remote Agents add-on missing in the QA engine
 APPD-349: engine timing: needs a stuck tool call
 APPD-350: engine timing: needs a stuck tool call
+FLEET-061: repo and push target chip: hidden unless the repo has a push remote; the QA workspace has none and no step can add one
