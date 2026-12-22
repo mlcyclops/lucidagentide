@@ -13,6 +13,14 @@ export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
+/** Refuses to start a run when the machine has under minGb GiB of available memory (what `free -g` shows as available). */
+export function assertMemory(minGb, meminfo = readFileSync("/proc/meminfo", "utf8")) {
+  const kb = Number(/^MemAvailable:\s+(\d+) kB/m.exec(meminfo)?.[1]);
+  if (!Number.isFinite(kb)) return; // no MemAvailable line (not Linux procfs): nothing to judge by
+  const gb = Math.floor(kb / 1048576);
+  if (gb < minGb) throw new Error(`only ${gb} GB of memory is available (free -g), under the ${minGb} GB a capture run needs: wait for other runs to finish, then start again`);
+}
+
 function cmdline(pid) {
   try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim(); } catch { return ""; }
 }

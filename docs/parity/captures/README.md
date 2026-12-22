@@ -1,33 +1,53 @@
 # Parity captures
 
-The capture harness records the same scripted steps against the Electron app (the before side) and the Rust app
-(the after side). Each manifest entry produces one clip and one annotated still, named by its id, in the layout
-`docs/parity/README.md` sets for evidence. The code is in `desktop/scripts/parity_capture/`; the entries are in
-`docs/parity/captures/manifest.json`.
+The capture harness runs the same scripted steps against the Electron app (the before side) and the Rust app
+(the after side) and takes annotated screenshots. Each manifest entry produces one annotated still, named by its
+id, in the layout `docs/parity/README.md` sets for evidence; an entry may ask for more stills at other points of
+its walk. The code is in `desktop/scripts/parity_capture/`; the entries are in `docs/parity/captures/manifest.json`.
+
+## Stills are the default
+
+By owner order of 2026-12-21 this project records no video until told otherwise: the Rust port is too large to
+film, and its visible changes are checked with annotated before and after screenshots. So `capture` runs in
+stills mode. It walks each entry's setup and steps exactly as a recording would, records nothing, and writes the
+annotated still or stills. `--stills` says the same thing explicitly.
+
+`--video` is the old behavior: it also records one clip per entry (frame-stepped on the Electron side, an x11grab
+recording on the native side) and `compare --video` joins two clips side by side. The code is still there. It is
+off, the check below does not run it, and its unit tests are skipped unless `LUCID_PARITY_VIDEO_TESTS=1` is set.
+Nobody should pass `--video` while the order stands.
+
+A stills run takes no recording slot, so several runs may go at once, each on its own `--port`. The only brake
+is memory: `capture` refuses to start when under 8 GB is available (the figure `free -g` shows) and says so.
 
 ## Requirements
 
-Linux, with `node`, `bun`, `ffmpeg`, and `/usr/bin/chromium` on the PATH. The Electron side also needs the
-frame-stepped-capture scripts under `~/.agents/skills/frame-stepped-capture/scripts` (`LUCID_FSC_DIR` points
-elsewhere) and a built renderer: `bun install` at the root and in `desktop/`, then `cd desktop && bun run
-build-renderer`. The native side needs `Xvfb`, `xdotool`, `dbus-daemon`, `busctl`, `gdbus` and at-spi2-core.
+Linux, with `node`, `bun`, `ffmpeg`, and `/usr/bin/chromium` on the PATH. ffmpeg draws the box and the caption on
+each screenshot and builds the contact sheet; it encodes no video in stills mode. The Electron side also needs
+the frame-stepped-capture scripts under `~/.agents/skills/frame-stepped-capture/scripts` (`LUCID_FSC_DIR` points
+elsewhere): stills mode uses their virtual clock and pointer overlay (`frame-step.mjs` to install them,
+`vclock.js`, `overlay.js`) and none of their recording. It needs a built renderer too: `bun install` at the root
+and in `desktop/`, then `cd desktop && bun run
+build-renderer`. The native side needs `Xvfb`, `xdotool`, `dbus-daemon`, `busctl`, `gdbus`, at-spi2-core and
+ImageMagick's `import`.
 
-The CLI is run with node, which is what the check below and the takes so far used. The harness starts the engine
+The CLI is run with node, which is what the check below and the runs so far used. The harness starts the engine
 with bun on its own.
 
 ## Before side: the Electron app
 
 ```sh
-node desktop/scripts/parity_capture/cli.mjs capture --side before --backend electron --out /tmp/parity-out
+node desktop/scripts/parity_capture/cli.mjs capture --side before --backend electron --out /home/me/parity-out
+node desktop/scripts/parity_capture/cli.mjs sheet --side before --out /home/me/parity-out
 ```
 
-That one command is the whole boot. It starts an isolated QA engine with
+The first command is the whole boot. It starts an isolated QA engine with
 `bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7841` (temp HOME, temp data root, the scripted fake agent, no
-provider calls) and a headless Chromium with its own profile under `/tmp/parity-out/.work/`, at 1440x900 in the
-dark theme with the page clock pinned to the manifest's `fixed_time`. `--port N` moves the engine to another port;
+provider calls) and a headless Chromium with its own profile under `<out>/.work/`, at 1440x900 in the dark theme
+with the page clock pinned to the manifest's `fixed_time`. `--port N` moves the engine to another port;
 Chromium's debugging port is N + 1500. The engine wipes its temp folder for that port at start, so two runs at
 once need two ports. `--only ID,ID` captures a subset and adds its records to the index already in `--out`:
-records of other entries stay, and a re-recorded entry replaces its old record. Several runs may write into one
+records of other entries stay, and a re-captured entry replaces its old record. Several runs may write into one
 `--out` at the same time.
 
 The run stops the engine and the Chromium it started when it ends, when an entry fails, and on Ctrl+C, SIGTERM
@@ -41,19 +61,26 @@ The renderer runs in Chromium against the QA engine, the same way the repo's `de
 Electron shell itself (native title bar, tray, menus, installer) is not in these captures.
 
 Before the first entry the backend goes through the first-run dialogs and the one-time suggestion toasts with
-real clicks, off camera, then stops the engine and copies its folder. Every entry starts from a restore of that
-copy and an engine restart, so no entry sees another's chat or toasts, and `--only` gives the same clip as a full
-run. This costs about 20 s per entry.
+real clicks, then stops the engine and copies its folder. Every entry starts from a restore of that copy and an
+engine restart, so no entry sees another's chat or toasts, and `--only` gives the same still as a full run. This
+costs about 20 s per entry.
 
-Clips are frame-stepped. A virtual clock holds the page still, advances it 1/30 s, and takes one screenshot per
-step, so a clip has the same frame count on every run and machine. The engine answers over the network in real
-time, so `wait_for` polls in real time and records no frames while it waits: a clip cuts from the action to its
-result, however long the engine took. An entry marked `live` is recorded in real time instead, and its index
-record says `frame_stepped: false`.
+The page runs on a virtual clock. Timers, `requestAnimationFrame` and CSS animations move only when the harness
+steps the clock, 1/30 s at a time, and a `settle` of 1.5 s is 45 steps. No frame is captured at a step; the one
+screenshot is taken at `still_at`. Each step is followed by a real pause of the same length, so the engine, which
+answers over the network in real time, gets the wall time the manifest's settles name. An animation therefore
+stands at the same point of its run in every still of an entry, on every run and machine, which a walk in real
+time cannot promise. `wait_for` polls in real time and does not step the clock. An entry marked `live` is walked
+in real time instead, without the virtual clock.
+
+Two runs of the 10 manifest entries on 2026-12-21 gave the same layout and content in every still and differed in
+80 to 650 of 1.36 million pixels per still. The differences were the status bar's latency figure (80 ms in one
+run, 88 ms in the other), the tint of the workspace avatar (blue in one run, orange in the other), and scattered
+pixels of the Visualize 3D stage. The Fleet dock's CPU and memory meters show the host's real load and vary too.
+None of it moves or hides a control.
 
 A control below the fold, or scrolled out of its pane, is scrolled into view before `click`, `hover` or `type`
-goes to it. In a frame-stepped take the scroll is on film (0.6 s per pane). In setup and in a `live` take the
-pane jumps.
+goes to it.
 
 The QA engine runs the scripted fake agent without the bubblewrap sandbox. Inside the sandbox HOME is the QA home
 and the agent script, which lives in this repository, cannot be read, so the agent exits before it answers. The
@@ -64,21 +91,23 @@ This applies to the QA engine of a capture run only.
 
 ```sh
 node desktop/scripts/parity_capture/cli.mjs capture --side after --backend native \
-  --cmd "<command that starts the Rust app>" --out /tmp/parity-out
+  --cmd "<command that starts the Rust app>" --out /home/me/parity-out
+node desktop/scripts/parity_capture/cli.mjs sheet --side after --out /home/me/parity-out
+node desktop/scripts/parity_capture/cli.mjs compare --id SHELL-BOOT --out /home/me/parity-out
 ```
 
 The native backend starts its own Xvfb display (numbered from :90, 1440x900), its own D-Bus session and
 accessibility bus, and a private HOME, then launches the command there. It finds controls by role and name in the
 AT-SPI tree, which is where egui's AccessKit tree and WebKitGTK webview content both appear on Linux. Input goes
-through `xdotool`; the display is recorded with ffmpeg at 30 fps. This is a live take, since a native window has
-no virtual clock, and `index-after.json` records `frame_stepped: false`.
+through `xdotool`. The still is one screenshot of that display, taken with ImageMagick's `import`, without the
+pointer. A native window has no virtual clock, so the walk is in real time.
 
 The QA engine is started for the Rust app too, and its URL is passed in the `LUCID_ENGINE_URL` environment
 variable. That name is provisional until the Rust app settles how it finds its engine. `--no-engine` skips it.
 
 What has been run end to end, against a zenity dialog as a stand-in for the Rust app: `click`, `hover`, `type`,
-`key`, `key_down`, `key_up`, a `hover` with `at`, `wait_for` (visible and gone), `settle`, the still, and the
-recording. What waits on the Rust app:
+`key`, `key_down`, `key_up`, a `hover` with `at`, `wait_for` (visible and gone), `settle`, and the still. What
+waits on the Rust app:
 
 - `navigate`. The Rust app has no routes yet, so the step fails with a message saying so.
 - `scroll`. With a target, the backend asks the control to scroll itself into view through AT-SPI
@@ -101,15 +130,16 @@ Everything goes into `<out>/parity/evidence/`:
 
 | File | Content |
 | --- | --- |
-| `<ID>-before.mp4`, `<ID>-after.mp4` | the clip: H.264, yuv420p, 30 fps, under 10 MB |
-| `<ID>-before.png`, `<ID>-after.png` | the still, with a box on the control and a caption strip |
-| `index-before.json`, `index-after.json` | id to files, row ids, frame count, and the source commit |
-| `contact-sheet-<side>.png` | every still of one side, from `cli.mjs sheet --out DIR --side before` |
-| `<ID>-compare.png`, `<ID>-compare.mp4` | before on the left, after on the right, from `cli.mjs compare --out DIR --id ID` |
+| `<ID>-before.png`, `<ID>-after.png` | the still: the 1440x900 screenshot with a box on the control, and a 44 px caption strip under it |
+| `<ID>-before-<name>.png`, `<ID>-after-<name>.png` | an extra still of the same walk (see below) |
+| `index-before.json`, `index-after.json` | per entry: `mode: "stills"`, its still files, row ids and the source commit |
+| `contact-sheet-<side>.png` | every still of one side, extras included, from `cli.mjs sheet --out DIR --side before` |
+| `<ID>-compare.png` | the before still on the left, the after still on the right, from `cli.mjs compare --out DIR --id ID` |
 
-`compare` fails and names the missing side when only one exists. Profiles, raw frames and engine logs stay under
-`<out>/.work/`. Nothing is written into the repository; the parity lead publishes the evidence directory to the
-`pr-assets` branch.
+`compare` fails and names the missing side when only one exists. Profiles, raw screenshots and engine logs stay
+under `<out>/.work/`. Nothing is written into the repository; the parity lead publishes the evidence directory to
+the `pr-assets` branch. A `--video` run adds `<ID>-<side>.mp4` and frame counts in the index, and `compare
+--video` adds `<ID>-compare.mp4`.
 
 ## Adding an entry
 
@@ -132,12 +162,12 @@ An entry is one object in `entries`:
 }
 ```
 
-`setup` runs off camera and `steps` on camera, after a half-second hold so the first action is on film;
-`defaults.setup`, when present, runs before every entry's own setup. The first-run dialogs are not in the manifest:
-the Electron backend clears them itself, and the Rust app will need its own way to start past them. The step kinds
-are `navigate`, `click`, `hover`, `drag`, `type`, `scroll`, `key`, `key_down`, `key_up`, `wait_for` and `settle`. A step
-with `"optional": true` is skipped when its target is absent, hidden, or cannot be brought into view, and the run
-logs `skip optional ...` with the reason. Any other failure of an optional step still fails the entry.
+`setup` runs first and `steps` after it, following a half-second hold; `defaults.setup`, when present, runs
+before every entry's own setup. The first-run dialogs are not in the manifest: the Electron backend clears them
+itself, and the Rust app will need its own way to start past them. The step kinds are `navigate`, `click`,
+`hover`, `drag`, `type`, `scroll`, `key`, `key_down`, `key_up`, `wait_for` and `settle`. A step with `"optional":
+true` is skipped when its target is absent, hidden, or cannot be brought into view, and the run logs `skip
+optional ...` with the reason. Any other failure of an optional step still fails the entry.
 
 `navigate` takes `"to"`: a path such as `/phone`, or a full URL on the run's own engine (same host and port).
 The Electron backend refuses any other address.
@@ -145,22 +175,40 @@ The Electron backend refuses any other address.
 `scroll` has two forms. `{ "do": "scroll", "target": {...} }` brings that control into view. `{ "do": "scroll",
 "dy": 400, "container": {...} }` scrolls a pane by `dy` CSS pixels, down when positive: the pane is the named
 control if it scrolls, otherwise the nearest scrolling pane around it, and without `container` the page. Both
-take an optional `"seconds"` for the filmed scroll (default 0.6).
+take an optional `"seconds"` (default 0.6) for the time the clock runs while the pane settles.
 
 Canvas and 3D surfaces have no controls inside them, so `click` and `hover` take an optional `"at": { "x": 0.5,
 "y": 0.62 }`: a point inside the target's box as fractions of its width and height, from the top left corner.
 The target is still the canvas by role and name, and the entry works at any resolution. Without `at` the pointer
 goes to the center, as before. `{ "do": "drag", "target": {...}, "at": {...}, "to": {...} }` presses at `at`
-(default: the center), moves to `to` in the same box over `"seconds"` (default 0.8) and releases; in a
-frame-stepped take the pointer moves once per frame.
+(default: the center), moves to `to` in the same box over `"seconds"` (default 0.8) and releases; on the Electron
+side the pointer moves once per clock step.
 
 `key_down` and `key_up` take `"keys"` like `key` and hold a key across the steps between them, for example
-`W` while a `settle` films the movement. A key still held when the entry's steps end is released by the harness,
-and the run logs `released held key ...`.
+`W` while a `settle` lets the movement happen. A key still held when the entry's steps end is released by the
+harness, and the run logs `released held key ...`.
 
-`still_at` is `"end"` or the index of the step after
-which the still is taken. `annotate` names the control to box, or gives `box: [x, y, w, h]`, plus a one-line
-caption.
+`still_at` is `"end"` or the index of the step after which the still is taken. `annotate` names the control to
+box, or gives `box: [x, y, w, h]`, plus a one-line caption.
+
+### Extra stills
+
+One walk often passes through more than one state worth showing: a menu open, then the dialog it leads to. An
+entry lists those in `stills`:
+
+```json
+"stills": [
+  { "after_step": 1, "name": "menu-open", "annotate": { "target": { "role": "menu", "name": "Worlds" }, "caption": "The Worlds menu lists the saved worlds" } }
+]
+```
+
+Each one is a screenshot taken right after step `after_step` (an index into `steps`) and written as
+`<ID>-<side>-<name>.png` with its own box and caption. `name` is lower-case letters, digits and hyphens, and
+unique within the entry. Without `annotate` the entry's own box and caption are used. The main still is taken as
+before, the index lists every file under `stills`, and the contact sheet shows them all. An entry without
+`stills` behaves as it always did.
+
+### Targets
 
 A target is an ARIA role and an accessible name. That pair is the only thing both backends understand, so it is
 required. `selector` is a CSS fallback the Electron backend tries when the role and name find nothing; the native
@@ -172,7 +220,7 @@ worth reporting against the Electron app and a gap the Rust app should not copy.
 ## Row ids
 
 An entry id is either an inventory row id (`SHELL-012`) or a screen id (`SEARCH-PALETTE`) whose `rows` array lists
-the inventory rows that one clip covers. Files are named by the entry id, and the index maps each entry to its
+the inventory rows that one entry covers. Files are named by the entry id, and the index maps each entry to its
 rows, so the evidence for a row is found by looking the row up in `index-before.json`. `docs/parity/README.md`
 names evidence `<ID>-before.*` and `<ID>-after.*` by row id: a row with its own entry matches that directly, and a
 row covered by a screen entry points to the screen's files. An entry written before its rows exist carries
@@ -180,11 +228,11 @@ row covered by a screen entry points to the screen's files. An entry written bef
 
 ## Check
 
-`make demo-P-PARITY-CAPTURE` runs the unit tests, then three things. It starts a capture and sends it SIGTERM, and
-checks that the run exits and leaves the engine port and Chromium's debugging port free. It captures two entries
-from `desktop/scripts/parity_capture/fixtures/electron.manifest.json` on the Electron backend, into the same
-`--out` and port: `SEARCH-PALETTE`, and `SCROLL-REVEAL`, whose target is the last card of a long Settings category
-and has to be scrolled into view on film; the same entry drags in the search box, clicks the card off center and
-leaves a key held. It captures the zenity stand-in on the native backend. For every clip it
-asserts that the clip and still exist, that the frame count equals the count in the index, and that nothing is
-blank.
+`make demo-P-PARITY-CAPTURE` runs the unit tests, then three things, all in stills mode. It starts a capture and
+sends it SIGTERM, and checks that the run exits and leaves the engine port and Chromium's debugging port free. It
+walks two entries from `desktop/scripts/parity_capture/fixtures/electron.manifest.json` on the Electron backend,
+into the same `--out` and port: `SEARCH-PALETTE`, and `SCROLL-REVEAL`, whose target is the last card of a long
+Settings category and has to be scrolled into view; the same entry drags in the search box, clicks the card off
+center, leaves a key held and takes an extra still. It walks the zenity stand-in on the native backend. For every
+entry it asserts that each still the index lists exists, is 1440x944 and is not blank, that the index says `mode:
+"stills"` with no frame data, and that no `.mp4` was written anywhere under the output.

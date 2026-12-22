@@ -73,6 +73,18 @@ export function validateManifest(m) {
   return { ok: errors.length === 0, errors };
 }
 
+const STILL_NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+function checkAnnotate(a, w, out) {
+  if (!isObj(a)) { out.push(`${w}: missing annotate {target|box, caption}`); return; }
+  if (typeof a.caption !== "string" || !a.caption.trim()) out.push(`${w}: annotate.caption missing`);
+  else if (a.caption.length > 90 || /[\r\n]/.test(a.caption)) out.push(`${w}: annotate.caption must be one line of 90 chars max`);
+  if (a.box !== undefined) {
+    if (!(Array.isArray(a.box) && a.box.length === 4 && a.box.every((x) => typeof x === "number" && x >= 0))) out.push(`${w}: annotate.box must be [x,y,w,h]`);
+  } else if (a.target === undefined) out.push(`${w}: annotate needs a target or a box`);
+  else checkTarget(a.target, `${w}.annotate`, out);
+}
+
 function collect(m) {
   const out = [];
   if (!isObj(m)) return ["manifest must be a JSON object"];
@@ -103,15 +115,21 @@ function collect(m) {
     if (e.still_at !== undefined && e.still_at !== "end" && !(Number.isInteger(e.still_at) && e.still_at >= 0 && e.still_at < n)) {
       out.push(`${w}: still_at must be "end" or an index 0..${n - 1}`);
     }
-    if (!isObj(e.annotate)) out.push(`${w}: missing annotate {target|box, caption}`);
-    else {
-      const a = e.annotate;
-      if (typeof a.caption !== "string" || !a.caption.trim()) out.push(`${w}: annotate.caption missing`);
-      else if (a.caption.length > 90 || /[\r\n]/.test(a.caption)) out.push(`${w}: annotate.caption must be one line of 90 chars max`);
-      if (a.box !== undefined) {
-        if (!(Array.isArray(a.box) && a.box.length === 4 && a.box.every((x) => typeof x === "number" && x >= 0))) out.push(`${w}: annotate.box must be [x,y,w,h]`);
-      } else if (a.target === undefined) out.push(`${w}: annotate needs a target or a box`);
-      else checkTarget(a.target, `${w}.annotate`, out);
+    checkAnnotate(e.annotate, w, out);
+    if (e.stills !== undefined) { // extra stills of the same walk: <ID>-<side>-<name>.png, taken after step after_step
+      if (!Array.isArray(e.stills)) out.push(`${w}: stills must be an array`);
+      else {
+        const names = new Set();
+        e.stills.forEach((s, j) => {
+          const ws = `${w}.stills[${j}]`;
+          if (!isObj(s)) { out.push(`${ws}: must be an object {after_step, name, annotate?}`); return; }
+          if (!(Number.isInteger(s.after_step) && s.after_step >= 0 && s.after_step < n)) out.push(`${ws}: after_step must be a step index 0..${n - 1}`);
+          if (typeof s.name !== "string" || !STILL_NAME_RE.test(s.name)) out.push(`${ws}: name must match ${STILL_NAME_RE} (it becomes part of the file name)`);
+          else if (names.has(s.name)) out.push(`${ws}: duplicate still name ${s.name}`);
+          else names.add(s.name);
+          if (s.annotate !== undefined) checkAnnotate(s.annotate, ws, out); // without it the entry's own annotate is used
+        });
+      }
     }
     if (e.live !== undefined && (typeof e.live !== "string" || !e.live)) out.push(`${w}: live must be a reason string`);
     if (e.skip !== undefined && !(isObj(e.skip) && Object.values(e.skip).every((v) => typeof v === "string" && v))) out.push(`${w}: skip must map a backend to a reason`);

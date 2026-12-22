@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-// Native (Linux) parity backend: own Xvfb + session bus + AT-SPI bus, targets by AT-SPI role+name, input by xdotool,
-// live x11grab recording at fps. Never reads target.selector. Not frame-stepped.
+// Native (Linux) parity backend: own Xvfb + session bus + AT-SPI bus, targets by AT-SPI role+name, input by xdotool.
+// Stills mode walks the steps and takes X screenshots; --video adds a live x11grab recording at fps. Never reads
+// target.selector. Not frame-stepped.
 import { spawn, execFile } from "node:child_process";
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import os from "node:os";
@@ -207,8 +208,8 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     },
     async settle(seconds) { await sleep(seconds * 1000); },
     rect: rectOf,
-    async still(outPng) {
-      await exec("ffmpeg", ["-y", "-loglevel", "error", "-f", "x11grab", "-video_size", `${ctx.width}x${ctx.height}`, "-i", `${display}.0`, "-frames:v", "1", outPng]);
+    async still(outPng) { // one X screenshot (ImageMagick import), without the pointer
+      await exec("import", ["-silent", "-window", "root", outPng], { env: recordingEnv });
     },
   };
 
@@ -230,6 +231,8 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       await launch();
     },
     async runSetup(steps = []) { await runSteps(stage, steps); },
+    /** Stills mode: runs the script against the app and records nothing (no x11grab, no record slot). */
+    async walk(_opts, script) { await script(stage); },
     async record(outMp4, opts = {}, script) {
       const fps = opts.fps ?? ctx.fps ?? 30;
       const { acquire, release } = await import(SLOT);

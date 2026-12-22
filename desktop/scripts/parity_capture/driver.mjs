@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Backend-neutral entry runner. A backend implements open/reset/runSetup/record/close and hands the script a stage
-// (navigate, click, hover, type, key, waitFor, settle, rect, still). See spec.md "Backend interface".
+// Backend-neutral entry runner. A backend implements open/reset/runSetup/walk/record/close and hands the script a
+// stage (navigate, click, hover, type, key, waitFor, settle, rect, still). See spec.md "Backend interface".
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -70,57 +70,72 @@ export async function runSteps(stage, steps, after, log = console.error) {
 }
 
 /**
- * Runs one entry: reset, setup (off camera), record the steps with the still taken at still_at, then post-process.
- * Returns the index.json entry. opts: { outDir (evidence dir), workDir, side, defaults }.
+ * Runs one entry: reset, setup (off camera), then the steps, with a screenshot at still_at and at each of the entry's
+ * extra `stills`; every screenshot becomes an annotated still. Stills mode (the default) records nothing: the backend
+ * walks the steps (backend.walk). With video: true the steps are recorded into a clip as well (backend.record).
+ * Returns the index.json entry. opts: { outDir (evidence dir), workDir, side, defaults, video }.
  */
-export async function runEntry(backend, entry, { outDir, workDir, side, defaults }) {
+export async function runEntry(backend, entry, { outDir, workDir, side, defaults, video = false }) {
   const post = await import("./post.mjs");
   mkdirSync(outDir, { recursive: true });
   mkdirSync(workDir, { recursive: true });
-  const mp4 = join(outDir, `${entry.id}-${side}.mp4`);
-  const png = join(outDir, `${entry.id}-${side}.png`);
-  const raw = join(workDir, `${entry.id}-${side}-raw.png`);
-  const stillAt = entry.still_at ?? "end";
-  let box = null;
+  const base = `${entry.id}-${side}`;
+  const mp4 = join(outDir, `${base}.mp4`);
+  const shots = [
+    { at: entry.still_at ?? "end", file: `${base}.png`, annotate: entry.annotate },
+    ...(entry.stills ?? []).map((s) => ({ at: s.after_step, file: `${base}-${s.name}.png`, annotate: s.annotate ?? entry.annotate })),
+  ];
   let approximate = false;
 
   await backend.reset(entry);
   const setup = [...(defaults.setup ?? []), ...(entry.setup ?? [])];
   if (setup.length) await backend.runSetup(setup);
 
-  const grab = async (stage) => {
-    const a = entry.annotate;
+  const grab = async (stage, shot) => {
+    const a = shot.annotate;
     const r = a.box ? { x: a.box[0], y: a.box[1], w: a.box[2], h: a.box[3] } : await stage.rect(a.target);
-    box = r && { x: r.x, y: r.y, w: r.w, h: r.h };
-    approximate = !!r?.approximate;
-    if (!box) throw new Error(`${entry.id}: annotate target ${JSON.stringify(a.target)} not found when the still was taken`);
-    await stage.still(raw);
+    if (!r) throw new Error(`${entry.id}: annotate target ${JSON.stringify(a.target)} not found when the still ${shot.file} was taken`);
+    shot.box = { x: r.x, y: r.y, w: r.w, h: r.h };
+    if (r.approximate) approximate = true;
+    shot.raw = join(workDir, shot.file.replace(/\.png$/, "-raw.png"));
+    await stage.still(shot.raw);
   };
-  const rec = await backend.record(mp4, { fps: defaults.fps, live: !!entry.live }, async (stage) => {
-    await stage.settle(0.5); // lead-in: frame 0 is the state before the first action
-    await runSteps(stage, entry.steps, async (i) => { if (stillAt === i) await grab(stage); });
-    if (stillAt === "end") await grab(stage);
-  });
+  const script = async (stage) => {
+    await stage.settle(0.5); // lead-in: the app is at rest before the first action
+    await runSteps(stage, entry.steps, async (i) => { for (const s of shots) if (s.at === i) await grab(stage, s); });
+    for (const s of shots) if (s.at === "end") await grab(stage, s);
+  };
+  const o = { fps: defaults.fps, live: !!entry.live };
+  const rec = video ? await backend.record(mp4, o, script) : void (await backend.walk(o, script));
 
-  await post.annotateStill(raw, png, { box, caption: entry.annotate.caption, id: entry.id });
+  for (const s of shots) {
+    await post.annotateStill(s.raw, join(outDir, s.file), { box: s.box, caption: s.annotate.caption, id: entry.id });
+    if (await post.isBlank(join(outDir, s.file))) throw new Error(`${entry.id}: still ${s.file} is blank`);
+  }
+  const common = {
+    rows: entry.rows ?? [entry.id],
+    title: entry.title,
+    caption: entry.annotate.caption,
+    mode: video ? "video" : "stills",
+    png: shots[0].file,
+    stills: shots.map((s) => s.file),
+    ...(approximate ? { box_approximate: true } : {}),
+    ...(entry.live ? { live: entry.live } : {}),
+  };
+  if (!video) return common;
+
   await post.fitSize(mp4);
   const probe = await post.probeClip(mp4);
   if (rec.fps && Math.abs(probe.fps - rec.fps) > 0.01) throw new Error(`${entry.id}: clip is ${probe.fps} fps, wanted ${rec.fps}`);
   if (rec.frameStepped && rec.frames !== probe.frames) throw new Error(`${entry.id}: recorded ${rec.frames} frames, clip has ${probe.frames}`);
   if (await post.isBlank(mp4)) throw new Error(`${entry.id}: clip is blank`);
-  if (await post.isBlank(png)) throw new Error(`${entry.id}: still is blank`);
   return {
-    rows: entry.rows ?? [entry.id],
-    title: entry.title,
-    caption: entry.annotate.caption,
-    mp4: `${entry.id}-${side}.mp4`,
-    png: `${entry.id}-${side}.png`,
+    ...common,
+    mp4: `${base}.mp4`,
     frames: probe.frames,
     fps: probe.fps,
     seconds: probe.seconds,
     bytes: probe.bytes,
     frame_stepped: !!rec.frameStepped,
-    ...(approximate ? { box_approximate: true } : {}),
-    ...(entry.live ? { live: entry.live } : {}),
   };
 }

@@ -3,30 +3,33 @@
 
 // desktop/scripts/demo_p_parity_capture.mjs
 //
-// P-PARITY-CAPTURE: the parity capture harness works end to end on both backends.
+// P-PARITY-CAPTURE: the parity capture harness works end to end on both backends, in stills mode (its default; by
+// owner order of 2026-12-21 this project's evidence is annotated screenshots, so no video is recorded or encoded here).
 //   1. Interrupted run: a capture is sent SIGTERM once its QA engine serves; it must exit 143 and leave neither the
 //      engine port nor Chromium's debugging port held.
 //   2. Electron backend, same --out and port (so the relaunch after an interrupted run is part of the check): two
-//      entries frame-stepped in managed headless Chromium, the command palette and one whose target sits below the fold
-//      of the Settings body, which must be scrolled into view on film before the pointer goes to it; the same entry
-//      drags inside the search box, clicks at a point of the card and leaves a key held for the harness to release.
+//      entries walked in managed headless Chromium, the command palette and one whose target sits below the fold of
+//      the Settings body, which must be scrolled into view before the pointer goes to it; the same entry drags inside
+//      the search box, clicks at a point of the card, leaves a key held for the harness to release, and takes an extra
+//      still (SCROLL-REVEAL-before-settings-open.png) earlier in the walk.
 //   3. Native backend: the zenity stand-in entry through the accessibility tree under a private Xvfb (with a hover at
 //      a point of a button and a key held and released through xdotool).
-// For each clip: the clip and the annotated still exist, the clip is H.264 at 30 fps under 10 MB, its frame count
-// equals the count the index recorded, and neither the clip nor the still is blank. After the last run nothing may
-// listen on the engine port. Linux only (the native backend needs Xvfb, xdotool, AT-SPI).
+// For each entry: every annotated still the index lists exists, is 1440x944 (the 1440x900 window plus the 44 px
+// caption strip) and is not blank; the index says mode stills and has no frame data; no .mp4 and no frame directory
+// exists anywhere under the output. After the last run nothing may listen on the engine port. Linux only (the native
+// backend needs Xvfb, xdotool, AT-SPI, ImageMagick).
 //
 // Run: node desktop/scripts/demo_p_parity_capture.mjs        (LUCID_PARITY_DEMO_PORT overrides engine port 7881;
-//      LUCID_PARITY_DEMO_KEEP=1 leaves the output directory for a look at the clips)
+//      LUCID_PARITY_DEMO_KEEP=1 leaves the output directory for a look at the stills; TMPDIR moves it off /tmp)
 
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { portHolder } from "./parity_capture/lifecycle.mjs";
-import { isBlank, probeClip } from "./parity_capture/post.mjs";
+import { isBlank } from "./parity_capture/post.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, "parity_capture", "cli.mjs");
@@ -70,40 +73,53 @@ async function interrupted() {
   console.log(`interrupted run: exit 143, ports ${PORT} and ${PORT + 1500} free`);
 }
 
-async function check(id, side, frameStepped) {
-  const mp4 = join(evid, `${id}-${side}.mp4`);
-  const png = join(evid, `${id}-${side}.png`);
-  assert(existsSync(mp4) && existsSync(png), `${id}-${side}: clip or still missing`);
+/** Width and height from a PNG's IHDR chunk. */
+function pngSize(file) {
+  const b = readFileSync(file);
+  assert(b.subarray(1, 4).toString() === "PNG", `${file}: not a PNG`);
+  return `${b.readUInt32BE(16)}x${b.readUInt32BE(20)}`;
+}
+
+async function check(id, side, names) {
   const index = JSON.parse(readFileSync(join(evid, `index-${side}.json`), "utf8"));
   const row = index.entries[id];
   assert(row, `${id}: not in index-${side}.json`);
-  assert(index.frame_stepped === frameStepped, `${id}: frame_stepped is ${index.frame_stepped}`);
-  const p = await probeClip(mp4);
-  assert(p.codec === "h264" && p.pix_fmt === "yuv420p", `${id}: ${p.codec} ${p.pix_fmt}`);
-  assert(Math.abs(p.fps - 30) < 0.01, `${id}: ${p.fps} fps`);
-  assert(p.frames === row.frames && p.frames >= 30, `${id}: clip has ${p.frames} frames, index says ${row.frames}`);
-  assert(p.bytes < 10_000_000, `${id}: ${p.bytes} bytes`);
-  assert(!(await isBlank(mp4)) && !(await isBlank(png)), `${id}: blank clip or still`);
-  console.log(`${id}-${side}: ${p.frames} frames, ${p.fps} fps, ${p.bytes} bytes, frame_stepped ${frameStepped}`);
+  assert(index.mode === "stills" && row.mode === "stills", `${id}: index mode is ${index.mode}, record mode is ${row.mode}`);
+  assert(!("frame_stepped" in index) && !("frames" in row) && !("mp4" in row), `${id}: a stills index carries frame data`);
+  assert(/^[0-9a-f]{40}$/.test(row.commit), `${id}: record has no commit`);
+  const want = names.map((n) => `${id}-${side}${n ? `-${n}` : ""}.png`);
+  assert(JSON.stringify(row.stills) === JSON.stringify(want), `${id}: index lists ${JSON.stringify(row.stills)}, wanted ${JSON.stringify(want)}`);
+  for (const f of want) {
+    const size = pngSize(join(evid, f)); // throws when the still is missing
+    assert(size === "1440x944", `${f}: ${size}, wanted 1440x944`);
+    assert(!(await isBlank(join(evid, f))), `${f}: blank`);
+  }
+  console.log(`${id}-${side}: ${want.length} still(s), 1440x944, not blank`);
+}
+
+function noVideo() {
+  const hits = readdirSync(out, { recursive: true }).filter((f) => /\.mp4$|\.frames$/.test(f));
+  assert(!hits.length, `stills mode wrote video output: ${hits.join(", ")}`);
 }
 
 try {
   await portsFree("before the demo"); // a clear message here beats a confusing one later
   await interrupted();
   const log = capture(ELECTRON);
-  await check("SEARCH-PALETTE", "before", true);
-  await check("SCROLL-REVEAL", "before", true);
+  await check("SEARCH-PALETTE", "before", [""]);
+  await check("SCROLL-REVEAL", "before", ["", "settings-open"]);
   const scrolls = [...log.matchAll(/^scroll (\S+) by (-?\d+) px$/gm)].map((m) => [m[1], Number(m[2])]);
-  assert(scrolls.some(([css, dy]) => css === "#setBody" && dy > 0), `SCROLL-REVEAL: no filmed scroll of #setBody toward the card (saw ${JSON.stringify(scrolls)})`);
+  assert(scrolls.some(([css, dy]) => css === "#setBody" && dy > 0), `SCROLL-REVEAL: no scroll of #setBody toward the card (saw ${JSON.stringify(scrolls)})`);
   assert(scrolls.some(([css, dy]) => css === "#setBody" && dy === -400), `SCROLL-REVEAL: the scroll step by -400 px did not run on #setBody (saw ${JSON.stringify(scrolls)})`);
   assert(/^click at \d+,\d+$/m.test(log), "SCROLL-REVEAL: the click at a point of the card did not run");
-  assert(/^drag \d+,\d+ to \d+,\d+ in 15 frames$/m.test(log), "SCROLL-REVEAL: the 0.5 s drag was not stepped over 15 frames");
+  assert(/^drag \d+,\d+ to \d+,\d+ in 15 steps$/m.test(log), "SCROLL-REVEAL: the 0.5 s drag was not stepped over 15 clock steps");
   assert(/^released held key Shift/m.test(log), "SCROLL-REVEAL: the key left held was not released at the end of the entry");
   await portsFree("after the electron run");
   capture(["--side", "after", "--backend", "native", "--no-engine", "--manifest", join(FIXTURES, "standin.manifest.json"),
     "--cmd", "zenity --entry --title \"Parity stand-in\" --text \"Name\""]);
-  await check("STANDIN-ENTRY", "after", false);
-  console.log("P-PARITY-CAPTURE passed: an interrupted run cleaned up, two entries captured on electron (one scrolled into view on film), one on native, frame counts match, nothing blank.");
+  await check("STANDIN-ENTRY", "after", [""]);
+  noVideo();
+  console.log("P-PARITY-CAPTURE passed (stills mode): an interrupted run cleaned up, two entries walked on electron (one scrolled into view, with an extra still), one on native, every still 1440x944 and not blank, no video written.");
 } finally {
   if (process.env.LUCID_PARITY_DEMO_KEEP) console.log(`LUCID_PARITY_DEMO_KEEP: output left in ${out}`);
   else rmSync(out, { recursive: true, force: true });

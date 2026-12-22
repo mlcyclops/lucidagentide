@@ -120,6 +120,24 @@ describe("validateManifest", () => {
     expect(r.errors).toEqual([]);
   });
 
+  test("extra stills: after_step, a file-safe unique name, an optional annotate", () => {
+    const a = { target: { role: "button", name: "Settings" }, caption: "menu is open" };
+    expect(validateManifest(withEntry((e) => (e.stills = [{ after_step: 1, name: "menu-open", annotate: a }, { after_step: 4, name: "end2" }]))).errors).toEqual([]);
+    const bad: [unknown, RegExp][] = [
+      [{ after_step: 1, name: "x", annotate: a }, /stills must be an array/],
+      [["menu"], /must be an object/],
+      [[{ after_step: 5, name: "x" }], /after_step must be a step index 0\.\.4/],
+      [[{ after_step: "end", name: "x" }], /after_step/],
+      [[{ after_step: 0 }], /name must match/],
+      [[{ after_step: 0, name: "../x" }], /name must match/],
+      [[{ after_step: 0, name: "Menu Open" }], /name must match/],
+      [[{ after_step: 0, name: "x" }, { after_step: 1, name: "x" }], /duplicate still name x/],
+      [[{ after_step: 0, name: "x", annotate: { target: a.target } }], /stills\[0\]: annotate\.caption missing/],
+      [[{ after_step: 0, name: "x", annotate: { caption: "c" } }], /stills\[0\]: annotate needs a target or a box/],
+    ];
+    for (const [stills, needle] of bad) expect(validateManifest(withEntry((e) => (e.stills = stills))).errors.join("\n")).toMatch(needle);
+  });
+
   test("reports every problem of a manifest with several", () => {
     const m: any = example();
     delete m.entries[0].id;

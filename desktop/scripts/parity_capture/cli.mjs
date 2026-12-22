@@ -4,11 +4,14 @@
 // Parity capture CLI (run with bun or node).
 //   validate [--manifest F]
 //   capture --side before|after --backend electron|native --out DIR [--only ID,ID] [--manifest F] [--port N]
-//           [--cmd "<native app command>"] [--hook-url URL] [--no-engine] [--keep]
-//   compare --out DIR --id ID
+//           [--cmd "<native app command>"] [--hook-url URL] [--no-engine] [--keep] [--stills | --video]
+//   compare --out DIR --id ID [--video]
 //   sheet   --out DIR --side before|after
-// Output: <out>/parity/evidence/<ID>-<side>.mp4|png, index-<side>.json, contact-sheet-<side>.png, <ID>-compare.png.
-// Scratch (profiles, raw frames, engine logs) lives under <out>/.work/.
+// Stills are the default (--stills says so explicitly): each entry's steps run, nothing is recorded, and the annotated
+// still(s) are written. --video also records a clip per entry; it is off unless asked for.
+// Output: <out>/parity/evidence/<ID>-<side>.png, <ID>-<side>-<name>.png, index-<side>.json, contact-sheet-<side>.png,
+// <ID>-compare.png (and <ID>-<side>.mp4, <ID>-compare.mp4 with --video).
+// Scratch (profiles, raw screenshots, engine logs) lives under <out>/.work/.
 import { spawn, execFileSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -17,7 +20,7 @@ import { cpSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_MANIFEST, ID_RE, loadManifest, manifestDefaults } from "./manifest.mjs";
 import { runEntry } from "./driver.mjs";
-import { assertPortFree, killStarted, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
+import { assertMemory, assertPortFree, killStarted, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..", "..");
@@ -25,7 +28,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function parseArgs(argv) {
   const flags = {};
-  const bool = new Set(["no-engine", "keep"]);
+  const bool = new Set(["no-engine", "keep", "stills", "video"]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) { (flags._ ??= []).push(a); continue; }
@@ -151,6 +154,9 @@ async function cmdCapture(f) {
   const backendName = need(f, "backend");
   if (!["electron", "native"].includes(backendName)) throw new Error("--backend must be electron or native");
   if (backendName === "native" && !f.cmd) throw new Error("--backend native needs --cmd");
+  if (f.video && f.stills) throw new Error("--stills and --video exclude each other");
+  const video = !!f.video;
+  if (!video) assertMemory(8); // stills runs take no record slot, so several may run at once: this is their only brake
   const out = resolve(need(f, "out"));
   const m = loadManifest(f.manifest ?? DEFAULT_MANIFEST);
   const defaults = manifestDefaults(m);
@@ -167,6 +173,7 @@ async function cmdCapture(f) {
   let engine = null;
   let backend = null;
   const index = {};
+  const sha = commit();
   const failed = [];
   // Everything the run started goes down with it: gracefully on a signal, and by SIGKILL of what is still tracked on any exit.
   let stopping = null;
@@ -195,8 +202,8 @@ async function cmdCapture(f) {
       if (skip) { console.log(`skip ${e.id}: ${skip}`); continue; }
       process.stdout.write(`capture ${e.id} (${backendName}, ${side}) ... `);
       try {
-        index[e.id] = await runEntry(backend, e, { outDir: evid, workDir: join(work, "raw"), side, defaults });
-        console.log(`${index[e.id].frames} frames, ${index[e.id].bytes} bytes`);
+        index[e.id] = { ...(await runEntry(backend, e, { outDir: evid, workDir: join(work, "raw"), side, defaults, video })), commit: sha };
+        console.log(video ? `${index[e.id].frames} frames, ${index[e.id].bytes} bytes` : `${index[e.id].stills.length} still(s)`);
       } catch (err) {
         failed.push(e.id);
         console.log("FAILED");
@@ -214,7 +221,7 @@ async function cmdCapture(f) {
   }
   if (Object.keys(index).length) {
     const post = await import("./post.mjs");
-    await post.writeIndex(evid, { side, backend: backendName, commit: commit(), frameStepped: !!backend?.frameStepped && Object.values(index).every((e) => e.frame_stepped), entries: index });
+    await post.writeIndex(evid, { side, backend: backendName, mode: video ? "video" : "stills", commit: sha, frameStepped: !!backend?.frameStepped && Object.values(index).every((e) => e.frame_stepped), entries: index });
   }
   if (failed.length) { console.error(`failed: ${failed.join(", ")}`); return 1; }
   return 0;
@@ -225,7 +232,7 @@ async function cmdCompare(f) {
   const id = need(f, "id");
   if (!ID_RE.test(id)) throw new Error(`--id ${id} is not a manifest id (${ID_RE})`);
   const post = await import("./post.mjs");
-  console.log(await post.compare(evid, id));
+  console.log(await post.compare(evid, id, { video: !!f.video }));
   return 0;
 }
 

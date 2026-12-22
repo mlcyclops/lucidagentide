@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,13 +12,14 @@ import { pointIn, runEntry, runStep, runSteps } from "./driver.mjs";
 // @ts-ignore .mjs without types
 import { SCROLLER, SCROLL_PLAN, engineHref, revealTarget } from "./electron_backend.mjs";
 // @ts-ignore .mjs without types
-import { assertPortFree, clearStaleProfileLock, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
+import { assertMemory, assertPortFree, clearStaleProfileLock, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
 // @ts-ignore .mjs without types
 import { createNativeBackend } from "./native_backend.mjs";
 
 let dir: string;
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "parity-driver-")); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const VIDEO = process.env.LUCID_PARITY_VIDEO_TESTS === "1"; // no video is encoded by a test unless this is set
 
 const ff = (args: string[]) => {
   const r = Bun.spawnSync(["ffmpeg", "-y", "-v", "error", ...args]);
@@ -51,6 +52,11 @@ function fake(opts: Opts = {}) {
     async open() {},
     async reset() { calls.push("reset"); },
     async runSetup(steps: any[]) { calls.push("runSetup:" + steps.map((s) => s.do + ":" + (s.target?.name ?? s.seconds ?? "")).join(",")); },
+    async walk(_o: unknown, script: (s: unknown) => Promise<void>) {
+      calls.push("walk:start");
+      await script(stage);
+      calls.push("walk:end");
+    },
     async record(out: string, o: any, script: (s: any) => Promise<void>) {
       calls.push("record:start");
       await script(stage);
@@ -78,8 +84,8 @@ const entry = (over: any = {}) => ({
   annotate: { target: T("B"), caption: "caption here" },
   ...over,
 });
-const run = (backend: any, e: any, side = "before", defaults: any = { fps: 30 }) =>
-  runEntry(backend, e, { outDir: join(dir, "out-" + e.id + side), workDir: join(dir, "work"), side, defaults });
+const run = (backend: any, e: any, side = "before", defaults: any = { fps: 30 }, video = false) =>
+  runEntry(backend, e, { outDir: join(dir, "out-" + e.id + side), workDir: join(dir, "work"), side, defaults, video });
 const idx = (calls: string[], s: string) => calls.findIndex((c) => c === s || c.startsWith(s));
 
 describe("runStep", () => {
@@ -116,7 +122,7 @@ describe("runStep", () => {
 });
 
 describe("runEntry", () => {
-  test("defaults.setup runs before entry.setup, both before record", async () => {
+  test("defaults.setup runs before entry.setup, both before the walk", async () => {
     const f = fake();
     await run(f.backend, entry(), "before", { fps: 30, setup: [{ do: "click", target: T("Default") }] });
     const setups = f.calls.filter((c) => c.startsWith("runSetup:")).join("|");
@@ -124,13 +130,13 @@ describe("runEntry", () => {
     expect(setups).toContain("settle");
     expect(setups.indexOf("Default")).toBeLessThan(setups.indexOf("settle"));
     expect(idx(f.calls, "reset")).toBeLessThan(idx(f.calls, "runSetup:"));
-    expect(f.calls.lastIndexOf(f.calls.filter((c) => c.startsWith("runSetup:")).at(-1)!)).toBeLessThan(idx(f.calls, "record:start"));
+    expect(f.calls.lastIndexOf(f.calls.filter((c) => c.startsWith("runSetup:")).at(-1)!)).toBeLessThan(idx(f.calls, "walk:start"));
   });
 
   test("still is taken right after step still_at (index)", async () => {
     const f = fake();
     await run(f.backend, entry({ still_at: 1, id: "UNIT-IDX" }));
-    const rec = f.calls.slice(idx(f.calls, "record:start"));
+    const rec = f.calls.slice(idx(f.calls, "walk:start"));
     const stillAt = rec.indexOf("still");
     const before = rec.slice(0, stillAt).filter((c) => c.startsWith("click:"));
     const after = rec.slice(stillAt).filter((c) => c.startsWith("click:"));
@@ -142,7 +148,7 @@ describe("runEntry", () => {
   test("still_at end takes the still after the last step", async () => {
     const f = fake();
     await run(f.backend, entry({ id: "UNIT-END" }));
-    const rec = f.calls.slice(idx(f.calls, "record:start"));
+    const rec = f.calls.slice(idx(f.calls, "walk:start"));
     expect(rec.lastIndexOf("click:C")).toBeLessThan(rec.indexOf("still"));
     expect(rec.filter((c) => c === "still").length).toBe(1);
   });
@@ -150,30 +156,62 @@ describe("runEntry", () => {
   test("lead-in settle precedes the first step", async () => {
     const f = fake();
     await run(f.backend, entry({ id: "UNIT-LEAD" }));
-    const rec = f.calls.slice(idx(f.calls, "record:start"));
+    const rec = f.calls.slice(idx(f.calls, "walk:start"));
     expect(rec.findIndex((c) => c.startsWith("settle:"))).toBeLessThan(rec.indexOf("click:A"));
   });
 
-  test("output names are <ID>-<side>.mp4 and .png, record names match", async () => {
+  test("stills mode: <ID>-<side>.png only, nothing recorded, no frame data in the record", async () => {
     const f = fake();
     const out = join(dir, "out-names");
     const rec = await runEntry(f.backend, entry({ id: "UNIT-NAME" }), { outDir: out, workDir: join(dir, "work"), side: "after", defaults: { fps: 30 } });
-    expect(existsSync(join(out, "UNIT-NAME-after.mp4"))).toBe(true);
-    expect(existsSync(join(out, "UNIT-NAME-after.png"))).toBe(true);
-    expect(rec.mp4).toBe("UNIT-NAME-after.mp4");
-    expect(rec.png).toBe("UNIT-NAME-after.png");
-    expect(rec.frames).toBe(60);
+    expect(readdirSync(out)).toEqual(["UNIT-NAME-after.png"]);
+    expect(f.calls.some((c) => c.startsWith("record:"))).toBe(false);
+    expect(rec).toEqual({ rows: ["UNIT-001"], title: "t", caption: "caption here", mode: "stills", png: "UNIT-NAME-after.png", stills: ["UNIT-NAME-after.png"] });
   });
 
-  test("frame-stepped backend reporting a different frame count makes runEntry throw", async () => {
-    const f = fake({ frameStepped: true, reportFrames: 59, clipFrames: 60 });
-    await expect(run(f.backend, entry({ id: "UNIT-FRAMES" }))).rejects.toThrow(/frames|59|60/);
+  test("extra stills are taken after their step and named <ID>-<side>-<name>.png", async () => {
+    const f = fake();
+    const out = join(dir, "out-extra");
+    const e = entry({ id: "UNIT-EXTRA", stills: [
+      { after_step: 0, name: "menu-open", annotate: { target: T("A"), caption: "menu is open" } },
+      { after_step: 2, name: "same-box" },
+    ] });
+    const rec = await runEntry(f.backend, e, { outDir: out, workDir: join(dir, "work"), side: "before", defaults: { fps: 30 } });
+    expect(rec.stills).toEqual(["UNIT-EXTRA-before.png", "UNIT-EXTRA-before-menu-open.png", "UNIT-EXTRA-before-same-box.png"]);
+    expect(readdirSync(out).sort()).toEqual([...rec.stills].sort());
+    const walk = f.calls.slice(idx(f.calls, "walk:start")).filter((c) => c === "still" || c.startsWith("click:") || c.startsWith("rect:"));
+    // after step 0: boxed on A; after step 2: the entry's own box (B); at the end: the main still (B)
+    expect(walk).toEqual(["click:A", "rect:A", "still", "click:B", "click:C", "rect:B", "still", "rect:B", "still"]);
   });
 
-  test("a live backend with a differing frame count does not throw", async () => {
-    const f = fake({ frameStepped: false, reportFrames: 59, clipFrames: 60 });
-    const rec = await run(f.backend, entry({ id: "UNIT-LIVE" }));
-    expect(rec.frames).toBe(60);
+  test("an extra still whose target is absent fails the entry naming the file", async () => {
+    const f = fake({ rects: { Gone: null } });
+    const e = entry({ id: "UNIT-GONE", stills: [{ after_step: 0, name: "x", annotate: { target: T("Gone"), caption: "c" } }] });
+    await expect(run(f.backend, e)).rejects.toThrow(/UNIT-GONE-before-x\.png/);
+  });
+
+  describe.skipIf(!VIDEO)("video mode (off by owner order of 2026-12-21; LUCID_PARITY_VIDEO_TESTS=1 runs these)", () => {
+    test("output names are <ID>-<side>.mp4 and .png, record names match", async () => {
+      const f = fake();
+      const out = join(dir, "out-names-video");
+      const rec = await runEntry(f.backend, entry({ id: "UNIT-NAME" }), { outDir: out, workDir: join(dir, "work"), side: "after", defaults: { fps: 30 }, video: true });
+      expect(existsSync(join(out, "UNIT-NAME-after.mp4"))).toBe(true);
+      expect(existsSync(join(out, "UNIT-NAME-after.png"))).toBe(true);
+      expect(rec.mp4).toBe("UNIT-NAME-after.mp4");
+      expect(rec.png).toBe("UNIT-NAME-after.png");
+      expect(rec.frames).toBe(60);
+    });
+
+    test("frame-stepped backend reporting a different frame count makes runEntry throw", async () => {
+      const f = fake({ frameStepped: true, reportFrames: 59, clipFrames: 60 });
+      await expect(run(f.backend, entry({ id: "UNIT-FRAMES" }), "before", { fps: 30 }, true)).rejects.toThrow(/frames|59|60/);
+    });
+
+    test("a live backend with a differing frame count does not throw", async () => {
+      const f = fake({ frameStepped: false, reportFrames: 59, clipFrames: 60 });
+      const rec = await run(f.backend, entry({ id: "UNIT-LIVE" }), "before", { fps: 30 }, true);
+      expect(rec.frames).toBe(60);
+    });
   });
 
   test("approximate rect yields box_approximate true; exact rect omits it", async () => {
@@ -282,6 +320,12 @@ describe("navigate stays on the run's engine origin", () => {
 describe("run hygiene (lifecycle)", () => {
   const profileDir = (name: string) => { const p = join(dir, name); mkdirSync(p, { recursive: true }); return p; };
   const deadPid = () => spawnSync("true").pid;
+  test("the memory guard refuses under the floor, naming the figure, and passes at or over it", () => {
+    const info = (gb: number) => `MemTotal:       131000000 kB\nMemFree:         1000000 kB\nMemAvailable:   ${Math.round(gb * 1048576)} kB\nBuffers: 1 kB\n`;
+    expect(() => assertMemory(8, info(7.9))).toThrow(/only 7 GB .* under the 8 GB/);
+    expect(() => assertMemory(8, info(8))).not.toThrow();
+    expect(() => assertMemory(8, info(41.3))).not.toThrow();
+  });
   test("a lock whose process is gone is cleared", () => {
     const p = profileDir("prof-stale");
     symlinkSync(`${hostname()}-${deadPid()}`, join(p, "SingletonLock"));
@@ -416,11 +460,11 @@ describe("pointer at a point of the target, drag, held keys", () => {
     await expect(runSteps(stage, [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 1 }], undefined, () => {})).rejects.toThrow("boom");
     expect(calls).toEqual(["down:w", "up:w"]);
   });
-  test("runEntry releases a key the entry forgot, before the recording ends", async () => {
+  test("runEntry releases a key the entry forgot, before the walk ends", async () => {
     const f = withInput();
     await run(f.backend, entry({ id: "UNIT-HELD", steps: [{ do: "key_down", keys: "w" }, { do: "settle", seconds: 0.1 }], annotate: { box: [10, 10, 50, 50], caption: "c" } }));
     expect(f.calls.indexOf("up:w")).toBeGreaterThan(f.calls.indexOf("down:w"));
-    expect(f.calls.indexOf("up:w")).toBeLessThan(f.calls.indexOf("record:end"));
+    expect(f.calls.indexOf("up:w")).toBeLessThan(f.calls.indexOf("walk:end"));
   });
   test("runSteps reports each finished step index to after()", async () => {
     const { stage } = withInput();

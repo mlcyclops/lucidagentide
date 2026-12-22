@@ -21,18 +21,20 @@ const dims = (png: string) => {
   const [w, h] = r.stdout.toString().trim().split(",").map(Number);
   return { w, h };
 };
+const VIDEO = process.env.LUCID_PARITY_VIDEO_TESTS === "1"; // no video is encoded by a test unless this is set (owner order of 2026-12-21)
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "parity-post-"));
-  run(["-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "small.mp4")]);
-  run(["-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "blank.mp4")]);
   run(["-f", "lavfi", "-i", "testsrc=s=640x360:r=1:d=1", "-frames:v", "1", join(dir, "ok.png")]);
   run(["-f", "lavfi", "-i", "color=c=0x202020:s=640x360", "-frames:v", "1", join(dir, "blank.png")]);
+  if (!VIDEO) return;
+  run(["-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "small.mp4")]);
+  run(["-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "blank.mp4")]);
   run(["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=3,noise=alls=100:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "4", "-pix_fmt", "yuv420p", join(dir, "big.mp4")]);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe("probeClip", () => {
+describe.skipIf(!VIDEO)("probeClip", () => {
   test("reports frames fps size codec pix_fmt bytes seconds", async () => {
     const p = await post.probeClip(join(dir, "small.mp4"));
     expect(p.frames).toBe(60);
@@ -47,17 +49,17 @@ describe("probeClip", () => {
 });
 
 describe("isBlank", () => {
-  test("true for uniform clip and png", async () => {
-    expect(await post.isBlank(join(dir, "blank.mp4"))).toBe(true);
+  test("true for a uniform png, false for a test pattern", async () => {
     expect(await post.isBlank(join(dir, "blank.png"))).toBe(true);
-  });
-  test("false for a test pattern clip and png", async () => {
-    expect(await post.isBlank(join(dir, "small.mp4"))).toBe(false);
     expect(await post.isBlank(join(dir, "ok.png"))).toBe(false);
+  });
+  test.skipIf(!VIDEO)("clips: true for a uniform clip, false for a test pattern", async () => {
+    expect(await post.isBlank(join(dir, "blank.mp4"))).toBe(true);
+    expect(await post.isBlank(join(dir, "small.mp4"))).toBe(false);
   });
 });
 
-describe("fitSize", () => {
+describe.skipIf(!VIDEO)("fitSize", () => {
   test("brings an oversized clip under 10 MB, same frames and fps", async () => {
     const f = join(dir, "big.mp4");
     const before = await post.probeClip(f);
@@ -133,6 +135,20 @@ describe("writeIndex", () => {
     const idx2 = JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8"));
     expect(Object.keys(idx2.entries).sort()).toEqual(["A-1", "B-2", "C-3"]);
   });
+  test("a stills index says mode stills and carries no frame data", async () => {
+    const ev = join(dir, "ev-index-stills");
+    mkdirSync(ev, { recursive: true });
+    const e = (commit: string) => ({ rows: ["SHELL-001"], title: "t", caption: "c", mode: "stills", png: "x.png", stills: ["x.png", "x-menu.png"], commit });
+    await post.writeIndex(ev, { side: "after", backend: "native", mode: "stills", commit: "abc", frameStepped: false, entries: { "A-1": e("abc"), "B-2": e("abc") } });
+    await post.writeIndex(ev, { side: "after", backend: "native", mode: "stills", commit: "def", frameStepped: false, entries: { "B-2": e("def") } });
+    const idx = JSON.parse(readFileSync(join(ev, "index-after.json"), "utf8"));
+    expect(idx.mode).toBe("stills");
+    expect("frame_stepped" in idx).toBe(false);
+    expect(idx.commit).toBe("def");
+    expect(idx.entries["A-1"]).toEqual(e("abc")); // merge by id: the earlier run's record and its commit stay
+    expect(idx.entries["B-2"].commit).toBe("def");
+    expect(JSON.stringify(idx)).not.toMatch(/frames|fps|mp4/);
+  });
 });
 
 describe("compare and contactSheet", () => {
@@ -144,32 +160,38 @@ describe("compare and contactSheet", () => {
   test("compare fails naming the missing side", async () => {
     const ev = mk("ev-cmp-missing");
     copyFileSync(join(dir, "ok.png"), join(ev, "X-1-before.png"));
-    copyFileSync(join(dir, "small.mp4"), join(ev, "X-1-before.mp4"));
     let msg = "";
     try { await post.compare(ev, "X-1"); } catch (e: any) { msg = String(e.message); }
     expect(msg).toContain("after");
     expect(existsSync(join(ev, "X-1-compare.png"))).toBe(false);
   });
-  test("compare succeeds with both sides", async () => {
+  test("compare builds the side-by-side PNG from the two stills and no clip, even with clips lying there", async () => {
     const ev = mk("ev-cmp-both");
     for (const s of ["before", "after"]) {
       copyFileSync(join(dir, "ok.png"), join(ev, `X-1-${s}.png`));
-      copyFileSync(join(dir, "small.mp4"), join(ev, `X-1-${s}.mp4`));
+      writeFileSync(join(ev, `X-1-${s}.mp4`), "left by an earlier --video run");
     }
     await post.compare(ev, "X-1");
     const out = join(ev, "X-1-compare.png");
     expect(existsSync(out)).toBe(true);
     expect(dims(out).w).toBeGreaterThan(dims(join(dir, "ok.png")).w);
     expect(await post.isBlank(out)).toBe(false);
+    expect(existsSync(join(ev, "X-1-compare.mp4"))).toBe(false);
   });
-  test("contactSheet writes a non-blank sheet", async () => {
+  test("contactSheet writes a non-blank sheet with one tile per still, extra stills included", async () => {
     const ev = mk("ev-sheet");
     copyFileSync(join(dir, "ok.png"), join(ev, "A-1-before.png"));
+    copyFileSync(join(dir, "ok.png"), join(ev, "A-1-before-menu-open.png"));
     copyFileSync(join(dir, "ok.png"), join(ev, "B-2-before.png"));
+    copyFileSync(join(dir, "ok.png"), join(ev, "B-2-after.png")); // the other side, and a comparison: not on this sheet
+    copyFileSync(join(dir, "ok.png"), join(ev, "B-2-after-before-drag.png")); // an after still whose name has "before" in it
+    copyFileSync(join(dir, "ok.png"), join(ev, "B-2-compare.png"));
     await post.contactSheet(ev, "before");
     const out = join(ev, "contact-sheet-before.png");
-    expect(existsSync(out)).toBe(true);
+    expect(dims(out)).toEqual({ w: 3 * 480, h: 330 });
     expect(await post.isBlank(out)).toBe(false);
+    await post.contactSheet(ev, "before"); // a second build does not take the first sheet for a still
+    expect(dims(out)).toEqual({ w: 3 * 480, h: 330 });
   });
 });
 

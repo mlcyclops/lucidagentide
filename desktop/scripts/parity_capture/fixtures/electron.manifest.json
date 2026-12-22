@@ -130,12 +130,25 @@
         }
       ],
       "still_at": 7,
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "settings-open",
+          "annotate": {
+            "target": {
+              "role": "searchbox",
+              "name": "Search settings"
+            },
+            "caption": "Settings is open, before the drag and the scroll"
+          }
+        }
+      ],
       "annotate": {
         "target": {
           "role": "button",
           "name": "Chrome browser relay"
         },
-        "caption": "A card below the fold is scrolled into view, on film, before the click"
+        "caption": "A card below the fold is scrolled into view before the click"
       }
     }
   ]

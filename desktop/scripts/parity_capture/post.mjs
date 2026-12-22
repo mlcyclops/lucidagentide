@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-// Post-processing for the parity capture harness: pure ffmpeg/ffprobe via child_process.
-// Flat evidence dir layout: <ID>-<side>.mp4|png, <ID>-compare.png|mp4, index-<side>.json,
-// contact-sheet-<side>.png.
+// Post-processing for the parity capture harness: ffmpeg/ffprobe via child_process (image filters for the stills;
+// clips only with --video). Flat evidence dir layout: <ID>-<side>.png, <ID>-<side>-<name>.png, <ID>-compare.png,
+// index-<side>.json, contact-sheet-<side>.png, and with --video <ID>-<side>.mp4, <ID>-compare.mp4.
 import { execFile } from "node:child_process";
 import { unlinkSync } from "node:fs";
 import { promisify } from "node:util";
@@ -176,8 +176,9 @@ async function withLock(file, fn) {
 }
 
 /** Merges this run's records into index-<side>.json by entry id: records already there are kept, re-recorded ones are
- *  replaced. side, backend, commit and captured_at describe the latest run; frame_stepped holds for every record. */
-export async function writeIndex(evidenceDir, { side, backend, commit, frameStepped, entries }) {
+ *  replaced. side, backend, mode, commit and captured_at describe the latest run. A video index also carries
+ *  frame_stepped, which holds for every record; a stills index has no frame data. */
+export async function writeIndex(evidenceDir, { side, backend, commit, frameStepped, entries, mode = "video" }) {
   const file = join(evidenceDir, `index-${side}.json`);
   return withLock(file, async () => {
     let old = {};
@@ -191,9 +192,10 @@ export async function writeIndex(evidenceDir, { side, backend, commit, frameStep
       version: 1,
       side,
       backend,
+      mode,
       commit,
       captured_at: new Date().toISOString(),
-      frame_stepped: frameStepped && Object.values(merged).every((e) => e.frame_stepped !== false),
+      ...(mode === "stills" ? {} : { frame_stepped: frameStepped && Object.values(merged).every((e) => e.frame_stepped !== false) }),
       entries: merged,
     };
     const tmp = `${file}.${process.pid}.tmp`;
@@ -205,7 +207,8 @@ export async function writeIndex(evidenceDir, { side, backend, commit, frameStep
 
 const exists = (p) => stat(p).then(() => true, () => false);
 
-export async function compare(evidenceDir, id) {
+/** Before on the left, after on the right, from the two annotated stills. video: true also joins the two clips. */
+export async function compare(evidenceDir, id, { video = false } = {}) {
   const b = join(evidenceDir, `${id}-before.png`);
   const a = join(evidenceDir, `${id}-after.png`);
   const missing = [];
@@ -228,6 +231,7 @@ export async function compare(evidenceDir, id) {
       `[0:v]scale=-2:${H},pad=iw:ih+40:0:40:color=black,${lb}[l];`
       + `[1:v]scale=-2:${H},pad=iw:ih+40:0:40:color=0x202020,${la}[r];`
       + `[l][r]hstack=inputs=2`, "-frames:v", "1", out]);
+    if (!video) return; // stills mode: the side-by-side PNG is the whole comparison
     const mb = join(evidenceDir, `${id}-before.mp4`);
     const ma = join(evidenceDir, `${id}-after.mp4`);
     if (!(await exists(mb)) || !(await exists(ma))) return;
@@ -244,12 +248,15 @@ export async function compare(evidenceDir, id) {
   return out;
 }
 
+/** The contact sheet of one side: every still of that side, the extra stills (<ID>-<side>-<name>.png) included. */
 export async function contactSheet(evidenceDir, side) {
-  const suffix = `-${side}.png`;
+  const re = new RegExp(`^([A-Z][A-Z0-9-]*)-${side}(?:-([a-z0-9-]+))?\\.png$`); // ids are upper case, still names lower case: a name such as "before-drag" on the other side does not match
   const ids = (await readdir(evidenceDir))
-    .filter((f) => f.endsWith(suffix) && !f.startsWith("contact-sheet-"))
-    .map((f) => f.slice(0, -suffix.length))
-    .sort();
+    .filter((f) => !f.startsWith("contact-sheet-"))
+    .map((f) => ({ f, m: re.exec(f) }))
+    .filter((t) => t.m)
+    .map((t) => ({ file: t.f, label: t.m[2] ? `${t.m[1]} ${t.m[2]}` : t.m[1] }))
+    .sort((a, b) => (a.label < b.label ? -1 : 1));
   if (!ids.length) throw new Error(`contactSheet: no ${side} stills in ${evidenceDir}`);
   const out = join(evidenceDir, `contact-sheet-${side}.png`);
   const cols = 4, TW = 480, TH = 300, LB = 30;
@@ -257,8 +264,8 @@ export async function contactSheet(evidenceDir, side) {
     const parts = [];
     const args = [];
     for (let i = 0; i < ids.length; i++) {
-      args.push("-i", join(evidenceDir, `${ids[i]}${suffix}`));
-      const t = await textFilter(dir, `t${i}`, ids[i], "fontcolor=white:fontsize=20:x=8:y=(30-text_h)/2");
+      args.push("-i", join(evidenceDir, ids[i].file));
+      const t = await textFilter(dir, `t${i}`, ids[i].label, "fontcolor=white:fontsize=20:x=8:y=(30-text_h)/2");
       parts.push(`[${i}:v]scale=${TW}:${TH}:force_original_aspect_ratio=decrease,`
         + `pad=${TW}:${TH + LB}:(ow-iw)/2:${LB}+(${TH}-ih)/2:color=0x101010,${t}[t${i}]`);
     }
