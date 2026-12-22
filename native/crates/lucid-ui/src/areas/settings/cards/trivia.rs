@@ -7,10 +7,8 @@
 //! `/api/settings` (`state.userRole`, "developer" when none). The model stands in for
 //! `state.model`: the sticky pick from `/api/model/chosen`, else `/api/model/last`, as the
 //! renderer's boot default does.
-//!
-//! Kept deviation: the Recycle tooltip names the raw model id. The original's `modelLabel`
-//! (`desktop/renderer/app.ts:474`) reads the session's config options (`state.config`), which
-//! the Settings area does not have, so it is not a pure function to port.
+//! The tooltip names the model as `modelLabel` does: its option name from `/api/config`, cleaned,
+//! else the id without an `anthropic/` prefix.
 
 use egui::{Button, Ui};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
@@ -30,6 +28,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
         settings: Fetch::new("/api/settings"),
         chosen: Fetch::new("/api/model/chosen"),
         last: Fetch::new("/api/model/last"),
+        config: Fetch::new("/api/config"),
         reseed: Call::default(),
         role: String::new(),
         on: false,
@@ -43,6 +42,7 @@ struct Trivia {
     settings: Fetch,
     chosen: Fetch,
     last: Fetch,
+    config: Fetch,
     reseed: Call,
     /// The role the in-flight re-seed asked for.
     role: String,
@@ -66,6 +66,55 @@ fn is_question(v: &Value) -> bool {
             .iter()
             .all(|c| c.as_str().is_some_and(|c| !c.trim().is_empty()))
         && v.get("a").and_then(Value::as_u64).is_some_and(|a| a <= 3)
+}
+
+/// Whether `s` ends with `suffix`, ASCII case-insensitively.
+fn ends_ci(s: &str, suffix: &str) -> bool {
+    s.len() >= suffix.len()
+        && s.is_char_boundary(s.len() - suffix.len())
+        && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
+/// `cleanModelName` (`desktop/renderer/app.ts:429`): drops a trailing `· AskSage Gov`,
+/// `· AskSage` or `· Gov` (any case, any spacing) and trims; a name that strips to nothing stays
+/// as it was.
+fn clean_model_name(name: &str) -> String {
+    let t = name.trim_end();
+    let mut rests = Vec::new();
+    if ends_ci(t, "gov") {
+        let r = &t[..t.len() - 3];
+        rests.push(r);
+        let r2 = r.trim_end();
+        if r2.len() < r.len() && ends_ci(r2, "asksage") {
+            rests.push(&r2[..r2.len() - 7]);
+        }
+    }
+    if ends_ci(t, "asksage") {
+        rests.push(&t[..t.len() - 7]);
+    }
+    let out = rests
+        .into_iter()
+        .find_map(|r| r.trim_end().strip_suffix('·'))
+        .unwrap_or(name)
+        .trim();
+    if out.is_empty() { name } else { out }.to_owned()
+}
+
+/// `modelLabel` (`desktop/renderer/app.ts:474`): the model option's cleaned name from the
+/// config, else `prettyModel` (the id without an `anthropic/` prefix).
+fn model_label(config: &Load, value: &str) -> String {
+    let opts = match config {
+        Load::Ready(v) => v.get("data").and_then(Value::as_array).map(Vec::as_slice),
+        _ => None,
+    };
+    opts.unwrap_or_default()
+        .iter()
+        .find(|c| s(c, "id") == "model")
+        .and_then(|c| arr(c, "options").iter().find(|o| s(o, "value") == value))
+        .map_or_else(
+            || value.strip_prefix("anthropic/").unwrap_or(value).to_owned(),
+            |o| clean_model_name(s(o, "name")),
+        )
 }
 
 /// A string reply's `data`, if loaded.
@@ -236,9 +285,9 @@ impl Card for Trivia {
             "Recycle trivia"
         };
         let shown = if model.is_empty() {
-            "your model"
+            "your model".to_owned()
         } else {
-            model.as_str()
+            model_label(self.config.poll(ctx), &model)
         };
         let r = ui.add_enabled(!model.is_empty() && !busy, Button::new(label));
         let r = tooltip(
@@ -265,5 +314,40 @@ impl Card for Trivia {
             ui,
             "LUCID points combine arcade and trivia earnings and are saved on this device. Recycling questions or switching packs keeps your points and trivia accuracy.",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    /// Golden pairs from `native/fixtures/lucid-ui/settings/appear2/gen.ts`.
+    #[test]
+    fn model_label_matches_the_typescript() {
+        let g: Value = serde_json::from_str(include_str!(
+            "../../../../../../fixtures/lucid-ui/settings/appear2/model-label.json"
+        ))
+        .expect("golden json");
+        let pairs = |k: &str| -> Vec<(String, String)> {
+            serde_json::from_value(g[k].clone()).expect("pairs")
+        };
+        for (name, want) in pairs("clean") {
+            assert_eq!(super::clean_model_name(&name), want, "{name:?}");
+        }
+        for (value, want) in pairs("pretty") {
+            assert_eq!(
+                super::model_label(&super::Load::Idle, &value),
+                want,
+                "{value:?}"
+            );
+        }
+        // `/api/config` (`desktop/dev.ts:6420`): the option's name wins, cleaned.
+        let config: Value = serde_json::from_str(include_str!(
+            "../../../../../../fixtures/lucid-ui/settings/appear2/config.json"
+        ))
+        .expect("config json");
+        let config = super::Load::Ready(config);
+        assert_eq!(super::model_label(&config, "asksage-openai/gpt-6"), "GPT-6");
+        assert_eq!(super::model_label(&config, "anthropic/other"), "other");
     }
 }

@@ -30,6 +30,7 @@ fn engine() -> FakeEngine {
         .get("/api/settings", &fixture("appear2/settings.json"))
         .get("/api/model/chosen", &fixture("appear2/model-empty.json"))
         .get("/api/model/last", &fixture("appear2/model-empty.json"))
+        .get("/api/config", &fixture("appear2/config.json"))
 }
 
 fn open(cat: &'static str, sec: &'static str) -> impl FnOnce(&mut SettingsArea) {
