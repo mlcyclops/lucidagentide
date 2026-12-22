@@ -8,12 +8,18 @@ Source: `desktop/renderer/` files `jobs_*`, `attention_*`, `incident_*`, `recove
 
 Most used screen first.
 
-| PR | Screen | Source | Rows | Count |
+| Table PR | Screen | Source | Rows | Count |
 |---|---|---|---|---|
 | 1 | Scheduled jobs: rail tile, hover card, sheet, row actions, form | `jobs_view.ts` | FLEET-687 to FLEET-702 | 16 |
 | 2 | Needs you bell and Notifications settings | `attention_bell.ts` | APPA-032, APPB-145, SECURITY-165 to SECURITY-180, SECURITY-197, SECURITY-200 to SECURITY-208, SETTINGS-370 to SETTINGS-373 | 32 |
 | 3 | About, What's new, release notes, update card | `about.ts`, `whats_new.ts`, `release_notes.ts`, `update_card.ts` | APPA-001, SHELL-142, SHELL-146, SHELL-300 to SHELL-314 | 18 |
 | 4 | Recovery supervisor and incident notice | `recovery_supervisor.ts`, `incident_notice.ts` | WORKSPACE-628 to WORKSPACE-636, SECURITY-209 to SECURITY-212, SECURITY-218 to SECURITY-225 | 21 |
+
+Status after the chain's last PR (`port/ui-jobs-recovery`): 86 of 87 rows done, each with a test named after its row id
+(`tests/jobs_*.rs`, golden tests in `src/areas/jobs/*/tests.rs`; WORKSPACE-636 in `headlines_match_ts`,
+SECURITY-211 in `workspace_629_633_resync_then_success_auto_hides_after_10s`). Left: SECURITY-197 (clicking
+an OS notification), Electron main process only; the native app has no OS notifier and no engine route carries
+it. SECURITY-177 (layer above toasts) holds by draw order only: the shell must draw the bell after the toasts.
 
 Not taken: SHELL-395 (`docs_links.ts`, shell) and SHELL-396 (`techlead_avatar.ts`, onboarding). The About
 panel links to both; PR 3 calls whatever those units expose and shows a plain link until then.
@@ -65,3 +71,16 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - Window focus refresh reads egui's `viewport().focused`; unknown counts as focused.
 - SECURITY-197 (clicking an OS notification) is Electron main plus the preload's `onAttentionOpen`: no engine route carries it. Not ported; the native app has no OS notifier yet.
 
+### Quirks kept: Recovery supervisor and incident notice
+
+- Contract gap (`areas/mod.rs` `EngineError`, not owned here): an HTTP error reply (401, 500) is indistinguishable from "not reached", so the probe counts it as unreachable where `probeRead` counts it as reached. Destructive: a burst of 401/500 answers on three probes asks the shell to restart the engine. Fix needs an `EngineError` variant for "reached, non-2xx". Golden `probe_from` cases with `reached && !ok` are skipped.
+- Call deadlines are the TS ones, checked against the injected clock: probe reads 5 s (unanswered = unreached), recover 90 s (= not recovered), incidents 10 s (= empty list). A run cannot start while the last run's incidents lookup is out.
+- Electron-only steps are `RecoveryRequest`s the shell acts on: `RestartEngine` (answer with `engine_restart_result`, `None` = main could not be asked, reason `unavailable`), `ReloadWindow` (1200 ms after "The engine was restarted."), `ShowInFolder` (answer with `report_reveal`).
+- `hooks.onDone` may add a sentence to the success notice; the port emits `RecoveryRequest::Done` and adds none. The held manual Reconnect banner (`active.deferred`) stays the chat area's: it holds it while `is_active()`.
+- "Copy failed / Clipboard unavailable in this view." is not reachable: `egui::Context::copy_text` cannot report a failure.
+- `isIncidentIssueUrl` is re-implemented over the WHATWG parts it reads (trim, tab/newline strip, `\` as `/`, host case, default port 443, dot segments); every golden case matches. `open_external`'s own check runs after it; if it refuses a URL that passed, the toast is "Could not open the link" and the incident is still marked seen. `window.open` fallback dropped.
+- The shield icon is not drawn (no egui painter for kit SVG icons). Primary buttons ("Submit report", "Open GitHub issue") are bold, not the green `ok` fill.
+- Notices sit at the supervisor's mount point, one row each, text ellipsized (invariant 11) instead of the CSS 560 px wrap.
+- Each switch's bold label and its note sit on two lines (checkbox, then an indented note), not one wrapped `<label>`.
+- No localStorage mirror: the card reads `/api/ui/prefs` on first draw and shows a loading line until it answers.
+- Choosing an item switches to the Fleet area; reattaching the main composer to the lane (`promoteLane`'s UI half) is the chat area's.

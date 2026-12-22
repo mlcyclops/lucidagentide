@@ -13,6 +13,7 @@
 pub mod about;
 pub mod attention;
 pub mod cron;
+pub mod recovery;
 pub mod view;
 
 mod draw;
