@@ -2391,3 +2391,8 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-PARITY-CAPTURE
+demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture harness (desktop/scripts/parity_capture, manifest docs/parity/captures/manifest.json) records one entry frame-stepped on the electron backend (isolated QA engine on port 7881, managed headless Chromium) and the zenity stand-in on the native backend (private Xvfb, AT-SPI), and asserts clip, annotated still, frame count and non-blank output. Linux only; needs node, bun, chromium, ffmpeg, Xvfb, xdotool and ~/.agents/skills/frame-stepped-capture
+	$(BUN) test $(TEST_IGNORES) desktop/scripts/parity_capture
+	node desktop/scripts/demo_p_parity_capture.mjs

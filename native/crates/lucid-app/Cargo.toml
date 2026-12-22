@@ -1,0 +1,17 @@
+[package]
+name = "lucid-app"
+description = "The LUCID desktop app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lucid-ui.workspace = true
+lucid-shell.workspace = true
+lucid-updater.workspace = true
+eframe.workspace = true
+
+[lints]
+workspace = true
