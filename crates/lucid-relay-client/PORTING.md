@@ -57,8 +57,8 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
   "object"` and none of the claims read exist on them). JWK import follows WebCrypto: `kty` RSA, `alg` RS256 if present,
   `use` sig if present, `key_ops` must allow verify. `Number()` env parsing handles empty, `0x`/`0o`/`0b`, `Infinity`.
 - `store`: files are rewritten in the canonical key order. Save drops unknown top-level fields, which matches the
-  TS (it writes only `{pairings}`), not a deviation; unknown per-pairing fields are kept by the TS and dropped here
-  (see the gaps list). Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns
+  TS (it writes only `{pairings}`). Unknown per-pairing fields round-trip (`Pairing::extra`), written after the known
+  fields; the TS keeps its original key order instead. Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns
   `Err(<io message>)` where the TS `#save` throws; none swallows a failed save. I/O error texts are Rust's, not Node's.
 - `cli_forwarder`: file contents are read as lossy UTF-8, like `readFileSync(..., "utf8")`.
 
@@ -482,7 +482,6 @@ addLane/removeLane/retainLanes/unpair/byId/pairingForLane/advanceCrl/verify on f
 plus the rewritten file or proof it was untouched).
 
 Gaps against the typed API (normalized out of the TS side in the differential, listed for PORTING.md):
-- TS keeps unknown extra fields inside each pairing and writes them back on the next save (it stores the parsed objects); Rust drops them.
 - TS keeps an explicit `"readOnly": false` from the file; Rust writes `readOnly` only when true.
 - TS `pair` accepts a non-integer `maxLanes` and rejects it with the range message; Rust `i64` cannot express it.
 - TS `pair` that fails to save throws after pushing the pairing into memory; Rust returns Err (state not pinned).

@@ -293,7 +293,8 @@ pub fn is_lane_count(n: i64) -> bool;                                     // 1..
 #[derive(Debug, Clone, PartialEq, Eq)] pub struct RemotePolicy { pub root: String, pub approval_hours: u32, pub off_task: bool, pub crl: Crl, pub presence_required: bool }
 pub fn is_remote_policy(p: &RemotePolicy) -> bool;                        // root /^[A-Za-z0-9_-]{40,400}$/, hours 1..=24, crl.version/next_update <= 2^53-1
 #[derive(Debug, Clone, PartialEq, Eq)] pub struct Pairing { pub id: String, pub name: String, pub workspace: String, pub hash: String, pub created_at: String,
-    pub lanes: Vec<String>, pub read_only: bool, pub remote: Option<RemotePolicy>, pub max_lanes: Option<u32>, pub spoke_node: Option<String> }
+    pub lanes: Vec<String>, pub read_only: bool, pub remote: Option<RemotePolicy>, pub max_lanes: Option<u32>, pub spoke_node: Option<String>,
+    pub extra: serde_json::Map<String, serde_json::Value> /* unknown file fields, written back after the known ones */ }
 pub struct PairOptions { pub remote: Option<RemotePolicy>, pub max_lanes: Option<i64>, pub spoke_node: Option<String>, pub read_only: bool }   // Default
 pub struct Paired { pub pairing: Pairing, pub token: String }
 pub struct PairingStore { /* private */ }

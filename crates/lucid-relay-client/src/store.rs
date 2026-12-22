@@ -83,6 +83,8 @@ pub struct Pairing {
     pub remote: Option<RemotePolicy>,
     pub max_lanes: Option<u32>,
     pub spoke_node: Option<String>,
+    /// Unknown fields from the file, written back after the known ones (the TS keeps the parsed object).
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -168,6 +170,19 @@ fn remote_to_json(r: &RemotePolicy) -> Value {
     Value::Object(m)
 }
 
+const PAIRING_KNOWN: [&str; 10] = [
+    "id",
+    "name",
+    "workspace",
+    "hash",
+    "createdAt",
+    "lanes",
+    "readOnly",
+    "remote",
+    "maxLanes",
+    "spokeNode",
+];
+
 fn pairing_from_json(v: &Value) -> Option<Pairing> {
     let o = v.as_object()?;
     let s = |k: &str| o.get(k)?.as_str().map(str::to_string);
@@ -209,6 +224,11 @@ fn pairing_from_json(v: &Value) -> Option<Pairing> {
         remote,
         max_lanes,
         spoke_node,
+        extra: o
+            .iter()
+            .filter(|(k, _)| !PAIRING_KNOWN.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
     })
 }
 
@@ -231,6 +251,9 @@ fn pairing_to_json(p: &Pairing) -> Value {
     }
     if let Some(n) = &p.spoke_node {
         m.insert("spokeNode".into(), json!(n));
+    }
+    for (k, v) in &p.extra {
+        m.insert(k.clone(), v.clone());
     }
     Value::Object(m)
 }
@@ -362,6 +385,7 @@ impl PairingStore {
             remote: opts.remote,
             max_lanes: opts.max_lanes.map(|n| n as u32),
             spoke_node: opts.spoke_node,
+            extra: Map::new(),
         };
         self.pairings.push(pairing.clone());
         self.save().map_err(|e| e.to_string())?;
