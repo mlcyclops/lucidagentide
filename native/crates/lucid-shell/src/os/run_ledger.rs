@@ -1,0 +1,306 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The run ledger, `<userData>/run-state.json` (P-RECOVER.1, ADR-0385; `desktop/run_ledger.ts`): did the previous run
+//! exit cleanly, and which engine did it own? Written `clean:false` the moment this process holds the single-instance
+//! lock, updated when the engine spawns, rewritten `clean:true` on a deliberate exit. A crash leaves `clean:false`.
+//!
+//! A file that cannot be parsed, has the wrong version or a malformed engine record makes NO claim. Writes are atomic
+//! (tmp + rename). Same path and JSON shape (`version, mainPid, mainStartedAt, port, appVersion, engine, clean`) as the
+//! Electron app, so either can read the other's ledger.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+use super::js_number;
+use crate::engine::reaper::EngineRecord;
+
+/// The ledger's file name under userData.
+pub const RUN_LEDGER_FILE: &str = "run-state.json";
+
+/// `<user_data>/run-state.json`.
+pub fn run_ledger_path(user_data: &Path) -> PathBuf {
+    user_data.join(RUN_LEDGER_FILE)
+}
+
+/// One run's record (`version` is always 1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunLedger {
+    /// The main process's pid.
+    pub main_pid: u32,
+    /// When the main process started, epoch ms.
+    pub main_started_at: f64,
+    /// The port the engine binds.
+    pub port: u16,
+    /// The app version ("" when the file had none).
+    pub app_version: String,
+    /// The engine the run spawned, once it has.
+    pub engine: Option<EngineRecord>,
+    /// The run ended deliberately.
+    pub clean: bool,
+}
+
+/// What the previous run left behind.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum PreviousRun {
+    /// No ledger, or one that makes no trustworthy claim.
+    None,
+    /// It quit deliberately.
+    Clean(RunLedger),
+    /// It died.
+    Unclean(RunLedger),
+}
+
+fn pid(v: Option<&Value>) -> Option<u32> {
+    // isPid: a positive integer. JSON numbers past u32 are refused here (TS accepts any positive integer).
+    super::js_whole(v)
+        .filter(|&n| n > 0.0 && n <= f64::from(u32::MAX))
+        .and_then(|n| u32::try_from(super::whole_to_i64(n)).ok())
+}
+
+fn time(v: Option<&Value>) -> Option<f64> {
+    v.and_then(Value::as_f64)
+        .filter(|t| t.is_finite() && *t > 0.0)
+}
+
+/// The engine field: `null`, a valid record, or malformed (which voids the whole ledger).
+enum EngineField {
+    Null,
+    Record(EngineRecord),
+    Malformed,
+}
+
+fn parse_engine(v: Option<&Value>) -> EngineField {
+    let record = |e: &serde_json::Map<String, Value>| {
+        let exe = e
+            .get("exe")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())?;
+        Some(EngineRecord {
+            pid: pid(e.get("pid"))?,
+            started_at: time(e.get("startedAt"))?,
+            exe: exe.to_owned(),
+        })
+    };
+    match v {
+        Some(Value::Null) => EngineField::Null,
+        Some(Value::Object(e)) => record(e).map_or(EngineField::Malformed, EngineField::Record),
+        _ => EngineField::Malformed,
+    }
+}
+
+impl RunLedger {
+    /// The ledger a run writes the moment it owns the single-instance lock: nothing spawned, not clean.
+    pub fn fresh(main_pid: u32, main_started_at: f64, port: u16, app_version: &str) -> Self {
+        Self {
+            main_pid,
+            main_started_at,
+            port,
+            app_version: app_version.to_owned(),
+            engine: None,
+            clean: false,
+        }
+    }
+
+    /// Strict parse. Anything off (including a malformed engine record) returns `None`: no claim.
+    pub fn parse(text: &str) -> Option<Self> {
+        let Value::Object(r) = serde_json::from_str::<Value>(text).ok()? else {
+            return None;
+        };
+        if r.get("version").and_then(Value::as_f64) != Some(1.0) {
+            return None;
+        }
+        let main_pid = pid(r.get("mainPid"))?;
+        let main_started_at = time(r.get("mainStartedAt"))?;
+        let clean = r.get("clean").and_then(Value::as_bool)?;
+        let port = super::js_whole(r.get("port"))
+            .filter(|p| *p > 0.0 && *p <= 65535.0)
+            .map(super::whole_to_i64)?;
+        let engine = match parse_engine(r.get("engine")) {
+            EngineField::Null => None,
+            EngineField::Record(e) => Some(e),
+            EngineField::Malformed => return None,
+        };
+        Some(Self {
+            main_pid,
+            main_started_at,
+            port: u16::try_from(port).ok()?,
+            app_version: r
+                .get("appVersion")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            engine,
+            clean,
+        })
+    }
+
+    /// The JSON object, keys in the TS order.
+    pub fn to_json(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("version".into(), 1.into());
+        m.insert("mainPid".into(), self.main_pid.into());
+        m.insert("mainStartedAt".into(), js_number(self.main_started_at));
+        m.insert("port".into(), self.port.into());
+        m.insert("appVersion".into(), self.app_version.clone().into());
+        m.insert(
+            "engine".into(),
+            self.engine.as_ref().map_or(Value::Null, |e| {
+                let mut o = Map::new();
+                o.insert("pid".into(), e.pid.into());
+                o.insert("startedAt".into(), js_number(e.started_at));
+                o.insert("exe".into(), e.exe.clone().into());
+                Value::Object(o)
+            }),
+        );
+        m.insert("clean".into(), self.clean.into());
+        Value::Object(m)
+    }
+
+    /// `JSON.stringify(l, null, 2)`.
+    pub fn serialize(&self) -> String {
+        serde_json::to_string_pretty(&self.to_json()).unwrap_or_default()
+    }
+
+    /// The same ledger with `engine` replaced (`withEngine`).
+    #[must_use]
+    pub fn with_engine(self, engine: Option<EngineRecord>) -> Self {
+        Self { engine, ..self }
+    }
+
+    /// The same ledger marked clean (`markClean`).
+    #[must_use]
+    pub fn mark_clean(self) -> Self {
+        Self {
+            clean: true,
+            ..self
+        }
+    }
+}
+
+/// What the previous run left behind. A ledger naming `self_pid` is not a previous run.
+pub fn assess_previous_run(text: Option<&str>, self_pid: u32) -> PreviousRun {
+    match text.filter(|t| !t.is_empty()).and_then(RunLedger::parse) {
+        Some(l) if l.main_pid != self_pid => {
+            if l.clean {
+                PreviousRun::Clean(l)
+            } else {
+                PreviousRun::Unclean(l)
+            }
+        }
+        _ => PreviousRun::None,
+    }
+}
+
+/// The raw ledger text, or `None` when there is none or it cannot be read.
+pub fn read_ledger_text(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+/// Atomic write (`<path>.<pid>.tmp` + rename). Best-effort: `false` instead of an error, because the ledger must never
+/// turn a launch or a quit into a failure.
+pub fn write_ledger(path: &Path, l: &RunLedger) -> bool {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    std::fs::write(&tmp, l.serialize()).is_ok() && std::fs::rename(&tmp, path).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn previous_json(p: &PreviousRun) -> Value {
+        match p {
+            PreviousRun::None => serde_json::json!({ "verdict": "none" }),
+            PreviousRun::Clean(l) => {
+                serde_json::json!({ "verdict": "clean", "ledger": l.to_json() })
+            }
+            PreviousRun::Unclean(l) => {
+                serde_json::json!({ "verdict": "unclean", "ledger": l.to_json() })
+            }
+        }
+    }
+
+    #[test]
+    fn golden_ledger() {
+        let rows: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/lucid-shell/os/ledger.json"
+        ))
+        .expect("fixture");
+        for row in rows.as_array().expect("array") {
+            let text = row["text"].as_str();
+            let self_pid = u32::try_from(row["self_pid"].as_u64().expect("pid")).expect("u32");
+            assert_eq!(
+                previous_json(&assess_previous_run(text, self_pid)),
+                row["previous"],
+                "{text:?}"
+            );
+        }
+    }
+
+    fn engine() -> EngineRecord {
+        EngineRecord {
+            pid: 4242,
+            started_at: 1_700_000_000_500.0,
+            exe: "/usr/bin/bun".into(),
+        }
+    }
+
+    // run_ledger.test.ts "a run that never reached a clean quit is unclean and keeps its engine record"
+    #[test]
+    fn unclean_keeps_engine() {
+        let l =
+            RunLedger::fresh(10, 1_700_000_000_000.0, 5319, "1.0.0").with_engine(Some(engine()));
+        assert_eq!(
+            assess_previous_run(Some(&l.serialize()), 99),
+            PreviousRun::Unclean(l)
+        );
+    }
+
+    // "a ledger naming this very process is not a previous run"
+    #[test]
+    fn own_ledger_is_none() {
+        let l = RunLedger::fresh(10, 1.0, 5319, "1");
+        assert_eq!(
+            assess_previous_run(Some(&l.serialize()), 10),
+            PreviousRun::None
+        );
+    }
+
+    // "the unclean-then-clean lifecycle reads back through the file"
+    #[test]
+    fn lifecycle_through_file() {
+        let dir = crate::os::test_dir::TempDir::new();
+        let p = run_ledger_path(&dir.0);
+        let l = RunLedger::fresh(10, 1_700_000_000_000.0, 5319, "1.2.3");
+        assert!(write_ledger(&p, &l));
+        assert!(matches!(
+            assess_previous_run(read_ledger_text(&p).as_deref(), 99),
+            PreviousRun::Unclean(_)
+        ));
+        assert!(write_ledger(
+            &p,
+            &l.with_engine(Some(engine())).mark_clean()
+        ));
+        let PreviousRun::Clean(back) = assess_previous_run(read_ledger_text(&p).as_deref(), 99)
+        else {
+            panic!("clean")
+        };
+        assert_eq!(back.engine, Some(engine()));
+        assert!(read_ledger_text(&p).expect("text").starts_with(
+            "{\n  \"version\": 1,\n  \"mainPid\": 10,\n  \"mainStartedAt\": 1700000000000,"
+        ));
+    }
+
+    // "an unwritable path reports failure instead of throwing"
+    #[test]
+    fn unwritable_path_reports_false() {
+        let l = RunLedger::fresh(10, 1.0, 5319, "1");
+        assert!(!write_ledger(
+            Path::new("/nonexistent-dir-lucid/x/run-state.json"),
+            &l
+        ));
+    }
+}
