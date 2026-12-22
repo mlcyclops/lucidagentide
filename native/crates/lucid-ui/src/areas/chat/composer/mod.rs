@@ -5,6 +5,8 @@
 //! Enter sends, Shift+Enter adds a line. Reused by any bar that sends a prompt (fleet lane,
 //! worlds panel, Ask Lucid).
 
+pub mod attachments;
+
 use egui::{Id, Key, Modifiers, TextEdit, Ui};
 use lucid_ui_kit::widgets::button;
 

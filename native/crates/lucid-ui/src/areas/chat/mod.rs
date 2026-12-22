@@ -5,7 +5,10 @@
 
 pub mod composer;
 pub mod events;
+pub mod images;
 mod json;
+pub mod queue;
+pub mod stop_guard;
 pub mod transcript;
 
 use std::collections::VecDeque;
