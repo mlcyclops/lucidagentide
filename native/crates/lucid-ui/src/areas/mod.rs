@@ -331,9 +331,12 @@ impl std::fmt::Display for ExternalUrlRefused {
 impl std::error::Error for ExternalUrlRefused {}
 
 /// Whether `url` may be handed to the OS browser: `http` or `https`, a non-empty host, no
-/// userinfo, no whitespace or control characters anywhere.
+/// userinfo, no whitespace, control character or backslash anywhere (`externalHttpUrl`).
 fn is_external_http_url(url: &str) -> bool {
-    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if url
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
         return false;
     }
     let lower = url.to_ascii_lowercase();
@@ -351,7 +354,7 @@ fn is_external_http_url(url: &str) -> bool {
             authority
         }
     });
-    !host.is_empty() && !authority.contains('@') && !authority.contains('\\')
+    !host.is_empty() && !authority.contains('@')
 }
 
 /// What areas asked of the shell during a frame, acted on when the frame ends.
@@ -532,6 +535,7 @@ mod tests {
             "https://user:pw@example.com/",
             "https://example.com\\@evil.test/",
             "https://exa mple.com/",
+            "https://example.com/a\\b",
             "https://example.com/\n",
             "//example.com",
             "",
