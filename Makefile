@@ -752,7 +752,6 @@ demo-P-PARITY.BENCH1: ## P-PARITY.BENCH1: one-iteration smoke of the parity benc
 bench-parity: ## Parity bench (Electron now, Rust later, same command). Usage: make bench-parity ARGS="--app-cmd <binary> --driver electron|none --label <name> --install-dir <dir> [--runs 10] [--out result.json]"
 	$(BUN) run desktop/scripts/bench_parity.mjs $(ARGS)
 
-
 .PHONY: demo-P-MINI.1
 demo-P-MINI.1: ## P-MINI.1 (ADR-0580): mini Lucid visits and sits down to type - the seated typing scene (hands alternating, lit keys), his seat on the prompt bar top and never over the prompt, the Developer's first new session of a launch always visited, another role visited at most three times a day and never within thirty minutes, and the Off / Sometimes / Always preference with the LUCID Agent role keeping him
 	$(BUN) run desktop/scripts/demo_p_mini_1.ts
