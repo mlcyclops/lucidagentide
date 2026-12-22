@@ -73,6 +73,8 @@ fn budget(raw: &str) -> Option<Value> {
         Some(None) => Value::Null,
         None => match t.parse::<f64>() {
             Ok(n) if n.is_finite() => json!(n.floor().max(0.0)),
+            // Math.max(0, -Infinity) is 0; Rust also reads "-inf", which Number() does not.
+            Ok(_) if t == "-Infinity" => json!(0.0),
             _ => Value::Null,
         },
     })
@@ -437,6 +439,16 @@ mod tests {
         assert_eq!(budget("0x+1"), Some(Value::Null));
         assert_eq!(budget("0x"), Some(Value::Null));
         assert_eq!(budget("\t1e2\n"), Some(json!(100.0)));
+        // Expected values from bun: Math.max(0, Math.floor(Number(t))).
         assert_eq!(budget("Infinity"), Some(Value::Null));
+        assert_eq!(budget("-Infinity"), Some(json!(0.0)));
+        assert_eq!(budget("-inf"), Some(Value::Null));
+        assert_eq!(budget("inf"), Some(Value::Null));
+        assert_eq!(budget("+0x10"), Some(Value::Null));
+        assert_eq!(budget("+5"), Some(json!(5.0)));
+        assert_eq!(budget("1."), Some(json!(1.0)));
+        assert_eq!(budget(".5"), Some(json!(0.0)));
+        assert_eq!(budget("+.5"), Some(json!(0.0)));
+        assert_eq!(budget("1_0"), Some(Value::Null));
     }
 }
