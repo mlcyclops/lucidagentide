@@ -20,7 +20,9 @@ use lucid_ui_kit::widgets::{
 
 use super::auth::{AuthStatus, ProviderAuth};
 use super::hub::{HubOpts, HubProvider, HubSection, HubSectionKey, build_hub_sections, tile_badge};
-use super::hub_accounts::{Accounts, AcctAction, AcctEdit, accounts_block, accounts_from_json};
+use super::hub_accounts::{
+    Accounts, AcctAction, AcctEdit, accounts_block, accounts_from_json, field_hint, status_badges,
+};
 use super::hub_signin::{
     ASKSAGE_ACTIVE, ASKSAGE_ADD_KEY, Baseline, Flow, FlowAction, POLL_EVERY_S, POLL_TRIES,
     RiskStage, Usage, Verdict, connect_label, failure_note, flow_ui, is_paste_flow, poll_verdict,
@@ -175,6 +177,8 @@ pub struct HubUi {
     flow_text: String,
     poll: Option<Poll>,
     confirm_sign_out: bool,
+    /// Typed values of the open card's extra fields, by env; dropped once posted.
+    field_text: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for HubUi {
@@ -216,6 +220,7 @@ impl HubUi {
             flow_text: String::new(),
             poll: None,
             confirm_sign_out: false,
+            field_text: std::collections::BTreeMap::new(),
         }
     }
 
@@ -1062,6 +1067,7 @@ impl HubUi {
         self.acct_edit.clear();
         self.flow = None;
         self.flow_text.clear();
+        self.field_text.clear();
     }
 
     fn act(&mut self, ctx: &AreaCtx<'_>, a: Action, now: f64) {
@@ -1088,7 +1094,10 @@ impl HubUi {
             }
             Action::Relock => self.set_ack(ctx, Ack::Off),
             Action::Save(env) => {
-                let key = self.key_text.trim().to_owned();
+                let key = match self.field_text.remove(&env) {
+                    Some(v) => v.trim().to_owned(),
+                    None => std::mem::take(&mut self.key_text).trim().to_owned(),
+                };
                 if key.is_empty() {
                     ctx.toast(
                         ToastOpts::new("Nothing to save", "Paste a key first.")
@@ -1097,7 +1106,6 @@ impl HubUi {
                     );
                     return;
                 }
-                self.key_text.clear();
                 self.save_key(ctx, &env, &key, Cleared::No);
             }
             Action::Clear(env) => self.save_key(ctx, &env, "", Cleared::Yes),
@@ -1287,6 +1295,12 @@ impl HubUi {
                 Frame::new()
                     .inner_margin(Margin::symmetric(11, 8))
                     .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for (text, ok) in status_badges(&pa) {
+                                let c = col(if ok { "green-txt" } else { "txt-3" });
+                                ui.label(RichText::new(text.to_uppercase()).size(9.5).color(c));
+                            }
+                        });
                         if let Some(a) = accounts_block(ui, ctx, &pa, &accts, &mut self.acct_edit) {
                             *act = Some(Action::Acct(pa.id.clone(), a));
                         }
@@ -1372,6 +1386,39 @@ impl HubUi {
                                 }
                                 if pa.key_set && button(ui, "Clear").clicked() {
                                     *act = Some(Action::Clear(pa.env.clone()));
+                                }
+                            });
+                        }
+                        for f in &pa.fields {
+                            let text = self
+                                .field_text
+                                .entry(f.env.clone())
+                                .or_insert_with(|| if f.secret { String::new() } else { f.value.clone().unwrap_or_default() });
+                            ui.horizontal(|ui| {
+                                ui.scope(|ui| {
+                                    ui.set_width(140.0);
+                                    one_line_label(ui, &f.label);
+                                });
+                                ui.spacing_mut().text_edit_width = (ui.available_width() - 130.0).max(100.0);
+                                let r = if f.secret {
+                                    secret_field(ui, text, &f.env)
+                                } else {
+                                    text_field(ui, text, &f.env)
+                                };
+                                if text.is_empty() {
+                                    ui.painter().text(
+                                        r.rect.left_center() + vec2(6.0, 0.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        field_hint(f),
+                                        FontId::proportional(12.5),
+                                        col("txt-4"),
+                                    );
+                                }
+                                if button(ui, "Save").clicked() {
+                                    *act = Some(Action::Save(f.env.clone()));
+                                }
+                                if f.set && button(ui, "Clear").clicked() {
+                                    *act = Some(Action::Clear(f.env.clone()));
                                 }
                             });
                         }

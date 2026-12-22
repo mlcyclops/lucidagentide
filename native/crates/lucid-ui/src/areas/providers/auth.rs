@@ -28,6 +28,12 @@ pub struct ProviderField {
     pub secret: bool,
     /// Has a value.
     pub set: bool,
+    /// Placeholder of a non-secret field.
+    pub placeholder: Option<String>,
+    /// Current value of a non-secret field (the engine echoes it to pre-fill).
+    pub value: Option<String>,
+    /// Last four of a saved secret field.
+    pub last4: Option<String>,
 }
 
 /// A risk-gated card's own words, from the engine (`auth_status.ts` `SignInCopy`).
@@ -157,6 +163,9 @@ impl ProviderField {
             label: s(v, "label"),
             secret: b(v, "secret"),
             set: b(v, "set"),
+            placeholder: opt_s(v, "placeholder"),
+            value: opt_s(v, "value"),
+            last4: opt_s(v, "last4"),
         }
     }
 }

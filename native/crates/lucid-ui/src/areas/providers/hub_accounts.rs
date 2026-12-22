@@ -113,6 +113,42 @@ pub fn account_pill(accts: &[AccountView]) -> Option<String> {
     Some(s)
 }
 
+/// The card-head status badges (`app.ts` `provStatusBadges`): text and whether it is the ok tone.
+pub fn status_badges(p: &ProviderAuth) -> Vec<(String, bool)> {
+    let fields_set = p.fields.iter().any(|f| f.set);
+    let mut out = Vec::new();
+    if p.oauth_active {
+        out.push(("OAuth active".to_owned(), true));
+    }
+    if p.key_set {
+        let l4 = p.key_last4.as_deref().unwrap_or("");
+        out.push((format!("key \u{2022}\u{2022}{l4}"), false));
+    }
+    if !p.key_set && fields_set {
+        out.push(("configured".to_owned(), false));
+    }
+    if !p.oauth_active && !p.key_set && !fields_set {
+        out.push(("not set".to_owned(), false));
+    }
+    out
+}
+
+/// The placeholder of an extra field (`provCard` `fieldsRows`).
+pub fn field_hint(f: &super::auth::ProviderField) -> String {
+    if f.secret {
+        if f.set {
+            format!(
+                "saved \u{2022}\u{2022}{} - type to replace",
+                f.last4.as_deref().unwrap_or("")
+            )
+        } else {
+            format!("Paste {}\u{2026}", f.env)
+        }
+    } else {
+        f.placeholder.clone().unwrap_or_else(|| f.env.clone())
+    }
+}
+
 /// The OAuth hint under the list, for a provider that can sign in.
 pub fn oauth_hint(p: &ProviderAuth) -> String {
     let lead = if p.oauth_active {
@@ -383,5 +419,28 @@ mod tests {
         assert_eq!(oauth_accounts_key(Some(a)), "*oauth:a@x.com\noauth:b@x.com");
         assert_eq!(oauth_accounts_key(None), "");
         assert!(accounts_from_json(&Value::Null).is_empty());
+        let p = |v: Value| ProviderAuth::from_json(&v);
+        let words = |v: Value| {
+            status_badges(&p(v))
+                .into_iter()
+                .map(|b| b.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(words(json!({})), ["not set"]);
+        assert_eq!(
+            words(json!({ "oauthActive": true, "keySet": true, "keyLast4": "9z" })),
+            ["OAuth active", "key \u{2022}\u{2022}9z"]
+        );
+        assert_eq!(
+            words(json!({ "fields": [{ "env": "AWS_REGION", "set": true }] })),
+            ["configured"]
+        );
+        let f = |v: Value| field_hint(&super::super::auth::ProviderField::from_json(&v));
+        assert_eq!(
+            f(json!({ "env": "K", "secret": true, "set": true, "last4": "abcd" })),
+            "saved \u{2022}\u{2022}abcd - type to replace"
+        );
+        assert_eq!(f(json!({ "env": "K", "secret": true })), "Paste K\u{2026}");
+        assert_eq!(f(json!({ "env": "AWS_REGION" })), "AWS_REGION");
     }
 }

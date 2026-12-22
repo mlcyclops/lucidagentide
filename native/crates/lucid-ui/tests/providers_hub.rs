@@ -1026,3 +1026,152 @@ fn providers_onboarding_opens_guided_setup() {
         Some(lucid_ui::areas::AreaId::Onboarding)
     );
 }
+
+/// The sample plus a GitHub Copilot card (OAuth only) and an Amazon Bedrock card with extra fields,
+/// in the `/api/auth` shape of `auth_status.ts`.
+fn round2_auth() -> String {
+    let mut v = parse(SAMPLE);
+    let majors = v["data"]["majors"].as_array_mut().expect("majors");
+    majors.push(json!({ "id": "github-copilot", "name": "GitHub \u{b7} Copilot", "env": "", "oauthId": "github-copilot",
+        "canOauth": true, "oauthActive": false, "keySet": false }));
+    majors.push(json!({ "id": "amazon-bedrock", "name": "Amazon \u{b7} Bedrock", "env": "AWS_BEARER_TOKEN_BEDROCK", "oauthId": "",
+        "canOauth": false, "oauthActive": false, "keySet": false, "fields": [
+            { "env": "AWS_ACCESS_KEY_ID", "label": "Access key ID", "secret": true, "set": true, "last4": "WXYZ" },
+            { "env": "AWS_REGION", "label": "Region", "placeholder": "us-east-1", "set": true, "value": "us-west-2" }
+        ] }));
+    v.to_string()
+}
+
+#[test]
+fn providers_copilot_domain_box_posts_prompt_answer() {
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(round2_auth());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("GitHub \u{b7} Copilot").click();
+    h.run();
+    h.get_by_label("Connect via OAuth").click();
+    h.run();
+    assert!(
+        engine.posts("/api/auth/oauth").is_empty(),
+        "the domain box comes first"
+    );
+    let field = "GitHub Enterprise domain (blank for github.com)";
+    h.get_by_label(field).click();
+    h.run();
+    h.get_by_label(field).type_text("ghe.example.com");
+    h.run();
+    h.get_by_label("Start Copilot sign-in").click();
+    let urls = opened_urls(&mut h, 4);
+    assert_eq!(
+        engine.posts("/api/auth/oauth"),
+        vec![r#"{"oauthId":"github-copilot","promptAnswer":"ghe.example.com"}"#.to_string()]
+    );
+    assert_eq!(urls, vec!["https://accounts.example.com/oauth".to_string()]);
+    assert!(
+        h.query_by_label_contains("Enter the code above on the opened GitHub page.")
+            .is_some()
+    );
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts.iter().any(|t| t.title == "Finish in your browser"),
+        "{toasts:?}"
+    );
+}
+
+#[test]
+fn providers_card_badges_and_extra_fields_post_and_clear() {
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(round2_auth());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Amazon \u{b7} Bedrock").click();
+    h.run();
+    assert!(
+        h.query_by_label("CONFIGURED").is_some(),
+        "fields set, no key: configured"
+    );
+    assert!(h.query_by_label("Access key ID").is_some() && h.query_by_label("Region").is_some());
+    assert_eq!(
+        h.get_by_label("AWS_REGION").value().as_deref(),
+        Some("us-west-2"),
+        "non-secret pre-filled"
+    );
+    h.get_by_label("AWS_ACCESS_KEY_ID").click();
+    h.run();
+    h.get_by_label("AWS_ACCESS_KEY_ID").type_text("AKIATEST");
+    h.run();
+    h.query_all_by_label("Save")
+        .nth(1)
+        .expect("field Save")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(
+        engine.posts("/api/auth/key"),
+        vec![r#"{"env":"AWS_ACCESS_KEY_ID","key":"AKIATEST"}"#.to_string()]
+    );
+    let shown = h
+        .get_by_label("AWS_ACCESS_KEY_ID")
+        .value()
+        .unwrap_or_default();
+    assert!(!shown.contains("AKIA"), "secret cleared after post");
+    h.query_all_by_label("Clear")
+        .next()
+        .expect("field Clear")
+        .click();
+    h.run();
+    assert_eq!(engine.posts("/api/auth/key").len(), 2);
+    assert!(engine.posts("/api/auth/key")[1].contains(r#""key":"""#));
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "fields: {report:?}");
+
+    h.get_by_label("Anthropic \u{b7} Claude").click();
+    h.run();
+    assert!(
+        h.query_by_label("OAUTH ACTIVE").is_some(),
+        "card head badge"
+    );
+}
+
+#[test]
+fn providers_fields_evidence() {
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(round2_auth());
+    evidence_set(
+        "SETTINGS-023-hub-bedrock-fields",
+        |h| {
+            h.get_by_label("Amazon \u{b7} Bedrock").click();
+            h.run();
+        },
+        &engine,
+    );
+}
+
+#[test]
+fn providers_device_code_connect_posts_device_id_and_shows_code_box() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+    h.run();
+    h.get_by_label("Connect with a device code").click();
+    let urls = opened_urls(&mut h, 4);
+    assert_eq!(
+        engine.posts("/api/auth/oauth"),
+        vec![r#"{"oauthId":"openai-codex-device"}"#.to_string()]
+    );
+    assert_eq!(urls, vec!["https://accounts.example.com/oauth".to_string()]);
+    assert!(
+        h.query_by_label("Enter this code on auth.openai.com/codex/device:")
+            .is_some()
+    );
+    assert!(
+        h.query_by_label("code not shown yet").is_some(),
+        "the broker printed no code yet"
+    );
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t.title == "Finish the device sign-in in your browser"),
+        "{toasts:?}"
+    );
+}
