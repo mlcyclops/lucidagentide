@@ -36,11 +36,16 @@ fn scenario(s: &Value) -> Value {
         "none" => {}
         "file" => {
             fs::create_dir_all(&dir).expect("create WindowsApps dir");
+            // Same separator mapping as below, in reverse: on Windows the port joins with `\`.
             fs::write(
                 &file,
                 s["existing"]
                     .as_str()
                     .expect("scenario.existing is a string")
+                    .replace(
+                        "<ROOT>/resources/repo/bin/lucid.exe",
+                        exe.to_str().expect("exe path is UTF-8"),
+                    )
                     .replace("<ROOT>", &root_str),
             )
             .expect("write existing lucid.cmd");
