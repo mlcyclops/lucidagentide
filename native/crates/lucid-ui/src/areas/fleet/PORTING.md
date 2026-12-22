@@ -77,7 +77,7 @@ Each PR stays under about 1,500 added Rust lines (plan density: about 10,700 TS 
 
 ## Port notes
 
-- Wire shapes: read `/api/fleet/status` and `/api/fleet/boards` from `desktop/dev.ts` route handlers and the `bridge.ts` fleet calls before writing the Rust JSON reader in `areas/fleet/json.rs`; keep field names verbatim.
+- Wire shapes: read `/api/fleet/status` and `/api/fleet/boards` from `desktop/dev.ts` route handlers and the `bridge.ts` fleet calls before changing the parsing in `areas/fleet/wire.rs` (serde_json `Value`); keep field names verbatim.
 - `GET /api/fleet/status` returns `{ ok: true, data: { ...fleet.status(), restoring?: true } }` (`desktop/dev.ts:7427`); `restoring` is set until lanes are back; lanes carry `LaneView.repo` (`desktop/dev.ts:5975`).
 - `GET /api/fleet/boards` returns `{ ok: true, data: fleetBoards.read() }` (`desktop/dev.ts:7656`); writes are POST `/api/fleet/boards/create|rename|remove|move` (`desktop/dev.ts:7657-7669`, PR4).
 - Status poll: header shows "fleet offline" when the status read fails (FLEET-017); boards reload at most every 10 s (FLEET-044), gone agents pruned at most once a minute (FLEET-045).
@@ -88,16 +88,16 @@ Each PR stays under about 1,500 added Rust lines (plan density: about 10,700 TS 
 
 ## PR1 as built (grid read side)
 
-Code: `areas/fleet/{mod,view,wire,json,headroom,status}.rs`.
+Code: `areas/fleet/{mod,view,wire,headroom,status}.rs`.
 
 PORT-QUIRKs kept:
 
 - `headroom.rs`: `sustainMs` 0 paints every known meter red (over means held >= `sustainMs`).
 - `view.rs`: a first poll that fails shows only "fleet offline" in the header, with no cards and no empty text (`refresh()` returns before `paintEmpty`). A later failed poll keeps the last cards, as in TS.
-- `json.rs`: a lone surrogate escape reads as U+FFFD (JSON.parse keeps it; a Rust `String` cannot).
 
 Deliberate differences:
 
+- `wire.rs` parses with serde_json, which rejects a lone surrogate escape (JSON.parse keeps it), so such a reply reads as offline.
 - One status poll in flight at a time (TS overlaps polls and orders them by ask time, P-FLEET.DRAIN1).
 - Board tab row always open with no handle; board options and "+ Board" omitted; a tab click filters locally only (no storage).
 - Displayed status shown as a label under the lane name; TS shows it only through LED, border and tooltip.
