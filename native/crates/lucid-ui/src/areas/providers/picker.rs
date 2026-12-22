@@ -444,18 +444,18 @@ impl PickerScreen {
         } else {
             format!("Search {} models\u{2026}", models.len())
         };
-        // The footer sits beside the search here, not under the list: kittest reports rows clipped
-        // by a scroll area at their unclipped rects, so anything under the list "overlaps" it.
         ui.horizontal(|ui| {
             one_line_label(ui, &hint);
             text_field(ui, &mut self.search, "Search models");
-            if tooltip(button(ui, ADD_PROVIDERS), ADD_PROVIDERS_TIP).clicked() {
-                ctx.open(AreaId::Providers);
-            }
         });
         ScrollArea::vertical()
             .auto_shrink([false, false])
+            .max_height((ui.available_height() - FOOTER_H).max(80.0))
             .show(ui, |ui| self.list(ui, ctx, &models, &current, &mut act));
+        ui.separator();
+        if tooltip(button(ui, ADD_PROVIDERS), ADD_PROVIDERS_TIP).clicked() {
+            ctx.open(AreaId::Providers);
+        }
         if let Some(a) = act {
             self.act(ctx, a);
         }
@@ -599,6 +599,10 @@ impl PickerScreen {
         n: usize,
         act: &mut Option<Action>,
     ) -> bool {
+        let open_now = !self.search.trim().is_empty() || !self.collapsed.contains(id);
+        if culled(ui) {
+            return open_now;
+        }
         let open = !self.search.trim().is_empty() || !self.collapsed.contains(id);
         let txt = format!("{} {label}  {n}", if open { "v" } else { ">" });
         let r = ui.add(
@@ -630,6 +634,9 @@ impl PickerScreen {
         });
         let p = ctx.palette();
         let col = move |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+        if culled(ui) {
+            return;
+        }
         let name = clean_model_name(&m.name);
         let needs_claude = is_api_only_model(&m.value) && !is_gov_model(&m.value);
         ui.horizontal(|ui| {
@@ -720,4 +727,26 @@ fn star(ui: &mut Ui, starred: Starred, color: Color32) -> egui::Response {
     }
     p.add(Shape::closed_line(pts, Stroke::new(1.2, color)));
     tooltip(resp, tip)
+}
+
+/// Height of the footer under the list.
+const FOOTER_H: f32 = 52.0;
+/// Height of one list line with its spacing.
+const LINE_H: f32 = 30.0;
+
+/// Reserves a line that is scrolled out of view instead of drawing it, so off-screen rows make
+/// no widgets (and no accessibility nodes under the footer). True when culled.
+fn culled(ui: &mut Ui) -> bool {
+    let rect = egui::Rect::from_min_size(
+        ui.next_widget_position(),
+        vec2(ui.available_width(), LINE_H),
+    );
+    if ui.is_rect_visible(rect) {
+        return false;
+    }
+    ui.allocate_space(vec2(
+        ui.available_width(),
+        LINE_H - ui.spacing().item_spacing.y,
+    ));
+    true
 }
