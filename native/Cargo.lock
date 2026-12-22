@@ -2278,7 +2278,9 @@ dependencies = [
 name = "lucid-media"
 version = "0.1.0"
 dependencies = [
- "lucid-base",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
