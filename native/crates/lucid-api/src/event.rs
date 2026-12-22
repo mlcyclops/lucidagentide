@@ -77,6 +77,11 @@ pub struct ToolEvent {
     pub input: Option<String>,
     /// The agent's own intent phrase.
     pub intent: Option<String>,
+    /// `open`, `done` or `failed` (fleet lanes).
+    pub status: Option<String>,
+    /// How long the call took.
+    #[serde(rename = "elapsedMs")]
+    pub elapsed_ms: Option<f64>,
 }
 
 /// One way to answer a [`PermissionRequest`].

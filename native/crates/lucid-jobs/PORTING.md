@@ -1,0 +1,130 @@
+# lucid-jobs porting notes
+
+## Sources (blob shas at the port base, `git rev-parse HEAD:<path>`)
+
+| Rust | TS source | blob |
+| --- | --- | --- |
+| src/cron.rs | desktop/cron.ts | e91c7308a052da22f0b7978a08460f23e778e335 |
+| src/goal_verdict.rs | desktop/goal_verdict.ts | b70f0b0039764371856de965c639e1a93aea8b65 |
+| src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
+| src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
+
+## Test mapping
+
+Process note: the tests were not shown failing first. Impl committed the src (148511b6) before the Test commit (ccf7980f) landed, a lane race, so there is no red run against a skeleton.
+`ts_<file>_<test name>` ports one TS test. `char_` tests pin behavior the TS tests do not cover. Differential
+cases come from `diff/gen.ts` (>= 10 per public function, see counts below).
+
+### desktop/cron.test.ts -> tests/cron.rs
+
+| TS test | Rust test |
+| --- | --- |
+| parseCron: accepts lists, ranges, steps and macros; Sunday is 0 or 7 | `ts_cron_parse_cron_accepts_lists_ranges_steps_and_macros_sunday_is_0_or_7` |
+| parseCron: refuses malformed input | `ts_cron_parse_cron_refuses_malformed_input` |
+| nextFire: weekdays at 02:00 | `ts_cron_next_fire_weekdays_at_0200_friday_then_monday_and_no_refire_at_the_minute` |
+| nextFire: */15 inside 9-17 | `ts_cron_next_fire_quarter_hours_inside_9_to_17_roll_to_next_day` |
+| nextFire: month ends, Feb 29, Feb 30 | `ts_cron_next_fire_month_ends_leap_year_and_impossible_feb_30` |
+| nextFire: dom OR dow | `ts_cron_next_fire_dom_or_dow_when_both_restricted` |
+| DST: spring forward | `ts_cron_dst_nights_spring_forward_0230_job_fires_once_at_next_existing_minute` |
+| DST: fall back | `ts_cron_dst_nights_fall_back_0130_job_fires_once_and_next_is_a_day_later` |
+| DST: hourly across both nights | `ts_cron_dst_nights_hourly_across_both_nights` |
+| describeCron | `ts_cron_describe_cron_names_builder_shapes_and_falls_back_to_expression` |
+
+The TS DST tests guard on `tzHonored`; Rust uses the jiff bundled tzdb so the guarded asserts always run.
+
+### desktop/goal_verdict.test.ts -> tests/goal_verdict.rs
+
+| TS test | Rust test |
+| --- | --- |
+| strict JSON done=true | `ts_goal_verdict_strict_json_done_true` |
+| strict JSON done=false (embedded in prose) | `ts_goal_verdict_strict_json_done_false_embedded_in_prose` |
+| only literal true counts as done | `ts_goal_verdict_only_literal_true_counts_as_done` |
+| empty reply | `ts_goal_verdict_empty_reply_not_done` |
+| whitespace reply | `ts_goal_verdict_whitespace_reply_not_done` |
+| malformed JSON never throws | `ts_goal_verdict_malformed_json_never_throws_not_done` |
+| rambling with no verdict | `ts_goal_verdict_rambling_with_no_verdict_not_done` |
+| clear pass language | `ts_goal_verdict_clear_pass_language_done` |
+| pass AND fail mentioned | `ts_goal_verdict_pass_and_fail_mentioned_not_done` |
+| non-zero exit | `ts_goal_verdict_non_zero_exit_not_done` |
+
+
+### desktop/loop_budget.test.ts -> tests/loop_budget.rs
+
+| TS test | Rust test |
+| --- | --- |
+| addTurnSpend: sums cost and counts turns | `ts_loop_budget_add_turn_spend_sums_per_turn_peak_cost_and_counts_turns` |
+| addTurnSpend: context is a peak | `ts_loop_budget_add_turn_spend_context_tokens_are_a_peak_never_summed` |
+| addTurnSpend: non-finite / negative as zero | `ts_loop_budget_add_turn_spend_non_finite_or_negative_usage_folds_in_as_zero` |
+| addTurnSpend: pure | `ts_loop_budget_add_turn_spend_is_pure` |
+| overBudget: trips at or above cap | `ts_loop_budget_over_budget_trips_at_or_above_a_positive_cap` |
+| overBudget: non-positive cap | `ts_loop_budget_over_budget_non_positive_cap_never_trips` |
+| normalizeBudget: positive, rounds to cents | `ts_loop_budget_normalize_budget_accepts_positive_amount_rounds_to_cents` |
+| normalizeBudget: zero / negative / junk | `ts_loop_budget_normalize_budget_zero_negative_junk_is_zero` (`undefined` becomes NaN) |
+
+### desktop/loop_estimate.test.ts -> tests/loop_estimate.rs
+
+| TS test | Rust test |
+| --- | --- |
+| estimateGoalTokens: scales linearly | `ts_loop_estimate_estimate_goal_tokens_scales_linearly` |
+| estimateGoalTokens: clamps 1..20 | `ts_loop_estimate_estimate_goal_tokens_clamps_to_1_through_20` |
+| formatTokens: compact form | `ts_loop_estimate_format_tokens_compact_human_form` |
+| estimateGoalCost: no cache | `ts_loop_estimate_estimate_goal_cost_no_cache_net_equals_full` |
+| estimateGoalCost: cache discounts input | `ts_loop_estimate_estimate_goal_cost_cache_discounts_input_only` |
+| estimateGoalCost: scales and clamps | `ts_loop_estimate_estimate_goal_cost_scales_with_iterations_and_clamps` |
+| formatUSD: whole cents | `ts_loop_estimate_format_usd_rounds_to_whole_cents` |
+
+### Differential (tests/differential.rs, tests/fixtures/differential.json)
+
+Regenerate from the repo root: `bun native/crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
+
+| Rust public function | Test | Fixture section | Cases |
+| --- | --- | --- | --- |
+| `parse_cron` | `diff_cron_parse` | `cron_parse` | 63 |
+| `next_fire`, `next_fire_from` | `diff_cron_next_fire`, `diff_cron_next_fire_from` | `cron_next` | 77 (UTC, New York, London, Kolkata, Lord Howe incl. DST gaps and repeats) |
+| `fires_between` | `diff_cron_fires_between` | `cron_fires` | 30 |
+| `describe_cron` | `diff_cron_describe` | `cron_describe` | 33 |
+| `parse_goal_verdict` | `diff_goal_verdict` | `goal_verdict` | 72 |
+| `add_turn_spend` | `diff_add_turn_spend` | `budget_add_turn` | 39 |
+| `over_budget` | `diff_over_budget` | `budget_over` | 16 |
+| `normalize_budget` | `diff_normalize_budget` | `budget_normalize` | 22 |
+| `normalize_budget_str` | `diff_normalize_budget_str` | `budget_normalize_str` | 33 |
+| `estimate_goal_tokens` | `diff_estimate_goal_tokens` | `estimate_tokens` | 17 |
+| `estimate_goal_cost` | `diff_estimate_goal_cost` | `estimate_cost` | 19 |
+| `format_usd` | `diff_format_usd` | `format_usd` | 24 |
+| `format_tokens` | `diff_format_tokens` | `format_tokens` | 35 |
+
+`new_loop_spend` and the `*_PER_ITER` consts are covered by `char_loop_budget_new_loop_spend_is_zeroed` and
+`char_loop_estimate_constants`. Known exotic cases deliberately in the fixture so Impl must decide: `\b` is ASCII only
+in JS (`"\u00e9passed"`), `-0` printing in `format_tokens`, `Math.max/min` NaN propagation in the cache rate,
+`String()` of array, object and big-number reasons, `Number(" 2.5 ")` text coercion, nbsp in cron whitespace.
+Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin JS `toLowerCase` and `trim` behavior.
+
+## Behavior notes
+
+- cron: time functions take `&jiff::Zoned`; its time zone stands in for JS local time. `new Date(y,m,d,h,min)` is emulated by `at` (jiff `compatible` disambiguation): a repeated wall time takes the first occurrence, a time in a spring-forward gap shifts forward by the gap (offset before the gap). The 5 x 366 day horizon, the epoch-minute scan, the DST-gap hour jump and the repeated-hour skip are kept as in TS.
+- Parsing quirks kept: `part.split("/")` uses only the first two pieces (`1/2/3` is `1/2`); `5/15` runs 5..hi; `*/5/2` parses as `*/5`; `1-5/0` and `*/0` are rejected; numbers are f64 like JS `Number` (huge digit strings fail the range check, no overflow); JS `\s`/`trim` whitespace set (includes U+FEFF, excludes U+0085) via `js::is_ws`; `*/1` counts as unrestricted, `*/2` does not; `7` becomes `0`.
+- goal_verdict: the regex `\{[^{}]*"done"[\s\S]*?\}` is a hand-written equivalent (`find_json`, first `{` whose brace-free run holds `"done"`, ending at the first `}` after that run). `\b` is ASCII-word based like JS. `String(reason)` is emulated for null/missing (empty), bool, number (JS `Number#toString`), string, array (`join(",")`, null as empty), object (`[object Object]`).
+- loop_budget: `normalize_budget_str` accepts 0x/0o/0b integers like JS `Number()`. `normalize_budget` takes `f64`; the TS `unknown` coercion is a caller concern except strings, via `normalize_budget_str` (trim, empty is 0, decimal/exponent, 0x/0o/0b).
+- loop_estimate: `estimate_goal_tokens(max_iters: f64)` and `estimate_goal_cost` flatten the TS option objects into arguments. NaN `cache_rate` propagates like `Math.min/max`. `format_usd`/`format_tokens` use `js::to_fixed` (ties away from zero, as JS `toFixed`, not Rust's ties-to-even) and `js::round` (`Math.round`).
+
+## Preserved quirks
+
+- `describeCron` on valid-but-odd input returns the trimmed raw expression.
+- An empty `fields.minute` (only reachable by building `CronFields` by hand) returns `None` where JS would yield an Invalid Date.
+
+## Not ported / known gaps
+
+- `parseCron("constructor")` (any `Object.prototype` key) throws TypeError in JS (macro table lookup); Rust returns `None`.
+- JSON differences (serde_json vs JSON.parse) in goal_verdict: serde_json rejects lone-surrogate `\uD800` escapes, numbers overflowing f64 (`1e999`) and nesting deeper than 128 where JS accepts them; these fall to the keyword heuristic. Exact JS `Number` text for integers above 2^53 follows the f64 value.
+- The lone-surrogate cut is untested (not expressible as a Rust `&str` or serde_json fixture).
+- `.slice(0,240)` counts UTF-16 units; when the cut splits a surrogate pair JS keeps a lone surrogate, Rust drops the whole character.
+- `to_fixed`/`number_to_string` use exponent form from 1e21 like JS; Rust `{:e}` shortest digits are assumed to match V8's shortest round-trip digits.
+- JS `toLowerCase` vs Rust `to_lowercase` are assumed equal for the keyword scan (both apply final-sigma rules).
+- `Number("0x...")` above 2^53 in `normalize_budget_str` rounds once per digit step, which may differ from JS rounding.
+- JS `new Date(y,...)` maps years 0..99 to 1900+y; not ported.
+- Non-finite `format_usd` input prints `$NaN`/`$Infinity` as JS does.
+
+## Dependencies
+
+- `jiff` (std, bundled tzdb; no default features): `Zoned` and `TimeZone` for the DST emulation and named zones in tests. Replaces chrono and chrono-tz (RUSTSEC-2026-0543, RUSTSEC-2026-0555, both unmaintained). MIT OR Unlicense.
+- `serde_json` (feature `float_roundtrip`): a normal dependency (the spec listed it dev-only), because `parse_goal_verdict` needs `JSON.parse`; the feature makes number parsing correctly rounded like JS `Number`.

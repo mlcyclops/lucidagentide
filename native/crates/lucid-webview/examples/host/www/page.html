@@ -5,13 +5,16 @@
 const q = new URLSearchParams(location.search), id = q.get("id");
 document.body.style.background = q.get("bg");
 document.getElementById("l").textContent = "view " + id;
-const post = (kind, o) => parent.postMessage(Object.assign({ __lucid: kind, id }, o), "*");
+// The native bridge replaces `parent` and ignores the target; a real parent window gets it only if same-origin.
+const post = (kind, o) => parent.postMessage(Object.assign({ __lucid: kind, id }, o), location.origin);
 let seen = null; try { seen = localStorage.getItem("k"); if (q.get("write")) localStorage.setItem("k", id); } catch (e) { seen = "error:" + e.name; }
 document.getElementById("s").textContent = "storage saw: " + seen;
 post("hello", { storage: seen, js: true });
 requestAnimationFrame(() => requestAnimationFrame(() => post("paint", { t: performance.now() })));
 document.getElementById("i").addEventListener("input", (e) => post("input", { value: e.target.value }));
 addEventListener("message", (e) => {
+  // The host dispatches a MessageEvent itself (empty origin, no source); any other window's message has both.
+  if (e.origin !== "" || e.source !== null) return;
   const d = e.data || {};
   if (d.__lucid !== "probe") return;
   post("probe-got", { echo: d.n });
