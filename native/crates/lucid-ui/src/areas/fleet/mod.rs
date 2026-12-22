@@ -33,7 +33,7 @@ const BOARDS_EVERY: Duration = Duration::from_secs(10);
 #[derive(Debug, Default)]
 struct Inbox {
     /// A status poll that answered `ok`.
-    status: Option<FleetStatus>,
+    status: Option<(FleetStatus, f64)>,
     /// A status poll answered but failed (the fleet is offline).
     status_failed: bool,
     /// A boards read that answered `ok`.
@@ -113,7 +113,7 @@ impl FleetArea {
                     match r.ok().as_deref().and_then(wire::parse_status) {
                         // Arrival order wins: a success clears an older failure not yet landed.
                         Some(st) => {
-                            i.status = Some(st);
+                            i.status = Some((st, now));
                             i.status_failed = false;
                         }
                         None => i.status_failed = true,
@@ -135,7 +135,10 @@ impl FleetArea {
             }
             self.fleet.boards = Some(b);
         }
-        if let Some(st) = i.status.take() {
+        if let Some((mut st, asked)) = i.status.take() {
+            self.fleet
+                .acts
+                .keep_drained(&mut st, asked, self.fleet.last.as_ref());
             self.fleet.last = Some(st);
             self.fleet.offline = false;
         }

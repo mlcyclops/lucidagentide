@@ -44,12 +44,17 @@ fn one_lane(status: &str, queued: &Json) -> String {
 #[derive(Debug)]
 struct FakeEngine {
     status: String,
+    /// Set by a drain: the engine has popped the queue, so the lane reads idle and empty.
+    drained: Mutex<bool>,
     posts: Arc<Mutex<Vec<(String, Json)>>>,
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let body = match (call.method, call.path.as_str()) {
+            (Method::Get, "/api/fleet/status") if *self.drained.lock().expect("lock") => {
+                one_lane("done", &json!([]))
+            }
             (Method::Get, "/api/fleet/status") => self.status.clone(),
             (Method::Get, "/api/fleet/boards") => BOARDS_TWO.to_owned(),
             (Method::Post, path) => {
@@ -61,6 +66,9 @@ impl Engine for FakeEngine {
                     .lock()
                     .expect("lock")
                     .push((path.to_owned(), sent.unwrap_or(Json::Null)));
+                if path == "/api/fleet/drain" {
+                    *self.drained.lock().expect("lock") = true;
+                }
                 match path {
                     "/api/fleet/prompt" | "/api/fleet/drain" | "/api/fleet/retry" => {
                         "{\"type\":\"done\"}\n".to_owned()
@@ -97,6 +105,7 @@ fn harness(theme_id: &str, size: Vec2, status: String) -> Harness<'static, State
         area: fleet::area_at(clock),
         engine: FakeEngine {
             status,
+            drained: Mutex::default(),
             posts: Arc::default(),
         },
         palette,

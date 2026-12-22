@@ -26,9 +26,6 @@ pub(crate) use draw::{card_body, card_tools, header_tools, risk_modal};
 
 /// `LANE_STATUS_ASK`: the Check in card's canned status interject.
 const LANE_STATUS_ASK: &str = "Please give a brief status update: what is finished, what you are doing now, what remains. Then continue.";
-/// After a drain ends, how long (s) a poll may still show the popped head; no second drain fires
-/// in that window. Deliberate: the TS compares each poll's ask time to the drain (P-FLEET.DRAIN1).
-const DRAIN_HOLD: f64 = 5.0;
 
 /// One staged prompt's preview, as the poll reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,8 +131,8 @@ pub(crate) struct Run {
     stage_key: Option<rules::StageKey>,
     /// "Stopping..." on the Stop command button.
     stopping_call: bool,
-    /// ui time before which no drain fires.
-    drain_hold: f64,
+    /// ui time of the last drain (`drainAt`).
+    drain_at: f64,
 }
 
 /// What the card shows open.
@@ -271,7 +268,7 @@ impl Actions {
         let landed =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for l in landed {
-            self.land(l, f, ctx, egui, now);
+            self.land(l, f, ctx, egui);
         }
         let ids: Vec<String> = f
             .last
@@ -666,21 +663,41 @@ impl Actions {
         });
     }
 
+    /// `pollLaneView` (P-FLEET.DRAIN1): a poll asked (ui time `asked`) before a lane's last drain
+    /// still lists the popped head, so that lane keeps its local `queued` and `status`.
+    pub(crate) fn keep_drained(
+        &self,
+        polled: &mut super::wire::FleetStatus,
+        asked: f64,
+        local: Option<&super::wire::FleetStatus>,
+    ) {
+        for lane in &mut polled.lanes {
+            let drained = self.runs.get(&lane.id).is_some_and(|r| asked <= r.drain_at);
+            if let Some(l) = local
+                .and_then(|s| s.lanes.iter().find(|l| l.id == lane.id))
+                .filter(|_| drained)
+            {
+                lane.acts.queued.clone_from(&l.acts.queued);
+                lane.status.clone_from(&l.status);
+                lane.shown.clone_from(&l.shown);
+            }
+        }
+    }
+
     /// `maybeDrain`.
     fn maybe_drain(&mut self, id: &str, f: &mut Fleet, ctx: &AreaCtx<'_>, now: f64) {
         let Some(lane) = lane_mut(f, id) else { return };
         let run = self.runs.entry(id.to_owned()).or_default();
-        if now < run.drain_hold
-            || !rules::lane_drain_ready(rules::Drain {
-                streaming: run.streaming,
-                queued: lane.acts.queued.len(),
-                status: &lane.status,
-                pushing: false,
-            })
-        {
+        if !rules::lane_drain_ready(rules::Drain {
+            streaming: run.streaming,
+            queued: lane.acts.queued.len(),
+            status: &lane.status,
+            pushing: false,
+        }) {
             return;
         }
         let next = lane.acts.queued.remove(0);
+        run.drain_at = now;
         run.streaming = true;
         run.note = Some(format!(
             "Running the next staged prompt: {}",
@@ -697,14 +714,7 @@ impl Actions {
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm per reply kind, each short")]
-    fn land(
-        &mut self,
-        l: Landed,
-        f: &mut Fleet,
-        ctx: &AreaCtx<'_>,
-        egui: &egui::Context,
-        now: f64,
-    ) {
+    fn land(&mut self, l: Landed, f: &mut Fleet, ctx: &AreaCtx<'_>, egui: &egui::Context) {
         let reason = |d: &Option<Json>, dflt: &str| {
             d.as_ref()
                 .and_then(|d| d.get("reason")?.as_str().map(str::to_owned))
@@ -745,7 +755,6 @@ impl Actions {
             Landed::Stream(id, r) => {
                 let run = self.run_of(&id);
                 run.streaming = false;
-                run.drain_hold = now + DRAIN_HOLD;
                 match r {
                     Err(e) => run.note = Some(e),
                     Ok(body) => {
@@ -852,7 +861,20 @@ impl Actions {
                         .and_then(Json::as_str)
                         .unwrap_or("")
                         .to_owned();
-                    self.run_of(&id).draft = text;
+                    if self.run_of(&id).draft.trim().is_empty() {
+                        self.run_of(&id).draft = text;
+                    } else {
+                        // `editStaged`: typed into while the take was in flight, so the item goes
+                        // back on the end of the queue rather than over the draft.
+                        self.post(
+                            ctx,
+                            "/api/fleet/queue",
+                            &json!({ "laneId": id, "text": text, "stageId": rules::new_stage_id() }),
+                            |_reply| Some(Landed::Boards),
+                        );
+                        self.note(&id, "Your composer got a draft first, so the staged prompt went back on the end of the queue.");
+                        f.status_at = None;
+                    }
                 } else {
                     self.note(
                         &id,
