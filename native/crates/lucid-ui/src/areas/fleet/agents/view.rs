@@ -920,7 +920,7 @@ fn add_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
             .pointer_hover_pos()
             .is_some_and(|q| !pop.contains(q) && !anchor.contains(q));
     s.add = Some(add);
-    if done {
+    if done && s.add.as_ref().is_some_and(|a| a.purpose.is_some()) {
         s.finish_add(ui.ctx(), ctx);
     } else if escape || close {
         s.add = None;
