@@ -14,6 +14,7 @@ lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-scene.workspace = true
 egui.workspace = true
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 syntect = { workspace = true, optional = true }

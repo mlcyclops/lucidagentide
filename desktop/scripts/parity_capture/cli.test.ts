@@ -95,8 +95,10 @@ describe("a capture run leaves no process behind", () => {
 });
 
 describe("spawnGroup", () => {
-  testNeeding(["posix", "sh", "sleep"], "a leader that exits by itself takes the rest of its group with it", async () => {
-    const c = spawnGroup("sh", ["-c", "sleep 30 & echo $!"], { stdio: ["ignore", "pipe", "ignore"] });
+  testNeeding(["posix", "sleep"], "a leader that exits by itself takes the rest of its group with it", async () => {
+    // Not `sh -c`: spawnGroup also runs the --cmd argv, and a shell passed to it here makes CodeQL report that argv as shell code.
+    const leader = `const c = require("node:child_process").spawn("sleep", ["30"], { stdio: "ignore" }); process.stdout.write(c.pid + "\\n"); c.unref();`;
+    const c = spawnGroup(process.execPath, ["-e", leader], { stdio: ["ignore", "pipe", "ignore"] });
     const [line] = await once(c.stdout!, "data");
     const grandchild = Number(String(line));
     expect(grandchild).toBeGreaterThan(1);

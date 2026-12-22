@@ -1,0 +1,525 @@
+{
+ "summaries": [
+  {
+   "q": {
+    "type": "choice",
+    "instructions": "pick",
+    "criteria": [
+     [
+      "low",
+      "cheap"
+     ],
+     [
+      "high",
+      null
+     ],
+     [
+      "mid",
+      "m"
+     ]
+    ]
+   },
+   "a": null,
+   "out": {
+    "headline": "no answer",
+    "bars": []
+   }
+  },
+  {
+   "q": {
+    "type": "choice",
+    "instructions": "pick",
+    "criteria": [
+     [
+      "low",
+      "cheap"
+     ],
+     [
+      "high",
+      null
+     ],
+     [
+      "mid",
+      "m"
+     ]
+    ]
+   },
+   "a": {
+    "type": "choice",
+    "choice": "high",
+    "probabilities": [
+     [
+      "high",
+      0.7
+     ],
+     [
+      "low",
+      0.2
+     ],
+     [
+      "extra",
+      0.1
+     ]
+    ],
+    "confidence": 0.64
+   },
+   "out": {
+    "headline": "high",
+    "confidence": 0.64,
+    "bars": [
+     {
+      "label": "low",
+      "p": 0.2
+     },
+     {
+      "label": "high",
+      "p": 0.7
+     },
+     {
+      "label": "mid",
+      "p": 0
+     }
+    ]
+   }
+  },
+  {
+   "q": {
+    "type": "noul",
+    "instructions": "stopped?"
+   },
+   "a": {
+    "type": "choice",
+    "choice": "b",
+    "probabilities": [
+     [
+      "a",
+      0.25
+     ],
+     [
+      "b",
+      0.75
+     ]
+    ],
+    "confidence": 0.5
+   },
+   "out": {
+    "headline": "b",
+    "confidence": 0.5,
+    "bars": [
+     {
+      "label": "a",
+      "p": 0.25
+     },
+     {
+      "label": "b",
+      "p": 0.75
+     }
+    ]
+   }
+  },
+  {
+   "q": {
+    "type": "noul",
+    "instructions": "stopped?"
+   },
+   "a": {
+    "type": "noul",
+    "noul": 0.125
+   },
+   "out": {
+    "headline": "13% yes",
+    "bars": []
+   }
+  },
+  {
+   "q": {
+    "type": "noul",
+    "instructions": "stopped?"
+   },
+   "a": {
+    "type": "noul",
+    "noul": 0.005
+   },
+   "out": {
+    "headline": "1% yes",
+    "bars": []
+   }
+  },
+  {
+   "q": {
+    "type": "noul",
+    "instructions": "stopped?"
+   },
+   "a": {
+    "type": "noul",
+    "noul": 0.994999
+   },
+   "out": {
+    "headline": "99% yes",
+    "bars": []
+   }
+  },
+  {
+   "q": {
+    "type": "score",
+    "instructions": "rate",
+    "criteria": [
+     "none",
+     "some",
+     "lots"
+    ]
+   },
+   "a": {
+    "type": "score",
+    "score": 1.125,
+    "probabilities": [
+     [
+      "0",
+      0.1
+     ],
+     [
+      "1",
+      0.6
+     ],
+     [
+      "2",
+      0.3
+     ]
+    ],
+    "confidence": 0.9
+   },
+   "out": {
+    "headline": "1.13 · some",
+    "confidence": 0.9,
+    "bars": [
+     {
+      "label": "none",
+      "p": 0.1
+     },
+     {
+      "label": "some",
+      "p": 0.6
+     },
+     {
+      "label": "lots",
+      "p": 0.3
+     }
+    ]
+   }
+  },
+  {
+   "q": {
+    "type": "score",
+    "instructions": "rate",
+    "criteria": [
+     "none",
+     "some",
+     "lots"
+    ]
+   },
+   "a": {
+    "type": "score",
+    "score": 1.5,
+    "probabilities": [
+     [
+      "1",
+      0.5
+     ],
+     [
+      "2",
+      0.5
+     ],
+     [
+      "7",
+      0
+     ]
+    ],
+    "confidence": 0.5
+   },
+   "out": {
+    "headline": "1.50 · lots",
+    "confidence": 0.5,
+    "bars": [
+     {
+      "label": "some",
+      "p": 0.5
+     },
+     {
+      "label": "lots",
+      "p": 0.5
+     },
+     {
+      "label": "7",
+      "p": 0
+     }
+    ]
+   }
+  },
+  {
+   "q": {
+    "type": "score",
+    "instructions": "rate",
+    "criteria": [
+     "none",
+     "some",
+     "lots"
+    ]
+   },
+   "a": {
+    "type": "score",
+    "score": 2.6,
+    "probabilities": [
+     [
+      "",
+      0.4
+     ],
+     [
+      "x",
+      0.6
+     ]
+    ],
+    "confidence": 0.1
+   },
+   "out": {
+    "headline": "2.60",
+    "confidence": 0.1,
+    "bars": [
+     {
+      "label": "none",
+      "p": 0.4
+     },
+     {
+      "label": "x",
+      "p": 0.6
+     }
+    ]
+   }
+  },
+  {
+   "q": {
+    "type": "score",
+    "instructions": "rate",
+    "criteria": [
+     "none",
+     "some",
+     "lots"
+    ]
+   },
+   "a": {
+    "type": "score",
+    "score": 0.015,
+    "probabilities": [],
+    "confidence": 1
+   },
+   "out": {
+    "headline": "0.01 · none",
+    "confidence": 1,
+    "bars": []
+   }
+  },
+  {
+   "q": {
+    "type": "choice",
+    "instructions": "pick",
+    "criteria": [
+     [
+      "low",
+      "cheap"
+     ],
+     [
+      "high",
+      null
+     ],
+     [
+      "mid",
+      "m"
+     ]
+    ]
+   },
+   "a": {
+    "type": "score",
+    "score": 0.4999,
+    "probabilities": [
+     [
+      "0",
+      1
+     ]
+    ],
+    "confidence": 1
+   },
+   "out": {
+    "headline": "0.50",
+    "confidence": 1,
+    "bars": [
+     {
+      "label": "0",
+      "p": 1
+     }
+    ]
+   }
+  }
+ ],
+ "labels": [
+  {
+   "r": {
+    "backend": "typesafe",
+    "label": "typesafe/jev-latest",
+    "model": "jev-2"
+   },
+   "out": "Jev (jev-2)"
+  },
+  {
+   "r": {
+    "backend": "typesafe",
+    "label": "typesafe/jev-latest"
+   },
+   "out": "Jev (typesafe/jev-latest)"
+  },
+  {
+   "r": {
+    "backend": "typesafe",
+    "label": "typesafe/jev-latest",
+    "model": ""
+   },
+   "out": "Jev ()"
+  },
+  {
+   "r": {
+    "backend": "text",
+    "label": "anthropic/claude",
+    "provider": "anthropic",
+    "model": "opus"
+   },
+   "out": "anthropic/opus"
+  },
+  {
+   "r": {
+    "backend": "text",
+    "label": "anthropic/claude",
+    "provider": "",
+    "model": "opus"
+   },
+   "out": "anthropic/claude"
+  },
+  {
+   "r": {
+    "backend": "text",
+    "label": "anthropic/claude",
+    "provider": "anthropic",
+    "model": ""
+   },
+   "out": "anthropic/claude"
+  },
+  {
+   "r": {
+    "backend": "text",
+    "label": "local",
+    "provider": "ollama"
+   },
+   "out": "local"
+  }
+ ],
+ "purposes": [
+  {
+   "ids": [
+    "bucket"
+   ],
+   "out": "Auto-thinking effort"
+  },
+  {
+   "ids": [
+    "level"
+   ],
+   "out": "Auto-thinking effort"
+  },
+  {
+   "ids": [
+    "stopped"
+   ],
+   "out": "Unexpected-stop check"
+  },
+  {
+   "ids": [
+    "bucket",
+    "level"
+   ],
+   "out": "Agent judge() call"
+  },
+  {
+   "ids": [
+    "file0",
+    "matches"
+   ],
+   "out": "Git AI staging"
+  },
+  {
+   "ids": [
+    "file12"
+   ],
+   "out": "Git AI staging"
+  },
+  {
+   "ids": [
+    "matches"
+   ],
+   "out": "Git AI staging"
+  },
+  {
+   "ids": [
+    "file"
+   ],
+   "out": "Agent judge() call"
+  },
+  {
+   "ids": [
+    "filex"
+   ],
+   "out": "Agent judge() call"
+  },
+  {
+   "ids": [
+    "file1",
+    "other"
+   ],
+   "out": "Agent judge() call"
+  },
+  {
+   "ids": [],
+   "out": "Agent judge() call"
+  }
+ ],
+ "failures": [
+  {
+   "error": "boom",
+   "out": "Failed: boom. omp tries the next judge in the chain; the next row is that attempt."
+  },
+  {
+   "error": "The operation was aborted",
+   "out": "Timed out: The operation was aborted. A timeout ends this judgment (omp keeps the previous thinking level). A local model that times out more than once is not asked again."
+  },
+  {
+   "error": "Request timed out",
+   "out": "Timed out: Request timed out. A timeout ends this judgment (omp keeps the previous thinking level). A local model that times out more than once is not asked again."
+  },
+  {
+   "error": "timeout after 5s",
+   "out": "Timed out: timeout after 5s. A timeout ends this judgment (omp keeps the previous thinking level). A local model that times out more than once is not asked again."
+  },
+  {
+   "error": "TIMED OUT",
+   "out": "Timed out: TIMED OUT. A timeout ends this judgment (omp keeps the previous thinking level). A local model that times out more than once is not asked again."
+  },
+  {
+   "error": "timedout",
+   "out": "Timed out: timedout. A timeout ends this judgment (omp keeps the previous thinking level). A local model that times out more than once is not asked again."
+  },
+  {
+   "error": "time out",
+   "out": "Timed out: time out. A timeout ends this judgment (omp keeps the previous thinking level). A local model that times out more than once is not asked again."
+  },
+  {
+   "error": "times out",
+   "out": "Failed: times out. omp tries the next judge in the chain; the next row is that attempt."
+  }
+ ]
+}
