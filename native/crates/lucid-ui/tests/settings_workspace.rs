@@ -35,6 +35,9 @@ fn engine() -> FakeEngine {
         .post("/api/workspace", &fx("workspace.json"))
         .post("/api/workspace/recent-remove", &fx("workspace.json"))
         .post("/api/workspace/clone", &fx("clone_ok.json"))
+        .get("/api/vault/list", &fx("vault_list.json"))
+        .post("/api/vault/put", &fx("vault_put.json"))
+        .post("/api/vault/delete", &fx("vault_delete.json"))
         .get("/api/settings", &fx("settings.json"))
         .post("/api/settings", &fx("settings.json"))
         .get("/api/personal", &fx("personal_unlocked.json"))
@@ -188,14 +191,47 @@ fn workspace_recent_chip_opens_and_x_removes() {
     );
 }
 
+// Vault routes: `desktop/vault_routes.ts:113` (list), `:117` (put), `:157` (delete).
 #[test]
-fn workspace_token_save_fails_closed_without_a_vault() {
+fn workspace_token_saves_to_the_vault_and_clones_with_it() {
     let mut h = open("workspace", engine());
+    assert!(h.query_by_role_and_label(Role::Button, "Remove").is_none());
     click(&mut h, "Save");
     assert_eq!(toasts(&h)[0].0, "Enter a token");
+    assert_eq!(h.state().engine.calls_to("/api/vault/put").len(), 0);
+    typ(&mut h, "Git access token", "ghp_SAVED");
+    click(&mut h, "Save");
+    let b = body(&h, "/api/vault/put");
+    assert_eq!(
+        (b["ref"].as_str(), b["kind"].as_str(), b["value"].as_str()),
+        (Some("git_pat"), Some("apikey"), Some("ghp_SAVED"))
+    );
+    assert_eq!(toasts(&h)[0].0, "Git token saved");
+    assert_eq!(
+        field(&h, "Git access token")
+            .value()
+            .unwrap_or_default()
+            .len(),
+        0
+    );
+    typ(&mut h, "Clone a git repo", "github.com/acme/private");
+    click(&mut h, "Clone");
+    assert_eq!(body(&h, "/api/workspace/clone")["pat"], "ghp_SAVED");
+}
+
+#[test]
+fn workspace_token_save_failure_and_remove() {
+    let e = engine()
+        .get("/api/vault/list", &fx("vault_list_saved.json"))
+        .fail(Method::Post, "/api/vault/put", "the secret was not stored");
+    let mut h = open("workspace", e);
+    h.get_by_label_contains("A token is saved in the OS-encrypted vault");
     typ(&mut h, "Git access token", "ghp_X");
     click(&mut h, "Save");
-    assert_eq!(toasts(&h)[0].0, "Vault is desktop-only");
+    assert_eq!(toasts(&h)[0].0, "Couldn't save token");
+    click(&mut h, "Remove");
+    assert_eq!(body(&h, "/api/vault/delete")["ref"], "git_pat");
+    assert_eq!(toasts(&h)[0].0, "Git token removed");
 }
 
 // ---------------------------------------------------------------- Profile

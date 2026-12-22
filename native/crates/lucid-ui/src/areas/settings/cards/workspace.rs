@@ -6,8 +6,9 @@
 //! Engine routes: `GET/POST /api/workspace`, `POST /api/workspace/clone`,
 //! `POST /api/workspace/recent-remove`, `POST /api/fs/pickfolder` (`desktop/dev.ts`).
 //!
-//! The git token is only ever passed inline to a clone, like the original's field value. Saving it
-//! to the OS vault (`credStore`, main process) is not ported, so the card has no Save or Remove.
+//! The git token is saved as `git_pat` through the engine vault's UI routes (`GET /api/vault/list`,
+//! `POST /api/vault/put`, `POST /api/vault/delete`, `desktop/vault_routes.ts:113-170`), where the
+//! original calls the main process (`credStore`/`credList`/`credDelete`).
 
 use egui::{RichText, Ui};
 use lucid_ui_kit::widgets::{
@@ -15,7 +16,7 @@ use lucid_ui_kit::widgets::{
 };
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, arr, b, ready, s};
+use super::super::fetch::{Call, Fetch, Load, arr, b, ready, s};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -86,8 +87,15 @@ struct Workspace {
     info: Fetch,
     path: String,
     clone_url: String,
-    /// The git token, used inline for a clone; never echoed (masked field) and never stored.
+    /// The git token field; masked, cleared once saved.
     pat: String,
+    /// `sessionGitPat`: a token saved this session, still passed inline to a clone.
+    session_pat: String,
+    /// `GET /api/vault/list`, for whether `git_pat` is saved.
+    vault: Fetch,
+    /// Save or Remove of `git_pat`; `Some(true)` is a save.
+    vault_call: Call,
+    vault_save: bool,
     call: Call,
     act: Act,
     /// The folder an Open was asked for, named in the toast when the reply has no name.
@@ -101,6 +109,10 @@ impl Default for Workspace {
             path: String::new(),
             clone_url: String::new(),
             pat: String::new(),
+            session_pat: String::new(),
+            vault: Fetch::new("/api/vault/list"),
+            vault_call: Call::default(),
+            vault_save: false,
             call: Call::default(),
             act: Act::None,
             asked: String::new(),
@@ -109,6 +121,64 @@ impl Default for Workspace {
 }
 
 impl Workspace {
+    /// Whether the vault holds `git_pat` (`state.creds.some(c => c.ref === "git_pat")`).
+    fn pat_saved(&mut self, ctx: &AreaCtx<'_>) -> bool {
+        match self.vault.poll(ctx) {
+            Load::Ready(v) => arr(data(v), "entries")
+                .iter()
+                .any(|e| s(e, "ref") == GIT_PAT),
+            _ => false,
+        }
+    }
+
+    /// `saveGitPat` / `clearGitPat` replies; only a confirmed write changes anything.
+    fn vault_landed(&mut self, ctx: &AreaCtx<'_>, r: &Result<Value, String>) {
+        let why = |r: &Result<Value, String>| match r {
+            Ok(v) => match s(v, "error") {
+                "" => "The engine did not confirm it.".to_owned(),
+                e => e.to_owned(),
+            },
+            Err(e) => e.clone(),
+        };
+        let confirmed = r.as_ref().is_ok_and(|v| b(v, "ok"));
+        if self.vault_save {
+            if confirmed {
+                self.pat.trim().clone_into(&mut self.session_pat);
+                self.pat.clear();
+                ctx.toast(
+                    ToastOpts::new(
+                        "Git token saved",
+                        "Stored encrypted. Private-repo clones will use it now and in future sessions.",
+                    )
+                    .tone(ToastTone::Ok)
+                    .timeout(4000.0),
+                );
+            } else {
+                ctx.toast(
+                    ToastOpts::new("Couldn't save token", why(r))
+                        .tone(ToastTone::Danger)
+                        .timeout(5000.0),
+                );
+            }
+        } else if confirmed && r.as_ref().is_ok_and(|v| b(data(v), "deleted")) {
+            self.session_pat.clear();
+            ctx.toast(
+                ToastOpts::new(
+                    "Git token removed",
+                    "Private-repo clones will need a token again.",
+                )
+                .timeout(3000.0),
+            );
+        } else {
+            ctx.toast(
+                ToastOpts::new("Git token not removed", why(r))
+                    .tone(ToastTone::Danger)
+                    .timeout(6000.0),
+            );
+        }
+        self.vault.reload(ctx);
+    }
+
     /// `applyWorkspace`: switch folders, telling the user the agent restarts.
     fn open(&mut self, ctx: &AreaCtx<'_>, path: &str) {
         ctx.toast(
@@ -200,6 +270,10 @@ impl Card for Workspace {
         if let Some(r) = self.call.poll() {
             self.landed(ctx, r);
         }
+        if let Some(r) = self.vault_call.poll() {
+            self.vault_landed(ctx, &r);
+        }
+        let saved = self.pat_saved(ctx);
         ui.spacing_mut().item_spacing.y = 8.0;
         let busy = self.call.busy();
         let Self {
@@ -267,14 +341,20 @@ impl Card for Workspace {
                     if button(ui, "Save").clicked() {
                         todo = Some(Todo::SavePat);
                     }
+                    if saved && button(ui, "Remove").clicked() {
+                        todo = Some(Todo::ClearPat);
+                    }
                 },
             );
         });
         ui.label(
-            RichText::new(
+            RichText::new(if saved {
+                "A token is saved in the OS-encrypted vault - used only to clone private repos, \
+                 never sent to the agent."
+            } else {
                 "Optional. A GitHub/GitLab personal access token for private-repo clones. Stored \
-                 in the OS-encrypted vault; never sent to the agent.",
-            )
+                 in the OS-encrypted vault; never sent to the agent."
+            })
             .weak(),
         );
 
@@ -332,7 +412,10 @@ impl Workspace {
                         .timeout(2500.0),
                 );
                 let url = self.clone_url.trim();
-                let pat = self.pat.trim();
+                let pat = match self.pat.trim() {
+                    "" => self.session_pat.as_str(),
+                    p => p,
+                };
                 let body = if pat.is_empty() {
                     json!({ "url": url })
                 } else {
@@ -342,8 +425,6 @@ impl Workspace {
                 self.call.send(ctx, post("/api/workspace/clone", &body));
             }
             Todo::Clone => {}
-            // `saveGitPat` without a vault bridge (`credStore` is the main process, not ported):
-            // fail closed exactly like the original's browser build; the token stays for Clone.
             Todo::SavePat if self.pat.trim().is_empty() => ctx.toast(
                 ToastOpts::new(
                     "Enter a token",
@@ -352,13 +433,17 @@ impl Workspace {
                 .tone(ToastTone::Warn)
                 .timeout(3000.0),
             ),
-            Todo::SavePat => ctx.toast(
-                ToastOpts::new(
-                    "Vault is desktop-only",
-                    "Open the LUCID desktop app to store the token securely.",
-                )
-                .tone(ToastTone::Danger),
-            ),
+            // `saveGitPat` through the engine vault's UI route (`desktop/vault_routes.ts:117`).
+            Todo::SavePat => {
+                self.vault_save = true;
+                let body = json!({ "ref": GIT_PAT, "kind": "apikey", "value": self.pat.trim(), "label": "Git personal access token" });
+                self.vault_call.send(ctx, post("/api/vault/put", &body));
+            }
+            Todo::ClearPat => {
+                self.vault_save = false;
+                self.vault_call
+                    .send(ctx, post("/api/vault/delete", &json!({ "ref": GIT_PAT })));
+            }
             Todo::Forget(p) => {
                 self.act = Act::Forget;
                 self.call.send(
@@ -378,4 +463,8 @@ enum Todo {
     Clone,
     Forget(String),
     SavePat,
+    ClearPat,
 }
+
+/// The vault ref of the host-agnostic git token (ADR-0216, `desktop/git_url.ts:81`).
+const GIT_PAT: &str = "git_pat";
