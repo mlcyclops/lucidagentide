@@ -36,9 +36,9 @@ function fail(msg) {
 
 if (!existsSync(appBin)) fail(`app binary not found: ${appBin} (build desktop/release/linux-unpacked or set PARITY_APP_CMD)`);
 
-const work = mkdtempSync(path.join(tmpdir(), "parity-bench1-"));
+const work = mkdtempSync(path.join(process.env.PARITY_BENCH_TMP || tmpdir(), "parity-bench1-"));
 const out = path.join(work, "result.json");
-const work2 = mkdtempSync(path.join(tmpdir(), "parity-bench1-int-"));
+const work2 = mkdtempSync(path.join(process.env.PARITY_BENCH_TMP || tmpdir(), "parity-bench1-int-"));
 
 // Ownership of a process: it descended from the bench process we spawned (seen while it ran, identified by pid AND
 // /proc start time so a recycled pid never matches), or its cmdline holds our own work dir. The app binary path alone
