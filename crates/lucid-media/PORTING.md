@@ -272,7 +272,7 @@ Differential: whisperBinarySpec 12 (JSON of the tagged enum equals the TS object
 Behavior notes and kept quirks:
 - Lookup key is the string `${platform}-${arch}`; exact, case-sensitive.
 - Shared lib = `/\.(so|dylib)(\.[0-9]+)*$/` or endsWith `.dll` (case-sensitive). `libwhisper*` / `libggml*` prefixes accept any such lib, including `libwhisper.dll` (kept). `ggml*.dll` via `/^ggml.*\.dll$/`. `.so` alone is a lib but matches no prefix.
-- The pin table is literal data, so `ts_` tests on it are red only through the `todo!()` lookup fn.
+- The pin table is literal data; `ts_` tests on it pass against the implemented lookup fn.
 
 Not ported: nothing (pure). New deps: none.
 
@@ -365,7 +365,7 @@ Differential: resolveWhistleDir 12 (`exists` encoded as a list of present paths)
 Behavior notes and kept quirks:
 - Candidate order env, bundled (`join(resourcesPath, "whistle")`), staged. Empty strings for env / resourcesPath / stagedDir are falsy and skipped. The env and staged dirs are returned as given (not normalized), the bundled one is normalized by `join`; existence probes use `join(dir, name)` (normalized) and stop at the first missing file per candidate.
 - `join_path` must match Node posix `path.join` (Linux host). On Windows Node would use `\`; not ported, posix only.
-- Hash compare lowercases the input only (spec hash assumed lowercase). Reason slices are 12 UTF-16 code units in TS; Rust should slice by chars (differential has a non-ASCII hash case).
+- Hash compare lowercases the input only (spec hash assumed lowercase). Reason slices are 12 UTF-16 code units in TS; Rust slices 12 chars, not UTF-16 units: a deliberate deviation, identical for hex hashes and different only for astral input (differential has a non-ASCII hash case).
 - Size compare is on byte length.
 
 Not ported: nothing (pure). New deps: none.
@@ -524,7 +524,7 @@ Behavior notes:
 - Module state becomes a `WhisperRuntime` value with interior mutability (`Mutex`), methods take `&self`. Tests read `whisper_install_state()` from inside the injected `download`/`spawn` closures, so the implementation must never hold the lock while calling a dep or a `WhisperProc` closure. Each test owns a fresh runtime; this replaces the TS `afterEach(stopWhisper)` reset.
 - TS cycle (runtime imports `DownloadResult`/`ResolvedBin` types from manager, manager imports `WhisperProc` from runtime) is kept as is: each type stays in its TS home module and the two Rust modules `use` each other.
 - `start_whisper` order: resolve bin, plan, set install state (starting/1 when present, else downloading/0), download, stop a previous proc, probe the port; when occupied: `reap_port`, sleep 300, probe again, adopt if still up; else spawn, sleep 300, then up to 60 rounds of (failure check, health, sleep 500). `char_whisper_runtime_unhealthy_timeout_reason_and_probe_count` pins 61 probes and 61 sleeps.
-- `should_autostart_whisper` hostname check follows WHATWG URL parsing (`new URL(..).hostname`): `http://127.1` and `http://0x7f.0.0.1` normalize to 127.0.0.1 (true), `http://[::1]` keeps its brackets (true), `localhost:9000` parses with scheme `localhost:` and empty host (false), `http://localhost.:9000` is not loopback (false), an unparseable url (`not a url`, `/relative/path`) counts as unset (true), surrounding spaces are trimmed. The `url` crate (WHATWG) is the expected impl dependency; no dep is added by the Test phase.
+- `should_autostart_whisper` hostname check follows WHATWG URL parsing (`new URL(..).hostname`): `http://127.1` and `http://0x7f.0.0.1` normalize to 127.0.0.1 (true), `http://[::1]` keeps its brackets (true), `localhost:9000` parses with scheme `localhost:` and empty host (false), `http://localhost.:9000` is not loopback (false), an unparseable url (`not a url`, `/relative/path`) counts as unset (true), surrounding spaces are trimmed. Impl hand wrote the parser instead of adding the `url` crate (see Implementation notes); non-ASCII host IDNA is a deliberate deviation (below).
 - Differential: `whisperStatus` (12 cases) and `removeWhisperModel` (11) on a fresh module with injected fake deps, `shouldAutostartWhisper` (24), `whisperModelFiles` (1, zero-argument). The generator deletes `LUCID_WHISPER_PORT` before a dynamic import so `port` is always 9111.
 
 Kept quirks:
@@ -722,3 +722,9 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 - `kill()`: SIGTERM via `kill(2)` declared in an `unsafe extern "C"` block (std links libc; no new dep), only while `try_wait` says the child is still running, so the pid cannot be a recycled one. Non unix uses `Child::kill`. Never panics.
 - Stderr: raw bytes bounded to 8192 (always more than 2000 UTF-16 units), decoded lossily when failure is read, last 2000 UTF-16 units kept (`slice(-2000)`), a surrogate pair cut in half is dropped whole, then JS `trim()`. Invalid UTF-8 split across reads decodes as U+FFFD per bad byte (Node's streaming decoder may differ on malformed input).
 
+
+## Kept deviations and open review items
+
+- `looks_like_whisper_model`: `Math.max(1e6, NaN)` is NaN in JS (accepts any size), `f64::max` ignores NaN in Rust (fail-closed). Unreachable: catalog sizes are never NaN.
+- `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
+- Open review should-fix items (not blocking, left for the human reviewers): replace the hand-written URL parser with the `url` crate; share the duplicated `join` and `slice_utf16` between creator_jobs and creator_library; basename check on ledger `file` fields in creator_library (same unchecked join as TS); model weights are not hash-pinned (same as TS).
