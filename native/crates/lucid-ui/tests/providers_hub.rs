@@ -12,18 +12,18 @@ use std::sync::{Arc, Mutex};
 use egui::Vec2;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
-use lucid_ui::areas::providers::ProvidersArea;
 use lucid_ui::areas::providers::auth::{AuthStatus, ProviderAuth};
 use lucid_ui::areas::providers::hub::{
     HubOpts, HubSection, build_hub_sections, configured_provider_count, credentialed_provider_ids,
     provider_configured,
 };
+use lucid_ui::areas::providers::hub_ui::HubUi;
 use lucid_ui::areas::providers::relogin::{
     human_model_id, login_choices, provider_short_name, relogin_copy, relogin_targets,
 };
 use lucid_ui::areas::providers::{hub_signin, hub_ui};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, NoEngine, Requests,
+    AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, NoEngine, Requests,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme;
@@ -303,7 +303,7 @@ impl Engine for FakeEngine {
 }
 
 struct Rig {
-    area: ProvidersArea,
+    area: HubUi,
     engine: Box<dyn Engine>,
     requests: Requests,
     theme: &'static str,
@@ -311,7 +311,7 @@ struct Rig {
 
 fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harness<'static, Rig> {
     let rig = Rig {
-        area: ProvidersArea::new(),
+        area: HubUi::new(),
         engine,
         requests: Requests::default(),
         theme: theme_id,

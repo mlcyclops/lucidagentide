@@ -10,7 +10,7 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 
 ## Chain
 
-### PR1 `port/ui-providers`: Provider Hub and re-login (this PR)
+### PR1 `port/ui-providers`: Provider Hub and re-login
 
 46 rows: RUNTIME-286, SETTINGS-001, SETTINGS-002, SETTINGS-009, SETTINGS-023, SETTINGS-027, SETTINGS-037, SETTINGS-060, SETTINGS-063, SETTINGS-064, SETTINGS-066, SETTINGS-067, SETTINGS-096, SETTINGS-097, SETTINGS-266, SETTINGS-269, SETTINGS-540, SETTINGS-544, SETTINGS-545, SETTINGS-548, SETTINGS-549, SETTINGS-550, SETTINGS-551, SETTINGS-552, SETTINGS-553, SETTINGS-554, SETTINGS-555, SETTINGS-556, SETTINGS-557, SETTINGS-558, SETTINGS-562, SETTINGS-053, SETTINGS-055, SETTINGS-061, SETTINGS-080, SETTINGS-081, SETTINGS-082, SETTINGS-083, SETTINGS-084, SETTINGS-085, SETTINGS-087, SETTINGS-088, SETTINGS-089, SETTINGS-090, SETTINGS-091, SETTINGS-092.
 
@@ -32,23 +32,79 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 
 ## Notes
 
-- Engine replies and request bodies use `serde_json`. Links leave the app only through `AreaCtx::open_external`, which refuses anything but http(s) with a host (the `navigation_policy.ts` rule).
-- The area shows what the engine decided (sign-in state, gating, `signInCopy`); it never stores a credential. A key
-  typed into a tile is posted to `/api/auth/key` and the field is cleared.
+- Engine replies and request bodies use `serde_json`. Links leave the app only through `AreaCtx::open_external`,
+  which refuses anything but http(s) with a host (the `navigation_policy.ts` rule).
+- The area shows what the engine decided (sign-in state, gating, `signInCopy`, lockdown routing); it never stores a
+  credential. A typed key is posted and its field cleared at once.
+- Status words below: done (a Rust test covers it, named), logic (the pure function is ported and golden-tested; the
+  drawing belongs to the area named), partial, left (with the reason).
 
-## Quirks kept
+## PR1 Provider Hub and re-login: row status
 
-- `relogin_copy` with zero targets still builds "Log in to  again" (empty list), as relogin.ts does.
-- `upgradedFrom` of "" counts as absent (JS truthiness), so no update sentence.
-- The hub's Esc closes the open tile only; in app.ts Esc closes the whole hub modal. Here the hub is the area, not a modal (brief).
-- Reveal toasts "Type ACKNOWLEDGE" when the text does not match, though the button is disabled then, as app.ts.
+| ID | Status | Test or reason |
+|---|---|---|
+| RUNTIME-286 | done | providers_accounts_block_switch_add_rename_remove |
+| SETTINGS-001 | done | providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, providers_asksage_note_and_usage |
+| SETTINGS-002 | done | providers_hub_lucid_*, providers_golden_hub |
+| SETTINGS-009 | done | providers_copilot_domain_box_posts_prompt_answer |
+| SETTINGS-023 | done | providers_card_badges_and_extra_fields_post_and_clear, providers_fields_evidence |
+| SETTINGS-027 | done | providers_ack_gate_reveals_only_on_exact_word |
+| SETTINGS-037 | done | providers_card_badges_and_extra_fields_post_and_clear; status_badges unit test (snapshot_reads_and_words_match_app_ts) |
+| SETTINGS-053 | left | Login from the titlebar notice or picker opening the hub at one card (focusId) is a shell/picker entry point |
+| SETTINGS-055 | done | providers_sign_in_poll_toasts_connected_then_failure (persistent toast, no OK button) |
+| SETTINGS-060 | done | engine-side activation; the hub takes the snapshot on landing (same poll test) |
+| SETTINGS-061 | done | providers_sign_in_poll_toasts_connected_then_failure (window-visible re-check not ported) |
+| SETTINGS-063 | done | providers_sign_out_all_confirms_then_posts |
+| SETTINGS-064 | done | providers_sign_out_all_confirms_then_posts, providers_sign_out_all_evidence |
+| SETTINGS-066 | done | providers_accounts_block_switch_add_rename_remove, providers_accounts_evidence |
+| SETTINGS-067 | logic | account_pill unit test; the pill is drawn on the Settings Providers accordion (Settings area) |
+| SETTINGS-080 | done | engine-side memory; the hub reads `relogin` (providers_golden_relogin) |
+| SETTINGS-081 | done | engine-side detection; providers_golden_relogin |
+| SETTINGS-082 | logic | relogin_copy golden (providers_golden_relogin); the callout is drawn by the shell |
+| SETTINGS-083 | logic | relogin_copy golden; the callout is drawn by the shell |
+| SETTINGS-084 | left | callout buttons, Esc and focus return belong to the shell titlebar |
+| SETTINGS-085 | left | model pill dot belongs to the shell titlebar |
+| SETTINGS-087 | logic | login_choices golden; the picker Login row is PR2 |
+| SETTINGS-088 | left | Login tooltip lives in the picker (PR2) |
+| SETTINGS-089 | done | providers_golden_relogin (provider_short_name) |
+| SETTINGS-090 | done | providers_golden_relogin (human_model_id) |
+| SETTINGS-091 | left | putting the displaced model back needs chosen-model routes and toast actions; not ported in the poll |
+| SETTINGS-092 | done | engine-side forgetting; the hub posts logout, logout-all and account remove (tests above) |
+| SETTINGS-096 | done | providers_asksage_note_and_usage |
+| SETTINGS-097 | done | providers_asksage_note_and_usage, providers_asksage_evidence |
+| SETTINGS-266 | left | Providers card mount in Settings (Settings area) |
+| SETTINGS-269 | done | providers_ack_gate_reveals_only_on_exact_word (the Settings toasts belong to Settings) |
+| SETTINGS-540 | left | the "No response from..." card is drawn in chat |
+| SETTINGS-544 | done | providers_hub_lucid_* (an area here, not a modal) |
+| SETTINGS-545 | left | the entry button is on the Settings Providers card |
+| SETTINGS-548 | left | first-run modal is shell |
+| SETTINGS-549 | done | providers_onboarding_opens_guided_setup |
+| SETTINGS-550 | done | providers_hub_lucid_* |
+| SETTINGS-551 | done | providers_hub_lucid_* |
+| SETTINGS-552 | done | providers_ack_gate_reveals_only_on_exact_word, providers_ack_post_failure_stays_locked |
+| SETTINGS-553 | done | providers_ack_gate_reveals_only_on_exact_word |
+| SETTINGS-554 | done | providers_ack_gate_reveals_only_on_exact_word, providers_golden_hub |
+| SETTINGS-555 | done | providers_golden_hub (tile_badge gets the real account count) |
+| SETTINGS-556 | done | providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes, providers_risk_gated_sign_in_uses_engine_copy, providers_device_code_connect_posts_device_id_and_shows_code_box, providers_risk_gated_evidence |
+| SETTINGS-557 | done | accordion, accounts, connect, risk-gated, device-code, Copilot and fields tests |
+| SETTINGS-558 | done | providers_empty_open_section_says_none_available |
+| SETTINGS-562 | logic | configured_provider_count golden (providers_golden_hub); the picker row is PR2 |
 
-## Deliberate differences
+### Provider Hub and re-login: quirks kept
 
-- No onboarding header ("New here?" guided setup), quota notice or "Local & self-hosted" section: out of PR1 scope.
-- No P-ACCT.1 accounts: `tile_badge` takes `n_accounts`, the UI passes 0, so "N accounts" badges never show yet.
-- The tile accordion shows only OAuth Connect / Log out and the primary key (Save, Clear); extra provider fields, device-code and risk-gated sign-in (Antigravity) are not ported. Connect posts `{oauthId}` without `acceptRisk`.
-- After Connect the hub refetches `/api/auth` once when the reply lands; app.ts also polls (`pollOauthThenRefresh`).
-- Badge: plain "CONNECTED" with no check icon (the font has no U+2714); chevron is ASCII ">" / "v".
-- A failed GET of `/api/thirdparty-ack` sets the gate locked silently; only a failed Reveal / Re-lock POST toasts (app.ts reads both as `!!null`, false).
-- OAuth Connect opens the reply's `url` only through the `externalHttpUrl` rule (http/https, a host, no user info); anything else shows the no-url toast with the broker's first 160 chars of `output`.
+- "Signed out of all providers" toasts even when the POST failed (bridge `post()` swallows the failure).
+- The add-account key field and the card key field share the env var as accessible name, as their aria-labels do in app.ts.
+- Copilot posts `promptAnswer: ""` for a blank domain (github.com), as app.ts does.
+- `Math.round` halves round up; ported as `(x + 0.5).floor()`.
+
+### Provider Hub and re-login: deliberate differences
+
+- The kit toast has no buttons, so confirms are inline: Sign out of all (Sign out of all / Cancel) and account removal (OK / Cancel, for `confirm()`).
+- Rename is an inline Name field, not the promptText dialog.
+- "Guided setup: choose a provider" opens AreaId::Onboarding, not the openGuide preview.
+- The AskSage note and usage bar show in the hub AskSage card; in Electron they sit on the Settings gateway card.
+- The poll judges against the hub's last snapshot instead of a fresh baseline fetch (ponytail shortcut; upgrade path: fetch /api/auth and /api/accounts before posting /api/auth/oauth). No window-visible re-check, no config refresh, no displaced-model restore.
+- Esc closes, in order: an open rename or remove question, an open sign-in box, the sign-out confirm, then the tile.
+- Rename and Remove are labelled text buttons (the kit has no pen or trash glyph); accessible names match app.ts.
+- Card status badges are plain uppercase text, no check icon (the font has no U+2714).
+- Extra fields are named by their env var for screen readers (app.ts: a `<label for>` with the human label plus an env tooltip); the visible label is the human one.
