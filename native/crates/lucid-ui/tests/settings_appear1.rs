@@ -14,7 +14,16 @@ use egui::accesskit::Toggled;
 use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
-use support::{FakeEngine, NARROW, WIDE, evidence, fixture, harness, panel, show_card};
+use support::{FakeEngine, NARROW, WIDE, evidence_card, fixture, harness, panel, show_card};
+
+/// 2026-12-21 (Christmas is live), as a day number; the Theme card reads it as today.
+const DEC_21_2026: i64 = 20_808;
+
+fn set_today(h: &mut egui_kittest::Harness<'_, support::St>, day: i64) {
+    h.ctx
+        .data_mut(|d| d.insert_temp(egui::Id::unique("lucid.settings.today"), day));
+    h.run();
+}
 
 fn engine() -> FakeEngine {
     FakeEngine::default()
@@ -36,7 +45,7 @@ fn open(
         }
         show_card(a, "appearance", sec);
     });
-    h.run();
+    set_today(&mut h, DEC_21_2026);
     h
 }
 
@@ -164,11 +173,90 @@ fn working_status_defaults_and_toggles() {
     );
 }
 
+#[test]
+fn special_themes_status_pin_and_theme_pick_turns_off() {
+    let mut h = open(lucid_dark(), WIDE, "theme", engine());
+    let today = "Today: Christmas (Dec 1 - 26). Turn this on to switch to it.";
+    assert!(h.query_by_label(today).is_some());
+    let auto = "Change with U.S. holidays and events";
+    h.get_by_label(auto).scroll_to_me();
+    h.run();
+    h.get_by_label(auto).click();
+    h.run();
+    assert!(h.query_by_label("Today: Christmas (Dec 1 - 26)").is_some());
+    h.get_by_label("Choose a special theme").click();
+    h.run();
+    h.get_by_label("Halloween").scroll_to_me();
+    h.run();
+    h.get_by_label("Halloween").click();
+    h.run();
+    assert!(
+        h.query_by_label("Thanksgiving").is_none(),
+        "menu folds after a pick"
+    );
+    h.get_by_label("Lucid Light").scroll_to_me();
+    h.run();
+    h.get_by_label("Lucid Light").click();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].title, "Halloween theme turned off");
+    // Christmas is live, so the calendar switch went off too (seasonPrefsAfterThemePick).
+    assert!(h.query_by_label(today).is_some());
+}
+
+#[test]
+fn special_themes_listbox_keys_and_backdrop_selects() {
+    let mut h = open(lucid_dark(), WIDE, "theme", engine());
+    h.get_by_label("Choose a special theme").scroll_to_me();
+    h.run();
+    h.get_by_label("Choose a special theme").click();
+    h.run();
+    assert!(h.get_by_label("None").is_focused());
+    assert!(h.query_by_label("Christmas").is_some());
+    h.key_press(egui::Key::ArrowDown);
+    h.run();
+    assert!(h.get_by_label("New Year's").is_focused());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("Christmas").is_none());
+    h.get_by_label("Backdrop").scroll_to_me();
+    h.run();
+    h.get_by_label("Backdrop").click();
+    h.run();
+    h.get_by_label("Snowy night").scroll_to_me();
+    h.run();
+    h.get_by_label("Snowy night").click();
+    h.run();
+    assert_eq!(
+        h.get_by_label("Backdrop").value().as_deref(),
+        Some("Snowy night")
+    );
+    h.get_by_label("Show it").click();
+    h.run();
+    h.get_by_label("Behind every chat").click();
+    h.run();
+    assert_eq!(
+        h.get_by_label("Show it").value().as_deref(),
+        Some("Behind every chat")
+    );
+}
+
 fn snap(row: &str, sec: &'static str, name: &str, p: &'static Palette, size: Vec2) {
     let pn = if p.dark { "dark" } else { "light" };
     let sn = if size == WIDE { "wide" } else { "narrow" };
+    let title = match sec {
+        "theme" => "Theme",
+        "appearance" => "Chat background",
+        "chatScroll" => "Chat scrolling",
+        _ => "Working status",
+    };
     let mut h = open(p, size, sec, engine());
-    evidence(&mut h, &format!("{row}-{name}-lucid-{pn}-{sn}-after"));
+    evidence_card(
+        &mut h,
+        title,
+        &format!("{row}-{name}-lucid-{pn}-{sn}-after"),
+    );
 }
 
 macro_rules! snaps {
@@ -194,4 +282,32 @@ snaps! {
     snap_status_light_wide: "SETTINGS-367", "workingStatus", "working-status", lucid_light, WIDE;
     snap_status_dark_narrow: "SETTINGS-367", "workingStatus", "working-status", lucid_dark, NARROW;
     snap_status_light_narrow: "SETTINGS-367", "workingStatus", "working-status", lucid_light, NARROW;
+}
+
+/// The Special themes block scrolled into view with its listbox open.
+fn snap_seasons(p: &'static Palette, size: Vec2) {
+    let pn = if p.dark { "dark" } else { "light" };
+    let sn = if size == WIDE { "wide" } else { "narrow" };
+    let mut h = open(p, size, "theme", engine());
+    h.get_by_label("Choose a special theme").scroll_to_me();
+    h.run();
+    h.get_by_label("Choose a special theme").click();
+    h.run();
+    h.get_by_label("Christmas").scroll_to_me();
+    h.run();
+    evidence_card(
+        &mut h,
+        "Theme",
+        &format!("SETTINGS-360-special-themes-lucid-{pn}-{sn}-after"),
+    );
+}
+
+#[test]
+fn snap_seasons_dark_wide() {
+    snap_seasons(lucid_dark(), WIDE);
+}
+
+#[test]
+fn snap_seasons_light_narrow() {
+    snap_seasons(lucid_light(), NARROW);
 }
