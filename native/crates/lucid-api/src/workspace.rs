@@ -527,6 +527,22 @@ fn encode(s: &str) -> String {
     out
 }
 
+/// The path and query that serve a local file as a preview document (`previewServeUrl`), relative to the
+/// engine origin. The token travels as `t` because an iframe `src` cannot set a header; it is omitted when
+/// empty. `nonce` makes every load a fresh navigation (the renderer passes the time in base 36) and is
+/// appended as given.
+#[must_use]
+pub fn preview_serve_url(path: &str, token: &str, nonce: &str) -> String {
+    let mut url = format!("/api/preview/serve?path={}", encode(path));
+    if !token.is_empty() {
+        url.push_str("&t=");
+        url.push_str(&encode(token));
+    }
+    url.push_str("&v=");
+    url.push_str(nonce);
+    url
+}
+
 impl Client {
     /// `GET /api/dev`: developer-mode state.
     ///
@@ -538,11 +554,12 @@ impl Client {
     }
 
     /// `POST /api/dev`: turn developer mode on or off. The engine respawns its agent child on a real change.
+    /// It answers with its whole `GuiSettings`, which the renderer leaves untyped, so it is passed through.
     ///
     /// # Errors
     ///
     /// As [`Client::post_data`].
-    pub async fn set_developer_mode(&self, enabled: Toggle) -> Result<Option<DevView>, ApiError> {
+    pub async fn set_developer_mode(&self, enabled: Toggle) -> Result<Option<Value>, ApiError> {
         self.post_data("/api/dev", &json!({ "enabled": enabled.is_on() }))
             .await
     }
@@ -748,14 +765,12 @@ impl Client {
     ///
     /// As [`Client::get_data`].
     pub async fn preview_probe(&self, path: &str) -> Result<bool, ApiError> {
-        Ok(self
-            .preview_probe_info(path, Toggle::Off)
-            .await?
-            .is_some_and(|p| p.resolves))
+        Ok(self.preview_probe_info(path, Toggle::Off).await?.resolves)
     }
 
     /// `GET /api/preview/probe?path=[&remote=1]`: as [`Client::preview_probe`], with the reason and the
     /// loopback status. `remote` asks a loopback dev server too; anything else is refused by the engine.
+    /// A missing answer reads as not resolving, with `error` saying the engine did not answer.
     ///
     /// # Errors
     ///
@@ -764,10 +779,18 @@ impl Client {
         &self,
         path: &str,
         remote: Toggle,
-    ) -> Result<Option<PreviewProbeInfo>, ApiError> {
+    ) -> Result<PreviewProbeInfo, ApiError> {
         let remote = if remote.is_on() { "&remote=1" } else { "" };
-        self.get_data(&format!("/api/preview/probe?path={}{remote}", encode(path)))
-            .await
+        let got = self
+            .get_data(&format!("/api/preview/probe?path={}{remote}", encode(path)))
+            .await?;
+        Ok(got.unwrap_or_else(|| PreviewProbeInfo {
+            resolves: false,
+            kind: None,
+            bytes: None,
+            status: None,
+            error: Some("the engine did not answer".to_owned()),
+        }))
     }
 
     /// `POST /api/preview/image`: save a PNG, JPEG, WebP or GIF data URL as a preview page. The engine

@@ -13,7 +13,7 @@ mod support;
 use lucid_api::Client;
 use lucid_api::workspace::{
     AgentsInitResult, GithubVia, PickFolderOpts, RepoChoiceSource, RepoSource, Toggle,
-    WorkspacePurpose,
+    WorkspacePurpose, preview_serve_url,
 };
 use serde_json::{Value, json};
 use support::{Reply, Server};
@@ -220,8 +220,7 @@ async fn preview_probe_info_sends_remote_only_when_asked() {
     let info = c
         .preview_probe_info("http://localhost:3000", Toggle::On)
         .await
-        .expect("ok")
-        .expect("data");
+        .expect("ok");
     assert!(!info.resolves);
     assert_eq!(info.status, Some(404));
     assert!(!c.preview_probe("/tmp/x.html").await.expect("ok"));
@@ -230,6 +229,46 @@ async fn preview_probe_info_sends_remote_only_when_asked() {
         1
     );
     assert_eq!(s.count("/api/preview/probe?path=%2Ftmp%2Fx.html"), 1);
+}
+
+#[tokio::test]
+async fn preview_probe_info_reports_a_missing_answer() {
+    let s = Server::start(|_| Reply::Json(500, json!({ "ok": false, "error": "boom" }))).await;
+    let c = client(&s);
+    let info = c.preview_probe_info("/x", Toggle::Off).await.expect("ok");
+    assert!(!info.resolves);
+    assert_eq!(info.error.as_deref(), Some("the engine did not answer"));
+    assert!(!c.preview_probe("/x").await.expect("ok"));
+}
+
+#[test]
+fn preview_serve_url_encodes_and_omits_an_empty_token() {
+    assert_eq!(
+        preview_serve_url("/a b&c.html", "t/+=", "lz4"),
+        "/api/preview/serve?path=%2Fa%20b%26c.html&t=t%2F%2B%3D&v=lz4"
+    );
+    assert_eq!(
+        preview_serve_url("/x", "", "1"),
+        "/api/preview/serve?path=%2Fx&v=1"
+    );
+}
+
+#[tokio::test]
+async fn set_developer_mode_passes_the_settings_through() {
+    let settings = json!({ "developerMode": true, "lastModel": "m", "providers": {} });
+    let answer = settings.clone();
+    let s = Server::start(move |_| Reply::Json(200, json!({ "ok": true, "data": answer }))).await;
+    let got = client(&s).set_developer_mode(Toggle::On).await.expect("ok");
+    assert_eq!(got, Some(settings));
+    assert_eq!(s.bodies("/api/dev")[0], json!({ "enabled": true }));
+}
+
+#[tokio::test]
+async fn release_cleanup_ack_posts_and_reads_the_flag() {
+    let s = Server::start(|_| Reply::Json(200, json!({ "ok": true, "data": false }))).await;
+    let got = client(&s).release_cleanup_ack().await.expect("ok");
+    assert_eq!(got, Some(false));
+    assert_eq!(s.bodies("/api/release-cleanup/ack")[0], json!({}));
 }
 
 #[tokio::test]
