@@ -60,10 +60,14 @@ impl SkillView {
 }
 
 /// A non-negative whole count from a JSON number (a finding count is never negative or fractional).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::as_conversions,
+    reason = "clamped to the u32 range first; NaN casts to 0"
+)]
 fn js_count(n: f64) -> u32 {
-    let n = n.clamp(0.0, f64::from(u32::MAX)).trunc();
-    // In range and whole after the clamp, so the conversion cannot fail.
-    format!("{n}").parse().unwrap_or(0)
+    n.clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
 /// One directory row, bundled or discovered (`SkillDirRow`).
