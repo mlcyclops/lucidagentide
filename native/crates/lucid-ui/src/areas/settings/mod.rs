@@ -352,6 +352,9 @@ impl Area for SettingsArea {
         // Just opened: focus goes to the active nav item, as `openSettings` does.
         if self.last_pass.is_none_or(|last| pass > last + 1) {
             self.focus_nav = true;
+            // Every open re-reads the engine, as `renderSettings` + `hydrateSettings` do: cards
+            // are rebuilt, so no tile keeps the state of an earlier visit (a vault custody change).
+            self.cards.clear();
         }
         self.last_pass = Some(pass);
         // Esc in the focused search box with text in it clears the search first; the shell's
