@@ -94,13 +94,7 @@ pub(crate) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, st: &mut State<'_>) -> Vec<Ac
         }
         load => {
             if let Load::Failed(why) = load {
-                ui.label(
-                    RichText::new(format!("Could not load skills: {why}")).color(tok(
-                        ctx,
-                        "amber",
-                        Color32::YELLOW,
-                    )),
-                );
+                ui.label(RichText::new(why.as_str()).color(tok(ctx, "amber", Color32::YELLOW)));
             }
             directory(ui, ctx, st.rows, &mut acts);
         }
@@ -244,7 +238,14 @@ fn row(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, r: &SkillDirRow, acts: &mut Vec
                             ui.add(Label::new(RichText::new(&r.name).strong()).truncate());
                         });
                         trust_pill(ui, ctx, r.trust);
-                        ui.label(RichText::new(&r.invocation).code());
+                        ui.scope(|ui| {
+                            ui.set_max_width(ui.available_width() * 0.4);
+                            ui.add(
+                                Label::new(RichText::new(&r.invocation).code())
+                                    .truncate()
+                                    .show_tooltip_when_elided(true),
+                            );
+                        });
                         let ready = readiness_checklist(&r.name, &r.description, r.trust, None);
                         let ok = ready.iter().filter(|x| x.ok).count();
                         let tip: Vec<String> = ready

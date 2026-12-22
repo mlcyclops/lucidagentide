@@ -16,7 +16,7 @@ mod json;
 mod view;
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
@@ -35,10 +35,12 @@ pub fn area() -> Box<dyn Area> {
 /// A reply landed by an engine callback, read on a later frame.
 #[derive(Debug)]
 enum Msg {
-    Saved(Result<(), String>),
+    /// A native override save: the body sent, the toggle it carries (rolled back on refusal), and
+    /// the outcome.
+    Saved(String, Option<Toggle>, Result<(), String>),
     Skills(Result<Option<Value>, EngineError>),
     BuildInfo(Option<Value>),
-    Inspect(Option<Value>),
+    Inspect(String, Option<Value>),
     Rescan(String, Option<Value>),
     Remove(String, Option<Value>),
     Analyze(Option<Value>),
@@ -46,6 +48,9 @@ enum Msg {
 }
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
+
+/// A toggle waiting on its save: `(key, trust, previous)`.
+type Toggle = (String, Trust, Switch);
 
 /// Where the directory list stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -198,8 +203,6 @@ pub struct SkillsArea {
     overrides: Overrides,
     /// `native_body` of the overrides the engine last accepted (`syncedNativeOverrides`).
     synced: Option<String>,
-    /// A toggle in flight: `(key, trust, previous)`, rolled back if the save fails.
-    toggling: Option<(String, Trust, Switch)>,
     flavor: Flavor,
     inspect: Option<Inspect>,
     studio: Option<Studio>,
@@ -223,10 +226,7 @@ impl SkillsArea {
         ctx.engine().call(
             call,
             Box::new(move |r| {
-                inbox
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(wrap(r));
+                inbox.lock().expect("inbox lock poisoned").push(wrap(r));
             }),
         );
     }
@@ -239,18 +239,21 @@ impl SkillsArea {
         } else {
             Load::Cold
         };
-        self.sync_then_list(ctx);
+        self.sync_then_list(ctx, None);
     }
 
-    fn sync_then_list(&mut self, ctx: &AreaCtx<'_>) {
+    /// `syncNativeSkillOverrides` then the list. A toggle rides only on a real save: when nothing
+    /// changed for the engine there is nothing to roll back.
+    fn sync_then_list(&mut self, ctx: &AreaCtx<'_>, toggle: Option<Toggle>) {
         let body = self.overrides.native_body();
         if self.synced.as_deref() == Some(body.as_str()) {
             self.send(ctx, EngineCall::get("/api/skills"), |r| {
                 Msg::Skills(r.map(|b| json::envelope_data(&b)))
             });
         } else {
-            self.send(ctx, EngineCall::post("/api/skills", body), |r| {
-                Msg::Saved(save_result(r))
+            let sent = body.clone();
+            self.send(ctx, EngineCall::post("/api/skills", body), move |r| {
+                Msg::Saved(sent, toggle, save_result(r))
             });
         }
     }
@@ -265,15 +268,14 @@ impl SkillsArea {
 
     fn on_msg(&mut self, msg: Msg, ctx: &AreaCtx<'_>) {
         match msg {
-            Msg::Saved(Ok(())) => {
-                self.synced = Some(self.overrides.native_body());
-                self.toggling = None;
+            Msg::Saved(sent, _, Ok(())) => {
+                self.synced = Some(sent);
                 self.send(ctx, EngineCall::get("/api/skills"), |r| {
                     Msg::Skills(r.map(|b| json::envelope_data(&b)))
                 });
             }
-            Msg::Saved(Err(why)) => {
-                if let Some((key, trust, previous)) = self.toggling.take() {
+            Msg::Saved(_, toggle, Err(why)) => {
+                if let Some((key, trust, previous)) = toggle {
                     self.overrides.switch(&key, trust, previous);
                     self.recompose();
                     ctx.toast(
@@ -295,7 +297,7 @@ impl SkillsArea {
                         self.load = Load::Ready;
                     }
                     Err(e) => {
-                        self.load = Load::Failed(e.to_string());
+                        self.load = Load::Failed(format!("Could not load skills: {e}"));
                     }
                 }
                 self.recompose();
@@ -316,8 +318,11 @@ impl SkillsArea {
                     self.recompose();
                 }
             }
-            Msg::Inspect(v) => {
-                if let Some(Inspect::Loading(name)) = &self.inspect {
+            Msg::Inspect(asked, v) => {
+                // A reply for a modal that was closed and reopened on another skill is dropped.
+                if let Some(Inspect::Loading(name)) = &self.inspect
+                    && *name == asked
+                {
                     self.inspect = Some(Inspect::Shown(InspectView::from_value(name, v.as_ref())));
                 }
             }
@@ -386,7 +391,6 @@ impl SkillsArea {
             let reason = v
                 .and_then(|v| v.get("reason"))
                 .and_then(Value::as_str)
-                .filter(|r| !r.is_empty())
                 .unwrap_or("flagged by the scanner - not saved.")
                 .to_owned();
             ctx.toast(
@@ -405,9 +409,8 @@ impl SkillsArea {
                 let (key, trust) = (r.key.clone(), r.trust);
                 let previous = self.overrides.state(&key, trust);
                 self.overrides.switch(&key, trust, previous.flip());
-                self.toggling = Some((key, trust, previous));
                 self.recompose();
-                self.sync_then_list(ctx);
+                self.sync_then_list(ctx, Some((key, trust, previous)));
             }
             Act::Inspect(i) => self.open_inspect(i, ctx),
             Act::Rescan(i) => {
@@ -484,8 +487,8 @@ impl SkillsArea {
         } else {
             let name = r.name.clone();
             self.inspect = Some(Inspect::Loading(name.clone()));
-            self.send(ctx, name_call("/api/skills/inspect", &name), |r| {
-                Msg::Inspect(data_of(r))
+            self.send(ctx, name_call("/api/skills/inspect", &name), move |r| {
+                Msg::Inspect(name, data_of(r))
             });
         }
     }
@@ -631,8 +634,7 @@ impl Area for SkillsArea {
         // A reply can start the next call (save, then list), and a fake or local engine may answer
         // at once: drain until nothing new landed.
         loop {
-            let msgs =
-                std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
+            let msgs = std::mem::take(&mut *self.inbox.lock().expect("inbox lock poisoned"));
             if msgs.is_empty() {
                 break;
             }

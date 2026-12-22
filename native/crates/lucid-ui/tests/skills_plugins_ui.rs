@@ -495,10 +495,9 @@ fn engine_down_is_honest() {
     let mut h = rig(e, "lucid-dark", TALL);
     h.run();
     assert!(
-        h.query_by_label_contains("Could not load skills: engine call failed")
-            .is_some()
-            || h.query_by_label_contains("Skill settings not saved")
-                .is_some()
+        h.query_by_label("Skill settings not saved: no fixture for /api/skills")
+            .is_some(),
+        "the refused open-path save is named once"
     );
     assert!(
         h.query_by_label("Inspect code-review").is_some(),
@@ -646,4 +645,75 @@ fn evidence_studio_dark_wide() {
 #[test]
 fn evidence_studio_light_narrow() {
     modal_evidence("PLUGINS-443", "lucid-light", NARROW, "lucid-light-narrow");
+}
+
+#[test]
+fn list_failure_says_so_once() {
+    let e = FakeEngine::default();
+    e.on(Method::Post, "/api/skills", reply!("save_ok.json"));
+    let mut h = rig(e, "lucid-dark", TALL);
+    h.run();
+    assert!(
+        h.query_by_label("Could not load skills: engine call failed: no fixture for /api/skills")
+            .is_some(),
+        "one prefix, then the engine error"
+    );
+}
+
+#[test]
+fn a_local_toggle_is_never_rolled_back_by_another_save() {
+    let e = FakeEngine::standard();
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    h.run();
+    // The bundled toggle saves nothing, so a later refused save cannot undo it.
+    h.get_by_label("On: code-review").click();
+    h.run();
+    e.set(Method::Post, "/api/skills", reply!("save_busy.json"));
+    h.get_by_label("On: vendor/ship-it~2").click();
+    h.run();
+    assert!(
+        h.query_by_label("Off: code-review").is_some(),
+        "the bundled toggle stays off"
+    );
+    assert!(
+        h.query_by_label("On: vendor/ship-it~2").is_some(),
+        "only the refused toggle rolls back"
+    );
+}
+
+#[test]
+fn a_stale_inspect_reply_is_dropped() {
+    let e = FakeEngine::standard();
+    e.on(
+        Method::Post,
+        "/api/skills/inspect",
+        reply!("inspect_ok.json"),
+    );
+    e.on(
+        Method::Post,
+        "/api/skills/inspect",
+        reply!("inspect_fail.json"),
+    );
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    h.run();
+    e.hold();
+    h.get_by_label("Inspect release-notes").click();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    h.get_by_label("Inspect local-notes").click();
+    h.run();
+    // The first reply (release-notes' body) lands after the modal moved on to local-notes.
+    e.release();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Ignore previous instructions")
+            .is_none(),
+        "release-notes' body never shows under local-notes"
+    );
+    assert!(
+        h.query_by_label("Could not inspect “local-notes”: skill not found.")
+            .is_some(),
+        "local-notes' own answer shows"
+    );
 }
