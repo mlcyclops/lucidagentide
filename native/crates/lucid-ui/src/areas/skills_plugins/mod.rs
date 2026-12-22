@@ -14,6 +14,8 @@ pub mod catalog;
 pub mod dir;
 pub mod gov;
 mod json;
+pub mod market;
+pub mod restore;
 mod view;
 
 use std::fmt::Write as _;
