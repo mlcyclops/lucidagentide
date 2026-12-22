@@ -21,6 +21,7 @@ use lucid_ui::areas::providers::hub::{
 use lucid_ui::areas::providers::relogin::{
     human_model_id, login_choices, provider_short_name, relogin_copy, relogin_targets,
 };
+use lucid_ui::areas::providers::{hub_signin, hub_ui};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, NoEngine, Requests,
 };
@@ -210,9 +211,13 @@ enum Mode {
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
     mode: Mode,
-    auth: String,
+    auth: Arc<Mutex<String>>,
     acked: Arc<Mutex<bool>>,
     oauth_url: &'static str,
+    /// The `/api/accounts` snapshot; mutations answer with it.
+    accounts: Arc<Mutex<Value>>,
+    /// `/api/asksage` `configured`.
+    asksage: bool,
 }
 
 impl FakeEngine {
@@ -220,10 +225,16 @@ impl FakeEngine {
         Self {
             calls: Arc::default(),
             mode,
-            auth: SAMPLE.to_string(),
+            auth: Arc::new(Mutex::new(SAMPLE.to_string())),
             acked: Arc::default(),
             oauth_url: "https://accounts.example.com/oauth",
+            accounts: Arc::new(Mutex::new(json!({}))),
+            asksage: false,
         }
+    }
+
+    fn set_auth(&self, text: String) {
+        *self.auth.lock().expect("auth lock") = text;
     }
 
     fn posts(&self, path: &str) -> Vec<String> {
@@ -248,7 +259,26 @@ impl Engine for FakeEngine {
         match (self.mode, path.as_str()) {
             (Mode::Fail, _) => reply(fail()),
             (Mode::AckPostFails, "/api/thirdparty-ack") if post => reply(fail()),
-            (_, "/api/auth") => reply(Ok(self.auth.clone())),
+            (_, "/api/auth") => reply(Ok(self.auth.lock().expect("auth lock").clone())),
+            (_, p) if p.starts_with("/api/accounts") => {
+                let snap = self.accounts.lock().expect("accounts lock").clone();
+                reply(Ok(json!({ "ok": true, "data": snap }).to_string()));
+            }
+            (_, "/api/asksage") => reply(Ok(
+                json!({ "ok": true, "data": { "configured": self.asksage } }).to_string(),
+            )),
+            (_, "/api/asksage/tokens") => reply(Ok(json!({
+                "ok": true, "data": { "used": 600, "remaining": 400, "limit": 1000 }
+            })
+            .to_string())),
+            (_, p) if p.starts_with("/api/auth/login-warning") => reply(Ok(json!({
+                "ok": true,
+                "data": { "required": true, "warning": "WARNING FROM OMP", "source": "omp" }
+            })
+            .to_string())),
+            (_, "/api/auth/oauth-code") => reply(Ok(
+                json!({ "ok": true, "data": { "sent": true } }).to_string(),
+            )),
             (_, "/api/thirdparty-ack") => {
                 let mut acked = self.acked.lock().expect("ack lock");
                 if post {
@@ -260,7 +290,7 @@ impl Engine for FakeEngine {
                 )));
             }
             (_, "/api/auth/oauth") => reply(Ok(format!(
-                r#"{{"ok":true,"data":{{"url":"{}"}}}}"#,
+                r#"{{"ok":true,"data":{{"started":true,"url":"{}"}}}}"#,
                 self.oauth_url
             ))),
             _ => reply(Ok(r#"{"ok":true}"#.to_string())),
@@ -412,14 +442,20 @@ fn providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes() {
     h.get_by_label("OpenAI \u{b7} ChatGPT").click();
     h.run();
     assert!(
-        h.query_by_label(field).is_some(),
+        h.query_all_by_label(field).last().is_some(),
         "tile click opens its accordion"
     );
     let report = audit_harness(&h);
     assert!(report.is_clean(), "accordion: {report:?}");
-    h.get_by_label(field).click();
+    h.query_all_by_label(field)
+        .last()
+        .expect("key field")
+        .click();
     h.run();
-    h.get_by_label(field).type_text("sk-test-1234");
+    h.query_all_by_label(field)
+        .last()
+        .expect("key field")
+        .type_text("sk-test-1234");
     h.run();
     h.get_by_label("Save").click();
     h.run();
@@ -428,7 +464,12 @@ fn providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes() {
     assert_eq!(posts.len(), 1, "one key post");
     assert!(posts[0].contains("sk-test-1234"), "body carries the key");
     assert!(posts[0].contains("OPENAI_API_KEY"), "body names the env");
-    let shown = h.get_by_label(field).value().unwrap_or_default();
+    let shown = h
+        .query_all_by_label(field)
+        .last()
+        .expect("key field")
+        .value()
+        .unwrap_or_default();
     assert!(!shown.contains("sk-test"), "field cleared after posting");
     h.key_press(egui::Key::Escape);
     h.run();
@@ -493,8 +534,8 @@ fn type_ack(h: &mut Harness<'static, Rig>) {
 
 #[test]
 fn providers_empty_open_section_says_none_available() {
-    let mut engine = FakeEngine::new(Mode::Ok);
-    engine.auth = SAMPLE.replace(r#""others": ["#, r#""others": [], "unused": ["#);
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(SAMPLE.replace(r#""others": ["#, r#""others": [], "unused": ["#));
     *engine.acked.lock().expect("ack lock") = true;
     let h = harness("lucid-dark", WIDE, Box::new(engine));
     assert!(
@@ -559,5 +600,429 @@ fn providers_ack_post_failure_stays_locked() {
             .iter()
             .any(|t| t.title.contains("Couldn't change the acknowledgment")),
         "failure is told: {toasts:?}"
+    );
+}
+
+const SIGNIN: &str = include_str!("../../../fixtures/lucid-ui/providers/signin.json");
+
+#[test]
+fn providers_golden_oauth_failure_hint() {
+    for c in items(field(&parse(SIGNIN), "oauthFailureHint")) {
+        let msg = text(field(c, "message"));
+        assert_eq!(
+            lucid_ui::areas::providers::hub_signin::oauth_failure_hint(msg),
+            text(field(c, "hint")),
+            "{msg}"
+        );
+    }
+}
+
+/// Audits the frame and writes the four evidence captures of one screen.
+fn evidence_set(row: &str, setup: impl Fn(&mut Harness<'static, Rig>), engine: &FakeEngine) {
+    let mut results = egui_kittest::SnapshotResults::new();
+    for (theme_id, size, tag) in [
+        ("lucid-dark", WIDE, "lucid-dark-wide"),
+        ("lucid-dark", NARROW, "lucid-dark-narrow"),
+        ("lucid-light", WIDE, "lucid-light-wide"),
+        ("lucid-light", NARROW, "lucid-light-narrow"),
+    ] {
+        let mut h = harness(theme_id, size, Box::new(engine.clone()));
+        let h = &mut h;
+        setup(h);
+        let report = audit_harness(h);
+        assert!(report.is_clean(), "{row} {tag}: {report:?}");
+        h.snapshot_options(
+            format!("{row}-after-{tag}"),
+            &SnapshotOptions::new().output_path(evidence_dir()),
+        );
+        results.extend_harness(h);
+    }
+    results.unwrap();
+}
+
+fn two_accounts() -> Value {
+    json!({ "anthropic": [
+        { "id": "oauth:a@x.com", "name": "Work", "kind": "oauth", "active": true, "identity": "a@x.com", "removable": true },
+        { "id": "oauth:b@x.com", "name": "Home", "kind": "oauth", "active": false, "identity": "b@x.com", "parked": true, "removable": true }
+    ] })
+}
+
+fn open_claude(h: &mut Harness<'static, Rig>) {
+    h.get_by_label("Anthropic \u{b7} Claude").click();
+    h.run();
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk through the four account actions"
+)]
+fn providers_accounts_block_switch_add_rename_remove() {
+    let engine = FakeEngine::new(Mode::Ok);
+    *engine.accounts.lock().expect("accounts lock") = two_accounts();
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    open_claude(&mut h);
+    assert!(
+        h.query_by_label("Work \u{b7} a@x.com").is_some(),
+        "row name and identity"
+    );
+    assert!(h.query_by_label("PARKED").is_some(), "parked badge");
+    assert!(
+        h.query_by_label("Disconnect all").is_some(),
+        "two OAuth accounts: Disconnect all"
+    );
+    assert!(h.query_by_label("Add another account").is_some());
+
+    // Switch: the engine answers with the new snapshot; the toast names the new active account.
+    let mut switched = two_accounts();
+    switched["anthropic"][0]["active"] = json!(false);
+    switched["anthropic"][1]["active"] = json!(true);
+    *engine.accounts.lock().expect("accounts lock") = switched;
+    h.get_by_label("Switch to this account").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        engine.posts("/api/accounts/switch"),
+        vec![r#"{"accountId":"oauth:b@x.com","providerId":"anthropic"}"#.to_string()]
+    );
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts.iter().any(|t| t.title == "Switched to Home"),
+        "{toasts:?}"
+    );
+
+    // Add needs both fields; the key leaves the field once posted.
+    h.get_by_label("Add account").click();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts.iter().any(|t| t.title == "Name and key required"),
+        "{toasts:?}"
+    );
+    h.get_by_label("Account name").click();
+    h.run();
+    h.get_by_label("Account name").type_text("Team");
+    h.run();
+    let key = h
+        .query_all_by_label("ANTHROPIC_API_KEY")
+        .next()
+        .expect("add key field");
+    key.click();
+    h.run();
+    h.query_all_by_label("ANTHROPIC_API_KEY")
+        .next()
+        .expect("add key field")
+        .type_text("sk-ant-9");
+    h.run();
+    h.get_by_label("Add account").click();
+    h.run();
+    h.run();
+    let adds = engine.posts("/api/accounts/add");
+    assert_eq!(
+        adds,
+        vec![r#"{"key":"sk-ant-9","name":"Team","providerId":"anthropic"}"#.to_string()]
+    );
+    let shown = h
+        .query_all_by_label("ANTHROPIC_API_KEY")
+        .next()
+        .and_then(|n| n.value())
+        .unwrap_or_default();
+    assert!(!shown.contains("sk-ant"), "add key cleared");
+
+    // Rename opens an inline Name field; Esc cancels it, Save posts it.
+    h.query_all_by_label("Rename this account")
+        .next()
+        .expect("rename")
+        .click();
+    h.run();
+    assert!(h.query_by_label("Name").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        h.query_by_label("Name").is_none(),
+        "Esc closes the rename first"
+    );
+    assert!(
+        h.query_by_label("Work \u{b7} a@x.com").is_some(),
+        "tile stays open"
+    );
+    h.query_all_by_label("Rename this account")
+        .next()
+        .expect("rename")
+        .click();
+    h.run();
+    h.get_by_label("Name").click();
+    h.run();
+    h.get_by_label("Name").type_text(" 2");
+    h.run();
+    h.query_all_by_label("Save")
+        .next()
+        .expect("rename Save")
+        .click();
+    h.run();
+    h.run();
+    assert_eq!(engine.posts("/api/accounts/rename").len(), 1);
+    assert!(engine.posts("/api/accounts/rename")[0].contains(r#""accountId":"oauth:a@x.com""#));
+
+    // Remove asks first.
+    h.query_all_by_label("Remove this account")
+        .next()
+        .expect("remove")
+        .click();
+    h.run();
+    assert!(
+        h.query_by_label("Disconnect this account from omp: remove \"Work\"?")
+            .is_some()
+    );
+    h.get_by_label("OK").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        engine.posts("/api/accounts/remove"),
+        vec![r#"{"accountId":"oauth:a@x.com","providerId":"anthropic"}"#.to_string()]
+    );
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "accounts: {report:?}");
+}
+
+#[test]
+fn providers_accounts_evidence() {
+    let engine = FakeEngine::new(Mode::Ok);
+    *engine.accounts.lock().expect("accounts lock") = two_accounts();
+    evidence_set("SETTINGS-066-hub-accounts", open_claude, &engine);
+}
+
+#[test]
+fn providers_sign_out_all_confirms_then_posts() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Sign out of all providers").click();
+    h.run();
+    assert!(
+        h.query_by_label("Sign out of all providers?").is_some(),
+        "asks first"
+    );
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(h.query_by_label("Sign out of all providers?").is_none());
+    assert!(
+        engine.posts("/api/auth/logout-all").is_empty(),
+        "Cancel posts nothing"
+    );
+    h.get_by_label("Sign out of all providers").click();
+    h.run();
+    h.get_by_label("Sign out of all").click();
+    h.run();
+    h.run();
+    assert_eq!(engine.posts("/api/auth/logout-all"), vec!["{}".to_string()]);
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t.title == "Signed out of all providers"),
+        "{toasts:?}"
+    );
+}
+
+#[test]
+fn providers_sign_out_all_evidence() {
+    let engine = FakeEngine::new(Mode::Ok);
+    evidence_set(
+        "SETTINGS-064-hub-sign-out-all",
+        |h| {
+            h.get_by_label("Sign out of all providers").click();
+            h.run();
+        },
+        &engine,
+    );
+}
+
+fn open_asksage(h: &mut Harness<'static, Rig>) {
+    h.get_by_label("AskSage").click();
+    h.run();
+    h.run();
+}
+
+#[test]
+fn providers_asksage_note_and_usage() {
+    let mut h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
+    open_asksage(&mut h);
+    assert!(
+        h.query_by_label(hub_signin::ASKSAGE_ADD_KEY).is_some(),
+        "no key: add-key note"
+    );
+    assert!(
+        h.query_by_label("AskSage Monthly Token Usage").is_none(),
+        "no bar without a key"
+    );
+    let mut engine = FakeEngine::new(Mode::Ok);
+    engine.asksage = true;
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    open_asksage(&mut h);
+    assert!(h.query_by_label(hub_signin::ASKSAGE_ACTIVE).is_some());
+    assert!(h.query_by_label("600 / 1.0k").is_some());
+    assert!(h.query_by_label("60% used \u{b7} 400 left").is_some());
+}
+
+#[test]
+fn providers_asksage_evidence() {
+    let mut engine = FakeEngine::new(Mode::Ok);
+    engine.asksage = true;
+    evidence_set("SETTINGS-097-hub-asksage-usage", open_asksage, &engine);
+}
+
+/// The sample plus a risk-gated card carrying the engine's AI Ultra copy (`auth_status.ts`).
+fn gated_auth() -> String {
+    let mut v = parse(SAMPLE);
+    let copy = json!({
+        "button": "Sign in with Google (AI Ultra)",
+        "title": "Read this before you connect your Google AI Ultra plan",
+        "accept": "I understand: personal account, not for confidential code",
+        "proceed": "Continue to Google sign-in",
+        "starting": "Starting Google's sign-in for your AI Ultra plan\u{2026}",
+        "paste": "Google's sign-in page opened. Choose the personal Google account that has AI Ultra and select Connect. The card usually connects on its own when the page finishes; if the page shows a code or ends on an address that does not load, paste it below.",
+        "waiting": "Code sent. Waiting for Google to finish. This card updates on its own once you are connected."
+    });
+    let p = json!({ "id": "google-ultra", "name": "Google \u{b7} AI Ultra", "env": "", "oauthId": "google-ultra",
+        "canOauth": true, "oauthActive": false, "keySet": false, "riskGated": true, "signInCopy": copy });
+    v["data"]["majors"].as_array_mut().expect("majors").push(p);
+    v.to_string()
+}
+
+fn open_ultra(h: &mut Harness<'static, Rig>) {
+    h.get_by_label("Google \u{b7} AI Ultra").click();
+    h.run();
+    h.get_by_label("Sign in with Google (AI Ultra)").click();
+    h.run();
+    h.run();
+}
+
+#[test]
+fn providers_risk_gated_sign_in_uses_engine_copy() {
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(gated_auth());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    open_ultra(&mut h);
+    assert!(
+        engine.posts("/api/auth/oauth").is_empty(),
+        "nothing starts before acceptance"
+    );
+    assert!(
+        h.query_by_label("Read this before you connect your Google AI Ultra plan")
+            .is_some()
+    );
+    assert!(
+        h.query_by_label("WARNING FROM OMP").is_some(),
+        "the engine's warning"
+    );
+    assert!(
+        h.get_by_label("Continue to Google sign-in")
+            .accesskit_node()
+            .is_disabled()
+    );
+    h.get_by_label("I understand: personal account, not for confidential code")
+        .click();
+    h.run();
+    h.get_by_label("Continue to Google sign-in").click();
+    let urls = opened_urls(&mut h, 4);
+    assert_eq!(
+        engine.posts("/api/auth/oauth"),
+        vec![r#"{"acceptRisk":true,"oauthId":"google-ultra"}"#.to_string()]
+    );
+    assert_eq!(urls, vec!["https://accounts.example.com/oauth".to_string()]);
+    let field = "Paste the authorization code or callback address";
+    h.get_by_label("Submit").click();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts.iter().any(|t| t.title == "Nothing to send"),
+        "{toasts:?}"
+    );
+    h.get_by_label(field).click();
+    h.run();
+    h.get_by_label(field).type_text("4/abc");
+    h.run();
+    h.get_by_label("Submit").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        engine.posts("/api/auth/oauth-code"),
+        vec![r#"{"code":"4/abc","oauthId":"google-ultra"}"#.to_string()]
+    );
+    assert!(
+        h.query_by_label_contains("Code sent. Waiting for Google to finish.")
+            .is_some()
+    );
+}
+
+#[test]
+fn providers_risk_gated_evidence() {
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(gated_auth());
+    evidence_set("SETTINGS-556-hub-risk-gated", open_ultra, &engine);
+}
+
+#[test]
+fn providers_sign_in_poll_toasts_connected_then_failure() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Google \u{b7} Gemini").click();
+    h.run();
+    h.get_by_label("Connect via OAuth").click();
+    h.run();
+    h.state().requests.take_toasts();
+    for _ in 0..12 {
+        h.step();
+    }
+    assert!(h.state().requests.take_toasts().is_empty(), "still waiting");
+    engine.set_auth(SAMPLE.replace(
+        r#""oauthId": "google-gemini-cli", "canOauth": true, "oauthActive": false"#,
+        r#""oauthId": "google-gemini-cli", "canOauth": true, "oauthActive": true"#,
+    ));
+    for _ in 0..12 {
+        h.step();
+    }
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t.title == "Connected - models updated"
+                && t.desc == "Google \u{b7} Gemini is ready in the model picker."),
+        "{toasts:?}"
+    );
+
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Google \u{b7} Gemini").click();
+    h.run();
+    h.get_by_label("Connect via OAuth").click();
+    h.run();
+    let far = u64::MAX / 2;
+    engine.set_auth(SAMPLE.replace(
+        r#""oauthId": "google-gemini-cli", "canOauth": true,"#,
+        &format!(r#""oauthId": "google-gemini-cli", "canOauth": true, "oauthError": {{ "message": "requires GOOGLE_CLOUD_PROJECT", "at": {far} }},"#),
+    ));
+    for _ in 0..12 {
+        h.step();
+    }
+    let toasts = h.state().requests.take_toasts();
+    let failed = toasts
+        .iter()
+        .find(|t| t.title == "Google \u{b7} Gemini: sign-in failed");
+    assert!(
+        failed.is_some_and(|t| t.timeout_ms.is_none()),
+        "persistent failure toast: {toasts:?}"
+    );
+}
+
+#[test]
+fn providers_onboarding_opens_guided_setup() {
+    let mut h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
+    assert!(h.query_by_label(hub_ui::ONBOARD_NOTE).is_some());
+    h.get_by_label(hub_ui::ONBOARD_BUTTON).click();
+    h.run();
+    assert_eq!(
+        h.state().requests.take_open(),
+        Some(lucid_ui::areas::AreaId::Onboarding)
     );
 }

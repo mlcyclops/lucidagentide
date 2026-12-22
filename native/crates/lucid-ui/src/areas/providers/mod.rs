@@ -10,6 +10,8 @@ use super::{Area, AreaCtx, AreaId};
 
 pub mod auth;
 pub mod hub;
+pub mod hub_accounts;
+pub mod hub_signin;
 pub mod hub_ui;
 pub mod relogin;
 

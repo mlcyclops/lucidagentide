@@ -6,6 +6,7 @@
 //! its key field (Save, Clear) and OAuth Connect / Log out. Engine replies land in an inbox behind
 //! an `Arc<Mutex<_>>` and are read on the next frame.
 
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::text::LayoutJob;
@@ -14,15 +15,80 @@ use egui::{
     Sense, Stroke, TextFormat, Ui, WidgetInfo, vec2,
 };
 use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
+    ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
 };
 
 use super::auth::{AuthStatus, ProviderAuth};
 use super::hub::{HubOpts, HubProvider, HubSection, HubSectionKey, build_hub_sections, tile_badge};
+use super::hub_accounts::{Accounts, AcctAction, AcctEdit, accounts_block, accounts_from_json};
+use super::hub_signin::{
+    ASKSAGE_ACTIVE, ASKSAGE_ADD_KEY, Baseline, Flow, FlowAction, POLL_EVERY_S, POLL_TRIES,
+    RiskStage, Usage, Verdict, connect_label, failure_note, flow_ui, is_paste_flow, poll_verdict,
+    provider_card_of, show_code_flow, usage, usage_ui,
+};
 use serde_json::{Value, json};
 
 use super::auth::truthy;
-use crate::areas::{AreaCtx, EngineCall, EngineError};
+use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
+
+/// The onboarding note at the top of the hub (SETTINGS-549).
+pub const ONBOARD_NOTE: &str = "New here? Open the guided setup for a walkthrough: what each provider costs, which free tiers exist, and which plan fits your work. Or type /providers plus what you are trying to do, and the agent walks you through it live.";
+/// The onboarding button.
+pub const ONBOARD_BUTTON: &str = "Guided setup: choose a provider";
+/// The sign-out-all button and its tip (SETTINGS-063).
+pub const SIGN_OUT_ALL: &str = "Sign out of all providers";
+const SIGN_OUT_ALL_TIP: &str = "Delete EVERY saved OAuth login - all providers, including stale or orphaned ones. Your API keys are kept. Use this to fully reset provider logins (e.g. after reinstalling).";
+const SIGN_OUT_ALL_ASK: &str = "Deletes every saved OAuth login, including any stale or orphaned ones. Your API keys are kept; you'll just reconnect providers next time you need them.";
+
+/// Now, epoch milliseconds.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
+/// `encodeURIComponent` for an id in a query string.
+fn encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Which sign-in a `/api/auth/oauth` reply answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OauthKind {
+    Normal,
+    Accepted,
+    ShowCode,
+    Copilot,
+}
+
+/// An account mutation route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AcctOp {
+    Switch,
+    Add,
+    Rename,
+    Remove,
+}
+
+/// A running sign-in poll.
+#[derive(Debug)]
+struct Poll {
+    oauth_id: String,
+    base: Baseline,
+    tries: u32,
+    next_at: f64,
+}
+
+type PollPair = Arc<Mutex<(Option<Option<AuthStatus>>, Option<Option<Accounts>>)>>;
 
 /// The heading.
 pub const TITLE: &str = "Connect a provider";
@@ -64,8 +130,16 @@ enum Msg {
         ok: Result<(), String>,
         cleared: Cleared,
     },
-    OauthStarted(Result<OauthStart, String>),
+    OauthStarted(Result<OauthStart, String>, OauthKind, String),
     LoggedOut(Result<(), String>),
+    LoggedOutAll,
+    Accounts(Option<Accounts>),
+    AcctDone(AcctOp, String, Option<Accounts>),
+    Asksage(bool),
+    Tokens(Option<Usage>),
+    Warning(Option<(String, bool)>),
+    CodeSent(Option<(bool, Option<String>)>, OauthKind),
+    Polled(Option<AuthStatus>, Option<Accounts>),
 }
 
 /// Whether an auth load failure means the engine is not running.
@@ -93,6 +167,14 @@ pub struct HubUi {
     open_tile: Option<String>,
     key_text: String,
     inbox: Inbox,
+    accounts: Accounts,
+    acct_edit: AcctEdit,
+    asksage: Option<bool>,
+    tokens: Option<Usage>,
+    flow: Option<Flow>,
+    flow_text: String,
+    poll: Option<Poll>,
+    confirm_sign_out: bool,
 }
 
 impl Default for HubUi {
@@ -126,6 +208,121 @@ impl HubUi {
             open_tile: None,
             key_text: String::new(),
             inbox: Arc::default(),
+            accounts: Accounts::default(),
+            acct_edit: AcctEdit::default(),
+            asksage: None,
+            tokens: None,
+            flow: None,
+            flow_text: String::new(),
+            poll: None,
+            confirm_sign_out: false,
+        }
+    }
+
+    fn get(
+        &self,
+        ctx: &AreaCtx<'_>,
+        path: &str,
+        f: impl FnOnce(Option<Value>) -> Msg + Send + 'static,
+    ) {
+        let push = self.sink();
+        ctx.engine().call(
+            EngineCall::get(path),
+            Box::new(move |res| push(f(reply_data(res).ok().filter(|d| !d.is_null())))),
+        );
+    }
+
+    fn post(
+        &self,
+        ctx: &AreaCtx<'_>,
+        path: &str,
+        body: &Value,
+        f: impl FnOnce(Result<Value, String>) -> Msg + Send + 'static,
+    ) {
+        let push = self.sink();
+        ctx.engine().call(
+            EngineCall::post(path, body.to_string()),
+            Box::new(move |res| push(f(reply_data(res)))),
+        );
+    }
+
+    fn load_accounts(&self, ctx: &AreaCtx<'_>) {
+        self.get(ctx, "/api/accounts", |d| {
+            Msg::Accounts(d.as_ref().map(accounts_from_json))
+        });
+    }
+
+    fn load_asksage(&self, ctx: &AreaCtx<'_>) {
+        self.get(ctx, "/api/asksage", |d| {
+            Msg::Asksage(
+                d.as_ref()
+                    .and_then(|d| d.get("configured"))
+                    .is_some_and(truthy),
+            )
+        });
+    }
+
+    fn account(&self, ctx: &AreaCtx<'_>, op: AcctOp, prov: &str, body: &Value) {
+        let path = match op {
+            AcctOp::Switch => "/api/accounts/switch",
+            AcctOp::Add => "/api/accounts/add",
+            AcctOp::Rename => "/api/accounts/rename",
+            AcctOp::Remove => "/api/accounts/remove",
+        };
+        let prov = prov.to_owned();
+        self.post(ctx, path, body, move |r| {
+            Msg::AcctDone(
+                op,
+                prov,
+                r.ok()
+                    .filter(|d| !d.is_null())
+                    .as_ref()
+                    .map(accounts_from_json),
+            )
+        });
+    }
+
+    /// Both halves of a poll check; the second to land sends them together.
+    fn poll_fetch(&self, ctx: &AreaCtx<'_>) {
+        let pair: PollPair = Arc::default();
+        let (p1, s1) = (Arc::clone(&pair), self.sink());
+        let done = |pair: &PollPair, push: &dyn Fn(Msg)| {
+            let mut g = pair.lock().unwrap_or_else(PoisonError::into_inner);
+            if let (Some(_), Some(_)) = (&g.0, &g.1) {
+                let (a, s) = (g.0.take().flatten(), g.1.take().flatten());
+                push(Msg::Polled(a, s));
+            }
+        };
+        ctx.engine().call(
+            EngineCall::get("/api/auth"),
+            Box::new(move |res| {
+                let a = reply_data(res).ok().map(|d| AuthStatus::from_json(&d));
+                p1.lock().unwrap_or_else(PoisonError::into_inner).0 = Some(a);
+                done(&p1, &s1);
+            }),
+        );
+        let (p2, s2) = (pair, self.sink());
+        ctx.engine().call(
+            EngineCall::get("/api/accounts"),
+            Box::new(move |res| {
+                let s = reply_data(res)
+                    .ok()
+                    .filter(|d| !d.is_null())
+                    .map(|d| accounts_from_json(&d));
+                p2.lock().unwrap_or_else(PoisonError::into_inner).1 = Some(s);
+                done(&p2, &s2);
+            }),
+        );
+    }
+
+    fn start_poll(&mut self, oauth_id: &str, now: f64) {
+        if let Load::Ready(a) = &self.auth {
+            self.poll = Some(Poll {
+                oauth_id: oauth_id.to_owned(),
+                base: Baseline::of(a, &self.accounts, oauth_id, now_ms()),
+                tries: 0,
+                next_at: now + POLL_EVERY_S,
+            });
         }
     }
 
@@ -155,6 +352,7 @@ impl HubUi {
                 ));
             }),
         );
+        self.load_accounts(ctx);
         let push = self.sink();
         ctx.engine().call(
             EngineCall::get("/api/thirdparty-ack"),
@@ -187,26 +385,142 @@ impl HubUi {
         );
     }
 
-    fn oauth(&self, ctx: &AreaCtx<'_>, oauth_id: &str) {
-        let push = self.sink();
-        let body = json!({ "oauthId": oauth_id }).to_string();
-        ctx.engine().call(
-            EngineCall::post("/api/auth/oauth", body),
-            Box::new(move |res| {
-                push(Msg::OauthStarted(reply_data(res).map(|d| {
-                    OauthStart {
-                        url: d.get("url").and_then(Value::as_str).map(str::to_owned),
-                        output: d
-                            .get("output")
+    fn oauth(&self, ctx: &AreaCtx<'_>, oauth_id: &str, kind: OauthKind, body: &Value) {
+        let id = oauth_id.to_owned();
+        self.post(ctx, "/api/auth/oauth", body, move |r| {
+            Msg::OauthStarted(
+                r.map(|d| {
+                    let st = |k: &str| {
+                        d.get(k)
                             .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .chars()
-                            .take(160)
-                            .collect(),
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                    };
+                    OauthStart {
+                        started: d.get("started").is_some_and(truthy),
+                        url: st("url"),
+                        code: st("code"),
+                        output: st("output").unwrap_or_default(),
                     }
-                })));
-            }),
-        );
+                }),
+                kind,
+                id,
+            )
+        });
+    }
+
+    /// A Connect click: the card's own flow (`startProviderOauth`).
+    fn connect(&mut self, ctx: &AreaCtx<'_>, oauth_id: &str, now: f64) {
+        let gated = matches!(&self.auth, Load::Ready(a) if a.all().any(|p| p.oauth_id == oauth_id && p.risk_gated));
+        self.flow_text.clear();
+        if gated {
+            self.flow = Some(Flow::Risk(RiskStage::Reading));
+            let path = format!(
+                "/api/auth/login-warning?oauthId={}",
+                encode_component(oauth_id)
+            );
+            self.get(ctx, &path, move |d| {
+                Msg::Warning(d.map(|d| {
+                    let w = d.get("warning").and_then(Value::as_str).unwrap_or_default();
+                    (
+                        w.to_owned(),
+                        d.get("source").and_then(Value::as_str) == Some("fallback"),
+                    )
+                }))
+            });
+        } else if show_code_flow(oauth_id).is_some() {
+            self.flow = Some(Flow::ShowCode {
+                code: None,
+                url: None,
+                failed: None,
+            });
+            self.oauth(
+                ctx,
+                oauth_id,
+                OauthKind::ShowCode,
+                &json!({ "oauthId": oauth_id }),
+            );
+            self.start_poll(oauth_id, now);
+        } else if oauth_id == "github-copilot" {
+            self.flow = Some(Flow::Copilot { out: None });
+        } else {
+            self.flow = is_paste_flow(oauth_id).then_some(Flow::Paste);
+            self.oauth(
+                ctx,
+                oauth_id,
+                OauthKind::Normal,
+                &json!({ "oauthId": oauth_id }),
+            );
+            self.start_poll(oauth_id, now);
+        }
+    }
+
+    fn flow_act(&mut self, ctx: &AreaCtx<'_>, oauth_id: &str, a: FlowAction, now: f64) {
+        match a {
+            FlowAction::Proceed => {
+                self.flow = Some(Flow::Risk(RiskStage::Starting));
+                self.oauth(
+                    ctx,
+                    oauth_id,
+                    OauthKind::Accepted,
+                    &json!({ "oauthId": oauth_id, "acceptRisk": true }),
+                );
+                self.start_poll(oauth_id, now);
+            }
+            FlowAction::Cancel => self.flow = None,
+            FlowAction::Open(u) => {
+                let _ = ctx.open_external(&u);
+            }
+            FlowAction::Copy(title, desc) => ctx.toast(ToastOpts::new(title, desc).timeout(1800.0)),
+            FlowAction::Copilot(domain) => {
+                self.flow = Some(Flow::Copilot {
+                    out: Some("Starting sign-in\u{2026}".into()),
+                });
+                self.oauth(
+                    ctx,
+                    oauth_id,
+                    OauthKind::Copilot,
+                    &json!({ "oauthId": oauth_id, "promptAnswer": domain }),
+                );
+                self.start_poll(oauth_id, now);
+            }
+            FlowAction::Submit(code) => {
+                let kind = if matches!(self.flow, Some(Flow::Risk(_))) {
+                    OauthKind::Accepted
+                } else {
+                    OauthKind::Normal
+                };
+                if code.is_empty() {
+                    if kind == OauthKind::Accepted {
+                        ctx.toast(
+                            ToastOpts::new(
+                                "Nothing to send",
+                                "Paste the authorization code or the address Google ends on.",
+                            )
+                            .tone(ToastTone::Warn)
+                            .timeout(3000.0),
+                        );
+                    }
+                    return;
+                }
+                self.post(
+                    ctx,
+                    "/api/auth/oauth-code",
+                    &json!({ "oauthId": oauth_id, "code": code }),
+                    move |r| {
+                        Msg::CodeSent(
+                            r.ok().filter(|d| !d.is_null()).map(|d| {
+                                (
+                                    d.get("sent").is_some_and(truthy),
+                                    d.get("reason").and_then(Value::as_str).map(str::to_owned),
+                                )
+                            }),
+                            kind,
+                        )
+                    },
+                );
+            }
+        }
     }
 
     fn logout(&self, ctx: &AreaCtx<'_>, oauth_id: &str) {
@@ -219,12 +533,160 @@ impl HubUi {
     }
 
     /// Applies landed replies; true when auth should be fetched again.
+    #[expect(clippy::too_many_lines, reason = "one match over every engine reply")]
     fn drain(&mut self, ctx: &AreaCtx<'_>) -> bool {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut refresh = false;
         for m in msgs {
             match m {
-                Msg::Auth(Ok(a), _) => self.auth = Load::Ready(a),
+                Msg::Auth(Ok(a), _) => {
+                    if self.asksage.is_none() && !a.gateway.is_empty() {
+                        self.asksage = Some(false);
+                        self.load_asksage(ctx);
+                    }
+                    self.auth = Load::Ready(a);
+                }
+                Msg::Accounts(s) => {
+                    if let Some(s) = s {
+                        self.accounts = s;
+                    }
+                }
+                Msg::Asksage(on) => {
+                    self.asksage = Some(on);
+                    if on {
+                        self.get(ctx, "/api/asksage/tokens", |d| {
+                            Msg::Tokens(d.map(|d| {
+                                let n = |k: &str| d.get(k).and_then(Value::as_f64);
+                                usage(
+                                    n("used").unwrap_or(0.0),
+                                    n("limit").unwrap_or(0.0),
+                                    n("remaining"),
+                                )
+                            }))
+                        });
+                    }
+                }
+                Msg::Tokens(u) => self.tokens = u,
+                Msg::LoggedOutAll => {
+                    refresh = true;
+                    // app.ts toasts success whatever the reply (bridge `post` swallows a failure).
+                    ctx.toast(
+                        ToastOpts::new("Signed out of all providers", "All OAuth logins cleared.")
+                            .timeout(3000.0),
+                    );
+                }
+                Msg::AcctDone(op, prov, snap) => {
+                    refresh = true;
+                    let ok = snap.is_some();
+                    if let Some(s) = snap {
+                        self.accounts = s;
+                    } else {
+                        self.load_accounts(ctx);
+                    }
+                    let warn = |t: &str, d: &str| {
+                        ToastOpts::new(t, d).tone(ToastTone::Warn).timeout(4200.0)
+                    };
+                    ctx.toast(match (op, ok) {
+                        (AcctOp::Switch, true) => {
+                            let name = self
+                                .accounts
+                                .get(&prov)
+                                .and_then(|v| v.iter().find(|a| a.active))
+                                .map_or("the selected account", |a| a.name.as_str());
+                            ToastOpts::new(
+                                format!("Switched to {name}"),
+                                "omp restarts with it; the next turn uses it.",
+                            )
+                            .timeout(3600.0)
+                        }
+                        (AcctOp::Switch, false) => warn(
+                            "Couldn't switch",
+                            "The server rejected the switch; the account list has been refreshed.",
+                        ),
+                        (AcctOp::Add, true) => ToastOpts::new(
+                            "Account added",
+                            "It is saved on this machine. Switch to it to make omp use it.",
+                        )
+                        .timeout(3400.0),
+                        (AcctOp::Add, false) => warn(
+                            "Couldn't add the account",
+                            "The server rejected it. Check the name and key, then try again.",
+                        ),
+                        (AcctOp::Rename, true) => {
+                            ToastOpts::new("Account renamed", "The list shows the new name.")
+                                .timeout(2800.0)
+                        }
+                        (AcctOp::Rename, false) => warn(
+                            "Couldn't rename",
+                            "The server rejected the rename; the list has been refreshed.",
+                        ),
+                        (AcctOp::Remove, true) => ToastOpts::new(
+                            "Account removed",
+                            "Its credential is gone from this machine.",
+                        )
+                        .timeout(3000.0),
+                        (AcctOp::Remove, false) => warn(
+                            "Couldn't remove",
+                            "The server rejected the removal; the list has been refreshed.",
+                        ),
+                    });
+                }
+                Msg::Warning(None) => {
+                    self.flow = Some(Flow::Risk(RiskStage::Failed(
+                        "Couldn't read the account-risk warning.".into(),
+                        "The engine did not answer, so nothing was started. Try again in a moment."
+                            .into(),
+                    )));
+                }
+                Msg::Warning(Some((w, fallback))) => {
+                    let warning = if w.is_empty() {
+                        "omp returned no warning text for this sign-in.".into()
+                    } else {
+                        w
+                    };
+                    self.flow = Some(Flow::Risk(RiskStage::Warn {
+                        warning,
+                        fallback,
+                        accepted: false,
+                    }));
+                }
+                Msg::CodeSent(r, OauthKind::Accepted) => match r {
+                    Some((true, _)) => self.flow = Some(Flow::Risk(RiskStage::Waiting)),
+                    other => ctx.toast(
+                        ToastOpts::new(
+                            "Couldn't send the code",
+                            other.and_then(|o| o.1).unwrap_or_else(|| {
+                                "The sign-in helper may have exited. Start the sign-in again."
+                                    .into()
+                            }),
+                        )
+                        .tone(ToastTone::Danger)
+                        .timeout(6000.0),
+                    ),
+                },
+                Msg::CodeSent(r, _) => match r {
+                    Some((true, _)) => {
+                        self.flow = None;
+                        ctx.toast(
+                            ToastOpts::new(
+                                "Code sent",
+                                "Waiting for the provider to verify\u{2026}",
+                            )
+                            .timeout(4000.0),
+                        );
+                    }
+                    other => ctx.toast(
+                        ToastOpts::new(
+                            "Couldn't send code",
+                            other
+                                .and_then(|o| o.1)
+                                .unwrap_or_else(|| "The broker may have exited. Try again.".into()),
+                        )
+                        .tone(ToastTone::Danger)
+                        .timeout(6000.0),
+                    ),
+                },
+                Msg::Polled(a, s) => self.polled(ctx, a, s),
                 Msg::Auth(Err(_), Started::No) => self.auth = Load::NotRunning,
                 Msg::Auth(Err(why), Started::Yes) => {
                     // A failed background refresh keeps the last good status.
@@ -265,8 +727,25 @@ impl HubUi {
                         ),
                     }
                 }
-                Msg::OauthStarted(Ok(start)) => {
+                Msg::OauthStarted(r, kind, id) if kind != OauthKind::Normal => {
+                    refresh |= self.started(ctx, r, kind, &id);
+                }
+                Msg::OauthStarted(Ok(start), _, id) => {
                     refresh = true;
+                    if is_paste_flow(&id) {
+                        if let Some(u) = &start.url {
+                            let _ = ctx.open_external(u);
+                        }
+                        ctx.toast(ToastOpts::new(
+                            "Paste the code from the sign-in page",
+                            "Copy the code shown in your browser, paste it below, and click Submit. If no page opened, use \u{201c}Open sign-in page\u{201d} below.",
+                        ));
+                        continue;
+                    }
+                    let start = OauthStart {
+                        output: start.output.chars().take(160).collect(),
+                        ..start
+                    };
                     // `open_external` refuses anything but http(s) with a host (navigation_policy.ts).
                     let opened = start
                         .url
@@ -284,7 +763,7 @@ impl HubUi {
                         ToastOpts::new("Finish signing in in your browser", desc).timeout(6000.0),
                     );
                 }
-                Msg::OauthStarted(Err(why)) => ctx.toast(
+                Msg::OauthStarted(Err(why), _, _) => ctx.toast(
                     ToastOpts::new("Sign-in did not start", why)
                         .tone(ToastTone::Danger)
                         .timeout(6000.0),
@@ -304,16 +783,166 @@ impl HubUi {
         refresh
     }
 
+    /// A gated, show-code or Copilot sign-in started (or did not).
+    fn started(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        r: Result<OauthStart, String>,
+        kind: OauthKind,
+        id: &str,
+    ) -> bool {
+        let fail_why = |s: &OauthStart, dflt: &str| {
+            let t: String = s.output.trim().chars().take(240).collect();
+            if t.is_empty() { dflt.to_owned() } else { t }
+        };
+        match (kind, r) {
+            (OauthKind::Accepted, Err(why)) => {
+                self.poll = None;
+                self.flow = Some(Flow::Risk(RiskStage::Failed(
+                    "Sign-in did not start.".into(),
+                    why,
+                )));
+            }
+            (OauthKind::Accepted, Ok(s)) => match s.url.clone().filter(|_| s.started) {
+                None => {
+                    self.poll = None;
+                    let why = fail_why(&s, "the sign-in helper printed no sign-in page");
+                    let name = match &self.auth {
+                        Load::Ready(a) => provider_card_of(a, id).map(|p| p.name.clone()),
+                        _ => None,
+                    }
+                    .unwrap_or_else(|| "Google".into());
+                    ctx.toast(
+                        ToastOpts::new(format!("Couldn't start the {name} sign-in"), why.clone())
+                            .tone(ToastTone::Danger)
+                            .timeout(8000.0),
+                    );
+                    self.flow = Some(Flow::Risk(RiskStage::Failed(
+                        "Sign-in did not start.".into(),
+                        why,
+                    )));
+                }
+                Some(url) => {
+                    let _ = ctx.open_external(&url);
+                    self.flow = Some(Flow::Risk(RiskStage::Paste { url }));
+                    ctx.toast(ToastOpts::new(
+                        "Finish signing in in your browser",
+                        "Then paste the authorization code into the card. The model list updates automatically once you are connected.",
+                    ));
+                }
+            },
+            (OauthKind::ShowCode, r) => {
+                let s = r.unwrap_or_else(|_| OauthStart::default());
+                if !s.started || (s.url.is_none() && s.code.is_none()) {
+                    self.poll = None;
+                    let why = fail_why(&s, "the login helper printed no sign-in page");
+                    ctx.toast(
+                        ToastOpts::new("Couldn't start the device sign-in", why.clone())
+                            .tone(ToastTone::Danger)
+                            .timeout(8000.0),
+                    );
+                    self.flow = Some(Flow::ShowCode {
+                        code: None,
+                        url: None,
+                        failed: Some(why),
+                    });
+                    return false;
+                }
+                if let Some(u) = &s.url {
+                    let _ = ctx.open_external(u);
+                }
+                let page = show_code_flow(id).map_or("", |(_, p)| p);
+                ctx.toast(match &s.code {
+                    Some(c) => ToastOpts::new(
+                        format!("Your code: {c}"),
+                        format!("Type it on {page}, then approve the sign-in."),
+                    ),
+                    None => ToastOpts::new(
+                        "Finish the device sign-in in your browser",
+                        "Follow the opened page.",
+                    ),
+                });
+                self.flow = Some(Flow::ShowCode {
+                    code: s.code,
+                    url: s.url,
+                    failed: None,
+                });
+            }
+            (_, r) => {
+                let s = r.unwrap_or_else(|_| OauthStart::default());
+                if let Some(u) = &s.url {
+                    let _ = ctx.open_external(u);
+                }
+                let out = if s.output.trim().is_empty() {
+                    "Follow the sign-in in your browser."
+                } else {
+                    s.output.trim()
+                };
+                self.flow = Some(Flow::Copilot {
+                    out: Some(format!(
+                        "{out}\n\nEnter the code above on the opened GitHub page. This card updates automatically once Copilot is connected."
+                    )),
+                });
+                ctx.toast(ToastOpts::new(
+                    "Finish in your browser",
+                    "Enter the one-time code on the GitHub device page, then authorize Copilot.",
+                ));
+                return true;
+            }
+        }
+        false
+    }
+
+    /// One poll check landed.
+    fn polled(&mut self, ctx: &AreaCtx<'_>, auth: Option<AuthStatus>, snap: Option<Accounts>) {
+        let (Some(poll), Some(auth)) = (&self.poll, auth) else {
+            return;
+        };
+        let verdict = poll_verdict(&auth, snap.as_ref(), &poll.oauth_id, &poll.base);
+        if let Some(verdict) = verdict {
+            self.poll = None;
+            self.flow = None;
+            self.auth = Load::Ready(auth);
+            if let Some(snap) = snap {
+                self.accounts = snap;
+            }
+            ctx.toast(match verdict {
+                Verdict::Failed(title, desc) => ToastOpts::new(title, desc).tone(ToastTone::Danger),
+                Verdict::Landed(title, desc) => ToastOpts::new(title, desc).timeout(6000.0),
+            });
+        }
+    }
+
     /// Draws the hub.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
         if self.auth == Load::Idle {
             self.load(ctx);
         }
         if self.drain(ctx) {
             self.load(ctx);
         }
-        if self.open_tile.is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.close_tile();
+        if let Some(p) = &mut self.poll {
+            if now >= p.next_at {
+                p.tries += 1;
+                p.next_at = now + POLL_EVERY_S;
+                if p.tries > POLL_TRIES {
+                    self.poll = None;
+                } else {
+                    self.poll_fetch(ctx);
+                }
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            if self.acct_edit.has_open() {
+                self.acct_edit.close_open();
+            } else if self.confirm_sign_out {
+                self.confirm_sign_out = false;
+            } else if self.open_tile.is_some() {
+                self.close_tile();
+            }
         }
         let p = ctx.palette();
         let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
@@ -365,22 +994,77 @@ impl HubUi {
                     },
                 );
                 let mut act = None;
+                Self::onboarding(ui, ctx, &mut act);
+                ui.add_space(16.0);
                 for sec in &sections {
                     self.section(ui, ctx, sec, &mut act);
                     ui.add_space(16.0);
                 }
+                self.sign_out_all(ui, ctx, &mut act);
                 if let Some(a) = act {
-                    self.act(ctx, a);
+                    self.act(ctx, a, now);
                 }
+            });
+    }
+
+    /// The onboarding block (`openProviderHub` `onboardHtml`).
+    fn onboarding(ui: &mut Ui, ctx: &AreaCtx<'_>, act: &mut Option<Action>) {
+        let p = ctx.palette();
+        ui.add(
+            egui::Label::new(
+                RichText::new(ONBOARD_NOTE)
+                    .size(12.0)
+                    .color(p.color("txt-2").unwrap_or(Color32::GRAY)),
+            )
+            .wrap(),
+        );
+        if button(ui, ONBOARD_BUTTON).clicked() {
+            *act = Some(Action::Guide);
+        }
+    }
+
+    /// "Sign out of all providers" and its confirm (Settings Providers, `data-oauth-logout-all`).
+    fn sign_out_all(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, act: &mut Option<Action>) {
+        if !self.confirm_sign_out {
+            if tooltip(button(ui, SIGN_OUT_ALL), SIGN_OUT_ALL_TIP).clicked() {
+                self.confirm_sign_out = true;
+            }
+            return;
+        }
+        let p = ctx.palette();
+        Frame::new()
+            .fill(
+                p.color("amber")
+                    .unwrap_or(Color32::YELLOW)
+                    .gamma_multiply(0.1),
+            )
+            .stroke(Stroke::new(1.0, p.color("line").unwrap_or(Color32::GRAY)))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(9))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Sign out of all providers?").strong());
+                ui.add(egui::Label::new(SIGN_OUT_ALL_ASK).wrap());
+                ui.horizontal(|ui| {
+                    if button(ui, "Sign out of all").clicked() {
+                        *act = Some(Action::SignOutAll);
+                    }
+                    if button(ui, "Cancel").clicked() {
+                        self.confirm_sign_out = false;
+                    }
+                });
             });
     }
 
     fn close_tile(&mut self) {
         self.open_tile = None;
         self.key_text.clear();
+        self.acct_edit.clear();
+        self.flow = None;
+        self.flow_text.clear();
     }
 
-    fn act(&mut self, ctx: &AreaCtx<'_>, a: Action) {
+    fn act(&mut self, ctx: &AreaCtx<'_>, a: Action, now: f64) {
         match a {
             Action::Toggle(id) => {
                 let opening = self.open_tile.as_deref() != Some(id.as_str());
@@ -417,8 +1101,50 @@ impl HubUi {
                 self.save_key(ctx, &env, &key, Cleared::No);
             }
             Action::Clear(env) => self.save_key(ctx, &env, "", Cleared::Yes),
-            Action::Connect(id) => self.oauth(ctx, &id),
+            Action::Connect(id) => self.connect(ctx, &id, now),
             Action::Logout(id) => self.logout(ctx, &id),
+            Action::Flow(id, f) => self.flow_act(ctx, &id, f, now),
+            Action::Guide => ctx.open(AreaId::Onboarding),
+            Action::SignOutAll => {
+                self.confirm_sign_out = false;
+                self.post(ctx, "/api/auth/logout-all", &json!({}), |_| {
+                    Msg::LoggedOutAll
+                });
+            }
+            Action::Acct(prov, a) => match a {
+                AcctAction::Switch(id) => self.account(
+                    ctx,
+                    AcctOp::Switch,
+                    &prov,
+                    &json!({ "providerId": prov, "accountId": id }),
+                ),
+                AcctAction::Add { name, key } => self.account(
+                    ctx,
+                    AcctOp::Add,
+                    &prov,
+                    &json!({ "providerId": prov, "name": name, "key": key }),
+                ),
+                AcctAction::Rename(id, name) => self.account(
+                    ctx,
+                    AcctOp::Rename,
+                    &prov,
+                    &json!({ "providerId": prov, "accountId": id, "name": name }),
+                ),
+                AcctAction::Remove(id) => self.account(
+                    ctx,
+                    AcctOp::Remove,
+                    &prov,
+                    &json!({ "providerId": prov, "accountId": id }),
+                ),
+                AcctAction::AddMissing => ctx.toast(
+                    ToastOpts::new(
+                        "Name and key required",
+                        "Give the account a name (e.g. Work) and paste its API key.",
+                    )
+                    .tone(ToastTone::Warn)
+                    .timeout(3400.0),
+                ),
+            },
         }
     }
 
@@ -499,28 +1225,29 @@ impl HubUi {
         )]
         let n = cols as usize;
         let tile_w = (avail - GAP * (cols - 1.0)) / cols;
-        let mut row: Vec<&HubProvider> = Vec::with_capacity(n);
-        let flush = |ui: &mut Ui, row: &mut Vec<&HubProvider>, act: &mut Option<Action>| {
-            if row.is_empty() {
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                for hp in row.drain(..) {
-                    if tile(ui, ctx, hp, tile_w, Open::No).clicked() {
-                        *act = Some(Action::Toggle(hp.id.clone()));
-                    }
+        let mut row: Vec<(&HubProvider, usize)> = Vec::with_capacity(n);
+        let flush =
+            |ui: &mut Ui, row: &mut Vec<(&HubProvider, usize)>, act: &mut Option<Action>| {
+                if row.is_empty() {
+                    return;
                 }
-            });
-            ui.add_space(GAP);
-        };
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    for (hp, n_accts) in row.drain(..) {
+                        if tile(ui, ctx, hp, tile_w, Open::No, n_accts).clicked() {
+                            *act = Some(Action::Toggle(hp.id.clone()));
+                        }
+                    }
+                });
+                ui.add_space(GAP);
+            };
         for hp in &sec.providers {
             if self.open_tile.as_deref() == Some(hp.id.as_str()) {
                 flush(ui, &mut row, act);
                 self.open_item(ui, ctx, hp, avail, act);
                 ui.add_space(GAP);
             } else {
-                row.push(hp);
+                row.push((hp, self.accounts.get(&hp.id).map_or(0, Vec::len)));
                 if row.len() == n {
                     flush(ui, &mut row, act);
                 }
@@ -529,6 +1256,7 @@ impl HubUi {
         flush(ui, &mut row, act);
     }
 
+    #[expect(clippy::too_many_lines, reason = "the card body, as provCard")]
     fn open_item(
         &mut self,
         ui: &mut Ui,
@@ -545,30 +1273,74 @@ impl HubUi {
         let Some(pa): Option<ProviderAuth> = auth.all().find(|x| x.id == hp.id).cloned() else {
             return;
         };
+        let accts = self.accounts.get(&pa.id).cloned().unwrap_or_default();
+        let n_oauth = accts.iter().filter(|a| a.oauth).count();
         Frame::new()
             .fill(col("bg-2"))
             .stroke(Stroke::new(1.0, col("accent")))
             .corner_radius(CornerRadius::same(11))
             .show(ui, |ui| {
                 ui.set_width(w);
-                if tile(ui, ctx, hp, w, Open::Yes).clicked() {
+                if tile(ui, ctx, hp, w, Open::Yes, accts.len()).clicked() {
                     *act = Some(Action::Toggle(hp.id.clone()));
                 }
                 Frame::new()
                     .inner_margin(Margin::symmetric(11, 8))
                     .show(ui, |ui| {
+                        if let Some(a) = accounts_block(ui, ctx, &pa, &accts, &mut self.acct_edit) {
+                            *act = Some(Action::Acct(pa.id.clone(), a));
+                        }
+                        if pa.id == "asksage" {
+                            if self.asksage == Some(true) {
+                                ui.label(RichText::new(ASKSAGE_ACTIVE).size(12.0).color(col("green-txt")));
+                                usage_ui(ui, ctx, self.tokens.as_ref());
+                            } else {
+                                ui.label(RichText::new(ASKSAGE_ADD_KEY).size(12.0).color(col("txt-2")));
+                            }
+                        }
                         if pa.can_oauth {
                             ui.horizontal(|ui| {
                                 if pa.oauth_active {
                                     let who = pa.oauth_identity.as_deref().unwrap_or("connected");
                                     ui.label(RichText::new(who).color(col("green-txt")));
-                                    if button(ui, "Disconnect").clicked() {
+                                    if !pa.risk_gated
+                                        && tooltip(button(ui, "Add another account"), &format!("Add another account|Signs in a second {} account beside this one; nothing is signed out. If the browser page signs you in as this same account, switch accounts on that page first. The new account becomes the one in use; switch back any time in the account list.", pa.name)).clicked()
+                                    {
+                                        *act = Some(Action::Connect(pa.oauth_id.clone()));
+                                    }
+                                    let label = if n_oauth > 1 { "Disconnect all" } else { "Disconnect" };
+                                    let tip = if n_oauth > 1 {
+                                        format!("Disconnect all|Signs out all {n_oauth} {} accounts. To remove only one, use its trash button in the account list.", pa.name)
+                                    } else {
+                                        String::new()
+                                    };
+                                    if tooltip(button(ui, label), &tip).clicked() {
                                         *act = Some(Action::Logout(pa.oauth_id.clone()));
                                     }
-                                } else if button(ui, "Connect via OAuth").clicked() {
-                                    *act = Some(Action::Connect(pa.oauth_id.clone()));
+                                } else {
+                                    if button(ui, &connect_label(&pa)).clicked() {
+                                        *act = Some(Action::Connect(pa.oauth_id.clone()));
+                                    }
+                                    if let Some(d) = &pa.device_oauth_id {
+                                        let tip = "Connect with a device code|Use this when the normal sign-in opens the browser but never comes back (a blocked localhost callback or a proxy 403). LUCID shows a short code; you type it on the provider's device page.";
+                                        if tooltip(button(ui, "Connect with a device code"), tip).clicked() {
+                                            *act = Some(Action::Connect(d.clone()));
+                                        }
+                                    }
                                 }
                             });
+                            if let Some(note) = failure_note(&pa, now_ms()) {
+                                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(col("red"))).wrap());
+                            }
+                            if let Some(flow) = &mut self.flow {
+                                let id = match flow {
+                                    Flow::ShowCode { .. } => pa.device_oauth_id.clone().unwrap_or_default(),
+                                    _ => pa.oauth_id.clone(),
+                                };
+                                if let Some(f) = flow_ui(ui, ctx, &pa, flow, &mut self.flow_text) {
+                                    *act = Some(Action::Flow(id, f));
+                                }
+                            }
                         }
                         if !pa.env.is_empty() {
                             if pa.can_oauth {
@@ -608,10 +1380,12 @@ impl HubUi {
     }
 }
 
-/// What `/api/auth/oauth` started: the sign-in URL it sent, and the broker's first 160 chars.
-#[derive(Debug)]
+/// What `/api/auth/oauth` started: whether it did, the sign-in URL, a device code, the output.
+#[derive(Debug, Default)]
 struct OauthStart {
+    started: bool,
     url: Option<String>,
+    code: Option<String>,
     output: String,
 }
 
@@ -646,6 +1420,10 @@ enum Action {
     Clear(String),
     Connect(String),
     Logout(String),
+    Flow(String, FlowAction),
+    Guide,
+    SignOutAll,
+    Acct(String, AcctAction),
 }
 
 fn ack_reply(res: Result<String, EngineError>) -> Result<bool, String> {
@@ -654,7 +1432,14 @@ fn ack_reply(res: Result<String, EngineError>) -> Result<bool, String> {
 
 /// One tile: the name on one ellipsized line, the badge, a chevron. A button named after the
 /// provider for screen readers.
-fn tile(ui: &mut Ui, ctx: &AreaCtx<'_>, hp: &HubProvider, w: f32, open: Open) -> egui::Response {
+fn tile(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    hp: &HubProvider,
+    w: f32,
+    open: Open,
+    n_accounts: usize,
+) -> egui::Response {
     let p = ctx.palette();
     let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::click());
@@ -681,7 +1466,7 @@ fn tile(ui: &mut Ui, ctx: &AreaCtx<'_>, hp: &HubProvider, w: f32, open: Open) ->
     } else if resp.hovered() {
         painter.rect_filled(rect, CornerRadius::same(11), col("bg-3"));
     }
-    let badge = tile_badge(hp, 0);
+    let badge = tile_badge(hp, n_accounts);
     let badge_txt = badge.text.to_uppercase();
     let badge_col = if badge.ok {
         col("green-txt")

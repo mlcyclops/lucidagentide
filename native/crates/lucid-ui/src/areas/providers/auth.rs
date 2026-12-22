@@ -30,6 +30,49 @@ pub struct ProviderField {
     pub set: bool,
 }
 
+/// A risk-gated card's own words, from the engine (`auth_status.ts` `SignInCopy`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SignInCopy {
+    /// The card's sign-in button.
+    pub button: String,
+    /// The heading above the warning.
+    pub title: String,
+    /// The acceptance checkbox label.
+    pub accept: String,
+    /// The button that starts the sign-in once accepted.
+    pub proceed: String,
+    /// Shown while the sign-in helper starts.
+    pub starting: String,
+    /// The instruction beside the paste box.
+    pub paste: String,
+    /// Shown after the code was sent.
+    pub waiting: String,
+}
+
+impl SignInCopy {
+    /// Reads the copy object; missing members read as empty.
+    pub fn from_json(v: &Value) -> Self {
+        Self {
+            button: s(v, "button"),
+            title: s(v, "title"),
+            accept: s(v, "accept"),
+            proceed: s(v, "proceed"),
+            starting: s(v, "starting"),
+            paste: s(v, "paste"),
+            waiting: s(v, "waiting"),
+        }
+    }
+}
+
+/// Why the last OAuth attempt died (`oauthError`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OauthError {
+    /// The broker's failure text.
+    pub message: String,
+    /// When it was recorded, epoch milliseconds.
+    pub at: u64,
+}
+
 /// A sign-in that used to work and is gone (P-AUTH.RELOGIN1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Relogin {
@@ -39,6 +82,10 @@ pub struct Relogin {
 
 /// One provider row of `/api/auth`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the engine's JSON flags"
+)]
 pub struct ProviderAuth {
     /// Provider id.
     pub id: String,
@@ -64,6 +111,14 @@ pub struct ProviderAuth {
     pub relogin: Option<Relogin>,
     /// The model the user was on when the sign-in was lost.
     pub restore_model: Option<String>,
+    /// A device-code broker for the same account (P-PROV.3).
+    pub device_oauth_id: Option<String>,
+    /// The sign-in needs the user's explicit account-risk acceptance first (issue #722).
+    pub risk_gated: bool,
+    /// The gated card's words, when the engine sent them.
+    pub sign_in_copy: Option<SignInCopy>,
+    /// Why the last sign-in attempt died.
+    pub oauth_error: Option<OauthError>,
 }
 
 /// The whole `/api/auth` status (the `data` of `{ok:true,data}`).
@@ -128,6 +183,19 @@ impl ProviderAuth {
                 reason: s(r, "reason"),
             }),
             restore_model: opt_s(v, "restoreModel"),
+            device_oauth_id: opt_s(v, "deviceOauthId").filter(|d| !d.is_empty()),
+            risk_gated: b(v, "riskGated"),
+            sign_in_copy: v
+                .get("signInCopy")
+                .filter(|c| c.is_object())
+                .map(SignInCopy::from_json),
+            oauth_error: v
+                .get("oauthError")
+                .filter(|e| truthy(e))
+                .map(|e| OauthError {
+                    message: s(e, "message"),
+                    at: e.get("at").and_then(Value::as_u64).unwrap_or_default(),
+                }),
         }
     }
 }

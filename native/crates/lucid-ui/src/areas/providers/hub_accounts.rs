@@ -1,0 +1,387 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Named provider accounts (P-ACCT.1, `app.ts` `accountsBlock`, `provAccordion`,
+//! `handleAccountAction`): the `/api/accounts` snapshot, the words the block shows, and the
+//! drawn block (switch dot, name and identity on one line, parked badge, rename, remove, add).
+
+use std::collections::BTreeMap;
+
+use egui::{Color32, FontId, Response, RichText, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
+use lucid_ui_kit::widgets::{button, icon_button, one_line_label, secret_field, text_field};
+use serde_json::Value;
+
+use super::auth::{ProviderAuth, truthy};
+use crate::areas::AreaCtx;
+
+/// One account of a provider (`account_policy.ts` `AccountView`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the engine's JSON flags"
+)]
+pub struct AccountView {
+    /// Account id (`oauth:<identity>`, `key:legacy`, or a stored id).
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// An OAuth sign-in, not an API key.
+    pub oauth: bool,
+    /// The one omp uses now.
+    pub active: bool,
+    /// OAuth identity, humanized.
+    pub identity: Option<String>,
+    /// Last four of the key.
+    pub key_last4: Option<String>,
+    /// Parked by LUCID (switchable back).
+    pub parked: bool,
+    /// The engine allows removing it.
+    pub removable: bool,
+}
+
+/// The `/api/accounts` snapshot: provider id to its accounts.
+pub type Accounts = BTreeMap<String, Vec<AccountView>>;
+
+impl AccountView {
+    /// Reads one account object.
+    pub fn from_json(v: &Value) -> Self {
+        let st = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        let fl = |k: &str| v.get(k).is_some_and(truthy);
+        Self {
+            id: st("id").unwrap_or_default(),
+            name: st("name").unwrap_or_default(),
+            oauth: v.get("kind").and_then(Value::as_str) == Some("oauth"),
+            active: fl("active"),
+            identity: st("identity"),
+            key_last4: st("keyLast4"),
+            parked: fl("parked"),
+            removable: fl("removable"),
+        }
+    }
+}
+
+/// Reads a snapshot (the reply's `data`); anything but an object of arrays reads as empty.
+pub fn accounts_from_json(v: &Value) -> Accounts {
+    v.as_object()
+        .map(|o| {
+            o.iter()
+                .map(|(k, a)| {
+                    let list = a
+                        .as_array()
+                        .map(|a| a.iter().map(AccountView::from_json).collect())
+                        .unwrap_or_default();
+                    (k.clone(), list)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The dim suffix after the name: the OAuth identity, or `••<last4>` for a key.
+pub fn account_suffix(a: &AccountView) -> String {
+    if a.oauth {
+        a.identity.clone().unwrap_or_default()
+    } else {
+        a.key_last4
+            .as_deref()
+            .filter(|l| !l.is_empty())
+            .map(|l| format!("\u{2022}\u{2022}{l}"))
+            .unwrap_or_default()
+    }
+}
+
+/// The question asked before removing an account.
+pub fn remove_confirm(a: &AccountView) -> String {
+    if a.oauth {
+        format!("Disconnect this account from omp: remove \"{}\"?", a.name)
+    } else {
+        format!("Remove \"{}\" and its saved key?", a.name)
+    }
+}
+
+/// The accordion pill "N account(s) · <active name>"; `None` with no accounts (SETTINGS-067).
+pub fn account_pill(accts: &[AccountView]) -> Option<String> {
+    if accts.is_empty() {
+        return None;
+    }
+    let n = accts.len();
+    let mut s = format!("{n} account{}", if n == 1 { "" } else { "s" });
+    if let Some(a) = accts.iter().find(|a| a.active) {
+        s.push_str(" \u{b7} ");
+        s.push_str(&a.name);
+    }
+    Some(s)
+}
+
+/// The OAuth hint under the list, for a provider that can sign in.
+pub fn oauth_hint(p: &ProviderAuth) -> String {
+    let lead = if p.oauth_active {
+        "Add another account below signs in a second subscription account without signing out this one"
+    } else {
+        "Connect via OAuth below signs in a subscription account"
+    };
+    format!(
+        "{lead}; it appears here once the sign-in finishes. One account is in use at a time; click its dot to switch."
+    )
+}
+
+/// The provider's OAuth accounts as one comparable key, the active one starred
+/// (`app.ts` `oauthAccountsKey`).
+pub fn oauth_accounts_key(views: Option<&Vec<AccountView>>) -> String {
+    let mut ids: Vec<String> = views
+        .map(|v| {
+            v.iter()
+                .filter(|a| a.oauth)
+                .map(|a| {
+                    if a.active {
+                        format!("*{}", a.id)
+                    } else {
+                        a.id.clone()
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids.join("\n")
+}
+
+/// What the user did in the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AcctAction {
+    /// Make this account the active one.
+    Switch(String),
+    /// Add a key account with this name and key.
+    Add {
+        /// Its name.
+        name: String,
+        /// The key; the fields are already cleared.
+        key: String,
+    },
+    /// Add was clicked with a field empty.
+    AddMissing,
+    /// Rename an account.
+    Rename(String, String),
+    /// Remove an account (confirmed).
+    Remove(String),
+}
+
+/// Typing state of the block for the open tile.
+#[derive(Debug, Default)]
+pub struct AcctEdit {
+    add_name: String,
+    add_key: String,
+    renaming: Option<(String, String)>,
+    removing: Option<String>,
+}
+
+impl AcctEdit {
+    /// Forgets everything typed (the tile closed).
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether a rename or a removal question is open (Esc closes it first).
+    pub fn has_open(&self) -> bool {
+        self.renaming.is_some() || self.removing.is_some()
+    }
+
+    /// Closes an open rename or removal question.
+    pub fn close_open(&mut self) {
+        self.renaming = None;
+        self.removing = None;
+    }
+}
+
+/// The switch dot: a named button, filled when active.
+fn dot(ui: &mut Ui, ctx: &AreaCtx<'_>, a: &AccountView) -> Response {
+    let active = a.active;
+    let p = ctx.palette();
+    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    let name = if active {
+        "Active: omp is using this account"
+    } else {
+        "Switch to this account"
+    };
+    let enabled = resp.enabled();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
+    let green = p.color("green").unwrap_or(Color32::GREEN);
+    let line = p.color("line-strong").unwrap_or(Color32::GRAY);
+    if active {
+        ui.painter().circle_filled(rect.center(), 4.5, green);
+    } else {
+        ui.painter()
+            .circle_stroke(rect.center(), 4.5, Stroke::new(1.5, line));
+    }
+    let tip = if active {
+        "Active|omp is using this account"
+    } else {
+        "Switch to this account"
+    };
+    lucid_ui_kit::widgets::tooltip(resp, tip)
+}
+
+/// A text field drawn by `field`, named `name`, with the placeholder `hint` painted.
+fn hinted(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    field: fn(&mut Ui, &mut String, &str) -> Response,
+    value: &mut String,
+    (name, hint): (&str, &str),
+) {
+    let r = field(ui, value, name);
+    if value.is_empty() {
+        let c = ctx.palette().color("txt-4").unwrap_or(Color32::GRAY);
+        ui.painter_at(r.rect).text(
+            r.rect.left_center() + vec2(6.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            hint,
+            FontId::proportional(12.5),
+            c,
+        );
+    }
+}
+
+/// Draws the account block of `p` (nothing for a provider that can hold no account).
+pub fn accounts_block(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    p: &ProviderAuth,
+    accts: &[AccountView],
+    edit: &mut AcctEdit,
+) -> Option<AcctAction> {
+    if accts.is_empty() && p.env.is_empty() && p.oauth_id.is_empty() {
+        return None;
+    }
+    let pal = ctx.palette();
+    let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
+    let mut act = None;
+    // Rows of small buttons stay a touch target apart (kit audit: 6px).
+    ui.spacing_mut().item_spacing.y = ui.spacing().item_spacing.y.max(6.0);
+    for a in accts {
+        if let Some((id, text)) = edit.renaming.as_mut().filter(|(id, _)| *id == a.id) {
+            let id = id.clone();
+            let mut close = false;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().text_edit_width = (ui.available_width() - 150.0).max(100.0);
+                hinted(ui, ctx, text_field, text, ("Name", "e.g. Work"));
+                if button(ui, "Save").clicked() {
+                    let name = text.trim().to_owned();
+                    if !name.is_empty() && name != a.name {
+                        act = Some(AcctAction::Rename(id.clone(), name));
+                    }
+                    close = true;
+                } else if button(ui, "Cancel").clicked() {
+                    close = true;
+                }
+            });
+            if close {
+                edit.renaming = None;
+            }
+            continue;
+        }
+        if edit.removing.as_deref() == Some(a.id.as_str()) {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(remove_confirm(a)).color(col("txt"))).truncate(),
+                );
+                if button(ui, "OK").clicked() {
+                    act = Some(AcctAction::Remove(a.id.clone()));
+                    edit.removing = None;
+                } else if button(ui, "Cancel").clicked() {
+                    edit.removing = None;
+                }
+            });
+            continue;
+        }
+        ui.horizontal(|ui| {
+            if dot(ui, ctx, a).clicked() {
+                act = Some(AcctAction::Switch(a.id.clone()));
+            }
+            let trail =
+                70.0 + if a.parked { 60.0 } else { 0.0 } + if a.removable { 70.0 } else { 0.0 };
+            let suffix = account_suffix(a);
+            let line = if suffix.is_empty() {
+                a.name.clone()
+            } else {
+                format!("{} \u{b7} {suffix}", a.name)
+            };
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - trail).max(60.0));
+                one_line_label(ui, &line);
+            });
+            if a.parked {
+                ui.label(RichText::new("PARKED").size(9.5).color(col("txt-4")));
+            }
+            if icon_button(ui, "Rename", "Rename this account").clicked() {
+                edit.removing = None;
+                edit.renaming = Some((a.id.clone(), a.name.clone()));
+            }
+            if a.removable && icon_button(ui, "Remove", "Remove this account").clicked() {
+                edit.renaming = None;
+                edit.removing = Some(a.id.clone());
+            }
+        });
+    }
+    if !p.env.is_empty() {
+        ui.horizontal(|ui| {
+            let w = ((ui.available_width() - 120.0) / 2.0).max(90.0);
+            ui.spacing_mut().text_edit_width = w;
+            let names = ("Account name", "Name, e.g. Work");
+            hinted(ui, ctx, text_field, &mut edit.add_name, names);
+            let hint = format!("Paste {}\u{2026}", p.env);
+            hinted(ui, ctx, secret_field, &mut edit.add_key, (&p.env, &hint));
+            if button(ui, "Add account").clicked() {
+                let name = edit.add_name.trim().to_owned();
+                let key = edit.add_key.trim().to_owned();
+                act = Some(if name.is_empty() || key.is_empty() {
+                    AcctAction::AddMissing
+                } else {
+                    // The key lives only in the field until it is posted.
+                    edit.add_name.clear();
+                    edit.add_key.clear();
+                    AcctAction::Add { name, key }
+                });
+            }
+        });
+    }
+    if p.can_oauth {
+        ui.add(
+            egui::Label::new(RichText::new(oauth_hint(p)).size(11.5).color(col("txt-3"))).wrap(),
+        );
+    }
+    act
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn snapshot_reads_and_words_match_app_ts() {
+        let snap = accounts_from_json(&json!({
+            "anthropic": [
+                { "id": "oauth:a@x.com", "name": "Work", "kind": "oauth", "active": true, "identity": "a@x.com", "removable": true },
+                { "id": "oauth:b@x.com", "name": "Home", "kind": "oauth", "active": false, "parked": true, "removable": true },
+                { "id": "key:legacy", "name": "Key", "kind": "key", "active": false, "keyLast4": "1234", "removable": false }
+            ]
+        }));
+        let a = &snap["anthropic"];
+        assert_eq!(account_suffix(&a[0]), "a@x.com");
+        assert_eq!(account_suffix(&a[1]), "");
+        assert_eq!(account_suffix(&a[2]), "\u{2022}\u{2022}1234");
+        assert_eq!(account_pill(a).as_deref(), Some("3 accounts \u{b7} Work"));
+        assert_eq!(account_pill(&a[1..2]).as_deref(), Some("1 account"));
+        assert_eq!(account_pill(&[]), None);
+        assert_eq!(
+            remove_confirm(&a[0]),
+            "Disconnect this account from omp: remove \"Work\"?"
+        );
+        assert_eq!(remove_confirm(&a[2]), "Remove \"Key\" and its saved key?");
+        assert_eq!(oauth_accounts_key(Some(a)), "*oauth:a@x.com\noauth:b@x.com");
+        assert_eq!(oauth_accounts_key(None), "");
+        assert!(accounts_from_json(&Value::Null).is_empty());
+    }
+}
