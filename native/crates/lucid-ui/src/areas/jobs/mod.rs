@@ -23,7 +23,7 @@ use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
-use json::Json;
+use serde_json::{Value as Json, json};
 use view::{Job, JobFormValues, JobSpec, JobTarget, JobsData};
 
 /// Seconds between background refreshes of the tile's snapshot (`startJobsPolling`).
@@ -121,7 +121,7 @@ enum Ev {
     /// `GET /api/jobs` after an action (`redraw`).
     Redraw(Result<JobsData, String>),
     /// An arm, disarm, delete or wake change: redraw whatever the answer.
-    Acted(Result<Json, String>),
+    Acted,
     /// Run now.
     Ran(Result<Json, String>),
     /// Create answered.
@@ -133,9 +133,14 @@ enum Ev {
 /// The `{ok, data}` / `{ok: false, error}` envelope to its data or the error text.
 fn envelope(r: Result<String, EngineError>) -> Result<Json, String> {
     let body = r.map_err(|e| e.to_string())?;
-    let j = Json::parse(&body).ok_or_else(|| "the engine sent an unreadable reply".to_owned())?;
+    let j: Json = serde_json::from_str(&body)
+        .map_err(|_| "the engine sent an unreadable reply".to_owned())?;
     if j.get("ok").and_then(Json::as_bool) == Some(true) {
-        Ok(j.get("data").cloned().unwrap_or(Json::Null))
+        // `post()` answers `data ?? null`, and every caller reads null as a failure.
+        j.get("data")
+            .filter(|d| !d.is_null())
+            .cloned()
+            .ok_or_else(|| "the engine sent no data".to_owned())
     } else {
         Err(j
             .get("error")
@@ -143,10 +148,6 @@ fn envelope(r: Result<String, EngineError>) -> Result<Json, String> {
             .unwrap_or("the engine refused the request")
             .to_owned())
     }
-}
-
-fn obj(pairs: Vec<(&str, Json)>) -> String {
-    Json::Obj(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()).to_string()
 }
 
 fn wall_ms() -> i64 {
@@ -221,7 +222,7 @@ impl JobsArea {
         self.send(ctx, EngineCall::get("/api/jobs/targets"), |r| {
             Ev::OpenTargets(r.map(|d| {
                 d.get("targets")
-                    .and_then(Json::as_arr)
+                    .and_then(Json::as_array)
                     .map(|a| a.iter().map(JobTarget::from_json).collect())
                     .unwrap_or_default()
             }))
@@ -239,19 +240,19 @@ impl JobsArea {
     }
 
     fn act(&self, ctx: &AreaCtx<'_>, path: &str, body: String) {
-        self.send(ctx, EngineCall::post(path, body), Ev::Acted);
+        self.send(ctx, EngineCall::post(path, body), |_| Ev::Acted);
     }
 
     fn run(&self, ctx: &AreaCtx<'_>, id: &str) {
         self.send(
             ctx,
-            EngineCall::post("/api/jobs/run", obj(vec![("id", Json::str(id))])),
+            EngineCall::post("/api/jobs/run", json!({ "id": id }).to_string()),
             Ev::Ran,
         );
     }
 
     fn delete(&self, ctx: &AreaCtx<'_>, id: &str) {
-        self.act(ctx, "/api/jobs/delete", obj(vec![("id", Json::str(id))]));
+        self.act(ctx, "/api/jobs/delete", json!({ "id": id }).to_string());
     }
 
     /// Save job / Save changes (the form's `submit`).
@@ -282,14 +283,14 @@ impl JobsArea {
         sh.saving = true;
         if let Some(j) = editing {
             let patch = view::job_patch(&j, &spec);
-            if matches!(&patch, Json::Obj(p) if p.is_empty()) {
+            if patch.as_object().is_some_and(serde_json::Map::is_empty) {
                 self.inbox
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .push(Ev::Updated(spec, Ok(Json::Null)));
+                    .push(Ev::Updated(spec, Ok(Json::Bool(true))));
                 return;
             }
-            let body = obj(vec![("id", Json::str(j.id.as_str())), ("patch", patch)]);
+            let body = json!({ "id": j.id, "patch": patch }).to_string();
             self.send(ctx, EngineCall::post("/api/jobs/update", body), move |r| {
                 Ev::Updated(spec, r)
             });
@@ -307,14 +308,6 @@ impl JobsArea {
         for ev in evs {
             self.handle(ctx, ev);
         }
-    }
-
-    fn refused(ctx: &AreaCtx<'_>, why: &str) {
-        ctx.toast(
-            ToastOpts::new("Scheduled jobs", why)
-                .tone(ToastTone::Warn)
-                .timeout(5000.0),
-        );
     }
 
     fn handle(&mut self, ctx: &AreaCtx<'_>, ev: Ev) {
@@ -350,20 +343,13 @@ impl JobsArea {
                     self.data = Some(d);
                 }
             }
-            Ev::Acted(r) => {
-                if let Err(e) = r {
-                    Self::refused(ctx, &e);
-                }
+            // post() keeps only `data`: a refusal is silent and the list is redrawn (PORTING.md).
+            Ev::Acted => {
                 self.redraw(ctx);
             }
             Ev::Ran(r) => {
-                let started = match &r {
-                    Ok(d) => d.get("started").and_then(Json::as_bool) == Some(true),
-                    Err(e) => {
-                        Self::refused(ctx, e);
-                        false
-                    }
-                };
+                let started =
+                    r.is_ok_and(|d| d.get("started").and_then(Json::as_bool) == Some(true));
                 ctx.toast(if started {
                     ToastOpts::new("Job started", "Watch the agent in Fleet.").timeout(3000.0)
                 } else {
@@ -379,8 +365,7 @@ impl JobsArea {
                     return;
                 };
                 sh.saving = false;
-                if let Err(e) = r {
-                    Self::refused(ctx, &e);
+                if r.is_err() {
                     sh.err = "The engine refused the change (see the toast).".into();
                     return;
                 }
@@ -406,14 +391,11 @@ impl JobsArea {
             return;
         };
         sh.saving = false;
-        let job = match r {
-            Ok(d) => Job::from_json(&d),
-            Err(e) => {
-                Self::refused(ctx, &e);
-                sh.err = "The engine refused the job (see the toast).".into();
-                return;
-            }
+        let Ok(d) = r else {
+            sh.err = "The engine refused the job (see the toast).".into();
+            return;
         };
+        let job = Job::from_json(&d);
         sh.err.clear();
         // `form.reset()` only when the New job form is still the one showing.
         if sh.editing.is_none() {
@@ -511,12 +493,11 @@ impl JobsArea {
             Action::Open => self.open_sheet(ctx),
             Action::Close => self.close_sheet(ctx, time),
             Action::Wake(on) => {
-                let body = obj(vec![("enabled", Json::Bool(on))]);
+                let body = json!({ "enabled": on }).to_string();
                 self.act(ctx, "/api/jobs/external-wake", body);
             }
             Action::Arm(id, to) => {
-                let patch = Json::Obj(vec![("armed".into(), Json::Bool(to))]);
-                let body = obj(vec![("id", Json::str(id)), ("patch", patch)]);
+                let body = json!({ "id": id, "patch": { "armed": to } }).to_string();
                 self.act(ctx, "/api/jobs/update", body);
             }
             Action::Run(id) => self.run(ctx, &id),

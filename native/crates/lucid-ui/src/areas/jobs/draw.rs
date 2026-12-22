@@ -17,7 +17,8 @@ use super::{Action, AreaCtx, JobsArea, Sheet};
 /// The sheet's widest size.
 const SHEET_W: f32 = 680.0;
 /// One hover grid cell.
-const CELL: Vec2 = vec2(14.0, 7.0);
+/// One hover grid cell; wide enough that the "today" head fits its column.
+const CELL: Vec2 = vec2(22.0, 7.0);
 
 fn color(ctx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {
     ctx.palette().color(token).unwrap_or(fallback)
@@ -52,7 +53,13 @@ pub(super) fn area(
         }
         (None, _) => match &a.list_error {
             Some(e) => {
-                one_line_label(ui, &format!("Scheduled jobs are unavailable: {e}."));
+                one_line_label(
+                    ui,
+                    &format!(
+                        "Scheduled jobs are unavailable: {}.",
+                        e.trim_end_matches('.')
+                    ),
+                );
             }
             None => {
                 one_line_label(ui, "Loading scheduled jobs\u{2026}");
@@ -123,7 +130,7 @@ fn hover_card(ui: &mut Ui, ctx: &AreaCtx<'_>, d: &view::JobsData, now: i64, tz: 
     let hovered = grid.hover_pos();
     for (col, head) in card.head.iter().enumerate() {
         let left = rect.left() + label_w + f32_of(col) * (CELL.x + 2.0);
-        let short: String = head.chars().take(3).collect();
+        let short = head.as_str();
         painter.text(
             egui::pos2(left, rect.top()),
             egui::Align2::LEFT_TOP,
@@ -278,7 +285,12 @@ fn row(
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.add(egui::Label::new(RichText::new(&j.name).strong()).truncate());
+            // The name takes at most 40% of the row, so the pill and meta stay in view.
+            let name_w = ui.available_width() * 0.4;
+            ui.scope(|ui| {
+                ui.set_max_width(name_w);
+                ui.add(egui::Label::new(RichText::new(&j.name).strong()).truncate());
+            });
             let tone = match r.pill.class {
                 "quarantined" => color(ctx, "red", Color32::RED),
                 "dismissed" => color(ctx, "amber", Color32::YELLOW),
@@ -316,6 +328,8 @@ fn row(
                 out.push(Action::Edit(j.id.clone()));
             }
             let hist = ui.add(Button::new("History").selected(hist_open));
+            ui.ctx()
+                .accesskit_node_builder(hist.id, |n| n.set_expanded(hist_open));
             if hist.clicked() {
                 out.push(Action::History(j.id.clone()));
             }
@@ -343,14 +357,14 @@ fn field_row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// The New job / Edit job form (`jobFormHtml`).
 fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out: &mut Vec<Action>) {
-    let editing = sh.editing_job().cloned();
-    let opts = view::form_options(&sh.targets, &sh.form, editing.as_ref());
+    let opts = view::form_options(&sh.targets, &sh.form, sh.editing_job());
+    let editing = sh.editing.is_some();
     let v = &mut sh.form;
     Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         // The box audit's 6 px minimum between stacked fields.
         ui.spacing_mut().item_spacing.y = 8.0;
-        if editing.is_some() {
+        if editing {
             ui.label(RichText::new("Edit job").strong());
             ui.label(
                 RichText::new(
@@ -361,7 +375,11 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out: 
         } else {
             ui.label(RichText::new("New job").strong());
         }
-        let name = field_row(ui, "Name", |ui| text_field(ui, &mut v.name, "Name"));
+        let name = field_row(ui, "Name", |ui| {
+            let r = ui.add(TextEdit::singleline(&mut v.name).hint_text("Nightly ticket triage"));
+            name_node(ui, &r, "Name");
+            r
+        });
         if v.name.chars().count() > 80 {
             v.name = v.name.chars().take(80).collect();
         }
@@ -402,21 +420,9 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out: 
             name_node(ui, &r, "Prompt");
         });
         field_row(ui, "When", |ui| when(ui, v, now, tz));
-        options(
-            ui,
-            v,
-            if editing.is_some() {
-                "Armed"
-            } else {
-                "Arm now"
-            },
-        );
+        options(ui, v, if editing { "Armed" } else { "Arm now" });
         ui.horizontal(|ui| {
-            let save = if editing.is_some() {
-                "Save changes"
-            } else {
-                "Save job"
-            };
+            let save = if editing { "Save changes" } else { "Save job" };
             let ok = color(ctx, "green", Color32::GREEN);
             if ui
                 .add_enabled(!sh.saving, Button::new(RichText::new(save).color(ok)))
@@ -424,7 +430,7 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, sh: &mut Sheet, now: i64, tz: i32, out: 
             {
                 out.push(Action::Save);
             }
-            if editing.is_some() && ui.button("Cancel").clicked() {
+            if editing && ui.button("Cancel").clicked() {
                 out.push(Action::Cancel);
             }
             if !sh.err.is_empty() {

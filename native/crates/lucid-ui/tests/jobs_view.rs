@@ -593,3 +593,24 @@ fn fill_name_and_prompt(h: &mut Harness<'static, State>) {
         h.run();
     }
 }
+
+/// A job whose name is far wider than the row: the pill and meta must stay inside the card.
+const LONG_NAME: Mode = Mode::Reply {
+    list: r#"{"ok":true,"data":{"jobs":[{"id":"j1","name":"An extremely long scheduled job name that keeps going well past any reasonable width for a row in the sheet","prompt":"p","cron":"0 2 * * *","armed":true,"autoApprove":false,"maxMinutes":60,"missed":"run-once","createdAt":1791381600000,"nextFireAt":1791511200000,"history":[],"target":{"laneId":"l1","name":"Portal","cwd":"/w/portal"}}],"running":[],"upcoming":[]}}"#,
+    targets: reply!("api_jobs_targets.ok"),
+    run: reply!("api_jobs.run_ok"),
+    update: reply!("api_jobs.update_ok"),
+};
+
+#[test]
+fn fleet_691_long_name_keeps_pill_in_the_row() {
+    let mut h = harness(LONG_NAME, "lucid-dark", WIDE);
+    open_sheet(&mut h);
+    let close = h.get_by_label("Close").rect();
+    let pill = h.get_by_label("armed").rect();
+    let meta = h.get_by_label_contains("every day at").rect();
+    assert!(
+        pill.max.x < meta.min.x && meta.max.x <= close.max.x && meta.width() >= 100.0,
+        "pill {pill:?} and meta {meta:?} inside the card (close {close:?})"
+    );
+}
