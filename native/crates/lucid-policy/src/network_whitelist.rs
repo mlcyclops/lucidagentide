@@ -8,7 +8,7 @@ use crate::jsutil::{Json, WS_CLASS, js_to_number, js_trim};
 use crate::lockdown_route::{strip_brackets, url_scheme_host};
 use regex::Regex;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 /// On-disk schema version written by `save_whitelist`.
 pub const WHITELIST_SCHEMA_VERSION: u32 = 1;
@@ -197,7 +197,13 @@ pub fn empty_store() -> WhitelistStore {
 ///
 /// Never in practice: the fallback regex is a constant and always compiles.
 pub fn normalize_host(target: &str) -> Option<String> {
-    static R: OnceLock<Regex> = OnceLock::new();
+    static R: LazyLock<Regex> = LazyLock::new(|| {
+        #[expect(clippy::unwrap_used, reason = "constant pattern, always valid")]
+        Regex::new(&format!(
+            "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:{WS_CLASS}]+)"
+        ))
+        .unwrap()
+    });
     if target.is_empty() {
         return None;
     }
@@ -206,14 +212,7 @@ pub fn normalize_host(target: &str) -> Option<String> {
         let h = strip_brackets(&h.to_lowercase());
         return (!h.is_empty()).then_some(h);
     }
-    let re = R.get_or_init(|| {
-        #[expect(clippy::unwrap_used, reason = "constant pattern, always valid")]
-        Regex::new(&format!(
-            "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:{WS_CLASS}]+)"
-        ))
-        .unwrap()
-    });
-    re.captures(t).map(|m| strip_brackets(&m[1].to_lowercase()))
+    R.captures(t).map(|m| strip_brackets(&m[1].to_lowercase()))
 }
 
 /// True if `host` is a dotted-quad IPv4 address.
