@@ -30307,6 +30307,20 @@ The `lucid-api` chain (#929, #930, #937 to #951), `lucid-shell` (#935), `lucid-u
 **Consequences.** The rule is checked by script, so a module that gains an omp or gate import moves to "Stays in TypeScript" on the next `--write` and the check fails until `modules.md` says so. Rule (d) is the one part a script cannot see; a reviewer adds a module to `GATE_DECIDERS` when it starts acting on a verdict. Rule (a) keeps modules that use omp only for an id or a constant; loosening that for named pure omp exports would be its own amendment.
 
 Relates to ADR-R001, ADR-R002 and ADR-R003.
+## ADR-R003: UI views are egui native views, no embedded browser
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Relates:** ADR-R001, ADR-R002
+
+### Context
+
+The port plan says UI views are egui native views (ADR-R002), not embedded browser views, and `lucid-vault`'s port is a pure Rust module with no UI.
+
+### Decision
+
+- **Views are egui native views, not embedded browser views.**
+- **`lucid-vault` is a pure Rust module, no UI.**
 ## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
 
 **Status:** Accepted. The owner's answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).

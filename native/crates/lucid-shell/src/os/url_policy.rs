@@ -1,57 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The open-external URL policy and the app window's navigation boundary (`desktop/navigation_policy.ts`), the plugin
-//! loopback origin (`desktop/plugins/ports.ts`) and the Remote Spokes admin window's URL rules
-//! (`desktop/admin_window.ts`). URLs are parsed with the WHATWG parser of the `url` crate, as `new URL()` does.
+//! The app window's navigation boundary (`desktop/navigation_policy.ts`) and the Remote Spokes admin window's URL
+//! rules (`desktop/admin_window.ts`). The URL rules themselves are `lucid_base::url_policy`.
 
+use lucid_base::url_policy::{external_http_url, plugin_origin, plugin_self_navigation};
 use url::Url;
-
-/// Lowest port a plugin page may serve on.
-pub const PLUGIN_PORT_MIN: u16 = 47100;
-/// Highest port a plugin page may serve on.
-pub const PLUGIN_PORT_MAX: u16 = 47899;
-
-/// The OS opener accepts absolute HTTP(S) URLs, never local files or protocol handlers. Returns the canonical href,
-/// or `None` for anything else (control characters, spaces, backslashes, embedded credentials, other schemes).
-pub fn external_http_url(value: &str) -> Option<String> {
-    if value
-        .chars()
-        .any(|c| c <= '\u{20}' || c == '\u{7f}' || c == '\\')
-    {
-        return None;
-    }
-    let url = Url::parse(value).ok()?;
-    let head = value.get(..8).unwrap_or(value).to_ascii_lowercase();
-    if !(head.starts_with("http://") || head.starts_with("https://"))
-        || !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none_or(str::is_empty)
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return None;
-    }
-    Some(url.into())
-}
-
-/// The plugin origin of `url` (http on `localhost` or `127.0.0.1`, a port in the plugin range), or `None`.
-pub fn plugin_origin(url: &str) -> Option<String> {
-    let u = Url::parse(url).ok()?;
-    if u.scheme() != "http" || !matches!(u.host_str(), Some("localhost" | "127.0.0.1")) {
-        return None;
-    }
-    // `Number(u.port)`: a default (empty) port is 0, outside the range.
-    let port = u.port().unwrap_or(0);
-    (PLUGIN_PORT_MIN..=PLUGIN_PORT_MAX)
-        .contains(&port)
-        .then(|| u.origin().ascii_serialization())
-}
-
-/// A subframe showing a plugin page navigating to the SAME plugin origin. `from` is the frame's current URL.
-pub fn plugin_self_navigation(from: Option<&str>, to: &str) -> bool {
-    from.and_then(plugin_origin)
-        .is_some_and(|f| plugin_origin(to).as_deref() == Some(f.as_str()))
-}
 
 /// The app window's navigation boundary (`installAppNavigation`). Install on the app window only, never on the
 /// intentionally navigable agent browser. Every decision is a pure answer; the caller prevents and opens.
@@ -138,7 +92,7 @@ impl AppNavigation {
     ) -> bool {
         frame == Frame::Main
             || initiator == Initiator::AppMainFrame
-            || plugin_self_navigation(frame_url, url)
+            || frame_url.is_some_and(|from| plugin_self_navigation(from, url))
     }
 
     /// `will-redirect`: `true` lets it proceed. Only a subframe redirect the app's main frame started.
@@ -256,16 +210,6 @@ mod tests {
         let fixture_app = AppNavigation::new("http://127.0.0.1:5319/").expect("app url");
         for row in rows.as_array().expect("array") {
             let input = row["input"].as_str().expect("input");
-            assert_eq!(
-                external_http_url(input).as_deref(),
-                row["external"].as_str(),
-                "external {input:?}"
-            );
-            assert_eq!(
-                plugin_origin(input).as_deref(),
-                row["plugin_origin"].as_str(),
-                "plugin {input:?}"
-            );
             let admin = match admin_navigation("http://localhost:47200", input) {
                 AdminNavigation::Allow => "allow",
                 AdminNavigation::External => "external",
@@ -277,50 +221,6 @@ mod tests {
                 row["open_outside_app"],
                 "outside {input:?}"
             );
-        }
-    }
-
-    #[test]
-    fn golden_self_navigation() {
-        let rows: Value = serde_json::from_str(include_str!(
-            "../../../../fixtures/lucid-shell/os/self_nav.json"
-        ))
-        .expect("fixture");
-        for row in rows.as_array().expect("array") {
-            let (from, to) = (
-                row["from"].as_str().expect("from"),
-                row["to"].as_str().expect("to"),
-            );
-            assert_eq!(
-                plugin_self_navigation(Some(from), to),
-                row["allowed"],
-                "{from} -> {to}"
-            );
-        }
-        assert!(!plugin_self_navigation(None, "http://localhost:47200/"));
-    }
-
-    // navigation_policy.test.ts "accepts ordinary http(s) destinations and canonicalizes them"
-    #[test]
-    fn accepts_ordinary_http_destinations() {
-        assert_eq!(
-            external_http_url("http://example.com").as_deref(),
-            Some("http://example.com/")
-        );
-    }
-
-    // "refuses every non-web scheme" / "refuses embedded credentials, control characters, backslashes"
-    #[test]
-    fn refuses_non_web_and_credentials() {
-        for bad in [
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "lucid://auth?t=1",
-            "https://user:pw@example.com/",
-            "https:\\\\example.com",
-            "   ",
-        ] {
-            assert_eq!(external_http_url(bad), None, "{bad}");
         }
     }
 
@@ -397,6 +297,12 @@ mod tests {
             Initiator::AppMainFrame,
             None,
             "http://x/"
+        ));
+        assert!(!AppNavigation::frame_navigation_allowed(
+            Frame::Sub,
+            Initiator::Other,
+            None,
+            "http://localhost:47200/"
         ));
         let plugin = Some("http://localhost:47200/home");
         assert!(AppNavigation::frame_navigation_allowed(

@@ -20,9 +20,14 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 
 ## Dependencies
 
-- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser. Nothing else: no regex crate (the few patterns are matched by hand), no URL crate (`origin_guard` carries the subset it needs), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
+- `url` (runtime): `url_policy` needs the WHATWG parser behind `new URL()`. `origin_guard` keeps its own subset.
+- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
 
 ## Modules
+
+### url_policy
+
+Sources: `externalHttpUrl` and `pluginSelfNavigation` in `desktop/navigation_policy.ts`, `pluginOrigin` and the plugin port range in `desktop/plugins/ports.ts`. Shared by `lucid-shell` and `lucid-webview`. Tested against both crates' golden fixtures (`native/fixtures/webview/`, `native/fixtures/lucid-shell/os/`).
 
 ### atomic_file
 
