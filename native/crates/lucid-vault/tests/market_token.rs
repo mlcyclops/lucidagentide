@@ -362,3 +362,13 @@ fn char_market_token_renew_a_success_body_without_a_usable_id_token_is_unavailab
     let t = RENEW_TIMEOUT_MS;
     assert_eq!(t, 8_000);
 }
+
+#[test]
+fn char_market_token_fetch_response_debug_hides_the_body() {
+    let r = FetchResponse {
+        status: 200,
+        body: r#"{"id_token":"secret-id","refresh_token":"secret-rt"}"#.into(),
+    };
+    let d = format!("{r:?}");
+    assert!(d.contains("200") && !d.contains("secret"), "{d}");
+}

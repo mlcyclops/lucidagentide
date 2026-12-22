@@ -137,3 +137,11 @@ fn ts_device_code_login_aliases_and_the_device_url_allowlist_only_https_on_the_a
         "https://auth.openai.com/codex/device"
     ));
 }
+
+#[test]
+fn char_device_code_scanner_debug_hides_transcript_and_code() {
+    let mut s = DeviceCodeScanner::new(0);
+    s.push("secret-transcript Enter code: ABCD-1234\n", true);
+    let d = format!("{s:?}");
+    assert!(!d.contains("secret-transcript") && !d.contains("ABCD"), "{d}");
+}

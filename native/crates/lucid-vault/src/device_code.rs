@@ -147,12 +147,22 @@ pub fn extract_device_code(text: &str, final_: bool) -> Option<String> {
         .map(|c| c[1].to_ascii_uppercase())
 }
 
-/// Bounded, chunk-safe reader over a broker's stdout.
-#[derive(Debug, Clone)]
+/// Bounded, chunk-safe reader over a broker's stdout. `Debug` never prints the transcript or the code.
+#[derive(Clone)]
 pub struct DeviceCodeScanner {
     tail: String,
     code: Option<String>,
     keep: usize,
+}
+
+impl std::fmt::Debug for DeviceCodeScanner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceCodeScanner")
+            .field("tail_len", &self.tail.len())
+            .field("has_code", &self.code.is_some())
+            .field("keep", &self.keep)
+            .finish()
+    }
 }
 
 impl DeviceCodeScanner {

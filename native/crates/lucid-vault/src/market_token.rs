@@ -202,8 +202,8 @@ pub struct FetchRequest {
     pub body: String,
 }
 
-/// The transport's reply.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The transport's reply. `Debug` prints the status and body length only: a 200 body carries tokens.
+#[derive(Clone, PartialEq, Eq)]
 pub struct FetchResponse {
     /// HTTP status.
     pub status: u16,
@@ -354,6 +354,15 @@ impl std::fmt::Debug for RenewOptions {
             .field("now", &self.now)
             .field("skew_ms", &self.skew_ms)
             .field("force", &self.force)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for FetchResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FetchResponse")
+            .field("status", &self.status)
+            .field("body_len", &self.body.len())
             .finish()
     }
 }
