@@ -51,7 +51,7 @@ pub struct CodeEditor {
     /// Editor theme in force.
     pub theme: EditorTheme,
     cache: LineCache,
-    laid: Option<(String, Arc<Galley>)>,
+    laid: Option<(String, EditorTheme, Arc<Galley>)>,
     gutter: (usize, String),
     cursor: (usize, usize),
     last_parsed: usize,
@@ -168,14 +168,15 @@ impl CodeEditor {
         let theme = *theme;
         let mut layouter = |ui: &Ui, buf: &dyn TextBuffer, _wrap: f32| {
             let s = buf.as_str();
-            if let Some((t, g)) = laid.as_ref()
+            if let Some((t, th, g)) = laid.as_ref()
                 && t == s
+                && *th == theme
             {
                 return Arc::clone(g);
             }
             *last_parsed = cache.update(hl, lang, theme, s);
             let galley = ui.fonts_mut(|f| f.layout_job(cache.layout_job(&font)));
-            *laid = Some((s.to_owned(), Arc::clone(&galley)));
+            *laid = Some((s.to_owned(), theme, Arc::clone(&galley)));
             galley
         };
 

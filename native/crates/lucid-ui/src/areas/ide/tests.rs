@@ -110,7 +110,7 @@ fn read_only_toggle_and_dirty_follow_ide_panel() {
     assert!(!ed.dirty());
 }
 
-fn harness(ed: CodeEditor, theme: EditorTheme) -> Harness<'static, (CodeEditor, Highlighter)> {
+fn harness(mut ed: CodeEditor, theme: EditorTheme) -> Harness<'static, (CodeEditor, Highlighter)> {
     Harness::builder()
         .with_size(egui::vec2(720.0, 420.0))
         .with_theme(match theme {
@@ -118,11 +118,11 @@ fn harness(ed: CodeEditor, theme: EditorTheme) -> Harness<'static, (CodeEditor, 
             EditorTheme::Light => egui::Theme::Light,
         })
         .build_ui_state(
-            move |ui, (ed, hl): &mut (CodeEditor, Highlighter)| {
+            |ui, (ed, hl): &mut (CodeEditor, Highlighter)| ed.show(ui, hl),
+            {
                 ed.theme = theme;
-                ed.show(ui, hl);
+                (ed, Highlighter::new())
             },
-            (ed, Highlighter::new()),
         )
 }
 
@@ -222,9 +222,32 @@ fn snapshot_dark() {
     snapshot(EditorTheme::Dark, "IDE-editor-dark");
 }
 
+/// Opens dark, switches live, must match the light snapshot (no stale token colors).
 #[test]
-fn snapshot_light() {
-    snapshot(EditorTheme::Light, "IDE-editor-light");
+fn snapshot_light_after_live_switch() {
+    if !gpu() {
+        return;
+    }
+    let ed = CodeEditor::open("sample.ts", &fixture("sample.ts"), None);
+    let mut h = harness(ed, EditorTheme::Dark);
+    h.run();
+    h.state_mut().0.theme = EditorTheme::Light;
+    h.ctx.set_theme(egui::Theme::Light);
+    h.run();
+    h.snapshot_options("IDE-editor-light", &evidence());
+}
+
+#[test]
+fn every_language_id_has_a_grammar() {
+    let hl = Highlighter::new();
+    let ids =
+        super::lang::LANG_EXT
+            .iter()
+            .map(|(l, _)| *l)
+            .chain(["diff", "dockerfile", "scss", "less"]);
+    for id in ids {
+        assert_ne!(hl.syntax_name(id), "Plain Text", "{id}");
+    }
 }
 
 /// `n` lines of TypeScript, built from the sample.

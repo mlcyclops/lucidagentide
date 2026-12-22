@@ -15,5 +15,10 @@ Deliberate differences:
 - Token colors: Monaco `vs-dark` / `vs` palette mapped onto Sublime-syntax scopes (theme.rs). Grammars
   differ from Monarch's, so a few tokens get a different color (for example TS type names are teal here).
 
+- CRLF: lines keep their `\r`, which egui draws as a glyph; Monaco normalizes line endings. A real
+  port normalizes on open and restores on save.
+- A grammar regex error leaves the line plain and may leave later lines' scopes off until the next
+  state reset. Cosmetic only.
+
 Not ported (chrome, not part of the Monaco question): Save through the gate, conflict and blocked
 banners, Send to chat, pop-out, resize, Esc to close.
