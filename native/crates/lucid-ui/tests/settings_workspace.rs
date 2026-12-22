@@ -516,3 +516,102 @@ evidence! {
     ev_personal_dark_narrow: "personal", "Personalization", lucid_dark, NARROW, "SETTINGS-253-personal-lucid-dark-narrow-after";
     ev_personal_light_narrow: "personal", "Personalization", lucid_light, NARROW, "SETTINGS-253-personal-lucid-light-narrow-after";
 }
+
+// ---------------------------------------------------------------- Review follow-ups
+
+#[test]
+fn workspace_remove_with_nothing_deleted_still_clears() {
+    // `vault_routes.ts:162`: `{ ok, data: { deleted: false } }` is a success with nothing there.
+    let e = engine()
+        .get("/api/vault/list", &fx("vault_list_saved.json"))
+        .post("/api/vault/delete", &fx("vault_delete_none.json"));
+    let mut h = open("workspace", e);
+    click(&mut h, "Remove");
+    assert_eq!(toasts(&h)[0].0, "Git token removed");
+}
+
+#[test]
+fn workspace_debug_never_prints_the_token() {
+    let mut h = open("workspace", engine());
+    typ(&mut h, "Git access token", "ghp_DEBUGLEAK");
+    assert!(!format!("{:?}", h.state().area).contains("ghp_DEBUGLEAK"));
+}
+
+#[test]
+fn personal_debug_never_prints_a_passphrase() {
+    let mut h = open(
+        "personal",
+        engine().get("/api/personal", &fx("personal_locked.json")),
+    );
+    typ(&mut h, "Passphrase", "pp_DEBUGLEAK");
+    assert!(!format!("{:?}", h.state().area).contains("pp_DEBUGLEAK"));
+}
+
+#[test]
+fn workspace_recent_chip_tip_is_its_path() {
+    let mut h = open("workspace", engine());
+    h.get_by_role_and_label(Role::Button, "notes").hover();
+    for _ in 0..3 {
+        h.run();
+    }
+    assert!(h.query_by_label("/home/ada/notes").is_some());
+}
+
+#[test]
+fn personal_tiles_show_dashes_until_page_counts_land() {
+    let e = engine().fail(Method::Get, "/api/kb/counts", "down");
+    let h = open("personal", e);
+    h.get_by_label("Security pack");
+    assert!(h.query_by_label("340").is_none());
+    assert!(h.query_by_label("12").is_none());
+    assert!(h.query_all_by_label("-").count() >= 3);
+}
+
+#[test]
+fn personal_cui_passphrase_change_sends_cui() {
+    let mut h = open(
+        "personal",
+        engine().get("/api/personal", &fx("personal_cui.json")),
+    );
+    h.get_by_label("Change CUI passphrase").scroll_to_me();
+    h.run();
+    h.get_by_label("Change CUI passphrase").click();
+    h.run();
+    typ(&mut h, "Current CUI passphrase", "old-cui-1");
+    typ(&mut h, "New CUI passphrase", "new-cui-1");
+    typ(&mut h, "Confirm new CUI passphrase", "new-cui-1");
+    h.get_all_by_role_and_label(Role::Button, "Change")
+        .last()
+        .expect("cui change")
+        .scroll_to_me();
+    h.run();
+    h.get_all_by_role_and_label(Role::Button, "Change")
+        .last()
+        .expect("cui change")
+        .click();
+    h.run();
+    let b = body(&h, "/api/personal/passphrase");
+    assert_eq!(
+        (b["which"].as_str(), b["next"].as_str()),
+        (Some("cui"), Some("new-cui-1"))
+    );
+    assert_eq!(toasts(&h)[0].0, "CUI passphrase changed");
+}
+
+#[test]
+fn personal_transport_error_names_the_action_and_skips_refresh() {
+    let e = engine().fail(Method::Post, "/api/personal/passphrase", "engine down");
+    let mut h = open("personal", e);
+    h.get_by_label("Change passphrase").click();
+    h.run();
+    typ(&mut h, "Current passphrase", "old-pass-1");
+    typ(&mut h, "New passphrase", "new-pass-1");
+    typ(&mut h, "Confirm new passphrase", "new-pass-1");
+    let gets = h.state().engine.calls_to("/api/personal").len();
+    click(&mut h, "Change");
+    assert_eq!(
+        toasts(&h)[0],
+        ("Couldn't change the passphrase".into(), "Try again.".into())
+    );
+    assert_eq!(h.state().engine.calls_to("/api/personal").len(), gets);
+}
