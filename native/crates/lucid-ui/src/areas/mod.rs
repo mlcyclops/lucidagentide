@@ -261,7 +261,8 @@ pub trait Area: fmt::Debug {
 
     /// Asked every frame for every area, drawn or not: true asks the shell to float this area
     /// (a dialog shown whatever area is active, as the vault's agent credential request). The
-    /// shell floats the first area that asks while nothing is floated.
+    /// shell draws the first area that asks in its own dialog slot, above the float (Ask Lucid),
+    /// while no other dialog is shown; the float shortcut never replaces it.
     fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
         false
     }
@@ -527,11 +528,22 @@ impl<'a> AreaCtx<'a> {
 
     /// Asks for a relaunch after this frame: the app (`lucid:relaunch`, desktop/main.ts:1573)
     /// or the engine only (`lucid:engineRestart`, desktop/main.ts:1543). An app relaunch asked
-    /// in the same frame as an engine restart wins, since it restarts the engine too.
-    pub fn relaunch(&self, what: Relaunch) {
+    /// in the same frame as an engine restart wins, since it restarts the engine too. Keep the
+    /// ticket and call [`AreaCtx::relaunch_result`] on later frames to learn how it ended.
+    pub fn relaunch(&self, what: Relaunch) -> RelaunchTicket {
         if self.requests.relaunch.get() != Some(Relaunch::App) {
             self.requests.relaunch.set(Some(what));
         }
+        let n = self.requests.next_ticket.get();
+        self.requests.next_ticket.set(n + 1);
+        let t = RelaunchTicket(n);
+        self.requests.relaunch_tickets.borrow_mut().push(t);
+        t
+    }
+
+    /// Takes how the relaunch `ticket` names ended, once it did. Handed out once.
+    pub fn relaunch_result(&self, ticket: RelaunchTicket) -> Option<RelaunchOutcome> {
+        self.requests.relaunch_results.borrow_mut().remove(&ticket)
     }
 
     /// The active palette, for token colors (`palette().color("accent")`).
@@ -582,6 +594,25 @@ pub enum Relaunch {
     App,
     /// Restart the engine and keep the window (`restartEngine`).
     Engine,
+}
+
+/// Names one [`AreaCtx::relaunch`] request, to collect its outcome later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RelaunchTicket(u64);
+
+/// How a relaunch ended (what the recovery code of `restartEngine` reports).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RelaunchOutcome {
+    /// The engine restarted and passed its health check.
+    Healthy,
+    /// Refused: the engine restarted too often in a short time.
+    TooManyRestarts,
+    /// Not possible in this build or state; a short message for the user.
+    NotPossible(String),
+    /// Tried and failed (the app could not start again, the engine did not come back); a short
+    /// message for the user.
+    Failed(String),
 }
 
 /// The UI preferences store: string values by key, what the renderer keeps in `localStorage`
@@ -729,6 +760,8 @@ pub struct Requests {
     external: RefCell<Vec<String>>,
     float: Cell<Option<AreaId>>,
     relaunch: Cell<Option<Relaunch>>,
+    relaunch_tickets: RefCell<Vec<RelaunchTicket>>,
+    relaunch_results: RefCell<BTreeMap<RelaunchTicket, RelaunchOutcome>>,
     theme: RefCell<Option<String>>,
     events: RefCell<Vec<ShellEvent>>,
     next_ticket: Cell<u64>,
@@ -777,9 +810,19 @@ impl Requests {
         self.dialog_results.borrow_mut().insert(ticket, result);
     }
 
-    /// Takes the relaunch asked for, if any.
-    pub fn take_relaunch(&self) -> Option<Relaunch> {
-        self.relaunch.take()
+    /// Takes the relaunch asked for, if any, with the tickets of every request it answers.
+    pub fn take_relaunch(&self) -> Option<(Relaunch, Vec<RelaunchTicket>)> {
+        self.relaunch
+            .take()
+            .map(|r| (r, self.relaunch_tickets.take()))
+    }
+
+    /// Hands `outcome` to every ticket in `tickets`, for [`AreaCtx::relaunch_result`].
+    pub fn deliver_relaunch(&self, tickets: &[RelaunchTicket], outcome: &RelaunchOutcome) {
+        let mut results = self.relaunch_results.borrow_mut();
+        for t in tickets {
+            results.insert(*t, outcome.clone());
+        }
     }
 }
 
@@ -921,6 +964,7 @@ struct StreamState {
     ended: bool,
     cancel: Option<Box<dyn FnOnce() + Send>>,
     cancelled: bool,
+    detach: Option<Box<dyn FnOnce() + Send>>,
 }
 
 fn lock_stream(s: &std::sync::Mutex<StreamState>) -> std::sync::MutexGuard<'_, StreamState> {
@@ -929,7 +973,7 @@ fn lock_stream(s: &std::sync::Mutex<StreamState>) -> std::sync::MutexGuard<'_, S
 }
 
 /// The area's end of a turn stream: [`EngineStream::poll`] each frame, [`EngineStream::cancel`]
-/// for Stop. Dropping it does not cancel the turn.
+/// for Stop. Dropping it ends the read (`detachChat`) but does not cancel the turn.
 pub struct EngineStream(std::sync::Arc<std::sync::Mutex<StreamState>>);
 
 impl fmt::Debug for EngineStream {
@@ -939,6 +983,19 @@ impl fmt::Debug for EngineStream {
             .field("queued", &s.items.len())
             .field("ended", &s.ended)
             .finish_non_exhaustive()
+    }
+}
+
+impl Drop for EngineStream {
+    fn drop(&mut self) {
+        let f = {
+            let mut s = lock_stream(&self.0);
+            s.items.clear();
+            s.detach.take()
+        };
+        if let Some(f) = f {
+            f();
+        }
     }
 }
 
@@ -1009,6 +1066,12 @@ impl StreamSink {
             }
         }
         f();
+    }
+
+    /// Sets what runs when the area drops its [`EngineStream`]: stop reading. Set it before the
+    /// stream is handed out.
+    pub fn on_detach(&self, f: impl FnOnce() + Send + 'static) {
+        lock_stream(&self.0).detach = Some(Box::new(f));
     }
 }
 
@@ -1293,12 +1356,32 @@ mod tests {
     fn app_relaunch_wins_over_engine_restart_in_one_frame() {
         let q = Requests::default();
         let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &NoEngine);
-        ctx.relaunch(Relaunch::App);
-        ctx.relaunch(Relaunch::Engine);
-        assert_eq!(q.take_relaunch(), Some(Relaunch::App));
+        let a = ctx.relaunch(Relaunch::App);
+        let b = ctx.relaunch(Relaunch::Engine);
+        assert_eq!(q.take_relaunch(), Some((Relaunch::App, vec![a, b])));
         assert_eq!(q.take_relaunch(), None);
-        ctx.relaunch(Relaunch::Engine);
-        assert_eq!(q.take_relaunch(), Some(Relaunch::Engine));
+        let c = ctx.relaunch(Relaunch::Engine);
+        assert_eq!(q.take_relaunch(), Some((Relaunch::Engine, vec![c])));
+    }
+
+    #[test]
+    fn relaunch_outcome_reaches_each_ticket_once() {
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &NoEngine);
+        let a = ctx.relaunch(Relaunch::Engine);
+        let b = ctx.relaunch(Relaunch::Engine);
+        assert_eq!(ctx.relaunch_result(a), None, "not ended yet");
+        let (_, tickets) = q.take_relaunch().expect("asked");
+        q.deliver_relaunch(&tickets, &RelaunchOutcome::TooManyRestarts);
+        assert_eq!(
+            ctx.relaunch_result(a),
+            Some(RelaunchOutcome::TooManyRestarts)
+        );
+        assert_eq!(
+            ctx.relaunch_result(b),
+            Some(RelaunchOutcome::TooManyRestarts)
+        );
+        assert_eq!(ctx.relaunch_result(a), None, "handed out once");
     }
 
     #[test]

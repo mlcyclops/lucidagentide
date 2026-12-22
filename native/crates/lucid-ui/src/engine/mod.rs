@@ -46,6 +46,12 @@ fn failed(e: &ApiError) -> EngineError {
     EngineError::Failed(e.to_string())
 }
 
+/// Why nothing goes out while the engine is down: its port may belong to another program until a
+/// new engine has passed the nonce check.
+fn down() -> EngineError {
+    EngineError::Failed("the engine is not running".into())
+}
+
 impl ApiEngine {
     /// An engine over `client` that calls `repaint` whenever a result lands. Not running until
     /// [`ApiEngine::mark_up`] says so (the app does once the health handshake passed).
@@ -110,8 +116,13 @@ impl Engine for ApiEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let client = self.client.clone();
         let repaint = Arc::clone(&self.repaint);
+        let up = self.is_running();
         self.rt.spawn(async move {
-            reply(Self::send(&client, call).await);
+            reply(if up {
+                Self::send(&client, call).await
+            } else {
+                Err(down())
+            });
             repaint();
         });
     }
@@ -123,6 +134,11 @@ impl Engine for ApiEngine {
     fn stream(&self, call: StreamCall) -> EngineStream {
         let (stream, sink) = EngineStream::new();
         let repaint = Arc::clone(&self.repaint);
+        if !self.is_running() {
+            sink.finish(Err(down()));
+            repaint();
+            return stream;
+        }
         // Registered here, not on the runtime, so turns follow the order of the clicks and a Stop
         // right after Send stops this turn.
         let turn = match call {
@@ -140,15 +156,20 @@ impl Engine for ApiEngine {
         let stop = turn.stop();
         // A handle, not the runtime: the hook may be dropped on a runtime thread.
         let rt = self.rt.handle().clone();
+        let running = Arc::clone(&self.running);
         sink.on_cancel(move || {
             // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn.
             // CANCEL SEAM: a Stop the engine does not confirm (409, timeout) is not reported to
             // the area yet; `cancelChat` throws "Stop was not confirmed" there.
-            rt.spawn(async move {
-                let _ = stop.cancel().await;
-            });
+            // A down engine has no turn left to stop.
+            if running.load(Ordering::SeqCst) {
+                rt.spawn(async move {
+                    let _ = stop.cancel().await;
+                });
+            }
         });
-        self.rt.spawn(async move {
+        let detached = sink.clone();
+        let reader = self.rt.spawn(async move {
             let on_event = {
                 let sink = sink.clone();
                 let repaint = Arc::clone(&repaint);
@@ -161,6 +182,7 @@ impl Engine for ApiEngine {
             sink.finish(r.map_err(|e| failed(&e)));
             repaint();
         });
+        detached.on_detach(move || reader.abort());
         stream
     }
 }
@@ -231,6 +253,8 @@ mod tests {
             }),
         )
         .expect("engine");
+        e.mark_up();
+        wakes.store(0, Ordering::SeqCst);
         (e, wakes)
     }
 
@@ -385,6 +409,60 @@ mod tests {
         drain(&s);
         s.cancel();
         assert!(req.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    /// A down engine gets nothing: its port may belong to another program by now.
+    #[test]
+    fn nothing_is_sent_while_the_engine_is_down() {
+        let (port, req) = serve_turns();
+        let (e, _) = engine(port);
+        e.mark_down();
+        let (tx, rx) = mpsc::channel();
+        e.call(
+            EngineCall::post("/api/x", "{}"),
+            Box::new(move |r| tx.send(r).expect("send")),
+        );
+        let got = rx.recv_timeout(Duration::from_secs(10)).expect("reply");
+        assert!(matches!(got, Err(EngineError::Failed(_))), "{got:?}");
+        drain(&e.stream(StreamCall::Send(lucid_api::SendPrompt::new("a"))));
+        assert!(req.recv_timeout(Duration::from_millis(500)).is_err());
+    }
+
+    /// Leaving a view drops its stream (`detachChat`): the read stops, the turn is not cancelled.
+    #[test]
+    fn dropping_a_stream_closes_its_connection_without_cancelling() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().expect("accept");
+            let mut buf = vec![0_u8; 8192];
+            let _ = s.read(&mut buf).expect("request");
+            // A turn that never ends: one event, then silence until the client hangs up.
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/x-ndjson\r\n\r\n{{\"type\":\"token\",\"text\":\"a\"}}\n"
+            );
+            while s.read(&mut buf).is_ok_and(|n| n > 0) {}
+            tx.send(()).expect("closed");
+            // A cancel would be a second connection.
+            l.set_nonblocking(true).expect("nonblocking");
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(l.accept().is_err(), "the turn was cancelled");
+            tx.send(()).expect("not cancelled");
+        });
+        let (e, _) = engine(port);
+        let s = e.stream(StreamCall::Send(lucid_api::SendPrompt::new("a")));
+        for _ in 0..500 {
+            if !s.poll().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(s);
+        rx.recv_timeout(Duration::from_secs(10)).expect("closed");
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("not cancelled");
     }
 
     #[test]

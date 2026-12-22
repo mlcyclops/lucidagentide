@@ -16,14 +16,19 @@ mod dialogs;
 mod prefs;
 mod screens;
 
+use std::mem;
 use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use eframe::egui;
 use lucid_shell::os::single_instance::{self, Instance};
-use lucid_ui::areas::{Engine, MemPrefs, NoEngine, Relaunch, UiPrefs};
+use lucid_ui::areas::{
+    Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
+};
 use lucid_ui::engine::ApiEngine;
 use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
 use lucid_updater as _;
@@ -31,10 +36,10 @@ use lucid_updater as _;
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, lock};
 use screens::FailureChoice;
 
-/// The UI preferences store: the JSON file under the data folder, or memory when there is no
-/// home folder to put it in.
-fn open_prefs() -> Box<dyn UiPrefs> {
-    match prefs::data_dir() {
+/// The UI preferences store: the JSON file in the app's userData folder (which a contained agent
+/// cannot write, unlike `~/.omp`, ADR-0837), or memory when the launch has no such folder.
+fn open_prefs(user_data: Option<PathBuf>) -> Box<dyn UiPrefs> {
+    match user_data {
         Some(d) => Box::new(prefs::FilePrefs::load(d.join(prefs::FILE_NAME))),
         None => Box::new(MemPrefs::default()),
     }
@@ -63,7 +68,9 @@ struct Wire {
 
 impl Wire {
     /// Run `step` (the first health wait, or a restart) on a worker thread, then set the phase.
-    fn settle(&self, step: fn(&Mutex<EngineRun>, &AtomicBool) -> Result<(), String>) {
+    /// The receiver gets how it ended.
+    fn settle(&self, step: Step) -> Receiver<RelaunchOutcome> {
+        let (tx, rx) = mpsc::channel();
         let (run, engine, phase, ending) = (
             Arc::clone(&self.run),
             self.engine.clone(),
@@ -76,9 +83,34 @@ impl Wire {
             if r.is_ok() {
                 engine.mark_up();
             }
-            *lock(&phase) = r.map_or_else(Phase::Failed, |()| Phase::Ready);
+            let outcome = r.err();
+            *lock(&phase) = outcome
+                .as_ref()
+                .map_or(Phase::Ready, |o| Phase::Failed(why(o)));
+            // Nobody listens for the first health wait or a Retry.
+            let _ = tx.send(outcome.unwrap_or(RelaunchOutcome::Healthy));
         });
+        rx
     }
+}
+
+/// A step of the engine's life that [`Wire::settle`] runs.
+type Step = fn(&Mutex<EngineRun>, &AtomicBool) -> Result<(), RelaunchOutcome>;
+
+/// The failure screen's words for an engine step that did not succeed.
+fn why(outcome: &RelaunchOutcome) -> String {
+    match outcome {
+        RelaunchOutcome::TooManyRestarts => {
+            "The engine was restarted less than a minute ago; try again shortly.".to_owned()
+        }
+        RelaunchOutcome::NotPossible(m) | RelaunchOutcome::Failed(m) => m.clone(),
+        _ => "The engine did not come back.".to_owned(),
+    }
+}
+
+/// The first health wait, as a [`Step`].
+fn wait_ready(run: &Mutex<EngineRun>, ending: &AtomicBool) -> Result<(), RelaunchOutcome> {
+    EngineRun::wait_ready(run, ending).map_err(RelaunchOutcome::Failed)
 }
 
 /// RELAUNCH: the command an app relaunch runs, set when the window is asked to close for it.
@@ -86,13 +118,19 @@ type RelaunchCell = Shared<Option<std::process::Command>>;
 
 /// `app.relaunch(); app.quit()`: remembers this binary with the same arguments and closes the
 /// window. Like Electron, the new process starts only when this one is done ([`after_window`]). The
-/// window stays open when the app cannot find itself.
-fn relaunch_app(ctx: &egui::Context, relaunch: &RelaunchCell) {
-    if let Ok(exe) = std::env::current_exe() {
-        let mut cmd = std::process::Command::new(exe);
-        cmd.args(std::env::args_os().skip(1));
-        *lock(relaunch) = Some(cmd);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+/// window stays open, and the outcome says why, when the app cannot find itself.
+fn relaunch_app(ctx: &egui::Context, relaunch: &RelaunchCell) -> Option<RelaunchOutcome> {
+    match std::env::current_exe() {
+        Ok(exe) => {
+            let mut cmd = std::process::Command::new(exe);
+            cmd.args(std::env::args_os().skip(1));
+            *lock(relaunch) = Some(cmd);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            None
+        }
+        Err(e) => Some(RelaunchOutcome::Failed(format!(
+            "LUCID could not start again: {e}"
+        ))),
     }
 }
 
@@ -103,8 +141,14 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
     // instead of handing its argv to this exiting process.
     drop(instance);
     drop(engine);
-    if let Some(mut cmd) = lock(relaunch).take() {
-        let _ = cmd.spawn();
+    if let Some(mut cmd) = lock(relaunch).take()
+        && let Err(e) = cmd.spawn()
+    {
+        // The window is gone by now, so stderr is all that is left to say it on.
+        #[expect(clippy::print_stderr, reason = "no window left to show it in")]
+        {
+            eprintln!("LUCID could not start again: {e}");
+        }
     }
 }
 
@@ -117,6 +161,8 @@ struct App {
     product: &'static str,
     last_check: Instant,
     relaunch: RelaunchCell,
+    /// An engine restart under way: the tickets that asked, and where its outcome arrives.
+    restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
 }
 
 impl App {
@@ -130,6 +176,12 @@ impl App {
 
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if let Some((tickets, rx)) = &self.restarting
+            && let Ok(outcome) = rx.try_recv()
+        {
+            self.shell.deliver_relaunch(tickets, &outcome);
+            self.restarting = None;
+        }
         match self.phase() {
             Phase::Starting => {
                 let product = self.product;
@@ -170,14 +222,26 @@ impl App {
                     }
                     ctx.request_repaint_after(LIVENESS_EVERY);
                 }
-                match self.shell.take_relaunch() {
-                    Some(Relaunch::App) => relaunch_app(&ctx, &self.relaunch),
-                    Some(Relaunch::Engine) => {
-                        if let Some(w) = &self.wire {
-                            w.settle(EngineRun::restart);
+                if let Some((what, mut tickets)) = self.shell.take_relaunch() {
+                    let refused = match (what, &self.wire) {
+                        (Relaunch::App, _) => relaunch_app(&ctx, &self.relaunch),
+                        (Relaunch::Engine, Some(w)) => {
+                            // One restart at a time: later tickets wait for the same outcome.
+                            if let Some((waiting, _)) = &mut self.restarting {
+                                waiting.append(&mut tickets);
+                            } else {
+                                self.restarting =
+                                    Some((mem::take(&mut tickets), w.settle(EngineRun::restart)));
+                            }
+                            None
                         }
+                        _ => Some(RelaunchOutcome::NotPossible(
+                            "This build cannot restart the engine.".to_owned(),
+                        )),
+                    };
+                    if let Some(outcome) = refused {
+                        self.shell.deliver_relaunch(&tickets, &outcome);
                     }
-                    _ => {}
                 }
             }
         }
@@ -243,6 +307,7 @@ fn main() -> eframe::Result {
         },
         Err(_) => None,
     };
+    let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let (wire, failed) = match launch.and_then(|l| wire(&l, &ctx_cell)) {
         Ok(w) => (Some(w), None),
@@ -254,14 +319,14 @@ fn main() -> eframe::Result {
         ending: Arc::clone(&w.ending),
     });
     if let Some(w) = &wire {
-        w.settle(EngineRun::wait_ready);
+        w.settle(wait_ready);
     }
     let engine: Box<dyn Engine> = match &wire {
         Some(w) => Box::new(w.engine.clone()),
         None => Box::new(NoEngine),
     };
     let shell = Shell::new(engine)
-        .with_prefs(open_prefs())
+        .with_prefs(open_prefs(user_data))
         .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&ctx_cell))));
     let relaunch = RelaunchCell::default();
     let mut app = App {
@@ -271,6 +336,7 @@ fn main() -> eframe::Result {
         product,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
+        restarting: None,
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

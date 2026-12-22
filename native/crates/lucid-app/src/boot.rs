@@ -17,7 +17,9 @@
 //! - PORT ROLL SEAM: the busy default port rolls to a free one, but the holder text
 //!   (`LUCID_PORT_ROLL_HOLDER`) and the interactive orphan dialog (`reapOrphanedEngine`) are not
 //!   ported; leftovers of an unclean run are reaped from the run ledger instead.
-//! - PACKAGING SEAM: a build counts as packaged when `<exe dir>/resources/repo` exists.
+//! - PACKAGING SEAM: a build counts as packaged when `<exe dir>/resources/repo` exists. There is
+//!   no native package yet, so no `lucidBuildFlavor` or capability stamp is read: a packaged
+//!   build is the Agent flavor with no capabilities.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,6 +42,7 @@ use lucid_shell::engine::supervisor::{
 use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
 };
+use lucid_ui::areas::RelaunchOutcome;
 
 /// The supervisor the app runs.
 pub(crate) type Sup = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
@@ -190,7 +193,9 @@ impl Launch {
             )?;
             (None, repo)
         };
+        // A packaged build never takes capabilities from the environment (ADR-0829).
         let capabilities = get("LUCID_BUILD_CAPABILITIES")
+            .filter(|_| resources.is_none())
             .unwrap_or_default()
             .split(',')
             .map(str::trim)
@@ -438,24 +443,24 @@ impl EngineRun {
     ///
     /// # Errors
     /// The user-facing reason the restart failed or was refused.
-    pub(crate) fn restart(run: &Mutex<Self>, _ending: &AtomicBool) -> Result<(), String> {
+    pub(crate) fn restart(run: &Mutex<Self>, _ending: &AtomicBool) -> Result<(), RelaunchOutcome> {
         lock(run).restart_now()
     }
 
-    fn restart_now(&mut self) -> Result<(), String> {
+    fn restart_now(&mut self) -> Result<(), RelaunchOutcome> {
         let out = self.sup.restart("requested from the window");
         self.record();
         if out.ok || out.reason == RestartReason::EngineHealthy {
             return Ok(());
         }
-        match out.reason {
-            RestartReason::RateLimited => Err(
-                "The engine was restarted less than a minute ago; try again shortly.".to_owned(),
-            ),
-            RestartReason::Exiting => Err("The app is closing.".to_owned()),
-            RestartReason::PortForeign => Err(self.foreign_why()),
-            _ => Err(self.down_why()),
-        }
+        Err(match out.reason {
+            RestartReason::RateLimited => RelaunchOutcome::TooManyRestarts,
+            RestartReason::Exiting => {
+                RelaunchOutcome::NotPossible("The app is closing.".to_owned())
+            }
+            RestartReason::PortForeign => RelaunchOutcome::Failed(self.foreign_why()),
+            _ => RelaunchOutcome::Failed(self.down_why()),
+        })
     }
 
     /// The engine process ended.
