@@ -266,7 +266,7 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent], lanes: &mut sup
         });
         if (tallest - target).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(key, tallest));
-            ui.ctx().request_repaint();
+            ui.ctx().request_discard("fleet row height");
         }
     }
 }
