@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential cases from diff/cases_market_config.ts. in = env map; out = config with absent fields omitted.
+//! Differential cases from `diff/cases_market_config.ts`. in = env map; out = config with absent fields omitted.
 use std::collections::HashMap;
 
 use lucid_models::market_config::*;
@@ -29,7 +29,7 @@ fn to_json(c: &MarketBootConfig) -> Value {
     Value::Object(m)
 }
 
-pub fn run(fx: &Value) {
+pub(crate) fn run(fx: &Value) {
     for (i, c) in fx["market_boot_config"]
         .as_array()
         .expect("market_boot_config cases")

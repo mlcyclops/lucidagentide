@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential runner for local_providers. Input encoding: diff/cases_local_providers.ts header.
+//! Differential runner for `local_providers`. Input encoding: `diff/cases_local_providers.ts` header.
 use lucid_models::local_providers::*;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,7 +21,13 @@ fn opt_f(v: &Value) -> Option<f64> {
 /// JS number as JSON: integral values serialize without a fraction (matches JSON.stringify).
 fn num(f: f64) -> Value {
     if f.is_finite() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
-        Value::from(f as i64)
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::as_conversions,
+            reason = "guarded: finite, integral, within 2^53"
+        )]
+        let i = f as i64;
+        Value::from(i)
     } else {
         serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number)
     }
@@ -220,7 +226,11 @@ fn check(name: &str, cases: &Value, f: impl Fn(&Value) -> Value) {
     }
 }
 
-pub fn run(fx: &Value) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat list of differential cases, one block per function"
+)]
+pub(crate) fn run(fx: &Value) {
     check("sanitizeModelCompat", &fx["sanitizeModelCompat"], |v| {
         sanitize_model_compat(compat_from(v).as_ref()).map_or(Value::Null, |c| compat_json(&c))
     });

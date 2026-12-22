@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/market_config.test.ts plus characterization tests (expected values taken from running the TS).
+//! Port of `desktop/market_config.test.ts` plus characterization tests (expected values taken from running the TS).
 use std::collections::HashMap;
 
 use lucid_models::market_config::*;

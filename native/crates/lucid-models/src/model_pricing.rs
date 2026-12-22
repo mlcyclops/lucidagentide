@@ -60,12 +60,16 @@ static TABLE: LazyLock<Vec<(Regex, Price)>> = LazyLock::new(|| {
         .collect()
 });
 
+/// USD price per million tokens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Price {
+    /// Input price per million tokens.
     pub in_per_m: f64,
+    /// Output price per million tokens.
     pub out_per_m: f64,
 }
 
+/// List price for `model` (case-insensitive); a `:batch` suffix halves the base price, unknown models get the default.
 pub fn list_price(model: &str) -> Price {
     let n = model.to_lowercase();
     if let Some(base) = n.strip_suffix(BATCH_SUFFIX) {
@@ -81,36 +85,56 @@ pub fn list_price(model: &str) -> Price {
         .map_or(DEFAULT_PRICE, |(_, p)| *p)
 }
 
+/// An input/output pair, used for both token counts and costs.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct TokenCounts {
+    /// Input side.
     pub input: Option<f64>,
+    /// Output side.
     pub output: Option<f64>,
 }
 
+/// One model's usage in the cost ledger.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LedgerModel {
+    /// Model id.
     pub model: String,
+    /// Tokens used.
     pub tokens: Option<TokenCounts>,
+    /// USD spent.
     pub cost: Option<TokenCounts>,
 }
 
+/// Ledger-wide totals.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LedgerTotals {
+    /// Observed prompt-cache hit rate in `0..=1`.
     pub cache_hit_rate: Option<f64>,
 }
 
+/// The parts of the cost ledger pricing reads.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LedgerLike {
+    /// Per-model usage.
     pub models: Option<Vec<LedgerModel>>,
+    /// Totals across models.
     pub totals: Option<LedgerTotals>,
 }
 
+/// Where a [`Price`] came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TS union; tests match it exhaustively"
+)]
 pub enum PriceSource {
+    /// Derived from the ledger's actual spend over tokens.
     Actual,
+    /// Taken from the list-price table.
     List,
 }
 
+/// Actual price from the ledger when it has positive tokens and cost both ways for `model`, else the list price.
 pub fn price_for(model: &str, ledger: Option<&LedgerLike>) -> (Price, PriceSource) {
     let m = ledger
         .and_then(|l| l.models.as_ref())
@@ -137,6 +161,7 @@ pub fn price_for(model: &str, ledger: Option<&LedgerLike>) -> (Price, PriceSourc
     (list_price(model), PriceSource::List)
 }
 
+/// The ledger's cache hit rate when it lies in `0..=1`, else 0.35.
 pub fn assumed_cache_rate(ledger: Option<&LedgerLike>) -> f64 {
     ledger
         .and_then(|l| l.totals.as_ref())

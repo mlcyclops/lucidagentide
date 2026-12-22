@@ -1,17 +1,21 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/engine_launch.test.ts plus characterization tests. node:path is the POSIX flavor (the TS suite
+//! Port of `desktop/engine_launch.test.ts` plus characterization tests. node:path is the POSIX flavor (the TS suite
 //! runs under Bun on Linux), so the Windows-looking fixtures join with "/": expected strings below are what
 //! `join()` produced when the TS ran, hardcoded rather than recomputed.
 use std::cell::RefCell;
 
 use lucid_models::engine_launch::*;
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test helper mirrors the EngineSpawn fields"
+)]
 fn spawn(cmd: &str, args: &[&str], compiled: bool) -> EngineSpawn {
     EngineSpawn {
         cmd: cmd.to_string(),
-        args: args.iter().map(|a| a.to_string()).collect(),
+        args: args.iter().map(std::string::ToString::to_string).collect(),
         compiled,
     }
 }

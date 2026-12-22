@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/local_providers.test.ts (pure tests only; settings_store persistence tests are out of
+//! Port of `desktop/local_providers.test.ts` (pure tests only; `settings_store` persistence tests are out of
 //! scope, see the porting map) plus characterization tests whose expected values were taken by running the TS.
 use lucid_models::local_providers::*;
 use serde_json::json;
@@ -29,7 +29,7 @@ fn def() -> LocalProviderDef {
         models: vec![LocalModelDef {
             id: "llama-3.1-70b-instruct".into(),
             name: Some("Llama 3.1 70B".into()),
-            context_window: Some(131072.0),
+            context_window: Some(131_072.0),
             max_tokens: Some(8192.0),
             ..Default::default()
         }],
@@ -48,7 +48,7 @@ fn open() -> LocalProviderDef {
 }
 
 fn refs(r: &[&str]) -> BTreeSet<String> {
-    r.iter().map(|s| s.to_string()).collect()
+    r.iter().map(std::string::ToString::to_string).collect()
 }
 
 fn joined(d: &LocalProviderDef) -> String {
@@ -63,7 +63,7 @@ fn glm_compat() -> LocalModelCompat {
     }
 }
 
-/// enrichModelFromCatalog({ id: "amazon/ergo-1.0" }) as computed by running desktop/renderer/local_presets.ts.
+/// enrichModelFromCatalog({ id: "amazon/ergo-1.0" }) as computed by running `desktop/renderer/local_presets.ts`.
 fn ergo() -> LocalProviderDef {
     LocalProviderDef {
         id: "lp_amazon_ergo_x".into(),
@@ -75,8 +75,8 @@ fn ergo() -> LocalProviderDef {
         models: vec![LocalModelDef {
             id: "amazon/ergo-1.0".into(),
             name: Some("Amazon Ergo 1.0".into()),
-            context_window: Some(1048576.0),
-            max_tokens: Some(131072.0),
+            context_window: Some(1_048_576.0),
+            max_tokens: Some(131_072.0),
             reasoning: Some(true),
             ..Default::default()
         }],
@@ -257,7 +257,7 @@ fn ts_local_providers_emits_the_exact_provider_model_shape_omp_loads_with_the() 
     assert!(!m.reasoning);
     assert_eq!(m.input, vec!["text"]);
     assert!(m.supports_tools);
-    assert_eq!(m.context_window, 131072.0);
+    assert_eq!(m.context_window, 131_072.0);
     assert_eq!(m.max_tokens, 8192.0);
     assert_eq!(
         m.cost,
@@ -306,7 +306,7 @@ fn ts_local_providers_open_no_auth_provider_emits_auth_none_omp_requires_it() {
 #[test]
 fn ts_local_providers_fail_closed_a_secret_requiring_provider_with_no_secret_is() {
     let r = to_omp_config_overlay(&[def()], &|_| None);
-    assert!(r.included.is_empty());
+    assert_eq!(r.included, Vec::<String>::new());
     assert!(!r.overlay.providers.contains_key("dgx-vienna"));
     assert_eq!(r.skipped[0].id, "dgx-vienna");
 }
@@ -320,7 +320,7 @@ fn ts_local_providers_disabled_providers_are_excluded_from_the_overlay() {
         }],
         &|_| Some("S".into()),
     );
-    assert!(r.included.is_empty());
+    assert_eq!(r.included, Vec::<String>::new());
 }
 
 // ── runtime overlay (secure env-ref delivery) ──
@@ -362,7 +362,7 @@ fn ts_local_providers_open_provider_needs_no_env_a_custom_apikey_header_referenc
 #[test]
 fn ts_local_providers_fail_closed_an_authed_provider_whose_vault_ref_is_not_available() {
     let r = to_omp_runtime_overlay(&[def()], &refs(&[]));
-    assert!(r.included.is_empty());
+    assert_eq!(r.included, Vec::<String>::new());
     assert!(r.env.is_empty());
     assert_eq!(r.skipped[0].id, "dgx-vienna");
 }
@@ -376,7 +376,7 @@ fn ts_local_providers_unsupported_basic_auth_is_skipped_never_mis_emitted_as_a()
         }],
         &refs(&["cred_apikey_1_abc"]),
     );
-    assert!(r.included.is_empty());
+    assert_eq!(r.included, Vec::<String>::new());
     assert_eq!(
         r.skipped[0],
         Skipped {
@@ -474,7 +474,7 @@ fn ts_local_providers_slugify_newlocalproviderid_are_deterministic_given_now() {
 #[test]
 fn ts_local_providers_no_ref_the_provider_s_own_lpkey_ref_or_an_unchanged() {
     let yes = |_: &str| Some(true);
-    assert!(
+    assert_eq!(
         vault_binding_reasons(
             &LocalProviderDef {
                 vault_ref: None,
@@ -482,10 +482,10 @@ fn ts_local_providers_no_ref_the_provider_s_own_lpkey_ref_or_an_unchanged() {
             },
             &[],
             &yes
-        )
-        .is_empty()
+        ),
+        Vec::<String>::new()
     );
-    assert!(
+    assert_eq!(
         vault_binding_reasons(
             &LocalProviderDef {
                 vault_ref: Some("lpkey_lp_dgx_x".into()),
@@ -493,16 +493,22 @@ fn ts_local_providers_no_ref_the_provider_s_own_lpkey_ref_or_an_unchanged() {
             },
             &[],
             &yes
-        )
-        .is_empty()
+        ),
+        Vec::<String>::new()
     );
-    assert!(vault_binding_reasons(&def(), &[def()], &yes).is_empty());
+    assert_eq!(
+        vault_binding_reasons(&def(), &[def()], &yes),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
 fn ts_local_providers_a_held_unreadable_or_elsewhere_bound_name_needs_a_confirm() {
     let no = |_: &str| Some(false);
-    assert!(vault_binding_reasons(&def(), &[], &no).is_empty());
+    assert_eq!(
+        vault_binding_reasons(&def(), &[], &no),
+        Vec::<String>::new()
+    );
     assert_eq!(
         vault_binding_reasons(&def(), &[], &|_| Some(true)),
         vec!["the vault already holds cred_apikey_1_abc"]
@@ -534,7 +540,10 @@ fn ts_local_providers_a_held_unreadable_or_elsewhere_bound_name_needs_a_confirm(
             "DGX Spark · Vienna VA sent vault entry cred_apikey_1_abc to https://10.20.30.40:8000; this save sends vault entry FRESH_NAME_KEY to https://10.20.30.40:8000"
         ]
     );
-    assert!(vault_binding_reasons(&fresh, &[open()], &no).is_empty());
+    assert_eq!(
+        vault_binding_reasons(&fresh, &[open()], &no),
+        Vec::<String>::new()
+    );
     let other = LocalProviderDef {
         id: "lp_other".into(),
         name: "Other".into(),
@@ -549,7 +558,10 @@ fn ts_local_providers_a_held_unreadable_or_elsewhere_bound_name_needs_a_confirm(
         id: "lp_twin".into(),
         ..def()
     };
-    assert!(vault_binding_reasons(&def(), &[twin], &no).is_empty());
+    assert_eq!(
+        vault_binding_reasons(&def(), &[twin], &no),
+        Vec::<String>::new()
+    );
 }
 
 // ── model compat sanitation ──
@@ -627,19 +639,19 @@ fn pairs(v: &[(&str, Option<f64>)]) -> Vec<(String, Option<f64>)> {
 #[test]
 fn ts_local_providers_reads_a_real_vllm_payload_taking_the_window_from_max() {
     let body = json!({ "object": "list", "data": [
-        { "id": "glm-5.3-flash", "object": "model", "owned_by": "vllm", "root": "zai-org/GLM-5.3-Flash", "parent": null, "max_model_len": 131072, "permission": [] },
-        { "id": "qwen3-coder-30b", "object": "model", "owned_by": "vllm", "max_model_len": 262144 },
+        { "id": "glm-5.3-flash", "object": "model", "owned_by": "vllm", "root": "zai-org/GLM-5.3-Flash", "parent": null, "max_model_len": 131_072, "permission": [] },
+        { "id": "qwen3-coder-30b", "object": "model", "owned_by": "vllm", "max_model_len": 262_144 },
     ] });
     let r = parse_discovered_models(&body);
     assert_eq!(
         r.models,
         vec![
             LocalModelDef {
-                context_window: Some(131072.0),
+                context_window: Some(131_072.0),
                 ..model("glm-5.3-flash")
             },
             LocalModelDef {
-                context_window: Some(262144.0),
+                context_window: Some(262_144.0),
                 ..model("qwen3-coder-30b")
             },
         ]
@@ -795,7 +807,7 @@ fn ts_local_providers_validates_clean_and_emits_an_overlay_entry_under_its_own()
         ),
         ("amazon/ergo-1.0", "Amazon Ergo 1.0", true, true)
     );
-    assert_eq!((m.context_window, m.max_tokens), (1048576.0, 131072.0));
+    assert_eq!((m.context_window, m.max_tokens), (1_048_576.0, 131_072.0));
 }
 
 #[test]
@@ -821,7 +833,7 @@ fn ts_local_providers_the_same_endpoint_filed_under_the_built_in_openrouter_id()
     };
     assert!(joined(&d).contains("reserved"));
     let r = to_omp_runtime_overlay(&[d], &refs(&["cred_apikey_ergo"]));
-    assert!(r.included.is_empty());
+    assert_eq!(r.included, Vec::<String>::new());
     assert_eq!(r.skipped[0].id, "openrouter");
 }
 
@@ -951,8 +963,8 @@ fn characterization_parse_discovered_utf16_length_trim_and_categories() {
         { "id": "private\u{e000}use" },
         { "id": "\u{feff}bom" },
         { "id": "\u{3000}ideo" },
-        { "id": "h", "max_model_len": 100000000 },
-        { "id": "i", "max_model_len": 100000001, "context_length": 7 },
+        { "id": "h", "max_model_len": 100_000_000 },
+        { "id": "i", "max_model_len": 100_000_001, "context_length": 7 },
         { "id": "l", "max_model_len": null, "context_length": 2 },
     ] }));
     assert_eq!(
@@ -961,7 +973,7 @@ fn characterization_parse_discovered_utf16_length_trim_and_categories() {
             (&"😀".repeat(100), None),
             ("bom", None),
             ("ideo", None),
-            ("h", Some(100000000.0)),
+            ("h", Some(100_000_000.0)),
             ("i", Some(7.0)),
             ("l", Some(2.0))
         ])
@@ -1037,7 +1049,7 @@ fn characterization_overlay_duplicate_and_label_fallback() {
                 ..def()
             },
             LocalProviderDef {
-                omp_provider: "".into(),
+                omp_provider: String::new(),
                 auth_kind: LocalAuthKind::Basic,
                 ..def()
             },

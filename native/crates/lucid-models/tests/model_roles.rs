@@ -1,10 +1,10 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/model_roles.test.ts plus characterization tests (expected values taken from running the TS).
+//! Port of `desktop/model_roles.test.ts` plus characterization tests (expected values taken from running the TS).
 //! Skipped: the three "modelRolesOverlayYaml through omp's resolver" tests load the overlay through omp's real
 //! Settings loader and resolveRoleChain (@oh-my-pi/pi-coding-agent), which has no Rust counterpart. The exact
-//! YAML text those tests feed omp is pinned below instead (characterization_overlay_*).
+//! YAML text those tests feed omp is pinned below instead (`characterization_overlay`_*).
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -13,6 +13,10 @@ use lucid_models::model_roles::*;
 const FLASH: &str = "google/gemini-3.8-flash";
 const HEAD: &str = "# Written by LUCID at every omp spawn (P-MODEL.8). Do not edit: the session's chat model decides it.\n";
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test helper mirrors the HeavyRoleInput fields"
+)]
 fn heavy(chat_model: &str, locked: bool, allowed: &dyn Fn(&str) -> bool) -> Option<&'static str> {
     heavy_role_model(&HeavyRoleInput {
         chat_model,
@@ -23,8 +27,7 @@ fn heavy(chat_model: &str, locked: bool, allowed: &dyn Fn(&str) -> bool) -> Opti
 
 fn overlay_for(model_json: &str) -> String {
     format!(
-        "{HEAD}modelRoles:\n  slow: {m}\n  plan: {m}\n  task: {m}\nretry:\n  fallbackChains:\n    slow: [\"@default\"]\n    plan: [\"@default\"]\n    task: [\"@default\"]\n",
-        m = model_json
+        "{HEAD}modelRoles:\n  slow: {model_json}\n  plan: {model_json}\n  task: {model_json}\nretry:\n  fallbackChains:\n    slow: [\"@default\"]\n    plan: [\"@default\"]\n    task: [\"@default\"]\n"
     )
 }
 

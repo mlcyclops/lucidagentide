@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/lane_review_model.test.ts (one test per TS test) plus characterization tests whose expected
+//! Port of `desktop/lane_review_model.test.ts` (one test per TS test) plus characterization tests whose expected
 //! values were taken from running the TS module under bun.
 use lucid_models::lane_review_model::*;
 
@@ -61,6 +61,11 @@ fn sel(from: i64, to: i64) -> HunkSelection {
     HunkSelection { from, to }
 }
 
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "const context; NOTE_MAX_ROWS is a small row count, exact in f64"
+)]
 const NOTE: f64 = NOTE_MAX_ROWS as f64;
 
 // describe("parseUnifiedDiff")
@@ -221,15 +226,16 @@ fn ts_lane_review_model_out_of_range_and_junk_indices_are_clamped_into_the_hunk(
 #[test]
 fn ts_lane_review_model_the_range_is_capped_at_note_max_rows_keeping_the_anchor_and_giving() {
     let len = NOTE_MAX_ROWS * 3;
-    let (lenf, lent) = (len as f64, len as i64);
-    let max = NOTE_MAX_ROWS as i64;
+    let len_i = i64::try_from(len).expect("small row count");
+    let lenf = f64::from(u32::try_from(len).expect("small row count"));
+    let max = i64::try_from(NOTE_MAX_ROWS).expect("small row count");
     assert_eq!(
         select_in_hunk(len, 10.0, lenf - 1.0, 0, NOTE),
         sel(10, 10 + max - 1)
     );
     assert_eq!(
         select_in_hunk(len, lenf - 1.0, 0.0, 0, NOTE),
-        sel(lent - max, lent - 1)
+        sel(len_i - max, len_i - 1)
     );
     assert_eq!(select_in_hunk(len, 5.0, 0.0, 1, 4.0), sel(5, 8));
 }

@@ -92,10 +92,19 @@ fn to_base36(n: f64) -> String {
         };
     }
     let neg = n < 0.0;
+    // `n` is finite and already floored, so the integer part is exact; magnitudes past u128::MAX saturate,
+    // which only affects values far outside the documented |n| < 2^53 range.
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "no lossless f64 to integer conversion in std; abs() makes it non-negative and saturation is the intended edge"
+    )]
     let mut v = n.abs() as u128;
     let mut digits = Vec::new();
     while v > 0 {
-        digits.push(char::from_digit((v % 36) as u32, 36).expect("digit < 36"));
+        let d = u32::try_from(v % 36).expect("remainder < 36 fits u32");
+        digits.push(char::from_digit(d, 36).expect("digit < 36"));
         v /= 36;
     }
     if digits.is_empty() {
@@ -173,20 +182,36 @@ fn base_entry(def: &LocalProviderDef) -> OmpProviderEntry {
     }
 }
 
+/// Wire protocol a local provider speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirrored from the TS union; tests destructure it irrefutably"
+)]
 pub enum LocalProviderApi {
     /// "openai-completions"
     OpenaiCompletions,
 }
+/// Every supported [`LocalProviderApi`].
 pub const LOCAL_PROVIDER_APIS: [LocalProviderApi; 1] = [LocalProviderApi::OpenaiCompletions];
 
+/// How a local provider authenticates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirrored from the TS union; tests match it exhaustively"
+)]
 pub enum LocalAuthKind {
+    /// "none": open endpoint, no credential.
     None,
+    /// "bearer": secret sent as `Authorization: Bearer`.
     Bearer,
+    /// "apikey": secret sent as `apiKey` or a custom header.
     Apikey,
+    /// "basic": HTTP basic auth (not yet supported by the overlay).
     Basic,
 }
+/// Every [`LocalAuthKind`], in TS order.
 pub const LOCAL_AUTH_KINDS: [LocalAuthKind; 4] = [
     LocalAuthKind::None,
     LocalAuthKind::Bearer,
@@ -194,12 +219,20 @@ pub const LOCAL_AUTH_KINDS: [LocalAuthKind; 4] = [
     LocalAuthKind::Basic,
 ];
 
+/// Network zone of a provider endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirrored from the TS union; tests match it exhaustively"
+)]
 pub enum Zone {
+    /// Private network.
     Internal,
+    /// Public internet.
     External,
 }
 
+/// Provider ids that belong to built-in providers and cannot be reused.
 pub const RESERVED_PROVIDER_IDS: [&str; 24] = [
     "anthropic",
     "openai",
@@ -227,15 +260,19 @@ pub const RESERVED_PROVIDER_IDS: [&str; 24] = [
     "vertex",
 ];
 
-/// String-typed on purpose: sanitize_model_compat drops values outside omp's enum (TS passes `as never` junk).
+/// String-typed on purpose: `sanitize_model_compat` drops values outside omp's enum (TS passes `as never` junk).
 /// `supports_reasoning_effort` is bool: a non-boolean is unrepresentable (PORTING.md).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LocalModelCompat {
+    /// omp `thinkingFormat`.
     pub thinking_format: Option<String>,
+    /// omp `reasoningContentField`.
     pub reasoning_content_field: Option<String>,
+    /// omp `supportsReasoningEffort`.
     pub supports_reasoning_effort: Option<bool>,
 }
 
+/// Keeps only compat values omp accepts; None when nothing survives.
 pub fn sanitize_model_compat(c: Option<&LocalModelCompat>) -> Option<LocalModelCompat> {
     let c = c?;
     let out = LocalModelCompat {
@@ -255,34 +292,58 @@ pub fn sanitize_model_compat(c: Option<&LocalModelCompat>) -> Option<LocalModelC
 /// Numbers are f64 (JS numbers) so validation of 0, negatives and fractions is reachable.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LocalModelDef {
+    /// Model id sent to the endpoint.
     pub id: String,
+    /// Display name.
     pub name: Option<String>,
+    /// Context window in tokens.
     pub context_window: Option<f64>,
+    /// Max output tokens.
     pub max_tokens: Option<f64>,
+    /// Model supports reasoning.
     pub reasoning: Option<bool>,
+    /// Model accepts images.
     pub vision: Option<bool>,
+    /// Model supports tool calls.
     pub supports_tools: Option<bool>,
+    /// omp compat overrides.
     pub compat: Option<LocalModelCompat>,
 }
 
+/// A user-defined local (OpenAI-compatible) provider.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LocalProviderDef {
+    /// Stable LUCID id.
     pub id: String,
+    /// Display name.
     pub name: String,
+    /// Provider id registered with omp.
     pub omp_provider: String,
+    /// Endpoint base URL.
     pub base_url: String,
+    /// Wire protocol.
     pub api: LocalProviderApi,
+    /// Authentication kind.
     pub auth_kind: LocalAuthKind,
+    /// Vault entry holding the secret.
     pub vault_ref: Option<String>,
+    /// Custom header for `apikey` auth.
     pub header_name: Option<String>,
+    /// Network zone.
     pub zone: Zone,
+    /// Marked as a DGX enclave host.
     pub enclave: Option<bool>,
+    /// Models offered.
     pub models: Vec<LocalModelDef>,
+    /// Provider is enabled.
     pub enabled: bool,
+    /// Creation time, JS epoch ms.
     pub created_at: f64,
+    /// Last update time, JS epoch ms.
     pub updated_at: f64,
 }
 
+/// Lowercase ASCII alphanumeric runs joined by `_`; "provider" when empty.
 pub fn slugify(s: &str) -> String {
     let mut out = String::new();
     let mut gap = false;
@@ -309,6 +370,7 @@ pub fn new_local_provider_id(name: &str, now: f64) -> String {
     format!("lp_{}_{}", slugify(name), to_base36(now.floor()))
 }
 
+/// `<base_url>/models` for a valid http(s) base URL.
 pub fn provider_models_url(base_url: &str) -> Option<String> {
     host_from_base_url(base_url)?;
     Some(format!(
@@ -317,11 +379,15 @@ pub fn provider_models_url(base_url: &str) -> Option<String> {
     ))
 }
 
+/// Largest discovery response body accepted, in bytes.
 pub const MAX_DISCOVERY_BYTES: usize = 1_000_000;
 
+/// Models parsed from a `/models` response.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DiscoveryResult {
+    /// Usable models, deduplicated and capped.
     pub models: Vec<LocalModelDef>,
+    /// Entries dropped as unusable, duplicate or over the cap.
     pub dropped: usize,
 }
 
@@ -356,13 +422,18 @@ pub fn parse_discovered_models(body: &Value) -> DiscoveryResult {
     DiscoveryResult { models, dropped }
 }
 
+/// Host part of a base URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostInfo {
+    /// Lowercased host.
     pub host: String,
+    /// Explicit port, or empty.
     pub port: String,
+    /// Host is an IPv4 or IPv6 literal.
     pub is_ip: bool,
 }
 
+/// Host of an http(s) base URL, or None when invalid.
 pub fn host_from_base_url(url: &str) -> Option<HostInfo> {
     let u = parse_http_url(url)?;
     let host = u.host_str()?.to_lowercase();
@@ -377,7 +448,8 @@ pub fn host_from_base_url(url: &str) -> Option<HostInfo> {
     })
 }
 
-/// Fields of LocalProviderDef that scan_for_inline_secret reads.
+/// Label of the first inline-secret pattern found in the text fields of a [`LocalProviderDef`]
+/// (`name`, `base_url`, `header_name`, `omp_provider`, model ids and names).
 pub fn scan_for_inline_secret(def: &LocalProviderDef) -> Option<&'static str> {
     let mut fields: Vec<&str> = vec![
         &def.name,
@@ -397,6 +469,7 @@ pub fn scan_for_inline_secret(def: &LocalProviderDef) -> Option<&'static str> {
     })
 }
 
+/// Validation errors for a provider definition; empty when valid.
 pub fn validate_local_provider(def: &LocalProviderDef) -> Vec<String> {
     let mut errs: Vec<String> = Vec::new();
     if js::trim(&def.name).is_empty() {
@@ -445,11 +518,13 @@ pub fn validate_local_provider(def: &LocalProviderDef) -> Vec<String> {
     errs
 }
 
+/// Serialized origin of an http(s) URL.
 pub fn base_url_origin(url: &str) -> Option<String> {
     let u = parse_http_url(url)?;
     Some(u.origin().ascii_serialization())
 }
 
+/// Vault ref a provider owns for its own secret.
 pub fn local_provider_own_vault_ref(id: &str) -> String {
     format!("lpkey_{id}")
 }
@@ -504,14 +579,19 @@ pub fn vault_binding_reasons(
     reasons
 }
 
+/// A save that needs the user to confirm a host before it receives a vault entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostConfirmRequired {
+    /// Origin that would receive the secret.
     pub origin: String,
+    /// Vault entry involved; empty prints as "(none)".
     pub vault_ref: String,
+    /// Why confirmation is needed.
     pub reasons: Vec<String>,
 }
 
 impl HostConfirmRequired {
+    /// Builds the error from borrowed parts.
     pub fn new(origin: &str, vault_ref: &str, reasons: Vec<String>) -> Self {
         HostConfirmRequired {
             origin: origin.to_string(),
@@ -539,12 +619,20 @@ impl std::fmt::Display for HostConfirmRequired {
 }
 impl std::error::Error for HostConfirmRequired {}
 
+/// Whether a provider can run, and why not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Runnable {
+    /// Provider can run.
     pub ok: bool,
+    /// First blocking reason when not ok.
     pub reason: Option<String>,
 }
 
+/// Checks enabled, valid and credentialed.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "signature ported from TS providerRunnable(def, hasSecret) and used by tests"
+)]
 pub fn provider_runnable(def: &LocalProviderDef, has_secret: bool) -> Runnable {
     if !def.enabled {
         return Runnable {
@@ -570,45 +658,67 @@ pub fn provider_runnable(def: &LocalProviderDef, has_secret: bool) -> Runnable {
     }
 }
 
+/// omp model cost table.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OmpCost {
+    /// Input cost.
     pub input: f64,
+    /// Output cost.
     pub output: f64,
+    /// Cache read cost.
     pub cache_read: f64,
+    /// Cache write cost.
     pub cache_write: f64,
 }
 
+/// One model in an omp provider config.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OmpModelEntry {
+    /// Model id.
     pub id: String,
+    /// Display name.
     pub name: String,
+    /// Supports reasoning.
     pub reasoning: bool,
     /// "text" and optionally "image"
     pub input: Vec<&'static str>,
+    /// Supports tool calls.
     pub supports_tools: bool,
+    /// Cost table.
     pub cost: OmpCost,
+    /// Context window in tokens.
     pub context_window: f64,
+    /// Max output tokens.
     pub max_tokens: f64,
+    /// Compat overrides.
     pub compat: Option<LocalModelCompat>,
 }
 
+/// One provider in an omp config overlay.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OmpProviderEntry {
+    /// Endpoint base URL.
     pub base_url: String,
+    /// Wire protocol.
     pub api: LocalProviderApi,
     /// Some("none") for an open endpoint
     pub auth: Option<&'static str>,
+    /// API key, or env var name in the runtime overlay.
     pub api_key: Option<String>,
+    /// Custom headers.
     pub headers: Option<BTreeMap<String, String>>,
+    /// Models offered.
     pub models: Vec<OmpModelEntry>,
 }
 
-/// `providers` keyed by provider id; BTreeMap order == sorted keys (TS object insertion order is kept in `included`).
+/// `providers` keyed by provider id; `BTreeMap` order == sorted keys (TS object insertion order is kept in `included`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OmpConfigOverlay {
+    /// Providers by omp id.
     pub providers: BTreeMap<String, OmpProviderEntry>,
 }
 
+/// omp provider entry with the secret inlined.
 pub fn to_omp_provider_entry(def: &LocalProviderDef, secret: Option<&str>) -> OmpProviderEntry {
     let mut entry = base_entry(def);
     if def.auth_kind == LocalAuthKind::None {
@@ -622,19 +732,27 @@ pub fn to_omp_provider_entry(def: &LocalProviderDef, secret: Option<&str>) -> Om
     entry
 }
 
+/// A provider left out of an overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skipped {
+    /// Provider label.
     pub id: String,
+    /// Why it was skipped.
     pub reason: String,
 }
 
+/// Config overlay plus what was included and skipped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverlayResult {
+    /// The overlay.
     pub overlay: OmpConfigOverlay,
+    /// Included omp ids, in input order.
     pub included: Vec<String>,
+    /// Skipped providers.
     pub skipped: Vec<Skipped>,
 }
 
+/// omp config overlay with secrets inlined via `secret_for(vault_ref)`.
 pub fn to_omp_config_overlay(
     defs: &[LocalProviderDef],
     secret_for: &dyn Fn(&str) -> Option<String>,
@@ -685,6 +803,7 @@ pub fn to_omp_config_overlay(
     }
 }
 
+/// Env var name carrying a provider's secret at runtime.
 pub fn provider_env_var(omp_provider: &str, id: &str) -> String {
     let name = if omp_provider.is_empty() {
         id
@@ -723,14 +842,20 @@ pub fn discovery_headers(
     }
 }
 
+/// Runtime overlay: secrets referenced by env var, plus the env var to vault ref map.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeOverlayResult {
+    /// The overlay.
     pub overlay: OmpConfigOverlay,
+    /// Env var name to vault ref.
     pub env: BTreeMap<String, String>,
+    /// Included omp ids, in input order.
     pub included: Vec<String>,
+    /// Skipped providers.
     pub skipped: Vec<Skipped>,
 }
 
+/// omp overlay that names secrets by env var instead of inlining them.
 pub fn to_omp_runtime_overlay(
     defs: &[LocalProviderDef],
     available_refs: &BTreeSet<String>,
@@ -802,21 +927,35 @@ pub fn to_omp_runtime_overlay(
     }
 }
 
+/// Kind of egress allow rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirrored from the TS union; tests match it exhaustively"
+)]
 pub enum EgressKind {
+    /// Host name.
     Domain,
+    /// IP literal.
     Ip,
 }
 
+/// Egress rule a provider needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressProposal {
+    /// Rule kind.
     pub kind: EgressKind,
+    /// Host pattern.
     pub pattern: String,
+    /// Network zone.
     pub zone: Zone,
+    /// Vault ref sent there, if authenticated.
     pub vault_ref: Option<String>,
+    /// Authentication kind.
     pub auth_kind: LocalAuthKind,
 }
 
+/// Egress rule for a provider's host, or None for an invalid base URL.
 pub fn egress_proposal(def: &LocalProviderDef) -> Option<EgressProposal> {
     let h = host_from_base_url(&def.base_url)?;
     Some(EgressProposal {

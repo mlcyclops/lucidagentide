@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/acp_client_caps.test.ts plus characterization tests (expected values taken from running the TS).
+//! Port of `desktop/acp_client_caps.test.ts` plus characterization tests (expected values taken from running the TS).
 //! Skipped: the three source-level suites (`test.each(CLIENTS)` x2 and "both clients really do answer ...") read
-//! desktop/acp_backend.ts and desktop/fleet_lanes.ts source text; they guard those TS files, not this module.
+//! `desktop/acp_backend.ts` and `desktop/fleet_lanes.ts` source text; they guard those TS files, not this module.
 use lucid_models::acp_client_caps::*;
 use serde_json::json;
 

@@ -5,31 +5,53 @@ use crate::js;
 use regex::Regex;
 use std::sync::LazyLock;
 
+/// The kind of one diff row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "mirrors the closed TS union; tests match it exhaustively"
+)]
 pub enum ReviewRowKind {
+    /// Unchanged context line.
     Ctx,
+    /// Added line.
     Add,
+    /// Removed line.
     Del,
 }
 
+/// One line of a hunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewRow {
+    /// Context, added or removed.
     pub kind: ReviewRowKind,
+    /// Line number on the old side, if the row exists there.
     pub old: Option<u64>,
+    /// Line number on the new side, if the row exists there.
     pub new: Option<u64>,
+    /// The line text without its diff marker.
     pub text: String,
 }
 
 /// What `Pick<ReviewRow, "old" | "new">` is in TS.
-#[allow(clippy::wrong_self_convention, clippy::new_ret_no_self)]
+#[expect(
+    clippy::wrong_self_convention,
+    clippy::new_ret_no_self,
+    reason = "`new` and `old` are the TS field names, not constructors or conversions"
+)]
 pub trait RowPosition {
+    /// Line number on the old side.
     fn old(&self) -> Option<u64>;
+    /// Line number on the new side.
     fn new(&self) -> Option<u64>;
 }
 
+/// A bare row position (old and new line numbers only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowPos {
+    /// Line number on the old side.
     pub old: Option<u64>,
+    /// Line number on the new side.
     pub new: Option<u64>,
 }
 
@@ -51,51 +73,90 @@ impl RowPosition for RowPos {
     }
 }
 
+/// One `@@` hunk of a file diff.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewHunk {
+    /// The `@@ ... @@` header line.
     pub header: String,
+    /// The hunk's rows in order.
     pub rows: Vec<ReviewRow>,
 }
 
+/// How a file changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "mirrors the closed TS union; tests match it exhaustively"
+)]
 pub enum ReviewFileStatus {
+    /// Changed in place.
     Modified,
+    /// New file tracked by git.
     Added,
+    /// Removed file.
     Deleted,
+    /// New file git does not track yet.
     Untracked,
 }
 
+/// One file of a review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewFile {
+    /// Repo-relative path.
     pub path: String,
+    /// How the file changed.
     pub status: ReviewFileStatus,
+    /// Hunks with at least one row.
     pub hunks: Vec<ReviewHunk>,
+    /// Shown instead of or after the hunks (binary, empty, truncated).
     pub note: Option<String>,
 }
 
+/// A lane's changes against its base.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaneReviewView {
+    /// Base commit the diff is taken against.
     pub base: String,
+    /// Human label for the base.
     pub base_label: String,
+    /// Changed files.
     pub files: Vec<ReviewFile>,
+    /// True when files were left out.
     pub truncated: bool,
 }
 
+/// Outcome of loading a lane review.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LaneReviewResult {
-    Ok { review: LaneReviewView },
-    Err { reason: String },
+    /// The review loaded.
+    Ok {
+        /// The loaded review.
+        review: LaneReviewView,
+    },
+    /// The review could not load.
+    Err {
+        /// Why it failed.
+        reason: String,
+    },
 }
 
+/// A reviewer note on a run of rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewNote {
+    /// File the note is on.
     pub path: String,
+    /// The rows the note covers.
     pub rows: Vec<ReviewRow>,
+    /// The note text.
     pub text: String,
 }
 
+/// Most rows one note may cover.
 pub const NOTE_MAX_ROWS: usize = 60;
+/// Longest quoted line, in UTF-16 units, before it is clipped.
 pub const QUOTE_LINE_MAX: usize = 400;
+/// Most diff rows shown per file.
 pub const FILE_MAX_ROWS: usize = 4000;
 
 static HUNK_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -113,44 +174,45 @@ pub fn unquote_git_path(s: &str) -> String {
     if !s.starts_with('"') || !s.ends_with('"') || s.len() < 2 {
         return s.to_string();
     }
-    let u: Vec<u16> = s.encode_utf16().collect();
-    let body = &u[1..u.len() - 1];
+    let units: Vec<u16> = s.encode_utf16().collect();
+    let body = &units[1..units.len() - 1];
     let mut bytes: Vec<u8> = Vec::new();
     let mut i = 0;
     while i < body.len() {
         let unit = body[i];
-        if unit != b'\\' as u16 {
-            let (cp, w) = match (unit, body.get(i + 1)) {
+        if unit != u16::from(b'\\') {
+            let (cp, width) = match (unit, body.get(i + 1)) {
                 (0xD800..=0xDBFF, Some(&lo @ 0xDC00..=0xDFFF)) => (
-                    Some(0x10000 + (((unit as u32) - 0xD800) << 10) + (lo as u32 - 0xDC00)),
+                    Some(0x10000 + ((u32::from(unit) - 0xD800) << 10) + (u32::from(lo) - 0xDC00)),
                     2,
                 ),
                 (0xD800..=0xDFFF, _) => (None, 1),
-                _ => (Some(unit as u32), 1),
+                _ => (Some(u32::from(unit)), 1),
             };
             match cp.and_then(char::from_u32) {
                 Some(c) => bytes.extend_from_slice(c.to_string().as_bytes()),
                 None => bytes.extend_from_slice("\u{fffd}".as_bytes()),
             }
-            i += w;
+            i += width;
             continue;
         }
         i += 1;
-        let n = body.get(i).copied();
-        if let Some(d @ 0x30..=0x37) = n {
+        let next = body.get(i).copied();
+        if let Some(digit @ 0x30..=0x37) = next {
             let oct = &body[i..(i + 3).min(body.len())];
-            let mut v: u32 = (d - 0x30) as u32;
-            for &c in &oct[1..] {
-                if !(0x30..=0x37).contains(&c) {
+            let mut val = u32::from(digit - 0x30);
+            for &unit in &oct[1..] {
+                if !(0x30..=0x37).contains(&unit) {
                     break;
                 }
-                v = v * 8 + (c - 0x30) as u32;
+                val = val * 8 + u32::from(unit - 0x30);
             }
-            bytes.push((v & 0xff) as u8);
+            // Low byte, as the TS `& 0xff` (a 3-digit octal can exceed 255).
+            bytes.push(val.to_le_bytes()[0]);
             i += oct.len();
             continue;
         }
-        bytes.push(match n {
+        bytes.push(match next {
             Some(0x61) => 7,
             Some(0x62) => 8,
             Some(0x74) => 9,
@@ -160,7 +222,8 @@ pub fn unquote_git_path(s: &str) -> String {
             Some(0x72) => 13,
             Some(0x22) => 34,
             Some(0x5c) => 92,
-            Some(c) => (c & 0xff) as u8,
+            // Low byte, as the TS `& 0xff`.
+            Some(unit) => unit.to_le_bytes()[0],
             None => 0,
         });
         i += 1;
@@ -199,22 +262,22 @@ fn header_path(rest: &str) -> String {
     if let Some(inner) = rest.strip_prefix('"') {
         let end = inner.find("\" ").map(|e| e + 1);
         return side_path(match end {
-            Some(e) => &rest[..e + 1],
+            Some(e) => &rest[..=e],
             None => rest,
         })
         .unwrap_or_else(|| rest.to_string());
     }
     let u: Vec<u16> = rest.encode_utf16().collect();
-    let l2 = u.len() as i64 - 5;
-    if l2 > 0 && l2 % 2 == 0 {
-        let len = (l2 / 2) as usize;
+    // TS `u.length - 5 > 0`: a negative difference fails the test, so checked_sub keeps that.
+    if let Some(l2) = u.len().checked_sub(5).filter(|&l| l > 0 && l % 2 == 0) {
+        let len = l2 / 2;
         return String::from_utf16_lossy(&u[2.min(u.len())..(2 + len).min(u.len())]);
     }
     rest.strip_prefix("a/").unwrap_or(rest).to_string()
 }
 
 /// `git diff` output (renames off, no color) to files of hunks.
-/// `max_rows`: pass FILE_MAX_ROWS for the TS default.
+/// `max_rows`: pass `FILE_MAX_ROWS` for the TS default.
 pub fn parse_unified_diff(text: &str, max_rows: usize) -> Vec<ReviewFile> {
     let mut files: Vec<ReviewFile> = Vec::new();
     // Some(hunk index in the last file) while rows are collected; None == TS `hunk = null`.
@@ -305,39 +368,7 @@ pub fn parse_unified_diff(text: &str, max_rows: usize) -> Vec<ReviewFile> {
         }
         let body = &line[1..];
         let text = body.strip_suffix('\r').unwrap_or(body).to_string();
-        let row = match mark {
-            Some(b' ') => {
-                let r = ReviewRow {
-                    kind: ReviewRowKind::Ctx,
-                    old: Some(old_no),
-                    new: Some(new_no),
-                    text,
-                };
-                old_no += 1;
-                new_no += 1;
-                r
-            }
-            Some(b'+') => {
-                let r = ReviewRow {
-                    kind: ReviewRowKind::Add,
-                    old: None,
-                    new: Some(new_no),
-                    text,
-                };
-                new_no += 1;
-                r
-            }
-            _ => {
-                let r = ReviewRow {
-                    kind: ReviewRowKind::Del,
-                    old: Some(old_no),
-                    new: None,
-                    text,
-                };
-                old_no += 1;
-                r
-            }
-        };
+        let row = diff_row(mark, text, &mut old_no, &mut new_no);
         file.hunks[hi].rows.push(row);
         rows += 1;
     }
@@ -347,8 +378,45 @@ pub fn parse_unified_diff(text: &str, max_rows: usize) -> Vec<ReviewFile> {
     files
 }
 
+/// One hunk row for diff marker `mark` (` `, `+`, anything else is `-`), advancing the line counters it uses.
+fn diff_row(mark: Option<u8>, text: String, old_no: &mut u64, new_no: &mut u64) -> ReviewRow {
+    match mark {
+        Some(b' ') => {
+            let r = ReviewRow {
+                kind: ReviewRowKind::Ctx,
+                old: Some(*old_no),
+                new: Some(*new_no),
+                text,
+            };
+            *old_no += 1;
+            *new_no += 1;
+            r
+        }
+        Some(b'+') => {
+            let r = ReviewRow {
+                kind: ReviewRowKind::Add,
+                old: None,
+                new: Some(*new_no),
+                text,
+            };
+            *new_no += 1;
+            r
+        }
+        _ => {
+            let r = ReviewRow {
+                kind: ReviewRowKind::Del,
+                old: Some(*old_no),
+                new: None,
+                text,
+            };
+            *old_no += 1;
+            r
+        }
+    }
+}
+
 /// An untracked file as one all-added hunk (git has no diff for it).
-/// `max_rows`: pass FILE_MAX_ROWS for the TS default.
+/// `max_rows`: pass `FILE_MAX_ROWS` for the TS default.
 pub fn added_file_diff(path: &str, text: &str, max_rows: usize) -> ReviewFile {
     let normalized = text.replace("\r\n", "\n");
     let mut lines: Vec<&str> = normalized.split('\n').collect();
@@ -369,11 +437,11 @@ pub fn added_file_diff(path: &str, text: &str, max_rows: usize) -> ReviewFile {
             header: format!("@@ -0,0 +1,{} @@", shown.len()),
             rows: shown
                 .iter()
-                .enumerate()
-                .map(|(i, t)| ReviewRow {
+                .zip(1u64..)
+                .map(|(t, n)| ReviewRow {
                     kind: ReviewRowKind::Add,
                     old: None,
-                    new: Some(i as u64 + 1),
+                    new: Some(n),
                     text: t.to_string(),
                 })
                 .collect(),
@@ -390,11 +458,20 @@ pub fn added_file_diff(path: &str, text: &str, max_rows: usize) -> ReviewFile {
 /// Inclusive row range; `to` is -1 (with from 0) for an empty hunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HunkSelection {
+    /// First selected row index.
     pub from: i64,
+    /// Last selected row index (inclusive).
     pub to: i64,
 }
 
-/// `beyond`: -1, 0 or 1. anchor/focus/max_rows are JS numbers (NaN and +-Infinity allowed). Pass NOTE_MAX_ROWS as f64 for the TS default.
+/// `beyond`: -1, 0 or 1. `anchor`, `focus` and `max_rows` are JS numbers (NaN and +-Infinity allowed). Pass
+/// `NOTE_MAX_ROWS` as f64 for the TS default.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    reason = "JS number semantics: i64 to f64 rounds and f64 to i64 truncates and saturates, as the TS does"
+)]
 pub fn select_in_hunk(
     len: usize,
     anchor: f64,
@@ -405,7 +482,8 @@ pub fn select_in_hunk(
     if len == 0 {
         return HunkSelection { from: 0, to: -1 };
     }
-    let last = len as i64 - 1;
+    // Saturates; a hunk never nears i64::MAX rows.
+    let last = i64::try_from(len).unwrap_or(i64::MAX) - 1;
     let clamp = |n: f64| -> i64 {
         let t = if n.is_finite() { n.trunc() } else { 0.0 };
         t.max(0.0).min(last as f64) as i64
@@ -444,12 +522,13 @@ fn span(nums: &[u64], one: &str, many: &str) -> String {
     }
 }
 
+/// `line N`, `lines A-B`, the removed-line forms, or `no lines`.
 pub fn range_label<R: RowPosition>(rows: &[R]) -> String {
-    let fresh: Vec<u64> = rows.iter().filter_map(|r| r.new()).collect();
+    let fresh: Vec<u64> = rows.iter().filter_map(RowPosition::new).collect();
     if !fresh.is_empty() {
         return span(&fresh, "line", "lines");
     }
-    let gone: Vec<u64> = rows.iter().filter_map(|r| r.old()).collect();
+    let gone: Vec<u64> = rows.iter().filter_map(RowPosition::old).collect();
     if gone.is_empty() {
         "no lines".into()
     } else {
@@ -457,18 +536,17 @@ pub fn range_label<R: RowPosition>(rows: &[R]) -> String {
     }
 }
 
+/// `path:N`, `path:A-B`, `path (removed N)`, or bare `path` when no row has a number.
 pub fn note_location<R: RowPosition>(path: &str, rows: &[R]) -> String {
-    let fresh: Vec<u64> = rows.iter().filter_map(|r| r.new()).collect();
-    let nums = if fresh.is_empty() {
-        rows.iter().filter_map(|r| r.old()).collect()
+    let fresh: Vec<u64> = rows.iter().filter_map(RowPosition::new).collect();
+    let nums: Vec<u64> = if fresh.is_empty() {
+        rows.iter().filter_map(RowPosition::old).collect()
     } else {
         fresh.clone()
     };
-    if nums.is_empty() {
+    let (Some(&lo), Some(&hi)) = (nums.iter().min(), nums.iter().max()) else {
         return path.to_string();
-    }
-    let lo = *nums.iter().min().expect("non-empty");
-    let hi = *nums.iter().max().expect("non-empty");
+    };
     let at = if lo == hi {
         lo.to_string()
     } else {
@@ -481,21 +559,32 @@ pub fn note_location<R: RowPosition>(path: &str, rows: &[R]) -> String {
     }
 }
 
-/// f64::INFINITY when no row has a line number.
+/// The smallest line number (new side first); `f64::INFINITY` when no row has one.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "TS returns a JS number; line numbers far below 2^53 convert exactly"
+)]
 pub fn first_line<R: RowPosition>(rows: &[R]) -> f64 {
     rows.iter()
         .filter_map(|r| r.new().or(r.old()))
         .fold(f64::INFINITY, |best, n| best.min(n as f64))
 }
 
+/// Where a run of rows sits in a review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowsLocation {
+    /// File index.
     pub file: usize,
+    /// Hunk index in that file.
     pub hunk: usize,
+    /// First matching row index.
     pub from: usize,
+    /// Last matching row index (inclusive).
     pub to: usize,
 }
 
+/// Where `rows` sit as one contiguous run in `path`'s hunks; the first match wins.
 pub fn find_rows(files: &[ReviewFile], path: &str, rows: &[ReviewRow]) -> Option<RowsLocation> {
     if rows.is_empty() {
         return None;
@@ -524,6 +613,7 @@ pub fn find_rows(files: &[ReviewFile], path: &str, rows: &[ReviewRow]) -> Option
     None
 }
 
+/// One row as `<mark> <line> | <text>`, clipping long text.
 pub fn quote_row(r: &ReviewRow) -> String {
     let mark = match r.kind {
         ReviewRowKind::Add => "+",

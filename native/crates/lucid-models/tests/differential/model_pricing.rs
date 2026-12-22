@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential cases from diff/cases_model_pricing.ts. Numbers are compared as f64 within 4 ULP-ish relative error:
-//! serde_json (without float_roundtrip) may parse a 17-digit JS float 1 ULP off.
+//! Differential cases from `diff/cases_model_pricing.ts`. Numbers are compared as f64 within 4 ULP-ish relative error:
+//! `serde_json` (without `float_roundtrip`) may parse a 17-digit JS float 1 ULP off.
 use lucid_models::model_pricing::*;
 use serde_json::Value;
 
@@ -44,7 +44,7 @@ fn ledger(v: &Value) -> Option<LedgerLike> {
     })
 }
 
-pub fn run(fx: &Value) {
+pub(crate) fn run(fx: &Value) {
     for (i, c) in fx["list_price"]
         .as_array()
         .expect("list_price cases")

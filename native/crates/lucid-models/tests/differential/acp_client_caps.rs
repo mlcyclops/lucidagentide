@@ -1,11 +1,11 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential cases from diff/cases_acp_client_caps.ts.
+//! Differential cases from `diff/cases_acp_client_caps.ts`.
 use lucid_models::acp_client_caps::*;
 use serde_json::Value;
 
-pub fn run(fx: &Value) {
+pub(crate) fn run(fx: &Value) {
     for (i, c) in fx["acp_interactive_client_caps"]
         .as_array()
         .expect("acp_interactive_client_caps cases")

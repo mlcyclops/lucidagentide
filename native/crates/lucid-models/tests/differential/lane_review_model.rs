@@ -1,9 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential runner for lane_review_model. Encoding is documented in diff/cases_lane_review_model.ts:
-//! absent `note` is null, "NaN" / "Infinity" / "-Infinity" strings are those f64 values, firstLine's
-//! Infinity is null, findRows' no-match is null.
+//! Differential runner for `lane_review_model`. Encoding is documented in ``diff/cases_lane_review_model.ts``:
+//! absent `note` is null, "NaN" / "Infinity" / "-Infinity" strings are those f64 values, `firstLine`'s
+//! Infinity is null, `findRows`' no-match is null.
 use lucid_models::lane_review_model::*;
 use serde_json::{Value, json};
 
@@ -123,39 +123,43 @@ fn cases<'a>(fx: &'a Value, name: &str) -> &'a [Value] {
     c
 }
 
-fn check(name: &str, i: usize, got: Value, want: &Value) {
-    assert_eq!(&got, want, "{name} case {i}");
+fn check(name: &str, i: usize, got: &Value, want: &Value) {
+    assert_eq!(got, want, "{name} case {i}");
 }
 
-pub fn run(fx: &Value) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat list of differential cases, one block per function"
+)]
+pub(crate) fn run(fx: &Value) {
     for (i, c) in cases(fx, "unquote_git_path").iter().enumerate() {
         check(
             "unquote_git_path",
             i,
-            json!(unquote_git_path(c["in"].as_str().unwrap())),
+            &json!(unquote_git_path(c["in"].as_str().expect("string field"))),
             &c["out"],
         );
     }
     for (i, c) in cases(fx, "parse_unified_diff").iter().enumerate() {
         let got = parse_unified_diff(
-            c["in"]["text"].as_str().unwrap(),
+            c["in"]["text"].as_str().expect("string field"),
             usize_of(&c["in"]["maxRows"]),
         );
         check(
             "parse_unified_diff",
             i,
-            Value::Array(got.iter().map(file_to).collect()),
+            &Value::Array(got.iter().map(file_to).collect()),
             &c["out"],
         );
     }
     for (i, c) in cases(fx, "added_file_diff").iter().enumerate() {
         let x = &c["in"];
         let got = added_file_diff(
-            x["path"].as_str().unwrap(),
-            x["text"].as_str().unwrap(),
+            x["path"].as_str().expect("string field"),
+            x["text"].as_str().expect("string field"),
             usize_of(&x["maxRows"]),
         );
-        check("added_file_diff", i, file_to(&got), &c["out"]);
+        check("added_file_diff", i, &file_to(&got), &c["out"]);
     }
     for (i, c) in cases(fx, "select_in_hunk").iter().enumerate() {
         let x = &c["in"];
@@ -170,7 +174,7 @@ pub fn run(fx: &Value) {
         check(
             "select_in_hunk",
             i,
-            json!({ "from": s.from, "to": s.to }),
+            &json!({ "from": s.from, "to": s.to }),
             &c["out"],
         );
     }
@@ -180,16 +184,16 @@ pub fn run(fx: &Value) {
         check(
             "range_label",
             i,
-            json!(range_label(&positions(&c["in"]))),
+            &json!(range_label(&positions(&c["in"]))),
             &c["out"],
         );
     }
     for (i, c) in cases(fx, "note_location").iter().enumerate() {
         let got = note_location(
-            c["in"]["path"].as_str().unwrap(),
+            c["in"]["path"].as_str().expect("string field"),
             &positions(&c["in"]["rows"]),
         );
-        check("note_location", i, json!(got), &c["out"]);
+        check("note_location", i, &json!(got), &c["out"]);
     }
     for (i, c) in cases(fx, "first_line").iter().enumerate() {
         let n = first_line(&positions(&c["in"]));
@@ -197,9 +201,16 @@ pub fn run(fx: &Value) {
         let got = if n.is_infinite() {
             Value::Null
         } else {
-            json!(n as u64)
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                clippy::as_conversions,
+                reason = "line numbers are whole and non-negative"
+            )]
+            let n = n as u64;
+            json!(n)
         };
-        check("first_line", i, got, &c["out"]);
+        check("first_line", i, &got, &c["out"]);
     }
     for (i, c) in cases(fx, "find_rows").iter().enumerate() {
         let x = &c["in"];
@@ -215,17 +226,17 @@ pub fn run(fx: &Value) {
             .iter()
             .map(row_from)
             .collect();
-        let got = match find_rows(&files, x["path"].as_str().unwrap(), &rows) {
+        let got = match find_rows(&files, x["path"].as_str().expect("string field"), &rows) {
             Some(l) => json!({ "file": l.file, "hunk": l.hunk, "from": l.from, "to": l.to }),
             None => Value::Null,
         };
-        check("find_rows", i, got, &c["out"]);
+        check("find_rows", i, &got, &c["out"]);
     }
     for (i, c) in cases(fx, "quote_row").iter().enumerate() {
         check(
             "quote_row",
             i,
-            json!(quote_row(&row_from(&c["in"]))),
+            &json!(quote_row(&row_from(&c["in"]))),
             &c["out"],
         );
     }

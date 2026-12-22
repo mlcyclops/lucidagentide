@@ -28,7 +28,7 @@ fn fixture() -> Value {
     serde_json::from_str(
         &std::fs::read_to_string(p).expect("run: bun native/crates/lucid-models/diff/gen.ts"),
     )
-    .unwrap()
+    .expect("fixture is valid JSON")
 }
 
 #[test]

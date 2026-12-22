@@ -1,14 +1,14 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential cases from diff/cases_model_roles.ts. heavy_role_model: the allow-list denies `denied` and records
-//! every model it was asked about. write_model_roles_overlay is a file write, covered in tests/model_roles.rs.
+//! Differential cases from `diff/cases_model_roles.ts`. `heavy_role_model`: the allow-list denies `denied` and records
+//! every model it was asked about. `write_model_roles_overlay` is a file write, covered in `tests/model_roles.rs`.
 use std::cell::RefCell;
 
 use lucid_models::model_roles::*;
 use serde_json::{Value, json};
 
-pub fn run(fx: &Value) {
+pub(crate) fn run(fx: &Value) {
     for (i, c) in fx["heavy_role_model"]
         .as_array()
         .expect("heavy_role_model cases")

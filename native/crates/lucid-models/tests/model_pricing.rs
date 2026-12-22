@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/model_pricing.test.ts plus characterization tests (expected values taken from running the TS).
+//! Port of `desktop/model_pricing.test.ts` plus characterization tests (expected values taken from running the TS).
 use lucid_models::model_pricing::*;
 
 fn p(in_per_m: f64, out_per_m: f64) -> Price {
@@ -528,16 +528,16 @@ fn characterization_price_for_actual_is_cost_over_tokens_times_a_million() {
     // (ci / ti) * 1e6, in that order: the float results below are what JS produced.
     assert_eq!(
         price_for("m", Some(&one(metered("m", 3.0, 7.0, 0.1, 0.2)))).0,
-        p(33333.333333333336, 28571.428571428572)
+        p(33_333.333_333_333_336, 28_571.428_571_428_572)
     );
     assert_eq!(
         price_for("", Some(&one(metered("", 3.0, 7.0, 0.001, 0.0042)))).0,
-        p(333.3333333333333, 600.0)
+        p(333.333_333_333_333_3, 600.0)
     );
     let u = "ünï/cødé-🦀";
     assert_eq!(
         price_for(u, Some(&one(metered(u, 1000.0, 1000.0, 0.003, 0.015)))).0,
-        p(3.0, 14.999999999999998)
+        p(3.0, 14.999_999_999_999_998)
     );
     // A ledger that only carries totals still prices from the list.
     assert_eq!(
@@ -552,7 +552,7 @@ fn characterization_assumed_cache_rate_bounds_are_inclusive() {
     assert_eq!(assumed_cache_rate(Some(&rate(1.0))), 1.0);
     assert_eq!(assumed_cache_rate(Some(&rate(5e-324))), 5e-324);
     assert_eq!(assumed_cache_rate(Some(&rate(-0.01))), 0.35);
-    assert_eq!(assumed_cache_rate(Some(&rate(1.0000001))), 0.35);
+    assert_eq!(assumed_cache_rate(Some(&rate(1.000_000_1))), 0.35);
     assert_eq!(assumed_cache_rate(Some(&rate(f64::NAN))), 0.35);
     assert_eq!(assumed_cache_rate(Some(&LedgerLike::default())), 0.35);
     let no_rate = LedgerLike {

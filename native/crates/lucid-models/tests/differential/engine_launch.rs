@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Differential cases from diff/cases_engine_launch.ts. `exists` is the list of paths that exist; out records the
+//! Differential cases from `diff/cases_engine_launch.ts`. `exists` is the list of paths that exist; out records the
 //! result and every path the function probed, in call order.
 use std::cell::RefCell;
 
@@ -20,7 +20,7 @@ fn strs(v: &Value) -> Vec<String> {
         .collect()
 }
 
-pub fn run(fx: &Value) {
+pub(crate) fn run(fx: &Value) {
     for (i, c) in fx["engine_exe_name"]
         .as_array()
         .expect("engine_exe_name cases")

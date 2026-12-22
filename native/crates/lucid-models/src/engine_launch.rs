@@ -102,22 +102,44 @@ pub fn engine_desktop_dir(
     join(&[&dirname(exec_path), "..", "desktop"])
 }
 
+/// The command line that starts the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineSpawn {
+    /// Program to run: the compiled engine binary or the Bun executable.
     pub cmd: String,
+    /// Arguments passed to `cmd`.
     pub args: Vec<String>,
+    /// True when `cmd` is the compiled `lucid-engine` binary.
     pub compiled: bool,
 }
 
+/// Inputs to [`resolve_engine_spawn`].
 pub struct EngineSpawnOpts<'a> {
+    /// True when running from a packaged install.
     pub packaged: bool,
+    /// Repository (or install) root the `bin` directory sits under.
     pub repo_root: &'a str,
+    /// Path to the Bun executable used for the source fallback.
     pub bun: &'a str,
+    /// File existence probe.
     pub exists: &'a dyn Fn(&str) -> bool,
+    /// `process.platform` value, such as `win32` or `linux`.
     pub platform: &'a str,
 }
 
-pub fn resolve_engine_spawn(o: &EngineSpawnOpts) -> EngineSpawn {
+impl std::fmt::Debug for EngineSpawnOpts<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineSpawnOpts")
+            .field("packaged", &self.packaged)
+            .field("repo_root", &self.repo_root)
+            .field("bun", &self.bun)
+            .field("platform", &self.platform)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Packaged installs run `<repo_root>/bin/lucid-engine[.exe]` when it exists; otherwise `bun run desktop/dev.ts`.
+pub fn resolve_engine_spawn(o: &EngineSpawnOpts<'_>) -> EngineSpawn {
     if o.packaged {
         let exe = join(&[o.repo_root, "bin", &engine_exe_name(o.platform)]);
         if (o.exists)(&exe) {
