@@ -3,4 +3,35 @@
 
 //! `lucid-api`: the typed client of the engine HTTP API: request and response types, NDJSON streams, token handling.
 //!
-//! Replaces `desktop/renderer/bridge.ts` (ADR-R001). Empty until its port unit lands.
+//! Replaces `desktop/renderer/bridge.ts` (ADR-R001). [`Client`] is the transport (token header, loopback Host and
+//! Origin, JSON envelope); [`Client::stream_ndjson`] is the turn-stream reader with mid-turn re-attach ported from
+//! `desktop/renderer/ndjson_stream.ts`; [`Chat`] holds the one-turn-at-a-time chat state of `bridge.ts`.
+//! `PORTING.md` maps every `bridge.ts` export to its Rust counterpart.
+
+mod chat;
+mod client;
+mod error;
+mod event;
+mod health;
+mod ndjson;
+mod settings;
+pub mod stream_end;
+
+pub use chat::{
+    CancelReply, Chat, ImageInput, PermissionReply, SendPrompt, ShareCounts, TurnSnapshot,
+    TurnStatus,
+};
+pub use client::{Client, TOKEN_HEADER};
+pub use error::ApiError;
+pub use event::{
+    ChatEvent, ConnectionState, PendingCall, PermissionOption, PermissionRequest, ToolEvent,
+};
+pub use health::{
+    EngineHealth, HealthLast, HealthTick, LaneHealth, LaneTick, MasterHealth, MasterTick,
+    SessionHealth,
+};
+pub use ndjson::{Reattach, StreamOptions};
+pub use settings::{Attribution, AttributionSource, ProfileSettings, SettingsUpdate, UserRole};
+
+/// Re-exported so callers can stop a stream without naming `tokio-util` themselves.
+pub use tokio_util::sync::CancellationToken;
