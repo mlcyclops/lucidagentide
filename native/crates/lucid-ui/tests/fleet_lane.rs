@@ -39,6 +39,8 @@ const STREAM: &str = "{\"type\":\"token\",\"text\":\"On it.\"}\n{\"type\":\"done
 struct FakeEngine {
     asked: Arc<Mutex<Vec<String>>>,
     posts: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    /// lane-a's transcript when a test swaps it (a new turn landed); the fixture otherwise.
+    t_a: Option<String>,
 }
 
 impl Engine for FakeEngine {
@@ -61,10 +63,11 @@ impl Engine for FakeEngine {
             reply(Ok(r.to_owned()));
             return;
         }
+        let t_a = self.t_a.as_deref().unwrap_or(T_A);
         let body = match call.path.as_str() {
             "/api/fleet/status" => Some(STATUS),
             "/api/fleet/boards" => Some(BOARDS_NONE),
-            "/api/fleet/transcript?laneId=lane-a" => Some(T_A),
+            "/api/fleet/transcript?laneId=lane-a" => Some(t_a),
             "/api/fleet/transcript?laneId=lane-b" => Some(T_B),
             "/api/fleet/transcript?laneId=lane-d" => Some(T_D),
             "/api/fleet/transcript?laneId=lane-e" => Some(T_EMPTY),
@@ -86,6 +89,8 @@ struct State {
     engine: FakeEngine,
     palette: &'static Palette,
     applied: bool,
+    /// URLs the area asked to open through `AreaCtx::open_external`.
+    opened: Vec<String>,
 }
 
 fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
@@ -95,6 +100,7 @@ fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
         engine: FakeEngine::default(),
         palette,
         applied: false,
+        opened: Vec::new(),
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
@@ -111,6 +117,7 @@ fn harness(theme_id: &str, size: Vec2) -> Harness<'static, State> {
                     ui.set_min_size(ui.available_size());
                     s.area.ui(ui, &ctx);
                 });
+            s.opened.extend(requests.take_external());
         },
         state,
     );
@@ -188,7 +195,7 @@ fn lane_states_show_as_the_engine_reports_them() {
 fn lane_chip_open_survives_polls_and_nothing_paints_twice() {
     let mut h = harness("lucid-dark", WIDE);
     let prompts = h.query_all_by_label("Copy this prompt").count();
-    assert_eq!(h.query_all_by_label("Copy this reply").count(), 2);
+    assert_eq!(h.query_all_by_label("Copy this reply").count(), 3);
     h.get_by_label(EDIT_CHIP).click();
     h.run();
     // FLEET-721: a chip with no code shows its command once opened.
@@ -198,7 +205,7 @@ fn lane_chip_open_survives_polls_and_nothing_paints_twice() {
         h.step();
     }
     h.get_by_label("bun test routes");
-    assert_eq!(h.query_all_by_label("Copy this reply").count(), 2);
+    assert_eq!(h.query_all_by_label("Copy this reply").count(), 3);
     assert_eq!(h.query_all_by_label("Copy this prompt").count(), prompts);
 }
 
@@ -441,5 +448,70 @@ fn lane_staged_menu_copies_and_steers() {
     assert_eq!(
         p[2].1,
         serde_json::json!({ "target": "lane-a", "text": "Write the docs for the users route, all of them", "live": true })
+    );
+}
+
+#[test]
+fn lane_reply_links_go_through_open_external() {
+    let mut h = harness("lucid-dark", WIDE);
+    let opened_by_egui = |h: &Harness<'_, State>| {
+        h.output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)))
+    };
+    h.get_by_label("mail us").click();
+    h.step();
+    assert!(!opened_by_egui(&h), "egui never opens a reply link itself");
+    h.step();
+    assert!(
+        h.state().opened.is_empty(),
+        "mailto is refused by the policy"
+    );
+    h.get_by_label("the guide").click();
+    h.step();
+    assert!(!opened_by_egui(&h));
+    h.step();
+    assert_eq!(h.state().opened, ["https://example.com/guide"]);
+}
+
+#[test]
+fn lane_keeps_following_within_28_px_of_the_end() {
+    let mut h = harness("lucid-dark", WIDE);
+    // Open diffs make the pane scroll; it follows to the end.
+    h.get_by_label("edit: Editing src/routes/users.ts").click();
+    h.run();
+    h.get_by_label("bash: Running the route tests").click();
+    h.run();
+    // A small scroll up, inside the lane's at-the-end distance (28 px).
+    let at = h.get_by_label("api-server").rect().center() + egui::vec2(60.0, 120.0);
+    h.hover_at(at);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 12.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    for _ in 0..8 {
+        h.step();
+    }
+    assert!(
+        h.query_by_label("Jump to the end").is_none(),
+        "12 px is still at the end"
+    );
+    // A new turn lands on the next followed read: the pane follows it.
+    h.state_mut().engine.t_a = Some(T_A.replace(
+        "]}}",
+        r#",{"role":"user","text":"Now document it."},{"role":"assistant","text":"Done: README has a users section with every parameter."}]}}"#,
+    ));
+    for _ in 0..16 {
+        h.step();
+    }
+    h.get_by_label("Now document it.");
+    assert!(
+        h.query_by_label("Jump to the end").is_none(),
+        "the new turn is followed"
     );
 }

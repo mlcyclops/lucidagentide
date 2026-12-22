@@ -13,7 +13,7 @@ use lucid_ui_kit::markdown;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::linediff::DiffKind;
 use lucid_ui_kit::widgets::scroll_jump::{
-    LANE_JUMP_SHOW_PX, ScrollMetrics, page_down_target, should_show_jump,
+    LANE_JUMP_SHOW_PX, ScrollMetrics, below_fold, page_down_target, should_show_jump,
 };
 use lucid_ui_kit::widgets::tip_text::tip_name;
 
@@ -197,9 +197,29 @@ pub(in super::super) fn lane_body(ui: &mut Ui, p: &Palette, lanes: &mut Lanes, l
         ui.ctx().copy_text(t);
     }
     let progress = aged(ui, lanes, lane);
-    let Lanes { cards, actions, .. } = lanes;
+    let Lanes {
+        cards,
+        actions,
+        links,
+        ..
+    } = lanes;
     let card = cards.entry(lane.id.clone()).or_default();
+    // A reply's links go through `AreaCtx::open_external` (next frame), never egui's own open.
+    let before = ui.ctx().output(|o| o.commands.len());
     pane(ui, p, card, lane);
+    ui.ctx().output_mut(|o| {
+        let mut n = 0;
+        o.commands.retain(|c| {
+            n += 1;
+            match c {
+                egui::OutputCommand::OpenUrl(u) if n > before => {
+                    links.push(u.url.clone());
+                    false
+                }
+                _ => true,
+            }
+        });
+    });
     progress_strip(ui, p, lane, progress.as_ref());
     queue_strip(ui, p, card, lane, actions);
 }
@@ -322,6 +342,17 @@ fn jump_pair(ui: &mut Ui, card: &mut Card, out: &egui::scroll_area::ScrollAreaOu
     let r = out.inner_rect;
     let bottom = (out.content_size.y - r.height()).max(0.0);
     card.bottom = bottom;
+    // `paintLaneOutput`: within the lane's 28 px of the end when new content lands, keep following.
+    // egui's own stick needs the exact end, so a small scroll would stop it.
+    let growth = out.content_size.y - card.content_h;
+    card.content_h = out.content_size.y;
+    let below = below_fold(m);
+    if growth > 0.5 && below > 0.5 && below - growth < LANE_JUMP_SHOW_PX {
+        card.jump = Some(bottom);
+        card.jump_shown = false;
+        ui.ctx().request_repaint();
+        return;
+    }
     card.jump_shown = should_show_jump(m, LANE_JUMP_SHOW_PX);
     if !card.jump_shown {
         return;

@@ -121,6 +121,8 @@ struct Card {
     images: Vec<super::model::lane_view_model::LaneImage>,
     /// Move focus into the composer next frame.
     focus: bool,
+    /// Content height last frame, to tell when new content landed and how far the reader was from the end.
+    content_h: f32,
 }
 
 /// Transcript replies by lane id: `Some` records, or `None` when the read failed.
@@ -133,6 +135,8 @@ pub(super) struct Lanes {
     inbox: Arc<Mutex<Inbox>>,
     /// A status poll landed since the last frame: follows are read once per poll, and optimistic queues drop.
     landed: bool,
+    /// Links clicked in a reply, opened through `AreaCtx::open_external` on the next frame.
+    links: Vec<String>,
     /// When the shown status landed (s), to age its progress sample.
     seen: Option<f64>,
     /// Controls pressed since the last frame, by lane id.
@@ -179,8 +183,13 @@ impl Lanes {
         }
     }
 
-    /// Runs pressed controls, settles their replies, and asks the transcript reads due this frame.
+    /// Opens clicked links, runs pressed controls, settles their replies, and asks the transcript reads due
+    /// this frame.
     pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane], now: f64) {
+        for url in std::mem::take(&mut self.links) {
+            // The area holds no link policy: open_external decides, and a refused link opens nothing.
+            let _ = ctx.open_external(&url);
+        }
         self.land();
         self.run_actions(ctx, lanes, now);
         self.settle(ctx, lanes, now);
