@@ -43,8 +43,9 @@ impl std::fmt::Debug for Client {
     }
 }
 
-/// How an `Unknown` enum value looks in a serialized body.
-const UNKNOWN_ON_WIRE: &[u8] = br"\u0000unknown";
+/// How an `Unknown` enum value looks in a serialized body. The quotes keep typed text out: a backslash typed by the
+/// user is written as two, so it never follows the opening quote alone.
+const UNKNOWN_ON_WIRE: &[u8] = br#""\u0000unknown""#;
 
 /// The `{ ok, data, error }` envelope most routes answer with. Unknown fields are ignored.
 #[derive(serde::Deserialize)]

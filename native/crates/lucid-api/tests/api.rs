@@ -646,6 +646,18 @@ async fn chat_sends_a_request_id_attaches_by_it_and_cancels_the_adopted_turn() {
     ));
 }
 
+/// The guard against sending an unknown value must not refuse a user who types its escaped form.
+#[tokio::test]
+async fn a_prompt_may_contain_the_text_of_the_unknown_marker() {
+    let s = Server::start(|_| Reply::Stream(vec![line(json!({ "type": "done" }))])).await;
+    let text = r"why is it \u0000unknown here?";
+    Chat::new(client(&s))
+        .send_prompt(&SendPrompt::new(text), |_| {})
+        .await
+        .expect("sent");
+    assert_eq!(s.bodies("/api/chat")[0]["text"], text);
+}
+
 #[tokio::test]
 async fn unknown_events_pass_through_with_their_json() {
     let s = Server::start(|_| {
