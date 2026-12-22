@@ -39,9 +39,15 @@ const RESTORE_PASS: &str = "fake-restore-passphrase";
 type Reply = Result<String, EngineError>;
 
 /// Records calls and answers each path from a queue (no queued reply: engine not started).
+///
+/// The Vault destinations card under this one loads `/api/vault/destinations` and then its own
+/// `/api/vault/list` (the client-secret refs). Those two calls are answered "not started" and not
+/// recorded, so this file sees only the Credential vault card's calls (`tests/vault_dest.rs`
+/// covers the other card).
 #[derive(Debug, Default, Clone)]
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
+    after_dest: Arc<Mutex<bool>>,
     replies: Arc<Mutex<HashMap<String, VecDeque<Reply>>>>,
 }
 
@@ -66,6 +72,15 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        let mut after_dest = self.after_dest.lock().expect("lock");
+        let dest_refs = *after_dest && call.path == "/api/vault/list";
+        *after_dest = call.path.starts_with("/api/vault/destinations");
+        if *after_dest || dest_refs {
+            drop(after_dest);
+            reply(Err(EngineError::NotStarted));
+            return;
+        }
+        drop(after_dest);
         let r = self
             .replies
             .lock()

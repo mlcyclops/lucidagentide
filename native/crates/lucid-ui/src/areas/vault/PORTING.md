@@ -91,3 +91,26 @@ Filled in per PR below as each screen lands.
 - Golden fixtures compare the original's markup as visible text runs plus which boxes are ticked,
   disabled or "Replace my saved ..." boxes. The offer, write and blank toast texts live in
   `vault_env_panel.ts`, not the pure module, so `tests/vault_env.rs` checks them instead.
+
+### PR 3: Vault destinations (Enterprise) card
+
+- Dates (`added ...`, `Last auto-backup ...`) render as `toLocaleString` medium/short in UTC with
+  en-US names (`Nov 1, 2026, 1:05 PM`); the original follows the OS time zone and locale. A missing,
+  non-finite or out-of-range time shows `Invalid Date`, as the original does.
+- Push all now and remove ask with an inline confirm row under the destination (title, body, Cancel,
+  then Push or Remove), not a toast with actions: the kit's toasts have none. Esc closes the row.
+- The Cloud and Auth selects are egui combo boxes with a one-line label column ("Cloud", "Sign-in");
+  the client-secret picker is labeled "Client secret (vault entry)". The original's selects have no
+  label. Other fields show their placeholder as a label column, as in PR 1.
+- For non-Azure kinds the summary lists config fields in key order (`serde_json` maps are sorted;
+  the original keeps insertion order). Only azure-kv exists in the add-on today.
+- Any refresh after Save, Remove or auto-backup resets the form to Add (collapsed) and clears result
+  notes and busy labels, as the original's whole-section re-render does.
+- Toggling auto-backup shows the new state at once and disables the checkbox until the engine
+  replies, then the card refreshes; a failure toasts "Auto-backup not changed".
+- A non-envelope reply reads "the engine answered with something this build cannot read";
+  `NotStarted` reads "the engine could not be reached".
+- No icons; the remove button is a cross icon button named "Remove this destination". The form
+  header reads "+ {title}" and is an expandable button.
+- The "Saving..." label is drawn while a save is in flight; the tests' fake engine replies at once,
+  so no test sees it.
