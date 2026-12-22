@@ -1,6 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 // @ts-ignore .mjs without types
 import { isOverlayScript } from "./electron_backend.mjs";
 // @ts-ignore .mjs without types
@@ -28,4 +31,33 @@ test("parseCommand refuses unquoted shell syntax, empty input and unknown progra
   }
   expect(() => parseCommand("no-such-program-xyz")).toThrow(/not found/);
   expect(() => parseCommand("./no/such/file")).toThrow(/not found/);
+});
+
+// A temp folder on the search path holding files named like programs, so no real shell binary is needed (Windows has sh.exe).
+function withPrograms(names: string[], run: (dir: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "parity-cmd-"));
+  try {
+    for (const n of names) writeFileSync(join(dir, n), "");
+    run(dir);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("parseCommand returns the program as an absolute path of a file", () => {
+  withPrograms(["myapp"], (dir) => {
+    expect(parseCommand("myapp --x", dir)).toEqual([join(dir, "myapp"), "--x"]);
+    expect(parseCommand(`'${relative(process.cwd(), join(dir, "myapp"))}'`, "")).toEqual([join(dir, "myapp")]);
+    mkdirSync(join(dir, "adir"));
+    expect(() => parseCommand("adir", dir)).toThrow(/not found/);
+    expect(() => parseCommand(`'${dir}'`, "")).toThrow(/not found/);
+  });
+});
+
+test("parseCommand refuses a shell that would interpret a command string", () => {
+  withPrograms(["sh", "bash"], (dir) => {
+    for (const bad of ['sh -c "rm -rf /"', 'bash -ec "id"', 'bash --norc -lc "id"', `'${join(dir, "sh")}' -e -c id`]) {
+      expect(() => parseCommand(bad, dir)).toThrow(/shell/);
+    }
+    // a script file is fine, and so is a -c that belongs to the script
+    expect(parseCommand("sh run.sh -c", dir)).toEqual([join(dir, "sh"), "run.sh", "-c"]);
+  });
 });
