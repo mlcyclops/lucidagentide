@@ -1,4 +1,4 @@
-//! Characterization tests for the modules the TS tree has no tests for (guides_manifest, plugins/mcp, plugins/ports).
+//! Characterization tests for the modules the TS tree has no tests for (`guides_manifest`, plugins/mcp, plugins/ports).
 
 use lucid_skills::guides_manifest::{GUIDE_FILES, guide_file};
 use lucid_skills::mcp::{EnvVar, PluginMcpRegistry, PluginMcpServer};
@@ -20,11 +20,12 @@ fn guides_ids_are_unique_and_files_are_html() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), GUIDE_FILES.len());
-    assert!(
-        GUIDE_FILES
-            .iter()
-            .all(|(_, f)| f.ends_with(".html") && !f.contains('/'))
-    );
+    assert!(GUIDE_FILES.iter().all(|(_, f)| {
+        std::path::Path::new(f)
+            .extension()
+            .is_some_and(|e| e == "html")
+            && !f.contains('/')
+    }));
 }
 
 #[test]
@@ -136,7 +137,7 @@ fn srv(name: &str) -> PluginMcpServer {
 
 #[test]
 fn mcp_starts_empty() {
-    assert!(PluginMcpRegistry::default().servers().is_empty());
+    assert_eq!(PluginMcpRegistry::default().servers(), []);
 }
 
 #[test]
@@ -173,7 +174,7 @@ fn mcp_remove_reports_whether_anything_was_registered() {
     r.set("a", srv("a"));
     assert!(r.remove("a"));
     assert!(!r.remove("a"));
-    assert!(r.servers().is_empty());
+    assert_eq!(r.servers(), []);
 }
 
 #[test]

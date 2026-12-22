@@ -1,5 +1,6 @@
 //! Guide id (provider card id, or "choosing") to bundled advisor guide file, in TS declaration order.
 
+/// Guide id to bundled guide file pairs, in TS declaration order.
 pub const GUIDE_FILES: &[(&str, &str)] = &[
     ("choosing", "choosing_a_provider.html"),
     ("google", "gemini_plans.html"),
@@ -22,6 +23,7 @@ pub const GUIDE_FILES: &[(&str, &str)] = &[
     ("typesafe", "typesafe_plans.html"),
 ];
 
+/// The bundled guide file for `id`, or `None` when the id has no guide.
 pub fn guide_file(id: &str) -> Option<&'static str> {
     GUIDE_FILES.iter().find(|(k, _)| *k == id).map(|(_, v)| *v)
 }

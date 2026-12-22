@@ -2,7 +2,9 @@
 
 use url::Url;
 
+/// First port of the plugin range.
 pub const PLUGIN_PORT_MIN: u16 = 47100;
+/// Last port of the plugin range.
 pub const PLUGIN_PORT_MAX: u16 = 47899;
 
 /// The plugin origin of `url` (http on localhost or 127.0.0.1, a port in the plugin range), or `None`.

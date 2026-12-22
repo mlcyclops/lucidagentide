@@ -1,4 +1,4 @@
-//! Ports of desktop/kgw_url_fetch.test.ts, one Rust test per TS test (ts_kgw_url_fetch_<name>).
+//! Ports of desktop/`kgw_url_fetch.test.ts`, one Rust test per TS test (`ts_kgw_url_fetch_<name>`).
 
 mod common;
 
@@ -10,8 +10,8 @@ fn fetch(url: &str, f: &Fetcher, d: &Dns) -> SafeFetchResult {
     safe_fetch_text(url, &SafeFetchOptions::default(), d, f)
 }
 
-fn fetch_with(url: &str, o: SafeFetchOptions, f: &Fetcher, d: &Dns) -> SafeFetchResult {
-    safe_fetch_text(url, &o, d, f)
+fn fetch_with(url: &str, o: &SafeFetchOptions, f: &Fetcher, d: &Dns) -> SafeFetchResult {
+    safe_fetch_text(url, o, d, f)
 }
 
 fn refused(r: &SafeFetchResult) -> bool {
@@ -49,7 +49,7 @@ fn ts_kgw_url_fetch_only_http_and_https() {
     ] {
         assert!(refused(&fetch(u, &f, &d)), "{u}");
     }
-    assert!(f.calls().is_empty());
+    assert_eq!(f.calls(), []);
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn ts_kgw_url_fetch_no_credentials_in_the_url() {
     let d = public();
     assert!(refused(&fetch("https://user:pw@example.com/", &f, &d)));
     assert!(refused(&fetch("https://user@example.com/", &f, &d)));
-    assert!(f.calls().is_empty());
+    assert_eq!(f.calls(), []);
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn ts_kgw_url_fetch_ports_80_and_443_only() {
     let d = public();
     assert!(refused(&fetch("http://example.com:8080/", &f, &d)));
     assert!(refused(&fetch("https://example.com:22/", &f, &d)));
-    assert!(f.calls().is_empty());
+    assert_eq!(f.calls(), []);
     assert!(is_page(&fetch("https://example.com:443/a", &f, &d)));
     assert!(is_page(&fetch("http://example.com:443/b", &f, &d)));
     assert!(is_page(&fetch("http://example.com:80/c", &f, &d)));
@@ -179,7 +179,7 @@ fn ts_kgw_url_fetch_a_host_is_refused_when_any_of_its_addresses_is_private() {
     ]);
     let r = fetch("https://mixed.example/", &f, &d);
     assert!(reason(&r).contains("private"), "{r:?}");
-    assert!(f.calls().is_empty());
+    assert_eq!(f.calls(), []);
     assert!(refused(&fetch("https://v6.example/", &f, &d)));
     assert!(refused(&fetch("https://nothing.example/", &f, &d)));
 }
@@ -200,7 +200,7 @@ fn ts_kgw_url_fetch_an_ip_literal_is_checked_without_asking_the_resolver() {
         assert!(refused(&fetch(u, &f, &d)), "{u}");
     }
     assert!(d.asked.borrow().is_empty());
-    assert!(f.calls().is_empty());
+    assert_eq!(f.calls(), []);
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn ts_kgw_url_fetch_a_body_over_the_size_cap_is_refused_whether_declared_or_stre
         max_bytes: Some(100),
         ..Default::default()
     };
-    let r = fetch_with("https://example.com/", o.clone(), &big, &public());
+    let r = fetch_with("https://example.com/", &o, &big, &public());
     assert!(reason(&r).contains("limit"), "{r:?}");
     let streamed = fetcher(|_, _, _| {
         Ok(resp(
@@ -327,7 +327,7 @@ fn ts_kgw_url_fetch_a_body_over_the_size_cap_is_refused_whether_declared_or_stre
     });
     assert!(refused(&fetch_with(
         "https://example.com/",
-        o,
+        &o,
         &streamed,
         &public()
     )));
@@ -337,7 +337,7 @@ fn ts_kgw_url_fetch_a_body_over_the_size_cap_is_refused_whether_declared_or_stre
     };
     assert!(is_page(&fetch_with(
         "https://example.com/",
-        roomy,
+        &roomy,
         &streamed,
         &public()
     )));
@@ -422,7 +422,7 @@ fn ts_kgw_url_fetch_the_whole_fetch_has_one_deadline_the_resolver_included() {
         timeout_ms: Some(30),
         ..Default::default()
     };
-    let r = fetch_with("https://example.com/", o.clone(), &hang, &public());
+    let r = fetch_with("https://example.com/", &o, &hang, &public());
     assert!(reason(&r).contains("did not answer within"), "{r:?}");
     // TS: a resolver that never answers. Rust: a resolver that answers after the deadline; no request is made.
     let calls_before = hang.calls().len();

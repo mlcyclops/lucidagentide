@@ -1,12 +1,15 @@
 //! Scripted resolver and transport shared by the fetch tests.
-#![allow(dead_code)]
+#![expect(
+    dead_code,
+    reason = "each test crate uses a different subset of these helpers"
+)]
 
 use lucid_skills::kgw_url_fetch::{Request, Resolver, Response, Transport};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Call {
+pub(crate) struct Call {
     pub url: String,
     pub host: String,
 }
@@ -14,12 +17,12 @@ pub struct Call {
 type Answer = Box<dyn Fn(&str, usize, &Request) -> Result<Response, String>>;
 
 /// Records where each request went and answers with `answer(url, call index, request)`.
-pub struct Fetcher {
+pub(crate) struct Fetcher {
     pub calls: RefCell<Vec<Call>>,
     answer: Answer,
 }
 
-pub fn fetcher(
+pub(crate) fn fetcher(
     answer: impl Fn(&str, usize, &Request) -> Result<Response, String> + 'static,
 ) -> Fetcher {
     Fetcher {
@@ -29,12 +32,12 @@ pub fn fetcher(
 }
 
 impl Fetcher {
-    pub fn calls(&self) -> Vec<Call> {
+    pub(crate) fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
 }
 
-pub fn header<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
+pub(crate) fn header<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
     req.headers
         .iter()
         .find(|(k, _)| k == name)
@@ -52,22 +55,22 @@ impl Transport for Fetcher {
     }
 }
 
-pub struct Dns {
+pub(crate) struct Dns {
     pub asked: RefCell<Vec<String>>,
     map: HashMap<String, Vec<String>>,
 }
 
-pub fn dns(entries: &[(&str, &[&str])]) -> Dns {
+pub(crate) fn dns(entries: &[(&str, &[&str])]) -> Dns {
     Dns {
         asked: RefCell::new(Vec::new()),
         map: entries
             .iter()
-            .map(|(h, a)| (h.to_string(), a.iter().map(|s| s.to_string()).collect()))
+            .map(|(h, a)| (h.to_string(), a.iter().map(ToString::to_string).collect()))
             .collect(),
     }
 }
 
-pub fn public() -> Dns {
+pub(crate) fn public() -> Dns {
     dns(&[("example.com", &["93.184.216.34"])])
 }
 
@@ -78,7 +81,7 @@ impl Resolver for Dns {
     }
 }
 
-pub fn resp(status: u16, headers: &[(&str, &str)], chunks: Vec<Vec<u8>>) -> Response {
+pub(crate) fn resp(status: u16, headers: &[(&str, &str)], chunks: Vec<Vec<u8>>) -> Response {
     Response {
         status,
         headers: headers
@@ -90,7 +93,7 @@ pub fn resp(status: u16, headers: &[(&str, &str)], chunks: Vec<Vec<u8>>) -> Resp
 }
 
 /// A 200 with one body chunk; `content_type` is sent as given.
-pub fn html(body: &str, content_type: &str) -> Response {
+pub(crate) fn html(body: &str, content_type: &str) -> Response {
     resp(
         200,
         &[("content-type", content_type)],
@@ -98,10 +101,10 @@ pub fn html(body: &str, content_type: &str) -> Response {
     )
 }
 
-pub fn html_utf8(body: &str) -> Response {
+pub(crate) fn html_utf8(body: &str) -> Response {
     html(body, "text/html; charset=utf-8")
 }
 
-pub fn redirect(status: u16, location: &str) -> Response {
+pub(crate) fn redirect(status: u16, location: &str) -> Response {
     resp(status, &[("location", location)], vec![])
 }

@@ -6,18 +6,24 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Limits applied to every fetch unless overridden.
 pub struct UrlFetchDefaults {
+    /// Largest body read, in bytes.
     pub max_bytes: usize,
+    /// Whole-fetch deadline, in milliseconds.
     pub timeout_ms: u64,
+    /// Redirects followed before refusing.
     pub redirects: u32,
 }
 
+/// The default fetch limits.
 pub const URL_FETCH_DEFAULTS: UrlFetchDefaults = UrlFetchDefaults {
     max_bytes: 2 * 1024 * 1024,
     timeout_ms: 15_000,
     redirects: 3,
 };
 
+/// Per-call overrides of [`URL_FETCH_DEFAULTS`].
 #[derive(Debug, Clone, Default)]
 pub struct SafeFetchOptions {
     /// Default: `URL_FETCH_DEFAULTS.max_bytes`.
@@ -26,32 +32,51 @@ pub struct SafeFetchOptions {
     pub timeout_ms: Option<u64>,
 }
 
+/// Outcome of a fetch: a page, or a one-line refusal.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "a fetch either yields a page or is refused; callers match both arms exhaustively, as in the TS union"
+)]
 pub enum SafeFetchResult {
+    /// The page was fetched.
     Page {
+        /// Readable text of the page.
         text: String,
+        /// Page title, or host and path when it has none.
         title: String,
+        /// Address after redirects.
         final_url: String,
     },
+    /// The page was not fetched.
     Refused {
+        /// One-line reason.
         reason: String,
     },
 }
 
+/// Text and title extracted from HTML.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HtmlText {
+    /// Readable text.
     pub text: String,
+    /// Document title, empty when absent.
     pub title: String,
 }
 
 /// Every address `host` resolves to; `Err` means the lookup failed.
 pub trait Resolver {
+    /// Resolves `host` to its addresses.
+    ///
+    /// # Errors
+    /// A message when the lookup fails.
     fn resolve(&self, host: &str) -> Result<Vec<String>, String>;
 }
 
 /// One GET. `headers` are (lowercase name, value) pairs and include `host`, `accept`, `user-agent`.
 #[derive(Debug, Clone)]
 pub struct Request {
+    /// Request headers.
     pub headers: Vec<(String, String)>,
     /// TLS server name and certificate name to verify (the real host); `None` for http and IP literals.
     pub tls_server_name: Option<String>,
@@ -61,19 +86,40 @@ pub struct Request {
 
 /// Response header names are lowercase. `body` yields chunks.
 pub struct Response {
+    /// HTTP status code.
     pub status: u16,
+    /// Response headers.
     pub headers: Vec<(String, String)>,
+    /// Body chunks.
     pub body: Box<dyn Iterator<Item = Vec<u8>>>,
+}
+
+impl std::fmt::Debug for Response {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Response")
+            .field("status", &self.status)
+            .field("headers", &self.headers)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Invariants a real transport MUST honor: never follow redirects (TS `redirect: "manual"`),
 /// never use a proxy, connect only to the pinned IP in the URL, verify the certificate against
 /// `tls_server_name`, return lowercase header names, and use `Request::deadline` as the socket timeout.
 pub trait Transport {
+    /// Performs one GET of `url`.
+    ///
+    /// # Errors
+    /// A message when the request cannot be completed.
     fn get(&self, url: &str, req: &Request) -> Result<Response, String>;
 }
 
 // ---- addresses ----
+
+/// Group counts are tiny; saturating keeps the arithmetic total.
+fn to_i64(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
 
 fn parse_v4(s: &str) -> Option<[u32; 4]> {
     let parts: Vec<&str> = s.split('.').collect();
@@ -110,7 +156,7 @@ fn parse_v6(raw: &str) -> Option<[u32; 8]> {
         let v4 = parse_v4(&s[cut + 1..])?;
         s = format!(
             "{}{:x}:{:x}",
-            &s[..cut + 1],
+            &s[..=cut],
             (v4[0] << 8) | v4[1],
             (v4[2] << 8) | v4[3]
         );
@@ -133,7 +179,7 @@ fn parse_v6(raw: &str) -> Option<[u32; 8]> {
         Vec::new()
     };
     let fill = if halves.len() == 2 {
-        8 - head.len() as i64 - tail.len() as i64
+        8 - to_i64(head.len()) - to_i64(tail.len())
     } else {
         0
     };
@@ -145,7 +191,10 @@ fn parse_v6(raw: &str) -> Option<[u32; 8]> {
         return None;
     }
     let mut all = head;
-    all.extend(std::iter::repeat_n("0".to_string(), fill as usize));
+    all.extend(std::iter::repeat_n(
+        "0".to_string(),
+        usize::try_from(fill).unwrap_or(0),
+    ));
     all.extend(tail);
     let mut out = [0u32; 8];
     for (o, g) in out.iter_mut().zip(&all) {
@@ -250,7 +299,7 @@ pub fn blocked_address(ip: &str) -> Option<&'static str> {
 
 // ---- HTML to text ----
 
-/// JS `\s` (and `String.prototype.trim`): the ECMAScript WhiteSpace and LineTerminator set. Not Rust's
+/// JS `\s` (and `String.prototype.trim`): the ECMAScript `WhiteSpace` and `LineTerminator` set. Not Rust's
 /// `char::is_whitespace` (that has U+0085 and lacks U+FEFF).
 const JS_WS: &str = "\\t\\n\\x0b\\x0c\\r \\u{a0}\\u{1680}\\u{2000}-\\u{200a}\\u{2028}\\u{2029}\\u{202f}\\u{205f}\\u{3000}\\u{feff}";
 /// JS `[^\S\n]`.
@@ -396,7 +445,7 @@ fn named_entity(name: &str) -> Option<&'static str> {
 
 fn decode_entities(s: &str) -> String {
     ENTITY
-        .replace_all(s, |c: &regex::Captures| {
+        .replace_all(s, |c: &regex::Captures<'_>| {
             let body = &c[1];
             if let Some(num) = body.strip_prefix('#') {
                 let n = if matches!(num.as_bytes()[0], b'x' | b'X') {
@@ -404,10 +453,8 @@ fn decode_entities(s: &str) -> String {
                 } else {
                     num.parse::<u32>().unwrap_or(0)
                 };
-                if n > 0 && n <= 0x10ffff && !(0xd800..=0xdfff).contains(&n) {
-                    char::from_u32(n)
-                        .map(String::from)
-                        .unwrap_or_else(|| "\u{fffd}".into())
+                if n > 0 && n <= 0x0010_ffff && !(0xd800..=0xdfff).contains(&n) {
+                    char::from_u32(n).map_or_else(|| "\u{fffd}".into(), String::from)
                 } else {
                     "\u{fffd}".into()
                 }
@@ -479,7 +526,7 @@ fn check(raw: &str, resolver: &dyn Resolver, deadline: Instant) -> Result<Checke
     if !url.username().is_empty() || url.password().is_some_and(|p| !p.is_empty()) {
         return refuse("A web address with a user name or password in it is not fetched.");
     }
-    if !matches!(url.port(), None | Some(80) | Some(443)) {
+    if !matches!(url.port(), None | Some(80 | 443)) {
         return refuse("Only web pages on the standard ports (80 and 443) are fetched.");
     }
     let host = url.host_str().unwrap_or("").to_string();
@@ -585,12 +632,38 @@ fn charset_of(t: &str) -> Option<&str> {
     None
 }
 
+/// JS `Number(n)`: every number is an f64, so sizes above 2^53 round, as they do in the TS.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "ported from JS numbers, which are f64"
+)]
+fn js_num(n: u64) -> f64 {
+    n as f64
+}
+
+/// `usize` to a JS number; `usize` is never wider than `u64` on supported targets.
+fn js_num_usize(n: usize) -> f64 {
+    js_num(u64::try_from(n).unwrap_or(u64::MAX))
+}
+
+/// JS `Math.floor(x + 0.5)` as an integer: `as` saturates (negative and NaN give 0), which matches
+/// the non-negative inputs here.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "saturating float to integer is the intended rounding; inputs are non-negative"
+)]
+fn round_half_up(x: f64) -> u64 {
+    (x + 0.5).floor() as u64
+}
+
 fn mb(n: usize) -> String {
-    let round = |x: f64| (x + 0.5).floor() as u64;
     if n >= 1024 * 1024 {
-        format!("{} MB", round(n as f64 / (1024.0 * 1024.0)))
+        format!("{} MB", round_half_up(js_num_usize(n) / (1024.0 * 1024.0)))
     } else {
-        format!("{} KB", round(n as f64 / 1024.0))
+        format!("{} KB", round_half_up(js_num_usize(n) / 1024.0))
     }
 }
 
@@ -674,39 +747,44 @@ fn run(
             Some(h) if js_trim(h).is_empty() => Some(0.0),
             Some(h) => js_trim(h).parse::<f64>().ok().filter(|n| n.is_finite()),
         };
-        if declared.is_some_and(|d| d > max_bytes as f64) {
+        if declared.is_some_and(|d| d > js_num_usize(max_bytes)) {
             return refuse(format!("That page is over the {} limit.", mb(max_bytes)));
         }
         let Some(bytes) = read_capped(res.body, max_bytes, deadline)? else {
             return refuse(format!("That page is over the {} limit.", mb(max_bytes)));
         };
         let raw = decode(&bytes, charset_of(&ty));
-        let path = c.url.path();
-        let fallback = format!(
-            "{}{}",
-            host_with_port(&c.url),
-            if path == "/" { "" } else { path }
-        );
-        let final_url = c.url.to_string();
-        return Ok(if media == "text/html" {
-            let h = html_to_text(&raw);
-            SafeFetchResult::Page {
-                text: h.text,
-                title: if h.title.is_empty() {
-                    fallback
-                } else {
-                    h.title
-                },
-                final_url,
-            }
-        } else {
-            let unified = raw.replace("\r\n", "\n").replace('\r', "\n");
-            SafeFetchResult::Page {
-                text: js_trim(&unified).to_string(),
-                title: fallback,
-                final_url,
-            }
-        });
+        return Ok(page(&c.url, &media, &raw));
+    }
+}
+
+/// Builds the page result: HTML is converted to text, anything else is trimmed as is.
+fn page(url: &Url, media: &str, raw: &str) -> SafeFetchResult {
+    let path = url.path();
+    let fallback = format!(
+        "{}{}",
+        host_with_port(url),
+        if path == "/" { "" } else { path }
+    );
+    let final_url = url.to_string();
+    if media == "text/html" {
+        let h = html_to_text(raw);
+        SafeFetchResult::Page {
+            text: h.text,
+            title: if h.title.is_empty() {
+                fallback
+            } else {
+                h.title
+            },
+            final_url,
+        }
+    } else {
+        let unified = raw.replace("\r\n", "\n").replace('\r', "\n");
+        SafeFetchResult::Page {
+            text: js_trim(&unified).to_string(),
+            title: fallback,
+            final_url,
+        }
     }
 }
 
@@ -734,7 +812,7 @@ pub fn safe_fetch_text(
         Err(Stop::Refuse(r)) => r,
         Err(Stop::Timeout) => format!(
             "The page did not answer within {} s.",
-            (timeout_ms as f64 / 1000.0 + 0.5).floor() as u64
+            round_half_up(js_num(timeout_ms) / 1000.0)
         ),
         Err(Stop::Failed(e)) => {
             let one: Vec<&str> = e.split(is_js_ws).filter(|w| !w.is_empty()).collect();

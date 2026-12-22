@@ -2,20 +2,29 @@
 
 use std::collections::BTreeMap;
 
+/// One environment variable passed to a plugin MCP server.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EnvVar {
+    /// Variable name.
     pub name: String,
+    /// Variable value (redacted in `Debug`).
     pub value: String,
 }
 
+/// An MCP server a running plugin exposes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PluginMcpServer {
+    /// Server name.
     pub name: String,
+    /// Executable to launch.
     pub command: String,
+    /// Launch arguments.
     pub args: Vec<String>,
+    /// Environment for the process.
     pub env: Vec<EnvVar>,
 }
 
+/// Registry of plugin MCP servers keyed by plugin id.
 #[derive(Default)]
 pub struct PluginMcpRegistry {
     registered: BTreeMap<String, PluginMcpServer>,
@@ -51,6 +60,7 @@ impl std::fmt::Debug for PluginMcpRegistry {
 }
 
 impl PluginMcpRegistry {
+    /// Registers `server` under `id`, replacing any earlier one.
     pub fn set(&mut self, id: &str, server: PluginMcpServer) {
         self.registered.insert(id.to_string(), server);
     }

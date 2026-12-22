@@ -55,13 +55,13 @@ fn server(v: &Value) -> PluginMcpServer {
         command: s(&v["command"]).into(),
         args: v["args"]
             .as_array()
-            .unwrap()
+            .expect("args is an array")
             .iter()
             .map(|a| s(a).into())
             .collect(),
         env: v["env"]
             .as_array()
-            .unwrap()
+            .expect("env is an array")
             .iter()
             .map(|e| EnvVar {
                 name: s(&e["name"]).into(),
@@ -145,11 +145,15 @@ fn b64(input: &str) -> Vec<u8> {
     const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let (mut out, mut acc, mut bits) = (Vec::new(), 0u32, 0);
     for c in input.bytes().filter(|&c| c != b'=') {
-        acc = (acc << 6) | T.iter().position(|&t| t == c).expect("base64") as u32;
+        acc = (acc << 6)
+            | T.iter()
+                .position(|&t| t == c)
+                .map(|i| u32::try_from(i).expect("index below 64"))
+                .expect("base64");
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            out.push((acc >> bits) as u8);
+            out.push(u8::try_from(acc >> bits).expect("a byte"));
             acc &= (1 << bits) - 1;
         }
     }
@@ -192,7 +196,9 @@ fn safe_fetch_text_matches_ts() {
                 .map(|c| c.as_array().unwrap().iter().map(|x| b64(s(x))).collect())
                 .unwrap_or_default();
             Ok(resp(
-                r.get("status").map_or(200, |x| x.as_u64().unwrap() as u16),
+                r.get("status").map_or(200, |x| {
+                    u16::try_from(x.as_u64().expect("status is a number")).expect("status fits u16")
+                }),
                 &headers,
                 chunks,
             ))
@@ -219,7 +225,9 @@ fn safe_fetch_text_matches_ts() {
         let slices: Vec<(&str, &[&str])> = refs.iter().map(|(h, a)| (*h, a.as_slice())).collect();
         let d = dns(&slices);
         let o = SafeFetchOptions {
-            max_bytes: sc["options"]["maxBytes"].as_u64().map(|n| n as usize),
+            max_bytes: sc["options"]["maxBytes"]
+                .as_u64()
+                .map(|n| usize::try_from(n).expect("maxBytes fits usize")),
             ..Default::default()
         };
         let r = safe_fetch_text(s(&sc["url"]), &o, &d, &f);
