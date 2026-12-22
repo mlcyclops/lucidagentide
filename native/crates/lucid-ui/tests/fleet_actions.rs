@@ -49,11 +49,34 @@ struct FakeEngine {
     posts: Arc<Mutex<Vec<(String, Json)>>>,
     /// A POST route the engine refuses with "the lane is held elsewhere".
     refuse: Option<&'static str>,
+    /// A POST route the engine never answers (a request still in flight).
+    hold: Option<&'static str>,
+    /// Status polls asked so far.
+    polls: Mutex<usize>,
+}
+
+impl FakeEngine {
+    /// Counts a status poll; never matches, so the poll falls through to its answer.
+    fn count_poll(&self) -> bool {
+        *self.polls.lock().expect("lock") += 1;
+        false
+    }
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let body = match (call.method, call.path.as_str()) {
+            (Method::Get, "/api/fleet/status") if self.count_poll() => unreachable!(),
+            (Method::Post, path) if Some(path) == self.hold => {
+                self.posts.lock().expect("lock").push((
+                    path.to_owned(),
+                    call.body
+                        .as_deref()
+                        .and_then(|b| serde_json::from_str(b).ok())
+                        .unwrap_or(Json::Null),
+                ));
+                return;
+            }
             (Method::Get, "/api/fleet/status") if *self.drained.lock().expect("lock") => {
                 one_lane("done", &json!([]))
             }
@@ -116,6 +139,8 @@ fn harness(theme_id: &str, size: Vec2, status: String) -> Harness<'static, State
             drained: Mutex::default(),
             posts: Arc::default(),
             refuse: None,
+            hold: None,
+            polls: Mutex::default(),
         },
         palette,
         applied: false,
@@ -486,6 +511,143 @@ fn actions_image_only_prompt_sends_on_click() {
 #[test]
 fn actions_image_only_prompt_sends_on_enter() {
     image_only_prompt_sends(|h| h.key_press(Key::Enter));
+}
+
+fn posted(h: &Harness<'_, State>, path: &str) -> usize {
+    posts(h).iter().filter(|(p, _)| p == path).count()
+}
+
+#[test]
+fn actions_enter_on_a_replaced_bar_answers_nothing() {
+    // Respawn focused, then the lane asks for approval: one Enter must not grant it.
+    let mut h = harness("lucid-dark", WIDE, one_lane("error", &json!([])));
+    h.get_by_label("Respawn").focus();
+    h.run();
+    h.state_mut().engine.status = one_lane("needs-approval", &json!([]));
+    h.run_steps(12);
+    h.get_by_label("Session");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(posted(&h, "/api/fleet/answer"), 0, "{:?}", posts(&h));
+
+    // Allow focused on one request, then another replaces it: Enter answers neither.
+    h.get_by_label("Allow").focus();
+    h.run();
+    h.state_mut().engine.status =
+        one_lane("needs-approval", &json!([])).replace("Run: ls", "Run: rm -rf build");
+    h.run_steps(12);
+    h.get_by_label("Run: rm -rf build");
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(posted(&h, "/api/fleet/answer"), 0, "{:?}", posts(&h));
+}
+
+#[test]
+fn actions_queue_holds_while_a_push_runs() {
+    let q = json!([{"text": "a", "images": 0}]);
+    let mut h = harness("lucid-dark", WIDE, one_lane("working", &q));
+    h.state_mut().engine.hold = Some("/api/fleet/spawn");
+    h.get_by_label("Push staged prompt 1 to a new parallel agent on its own worktree")
+        .click();
+    h.run_steps(2);
+    assert_eq!(posted(&h, "/api/fleet/spawn"), 1, "{:?}", posts(&h));
+    // The source goes idle with the pushed prompt still staged: it must not run it too.
+    h.state_mut().engine.status = one_lane("done", &q);
+    h.run_steps(12);
+    assert_eq!(posted(&h, "/api/fleet/drain"), 0, "{:?}", posts(&h));
+}
+
+#[test]
+fn actions_strip_click_lands_before_a_drain() {
+    let q = json!([{"text": "a", "images": 0}, {"text": "b", "images": 0}]);
+    let polls = |h: &Harness<'_, State>| *h.state().engine.polls.lock().expect("lock");
+    let drained = |h: &Harness<'_, State>| posts(h).iter().any(|(x, _)| x == "/api/fleet/drain");
+    // The release that clicks Remove and the poll that finds the lane idle must be able to land
+    // in the same frame. Multi-pass layout makes the poll's frame hard to predict, so press and
+    // release by hand, one frame each, sweeping the press across a whole poll period.
+    let mut raced = 0;
+    for wait in 0..12 {
+        let mut h = harness("lucid-dark", WIDE, one_lane("working", &q));
+        let start = polls(&h);
+        while polls(&h) == start {
+            h.step();
+        }
+        h.run_steps(wait);
+        h.state_mut().engine.status = one_lane("done", &q);
+        let pos = h.get_by_label("Remove staged prompt 1").rect().center();
+        h.hover_at(pos);
+        h.step();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        h.event(button(true));
+        h.step();
+        if drained(&h) {
+            // The poll came before the release: draining then is right.
+            continue;
+        }
+        let before = polls(&h);
+        h.event(button(false));
+        h.step();
+        raced += usize::from(polls(&h) > before);
+        assert!(
+            !drained(&h),
+            "wait {wait}: drained with a click pending: {:?}",
+            posts(&h)
+        );
+        h.run_steps(4);
+        let p = posts(&h);
+        let remove = p.iter().position(|(x, _)| x == "/api/fleet/queue/remove");
+        let drain = p.iter().position(|(x, _)| x == "/api/fleet/drain");
+        assert!(remove.is_some(), "wait {wait}: {p:?}");
+        assert!(
+            drain.is_none_or(|d| remove < Some(d)),
+            "wait {wait}, remove first: {p:?}"
+        );
+    }
+    assert!(raced > 0, "no release shared a frame with a poll");
+}
+
+#[test]
+fn actions_push_uses_the_model_just_picked() {
+    let mut st: Json =
+        serde_json::from_str(&one_lane("working", &json!([{"text": "a", "images": 0}])))
+            .expect("json");
+    let mut other = st["data"]["lanes"][0].clone();
+    other["id"] = json!("lane-8");
+    other["name"] = json!("other");
+    other["model"] = json!("m2");
+    other["queued"] = json!([]);
+    st["data"]["lanes"]
+        .as_array_mut()
+        .expect("lanes")
+        .push(other);
+    let mut h = harness("lucid-dark", WIDE, st.to_string());
+    h.get_all_by_label("Agent model")
+        .next()
+        .expect("picker")
+        .click();
+    h.run();
+    h.get_all_by_label("m2").last().expect("option").click();
+    h.run();
+    assert_eq!(
+        posts(&h)[0],
+        (
+            "/api/fleet/model".to_owned(),
+            json!({"laneId": "lane-9", "model": "m2"})
+        )
+    );
+    h.get_by_label("Push staged prompt 1 to a new parallel agent on its own worktree")
+        .click();
+    h.run_steps(2);
+    let spawn = posts(&h)
+        .into_iter()
+        .find(|(p, _)| p == "/api/fleet/spawn")
+        .expect("spawn");
+    assert_eq!(spawn.1["model"], "m2");
 }
 
 #[test]

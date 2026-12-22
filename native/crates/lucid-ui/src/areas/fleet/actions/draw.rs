@@ -74,7 +74,7 @@ pub(crate) fn card_tools(
         .focus
         .as_ref()
         .is_some_and(|(k, at)| *k == lane.id && ui_time - at < FLASH);
-    let row = ui.horizontal(|ui| {
+    let row = ui.push_id("tools", |ui| ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let opts = rules::model_options(&x.model, models);
         let mut pick = x.model.clone();
@@ -140,7 +140,8 @@ pub(crate) fn card_tools(
         if icon_button(ui, "\u{d7}", stop_tip).clicked() {
             a.push(Act::Stop(lane.id.clone()));
         }
-    });
+    }))
+    .inner;
     if flash {
         ui.painter().rect_stroke(
             row.response.rect.expand(2.0),
@@ -192,32 +193,83 @@ pub(crate) fn card_body(
     // The kit audit wants 6 px between controls of stacked sections.
     ui.spacing_mut().item_spacing.y = 6.0;
     ui.add_space(6.0);
+    // Each bar's buttons carry the bar and, for an approval, the request in their ids, so a
+    // bar that replaces another never inherits its focus; a changed bar also drops the focus.
+    let ask = lane
+        .approval
+        .as_ref()
+        .map(|x| (x.summary.as_str(), x.kind.as_str()));
+    let streaming = a.run_of(&id).streaming;
+    let bars = format!(
+        "{}|{streaming}|{:?}|{}",
+        lane.status, ask, lane.acts.liveness
+    );
+    let run = a.run_of(&id);
+    if run.bars != bars {
+        if !run.bars.is_empty() {
+            drop_focus_inside(ui, Id::unique(("fleet-input", &id)));
+        }
+        run.bars = bars;
+    }
     if a.run_of(&id).view.checkin {
-        checkin(ui, p, a, lane, now_ms);
+        ui.push_id("checkin", |ui| checkin(ui, p, a, lane, now_ms));
     }
     if lane.status == "needs-approval" {
-        approval(ui, p, a, lane);
+        ui.push_id(("approval", ask), |ui| approval(ui, p, a, lane));
     }
-    let streaming = a.run_of(&id).streaming;
     if let Some((msg, retry)) = rules::recovery(rules::Recover {
         status: &lane.status,
         streaming,
         can_retry: lane.acts.can_retry,
     }) {
-        bar(ui, c(p, "amber").gamma_multiply(0.12), |ui| {
-            line(ui, p, msg, msg);
-            ui.horizontal(|ui| {
-                if retry && mini(ui, RichText::new("Retry").color(c(p, "green"))).clicked() {
-                    a.push(Act::Retry(id.clone()));
-                }
-                if mini(ui, "Respawn").clicked() {
-                    a.push(Act::Respawn(id.clone()));
-                }
+        ui.push_id(("recover", &lane.status), |ui| {
+            bar(ui, c(p, "amber").gamma_multiply(0.12), |ui| {
+                line(ui, p, msg, msg);
+                ui.horizontal(|ui| {
+                    if retry && mini(ui, RichText::new("Retry").color(c(p, "green"))).clicked() {
+                        a.push(Act::Retry(id.clone()));
+                    }
+                    if mini(ui, "Respawn").clicked() {
+                        a.push(Act::Respawn(id.clone()));
+                    }
+                });
             });
         });
     }
     let live = lane.acts.liveness.as_str();
     if live == "dead" || live == "stuck" {
+        ui.push_id(("live", live), |ui| live_bar(ui, p, a, lane));
+    }
+    let top = ui.cursor().top() - start;
+    ui.add_space((target - top).max(0.0));
+    // One scope for the strip and the composer: their ids stay put whichever bars show above.
+    ui.push_id("compose", |ui| {
+        super::super::lane::attach_strip(ui, p, lanes, lane);
+        compose(ui, p, a, lanes, lane);
+    });
+    top
+}
+
+/// Drops the keyboard focus when it sits on a widget inside this card body, so a bar that
+/// replaced another never takes an Enter meant for the old one.
+fn drop_focus_inside(ui: &Ui, keep: egui::Id) {
+    let ctx = ui.ctx();
+    let Some(f) = ctx.memory(egui::Memory::focused).filter(|f| *f != keep) else {
+        return;
+    };
+    let inside = ctx
+        .read_response(f)
+        .is_some_and(|r| ui.max_rect().intersects(r.rect));
+    if inside {
+        ctx.memory_mut(|m| m.surrender_focus(f));
+    }
+}
+
+/// The liveness bar: Stop command on a stuck call, Restart this agent.
+fn live_bar(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane) {
+    let id = lane.id.clone();
+    let live = lane.acts.liveness.as_str();
+    {
         bar(ui, c(p, "red").gamma_multiply(0.10), |ui| {
             ui.horizontal(|ui| {
                 let state = a.run_of(&id).stop_call;
@@ -235,11 +287,6 @@ pub(crate) fn card_body(
             });
         });
     }
-    let top = ui.cursor().top() - start;
-    ui.add_space((target - top).max(0.0));
-    super::super::lane::attach_strip(ui, p, lanes, lane);
-    compose(ui, p, a, lanes, lane);
-    top
 }
 
 fn checkin(ui: &mut Ui, p: &Palette, a: &mut Actions, lane: &Lane, now_ms: f64) {
@@ -455,19 +502,21 @@ fn chips(ui: &mut Ui, p: &Palette, lane: &Lane, now_ms: f64) {
     if usage.is_none() && health.is_none() && quiet.is_none() {
         return;
     }
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        if let Some(u) = &usage {
-            tooltip(
-                ui.label(mono(&u.text, c(p, u.tone))),
-                &format!("{}|{}", u.title, u.desc),
-            );
-        }
-        if let Some((t, tip)) = &health {
-            ui.label(mono(t, c(p, "amber"))).on_hover_text(tip);
-        }
-        if let Some((t, tip)) = &quiet {
-            ui.label(mono(t, c(p, "txt-3"))).on_hover_text(tip);
-        }
+    ui.push_id("chips", |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            if let Some(u) = &usage {
+                tooltip(
+                    ui.label(mono(&u.text, c(p, u.tone))),
+                    &format!("{}|{}", u.title, u.desc),
+                );
+            }
+            if let Some((t, tip)) = &health {
+                ui.label(mono(t, c(p, "amber"))).on_hover_text(tip);
+            }
+            if let Some((t, tip)) = &quiet {
+                ui.label(mono(t, c(p, "txt-3"))).on_hover_text(tip);
+            }
+        })
     });
 }

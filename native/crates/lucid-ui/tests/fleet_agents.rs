@@ -24,6 +24,9 @@ const STATUS_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/status
 const BOARDS: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
 const WORKSPACE: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/workspace.json");
 const BUSY: &str = include_str!("../../../fixtures/lucid-ui/fleet/agents/busy.json");
+const WORKSPACE_MORE: &str = r#"{"ok":true,"data":{"current":"/home/alex/projects/api","recent":[{"path":"/home/alex/books"},{"path":"/home/alex/projects/api"},{"path":"/home/alex/projects/web"},{"path":"/home/work/api"},{"path":"/home/alex/notes"}]}}"#;
+const IDLE: &str = r#"{"ok":true,"data":{"busy":null,"sessionId":"s-1"}}"#;
+const SPAWN_OK: &str = r#"{"ok":true,"data":{"ok":true,"lane":{"id":"lane-new","name":"web"}}}"#;
 const SPAWN_REFUSED: &str =
     include_str!("../../../fixtures/lucid-ui/fleet/agents/spawn_refused.json");
 /// `/api/agents/folder` after a Move of the api Agent.
@@ -36,6 +39,12 @@ struct FakeEngine {
     /// While true, status polls wait here unanswered.
     hold_status: bool,
     held: Mutex<Vec<EngineReply>>,
+    /// What `GET /api/workspace` answers.
+    workspace: &'static str,
+    /// Main answers idle instead of mid-turn.
+    main_idle: bool,
+    /// A spawn answers with a new lane instead of a refusal.
+    spawn_ok: bool,
 }
 
 impl std::fmt::Debug for FakeEngine {
@@ -54,10 +63,14 @@ impl Engine for FakeEngine {
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") => self.status,
             (Method::Get, "/api/fleet/boards") => BOARDS,
-            (Method::Get, "/api/workspace") => WORKSPACE,
+            (Method::Get, "/api/workspace") => self.workspace,
+            (Method::Get, "/api/session/busy") if self.main_idle => IDLE,
             (Method::Get, "/api/session/busy") => BUSY,
+            (Method::Post, "/api/fleet/spawn") if self.spawn_ok => SPAWN_OK,
             (Method::Post, "/api/fleet/spawn") => SPAWN_REFUSED,
             (Method::Post, "/api/agents/folder") => FOLDER_MOVED,
+            // The engine answers a bad path with the workspace it kept.
+            (Method::Post, "/api/workspace") => WORKSPACE,
             (_, other) => {
                 reply(Err(EngineError::Failed(format!("unexpected {other}"))));
                 return;
@@ -115,6 +128,9 @@ fn harness_with(
             calls: Arc::default(),
             hold_status: hold == Hold::Status,
             held: Mutex::default(),
+            workspace: WORKSPACE,
+            main_idle: false,
+            spawn_ok: false,
         },
         palette,
         applied: false,
@@ -497,6 +513,98 @@ fn agents_merge_waits_for_the_first_fleet_poll() {
     );
     assert!(
         doc.starts_with(r#"{"v":1,"agents":[{"id":"/home/alex/projects/api""#),
+        "{doc}"
+    );
+}
+
+fn posted(h: &Harness<'static, State>, path: &str) -> bool {
+    let calls = h.state().engine.calls.lock().expect("lock");
+    calls
+        .iter()
+        .any(|c| c.method == Method::Post && c.path == path)
+}
+
+/// Opens the module of `name` with the Activate choices.
+fn activate_menu(h: &mut Harness<'static, State>, name: &str) {
+    tile(h, name).click();
+    h.run_steps(2);
+}
+
+#[test]
+fn agents_take_over_main_folder_does_not_restart_main() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
+    activate_menu(&mut h, "projects/api");
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    assert!(!posted(&h, "/api/workspace"));
+    assert!(
+        h.state()
+            .toasts
+            .iter()
+            .any(|t| t == "Main is already in projects/api")
+    );
+}
+
+#[test]
+fn agents_take_over_asks_while_main_is_mid_turn() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
+    activate_menu(&mut h, "web");
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    assert!(!posted(&h, "/api/workspace"));
+    h.get_by_label("Main is still working");
+}
+
+#[test]
+fn agents_take_over_that_left_main_in_place_reports_failure() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
+    h.state_mut().engine.main_idle = true;
+    h.run_steps(14);
+    activate_menu(&mut h, "web");
+    h.get_by_label("Take over main composer").click();
+    h.run_steps(3);
+    assert!(posted(&h, "/api/workspace"));
+    h.get_by_label("Main did not move to this folder.");
+}
+
+#[test]
+fn agents_fleet_session_shows_the_new_lane_and_world_is_not_offered() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS);
+    h.state_mut().engine.spawn_ok = true;
+    h.get_by_label("Minimize (Esc, agents keep running)")
+        .click();
+    h.run_steps(2);
+    h.get_by_label("Restore the fleet panel");
+    activate_menu(&mut h, "web");
+    assert!(h.query_by_label("Agent World session").is_none());
+    h.get_by_label("Start new Fleet session").click();
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("Restore the fleet panel").is_none(),
+        "the dock opened"
+    );
+}
+
+#[test]
+fn agents_focus_follows_the_folder_when_one_is_added_above() {
+    let mut h = harness_on("lucid-dark", WIDE, STATUS_EMPTY);
+    tile(&h, "web").focus();
+    h.run_steps(2);
+    // A new recent folder enters at the top while "web" keeps the focus.
+    h.state_mut().engine.workspace = WORKSPACE_MORE;
+    h.run_steps(14);
+    assert!(stored_doc(&h).starts_with(r#"{"v":1,"agents":[{"id":"/home/alex/books""#));
+    // Alt+Down moves web, not the Agent that now sits in its old slot.
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowDown);
+    h.run_steps(3);
+    let doc = stored_doc(&h);
+    let at = |p: &str| doc.find(p).unwrap_or_else(|| panic!("{p} in {doc}"));
+    assert!(
+        at("/home/alex/projects/web") > at("/home/work/api"),
+        "{doc}"
+    );
+    assert!(
+        doc.starts_with(r#"{"v":1,"agents":[{"id":"/home/alex/books""#),
         "{doc}"
     );
 }
