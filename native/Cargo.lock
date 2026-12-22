@@ -2146,13 +2146,7 @@ dependencies = [
 name = "lucid-session"
 version = "0.1.0"
 dependencies = [
- "lucid-attach",
- "lucid-base",
- "lucid-models",
- "lucid-policy",
- "lucid-skills",
- "lucid-vault",
- "lucid-workspace",
+ "serde_json",
 ]
 
 [[package]]
