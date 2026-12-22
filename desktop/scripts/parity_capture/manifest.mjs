@@ -1,0 +1,105 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// Parity capture manifest: load, default and validate. One manifest runs unchanged on both backends.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const DEFAULT_MANIFEST = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "docs", "parity", "captures", "manifest.json");
+export const BUILTIN_DEFAULTS = { width: 1440, height: 900, fps: 30, theme: "dark", fixed_time: "2026-01-15T10:00:00Z" };
+export const STEP_KINDS = ["navigate", "click", "hover", "type", "key", "wait_for", "settle"];
+const ID_RE = /^[A-Z]+-[A-Z0-9]+(-[A-Z0-9]+)*$/;
+const ROW_RE = /^[A-Z]+-\d{3}$/;
+const TARGET_STEPS = new Set(["click", "hover", "type", "wait_for"]);
+
+/** Parses and validates; throws one Error listing every problem. */
+export function loadManifest(file = DEFAULT_MANIFEST) {
+  const m = JSON.parse(readFileSync(file, "utf8"));
+  const { errors } = validateManifest(m);
+  if (errors.length) throw new Error(`${file}: ${errors.length} problem(s)\n` + errors.map((p) => `  - ${p}`).join("\n"));
+  return m;
+}
+
+export function manifestDefaults(m) {
+  return { ...BUILTIN_DEFAULTS, ...(m?.defaults ?? {}) };
+}
+
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isTarget = (t) => isObj(t) && typeof t.role === "string" && t.role !== "" && typeof t.name === "string" && t.name !== "";
+
+function checkTarget(t, where, out) {
+  if (!isTarget(t)) { out.push(`${where}: target needs a non-empty role and name`); return; }
+  if (t.nth !== undefined && !(Number.isInteger(t.nth) && t.nth >= 0)) out.push(`${where}: target.nth must be a non-negative integer`);
+  if (t.selector !== undefined && typeof t.selector !== "string") out.push(`${where}: target.selector must be a string`);
+}
+
+function checkSteps(steps, where, out) {
+  if (!Array.isArray(steps)) { out.push(`${where}: must be an array`); return; }
+  steps.forEach((s, i) => {
+    const w = `${where}[${i}]`;
+    if (!isObj(s) || typeof s.do !== "string") { out.push(`${w}: step needs a "do" string`); return; }
+    if (!STEP_KINDS.includes(s.do)) { out.push(`${w}: unknown step kind "${s.do}" (known: ${STEP_KINDS.join(", ")})`); return; }
+    if (s.optional !== undefined && typeof s.optional !== "boolean") out.push(`${w}: optional must be a boolean`);
+    if (TARGET_STEPS.has(s.do)) checkTarget(s.target, w, out);
+    if (s.do === "type" && typeof s.text !== "string") out.push(`${w}: type needs a text string`);
+    if (s.do === "key" && (typeof s.keys !== "string" || !s.keys)) out.push(`${w}: key needs a keys string`);
+    if (s.do === "navigate" && (typeof s.to !== "string" || !s.to)) out.push(`${w}: navigate needs a "to" string`);
+    if (s.do === "settle" && !(typeof s.seconds === "number" && s.seconds >= 0)) out.push(`${w}: settle needs seconds >= 0`);
+    if (s.do === "wait_for") {
+      if (s.state !== undefined && s.state !== "visible" && s.state !== "gone") out.push(`${w}: wait_for state must be "visible" or "gone"`);
+      if (s.timeout_s !== undefined && !(typeof s.timeout_s === "number" && s.timeout_s > 0)) out.push(`${w}: wait_for timeout_s must be > 0`);
+    }
+  });
+}
+
+/** { ok, errors }: every problem as a string. */
+export function validateManifest(m) {
+  const errors = collect(m);
+  return { ok: errors.length === 0, errors };
+}
+
+function collect(m) {
+  const out = [];
+  if (!isObj(m)) return ["manifest must be a JSON object"];
+  if (m.version !== 1) out.push(`version must be 1 (got ${JSON.stringify(m.version)})`);
+  if (m.defaults?.setup !== undefined) checkSteps(m.defaults.setup, "defaults.setup", out);
+  if (!Array.isArray(m.entries)) { out.push("entries must be an array"); return out; }
+  const seen = new Set();
+  m.entries.forEach((e, i) => {
+    const w = `entries[${i}]${isObj(e) && typeof e.id === "string" ? ` (${e.id})` : ""}`;
+    if (!isObj(e)) { out.push(`${w}: must be an object`); return; }
+    if (typeof e.id !== "string" || !e.id) out.push(`${w}: missing id`);
+    else {
+      if (!ID_RE.test(e.id)) out.push(`${w}: id must match ${ID_RE}`);
+      if (seen.has(e.id)) out.push(`${w}: duplicate id ${e.id}`);
+      seen.add(e.id);
+    }
+    if (e.prerequisite !== undefined && typeof e.prerequisite !== "string") out.push(`${w}: prerequisite must be a string`);
+    if (typeof e.title !== "string" || !e.title) out.push(`${w}: missing title`);
+    if (e.rows !== undefined) {
+      if (!Array.isArray(e.rows)) out.push(`${w}: rows must be an array`);
+      else e.rows.forEach((r) => { if (!ROW_RE.test(String(r))) out.push(`${w}: row id "${r}" must match ${ROW_RE}`); });
+    }
+    if (e.setup !== undefined) checkSteps(e.setup, `${w}.setup`, out);
+    if (!Array.isArray(e.steps) || e.steps.length === 0) out.push(`${w}: steps must be a non-empty array`);
+    else checkSteps(e.steps, `${w}.steps`, out);
+    const n = Array.isArray(e.steps) ? e.steps.length : 0;
+    if (e.still_at !== undefined && e.still_at !== "end" && !(Number.isInteger(e.still_at) && e.still_at >= 0 && e.still_at < n)) {
+      out.push(`${w}: still_at must be "end" or an index 0..${n - 1}`);
+    }
+    if (!isObj(e.annotate)) out.push(`${w}: missing annotate {target|box, caption}`);
+    else {
+      const a = e.annotate;
+      if (typeof a.caption !== "string" || !a.caption.trim()) out.push(`${w}: annotate.caption missing`);
+      else if (a.caption.length > 90 || /[\r\n]/.test(a.caption)) out.push(`${w}: annotate.caption must be one line of 90 chars max`);
+      if (a.box !== undefined) {
+        if (!(Array.isArray(a.box) && a.box.length === 4 && a.box.every((x) => typeof x === "number" && x >= 0))) out.push(`${w}: annotate.box must be [x,y,w,h]`);
+      } else if (a.target === undefined) out.push(`${w}: annotate needs a target or a box`);
+      else checkTarget(a.target, `${w}.annotate`, out);
+    }
+    if (e.live !== undefined && (typeof e.live !== "string" || !e.live)) out.push(`${w}: live must be a reason string`);
+    if (e.skip !== undefined && !(isObj(e.skip) && Object.values(e.skip).every((v) => typeof v === "string" && v))) out.push(`${w}: skip must map a backend to a reason`);
+  });
+  return out;
+}
