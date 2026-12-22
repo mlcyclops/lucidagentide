@@ -1,0 +1,215 @@
+{
+  "home": "/home/alex",
+  "dirs": [
+    {
+      "env": {},
+      "discoveryDir": "/home/alex/.omp",
+      "nonceDir": "/home/alex/.omp",
+      "discoveryPath": "/d/engine-discovery-5319.json",
+      "noncePath": "/d/engine-nonce-5320.json"
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/data"
+      },
+      "discoveryDir": "/data",
+      "nonceDir": "/data",
+      "discoveryPath": "/d/engine-discovery-5319.json",
+      "noncePath": "/d/engine-nonce-5320.json"
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/data",
+        "LUCID_DISCOVERY_NONCE_DIR": "/shared"
+      },
+      "discoveryDir": "/data",
+      "nonceDir": "/shared",
+      "discoveryPath": "/d/engine-discovery-5319.json",
+      "noncePath": "/d/engine-nonce-5320.json"
+    },
+    {
+      "env": {
+        "LUCID_DISCOVERY_NONCE_DIR": "/shared"
+      },
+      "discoveryDir": "/home/alex/.omp",
+      "nonceDir": "/shared",
+      "discoveryPath": "/d/engine-discovery-5319.json",
+      "noncePath": "/d/engine-nonce-5320.json"
+    }
+  ],
+  "parse": [
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"token\":\"t1\"}",
+      "discovery": {
+        "v": 1,
+        "pid": 10,
+        "port": 5319,
+        "nonce": "n1",
+        "version": "1.0.0",
+        "flavor": "agent",
+        "startedAt": "2026-12-01T00:00:00.000Z",
+        "token": "t1"
+      },
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "discovery": null,
+      "nonceRecord": {
+        "v": 1,
+        "pid": 10,
+        "port": 5319,
+        "nonce": "n1",
+        "version": "1.0.0",
+        "flavor": "agent",
+        "startedAt": "2026-12-01T00:00:00.000Z"
+      }
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"token\":\" \"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":2,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"token\":\"t\"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":1.5,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"token\":\"t\"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":70000,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"token\":\"t\"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":0,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"  \",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":3,\"startedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"extra\":1}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\",\"token\":5}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "[1]",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "null",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":\"10\",\"port\":5319,\"nonce\":\"n1\",\"version\":\"1.0.0\",\"flavor\":\"agent\",\"startedAt\":\"2026-12-01T00:00:00.000Z\"}",
+      "discovery": null,
+      "nonceRecord": null
+    },
+    {
+      "raw": "{\"v\":1,\"pid\":10,\"port\":5319,\"nonce\":\"n1\",\"version\":\"1\",\"flavor\":\"a\",\"startedAt\":\"s\",\"v\":1}",
+      "discovery": null,
+      "nonceRecord": {
+        "v": 1,
+        "pid": 10,
+        "port": 5319,
+        "nonce": "n1",
+        "version": "1",
+        "flavor": "a",
+        "startedAt": "s"
+      }
+    }
+  ],
+  "groupFile": "root:x:0:\nwheel:x:10:alex\nlucid:x:1234:a,b\nbad:x:notnum:\n",
+  "groups": [
+    {
+      "spec": null,
+      "result": {
+        "gid": null
+      }
+    },
+    {
+      "spec": "",
+      "result": {
+        "gid": null
+      }
+    },
+    {
+      "spec": "  ",
+      "result": {
+        "gid": null
+      }
+    },
+    {
+      "spec": "1234",
+      "result": {
+        "gid": 1234
+      }
+    },
+    {
+      "spec": " 42 ",
+      "result": {
+        "gid": 42
+      }
+    },
+    {
+      "spec": "lucid",
+      "result": {
+        "gid": 1234
+      }
+    },
+    {
+      "spec": "wheel",
+      "result": {
+        "gid": 10
+      }
+    },
+    {
+      "spec": "nobody",
+      "result": {
+        "error": "group \"nobody\" is not in <groupFile>"
+      }
+    },
+    {
+      "spec": "bad",
+      "result": {
+        "error": "group \"bad\" is not in <groupFile>"
+      }
+    },
+    {
+      "spec": "-1",
+      "result": {
+        "error": "group \"-1\" is not in <groupFile>"
+      }
+    }
+  ]
+}
