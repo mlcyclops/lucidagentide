@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use lucid_ui_kit::widgets::ToastOpts;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 /// The outcome of a click on a guide link.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,9 +20,18 @@ pub enum GuideOpen {
 
 /// Resolves guide `id` against `paths`, the reply of `lucid_api::Client::guides` (`None` when the
 /// call failed). A missing or empty path gives the "Guide unavailable" toast.
-#[expect(clippy::todo, unused_variables, reason = "packet guides-p2 fills this")]
 pub fn open_guide(paths: Option<&BTreeMap<String, String>>, id: &str) -> GuideOpen {
-    todo!()
+    match paths.and_then(|m| m.get(id)) {
+        Some(path) if !path.is_empty() => GuideOpen::Preview(path.clone()),
+        _ => GuideOpen::Unavailable(
+            ToastOpts::new(
+                "Guide unavailable",
+                "The bundled guide could not be resolved. Reinstall or rebuild the app.",
+            )
+            .tone(ToastTone::Danger)
+            .timeout(6000.0),
+        ),
+    }
 }
 
 #[cfg(test)]
