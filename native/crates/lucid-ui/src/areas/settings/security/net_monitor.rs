@@ -184,11 +184,6 @@ impl NetMonitor {
         }
     }
 
-    /// Whether a probe is due at `now`.
-    pub fn due(&self, now: f64) -> bool {
-        self.inflight.is_none() && now >= self.next_at
-    }
-
     /// Probes now (`GET /api/net-status?model=`), lands a finished reply, and re-arms the cadence.
     /// Call every frame with [`Probe::WhenDue`]; [`Probe::Now`] skips the wait.
     pub fn poll(

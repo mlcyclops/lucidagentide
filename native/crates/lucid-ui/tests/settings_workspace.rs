@@ -112,20 +112,38 @@ fn golden() -> Value {
 
 #[test]
 fn workspace_shows_current_folder_and_opens_a_typed_path() {
-    let mut h = open("workspace", engine());
+    let site = r#"{"ok":true,"data":{"current":"/home/ada/projects/site","name":"site","isGit":true,"recent":[]}}"#;
+    let mut h = open("workspace", engine().post("/api/workspace", site));
     assert!(h.query_all_by_label("lucid-app").count() >= 2);
     h.get_by_label("/home/ada/projects/lucid-app");
-    typ(&mut h, "Folder path", "  ~/projects/site ");
+    typ(&mut h, "Folder path", "  /home/ada/projects/site ");
     h.run();
     click(&mut h, "Open");
-    assert_eq!(body(&h, "/api/workspace")["path"], "~/projects/site");
+    assert_eq!(
+        body(&h, "/api/workspace")["path"],
+        "/home/ada/projects/site"
+    );
     let t = toasts(&h);
     assert_eq!(t[0].0, "Switching workspace…");
     assert_eq!(
         t[1],
+        ("Workspace set".into(), "Agent now works in site.".into())
+    );
+}
+
+#[test]
+fn workspace_open_of_a_missing_folder_says_so() {
+    // The engine answers ok with the folder it kept (workspace.json: lucid-app).
+    let mut h = open("workspace", engine());
+    typ(&mut h, "Folder path", "/home/ada/nope");
+    h.run();
+    click(&mut h, "Open");
+    let t = toasts(&h);
+    assert_eq!(
+        t[1],
         (
-            "Workspace set".into(),
-            "Agent now works in lucid-app.".into()
+            "Folder not found".into(),
+            "/home/ada/nope does not exist. The workspace is unchanged.".into()
         )
     );
 }
@@ -163,6 +181,22 @@ fn workspace_clone_sends_the_inline_token_and_never_shows_it() {
         t[1],
         ("Cloned & opened".into(), "Agent now works in demo.".into())
     );
+}
+
+#[test]
+fn workspace_clone_success_clears_the_typed_token() {
+    let mut h = open("workspace", engine());
+    typ(&mut h, "Clone a git repo", "https://github.com/acme/demo");
+    typ(&mut h, "Git access token", "ghp_FIRST");
+    click(&mut h, "Clone");
+    // The next clone, to another host, goes without the first token.
+    typ(&mut h, "Clone a git repo", "https://gitlab.com/acme/other");
+    click(&mut h, "Clone");
+    let calls = h.state().engine.calls_to("/api/workspace/clone");
+    assert_eq!(calls.len(), 2);
+    let second: Value = serde_json::from_str(calls[1].body.as_deref().unwrap_or("{}")).unwrap();
+    assert_eq!(second["url"], "https://gitlab.com/acme/other");
+    assert!(second.get("pat").is_none(), "{second}");
 }
 
 #[test]
@@ -265,6 +299,20 @@ fn profile_email_check_matches_is_valid_email() {
             assert_eq!(t[0].0, "Check the email", "{email:?}");
         }
     }
+}
+
+#[test]
+fn profile_save_refused_by_the_engine_says_not_saved() {
+    let refused = r#"{"ok":false,"error":"Use your corporate email (@acme.com).","data":{"username":"Ada","email":"ada@acme.com"}}"#;
+    let mut h = open("profile", engine().post("/api/settings", refused));
+    click(&mut h, "Save");
+    assert_eq!(
+        toasts(&h)[0],
+        (
+            "Not saved".into(),
+            "Use your corporate email (@acme.com).".into()
+        )
+    );
 }
 
 #[test]
@@ -410,6 +458,30 @@ fn personal_scope_switch_asks_first() {
     click(&mut h, "CUI");
     click(&mut h, "Switch to CUI");
     assert_eq!(body(&h, "/api/personal/scope")["scope"], "cui");
+}
+
+#[test]
+fn personal_typed_cui_passphrase_is_cleared_by_a_compartment_switch() {
+    let cui_locked =
+        fx("personal_cui.json").replace(r#""cuiUnlocked":true"#, r#""cuiUnlocked":false"#);
+    assert!(cui_locked.contains(r#""cuiUnlocked":false"#));
+    let e = engine()
+        .get("/api/personal", &cui_locked)
+        .post("/api/personal/scope", &cui_locked);
+    let mut h = open("personal", e);
+    typ(&mut h, "CUI passphrase", "cui-secret-1");
+    click(&mut h, "Work");
+    click(&mut h, "Switch");
+    assert_eq!(body(&h, "/api/personal/scope")["scope"], "work");
+    // Back on CUI (the fixture still answers cui): the field asks again.
+    assert_eq!(
+        field(&h, "CUI passphrase")
+            .value()
+            .as_deref()
+            .unwrap_or("")
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -614,4 +686,21 @@ fn personal_transport_error_names_the_action_and_skips_refresh() {
         ("Couldn't change the passphrase".into(), "Try again.".into())
     );
     assert_eq!(h.state().engine.calls_to("/api/personal").len(), gets);
+}
+
+#[test]
+fn profile_says_when_the_engine_refuses_the_save() {
+    let e = engine().post(
+        "/api/settings",
+        r#"{"ok":false,"error":"Use your corporate email (@acme.com).","data":{}}"#,
+    );
+    let mut h = open("profile", e);
+    click(&mut h, "Save");
+    assert_eq!(
+        toasts(&h),
+        [(
+            "Not saved".to_owned(),
+            "Use your corporate email (@acme.com).".to_owned()
+        )]
+    );
 }

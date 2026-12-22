@@ -411,7 +411,8 @@ fn lockdown_toggle_turns_on_with_an_enclave_and_off() {
     );
     assert_eq!(toasts(&h)[0].title, "CUI lockdown ON");
 
-    let mut h = open("asksage", engine(), WIDE);
+    let e = engine().post("/api/asksage", &f("asksage-off"));
+    let mut h = open("asksage", e, WIDE);
     h.get_by_label("CUI lockdown").click();
     h.run();
     h.run();
@@ -592,5 +593,47 @@ fn not_saved_toast_lasts_and_clear_empties_the_field() {
     assert_eq!(
         h.get_by_label("ASKSAGE_API_KEY").value().as_deref(),
         Some("")
+    );
+}
+
+#[test]
+fn lockdown_is_switched_on_even_when_settings_closes_right_after_the_click() {
+    let e = engine()
+        .get("/api/asksage", &f("asksage-off"))
+        .get("/api/local-providers", &f("local-providers-enclave"));
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label("CUI lockdown").click();
+    h.step();
+    assert_eq!(bodies(&h, "/api/asksage"), Vec::<serde_json::Value>::new());
+    h.state_mut().closed = true;
+    h.run();
+    assert_eq!(
+        bodies(&h, "/api/asksage"),
+        vec![serde_json::json!({ "only": true })]
+    );
+}
+
+#[test]
+fn lockdown_is_not_announced_when_the_save_fails() {
+    let e = engine()
+        .get("/api/asksage", &f("asksage-off"))
+        .get("/api/local-providers", &f("local-providers-enclave"))
+        .fail(Method::Post, "/api/asksage", "boom");
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label("CUI lockdown").click();
+    h.run();
+    h.run();
+    let titles: Vec<String> = toasts(&h).into_iter().map(|t| t.title).collect();
+    assert_eq!(titles, ["CUI lockdown not changed"]);
+}
+
+#[test]
+fn lockdown_waits_for_the_organizations_policy() {
+    let e = engine().fail(Method::Get, "/api/managed", "boom");
+    let h = open("asksage", e, WIDE);
+    assert!(
+        h.get_by_label("CUI lockdown")
+            .accesskit_node()
+            .is_disabled()
     );
 }

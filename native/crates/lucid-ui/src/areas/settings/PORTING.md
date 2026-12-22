@@ -6,7 +6,7 @@ Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/rende
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
 
-Taken: 372. Through PR 6: done 119, partial 89, left 164 (each with its reason), planned in later PRs 0, moved between subs 0.
+Taken: 372. Through PR 6: done 112, partial 96, left 164 (each with its reason), planned in later PRs 0, moved between subs 0.
 
 ## Quirks kept from the original
 
@@ -124,16 +124,16 @@ Taken: 372. Through PR 6: done 119, partial 89, left 164 (each with its reason),
 | SETTINGS-363 | Live season preview tile animating the hovered, pinned or next season, with caption | left: the animated preview tile needs the shell's season backdrop renderer |
 | SETTINGS-364 | Chat background card: thumbnail or "no image", "Choose image…"/"Replace image…" (png/jpeg/webp/gif under 9... | partial: Choose image is disabled (no file picker yet, so the 9 MB check is not ported) and the thumbnail shows "image set" (no image loader for data URLs) (chat_bg_remove_and_refused_save_toasts) |
 | SETTINGS-365 | Chat background "Display" select: Off / Ambient - faint 25% wash / Flashlight - reveal on hover (black back... | done (chat_bg_mode_and_remove_post_patches) |
-| SETTINGS-366 | Chat scrolling "Switching agents" select: Jump to the newest message / Return to where I left off | done (chat_scroll_select_switches) |
-| SETTINGS-367 | Working status "While the agent works" select: One status line (Details opens more) / Full detail | done (working_status_defaults_and_toggles) |
-| SETTINGS-368 | Working status "Show a time estimate (experimental)" checkbox | done (working_status_defaults_and_toggles) |
-| SETTINGS-369 | Working status "Show a progress ring" checkbox | done (working_status_defaults_and_toggles) |
-| SETTINGS-379 | Floating Agents "Show floating Agents" checkbox (live) | partial: switch works, held in card memory; buddies sync is the shell (floating_agents_default_on_and_flip) |
-| SETTINGS-380 | Floating Agents "Suggest ideas after each turn" checkbox (at most every 3 minutes per agent) | partial: switch works, held in card memory; buddies sync is the shell (floating_agents_default_on_and_flip) |
-| SETTINGS-381 | Trivia Wire "Show the Trivia Wire" toggle; toast "Trivia Wire on/off"; off-state note | done (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
-| SETTINGS-382 | Trivia sources checkboxes "Past sessions & chats", "Knowledge Graph", "Code graph" | done (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
+| SETTINGS-366 | Chat scrolling "Switching agents" select: Jump to the newest message / Return to where I left off | partial: kept while the window lives, not across restarts (no prefs store) (chat_scroll_select_switches) |
+| SETTINGS-367 | Working status "While the agent works" select: One status line (Details opens more) / Full detail | partial: kept while the window lives, not across restarts (no prefs store) (working_status_defaults_and_toggles) |
+| SETTINGS-368 | Working status "Show a time estimate (experimental)" checkbox | partial: kept while the window lives, not across restarts (no prefs store) (working_status_defaults_and_toggles) |
+| SETTINGS-369 | Working status "Show a progress ring" checkbox | partial: kept while the window lives, not across restarts (no prefs store) (working_status_defaults_and_toggles) |
+| SETTINGS-379 | Floating Agents "Show floating Agents" checkbox (live) | partial: switch works, kept while the window lives; buddies sync is the shell (floating_agents_default_on_and_flip) |
+| SETTINGS-380 | Floating Agents "Suggest ideas after each turn" checkbox (at most every 3 minutes per agent) | partial: switch works, kept while the window lives; buddies sync is the shell (floating_agents_default_on_and_flip) |
+| SETTINGS-381 | Trivia Wire "Show the Trivia Wire" toggle; toast "Trivia Wire on/off"; off-state note | partial: kept while the window lives, not across restarts (no prefs store) (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
+| SETTINGS-382 | Trivia sources checkboxes "Past sessions & chats", "Knowledge Graph", "Code graph" | partial: kept while the window lives, not across restarts (no prefs store) (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
 | SETTINGS-383 | "Recycle trivia" (disabled without a model, "Generating…"); toasts "Fresh trivia ready", "Re-seed blocked",... | done (trivia_recycle_keeps_the_pack_when_blocked_or_short) |
-| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | done (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it, model_label_matches_the_typescript) |
+| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | partial: questions kept while the window lives; the ticker that plays them is not ported (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it, model_label_matches_the_typescript) |
 | SETTINGS-385 | Settings window card radios "Window" (recommended) / "Side panel" | left: drawn by the lead's settings_layout.rs |
 | SETTINGS-386 | Developer card "Developer mode" checkbox: respawns the agent, shows/hides the Logs rail panel, AskSage tool... | partial: Logs rail show/hide is the shell (developer_mode_posts_rereads_and_toasts) |
 | SETTINGS-387 | Developer crash-dump note naming the dump folder and its caveat | done (developer_without_a_dump_dir_has_no_crash_note) |

@@ -6,7 +6,7 @@
 //! until the user types ACKNOWLEDGE. The flag lives in the engine (`/api/china-ack`).
 
 use egui::{Color32, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, button};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button};
 use serde_json::{Value, json};
 
 use super::others::ack_gate;
@@ -98,24 +98,39 @@ impl Card for Sovereignty {
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if let Some(r) = self.set.poll() {
-            let now = r
-                .as_ref()
-                .ok()
-                .and_then(data)
-                .is_some_and(|d| b(d, "acknowledged"));
-            self.acked = Some(now);
+            let flag = r.map(|v| {
+                data(&v)
+                    .and_then(|d| d.get("acknowledged"))
+                    .and_then(Value::as_bool)
+            });
             self.typed.clear();
             // `loadConfig()`: the picker list changes with the flag.
             self.config.reload(ctx);
-            ctx.toast(if now {
-                ToastOpts::new(
-                    "Restricted-origin models unlocked",
-                    "They now appear in the picker. You accepted the data-sovereignty risk.",
-                )
-                .timeout(3600.0)
+            if let Ok(Some(now)) = flag {
+                self.acked = Some(now);
+                ctx.toast(if now {
+                    ToastOpts::new(
+                        "Restricted-origin models unlocked",
+                        "They now appear in the picker. You accepted the data-sovereignty risk.",
+                    )
+                    .timeout(3600.0)
+                } else {
+                    ToastOpts::new("Re-locked", "China-origin models are hidden again.")
+                        .timeout(2600.0)
+                });
             } else {
-                ToastOpts::new("Re-locked", "China-origin models are hidden again.").timeout(2600.0)
-            });
+                // Unknown outcome: claim nothing and ask the engine what the flag is.
+                self.acked = None;
+                self.ack.reload(ctx);
+                let why = flag
+                    .err()
+                    .unwrap_or_else(|| "The engine did not confirm it.".to_owned());
+                ctx.toast(
+                    ToastOpts::new("Restricted-origin models not changed", why)
+                        .tone(ToastTone::Danger)
+                        .timeout(6000.0),
+                );
+            }
         }
         let pal = ctx.palette();
         let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);

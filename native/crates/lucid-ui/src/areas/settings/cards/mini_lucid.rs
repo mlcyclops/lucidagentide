@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The "Mini Lucid" card (`secMiniLucid` in `desktop/renderer/app.ts`, body `miniLucidCardHtml`
-//! in `desktop/renderer/mini_lucid.ts`, `suggestToggleHtml` in `lucid_suggest.ts`,
-//! `pictureToggleHtml` in `screen_shot.ts`). "Lucid may suggest things" is engine-kept
-//! (`lucid.suggest.enabled` in `/api/ui/prefs`); the show switch, presence, size and picture
-//! switch live in the original's localStorage and here in the card's memory (no prefs store yet).
+//! in `desktop/renderer/mini_lucid.ts`, `suggestToggleHtml` in `lucid_suggest.ts`).
+//! "Lucid may suggest things" is engine-kept (`lucid.suggest.enabled` in `/api/ui/prefs`); the
+//! show switch, presence and size live in the original's localStorage and here in the card's
+//! memory (no prefs store yet). The picture opt-out (`screen_shot.ts`) is left out until screen
+//! capture is ported: a switch that is not saved would read as "off" and come back on.
 
 use egui::Ui;
 use serde_json::{Value, json};
@@ -56,7 +57,6 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
         presence: "off",
         size: "small",
         suggest: None,
-        picture: true,
     })
 }
 
@@ -72,11 +72,16 @@ struct MiniLucid {
     size: &'static str,
     /// `suggestEnabled`, once read from the engine.
     suggest: Option<bool>,
-    /// `pictureEnabled` (memory).
-    picture: bool,
 }
 
 impl Card for MiniLucid {
+    fn reopen(&mut self) -> bool {
+        self.prefs = Fetch::new("/api/ui/prefs");
+        self.save = Call::default();
+        self.suggest = None;
+        true
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if let Some(Err(why)) = self.save.poll() {
             ctx.toast(
@@ -120,11 +125,5 @@ impl Card for MiniLucid {
                 self.save.send(ctx, EngineCall::post("/api/ui/prefs", body));
             }
         }
-        switch(
-            ui,
-            &mut self.picture,
-            "Lucid may look at a picture of the screen",
-            "sent with a question in Ask Lucid when the model can read pictures, so he can see layout, colors and charts. Anything you typed and his own panel are painted over first, and no picture is sent when the screen shows something shaped like a key.",
-        );
     }
 }

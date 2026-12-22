@@ -47,7 +47,7 @@ const SEARCH_TIP: &str = "For personal / non-enterprise use|Lets the agent searc
 const ALL_TIP: &str = "For personal / non-enterprise use|The agent can reach any website AND your local network (LAN) without asking. It STILL asks before a public IP address or a site on a foreign country's domain. Turn this OFF to enforce the curated whitelist below instead. Enterprise users: contact your Support Desk to request whitelisted sites.";
 
 /// `budgetRaw ? Math.max(0, Math.floor(Number(budgetRaw))) : undefined`; a non-number is `NaN`,
-/// which `JSON.stringify` sends as `null`.
+/// returned as `null`, which `Whitelist::submit` refuses.
 fn budget(raw: &str) -> Option<Value> {
     let t = raw.trim();
     if t.is_empty() {
@@ -100,8 +100,6 @@ struct Form {
 struct Whitelist {
     list: Fetch,
     posture: Fetch,
-    /// The posture the last toggle POST returned (`state.posture = r`), over the fetched one.
-    posture_now: Option<Value>,
     form: Form,
     add: Call,
     /// The pattern and scope of the add in flight, for its toast.
@@ -116,7 +114,6 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Whitelist {
         list: Fetch::new(LIST),
         posture: Fetch::new(POSTURE),
-        posture_now: None,
         form: Form {
             scope: "always",
             ..Form::default()
@@ -162,10 +159,11 @@ impl Whitelist {
 
     fn land(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(r) = self.toggle.poll() {
+            // `state.posture = r`: what the toggle returned replaces the fetched one.
             if let Ok(v) = &r
                 && v.get("data").is_some_and(Value::is_object)
             {
-                self.posture_now = v.get("data").cloned();
+                self.posture.set(v.clone());
             }
             self.reset_form();
             // The original toasts whatever the POST returned.
@@ -189,6 +187,8 @@ impl Whitelist {
                 };
                 self.reset_form();
                 self.list.reload(ctx);
+                // Allow-all may have been switched in another window (`app.ts:6901`).
+                self.posture.reload(ctx);
                 ctx.toast(meta(
                     ToastOpts::new(
                         "Added to whitelist",
@@ -381,8 +381,21 @@ impl Whitelist {
             "zone": if f.internal { "internal" } else { "external" },
             "scope": f.scope,
         });
-        if let Some(n) = budget(&f.budget) {
-            body["callBudget"] = n;
+        match budget(&f.budget) {
+            // The engine reads `null` as no limit; the original's number input cannot produce it.
+            Some(Value::Null) => {
+                ctx.toast(
+                    ToastOpts::new(
+                        "Call budget is not a number",
+                        "Enter a whole number, or leave it empty for no limit.",
+                    )
+                    .tone(ToastTone::Warn)
+                    .timeout(4000.0),
+                );
+                return;
+            }
+            Some(n) => body["callBudget"] = n,
+            None => {}
         }
         self.adding = (pattern.to_owned(), f.scope);
         self.add.send(ctx, EngineCall::post(LIST, body.to_string()));
@@ -394,11 +407,7 @@ impl Card for Whitelist {
         self.land(ctx);
         let fetched = self.posture.poll(ctx).clone();
         let list = self.list.poll(ctx).clone();
-        let Some(p) = self
-            .posture_now
-            .clone()
-            .or_else(|| ready(ui, &fetched).and_then(|v| v.get("data").cloned()))
-        else {
+        let Some(p) = ready(ui, &fetched).and_then(|v| v.get("data").cloned()) else {
             return;
         };
         self.toggles(ui, ctx, &p);

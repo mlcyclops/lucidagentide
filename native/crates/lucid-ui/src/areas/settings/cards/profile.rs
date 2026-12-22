@@ -9,7 +9,7 @@
 //! LUCID Agent role flips (the shell's); the role itself is saved.
 
 use egui::{Id, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, button, text_field, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field, tooltip};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, arr, b, ready, s};
@@ -121,13 +121,30 @@ impl Profile {
 }
 
 impl Profile {
-    /// The typed values stay (`state.username = u`); only the attribution is taken. Kept quirks:
-    /// a reply refusing the email's domain still has `data`, and a failed call answers null;
-    /// the original says "Saved" either way.
+    /// The typed values stay (`state.username = u`); only the attribution is taken. Unlike the
+    /// original, which says "Saved" either way, a refused or failed save says so.
     fn saved(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
+        let refused = match &r {
+            Ok(v) if b(v, "ok") => None,
+            Ok(v) => Some(s(v, "error").to_owned()),
+            Err(e) => Some(e.clone()),
+        };
         let att = r.ok().and_then(|v| data(&v).get("attribution").cloned());
         if let (Some(cur), Some(att)) = (self.cur.as_mut(), att) {
             cur["attribution"] = att;
+        }
+        if let Some(why) = refused {
+            let why = if why.is_empty() {
+                "The engine did not confirm it.".to_owned()
+            } else {
+                why
+            };
+            ctx.toast(
+                ToastOpts::new("Not saved", why)
+                    .tone(ToastTone::Danger)
+                    .timeout(6000.0),
+            );
+            return;
         }
         let u = self.name.trim();
         let who = if u.is_empty() {

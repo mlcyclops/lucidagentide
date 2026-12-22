@@ -70,6 +70,17 @@ pub(in crate::areas::settings) trait Card: std::fmt::Debug {
         true
     }
 
+    /// Runs every frame, drawn or not: lands a reply whose next call must not wait for the card
+    /// to be on screen.
+    fn background(&mut self, _ctx: &AreaCtx<'_>) {}
+
+    /// Settings was opened again. `false` drops the card, so it re-reads the engine. A card with
+    /// choices the original keeps in localStorage (no prefs store here yet), or with a save still
+    /// in flight, returns `true` and keeps them for the window's life.
+    fn reopen(&mut self) -> bool {
+        false
+    }
+
     /// The header's muted text when it differs from [`header_sub`] (a count, a name, a state).
     fn sub(&self) -> Option<Cow<'static, str>> {
         None

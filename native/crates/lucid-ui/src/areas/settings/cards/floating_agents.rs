@@ -26,6 +26,10 @@ struct FloatingAgents {
 }
 
 impl Card for FloatingAgents {
+    fn reopen(&mut self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         switch(
             ui,

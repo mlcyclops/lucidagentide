@@ -706,7 +706,8 @@ impl SandboxPanel {
             one_line_label(ui, "The sandbox reports no state yet.");
             return;
         };
-        let busy = self.call.busy();
+        // Disabled until the reload is in: the rows on screen are from before the action.
+        let busy = self.call.busy() || self.fetch.pending();
         let clicked = ui
             .add_enabled_ui(!busy, |ui| draw_section(ui, ctx, &sec))
             .inner;

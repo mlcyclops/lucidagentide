@@ -13,7 +13,7 @@ mod support;
 use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::Method;
 use lucid_ui::areas::settings::SettingsArea;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
@@ -486,4 +486,18 @@ fn last_connect<'a>(h: &'a Harness<'_, St>) -> egui_kittest::Node<'a> {
     h.query_all_by_role_and_label(Role::Button, "Connect")
         .last()
         .expect("a Connect button")
+}
+
+#[test]
+fn quick_connect_offers_nothing_until_the_organizations_list_is_known() {
+    let e = engine("managed-none.json", "mcp.json", "agents.json").fail(
+        Method::Get,
+        "/api/managed",
+        "boom",
+    );
+    let mut h = harness(lucid_dark(), WIDE, e, open("mcpQuick"));
+    run(&mut h);
+    let mut buttons = h.query_all_by_label("Connect").peekable();
+    assert!(buttons.peek().is_some());
+    assert!(buttons.all(|b| b.accesskit_node().is_disabled()));
 }

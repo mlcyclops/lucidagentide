@@ -124,10 +124,11 @@ pub(crate) fn harness(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, st: &mut St| {
             lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
+            let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine);
+            st.area.background(&ctx);
             if st.closed {
                 return;
             }
-            let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine);
             egui::Frame::new()
                 .inner_margin(12)
                 .show(ui, |ui| st.area.ui(ui, &ctx));

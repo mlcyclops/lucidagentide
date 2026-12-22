@@ -151,6 +151,8 @@ struct Voice {
     /// An exported endpoint file's text, pasted (the original opens a file dialog).
     import_json: String,
     import: Call,
+    /// A TTS engine switch is in flight; the list on screen is still the old engine's.
+    engine_changing: bool,
 }
 
 fn data(l: &Load) -> Option<&Value> {
@@ -266,6 +268,7 @@ impl Voice {
             .iter()
             .any(|k| patch.get(k).is_some());
         self.patch_kind.1 = patch.get("ttsProvider").is_some() || patch.get("ttsVoice").is_some();
+        self.engine_changing |= patch.get("ttsProvider").is_some();
         let mut body = patch;
         if self.patch_kind.0 {
             body["ttsReadAloudChosen"] = json!(true);
@@ -288,6 +291,13 @@ impl Voice {
         self.saved_urls = (s(d, "sttUrl").to_owned(), s(d, "dotsTtsUrl").to_owned());
     }
 
+    /// Drops the list of the engine that was: nothing of it may stay selected or favorited.
+    fn new_engine_voices(&mut self) {
+        self.voices = Fetch::new("/api/voices");
+        self.chosen.clear();
+        self.reseed = true;
+    }
+
     fn reload_voices(&mut self, ctx: &AreaCtx<'_>) {
         self.reseed = true;
         self.voices.reload(ctx);
@@ -295,6 +305,9 @@ impl Voice {
 
     fn land(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(r) = self.patch.poll() {
+            if std::mem::take(&mut self.engine_changing) {
+                self.new_engine_voices();
+            }
             match reply_data(r) {
                 Some(d) => {
                     self.adopt(&d);
@@ -449,7 +462,7 @@ impl Voice {
                         "dots-tts".clone_into(&mut st.tts);
                     }
                     self.endpoints.reload(ctx);
-                    self.reload_voices(ctx);
+                    self.new_engine_voices();
                     let at = if url.is_empty() {
                         "the imported endpoint".to_owned()
                     } else {
@@ -819,6 +832,9 @@ impl Voice {
         let mut picked = None;
         let mut fav = false;
         row(ui, "Voice", |ui| {
+            if self.engine_changing {
+                ui.disable();
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let name = |v: &Value| {

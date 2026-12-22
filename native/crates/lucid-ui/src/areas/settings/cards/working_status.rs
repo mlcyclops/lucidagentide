@@ -36,6 +36,10 @@ fn toggle(ui: &mut Ui, on: &mut bool, title: &str, body: &str) {
 }
 
 impl Card for WorkingStatus {
+    fn reopen(&mut self) -> bool {
+        true
+    }
+
     fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         select_row(
             ui,

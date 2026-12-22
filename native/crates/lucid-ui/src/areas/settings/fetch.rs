@@ -107,6 +107,18 @@ impl Fetch {
         &self.state
     }
 
+    /// Takes `value` as the current reply (a POST answered with the new state), dropping any read
+    /// in flight.
+    pub(super) fn set(&mut self, value: Value) {
+        self.state = Load::Ready(value);
+        self.slot = None;
+    }
+
+    /// Whether a read is in flight (the value shown may be old).
+    pub(super) fn pending(&self) -> bool {
+        self.slot.is_some()
+    }
+
     /// Asks again; the old value stays until the new one lands.
     pub(super) fn reload(&mut self, ctx: &AreaCtx<'_>) {
         if self.state == Load::Idle {

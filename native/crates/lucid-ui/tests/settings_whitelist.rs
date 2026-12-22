@@ -295,3 +295,22 @@ fn footnote_is_shown() {
     let h = open(lucid_dark(), WIDE, engine("empty", "posture-enforced"));
     h.get_by_label("A whitelist match auto-allows the agent's network calls to that site (no prompt), always under your organization's managed policy ceiling - a managed-denied host is never granted (fail-closed). Anything not whitelisted still goes through the normal per-site approval.");
 }
+
+/// The engine reads `callBudget: null` as no limit, so a typo must not be sent.
+#[test]
+fn a_call_budget_that_is_not_a_number_adds_nothing() {
+    let mut h = open(lucid_dark(), WIDE, engine("list", "posture-enforced"));
+    for (label, text) in [("Pattern", "api.example.com"), ("Call budget", "5x")] {
+        h.get_by_role_and_label(Role::TextInput, label).focus();
+        h.run();
+        h.get_by_role_and_label(Role::TextInput, label)
+            .type_text(text);
+        h.run();
+    }
+    h.get_by_role_and_label(Role::Button, "Add").scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Add").click();
+    h.run();
+    assert_eq!(body(&h, "/api/whitelist"), Vec::<Value>::new());
+    assert!(toasts(&h)[0].starts_with("Call budget is not a number"));
+}

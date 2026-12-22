@@ -111,6 +111,8 @@ struct Embeddings {
     vault: Call,
     /// What the save in flight asked for: (`enabled`, a cloud key was vaulted), for its toast.
     saving: (bool, bool),
+    /// The config as it stood when Save was pressed.
+    submitted: Value,
 }
 
 /// A small status pill (`.abadge`).
@@ -300,7 +302,8 @@ impl Embeddings {
                     if let Some(f) = &mut self.form {
                         "embeddings_key".clone_into(&mut f.vault_ref);
                     }
-                    self.saving.1 = true;
+                    self.submitted["vaultRef"] = json!("embeddings_key");
+                    self.saving.1 = self.saving.0;
                     self.send_config(ctx);
                 }
                 r => {
@@ -354,40 +357,47 @@ impl Embeddings {
             return;
         }
         let kind = f.auth_kind();
-        if kind != "none" && !f.key.0.is_empty() {
-            // `credStore` in the original; the engine's UI vault route stores it the same way.
-            let put = json!({ "ref": "embeddings_key", "kind": "apikey", "value": f.key.0, "label": "Embeddings endpoint key" });
-            self.vault
-                .send(ctx, EngineCall::post("/api/vault/put", put.to_string()));
-            return;
-        }
-        self.saving.1 = false;
-        self.send_config(ctx);
-    }
-
-    /// Posts the form (`setEmbeddingsConfig`); `self.saving.1` says a cloud key was just stored.
-    fn send_config(&mut self, ctx: &AreaCtx<'_>) {
-        let Some(f) = &self.form else { return };
-        let cfg = json!({
-            "enabled": f.enabled, "baseUrl": f.base.trim(), "model": f.model.trim(),
-            "dim": f.dim_num(), "authKind": f.auth_kind(),
+        let mut cfg = json!({
+            "enabled": f.enabled, "baseUrl": base, "model": model, "authKind": kind, "dim": dim,
         });
-        let mut cfg = cfg;
         if !f.vault_ref.is_empty() {
             cfg["vaultRef"] = json!(f.vault_ref);
         }
-        self.saving = (f.enabled, self.saving.1 && f.enabled);
+        // `credStore` in the original; the engine's UI vault route stores it the same way.
+        let put = (kind != "none" && !f.key.0.is_empty()).then(|| {
+            json!({ "ref": "embeddings_key", "kind": "apikey", "value": f.key.0, "label": "Embeddings endpoint key" })
+        });
+        self.saving = (f.enabled, false);
+        self.submitted = cfg;
+        match put {
+            Some(put) => self
+                .vault
+                .send(ctx, EngineCall::post("/api/vault/put", put.to_string())),
+            None => self.send_config(ctx),
+        }
+    }
+
+    /// Posts the submitted config (`setEmbeddingsConfig`).
+    fn send_config(&mut self, ctx: &AreaCtx<'_>) {
         self.save.send(
             ctx,
             EngineCall::post(
                 "/api/embeddings-config",
-                json!({ "config": cfg }).to_string(),
+                json!({ "config": self.submitted }).to_string(),
             ),
         );
     }
 }
 
 impl Card for Embeddings {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    fn reopen(&mut self) -> bool {
+        self.vault.busy() || self.save.busy()
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
         ui.spacing_mut().item_spacing.y = 8.0;

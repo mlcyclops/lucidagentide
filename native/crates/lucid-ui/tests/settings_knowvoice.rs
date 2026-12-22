@@ -684,3 +684,23 @@ fn spoken_digest_checkbox_posts_the_flag() {
         (Some(true), Some(true))
     );
 }
+
+/// The key belongs to the address that was on screen when Save was pressed, and the second call
+/// happens even when Settings is closed in between.
+#[test]
+fn embeddings_key_is_saved_with_the_submitted_address_after_close() {
+    let e = emb_engine("embeddings-needs-key.json")
+        .post("/api/vault/put", &kv("vault-put.json"))
+        .post("/api/embeddings-config", &kv("embeddings-needs-key.json"));
+    let mut h = open(lucid_dark(), WIDE, e, "knowledge", "embeddings");
+    h.get_by_label("Embeddings API key").click();
+    h.get_by_label("Embeddings API key").type_text("sk-test");
+    h.run();
+    h.get_by_label("Save").click();
+    h.step();
+    assert_eq!(posts(&h, "/api/embeddings-config").len(), 0);
+    h.state_mut().closed = true;
+    h.run();
+    let b = body(&h, "/api/embeddings-config");
+    assert_eq!(b["config"]["vaultRef"], "embeddings_key");
+}

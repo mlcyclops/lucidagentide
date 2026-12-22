@@ -86,6 +86,8 @@ struct Quick {
     managed: Fetch,
     /// The org list once `/api/managed` answered (empty: none, or the engine failed).
     org: Option<Vec<Entry>>,
+    /// The managed list could not be read, so the community list must not be connectable.
+    org_unknown: bool,
     org_name: String,
     list: Fetch,
     seen_rev: Option<u64>,
@@ -152,7 +154,10 @@ impl Card for Quick {
                     ));
                     s(d, "orgName").clone_into(&mut self.org_name);
                 }
-                Load::Failed(_) => self.org = Some(Vec::new()),
+                Load::Failed(_) => {
+                    self.org = Some(Vec::new());
+                    self.org_unknown = true;
+                }
                 Load::Idle | Load::Loading => {}
             }
         }
@@ -238,7 +243,9 @@ impl Quick {
         let tiles = TileCtx {
             ctx,
             labels: &self.labels,
-            busy: self.connecting.as_ref().map(|e| e.id.as_str()),
+            // One connect at a time (a second would replace the first one's result), and none
+            // until the organization's list is known.
+            idle: self.connecting.is_none() && self.org.is_some() && !self.org_unknown,
         };
         for row in shown.chunks(usize::from(cols)) {
             ui.columns(usize::from(cols), |cs| {
@@ -344,7 +351,7 @@ impl Quick {
 struct TileCtx<'a, 'c> {
     ctx: &'a AreaCtx<'c>,
     labels: &'a Map<String, Value>,
-    busy: Option<&'a str>,
+    idle: bool,
 }
 
 impl TileCtx<'_, '_> {
@@ -407,7 +414,7 @@ impl TileCtx<'_, '_> {
                         act = Some(Act::Manage);
                     }
                 } else {
-                    let idle = self.busy != Some(e.id.as_str());
+                    let idle = self.idle;
                     let mut enter = false;
                     if let Some((token, focus)) = field {
                         let name = format!("{} token", e.name);

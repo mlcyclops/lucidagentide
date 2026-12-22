@@ -101,6 +101,8 @@ struct Workspace {
     act: Act,
     /// The folder an Open was asked for, named in the toast when the reply has no name.
     asked: String,
+    /// The folder shown when that Open was sent.
+    before: String,
 }
 
 impl Default for Workspace {
@@ -118,6 +120,7 @@ impl Default for Workspace {
             call: Call::default(),
             act: Act::None,
             asked: String::new(),
+            before: String::new(),
         }
     }
 }
@@ -205,6 +208,9 @@ impl Workspace {
             .timeout(4000.0),
         );
         path.clone_into(&mut self.asked);
+        if let Load::Ready(v) = self.info.state() {
+            s(data(v), "current").clone_into(&mut self.before);
+        }
         self.act = Act::Open;
         self.call
             .send(ctx, post("/api/workspace", &json!({ "path": path })));
@@ -213,6 +219,17 @@ impl Workspace {
     fn landed(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
         let act = std::mem::take(&mut self.act);
         match (act, r) {
+            // The engine answers ok with the folder it kept when the asked one does not exist.
+            (Act::Open, Ok(v)) if kept(&self.before, &self.asked, s(data(&v), "current")) => {
+                ctx.toast(
+                    ToastOpts::new(
+                        "Folder not found",
+                        format!("{} does not exist. The workspace is unchanged.", self.asked),
+                    )
+                    .tone(ToastTone::Warn)
+                    .timeout(5000.0),
+                );
+            }
             (Act::Open, Ok(v)) => {
                 let name = s(data(&v), "name");
                 let name = if name.is_empty() {
@@ -227,6 +244,9 @@ impl Workspace {
                 self.info.reload(ctx);
             }
             (Act::Clone, Ok(v)) if b(data(&v), "cloned") => {
+                // The original rebuilds the form, so a typed token never reaches the next host.
+                self.pat.clear();
+                self.clone_url.clear();
                 ctx.toast(
                     ToastOpts::new(
                         "Cloned & opened",
@@ -279,6 +299,15 @@ impl Workspace {
             (Act::None, Ok(_)) => {}
         }
     }
+}
+
+/// Whether an Open left the folder as it was although another one was asked for.
+fn kept(before: &str, asked: &str, now: &str) -> bool {
+    let asked = asked.trim_end_matches(['/', '\\']);
+    let same = asked
+        .strip_prefix('~')
+        .map_or_else(|| now == asked, |rest| now.ends_with(rest));
+    !before.is_empty() && now == before && !same
 }
 
 impl Card for Workspace {

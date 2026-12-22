@@ -52,8 +52,9 @@ struct Trivia {
     on: bool,
     /// `triviaSources` (memory, all off): sessions, kg, codegraph.
     sources: [bool; 3],
-    /// `storedTriviaPack`: the generated pack's size and role (memory).
-    pack: Option<(usize, String)>,
+    /// `storedTriviaPack`: the generated questions and their role (memory). The ticker that
+    /// plays them is not ported.
+    pack: Option<(Vec<Value>, String)>,
 }
 
 /// `isTriviaQuestion`: topic, q, four choices, answer 0-3 and an explanation, all non-blank.
@@ -142,16 +143,15 @@ impl Trivia {
         let res = r.ok().and_then(|v| v.get("data").cloned());
         let res = res.as_ref();
         let ok = res.is_some_and(|d| d.get("ok").and_then(Value::as_bool) == Some(true));
-        let n = if ok {
-            res.map_or(0, |d| {
-                arr(d, "questions")
-                    .iter()
-                    .filter(|q| is_question(q))
-                    .count()
-            })
-        } else {
-            0
-        };
+        let questions: Vec<Value> = res
+            .filter(|_| ok)
+            .map(|d| arr(d, "questions"))
+            .unwrap_or_default()
+            .iter()
+            .filter(|q| is_question(q))
+            .cloned()
+            .collect();
+        let n = questions.len();
         let role = std::mem::take(&mut self.role);
         if n >= MIN_PACK {
             let used: Vec<&str> = res
@@ -172,7 +172,7 @@ impl Trivia {
                 )
                 .timeout(3600.0),
             );
-            self.pack = Some((n, role));
+            self.pack = Some((questions, role));
             return;
         }
         let blocked = res.is_some_and(|d| d.get("blocked").and_then(Value::as_bool) == Some(true));
@@ -201,7 +201,8 @@ impl Trivia {
     /// The pack status line and its "Use built-in" reset.
     fn pack_status(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, role: &str) {
         match &self.pack {
-            Some((n, r)) if r == role => {
+            Some((q, r)) if r == role => {
+                let n = q.len();
                 note(
                     ui,
                     &format!("Using a generated {role} pack ({n} questions)."),
@@ -228,15 +229,27 @@ impl Trivia {
 }
 
 impl Card for Trivia {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(r) = self.reseed.poll() {
+            self.landed(ctx, r);
+        }
+    }
+
+    fn reopen(&mut self) -> bool {
+        self.settings = Fetch::new("/api/settings");
+        self.chosen = Fetch::new("/api/model/chosen");
+        self.last = Fetch::new("/api/model/last");
+        self.config = Fetch::new("/api/config");
+        true
+    }
+
     fn sub(&self) -> Option<Cow<'static, str>> {
         // `secTrivia`: " · on-device" joins the header once the game is on.
         self.on
             .then_some(Cow::Borrowed("status-bar game \u{b7} on-device"))
     }
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        if let Some(r) = self.reseed.poll() {
-            self.landed(ctx, r);
-        }
+        self.background(ctx);
         if switch(
             ui,
             &mut self.on,

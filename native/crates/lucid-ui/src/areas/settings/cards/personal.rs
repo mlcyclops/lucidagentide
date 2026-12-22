@@ -575,6 +575,13 @@ impl Personal {
             Some(Todo::Toast(t)) => ctx.toast(t),
             Some(Todo::Send(act, path, body)) => {
                 self.confirm = None;
+                // The original rebuilds the form on a lock or a switch, so nothing typed
+                // survives to unlock a store later.
+                if matches!(act, Act::Lock | Act::CuiLock | Act::Scope) {
+                    self.pass.clear();
+                    self.cui_pass.clear();
+                    self.change = Default::default();
+                }
                 self.act = act;
                 self.call.send(ctx, post(path, &body));
             }
@@ -917,5 +924,35 @@ fn destroy_button(ui: &mut Ui, todo: &mut Option<Todo>) {
     let r = button(ui, "Destroy CUI records");
     if tooltip(r, "Destroy CUI records|Irreversibly deletes the encrypted CUI store file and wipes its key. NARA-aligned records destruction - this cannot be undone.").clicked() {
         *todo = Some(Todo::Ask(Confirm::Destroy));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lucid_ui_kit::theme::lucid_dark;
+    use serde_json::json;
+
+    use super::{Act, Personal, Todo};
+    use crate::areas::{AreaCtx, NoEngine, Requests};
+
+    #[test]
+    fn a_switch_or_lock_forgets_typed_passphrases() {
+        let requests = Requests::default();
+        let ctx = AreaCtx::new(lucid_dark(), &requests, &NoEngine);
+        for act in [Act::Scope, Act::Lock, Act::CuiLock] {
+            let mut p = Personal {
+                cui_pass: "cui secret".to_owned(),
+                ..Personal::default()
+            };
+            p.change[1][0] = "old secret".to_owned();
+            p.run(
+                &ctx,
+                Some(Todo::Send(act, "/api/personal/scope", json!({}))),
+            );
+            assert!(
+                p.cui_pass.is_empty() && p.change[1][0].is_empty(),
+                "{act:?}"
+            );
+        }
     }
 }

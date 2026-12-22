@@ -240,3 +240,26 @@ fn evidence_others() {
 fn evidence_sovereignty() {
     shots("sovereignty", "SETTINGS-270", "ack-locked");
 }
+
+#[test]
+fn a_failed_relock_does_not_say_relocked() {
+    let e = engine("ack-locked")
+        .get("/api/china-ack", &fixture("providers/ack-open.json"))
+        .fail(lucid_ui::areas::Method::Post, "/api/china-ack", "boom");
+    let mut h = harness(lucid_dark(), WIDE, e, |a| {
+        show_card(a, "models", "sovereignty");
+    });
+    h.run();
+    h.get_by_label("Re-lock").click();
+    h.run();
+    h.run();
+    let titles: Vec<String> = h
+        .state()
+        .requests
+        .take_toasts()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(titles, ["Restricted-origin models not changed"]);
+    assert!(has(&h, "3 China-origin model(s) are unlocked"));
+}

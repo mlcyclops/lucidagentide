@@ -318,7 +318,8 @@ fn cut_api(d: &str) -> String {
     let h = l.as_bytes();
     let first = (0..l.len()).find(|&i| {
         ["direct3d", "opengl", "vulkan", "metal"].iter().any(|k| {
-            if !l[i..].starts_with(k) {
+            // Bytes, not `l[i..]`: the name may hold a multi-byte character such as ®.
+            if !h[i..].starts_with(k.as_bytes()) {
                 return false;
             }
             let mut e = i + k.len();
@@ -522,4 +523,14 @@ pub fn parse_electron_gpu(raw: &Value) -> Option<ElectronGpuInfo> {
         gl_renderer: text("glRenderer"),
         gl_vendor: text("glVendor"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_gpu_name;
+
+    #[test]
+    fn a_multi_byte_character_in_the_name_does_not_panic() {
+        assert!(short_gpu_name(Some("Intel\u{ae} Iris Xe Graphics")).is_some());
+    }
 }

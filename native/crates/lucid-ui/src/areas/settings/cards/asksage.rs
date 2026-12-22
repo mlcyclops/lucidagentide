@@ -323,6 +323,8 @@ struct AskSage {
     lp_call: Call,
     only_call: Call,
     only_sent: bool,
+    /// The gateway address or key changed: the account's lists must be read again.
+    account_changed: bool,
 }
 
 impl Default for AskSage {
@@ -344,6 +346,7 @@ impl Default for AskSage {
             lp_call: Call::default(),
             only_call: Call::default(),
             only_sent: false,
+            account_changed: false,
         }
     }
 }
@@ -371,9 +374,23 @@ impl AskSage {
                 None => self.send_only(ctx, &Value::Bool(true)),
             }
         }
-        // `app.ts:20671`: the ON/off toast does not wait on the reply's outcome (kept quirk).
-        if self.only_call.poll().is_some() {
-            let (title, desc) = if self.only_sent {
+        // The original announces ON/off whatever the reply was (`app.ts:20671`). A message that
+        // says cloud providers are refused must be true, so only a confirming reply announces it.
+        if let Some(r) = self.only_call.poll() {
+            let confirmed = r
+                .as_ref()
+                .ok()
+                .and_then(data)
+                .and_then(|d| d.get("only"))
+                .and_then(Value::as_bool)
+                == Some(self.only_sent);
+            let (title, desc) = if !confirmed {
+                (
+                    format!("{LOCKDOWN_LABEL} not changed"),
+                    r.err()
+                        .unwrap_or_else(|| "The engine did not confirm it.".to_owned()),
+                )
+            } else if self.only_sent {
                 (
                     format!("{LOCKDOWN_LABEL} ON"),
                     format!("{LOCKDOWN_DETAIL}. Cloud voice and direct providers are refused."),
@@ -384,18 +401,36 @@ impl AskSage {
                     "Direct providers are selectable again.".to_owned(),
                 )
             };
-            ctx.toast(ToastOpts::new(title, desc).timeout(2800.0));
+            let toast = ToastOpts::new(title, desc);
+            ctx.toast(if confirmed {
+                toast.timeout(2800.0)
+            } else {
+                toast.tone(ToastTone::Danger).timeout(6000.0)
+            });
             self.cfg.reload(ctx);
         }
-        // `app.ts:20637`: the toast does not wait on the reply's outcome (kept).
-        if self.save_base.poll().is_some() {
-            let desc = if self.base_sent.is_empty() {
-                "Reset to the default gov endpoint."
+        if let Some(r) = self.save_base.poll() {
+            // The field takes the address from the reply: `cfg` keeps the old one until its
+            // reload lands.
+            if let Some(d) = r.as_ref().ok().and_then(data) {
+                s(d, "base").clone_into(&mut self.base);
+                let desc = if self.base_sent.is_empty() {
+                    "Reset to the default gov endpoint."
+                } else {
+                    self.base_sent.as_str()
+                };
+                ctx.toast(ToastOpts::new("AskSage base URL saved", desc).timeout(2600.0));
+                self.account_changed = true;
             } else {
-                self.base_sent.as_str()
-            };
-            ctx.toast(ToastOpts::new("AskSage base URL saved", desc).timeout(2600.0));
-            self.base_seeded = false;
+                let why = r
+                    .err()
+                    .unwrap_or_else(|| "The engine did not confirm it.".to_owned());
+                ctx.toast(
+                    ToastOpts::new("AskSage base URL not saved", why)
+                        .tone(ToastTone::Danger)
+                        .timeout(6000.0),
+                );
+            }
             self.cfg.reload(ctx);
         }
         if self.ds_call.poll().is_some() {
@@ -433,15 +468,16 @@ impl AskSage {
         let locked = m
             .and_then(|m| m.get("locks"))
             .is_some_and(|l| b(l, "models"));
-        let mut on = if self.lp_call.busy() || self.only_call.busy() {
+        let busy = self.lp_call.busy() || self.only_call.busy();
+        let mut on = if busy {
             self.only_sent || locked
         } else {
             locked || only
         };
-        let busy = self.lp_call.busy() || self.only_call.busy();
         let resp = ui
             .add_enabled(
-                !locked && !busy,
+                // Disabled until the organization's policy is known.
+                m.is_some() && !locked && !busy,
                 egui::Checkbox::new(&mut on, LOCKDOWN_LABEL),
             )
             .on_hover_text(LOCKDOWN_TIP);
@@ -559,6 +595,14 @@ impl AskSage {
 }
 
 impl Card for AskSage {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    fn reopen(&mut self) -> bool {
+        self.lp_call.busy() || self.only_call.busy()
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
         // The ASKSAGE_API_KEY row, once the gateway auth group is known (`app.ts:6460`).
@@ -570,6 +614,9 @@ impl Card for AskSage {
         {
             self.auth.reload(ctx);
             self.cfg.reload(ctx);
+            self.account_changed = true;
+        }
+        if std::mem::take(&mut self.account_changed) {
             self.datasets = Fetch::new("/api/asksage/datasets");
             self.personas = Fetch::new("/api/asksage/personas");
             ui.ctx()
