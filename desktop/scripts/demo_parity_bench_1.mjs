@@ -179,9 +179,15 @@ try {
   const grab = () => { const keep = owned; owned = owned2; try { recordDescendants(child2.pid); } finally { owned = keep; } };
   const poll2 = setInterval(grab, 300);
   const deadline = Date.now() + 120000;
+  // The app runs in the bench's own network namespace, so its debugging port cannot be probed from here: the app is
+  // "up" when a process carries this run's debugging-port flag (the port is this smoke's own).
+  const appUp = () => readdirSync("/proc").some((d) => {
+    if (!/^\d+$/.test(d)) return false;
+    try { return readFileSync(`/proc/${d}/cmdline`, "utf8").includes("--remote-debugging-port=9357"); } catch { return false; }
+  });
   let up = false;
-  while (Date.now() < deadline && child2.exitCode === null && !(up = await listening(9357))) await new Promise((r) => setTimeout(r, 500));
-  check(up, "interrupt run: app never came up (CDP 9357)");
+  while (Date.now() < deadline && child2.exitCode === null && !(up = appUp())) await new Promise((r) => setTimeout(r, 500));
+  check(up, "interrupt run: app never came up (no process with --remote-debugging-port=9357)");
   await new Promise((r) => setTimeout(r, 1000));
   grab();
   child2.kill("SIGINT");

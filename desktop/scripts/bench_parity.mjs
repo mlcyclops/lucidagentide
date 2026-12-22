@@ -261,7 +261,9 @@ async function startApp(ctx, { cold, tag, wantDriver }) {
     ? driver.attach(attachArgs).then(async (s) => {
         session = s;
         if (caps.paint) {
-          t.firstPaint = (await s.firstMeaningfulPaint()) - app.spawnEpochMs;
+          // The first-frame stamp needs the driver's hook in place before the document starts; only the startup phase
+          // records it. Every other phase only needs the app ready for input.
+          if (tag.startsWith("startup-")) t.firstPaint = (await s.firstMeaningfulPaint()) - app.spawnEpochMs;
           t.interactive = (await s.interactive()) - app.spawnEpochMs;
         }
       })
