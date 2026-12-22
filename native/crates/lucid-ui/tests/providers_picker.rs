@@ -12,8 +12,8 @@ use egui::Vec2;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::providers::picker::{
-    ADD_PROVIDERS, CurateOpts, LOGIN_MENU, ModelConfig, PickerScreen, RESTART_HINT,
-    clean_model_name, curated_models, fallback_models,
+    ADD_PROVIDERS, CurateOpts, FABLE_PICKED_WARN, LOGIN_MENU, ModelConfig, POLICY_FAILED,
+    PickerScreen, RESTART_HINT, clean_model_name, curated_models, fallback_models,
 };
 use lucid_ui::areas::providers::picker_families as f;
 use lucid_ui::areas::providers::picker_families::{LocalProviderRef, ModelOption};
@@ -350,6 +350,12 @@ enum Mode {
     Lockdown,
     ManagedLockdown,
     Collide,
+    /// `/api/managed` fails.
+    PolicyFails,
+    /// Lockdown, and the enclave host says `"enabled": "true"` (a string).
+    LockdownStrEnabled,
+    /// The sample plus a signed-out GitHub Copilot card.
+    Copilot,
 }
 
 #[derive(Debug, Clone)]
@@ -422,14 +428,25 @@ impl Engine for FakeEngine {
                 let v: Value = serde_json::from_str(&body).expect("body");
                 ok(config_json(v["value"].as_str().expect("value"), IDS))
             }
+            (Mode::Copilot, "/api/auth") => {
+                let mut v: Value = serde_json::from_str(SAMPLE).expect("sample");
+                v["data"]["majors"].as_array_mut().expect("majors").push(json!({
+                    "id": "github-copilot", "name": "GitHub Copilot", "env": "", "oauthId": "github-copilot",
+                    "canOauth": true, "oauthActive": false, "keySet": false
+                }));
+                Ok(v.to_string())
+            }
             (Mode::NoClaude, "/api/auth") => {
                 Ok(SAMPLE.replace("\"oauthActive\": true", "\"oauthActive\": false"))
             }
             (_, "/api/auth") => Ok(SAMPLE.to_owned()),
-            (Mode::Lockdown | Mode::ManagedLockdown, "/api/asksage") => {
+            (Mode::Lockdown | Mode::ManagedLockdown | Mode::LockdownStrEnabled, "/api/asksage") => {
                 ok(json!({ "configured": true, "only": true }))
             }
             (_, "/api/asksage") => ok(json!({ "configured": true, "only": false })),
+            (Mode::PolicyFails, "/api/managed") => {
+                Err(EngineError::Failed("engine said no".into()))
+            }
             (Mode::ManagedLockdown, "/api/managed") => ok(json!({ "asksageOnly": true })),
             (_, "/api/managed") => ok(json!({ "asksageOnly": false })),
             (_, "/api/sessions") => ok(json!({ "sessions": [
@@ -438,6 +455,9 @@ impl Engine for FakeEngine {
             ] })),
             (_, "/api/china-ack") => ok(json!({ "acknowledged": false })),
             (_, "/api/build-info") => ok(json!({ "platform": "linux" })),
+            (Mode::LockdownStrEnabled, "/api/local-providers") => ok(json!({ "providers": [
+                { "ompProvider": "dgx-spark", "enabled": "true", "enclave": true, "models": [{ "id": "glm-5.3-flash" }] }
+            ] })),
             (_, "/api/local-providers") => ok(json!({ "providers": [
                 { "ompProvider": "dgx-spark", "enabled": true, "enclave": true, "models": [{ "id": "glm-5.3-flash" }, { "id": "qwen-next" }] }
             ] })),
@@ -862,4 +882,84 @@ fn providers_picker_login_toggle_name_and_expanded() {
     h.run();
     assert_ne!(expanded(&h), first, "toggles");
     assert!(first.is_some(), "the toggle reports its expanded state");
+}
+
+#[test]
+fn providers_picker_hides_models_when_lockdown_is_unknown() {
+    let h = harness(
+        "lucid-dark",
+        WIDE,
+        Box::new(FakeEngine::new(Mode::PolicyFails)),
+    );
+    assert!(h.query_by_label(POLICY_FAILED).is_some());
+    assert!(
+        h.query_by_label("Grok 4.7").is_none(),
+        "no direct rows while lockdown is unknown"
+    );
+}
+
+#[test]
+fn providers_picker_enabled_must_be_literal_true() {
+    let h = harness(
+        "lucid-dark",
+        WIDE,
+        Box::new(FakeEngine::new(Mode::LockdownStrEnabled)),
+    );
+    assert!(h.query_by_label("GPT 5.6 Luna").is_some(), "drew");
+    assert!(
+        h.query_by_label("Glm 5.3 Flash").is_none(),
+        "a string \"true\" does not enable an enclave host"
+    );
+}
+
+#[test]
+fn providers_picker_pick_is_remembered_and_fable_warns() {
+    let eng = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(eng.clone()));
+    h.get_by_label("Grok 4.7").click();
+    h.run();
+    h.run();
+    let chosen = eng.posts("/api/model/chosen");
+    assert_eq!(chosen.len(), 1);
+    let v: Value = serde_json::from_str(&chosen[0]).expect("json");
+    assert_eq!(v, json!({ "value": "xai/grok-4.7" }));
+    assert!(
+        h.state().requests.take_toasts().is_empty(),
+        "no notice for Grok"
+    );
+    h.query_all_by_label_contains("Fable")
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+        .expect("Fable row")
+        .click();
+    h.run();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    let t = toasts
+        .iter()
+        .find(|t| t.desc == FABLE_PICKED_WARN)
+        .unwrap_or_else(|| panic!("{toasts:?}"));
+    assert_eq!(t.timeout_ms, None, "lasts until dismissed");
+}
+
+#[test]
+fn providers_picker_copilot_login_opens_its_hub_card() {
+    let eng = FakeEngine::new(Mode::Copilot);
+    let mut h = harness("lucid-dark", WIDE, Box::new(eng.clone()));
+    if h.query_by_label("GitHub Copilot").is_none() {
+        h.get_by_label(LOGIN_MENU).click();
+        h.run();
+    }
+    let row = h.get_by_label("GitHub Copilot").rect();
+    h.query_all_by_label("Login")
+        .find(|n| (n.rect().center().y - row.center().y).abs() < 12.0)
+        .expect("Copilot's Login")
+        .click();
+    h.run();
+    h.run();
+    assert!(eng.posts("/api/auth/oauth").is_empty(), "no bare post");
+    assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
+    assert_eq!(
+        h.state_mut().screen.take_focus().as_deref(),
+        Some("github-copilot")
+    );
 }

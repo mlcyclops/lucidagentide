@@ -15,8 +15,9 @@ use egui::{
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
-use super::auth::{AuthStatus, truthy};
+use super::auth::{AuthStatus, ProviderAuth, truthy};
 use super::hub::{configured_provider_count, credentialed_provider_ids};
+use super::hub_signin::{is_paste_flow, show_code_flow};
 use super::picker_families::{
     ASKSAGE_FAMILY_ORDER, LocalProviderRef, ManagedLock, ModelOption, ModelUsage,
     enclave_provider_set, filter_models, group_by_family, is_api_only_model, is_auxiliary_model,
@@ -37,6 +38,11 @@ pub const FABLE_NEEDS_AUTH: &str = "Connect a Claude account to enable this mode
 /// The privacy notice on API-only Claude rows.
 pub const FABLE_PRIVACY_WARN: &str =
     "Chat history for this model has NO expectation of absolute privacy from the U.S. government.";
+/// The lasting notice after a user picks an API-only Claude model (`app.ts` `applyConfig`).
+pub const FABLE_PICKED_WARN: &str = "Chat history for this model has NO expectation of absolute privacy from the U.S. government. It also bills as pay-as-you-go API credits, outside your plan's included usage. New turns use this model; you can switch anytime.";
+/// Shown instead of the list when the lockdown setting could not be read.
+pub const POLICY_FAILED: &str =
+    "Couldn't read the lockdown setting, so the model list is hidden. Retry, or check the engine.";
 /// Star tip, unstarred.
 pub const STAR_TIP: &str = "Star|Pin to a Favorites section at the top of the picker";
 /// Star tip, starred.
@@ -199,8 +205,10 @@ enum Load {
 enum Msg {
     Config(Result<ModelConfig, EngineError>),
     Auth(AuthStatus),
-    Gov(GovState),
-    Managed(ManagedLock),
+    /// The lockdown setting; `None` when the read failed.
+    Gov(Option<GovState>),
+    /// The org-managed lock; `None` when the read failed.
+    Managed(Option<ManagedLock>),
     Sessions(Vec<(String, f64)>),
     China(bool),
     Local(Vec<LocalProviderRef>),
@@ -216,8 +224,11 @@ enum Action {
     Pick(String),
     Star(String),
     Toggle(String),
-    Login(String),
+    /// A sign-in by oauth id; with a provider id when it needs that provider's card in the hub.
+    Login(String, Option<String>),
     Refresh,
+    /// Read everything again (after a failed lockdown read).
+    Reload,
 }
 
 /// The model picker's state across frames. Favorites and collapsed sections live here (the
@@ -226,8 +237,10 @@ enum Action {
 pub struct PickerScreen {
     config: Option<Load>,
     auth: Option<AuthStatus>,
-    gov: GovState,
-    managed: ManagedLock,
+    /// `/api/asksage`; the list waits for it and hides on a failed read.
+    gov: Read<GovState>,
+    /// `/api/managed`; the list waits for it and hides on a failed read.
+    managed: Read<ManagedLock>,
     usage: HashMap<String, ModelUsage>,
     claude_ok: bool,
     china_ok: bool,
@@ -240,6 +253,10 @@ pub struct PickerScreen {
     search: String,
     login_open: Option<bool>,
     manage: bool,
+    /// The provider card the hub should open (a Login that needs the card's own flow).
+    focus: Option<String>,
+    /// The egui pass this screen was last drawn in; a gap means the user came back.
+    last_pass: Option<u64>,
     inbox: Inbox,
 }
 
@@ -269,7 +286,8 @@ fn locals_of(d: &Value) -> Vec<LocalProviderRef> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
-            enabled: p.get("enabled").is_some_and(truthy),
+            // Only a literal `true`, as `lockdown_route.ts` (`enabled === true`).
+            enabled: p.get("enabled").and_then(Value::as_bool) == Some(true),
             // Fail closed: only a literal `true` attests an enclave host.
             enclave: p.get("enclave").and_then(Value::as_bool) == Some(true),
             models: p
@@ -292,6 +310,11 @@ impl PickerScreen {
     /// Takes a press of "Add or manage providers": the area then shows the Provider Hub.
     pub fn take_manage(&mut self) -> bool {
         std::mem::take(&mut self.manage)
+    }
+
+    /// Takes the provider card a Login asked the hub to open.
+    pub fn take_focus(&mut self) -> Option<String> {
+        self.focus.take()
     }
 
     /// The starred model ids, oldest first.
@@ -317,7 +340,12 @@ impl PickerScreen {
     }
 
     fn load(&mut self, ctx: &AreaCtx<'_>) {
-        self.config = Some(Load::Loading);
+        // A reload keeps the drawn list until the new answers land.
+        if !matches!(self.config, Some(Load::Ready(_) | Load::Offline(_))) {
+            self.config = Some(Load::Loading);
+        }
+        self.gov.retry();
+        self.managed.retry();
         self.call(ctx, EngineCall::get("/api/config"), |r| {
             Some(Msg::Config(r.map(|d| ModelConfig::from_json(&d))))
         });
@@ -325,21 +353,19 @@ impl PickerScreen {
             r.ok().map(|d| Msg::Auth(AuthStatus::from_json(&d)))
         });
         self.call(ctx, EngineCall::get("/api/asksage"), |r| {
-            r.ok().map(|d| {
-                Msg::Gov(GovState {
-                    configured: d.get("configured").is_some_and(truthy),
-                    only: d.get("only").is_some_and(truthy),
-                })
-            })
+            Some(Msg::Gov(r.ok().map(|d| GovState {
+                configured: d.get("configured").is_some_and(truthy),
+                only: d.get("only").is_some_and(truthy),
+            })))
         });
         self.call(ctx, EngineCall::get("/api/managed"), |r| {
-            r.ok().map(|d| {
-                Msg::Managed(if d.get("asksageOnly").is_some_and(truthy) {
+            Some(Msg::Managed(r.ok().map(|d| {
+                if d.get("asksageOnly").is_some_and(truthy) {
                     ManagedLock::On
                 } else {
                     ManagedLock::Off
-                })
-            })
+                }
+            })))
         });
         self.call(ctx, EngineCall::get("/api/sessions"), |r| {
             r.ok().map(|d| Msg::Sessions(sessions_of(&d)))
@@ -367,7 +393,25 @@ impl PickerScreen {
         }
         for m in msgs {
             match m {
-                Msg::Config(Ok(c)) | Msg::Picked(Ok(c)) => self.config = Some(Load::Ready(c)),
+                Msg::Config(Ok(c)) => self.config = Some(Load::Ready(c)),
+                Msg::Picked(Ok(c)) => {
+                    if is_api_only_model(&c.current) && !is_gov_model(&c.current) {
+                        let label = c
+                            .options
+                            .iter()
+                            .find(|o| o.value == c.current)
+                            .map_or(c.current.as_str(), |o| clean_model_name(&o.name));
+                        // Lasts until dismissed, as app.ts's "I understand" toast.
+                        ctx.toast(
+                            ToastOpts::new(
+                                format!("{label} selected - privacy and billing notice"),
+                                FABLE_PICKED_WARN,
+                            )
+                            .tone(ToastTone::Danger),
+                        );
+                    }
+                    self.config = Some(Load::Ready(c));
+                }
                 Msg::Config(Err(EngineError::NotStarted)) => {
                     self.config = Some(Load::Offline(fallback_models()));
                 }
@@ -379,8 +423,8 @@ impl PickerScreen {
                         .any(|m| m.id == "anthropic" && (m.oauth_active || m.key_set));
                     self.auth = Some(a);
                 }
-                Msg::Gov(g) => self.gov = g,
-                Msg::Managed(lock) => self.managed = lock,
+                Msg::Gov(g) => self.gov = g.map_or(Read::Failed, Read::Got),
+                Msg::Managed(m) => self.managed = m.map_or(Read::Failed, Read::Got),
                 Msg::Sessions(rows) => self.usage = usage_from_sessions(&rows),
                 Msg::China(on) => self.china_ok = on,
                 Msg::Local(l) => self.locals = l,
@@ -407,16 +451,16 @@ impl PickerScreen {
     }
 
     fn opts(&self) -> CurateOpts {
+        let gov = self.gov.got().unwrap_or_default();
         CurateOpts {
-            gov_ok: self.gov.configured,
+            gov_ok: gov.configured,
             china_ok: self.china_ok,
             local: local_prefix_set(&self.locals),
             credentialed: credentialed_provider_ids(self.auth.as_ref()),
             platform: self.platform.clone(),
-            lockdown: self
-                .gov
-                .only
-                .then(|| enclave_provider_set(&self.locals, self.managed)),
+            lockdown: gov.only.then(|| {
+                enclave_provider_set(&self.locals, self.managed.got().unwrap_or_default())
+            }),
             usage: self.usage.clone(),
         }
     }
@@ -424,6 +468,9 @@ impl PickerScreen {
     fn act(&mut self, ctx: &AreaCtx<'_>, a: Action) {
         match a {
             Action::Pick(v) => {
+                // A user pick is the sticky default for the next launch (`bridge.setChosenModel`).
+                let chosen = json!({ "value": v }).to_string();
+                self.call(ctx, EngineCall::post("/api/model/chosen", chosen), |_| None);
                 let body = json!({ "configId": "model", "value": v }).to_string();
                 self.call(ctx, EngineCall::post("/api/setConfig", body), |r| {
                     Some(Msg::Picked(
@@ -438,7 +485,14 @@ impl PickerScreen {
                     self.collapsed.insert(id);
                 }
             }
-            Action::Login(id) => {
+            Action::Login(_, Some(prov)) => {
+                // Risk-gated, device-code and Copilot sign-ins need the card's own boxes
+                // (`app.ts` `loginWithProvider`): the area opens the hub at that card.
+                self.focus = Some(prov);
+                self.manage = true;
+                ctx.open(AreaId::Providers);
+            }
+            Action::Login(id, None) => {
                 let body = json!({ "oauthId": id }).to_string();
                 self.call(ctx, EngineCall::post("/api/auth/oauth", body), |r| {
                     Some(Msg::Oauth(
@@ -447,6 +501,7 @@ impl PickerScreen {
                     ))
                 });
             }
+            Action::Reload => self.load(ctx),
             Action::Refresh => {
                 self.config = Some(Load::Loading);
                 self.call(ctx, EngineCall::post("/api/config/refresh", "{}"), |r| {
@@ -458,7 +513,12 @@ impl PickerScreen {
 
     /// Draws the picker.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        if self.config.is_none() {
+        let pass = ui.ctx().cumulative_pass_nr();
+        // First draw, or back after the user was elsewhere: accounts, local providers and
+        // policy may have changed there.
+        let back = self.last_pass.is_none_or(|p| pass > p + 1);
+        self.last_pass = Some(pass);
+        if self.config.is_none() || back {
             self.load(ctx);
         }
         self.drain(ctx);
@@ -535,7 +595,7 @@ impl PickerScreen {
         for c in choices.iter().filter(|c| c.state == LoginState::Relogin) {
             let label = format!("Log in to {} again", provider_short_name(&c.provider.name));
             if tooltip(button(ui, &label), LOGIN_TIP).clicked() {
-                *act = Some(Action::Login(c.provider.oauth_id.clone()));
+                *act = Some(login(c.provider));
             }
         }
         let toggle = tooltip(
@@ -564,7 +624,7 @@ impl PickerScreen {
                     _ => "Login",
                 };
                 if tooltip(button(ui, label), LOGIN_TIP).clicked() {
-                    *act = Some(Action::Login(c.provider.oauth_id.clone()));
+                    *act = Some(login(c.provider));
                 }
             });
         }
@@ -598,7 +658,11 @@ impl PickerScreen {
             Some(Load::Offline(_)) => {
                 one_line_label(ui, "The engine is not running. Showing the offline list.");
             }
-            Some(Load::Ready(_)) => {}
+            Some(Load::Ready(_)) => {
+                if !self.policy_known(ui, col("red"), act) {
+                    return;
+                }
+            }
         }
         if models.is_empty() {
             one_line_label(ui, "No models yet. Connect a provider, then Refresh.");
@@ -661,7 +725,11 @@ impl PickerScreen {
                 self.row(ui, ctx, m, &rows, act);
             }
         }
-        let order = self.gov.configured.then_some(&ASKSAGE_FAMILY_ORDER[..]);
+        let order = self
+            .gov
+            .got()
+            .is_some_and(|g| g.configured)
+            .then_some(&ASKSAGE_FAMILY_ORDER[..]);
         for (fam, ms) in group_by_family(&rest, order) {
             if self.header(ui, ctx, fam.id, fam.label, ms.len(), act) {
                 for m in &ms {
@@ -669,6 +737,26 @@ impl PickerScreen {
                 }
             }
         }
+    }
+
+    /// Whether lockdown is known. Until it is, direct models could look available when they
+    /// are not, so this draws a spinner or the failed read instead of the list.
+    fn policy_known(&self, ui: &mut Ui, red: Color32, act: &mut Option<Action>) -> bool {
+        if matches!(self.gov, Read::Failed) || matches!(self.managed, Read::Failed) {
+            ui.label(RichText::new(POLICY_FAILED).color(red));
+            if button(ui, "Retry").clicked() {
+                *act = Some(Action::Reload);
+            }
+            return false;
+        }
+        if self.gov.got().is_none() || self.managed.got().is_none() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                one_line_label(ui, "Loading models\u{2026}");
+            });
+            return false;
+        }
+        true
     }
 
     /// A section header; returns whether the section is open.
@@ -870,4 +958,39 @@ fn culled(ui: &mut Ui) -> bool {
     }
     ui.allocate_space(vec2(ui.available_width(), ROW_H));
     true
+}
+
+/// A Login click. Sign-ins that need the card's own boxes (the account-risk warning, a device or
+/// pasted code, Copilot's enterprise domain) open the provider's card in the hub; the rest post
+/// the sign-in straight away (`app.ts` `loginWithProvider`).
+fn login(p: &ProviderAuth) -> Action {
+    let id = &p.oauth_id;
+    let card =
+        p.risk_gated || id == "github-copilot" || is_paste_flow(id) || show_code_flow(id).is_some();
+    Action::Login(id.clone(), card.then(|| p.id.clone()))
+}
+
+/// One policy read: not answered yet, answered, or failed.
+#[derive(Debug, Default, Clone, Copy)]
+enum Read<T> {
+    #[default]
+    Pending,
+    Got(T),
+    Failed,
+}
+
+impl<T: Copy> Read<T> {
+    fn got(&self) -> Option<T> {
+        match self {
+            Self::Got(t) => Some(*t),
+            Self::Pending | Self::Failed => None,
+        }
+    }
+
+    /// A new read is under way: a failure is forgotten, a good answer stays until replaced.
+    fn retry(&mut self) {
+        if matches!(self, Self::Failed) {
+            *self = Self::Pending;
+        }
+    }
 }
