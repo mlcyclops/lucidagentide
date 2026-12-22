@@ -459,7 +459,10 @@ mod tests {
             .and_then(Json::as_array)
             .expect("phases")
         {
-            assert_eq!(phase_line(s(c, "phase"), s(c, "model")), s(c, "line"));
+            // Deliberate deviation (review #965): no screen context is sent yet, so the
+            // reading line leaves out "your screen, " that the TS golden still carries.
+            let want = s(c, "line").replace("Reading your screen, the", "Reading the");
+            assert_eq!(phase_line(s(c, "phase"), s(c, "model")), want);
         }
         for c in g.get("wait_clock").and_then(Json::as_array).expect("clock") {
             let ms = c.get("ms").and_then(Json::as_f64).expect("ms");

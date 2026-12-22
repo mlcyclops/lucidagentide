@@ -578,7 +578,7 @@ fn a_chip_replaced_between_press_and_release_is_not_clicked() {
     h.run();
     h.input_mut().events.push(button(false));
     h.run();
-    assert!(h.state().engine.questions().is_empty());
+    assert_eq!(h.state().engine.questions(), Vec::<String>::new());
 }
 
 #[test]

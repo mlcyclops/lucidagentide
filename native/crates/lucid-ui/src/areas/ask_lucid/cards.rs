@@ -27,6 +27,9 @@ pub const CHECKING_LINE: &str = "Checking which image models are connected";
 /// How long "Copied" or "Not found" stays on a button (s).
 const FLASH_S: f64 = 1.4;
 
+/// Width of the detail rows' label column.
+const DETAIL_KEY_W: f32 = 96.0;
+
 type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
 
 /// What an action does (`AskActionKind`).
@@ -165,6 +168,31 @@ impl Action {
             .unwrap_or(0.0)
     }
 }
+
+/// The holiday and event theme ids (`SEASONS` in `seasons.ts`; a test holds the two together).
+pub const SEASON_IDS: [&str; 21] = [
+    "new-year",
+    "mlk-day",
+    "super-bowl",
+    "valentines",
+    "presidents-day",
+    "st-patricks",
+    "easter",
+    "mothers-day",
+    "memorial-day",
+    "fathers-day",
+    "juneteenth",
+    "world-cup",
+    "independence-day",
+    "olympics",
+    "labor-day",
+    "indigenous-peoples",
+    "elections",
+    "halloween",
+    "veterans-day",
+    "thanksgiving",
+    "christmas",
+];
 
 /// The label of a setting key Lucid may change (`ASK_SETTINGS[key].label`).
 pub fn setting_label(key: &str) -> &str {
@@ -364,8 +392,11 @@ fn start(a: &Action, model: Option<&str>, images: &[Arc<str>], ctx: &AreaCtx<'_>
                 }
                 // The engine-kept prefs (`ui_pref_keys.ts`), written as `setSeasonPref` and
                 // `setSuggestEnabled` write them; null removes the key.
-                // quirk: a holiday theme id is not checked against the app's list here (no list in
-                // Rust); the engine checks its shape.
+                // Refused here, as the renderer does (app.ts `runAskAction`): the engine only checks
+                // the id's shape.
+                "season.theme" if value != "none" && !SEASON_IDS.contains(&value) => Next::Done(
+                    fail(format!("There is no holiday theme called \"{value}\".")),
+                ),
                 "season.follow" | "season.theme" | "suggest.enabled" => {
                     let (pref, v) = match key {
                         "season.follow" => ("lucid.season.auto", (value == "on").then_some("1")),
@@ -605,16 +636,24 @@ impl Cards {
         })
     }
 
-    /// Draws the cards; returns the conversation note of an image edit that just finished
+    /// Runs the confirmed steps whose replies arrived, drawn or not: a confirmed action finishes
+    /// with the panel closed (app.ts `runAskAction`).
+    pub fn poll(&mut self, ctx: &AreaCtx<'_>) {
+        for card in &mut self.list {
+            card.poll(ctx);
+        }
+    }
+
+    /// Draws the cards; returns the conversation notes of the image edits that just finished
     /// ("I saved the edited image to ...").
-    pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, now: f64) -> Option<String> {
+    pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, now: f64) -> Vec<String> {
         let pal = ctx.palette();
         let color = |t: &str, f: Color32| pal.color(t).unwrap_or(f);
         let line = color("line", ui.visuals().widgets.noninteractive.bg_stroke.color);
         let green = color("green-txt", Color32::from_rgb(60, 160, 90));
         let red = color("red-txt", ui.visuals().error_fg_color);
         let saved = ui.data(|d| d.get_temp::<String>(Id::unique(IMAGE_MODEL_KEY)));
-        let mut note = None;
+        let mut notes = Vec::new();
         for (i, card) in self.list.iter_mut().enumerate() {
             card.saved.clone_from(&saved);
             card.poll(ctx);
@@ -633,12 +672,10 @@ impl Cards {
                         card.ui(ui, ctx, &self.images, now);
                     });
             });
-            if let Some(n) = card.note.take() {
-                note = Some(n);
-            }
+            notes.extend(card.note.take());
         }
         self.list.retain(|c| !c.dismissed);
-        note
+        notes
     }
 }
 
@@ -708,13 +745,23 @@ impl Card {
             if !a.why.is_empty() {
                 ui.label(RichText::new(a.why.as_str()).weak());
             }
-            egui::Grid::new("details").num_columns(2).show(ui, |ui| {
-                for (k, v) in details(a) {
-                    ui.label(RichText::new(k).weak());
-                    ui.label(v);
-                    ui.end_row();
-                }
-            });
+            // All of it wraps: nothing the user confirms is cut off at the edge.
+            let value_w =
+                (ui.available_width() - DETAIL_KEY_W - ui.spacing().item_spacing.x).max(0.0);
+            egui::Grid::new("details")
+                .num_columns(2)
+                .min_col_width(DETAIL_KEY_W)
+                .show(ui, |ui| {
+                    for (k, v) in details(a) {
+                        // Both cells in a column, so the label lines up with the value's first line.
+                        ui.vertical(|ui| ui.label(RichText::new(k).weak()));
+                        ui.vertical(|ui| {
+                            ui.set_max_width(value_w);
+                            ui.add(egui::Label::new(v).wrap());
+                        });
+                        ui.end_row();
+                    }
+                });
         }
         let mut confirm_ok = true;
         if kind == Kind::EditImage {

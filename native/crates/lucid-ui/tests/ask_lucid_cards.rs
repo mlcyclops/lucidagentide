@@ -18,7 +18,7 @@ use lucid_ui::areas::ask_lucid::cards::{self, Action, Cards, Kind, Risk, details
 use lucid_ui::areas::ask_lucid::image_card::NO_IMAGE_MODEL_LINE;
 use lucid_ui::areas::ask_lucid::wire::{Reply, parse_answer};
 use lucid_ui::areas::{
-    AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
@@ -44,6 +44,9 @@ fn body(case: &str) -> String {
 struct Fake {
     routes: HashMap<String, String>,
     calls: Mutex<Vec<EngineCall>>,
+    /// Replies to this path wait for `release`.
+    hold: Option<&'static str>,
+    held: Mutex<Vec<(String, EngineReply)>>,
 }
 
 impl fmt::Debug for Fake {
@@ -59,8 +62,13 @@ impl Engine for Fake {
             .get(&call.path)
             .cloned()
             .ok_or_else(|| EngineError::Failed("down".to_owned()));
+        let path = call.path.clone();
         self.calls.lock().expect("lock").push(call);
-        reply(r);
+        if self.hold == Some(path.as_str()) {
+            self.held.lock().expect("lock").push((path, reply));
+        } else {
+            reply(r);
+        }
     }
 
     fn is_running(&self) -> bool {
@@ -76,6 +84,13 @@ impl Fake {
     fn route(mut self, path: &str, body: impl Into<String>) -> Self {
         self.routes.insert(path.to_owned(), body.into());
         self
+    }
+
+    fn release(&self) {
+        let held = std::mem::take(&mut *self.held.lock().expect("lock"));
+        for (path, reply) in held {
+            reply(Ok(self.routes[&path].clone()));
+        }
     }
 
     fn data(self, path: &str, data: &Json) -> Self {
@@ -418,9 +433,7 @@ fn alone_with(
             theme::apply(ui.ctx(), app.palette);
             let ctx = AreaCtx::new(app.palette, &app.requests, &app.engine);
             let now = ui.input(|i| i.time);
-            if let Some(n) = app.cards.ui(ui, &ctx, now) {
-                app.notes.push(n);
-            }
+            app.notes.extend(app.cards.ui(ui, &ctx, now));
         },
         app,
     );
@@ -550,4 +563,102 @@ fn ui_pref_settings_post_engine_prefs() {
         &h,
         "Color theme cannot be changed from here yet. Change it in Settings."
     ));
+}
+
+#[test]
+fn a_confirmed_action_finishes_with_the_panel_closed_or_not_drawn() {
+    for drawn in [true, false] {
+        let mut fake = Fake::new("with_actions")
+            .data("/api/workspace", &json!({"current": "/w"}))
+            .data(
+                "/api/fleet/spawn",
+                &json!({"ok": true, "lane": {"id": "l9", "name": "docs"}}),
+            )
+            .data("/api/fleet/queue", &json!({"ok": true, "queued": 1}));
+        fake.hold = Some("/api/workspace");
+        let mut h = panel(fake, theme::lucid_dark(), WIDE);
+        click_nth(&mut h, "Confirm", 0);
+        if drawn {
+            h.key_press_modifiers(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::L,
+            );
+            h.run();
+            assert!(!h.state().panel.is_dock_open());
+            h.state().engine.release();
+            h.run();
+        } else {
+            // The user is on another area: the shell calls `background` instead of `ui`.
+            let app = h.state_mut();
+            app.engine.release();
+            let ctx = AreaCtx::new(app.palette, &app.requests, &app.engine);
+            Area::background(&mut app.panel, &egui::Context::default(), &ctx);
+        }
+        let calls = h.state().engine.after_ask();
+        assert_eq!(calls.len(), 3, "drawn={drawn}: {calls:?}");
+        assert_eq!(calls[2].1, "/api/fleet/queue");
+    }
+}
+
+#[test]
+fn a_holiday_theme_the_app_does_not_have_is_refused() {
+    let set = |value: &str| json!({"id": "a1", "kind": "set_setting", "label": "Set", "why": "", "risk": "setting", "params": {"key": "season.theme", "value": value}});
+    let reply = Reply {
+        actions: vec![set("festivus")],
+        ..Reply::default()
+    };
+    let mut h = alone_with(&reply, Fake::default(), theme::lucid_dark(), WIDE);
+    click_nth(&mut h, "Confirm", 0);
+    assert!(has(&h, "There is no holiday theme called \"festivus\"."));
+    assert_eq!(h.state().engine.after_ask().len(), 0);
+}
+
+#[test]
+fn the_holiday_list_is_the_apps() {
+    let ts = include_str!("../../../../desktop/renderer/seasons.ts");
+    let list = ts.split_once("export const SEASONS").expect("SEASONS").1;
+    let list = list.split_once("\n];").expect("end of SEASONS").0;
+    let ids: Vec<&str> = list
+        .split("    id: \"")
+        .skip(1)
+        .map(|s| s.split_once('"').expect("quote").0)
+        .collect();
+    assert_eq!(ids, cards::SEASON_IDS);
+}
+
+#[test]
+fn two_edits_finishing_together_are_both_remembered() {
+    let edit = |id: &str| json!({"id": id, "kind": "edit_image", "label": "Edit", "why": "", "risk": "external", "params": {"instruction": "Make the sky blue", "image": 1}});
+    let reply = Reply {
+        actions: vec![edit("a1"), edit("a2")],
+        ..Reply::default()
+    };
+    let mut fake = two_models();
+    fake.hold = Some("/api/image/edit");
+    let mut h = alone_with(&reply, fake, theme::lucid_dark(), WIDE);
+    click_nth(&mut h, "Confirm", 0);
+    click_nth(&mut h, "Confirm", 0);
+    h.state().engine.release();
+    h.run();
+    assert_eq!(
+        h.state().notes,
+        [cards::saved_note(SAVED), cards::saved_note(SAVED)]
+    );
+}
+
+#[test]
+fn what_confirm_will_do_is_never_cut_off() {
+    let long = "send everything in this very long instruction to the image model ".repeat(4);
+    let reply = Reply {
+        actions: vec![
+            json!({"id": "a1", "kind": "prompt_lane", "label": "Prompt", "why": "", "risk": "write", "params": {"laneId": "l1", "text": long}}),
+        ],
+        ..Reply::default()
+    };
+    for size in [WIDE, NARROW] {
+        let h = alone_with(&reply, Fake::default(), theme::lucid_dark(), size);
+        let r = h.get_by_label_contains("send everything").rect();
+        assert!(r.right() <= size.x, "{r:?} leaves a {} wide view", size.x);
+        assert!(r.height() > 20.0, "the text wraps: {r:?}");
+    }
 }

@@ -25,7 +25,7 @@ use lucid_ui::areas::ask_lucid::image_card::{
     path_break_parts, path_file_name, read_saved_image_model,
 };
 use lucid_ui::areas::ask_lucid::wire::ASK_PATH;
-use lucid_ui::areas::{AreaCtx, AreaId, Engine, EngineCall, EngineReply, Method, Requests};
+use lucid_ui::areas::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineReply, Method, Requests};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use serde_json::Value as Json;
@@ -526,7 +526,10 @@ fn a_document_is_staged_sent_by_id_and_leaves_the_bar_once_answered() {
         (STAGE_PATH, None),
         (ASK_PATH, None),
     ]));
-    drop_files(&mut h, &[("/home/u/notes.md", b"# Notes".to_vec())]);
+    // A full path on this host (`/home/u/..` is not absolute on Windows), of no real file.
+    let path = std::env::temp_dir().join("al-absent").join("notes.md");
+    let path = path.to_str().expect("utf8");
+    drop_files(&mut h, &[(path, b"# Notes".to_vec())]);
     let staged = h.state().engine.calls_to(Method::Post, STAGE_PATH);
     assert_eq!(
         staged,
@@ -534,7 +537,7 @@ fn a_document_is_staged_sent_by_id_and_leaves_the_bar_once_answered() {
             "notes.md",
             b"# Notes",
             "",
-            Some("/home/u/notes.md")
+            Some(path)
         )]
     );
     assert!(has_label(&h, "notes.md, Scanning"));
@@ -659,6 +662,112 @@ fn a_pasted_image_into_the_input_is_a_chip() {
     ))));
     h.run();
     assert!(has_label(&h, REMOVE_IMAGE));
+}
+
+#[test]
+fn a_pasted_image_counts_against_the_policy_file_limit() {
+    let one = r#"{"ok":true,"data":{"enabled":true,"files":1,"bytes":26214400,"retentionDays":7}}"#;
+    let mut h = harness(Fake::new(&[
+        (POLICY_PATH, Some(one)),
+        (STAGE_PATH, Some(&g_str(&["stageOk"]))),
+    ]));
+    drop_files(&mut h, &[("/home/u/notes.md", b"# Notes".to_vec())]);
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    h.event(Event::PasteImage(Arc::new(ColorImage::new(
+        [4, 4],
+        vec![Color32::RED; 16],
+    ))));
+    h.run();
+    assert!(
+        !has_label(&h, REMOVE_IMAGE),
+        "the limit of one file is used"
+    );
+}
+
+/// A dropped file read from disk on every call, as the platform's handle is.
+#[derive(Debug)]
+struct Disk(PathBuf);
+
+impl DroppedFile for Disk {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+fn a_file_that_grows_after_its_check_is_not_sent() {
+    let dir = std::env::temp_dir().join(format!("al-grow-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let p = dir.join("notes.md");
+    std::fs::write(&p, b"# Notes").expect("write");
+    let mut h = harness(Fake::new(&[
+        (POLICY_PATH, None),
+        (STAGE_PATH, Some(&g_str(&["stageOk"]))),
+    ]));
+    h.input_mut().dropped_files.push(Arc::new(Disk(p.clone())));
+    h.run();
+    // Swapped for a 30 MB file after the size was taken, before it is read.
+    std::fs::File::create(&p)
+        .expect("file")
+        .set_len(30 * 1024 * 1024)
+        .expect("sparse");
+    h.state().engine.release(POLICY_PATH, POLICY_ON);
+    h.run();
+    assert!(
+        h.state()
+            .engine
+            .calls_to(Method::Post, STAGE_PATH)
+            .iter()
+            .all(|b| b.len() < 1024 * 1024),
+        "nothing over the checked size is posted"
+    );
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+#[test]
+fn a_file_removed_while_scanning_is_dropped_even_with_the_panel_closed() {
+    let app = App {
+        panel: AskLucid::new(),
+        engine: Fake::new(&[(POLICY_PATH, Some(POLICY_ON)), (STAGE_PATH, None)]),
+        requests: Requests::default(),
+        palette: theme::lucid_dark(),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, app: &mut App| {
+            theme::apply(ui.ctx(), app.palette);
+            let ctx = AreaCtx::new(app.palette, &app.requests, &app.engine);
+            app.panel.ui(ui, &ctx);
+        },
+        app,
+    );
+    h.run();
+    drop_files(&mut h, &[("/home/u/notes.md", b"# Notes".to_vec())]);
+    h.get_by_label("Remove notes.md").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::L);
+    h.run();
+    assert!(!h.state().panel.is_dock_open());
+    h.state().engine.release(STAGE_PATH, &g_str(&["stageOk"]));
+    h.run();
+    assert_eq!(
+        h.state().engine.calls_to(Method::Post, REMOVE_PATH),
+        [r#"{"id":"att-0123456789abcdef01"}"#]
+    );
+}
+
+#[test]
+fn a_thumbnail_fits_any_graphics_card() {
+    let wide = ColorImage::new([20_000, 2], vec![Color32::RED; 40_000]);
+    let t = attach::thumbnail(&wide, 256);
+    assert_eq!(t.resolution(), [256, 1]);
+    let small = ColorImage::new([4, 4], vec![Color32::RED; 16]);
+    assert_eq!(attach::thumbnail(&small, 256).resolution(), [4, 4]);
 }
 
 #[test]

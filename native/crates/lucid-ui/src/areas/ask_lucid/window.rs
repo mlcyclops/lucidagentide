@@ -514,7 +514,9 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     } else if p.window.open {
         pill_ui(p, ui, now, &color);
     }
-    if !shown && working {
+    // Hidden: confirmed actions and attachment replies still land.
+    let busy = !shown && p.poll_hidden(ctx);
+    if !shown && (working || busy) {
         // Hidden while a question is out: keep polling so the pill turns unread when it lands.
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }

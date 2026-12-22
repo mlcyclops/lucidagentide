@@ -799,8 +799,9 @@ pub struct Incoming {
 enum Data {
     /// Already in memory, or why it could not be read.
     Bytes(Result<Vec<u8>, String>),
-    /// A dropped file, read when needed.
-    Dropped(egui::DroppedFileHandle),
+    /// A dropped file, opened once when it was dropped: the bytes read later come from the
+    /// same file whose size was checked, and never more than that size.
+    File(std::fs::File, u64),
 }
 
 impl Incoming {
@@ -816,7 +817,7 @@ impl Incoming {
 
     /// A dropped file: its size from the file system, its bytes later. Where the size cannot be
     /// read (no real path), the bytes are read now to learn it.
-    pub fn dropped(d: egui::DroppedFileHandle) -> Self {
+    pub fn dropped(d: &egui::DroppedFileHandle) -> Self {
         let path = d.path().to_path_buf();
         let name = path
             .file_name()
@@ -825,10 +826,14 @@ impl Incoming {
         let source_path = path
             .is_absolute()
             .then(|| path.to_string_lossy().into_owned());
-        let (size, data) = if let Ok(m) = std::fs::metadata(&path) {
+        let opened = std::fs::File::open(&path)
+            .and_then(|f| f.metadata().map(|m| (f, m)))
+            .ok()
+            .filter(|(_, m)| m.is_file());
+        let (size, data) = if let Some((f, m)) = opened {
             (
                 f64::from(u32::try_from(m.len()).unwrap_or(u32::MAX)),
-                Data::Dropped(d),
+                Data::File(f, m.len()),
             )
         } else {
             let b = d.bytes();
@@ -845,7 +850,18 @@ impl Incoming {
     fn read(&self) -> Result<Vec<u8>, String> {
         match &self.data {
             Data::Bytes(b) => b.clone(),
-            Data::Dropped(d) => d.bytes(),
+            Data::File(f, checked) => {
+                use std::io::{Read, Seek};
+                let (checked, mut f) = (*checked, f);
+                let mut out = Vec::new();
+                f.rewind()
+                    .and_then(|()| f.take(checked + 1).read_to_end(&mut out))
+                    .map_err(|e| e.to_string())?;
+                if u64::try_from(out.len()).unwrap_or(u64::MAX) > checked {
+                    return Err("The file changed after it was added.".to_owned());
+                }
+                Ok(out)
+            }
         }
     }
 
@@ -1137,6 +1153,17 @@ impl Attach {
 
     /// A pasted image (`Event::PasteImage`), as a PNG data URL.
     fn paste_image(&mut self, img: &Arc<ColorImage>) {
+        // Counted with the files against the policy, as a dropped image is (attach_ui.ts:312).
+        if let Some(pol) = self.policy
+            && pol.enabled
+            && self.used() >= pol.files
+        {
+            self.notes.push(format!(
+                "\"The image\" was not attached: up to {} files per message, images included.",
+                pol.files
+            ));
+            return;
+        }
         let url = png_data_url(img);
         self.image_seq += 1;
         match accept_attachment(self.images.len(), url, format!("al_{}", self.image_seq), "") {
@@ -1273,7 +1300,7 @@ impl Attach {
                     folders += 1;
                     continue;
                 }
-                files.push(Incoming::dropped(d));
+                files.push(Incoming::dropped(&d));
             }
             let note = folder_drop_note(folders);
             if !note.is_empty() {
@@ -1408,6 +1435,25 @@ fn is_held(c: &Chip, ids: &HashSet<String>) -> bool {
     c.state == ChipState::Sending && c.staged.as_ref().is_some_and(|a| ids.contains(&a.id))
 }
 
+/// The longest side of a thumbnail's texture: small enough for any graphics card (most stop at
+/// 16,384 px per side), sharp at the chip's size on a high-DPI screen.
+const THUMB_PX: usize = 256;
+
+/// `img` scaled down (nearest pixel) so its longest side is at most `max`; a smaller one as is.
+pub fn thumbnail(img: &ColorImage, max: usize) -> ColorImage {
+    let [w, h] = img.resolution();
+    let long = w.max(h);
+    if long <= max {
+        return img.clone();
+    }
+    let (tw, th) = ((w * max / long).max(1), (h * max / long).max(1));
+    let pixels = (0..th)
+        .flat_map(|y| (0..tw).map(move |x| (x * w / tw, y * h / th)))
+        .map(|(x, y)| img.pixels()[y * w + x])
+        .collect();
+    ColorImage::new([tw, th], pixels)
+}
+
 /// A thumbnail: the pixels when known, else a tile with the image type.
 fn thumb(ui: &mut Ui, a: &mut Attached, side: f32) {
     let tip = a.name.clone().unwrap_or_else(|| "pasted image".to_owned());
@@ -1415,7 +1461,7 @@ fn thumb(ui: &mut Ui, a: &mut Attached, side: f32) {
         let tex = a.tex.get_or_insert_with(|| {
             ui.ctx().load_texture(
                 format!("ask-lucid-{}", a.id),
-                (**px).clone(),
+                thumbnail(px, THUMB_PX),
                 TextureOptions::LINEAR,
             )
         });

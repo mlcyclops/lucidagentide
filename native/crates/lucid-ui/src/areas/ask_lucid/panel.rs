@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::{
-    Button, CentralPanel, Color32, Frame, Key, Margin, Modifiers, OutputCommand, Panel, RichText,
-    ScrollArea, TextEdit, TextWrapMode, Ui, vec2,
+    Button, CentralPanel, Color32, Frame, Key, Margin, Modifiers, Panel, RichText, ScrollArea,
+    TextEdit, TextWrapMode, Ui, vec2,
 };
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::tip_text::tip_value;
@@ -228,6 +228,21 @@ impl AskLucid {
         }
     }
 
+    /// Lands the replies that must not wait for the panel to be drawn: confirmed card actions
+    /// run on, and the engine's copy of a file removed during its scan is dropped. True while
+    /// replies are still out.
+    pub(super) fn poll_hidden(&mut self, ctx: &AreaCtx<'_>) -> bool {
+        self.attach.poll(ctx);
+        let mut busy = self.attach.busy();
+        for e in &mut self.log {
+            if let Entry::Cards(c) = e {
+                c.poll(ctx);
+                busy |= c.is_working();
+            }
+        }
+        busy
+    }
+
     pub(super) fn poll(&mut self, now: f64) {
         let Some(p) = &self.pending else { return };
         let Some(res) = p.slot.lock().expect("lock poisoned").take() else {
@@ -359,7 +374,6 @@ impl AskLucid {
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.add_space(4.0);
-                    let before = ui.output(|o| o.commands.len());
                     if let Some(w) = self.log_ui(ui, ctx, now, &color) {
                         to_send = Some(match w.rec {
                             Some(r) => {
@@ -369,7 +383,6 @@ impl AskLucid {
                             None => (w.text, Ask::Question, Asked::Own),
                         });
                     }
-                    open_links_externally(ui, ctx, before);
                 });
         });
 
@@ -529,7 +542,10 @@ impl AskLucid {
                 } => {
                     bubble(bg_lucid).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        markdown::show(ui, doc);
+                        // A refused URL is not opened; the TS policy drops it silently too.
+                        if let Some(url) = markdown::show_links(ui, doc) {
+                            let _ = ctx.open_external(&url);
+                        }
                         let copied = copied_at.is_some_and(|at| now - at < COPIED_S);
                         let label = if copied { "Copied" } else { "Copy" };
                         if tooltip(button(ui, label), "Copy this answer").clicked() {
@@ -601,31 +617,6 @@ impl AskLucid {
     }
 }
 
-/// Takes the links the kit's markdown opened (its `hyperlink_to` asks egui to open them) since
-/// command `from` of this frame and hands them to [`AreaCtx::open_external`] instead, so the
-/// http(s)-only policy applies. A refused link opens nothing.
-fn open_links_externally(ui: &Ui, ctx: &AreaCtx<'_>, from: usize) {
-    let urls: Vec<String> = ui.ctx().output_mut(|o| {
-        let mut urls = Vec::new();
-        let mut i = 0;
-        o.commands.retain(|c| {
-            i += 1;
-            match c {
-                OutputCommand::OpenUrl(u) if i > from => {
-                    urls.push(u.url.clone());
-                    false
-                }
-                _ => true,
-            }
-        });
-        urls
-    });
-    for url in urls {
-        // A refused URL is not opened; the TS policy drops it silently too.
-        let _ = ctx.open_external(&url);
-    }
-}
-
 impl Area for AskLucid {
     fn id(&self) -> AreaId {
         AreaId::AskLucid
@@ -633,6 +624,12 @@ impl Area for AskLucid {
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         super::window::show(self, ui, ctx);
+    }
+
+    fn background(&mut self, egui: &egui::Context, ctx: &AreaCtx<'_>) {
+        if self.poll_hidden(ctx) {
+            egui.request_repaint_after(TICK);
+        }
     }
 }
 
