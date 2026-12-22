@@ -1,16 +1,23 @@
 //! Ports of desktop/cron.test.ts (`ts_`) plus characterization tests (`char_`).
-use chrono::{DateTime, TimeZone};
-use chrono_tz::{America::New_York, Tz, UTC};
+use jiff::tz::TimeZone;
+use jiff::{Zoned, civil};
 use lucid_jobs::cron::*;
 use std::collections::BTreeSet;
 
-fn at(tz: Tz, y: i32, mo: u32, d: u32, h: u32, mi: u32) -> DateTime<Tz> {
-    tz.with_ymd_and_hms(y, mo, d, h, mi, 0)
-        .single()
+fn utc() -> TimeZone {
+    TimeZone::UTC
+}
+fn ny() -> TimeZone {
+    TimeZone::get("America/New_York").expect("bundled tzdb has America/New_York")
+}
+fn at(tz: TimeZone, y: i16, mo: i8, d: i8, h: i8, mi: i8) -> Zoned {
+    civil::date(y, mo, d)
+        .at(h, mi, 0, 0)
+        .to_zoned(tz)
         .expect("unambiguous local time")
 }
-fn wall(d: Option<DateTime<Tz>>) -> Option<String> {
-    d.map(|d| d.format("%Y-%m-%d %H:%M").to_string())
+fn wall(d: Option<Zoned>) -> Option<String> {
+    d.map(|d| d.strftime("%Y-%m-%d %H:%M").to_string())
 }
 fn v(s: &BTreeSet<u32>) -> Vec<u32> {
     s.iter().copied().collect()
@@ -50,9 +57,9 @@ fn ts_cron_parse_cron_refuses_malformed_input() {
 }
 #[test]
 fn ts_cron_next_fire_weekdays_at_0200_friday_then_monday_and_no_refire_at_the_minute() {
-    let fri = at(UTC, 2026, 10, 9, 2, 0);
+    let fri = at(utc(), 2026, 10, 9, 2, 0);
     assert_eq!(
-        wall(next_fire("0 2 * * 1-5", &at(UTC, 2026, 10, 9, 1, 59))).as_deref(),
+        wall(next_fire("0 2 * * 1-5", &at(utc(), 2026, 10, 9, 1, 59))).as_deref(),
         Some("2026-10-09 02:00")
     );
     assert_eq!(
@@ -63,41 +70,45 @@ fn ts_cron_next_fire_weekdays_at_0200_friday_then_monday_and_no_refire_at_the_mi
 #[test]
 fn ts_cron_next_fire_quarter_hours_inside_9_to_17_roll_to_next_day() {
     assert_eq!(
-        wall(next_fire("*/15 9-17 * * *", &at(UTC, 2026, 10, 8, 17, 45))).as_deref(),
+        wall(next_fire(
+            "*/15 9-17 * * *",
+            &at(utc(), 2026, 10, 8, 17, 45)
+        ))
+        .as_deref(),
         Some("2026-10-09 09:00")
     );
     assert_eq!(
-        wall(next_fire("*/15 9-17 * * *", &at(UTC, 2026, 10, 8, 9, 7))).as_deref(),
+        wall(next_fire("*/15 9-17 * * *", &at(utc(), 2026, 10, 8, 9, 7))).as_deref(),
         Some("2026-10-08 09:15")
     );
 }
 #[test]
 fn ts_cron_next_fire_month_ends_leap_year_and_impossible_feb_30() {
     assert_eq!(
-        wall(next_fire("0 9 31 * *", &at(UTC, 2026, 4, 1, 0, 0))).as_deref(),
+        wall(next_fire("0 9 31 * *", &at(utc(), 2026, 4, 1, 0, 0))).as_deref(),
         Some("2026-05-31 09:00")
     );
     assert_eq!(
-        wall(next_fire("0 9 29 2 *", &at(UTC, 2026, 3, 1, 0, 0))).as_deref(),
+        wall(next_fire("0 9 29 2 *", &at(utc(), 2026, 3, 1, 0, 0))).as_deref(),
         Some("2028-02-29 09:00")
     );
-    assert!(next_fire("0 9 30 2 *", &at(UTC, 2026, 1, 1, 0, 0)).is_none());
+    assert!(next_fire("0 9 30 2 *", &at(utc(), 2026, 1, 1, 0, 0)).is_none());
 }
 #[test]
 fn ts_cron_next_fire_dom_or_dow_when_both_restricted() {
     assert_eq!(
-        wall(next_fire("0 12 13 * 5", &at(UTC, 2026, 10, 8, 13, 0))).as_deref(),
+        wall(next_fire("0 12 13 * 5", &at(utc(), 2026, 10, 8, 13, 0))).as_deref(),
         Some("2026-10-09 12:00")
     );
     assert_eq!(
-        wall(next_fire("0 12 13 * 5", &at(UTC, 2026, 10, 9, 13, 0))).as_deref(),
+        wall(next_fire("0 12 13 * 5", &at(utc(), 2026, 10, 9, 13, 0))).as_deref(),
         Some("2026-10-13 12:00")
     );
 }
 
-fn per_day(expr: &str, from: DateTime<Tz>, to: DateTime<Tz>) -> Vec<usize> {
+fn per_day(expr: &str, from: &Zoned, to: &Zoned) -> Vec<usize> {
     let mut days: Vec<(String, usize)> = vec![];
-    for d in fires_between(expr, &from, &to, DEFAULT_FIRES_LIMIT) {
+    for d in fires_between(expr, from, to, DEFAULT_FIRES_LIMIT) {
         let k = wall(Some(d)).expect("fire has a wall-clock form")[..10].to_string();
         match days.last_mut() {
             Some((last, n)) if *last == k => *n += 1,
@@ -112,12 +123,12 @@ fn ts_cron_dst_nights_spring_forward_0230_job_fires_once_at_next_existing_minute
     assert_eq!(
         per_day(
             "30 2 * * *",
-            at(New_York, 2026, 3, 6, 12, 0),
-            at(New_York, 2026, 3, 10, 12, 0)
+            &at(ny(), 2026, 3, 6, 12, 0),
+            &at(ny(), 2026, 3, 10, 12, 0)
         ),
         [1, 1, 1, 1]
     );
-    let fire = next_fire("30 2 * * *", &at(New_York, 2026, 3, 8, 0, 0));
+    let fire = next_fire("30 2 * * *", &at(ny(), 2026, 3, 8, 0, 0));
     assert_eq!(wall(fire).as_deref(), Some("2026-03-08 03:30"));
 }
 #[test]
@@ -125,30 +136,26 @@ fn ts_cron_dst_nights_fall_back_0130_job_fires_once_and_next_is_a_day_later() {
     assert_eq!(
         per_day(
             "30 1 * * *",
-            at(New_York, 2026, 10, 30, 12, 0),
-            at(New_York, 2026, 11, 3, 12, 0)
+            &at(ny(), 2026, 10, 30, 12, 0),
+            &at(ny(), 2026, 11, 3, 12, 0)
         ),
         [1, 1, 1, 1]
     );
-    let first = next_fire("30 1 * * *", &at(New_York, 2026, 11, 1, 0, 0)).unwrap();
+    let first = next_fire("30 1 * * *", &at(ny(), 2026, 11, 1, 0, 0)).unwrap();
     let second = next_fire("30 1 * * *", &first).unwrap();
-    assert!(second.timestamp_millis() - first.timestamp_millis() > 20 * 3_600_000);
+    assert!(
+        second.timestamp().as_millisecond() - first.timestamp().as_millisecond() > 20 * 3_600_000
+    );
 }
 #[test]
 fn ts_cron_dst_nights_hourly_across_both_nights() {
     let n = |a, b| fires_between("0 * * * *", &a, &b, DEFAULT_FIRES_LIMIT).len();
     assert_eq!(
-        n(
-            at(New_York, 2026, 3, 8, 0, 0),
-            at(New_York, 2026, 3, 9, 0, 0)
-        ),
+        n(at(ny(), 2026, 3, 8, 0, 0), at(ny(), 2026, 3, 9, 0, 0)),
         23
     );
     assert_eq!(
-        n(
-            at(New_York, 2026, 11, 1, 0, 0),
-            at(New_York, 2026, 11, 2, 0, 0)
-        ),
+        n(at(ny(), 2026, 11, 1, 0, 0), at(ny(), 2026, 11, 2, 0, 0)),
         24
     );
 }
@@ -223,7 +230,10 @@ fn char_cron_sunday_seven_merges_into_zero() {
 }
 #[test]
 fn char_cron_next_fire_is_strictly_after_even_inside_the_minute() {
-    let after = UTC.with_ymd_and_hms(2026, 10, 9, 2, 0, 30).unwrap();
+    let after = civil::date(2026, 10, 9)
+        .at(2, 0, 30, 0)
+        .to_zoned(utc())
+        .unwrap();
     assert_eq!(
         wall(next_fire("0 2 * * *", &after)).as_deref(),
         Some("2026-10-10 02:00")
@@ -235,15 +245,15 @@ fn char_cron_next_fire_is_strictly_after_even_inside_the_minute() {
 }
 #[test]
 fn char_cron_five_year_horizon_makes_far_leap_day_unreachable() {
-    assert!(next_fire("0 0 29 2 *", &at(UTC, 2096, 3, 1, 0, 0)).is_none());
+    assert!(next_fire("0 0 29 2 *", &at(utc(), 2096, 3, 1, 0, 0)).is_none());
     assert_eq!(
-        wall(next_fire("0 0 29 2 *", &at(UTC, 2024, 3, 1, 0, 0))).as_deref(),
+        wall(next_fire("0 0 29 2 *", &at(utc(), 2024, 3, 1, 0, 0))).as_deref(),
         Some("2028-02-29 00:00")
     );
 }
 #[test]
 fn char_cron_fires_between_is_exclusive_of_from_inclusive_of_to_and_honours_limit() {
-    let (a, b) = (at(UTC, 2026, 6, 1, 0, 0), at(UTC, 2026, 6, 4, 0, 0));
+    let (a, b) = (at(utc(), 2026, 6, 1, 0, 0), at(utc(), 2026, 6, 4, 0, 0));
     assert_eq!(fires_between("@daily", &a, &b, 500).len(), 3);
     assert_eq!(fires_between("@daily", &a, &b, 2).len(), 2);
     assert_eq!(fires_between("@daily", &a, &b, 0).len(), 0);

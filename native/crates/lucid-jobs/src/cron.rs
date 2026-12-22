@@ -4,9 +4,9 @@
 //! Five-field cron in local wall-clock time (port of desktop/cron.ts). See PORTING.md.
 
 use crate::js;
-use chrono::{
-    DateTime, Datelike, Duration, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeZone, Timelike,
-};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan, Zoned};
 use std::collections::BTreeSet;
 use std::ops::Bound;
 
@@ -142,9 +142,14 @@ pub fn parse_cron(expr: &str) -> Option<CronFields> {
     })
 }
 
-fn day_matches(f: &CronFields, d: &NaiveDateTime) -> bool {
-    let on_day = f.dom.contains(&d.day());
-    let on_weekday = f.dow.contains(&d.weekday().num_days_from_sunday());
+/// A jiff civil field (always in range, so non-negative) as the `u32` the field sets hold.
+fn u(v: i8) -> u32 {
+    u32::from(v.unsigned_abs())
+}
+
+fn day_matches(f: &CronFields, d: &Zoned) -> bool {
+    let on_day = f.dom.contains(&u(d.day()));
+    let on_weekday = f.dow.contains(&u(d.weekday().to_sunday_zero_offset()));
     if f.dom_any && f.dow_any {
         return true;
     }
@@ -160,80 +165,68 @@ fn day_matches(f: &CronFields, d: &NaiveDateTime) -> bool {
 const MINUTE: i64 = 60_000;
 const HORIZON_MS: i64 = 5 * 366 * 24 * 3600 * 1000;
 
-/// JS `new Date(y, m, d, h, min)` for an already-normalised local wall clock: a repeated time takes
-/// the first occurrence, a time in a spring-forward gap shifts forward by the gap.
-fn resolve<Tz: TimeZone>(tz: &Tz, n: NaiveDateTime) -> Option<DateTime<Tz>> {
-    match tz.from_local_datetime(&n) {
-        LocalResult::Single(d) => Some(d),
-        LocalResult::Ambiguous(first, _) => Some(first),
-        LocalResult::None => {
-            let probe = n.checked_sub_signed(Duration::days(1))?;
-            let off = tz.offset_from_utc_datetime(&probe).fix();
-            let utc = n.checked_sub_signed(Duration::seconds(i64::from(off.local_minus_utc())))?;
-            Some(tz.from_utc_datetime(&utc))
-        }
-    }
-}
-
-fn at<Tz: TimeZone>(tz: &Tz, date: NaiveDate, h: u32, m: u32) -> Option<DateTime<Tz>> {
-    resolve(tz, date.and_hms_opt(h, m, 0)?)
+/// JS `new Date(y, m, d, h, min)` for a local wall clock: a repeated time takes the first
+/// occurrence, a time in a spring-forward gap shifts forward by the gap (jiff's `compatible`
+/// disambiguation, the same rule as the TS original; pinned by the differential test).
+fn at(tz: &TimeZone, date: Date, h: u32, m: u32) -> Option<Zoned> {
+    date.at(i8::try_from(h).ok()?, i8::try_from(m).ok()?, 0, 0)
+        .to_zoned(tz.clone())
+        .ok()
 }
 
 /// The first instant strictly after `after` matching `fields`, or `None` (impossible schedule).
-pub fn next_fire_from<Tz: TimeZone>(
-    fields: &CronFields,
-    after: &DateTime<Tz>,
-) -> Option<DateTime<Tz>> {
-    let tz = after.timezone();
-    let after_ms = after.timestamp_millis();
+pub fn next_fire_from(fields: &CronFields, after: &Zoned) -> Option<Zoned> {
+    let tz = after.time_zone();
+    let after_ms = after.timestamp().as_millisecond();
     let after_wall = (after.hour(), after.minute());
     let mut cursor = after_ms.div_euclid(MINUTE) * MINUTE + MINUTE;
     let end = after_ms + HORIZON_MS;
     while cursor <= end {
-        let dt = tz.timestamp_millis_opt(cursor).single()?;
-        let local = dt.naive_local();
-        let date = local.date();
-        if !fields.month.contains(&local.month()) {
-            let (year, month) = if local.month() == 12 {
-                (local.year() + 1, 1)
-            } else {
-                (local.year(), local.month() + 1)
-            };
-            cursor = at(&tz, NaiveDate::from_ymd_opt(year, month, 1)?, 0, 0)?.timestamp_millis();
+        let dt = Timestamp::from_millisecond(cursor)
+            .ok()?
+            .to_zoned(tz.clone());
+        let date = dt.date();
+        if !fields.month.contains(&u(dt.month())) {
+            let next_month = date.first_of_month().checked_add(1.month()).ok()?;
+            cursor = at(tz, next_month, 0, 0)?.timestamp().as_millisecond();
             continue;
         }
-        if !day_matches(fields, &local) {
-            cursor = at(&tz, date.succ_opt()?, 0, 0)?.timestamp_millis();
+        if !day_matches(fields, &dt) {
+            cursor = at(tz, date.tomorrow().ok()?, 0, 0)?
+                .timestamp()
+                .as_millisecond();
             continue;
         }
-        if !fields.hour.contains(&local.hour()) {
+        if !fields.hour.contains(&u(dt.hour())) {
             // Next scheduled hour today; fire inside a DST gap rather than skipping the day.
             let Some(&later) = fields
                 .hour
-                .range((Bound::Excluded(local.hour()), Bound::Unbounded))
+                .range((Bound::Excluded(u(dt.hour())), Bound::Unbounded))
                 .next()
             else {
-                cursor = at(&tz, date.succ_opt()?, 0, 0)?.timestamp_millis();
+                cursor = at(tz, date.tomorrow().ok()?, 0, 0)?
+                    .timestamp()
+                    .as_millisecond();
                 continue;
             };
             let first_minute = *fields.minute.first()?;
-            let cand = at(&tz, date, later, first_minute)?;
-            if cand.timestamp_millis() <= dt.timestamp_millis() {
-                cursor = dt.timestamp_millis() + MINUTE;
+            let cand = at(tz, date, later, first_minute)?;
+            if cand.timestamp().as_millisecond() <= cursor {
+                cursor += MINUTE;
                 continue;
             }
-            if cand.hour() != later {
+            if u(cand.hour()) != later {
                 return Some(cand);
             }
-            cursor = at(&tz, date, later, 0)?.timestamp_millis();
+            cursor = at(tz, date, later, 0)?.timestamp().as_millisecond();
             continue;
         }
-        if !fields.minute.contains(&local.minute()) {
+        if !fields.minute.contains(&u(dt.minute())) {
             cursor += MINUTE;
             continue;
         }
         // The repeated hour of a fall-back night: same wall clock as `after`, at most one hour later.
-        if cursor - after_ms <= 3_600_000 && (local.hour(), local.minute()) == after_wall {
+        if cursor - after_ms <= 3_600_000 && (dt.hour(), dt.minute()) == after_wall {
             cursor += MINUTE;
             continue;
         }
@@ -243,18 +236,13 @@ pub fn next_fire_from<Tz: TimeZone>(
 }
 
 /// First fire strictly after `after` for the expression `expr`; `None` when malformed or impossible.
-pub fn next_fire<Tz: TimeZone>(expr: &str, after: &DateTime<Tz>) -> Option<DateTime<Tz>> {
+pub fn next_fire(expr: &str, after: &Zoned) -> Option<Zoned> {
     let f = parse_cron(expr)?;
     next_fire_from(&f, after)
 }
 
 /// Up to `limit` fires in (from, to].
-pub fn fires_between<Tz: TimeZone>(
-    expr: &str,
-    from: &DateTime<Tz>,
-    to: &DateTime<Tz>,
-    limit: usize,
-) -> Vec<DateTime<Tz>> {
+pub fn fires_between(expr: &str, from: &Zoned, to: &Zoned, limit: usize) -> Vec<Zoned> {
     let Some(f) = parse_cron(expr) else {
         return Vec::new();
     };
@@ -264,7 +252,7 @@ pub fn fires_between<Tz: TimeZone>(
         let Some(n) = next_fire_from(&f, &cursor) else {
             break;
         };
-        if n.timestamp_millis() > to.timestamp_millis() {
+        if n.timestamp() > to.timestamp() {
             break;
         }
         out.push(n.clone());

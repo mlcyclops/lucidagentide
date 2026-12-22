@@ -1,8 +1,8 @@
 //! Differential test: replays tests/fixtures/differential.json (written by diff/gen.ts from the TS originals).
 //! Fixture encodings: see diff/gen.ts. f64 results compare bit-for-bit (NaN equals NaN).
 
-use chrono::{DateTime, TimeZone};
-use chrono_tz::Tz;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned};
 use lucid_jobs::cron::*;
 use lucid_jobs::goal_verdict::parse_goal_verdict;
 use lucid_jobs::loop_budget::*;
@@ -42,22 +42,18 @@ fn same(a: f64, b: f64) -> bool {
     a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
 }
 
-fn tz(c: &Value) -> Tz {
-    c["tz"]
-        .as_str()
-        .expect("tz is a string")
-        .parse()
-        .expect("tz is an IANA name")
+fn tz(c: &Value) -> TimeZone {
+    TimeZone::get(c["tz"].as_str().expect("tz is a string")).expect("tz is an IANA name")
 }
 
-fn at(tz: Tz, ms: &Value) -> DateTime<Tz> {
-    tz.timestamp_millis_opt(ms.as_i64().expect("ms is an i64"))
-        .single()
-        .expect("unambiguous instant")
+fn at(tz: &TimeZone, ms: &Value) -> Zoned {
+    Timestamp::from_millisecond(ms.as_i64().expect("ms is an i64"))
+        .expect("ms is in range")
+        .to_zoned(tz.clone())
 }
 
-fn ms_or_null<T: TimeZone>(d: Option<DateTime<T>>) -> Value {
-    d.map_or(Value::Null, |d| Value::from(d.timestamp_millis()))
+fn ms_or_null(d: Option<Zoned>) -> Value {
+    d.map_or(Value::Null, |d| Value::from(d.timestamp().as_millisecond()))
 }
 
 fn run(section: &str, f: impl Fn(&Value) -> Result<(), String>) {
@@ -111,7 +107,7 @@ fn diff_cron_next_fire() {
     run("cron_next", |c| {
         let z = tz(c);
         eq(
-            ms_or_null(next_fire(c["expr"].as_str().unwrap(), &at(z, &c["after"]))),
+            ms_or_null(next_fire(c["expr"].as_str().unwrap(), &at(&z, &c["after"]))),
             c["expected"].clone(),
         )
     });
@@ -122,7 +118,7 @@ fn diff_cron_next_fire_from() {
     run("cron_next", |c| {
         let z = tz(c);
         let got = parse_cron(c["expr"].as_str().unwrap())
-            .and_then(|f| next_fire_from(&f, &at(z, &c["after"])));
+            .and_then(|f| next_fire_from(&f, &at(&z, &c["after"])));
         eq(ms_or_null(got), c["expected"].clone())
     });
 }
@@ -133,14 +129,14 @@ fn diff_cron_fires_between() {
         let z = tz(c);
         let got = fires_between(
             c["expr"].as_str().unwrap(),
-            &at(z, &c["from"]),
-            &at(z, &c["to"]),
+            &at(&z, &c["from"]),
+            &at(&z, &c["to"]),
             usize::try_from(c["limit"].as_u64().expect("limit is u64")).expect("limit fits usize"),
         );
         eq(
             Value::from(
                 got.iter()
-                    .map(DateTime::timestamp_millis)
+                    .map(|d| d.timestamp().as_millisecond())
                     .collect::<Vec<_>>(),
             ),
             c["expected"].clone(),

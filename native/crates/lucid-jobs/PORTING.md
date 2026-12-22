@@ -30,7 +30,7 @@ cases come from `diff/gen.ts` (>= 10 per public function, see counts below).
 | DST: hourly across both nights | `ts_cron_dst_nights_hourly_across_both_nights` |
 | describeCron | `ts_cron_describe_cron_names_builder_shapes_and_falls_back_to_expression` |
 
-The TS DST tests guard on `tzHonored`; Rust uses chrono-tz so the guarded asserts always run.
+The TS DST tests guard on `tzHonored`; Rust uses the jiff bundled tzdb so the guarded asserts always run.
 
 ### desktop/goal_verdict.test.ts -> tests/goal_verdict.rs
 
@@ -101,7 +101,7 @@ Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin
 
 ## Behavior notes
 
-- cron: time functions are generic over `chrono::TimeZone`; the tz stands in for JS local time. `new Date(y,m,d,h,min)` is emulated by `resolve`: a repeated wall time takes the first occurrence, a time in a spring-forward gap shifts forward by the gap (offset before the gap). The 5 x 366 day horizon, the epoch-minute scan, the DST-gap hour jump and the repeated-hour skip are kept as in TS.
+- cron: time functions are generic over `jiff::Zoned`; the tz stands in for JS local time. `new Date(y,m,d,h,min)` is emulated by `at` (jiff `compatible` disambiguation): a repeated wall time takes the first occurrence, a time in a spring-forward gap shifts forward by the gap (offset before the gap). The 5 x 366 day horizon, the epoch-minute scan, the DST-gap hour jump and the repeated-hour skip are kept as in TS.
 - Parsing quirks kept: `part.split("/")` uses only the first two pieces (`1/2/3` is `1/2`); `5/15` runs 5..hi; `*/5/2` parses as `*/5`; `1-5/0` and `*/0` are rejected; numbers are f64 like JS `Number` (huge digit strings fail the range check, no overflow); JS `\s`/`trim` whitespace set (includes U+FEFF, excludes U+0085) via `js::is_ws`; `*/1` counts as unrestricted, `*/2` does not; `7` becomes `0`.
 - goal_verdict: the regex `\{[^{}]*"done"[\s\S]*?\}` is a hand-written equivalent (`find_json`, first `{` whose brace-free run holds `"done"`, ending at the first `}` after that run). `\b` is ASCII-word based like JS. `String(reason)` is emulated for null/missing (empty), bool, number (JS `Number#toString`), string, array (`join(",")`, null as empty), object (`[object Object]`).
 - loop_budget: `normalize_budget_str` accepts 0x/0o/0b integers like JS `Number()`. `normalize_budget` takes `f64`; the TS `unknown` coercion is a caller concern except strings, via `normalize_budget_str` (trim, empty is 0, decimal/exponent, 0x/0o/0b).
@@ -126,6 +126,5 @@ Fixture cases using `\ufeff`, `\u0130`, `\u01c4`, `\u212a` in `goal_verdict` pin
 
 ## Dependencies
 
-- `chrono` (std, clock; no default features): local wall-clock arithmetic and `TimeZone` for the DST emulation.
+- `jiff` (std, bundled tzdb; no default features): `Zoned` and `TimeZone` for the DST emulation and named zones in tests. Replaces chrono and chrono-tz (RUSTSEC-2026-0543, RUSTSEC-2026-0555, both unmaintained). MIT OR Unlicense.
 - `serde_json` (feature `float_roundtrip`): a normal dependency (the spec listed it dev-only), because `parse_goal_verdict` needs `JSON.parse`; the feature makes number parsing correctly rounded like JS `Number`.
-- `chrono-tz` (dev only): named zones in DST tests.
