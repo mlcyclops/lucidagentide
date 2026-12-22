@@ -81,6 +81,11 @@ impl Composer {
         self.text = text.into();
     }
 
+    /// The egui id of the text field (focus checks by callers).
+    pub fn field_id(&self) -> Id {
+        Id::unique(&self.opts.id_salt)
+    }
+
     /// Draws the field and button. While `running` (a turn streams) the button is Stop and
     /// Enter does not send. A blank prompt never sends.
     #[expect(
@@ -88,7 +93,7 @@ impl Composer {
         reason = "the shared composer contract other bars code against is `running: bool`"
     )]
     pub fn ui(&mut self, ui: &mut Ui, running: bool) -> Option<ComposerAction> {
-        let id = Id::unique(&self.opts.id_salt);
+        let id = self.field_id();
         // Any non-Shift Enter (plain, Ctrl or Cmd) in the focused field is taken before the field
         // sees it, so only Shift+Enter reaches it as a newline. While a turn runs it does nothing.
         let enter = ui.memory(|m| m.has_focus(id))
