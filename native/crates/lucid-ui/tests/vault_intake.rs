@@ -43,6 +43,8 @@ fn keys(text: &str) -> String {
 fn editor(text: &str) -> String {
     if cfg!(target_os = "macos") {
         text.replace("your text editor", "TextEdit")
+    } else if cfg!(windows) {
+        text.replace("your text editor", "Notepad")
     } else {
         text.to_owned()
     }
