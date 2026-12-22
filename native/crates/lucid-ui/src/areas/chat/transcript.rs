@@ -8,11 +8,22 @@
 //! Each assistant turn caches its parsed markdown with the generation it was parsed at. A token
 //! bumps only the live turn's generation, so settled turns are never parsed or laid out again.
 
-use egui::{Align, Frame, Layout, RichText, ScrollArea, Ui};
+use egui::{Align, Frame, Id, Layout, RichText, ScrollArea, Ui};
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::one_line_label;
 
 use super::events::ChatEvent;
+use super::images::ChatImage;
+use super::judgment::JudgmentReport;
+use super::stall::SlowPending;
+use super::toolfail::ToolFailEntry;
+use super::views::answer::{Part, build_parts, parts_ui};
+use super::views::images::{Download, accept, card_title, images_ui};
+use super::views::judgment::{TurnPhase, judgment_ui, parse_report};
+use super::views::stall::stall_ui;
+use super::views::steps::steps_ui;
+use super::views::subagent::{Delegation, RunView, card_ui};
+use super::views::toolfail::toolfail_ui;
 
 /// The thread hint of an empty conversation (`seedThread` in app.ts).
 pub const EMPTY_TITLE: &str = "Ask the agent anything";
@@ -31,6 +42,44 @@ pub struct ToolStep {
     pub detail: String,
     /// Pass or fail, once settled.
     pub ok: Option<bool>,
+    /// Serialized arguments, if sent.
+    pub input: Option<String>,
+    /// The agent's own intent, if sent.
+    pub intent: Option<String>,
+    /// How long it ran, once `tool-meta` said.
+    pub elapsed_ms: Option<f64>,
+    /// Answer length (bytes) when the call fired; places its chip.
+    pub offset: usize,
+}
+
+impl ToolStep {
+    /// An open call.
+    pub(crate) fn new(
+        id: Option<String>,
+        name: &str,
+        detail: &str,
+        input: Option<String>,
+        intent: Option<String>,
+    ) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            detail: detail.to_owned(),
+            ok: None,
+            input,
+            intent,
+            elapsed_ms: None,
+            offset: 0,
+        }
+    }
+
+    /// The call with its outcome.
+    #[cfg(test)]
+    pub(crate) fn settled(mut self, ok: Option<bool>, elapsed_ms: Option<f64>) -> Self {
+        self.ok = ok;
+        self.elapsed_ms = elapsed_ms;
+        self
+    }
 }
 
 /// What a notice reports.
@@ -49,6 +98,8 @@ pub enum NoticeKind {
     NoResponse,
     /// A send, a stop or the stream failed.
     Error,
+    /// A quiet record (a prompt pushed mid-turn).
+    Note,
 }
 
 /// A line the thread shows outside the answer text.
@@ -81,6 +132,11 @@ pub struct AssistantTurn {
     generation: u64,
     doc: Option<(u64, Doc)>,
     parses: u64,
+    judgments: Vec<JudgmentReport>,
+    /// The provider's silence while live: how long, and the open calls.
+    slow: Option<(f64, Vec<SlowPending>)>,
+    /// The settled answer's sections and chips, built once at settle.
+    parts: Option<Vec<Part>>,
 }
 
 impl AssistantTurn {
@@ -97,6 +153,11 @@ impl AssistantTurn {
     /// Tool calls, in order.
     pub fn tools(&self) -> &[ToolStep] {
         &self.tools
+    }
+
+    /// Judgments reported this turn.
+    pub fn judgments(&self) -> &[JudgmentReport] {
+        &self.judgments
     }
 
     /// Still streaming.
@@ -138,6 +199,17 @@ pub enum Entry {
     Assistant(AssistantTurn),
     /// A notice.
     Notice(Notice),
+    /// Consecutive failed tool calls behind one badge.
+    ToolFails(Vec<ToolFailEntry>),
+    /// Images a tool produced.
+    Images {
+        /// Card title.
+        title: String,
+        /// The valid images.
+        images: Vec<ChatImage>,
+    },
+    /// A delegation card.
+    Delegation(Delegation),
 }
 
 /// The conversation.
@@ -189,7 +261,67 @@ impl Transcript {
     pub fn settle(&mut self) {
         if let Some(Entry::Assistant(t)) = self.live.take().and_then(|i| self.entries.get_mut(i)) {
             t.live = false;
+            t.slow = None;
+            t.parses += 1;
+            t.parts = Some(build_parts(&t.text, &t.tools));
         }
+    }
+
+    /// The delegation cards of the latest turn (the ones `/api/subagents` polling feeds).
+    pub fn has_delegation(&self) -> bool {
+        self.entries
+            .iter()
+            .rev()
+            .take_while(|e| !matches!(e, Entry::User(_)))
+            .any(|e| matches!(e, Entry::Delegation(_)))
+    }
+
+    /// The run states of the latest turn's delegation cards (their own batches only).
+    pub fn delegation_runs(&self) -> Vec<super::subagent::RunState> {
+        let mut out = Vec::new();
+        for e in self.entries.iter().rev() {
+            match e {
+                Entry::User(_) => break,
+                Entry::Delegation(d) => out.extend(
+                    super::subagent::filter_runs_for_batch(&d.runs, &d.batch)
+                        .into_iter()
+                        .map(|r| super::subagent::RunState {
+                            done: r.timed.done,
+                            last_at: r.timed.last_at,
+                        }),
+                ),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Hands the polled runs to every delegation card of the latest turn.
+    pub fn set_runs(&mut self, runs: &[RunView]) {
+        for e in self.entries.iter_mut().rev() {
+            match e {
+                Entry::User(_) => break,
+                Entry::Delegation(d) => d.runs = runs.to_vec(),
+                _ => {}
+            }
+        }
+    }
+
+    fn push_delegation(&mut self, mut d: Delegation) {
+        // The sole-card fallback (P-TASK.5a) holds only while one card exists this turn.
+        let mut others = false;
+        for e in self.entries.iter_mut().rev() {
+            match e {
+                Entry::User(_) => break,
+                Entry::Delegation(o) => {
+                    o.batch.sole_card = false;
+                    others = true;
+                }
+                _ => {}
+            }
+        }
+        d.batch.sole_card = !others;
+        self.entries.push(Entry::Delegation(d));
     }
 
     /// The streaming turn; `None` when no turn runs (a late event then has nowhere to go).
@@ -208,6 +340,7 @@ impl Transcript {
                 if let Some(turn) = self.live_turn() {
                     turn.text.push_str(t);
                     turn.generation += 1;
+                    turn.slow = None;
                 }
             }
             // A snapshot (every attach opens with one) carries the whole answer so far.
@@ -226,44 +359,6 @@ impl Transcript {
                     turn.thinking.push_str(t);
                 }
             }
-            ChatEvent::Tool {
-                id, name, detail, ..
-            } => {
-                if let Some(turn) = self.live_turn() {
-                    turn.tools.push(ToolStep {
-                        id: id.clone(),
-                        name: name.clone(),
-                        detail: detail.clone(),
-                        ok: None,
-                    });
-                }
-            }
-            ChatEvent::ToolMeta { id, name, ok, .. } => {
-                if let Some(step) = self
-                    .live_turn()
-                    .and_then(|t| t.tools.iter_mut().find(|s| s.id.as_deref() == Some(id)))
-                {
-                    step.name.clone_from(name);
-                    step.ok = *ok;
-                }
-            }
-            ChatEvent::Block {
-                tool,
-                reason,
-                quarantined,
-                ..
-            } => {
-                let notice = if *quarantined == Some(false) {
-                    Notice::new(NoticeKind::ToolFailed, format!("{tool} failed: {reason}"))
-                } else {
-                    // app.ts onBlock: `Blocked <b>tool</b> ·` then the reason.
-                    Notice::new(
-                        NoticeKind::Blocked,
-                        format!("Blocked {tool} \u{b7} {reason}"),
-                    )
-                };
-                self.push_notice(notice);
-            }
             // Permission asks and no-response are cards (`approvals`, `turn_end`). A reconnecting
             // connection is only the HUD phase; a failed one also leaves its line here.
             ChatEvent::Connection { state, message } if state == "failed" => {
@@ -281,6 +376,112 @@ impl Transcript {
                 }
                 self.settle();
             }
+            other => self.apply_views(other),
+        }
+    }
+
+    /// The events the step window, stall notice, judgment window, image card and delegation card
+    /// read.
+    fn apply_views(&mut self, event: &ChatEvent) {
+        match event {
+            ChatEvent::Tool {
+                id,
+                name,
+                detail,
+                input,
+                intent,
+            } => {
+                if let Some(turn) = self.live_turn() {
+                    let mut step =
+                        ToolStep::new(id.clone(), name, detail, input.clone(), intent.clone());
+                    step.offset = turn.text.len();
+                    turn.tools.push(step);
+                    turn.slow = None;
+                }
+            }
+            ChatEvent::ToolMeta {
+                id,
+                name,
+                ok,
+                elapsed_ms,
+            } => {
+                if let Some(step) = self
+                    .live_turn()
+                    .and_then(|t| t.tools.iter_mut().find(|s| s.id.as_deref() == Some(id)))
+                {
+                    step.name.clone_from(name);
+                    step.ok = *ok;
+                    step.elapsed_ms = *elapsed_ms;
+                }
+            }
+            ChatEvent::Block {
+                tool,
+                reason,
+                quarantined,
+                command,
+                detail,
+                ..
+            } => {
+                if *quarantined == Some(false) {
+                    // addToolFailure: consecutive failures share the badge of the last entry.
+                    let entry = ToolFailEntry {
+                        tool: tool.clone(),
+                        reason: reason.clone(),
+                        command: command.clone(),
+                        detail: detail.clone(),
+                    };
+                    match self.entries.last_mut() {
+                        Some(Entry::ToolFails(g)) => g.push(entry),
+                        _ => self.entries.push(Entry::ToolFails(vec![entry])),
+                    }
+                } else {
+                    // app.ts onBlock: `Blocked <b>tool</b> ·` then the reason.
+                    self.push_notice(Notice::new(
+                        NoticeKind::Blocked,
+                        format!("Blocked {tool} \u{b7} {reason}"),
+                    ));
+                }
+            }
+            ChatEvent::Slow { waited_ms, pending } => {
+                if let Some(turn) = self.live_turn() {
+                    turn.slow = Some((
+                        *waited_ms,
+                        pending
+                            .iter()
+                            .map(|p| SlowPending {
+                                label: p.label.clone(),
+                                elapsed_ms: p.elapsed_ms,
+                            })
+                            .collect(),
+                    ));
+                }
+            }
+            ChatEvent::Judgment(line) => {
+                if let (Some(r), Some(turn)) = (parse_report(line), self.live_turn()) {
+                    turn.judgments.push(r);
+                }
+            }
+            ChatEvent::ToolImage { images, title, .. } => {
+                let images = accept(images);
+                if self.live.is_some() && !images.is_empty() {
+                    let title = card_title(title.as_deref(), images.len());
+                    self.entries.push(Entry::Images { title, images });
+                }
+            }
+            ChatEvent::Subagent {
+                agent,
+                title,
+                assignments,
+                names,
+                ..
+            } if self.live.is_some() => {
+                self.push_delegation(Delegation::new(
+                    agent.clone(),
+                    title.clone(),
+                    assignments.clone(),
+                    names.clone(),
+                ));
+            }
             _ => {}
         }
     }
@@ -288,37 +489,50 @@ impl Transcript {
     /// Parses every turn whose text changed since its last parse. [`Transcript::ui`] calls it.
     pub fn refresh_layout(&mut self) {
         for e in &mut self.entries {
-            if let Entry::Assistant(t) = e {
+            if let Entry::Assistant(t) = e
+                && t.parts.is_none()
+            {
                 t.doc();
             }
         }
     }
 
-    /// Draws the conversation, newest at the bottom.
-    pub fn ui(&mut self, ui: &mut Ui) {
-        self.ui_with(ui, &mut |_, _| {});
+    /// Draws the conversation, newest at the bottom; returns an image Download pressed this frame.
+    /// `now` is epoch ms (delegation run lengths).
+    pub fn ui(&mut self, ui: &mut Ui, now: f64) -> Option<Download> {
+        self.ui_with(ui, now, &mut |_, _| {})
     }
 
     /// [`Transcript::ui`] with `hook` drawing around each assistant answer and at the tail.
-    pub fn ui_with(&mut self, ui: &mut Ui, hook: &mut dyn FnMut(&mut Ui, Slot<'_>)) {
+    pub fn ui_with(
+        &mut self,
+        ui: &mut Ui,
+        now: f64,
+        hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
+    ) -> Option<Download> {
         if self.entries.is_empty() {
             ui.with_layout(Layout::top_down(Align::Center), |ui| {
                 ui.add_space(ui.available_height() * 0.35);
                 ui.heading(EMPTY_TITLE);
                 one_line_label(ui, EMPTY_DETAIL);
             });
-            return;
+            return None;
         }
+        let mut out = None;
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 for (i, e) in self.entries.iter_mut().enumerate() {
-                    entry_ui(ui, i, e, hook);
+                    let id = Id::unique(("chat-entry", i));
+                    if let Some(d) = entry_ui(ui, i, id, e, now, hook) {
+                        out = Some(d);
+                    }
                     ui.add_space(8.0);
                 }
                 hook(ui, Slot::Tail);
             });
+        out
     }
 }
 
@@ -334,7 +548,14 @@ pub enum Slot<'a> {
     Tail,
 }
 
-fn entry_ui(ui: &mut Ui, i: usize, e: &mut Entry, hook: &mut dyn FnMut(&mut Ui, Slot<'_>)) {
+fn entry_ui(
+    ui: &mut Ui,
+    i: usize,
+    id: Id,
+    e: &mut Entry,
+    now: f64,
+    hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
+) -> Option<Download> {
     match e {
         Entry::User(text) => {
             ui.with_layout(Layout::top_down(Align::Max), |ui| {
@@ -350,15 +571,26 @@ fn entry_ui(ui: &mut Ui, i: usize, e: &mut Entry, hook: &mut dyn FnMut(&mut Ui, 
         }
         Entry::Assistant(t) => {
             hook(ui, Slot::BeforeAnswer(i, t));
-            for step in &t.tools {
-                let mark = match step.ok {
-                    Some(true) => "ok",
-                    Some(false) => "failed",
-                    None => "running",
-                };
-                one_line_label(ui, &format!("{} {} ({mark})", step.name, step.detail));
+            let phase = if t.live {
+                TurnPhase::Live
+            } else {
+                TurnPhase::Settled
+            };
+            judgment_ui(ui, id.with("judgment"), &t.judgments, phase);
+            // APPA-270: chips between prose replace the activity window.
+            let chips_between = t
+                .parts
+                .as_ref()
+                .is_some_and(|p| super::views::answer::chips_between(p));
+            if !chips_between {
+                steps_ui(ui, id.with("steps"), &t.tools);
             }
-            if t.text.is_empty() {
+            if let Some((waited, pending)) = &t.slow {
+                stall_ui(ui, *waited, pending);
+            }
+            if let Some(parts) = &t.parts {
+                parts_ui(ui, id.with("parts"), parts);
+            } else if t.text.is_empty() {
                 if t.live {
                     ui.label(RichText::new("Working").weak());
                 }
@@ -370,7 +602,11 @@ fn entry_ui(ui: &mut Ui, i: usize, e: &mut Entry, hook: &mut dyn FnMut(&mut Ui, 
         Entry::Notice(n) => {
             one_line_label(ui, &n.text);
         }
+        Entry::ToolFails(g) => toolfail_ui(ui, id, g),
+        Entry::Images { title, images } => return images_ui(ui, title, images),
+        Entry::Delegation(d) => card_ui(ui, id, d, now),
     }
+    None
 }
 
 #[cfg(test)]
