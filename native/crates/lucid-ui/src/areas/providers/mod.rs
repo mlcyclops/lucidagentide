@@ -11,6 +11,8 @@ use super::{Area, AreaCtx, AreaId};
 pub mod auth;
 pub mod hub;
 pub mod hub_ui;
+pub mod mcp_catalog;
+pub mod mcp_ui;
 pub mod relogin;
 
 /// The providers area: draws the Provider Hub.
