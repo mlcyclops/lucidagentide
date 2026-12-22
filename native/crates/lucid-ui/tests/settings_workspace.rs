@@ -188,6 +188,16 @@ fn workspace_recent_chip_opens_and_x_removes() {
     );
 }
 
+#[test]
+fn workspace_token_save_fails_closed_without_a_vault() {
+    let mut h = open("workspace", engine());
+    click(&mut h, "Save");
+    assert_eq!(toasts(&h)[0].0, "Enter a token");
+    typ(&mut h, "Git access token", "ghp_X");
+    click(&mut h, "Save");
+    assert_eq!(toasts(&h)[0].0, "Vault is desktop-only");
+}
+
 // ---------------------------------------------------------------- Profile
 
 #[test]

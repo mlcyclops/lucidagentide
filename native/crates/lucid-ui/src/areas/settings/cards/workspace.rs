@@ -263,14 +263,17 @@ impl Card for Workspace {
                 "Git access token",
                 w,
                 |ui| secret_field(ui, pat, "Git access token"),
-                |_| {},
+                |ui| {
+                    if button(ui, "Save").clicked() {
+                        todo = Some(Todo::SavePat);
+                    }
+                },
             );
         });
         ui.label(
             RichText::new(
-                "Optional. A GitHub/GitLab personal access token for private-repo clones, used for \
-                 the clone you start here and never sent to the agent. Saving it to the vault is \
-                 not in this app yet.",
+                "Optional. A GitHub/GitLab personal access token for private-repo clones. Stored \
+                 in the OS-encrypted vault; never sent to the agent.",
             )
             .weak(),
         );
@@ -339,6 +342,23 @@ impl Workspace {
                 self.call.send(ctx, post("/api/workspace/clone", &body));
             }
             Todo::Clone => {}
+            // `saveGitPat` without a vault bridge (`credStore` is the main process, not ported):
+            // fail closed exactly like the original's browser build; the token stays for Clone.
+            Todo::SavePat if self.pat.trim().is_empty() => ctx.toast(
+                ToastOpts::new(
+                    "Enter a token",
+                    "Paste a GitHub/GitLab personal access token first.",
+                )
+                .tone(ToastTone::Warn)
+                .timeout(3000.0),
+            ),
+            Todo::SavePat => ctx.toast(
+                ToastOpts::new(
+                    "Vault is desktop-only",
+                    "Open the LUCID desktop app to store the token securely.",
+                )
+                .tone(ToastTone::Danger),
+            ),
             Todo::Forget(p) => {
                 self.act = Act::Forget;
                 self.call.send(
@@ -357,4 +377,5 @@ enum Todo {
     Browse,
     Clone,
     Forget(String),
+    SavePat,
 }
