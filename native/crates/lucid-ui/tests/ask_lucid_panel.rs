@@ -273,10 +273,7 @@ fn ask_is_disabled_while_busy_and_error_lands() {
     ask(&mut h, "Is anything waiting on me?");
     assert!(ask_button_disabled(&h));
     assert!(h.state().panel.is_working());
-    assert!(has(
-        &h,
-        "Reading the fleet and the knowledge graph"
-    ));
+    assert!(has(&h, "Reading the fleet and the knowledge graph"));
     // A second Enter while busy does not post again.
     ask(&mut h, "again");
     assert_eq!(h.state().engine.bodies().len(), 1);

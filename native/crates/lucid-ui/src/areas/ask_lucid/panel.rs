@@ -80,6 +80,8 @@ pub struct AskLucid {
     /// The model the phases named, without its provider prefix.
     model: String,
     shown: bool,
+    /// The question field takes the focus the next time the panel is drawn (set by `open`).
+    focus_pending: bool,
     unread: bool,
     close_requested: bool,
     /// The dock window around the panel (`window.rs`).
@@ -104,6 +106,7 @@ impl AskLucid {
             phase: String::new(),
             model: String::new(),
             shown: true,
+            focus_pending: false,
             unread: false,
             close_requested: false,
             window: super::window::DockWindow::default(),
@@ -113,6 +116,7 @@ impl AskLucid {
     /// The panel came up: clears the unread flag.
     pub fn open(&mut self) {
         self.shown = true;
+        self.focus_pending = true;
         self.unread = false;
     }
 
@@ -318,6 +322,10 @@ impl AskLucid {
                             );
                             ui.ctx()
                                 .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
+                            // Electron focuses the field each time the panel is shown.
+                            if std::mem::take(&mut self.focus_pending) {
+                                resp.request_focus();
+                            }
                         });
                     if enter {
                         to_send = Some((self.input.clone(), Ask::Question));

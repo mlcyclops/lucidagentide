@@ -171,6 +171,11 @@ fn center(h: &Harness<'_, App>, role: Role, label: &str) -> Pos2 {
 
 /// A primary-button drag from `from` to `to` in a few moves.
 fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
+    drag_with(h, PointerButton::Primary, from, to);
+}
+
+/// A drag with `button` from `from` to `to` in a few moves.
+fn drag_with(h: &mut Harness<'_, App>, button: PointerButton, from: Pos2, to: Pos2) {
     let ev = |h: &mut Harness<'_, App>, e: Event| {
         h.input_mut().events.push(e);
         h.run();
@@ -180,7 +185,7 @@ fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
         h,
         Event::PointerButton {
             pos: from,
-            button: PointerButton::Primary,
+            button,
             pressed: true,
             modifiers: Modifiers::NONE,
         },
@@ -192,7 +197,7 @@ fn drag(h: &mut Harness<'_, App>, from: Pos2, to: Pos2) {
         h,
         Event::PointerButton {
             pos: to,
-            button: PointerButton::Primary,
+            button,
             pressed: false,
             modifiers: Modifiers::NONE,
         },
@@ -361,6 +366,58 @@ fn edge_drag_resizes_a_right_dock() {
         state(&h).w
     );
     assert!(stored(&h).is_some(), "persisted on release");
+}
+
+#[test]
+fn a_right_button_drag_does_not_move_or_resize() {
+    let mut h = harness(Fake::answering("answered"));
+    let before = state(&h);
+    let at = center(&h, Role::Splitter, "Resize Ask Lucid");
+    drag_with(
+        &mut h,
+        PointerButton::Secondary,
+        at,
+        at - Vec2::new(100.0, 0.0),
+    );
+    let at = center(&h, Role::Image, "Lucid: idle");
+    drag_with(
+        &mut h,
+        PointerButton::Secondary,
+        at,
+        at - Vec2::new(300.0, -100.0),
+    );
+    assert_eq!(state(&h), before);
+}
+
+#[test]
+fn opening_focuses_the_question_field() {
+    let mut h = harness(Fake::answering("answered"));
+    toggle_key(&mut h);
+    toggle_key(&mut h);
+    assert!(
+        h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+            .is_focused(),
+        "Ctrl+Shift+L puts the cursor in the field"
+    );
+}
+
+#[test]
+fn resizing_the_window_while_closed_keeps_the_dock_size() {
+    let mut h = harness(Fake::answering("answered"));
+    let at = center(&h, Role::Splitter, "Resize Ask Lucid");
+    drag(&mut h, at, at - Vec2::new(100.0, 0.0));
+    let before = state(&h);
+    toggle_key(&mut h);
+    h.set_size(NARROW);
+    h.run();
+    h.set_size(WIDE);
+    h.run();
+    toggle_key(&mut h);
+    assert_eq!(
+        state(&h),
+        before,
+        "a closed dock is not fitted to the window"
+    );
 }
 
 #[test]
