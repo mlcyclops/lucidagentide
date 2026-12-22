@@ -12,8 +12,8 @@
 use std::time::Duration;
 
 use egui::{
-    Align, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modifiers, Pos2, Rect, Response,
-    Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modifiers, PointerButton, Pos2,
+    Rect, Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::widgets::{button, tooltip};
 
@@ -360,7 +360,8 @@ impl DockWindow {
         let Some(p) = resp.interact_pointer_pos() else {
             return;
         };
-        if resp.drag_started() {
+        // Only the primary button moves or resizes (`dragged_by`); a right drag does nothing.
+        if resp.drag_started_by(PointerButton::Primary) {
             let s = *self.state_mut();
             // egui starts a drag only past its threshold; measure from where the button went down.
             let start = resp.ctx.input(|i| i.pointer.press_origin()).unwrap_or(p);
@@ -374,7 +375,7 @@ impl DockWindow {
             });
         }
         let Some(mut d) = self.drag else { return };
-        if resp.drag_stopped() {
+        if resp.drag_stopped_by(PointerButton::Primary) {
             self.drag = None;
             match (d.kind, d.zone) {
                 (DragKind::Move, Some(SnapEdge::Right)) => self.set_mode(DockMode::Right),
@@ -384,7 +385,7 @@ impl DockWindow {
             }
             return;
         }
-        if !resp.dragged() {
+        if !resp.dragged_by(PointerButton::Primary) {
             return;
         }
         let vp = self.vp;
@@ -502,9 +503,11 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
 
     // The area is the viewport: it fills its rect even with only the pill on it.
     ui.expand_to_include_rect(full);
-    let rect = p.window.lay_out();
     let shown = p.window.open && !p.dock_minimized();
     if shown {
+        // Fitted to the viewport only while shown, as `dock.ts` does: a closed dock keeps its
+        // placement through window resizes.
+        let rect = p.window.lay_out();
         window_ui(p, ui, ctx, rect, &color);
     } else if p.window.open {
         pill_ui(p, ui, now, &color);
@@ -957,7 +960,7 @@ pub(super) fn head(
     let r = p.window.lay_out();
     let kind = p.window.drag.map_or(kind, |d| d.kind);
     p.window.on_drag(kind, &drag, r);
-    if drag.dragged() {
+    if drag.dragged_by(PointerButton::Primary) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
     match hit {
