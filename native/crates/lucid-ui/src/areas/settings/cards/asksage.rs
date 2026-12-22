@@ -7,8 +7,6 @@
 //! helpers the Models cards share: the engine reply unwrap, the note paragraph and the provider
 //! key row (`provCard`'s key part).
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use egui::{Color32, ComboBox, RichText, Ui};
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
@@ -60,14 +58,16 @@ pub(super) fn lockdown_refusal(
     })
 }
 
-/// Bumped when a gateway key save or clear lands, so the quota strip (its own card) reads the
-/// gateway config and tokens again, as `app.ts:20634` `loadConfig()` + `loadAsksage()` do.
-/// ponytail: a process-wide counter; a shared card state in the contract would replace it.
-pub(super) static ASKSAGE_KEY_GEN: AtomicU64 = AtomicU64::new(0);
+/// Bumped (in the egui context's temp data, so per Settings area) when a gateway key save or
+/// clear lands, so the quota strip (its own card) reads the gateway config and tokens again, as
+/// `app.ts:20634` `loadConfig()` + `loadAsksage()` do.
+fn key_gen_id() -> egui::Id {
+    egui::Id::unique("lucid-settings-asksage-key-gen")
+}
 
-/// The current [`ASKSAGE_KEY_GEN`].
-pub(super) fn asksage_key_gen() -> u64 {
-    ASKSAGE_KEY_GEN.load(Ordering::Relaxed)
+/// The current key generation.
+pub(super) fn asksage_key_gen(ctx: &egui::Context) -> u64 {
+    ctx.data(|d| d.get_temp::<u64>(key_gen_id())).unwrap_or(0)
 }
 
 /// Width every text field and select in the Models cards shares (stacked fields line up).
@@ -572,7 +572,8 @@ impl Card for AskSage {
             self.cfg.reload(ctx);
             self.datasets = Fetch::new("/api/asksage/datasets");
             self.personas = Fetch::new("/api/asksage/personas");
-            ASKSAGE_KEY_GEN.fetch_add(1, Ordering::Relaxed);
+            ui.ctx()
+                .data_mut(|d| *d.get_temp_mut_or_default::<u64>(key_gen_id()) += 1);
         }
         let Some(a) = ready(ui, self.cfg.poll(ctx)).cloned() else {
             return;

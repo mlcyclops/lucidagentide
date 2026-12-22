@@ -23,7 +23,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Quota {
         cfg: Fetch::new("/api/asksage"),
         tokens: Fetch::new("/api/asksage/tokens"),
-        seen: asksage_key_gen(),
+        seen: 0,
     })
 }
 
@@ -66,17 +66,18 @@ pub(super) fn quota_color(pct: f64) -> &'static str {
 }
 
 impl Card for Quota {
-    fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
-        let g = asksage_key_gen();
+    // Always "shown": the strip has no header, and `ui` draws nothing until the gateway is
+    // configured. The check lives in `ui` because the key generation is in the egui context.
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        let g = asksage_key_gen(ui.ctx());
         if g != self.seen {
             self.seen = g;
             self.cfg.reload(ctx);
             self.tokens = Fetch::new("/api/asksage/tokens");
         }
-        ready_data(self.cfg.poll(ctx)).is_some_and(|a| b(a, "configured"))
-    }
-
-    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        if !ready_data(self.cfg.poll(ctx)).is_some_and(|a| b(a, "configured")) {
+            return;
+        }
         let load = self.tokens.poll(ctx);
         if let Load::Failed(_) = load {
             ready(ui, load);
