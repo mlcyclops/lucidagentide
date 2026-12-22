@@ -117,6 +117,13 @@ fn quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected() {
     );
     // Acme Wiki has no docs page: not offered, no Connect.
     assert!(shows(&h, "Not offered: its endpoint or docs page"));
+    assert_eq!(h.query_all_by_label("Connected").count(), 0);
+    // The list the engine returns once the POST saved the server (the fake answers synchronously).
+    h.state_mut().engine.routes.push((
+        Method::Get,
+        "/api/mcp".to_owned(),
+        Ok(r#"{"ok":true,"data":[{"id":"mcp-9","name":"Acme Docs","transport":"http","url":"https://docs.acme.example/mcp","enabled":true,"hasToken":false}]}"#.to_owned()),
+    ));
     let connect: Vec<_> = h
         .query_all_by_role_and_label(Role::Button, "Connect")
         .collect();
@@ -134,6 +141,17 @@ fn quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected() {
     assert_eq!(t.len(), 1);
     assert_eq!(t[0].title, "Acme Docs added");
     assert!(t[0].desc.contains("/mcp reauth"));
+    assert_eq!(h.query_all_by_label("Connected").count(), 1);
+    assert_eq!(
+        h.query_all_by_role_and_label(Role::Button, "Manage")
+            .count(),
+        1
+    );
+    assert_eq!(
+        h.query_all_by_role_and_label(Role::Button, "Connect")
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -233,6 +251,10 @@ fn mcp_rows_show_badges_and_toggle_and_remove() {
     run(&mut h);
     assert!(shows(&h, "Linear"));
     assert!(shows(&h, "token ••9f3e"));
+    assert_eq!(h.query_all_by_label("http").count(), 1, "transport badge");
+    assert_eq!(h.query_all_by_label("sse").count(), 1, "transport badge");
+    assert_eq!(h.query_all_by_label("on").count(), 1, "Linear is on");
+    assert_eq!(h.query_all_by_label("off").count(), 1, "Copilot is off");
     assert!(shows(&h, "https://mcp.linear.app/mcp"));
     assert!(shows(
         &h,
