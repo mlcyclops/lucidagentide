@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use egui::{Frame, Key, Label, Margin, RichText, Ui, vec2};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{button, text_field};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field};
 use serde_json::{Value as Json, json};
 
-use super::takeover::folder_key;
+use super::super::agents::norm_folder;
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `FOLD_POLL_MS`.
@@ -215,6 +215,17 @@ pub fn done_text(mode: FolderMode, rewrite: bool, v: &Json) -> (String, Vec<Stri
     (text, warn)
 }
 
+/// Whether the engine took a Stop (`agentFolderCancel` answering `cancelled: true`).
+fn cancel_taken(body: &str) -> bool {
+    serde_json::from_str::<Json>(body)
+        .is_ok_and(|v| v.pointer("/data/cancelled").and_then(Json::as_bool) == Some(true))
+}
+
+/// A result line as a toast: its first sentence, then the rest.
+fn headline(text: &str) -> (&str, &str) {
+    text.split_once(". ").unwrap_or((text, ""))
+}
+
 /// Replies that landed since the last frame.
 #[derive(Debug, Default)]
 struct Inbox {
@@ -223,6 +234,8 @@ struct Inbox {
     /// The latest progress list.
     progress: Option<Vec<Json>>,
     progress_pending: bool,
+    /// Stop was not taken: the request failed or the engine had nothing to stop.
+    cancel_failed: bool,
 }
 
 fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
@@ -254,7 +267,8 @@ enum Stage {
     Idle,
     /// A Move asks "Remove old folder?" first.
     Confirm,
-    /// A change runs; Stop shows while the engine can still stop it, disabled once pressed.
+    /// A change runs; Stop shows while the engine can still stop it, disabled once pressed unless
+    /// the engine did not take it.
     Running { cancellable: bool, cancelling: bool },
 }
 
@@ -307,6 +321,48 @@ impl FolderForm {
     pub fn set(&mut self, mode: FolderMode, to: impl Into<String>) {
         self.mode = mode;
         self.to = to.into();
+    }
+
+    /// A change runs: the host keeps the form until the answer landed, on screen or not.
+    pub(in crate::areas::fleet) fn is_running(&self) -> bool {
+        matches!(self.stage, Stage::Running { .. })
+    }
+
+    /// Lands the answer of a form that is not on screen; `Changed` once, else `Open`.
+    pub(in crate::areas::fleet) fn settle(&mut self) -> FolderOutcome {
+        self.land();
+        self.take_changed().unwrap_or(FolderOutcome::Open)
+    }
+
+    /// Tells the landed result by toast, as `runFold` does once the user has moved on.
+    pub(in crate::areas::fleet) fn toast(&self, ctx: &AreaCtx<'_>) {
+        let Some((text, good)) = &self.msg else {
+            return;
+        };
+        let result = if *good {
+            let (title, desc) = headline(text);
+            ToastOpts::new(format!("{}: {title}", self.name), desc).tone(ToastTone::Info)
+        } else {
+            ToastOpts::new("The Agent's folder did not change", text).tone(ToastTone::Warn)
+        };
+        ctx.toast(result.timeout(8000.0));
+        for w in &self.warn {
+            let (title, desc) = headline(w);
+            ctx.toast(
+                ToastOpts::new(title, desc)
+                    .tone(ToastTone::Warn)
+                    .timeout(12_000.0),
+            );
+        }
+    }
+
+    /// The finished change, handed to the host once.
+    fn take_changed(&mut self) -> Option<FolderOutcome> {
+        let path = self.changed.take()?;
+        Some(FolderOutcome::Changed {
+            path,
+            mode: self.mode,
+        })
     }
 
     fn start(&mut self, ctx: &AreaCtx<'_>, ui: &Ui) {
@@ -394,12 +450,17 @@ impl FolderForm {
 
     fn land(&mut self) {
         let mut i = lock(&self.inbox);
+        if std::mem::take(&mut i.cancel_failed)
+            && let Stage::Running { cancelling, .. } = &mut self.stage
+        {
+            *cancelling = false;
+        }
         if let Some(list) = i.progress.take()
             && matches!(self.stage, Stage::Running { .. })
             && let Some(p) = list.iter().find(|p| {
                 p.get("from")
                     .and_then(Json::as_str)
-                    .is_some_and(|f| folder_key(f) == folder_key(&self.from))
+                    .is_some_and(|f| norm_folder(f) == norm_folder(&self.from))
             })
         {
             if let Some(t) = progress_text(p) {
@@ -436,13 +497,16 @@ impl FolderForm {
 
     /// Draws the form; Esc and Back close it (not while a change runs: the engine finishes it).
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> FolderOutcome {
+        // Esc pressed while the change still ran does not close the form on a result that lands
+        // this frame: the host has to hear of it first.
+        let was_running = self.is_running();
         self.land();
         let now = ui.input(|i| i.time);
-        let running = matches!(self.stage, Stage::Running { .. });
+        let running = self.is_running();
         if running {
             self.poll(ctx, ui, now);
         }
-        if !running && ui.input(|i| i.key_pressed(Key::Escape)) {
+        if !was_running && ui.input(|i| i.key_pressed(Key::Escape)) {
             if self.stage == Stage::Confirm {
                 self.stage = Stage::Idle;
             } else {
@@ -467,11 +531,8 @@ impl FolderForm {
                 ui.add(Label::new(head).selectable(false));
                 ui.add_enabled_ui(!running, |ui| self.fields(ui, p));
                 let mut out = ui.horizontal(|ui| self.actions(ui, ctx)).inner;
-                if let Some(path) = self.changed.take() {
-                    out = FolderOutcome::Changed {
-                        path,
-                        mode: self.mode,
-                    };
+                if let Some(done) = self.take_changed() {
+                    out = done;
                 }
                 if let Some((m, good)) = &self.msg {
                     let c = if *good { col("txt-2") } else { col("red-txt") };
@@ -545,9 +606,16 @@ impl FolderForm {
                         cancelling: true,
                     };
                     let body = json!({ "from": self.from }).to_string();
+                    let inbox = Arc::clone(&self.inbox);
+                    let egui_ctx = ui.ctx().clone();
                     ctx.engine().call(
                         EngineCall::post("/api/agents/folder/cancel", body),
-                        Box::new(|_| {}),
+                        Box::new(move |r| {
+                            if !r.is_ok_and(|b| cancel_taken(&b)) {
+                                lock(&inbox).cancel_failed = true;
+                                egui_ctx.request_repaint();
+                            }
+                        }),
                     );
                 }
             }
