@@ -4,10 +4,14 @@
 //! The pure card geometry of the Fleet grid (port of `desktop/renderer/lane_layout.ts`): card
 //! sizes and drags, drag-to-snap order, and the board layout presets (Side by side, Grid of four,
 //! Focus one; Free is the per-card size). Every entry point treats NaN and infinities as "unknown"
-//! the way the TS `num()` does. `loadLayout`/`saveLayout` (localStorage) and `resizeShape` (the
-//! floating dock's edges) are not ported: the area has no store and fills the main area.
+//! the way the TS `num()` does. [`load_layout`]/[`save_layout`] are the `lucid.fleetLayout.v1`
+//! payload; the caller owns the store, as with `model::groups`. `resizeShape` (the floating
+//! dock's edges) is not ported: the area fills the main area.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+use serde_json::Value as Json;
 
 /// `CARD_COL_W`: the default card width.
 pub(crate) const CARD_DEF_W: f64 = 300.0;
@@ -267,6 +271,133 @@ fn fit_weight(w: FitWeight) -> Option<FitWeight> {
     let (fw, fh) = (clamp_weight(w.fw), clamp_weight(w.fh));
     let equal = |v: f64| v.total_cmp(&1.0).is_eq();
     (!(equal(fw) && equal(fh))).then_some(FitWeight { fw, fh })
+}
+
+/// `Number(v)` for a JSON value (`undefined` is `None`). Arrays and objects read as NaN.
+fn js_number(v: Option<&Json>) -> f64 {
+    match v {
+        Some(Json::Null) => 0.0,
+        Some(Json::Bool(b)) => f64::from(u8::from(*b)),
+        Some(Json::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Some(Json::String(t)) => {
+            let t = t.trim();
+            if t.is_empty() {
+                0.0
+            } else {
+                t.parse().unwrap_or(f64::NAN)
+            }
+        }
+        _ => f64::NAN,
+    }
+}
+
+/// `fitWeight` over a stored value: a clamped share, or `None` when unreadable or equal.
+fn fit_weight_json(v: Option<&Json>) -> Option<FitWeight> {
+    let o = v?.as_object()?;
+    fit_weight(FitWeight {
+        fw: js_number(o.get("fw")),
+        fh: js_number(o.get("fh")),
+    })
+}
+
+/// `loadLayout`: a corrupt or absent payload is an EMPTY layout, never an error. An `order` that
+/// is not a clean string array discards everything; an unreadable size is dropped; a legacy
+/// `cols` span migrates to px; a malformed `fit` loses only the shares.
+pub(crate) fn load_layout(raw: Option<&str>) -> LaneLayout {
+    let parsed: Option<Json> = raw
+        .filter(|r| !r.is_empty())
+        .and_then(|r| serde_json::from_str(r).ok());
+    let Some(p) = parsed.as_ref().and_then(Json::as_object) else {
+        return LaneLayout::default();
+    };
+    let Some(list) = p.get("order").and_then(Json::as_array) else {
+        return LaneLayout::default();
+    };
+    let mut order: Vec<String> = Vec::new();
+    for id in list {
+        match id.as_str() {
+            Some(s) if !s.is_empty() => {
+                if !order.iter().any(|o| o == s) {
+                    order.push(s.to_owned());
+                }
+            }
+            _ => return LaneLayout::default(),
+        }
+    }
+    let mut size = HashMap::new();
+    match p.get("size") {
+        None | Some(Json::Null) => {}
+        Some(Json::Object(bag)) => {
+            for id in &order {
+                let Some(cell) = bag.get(id).and_then(Json::as_object) else {
+                    continue;
+                };
+                let h = js_number(cell.get("h"));
+                let w = js_number(cell.get("w"));
+                let cols = js_number(cell.get("cols"));
+                let w = if w.is_finite() {
+                    w
+                } else if cols.is_finite() {
+                    cols * CARD_DEF_W + (cols - 1.0).max(0.0) * CARD_GAP
+                } else {
+                    f64::NAN
+                };
+                if h.is_finite() && w.is_finite() {
+                    size.insert(id.clone(), clamp_size(CardSize { w, h }, CARD_MAX_W));
+                }
+            }
+        }
+        Some(_) => return LaneLayout::default(),
+    }
+    let bag = p.get("fit").and_then(Json::as_object);
+    let fit = order
+        .iter()
+        .filter_map(|id| Some((id.clone(), fit_weight_json(bag?.get(id))?)))
+        .collect();
+    LaneLayout { order, size, fit }
+}
+
+/// `saveLayout`: duplicates dropped, sizes clamped, keys in `order` sequence and only non-equal
+/// shares written, so an unchanged layout always serializes to the same bytes.
+pub(crate) fn save_layout(l: &LaneLayout) -> String {
+    let q = |s: &str| Json::from(s).to_string();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let order: Vec<&str> = l
+        .order
+        .iter()
+        .map(String::as_str)
+        .filter(|id| !id.is_empty() && seen.insert(id))
+        .collect();
+    let ids: Vec<String> = order.iter().map(|id| q(id)).collect();
+    let mut out = format!("{{\"order\":[{}],\"size\":{{", ids.join(","));
+    let mut first = true;
+    for (id, key) in order.iter().zip(&ids) {
+        if let Some(s) = l.size.get(*id) {
+            let c = clamp_size(*s, CARD_MAX_W);
+            let _ = write!(
+                out,
+                "{}{key}:{{\"w\":{},\"h\":{}}}",
+                if first { "" } else { "," },
+                c.w,
+                c.h
+            );
+            first = false;
+        }
+    }
+    out.push('}');
+    let fits: Vec<String> = order
+        .iter()
+        .zip(&ids)
+        .filter_map(|(id, key)| {
+            let w = fit_weight(*l.fit.get(*id)?)?;
+            Some(format!("{key}:{{\"fw\":{},\"fh\":{}}}", w.fw, w.fh))
+        })
+        .collect();
+    if !fits.is_empty() {
+        let _ = write!(out, ",\"fit\":{{{}}}", fits.join(","));
+    }
+    out.push('}');
+    out
 }
 
 /// `FitGrid`: the equal tile shape; `scroll` when even that could not fit at `FIT_MIN_*`.
@@ -803,6 +934,154 @@ mod tests {
         assert_eq!(
             r.fit,
             HashMap::from([("a".into(), FitWeight { fw: 2.0, fh: 1.0 })])
+        );
+    }
+
+    #[test]
+    fn load_layout_corrupt_is_empty() {
+        let raws = [
+            None,
+            Some(""),
+            Some("not json"),
+            Some("{}"),
+            Some(r#"{"order":"nope"}"#),
+            Some(r#"{"order":[1,2]}"#),
+            Some("null"),
+            Some("[]"),
+            Some("7"),
+            Some(r#"{"order":["a"],"size":7}"#),
+            Some(r#"{"order":["a",""]}"#),
+        ];
+        for raw in raws {
+            assert_eq!(load_layout(raw), LaneLayout::default(), "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn save_load_round_trip_and_canonical() {
+        let l = LaneLayout {
+            order: v(&["lane-1", "lane-2"]),
+            size: HashMap::from([
+                ("lane-1".into(), CardSize { w: 610.0, h: 320.0 }),
+                ("lane-2".into(), CardSize { w: 300.0, h: 150.0 }),
+            ]),
+            fit: none(),
+        };
+        let raw = save_layout(&l);
+        assert_eq!(load_layout(Some(&raw)), l);
+        assert_eq!(save_layout(&load_layout(Some(&raw))), raw);
+        let one = |w, h| LaneLayout {
+            order: v(&["a"]),
+            size: HashMap::from([("a".into(), CardSize { w, h })]),
+            fit: none(),
+        };
+        let dup = LaneLayout {
+            order: v(&["a", "a"]),
+            ..one(610.0, 300.0)
+        };
+        assert_eq!(save_layout(&dup), save_layout(&one(610.0, 300.0)));
+        assert_eq!(
+            save_layout(&one(99999.0, 1.0)),
+            r#"{"order":["a"],"size":{"a":{"w":2400,"h":150}}}"#
+        );
+    }
+
+    #[test]
+    fn load_layout_clamps_drops_and_migrates() {
+        let sz = |raw: &str, id: &str| load_layout(Some(raw)).size.get(id).copied();
+        let s = |w, h| Some(CardSize { w, h });
+        assert_eq!(
+            sz(r#"{"order":["a"],"size":{"a":{"w":99999,"h":99999}}}"#, "a"),
+            s(CARD_MAX_W, CARD_MAX_H)
+        );
+        let r = load_layout(Some(
+            r#"{"order":["a","b"],"size":{"a":{"w":"x","h":null},"b":{"w":610,"h":300}}}"#,
+        ));
+        assert_eq!(r.order, v(&["a", "b"]));
+        assert_eq!(
+            (r.size.get("a"), r.size.get("b").copied()),
+            (None, s(610.0, 300.0))
+        );
+        let r = load_layout(Some(
+            r#"{"order":["a"],"size":{"a":{"w":300,"h":200},"ghost":{"w":610,"h":300}}}"#,
+        ));
+        assert_eq!(r.size.len(), 1);
+        let raw = r#"{"order":["a","b","c"],"size":{"a":{"cols":2,"h":320},"b":{"cols":1,"h":150},"c":{"cols":3,"h":400}}}"#;
+        assert_eq!(sz(raw, "a"), s(610.0, 320.0));
+        assert_eq!(sz(raw, "b"), s(300.0, 150.0));
+        assert_eq!(sz(raw, "c"), s(920.0, 400.0));
+        assert_eq!(
+            sz(
+                r#"{"order":["a"],"size":{"a":{"w":480,"cols":6,"h":300}}}"#,
+                "a"
+            ),
+            s(480.0, 300.0)
+        );
+        assert_eq!(
+            sz(
+                r#"{"order":["a"],"size":{"a":{"cols":"wide","h":300}}}"#,
+                "a"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn layout_fit_persistence() {
+        assert!(
+            load_layout(Some(r#"{"order":["a"],"size":{"a":{"w":610,"h":300}}}"#))
+                .fit
+                .is_empty()
+        );
+        let bare = LaneLayout {
+            order: v(&["a"]),
+            ..LaneLayout::default()
+        };
+        assert_eq!(save_layout(&bare), r#"{"order":["a"],"size":{}}"#);
+        let eq = LaneLayout {
+            fit: HashMap::from([("a".into(), FitWeight { fw: 1.0, fh: 1.0 })]),
+            ..bare
+        };
+        assert_eq!(save_layout(&eq), r#"{"order":["a"],"size":{}}"#);
+        let l = load_layout(Some(
+            r#"{"order":["a"],"size":{"a":{"w":610,"h":300}},"autofit":false}"#,
+        ));
+        assert_eq!(
+            save_layout(&l),
+            r#"{"order":["a"],"size":{"a":{"w":610,"h":300}}}"#
+        );
+        let l = LaneLayout {
+            order: v(&["a", "b"]),
+            size: HashMap::new(),
+            fit: HashMap::from([
+                ("a".into(), FitWeight { fw: 1.5, fh: 0.75 }),
+                ("b".into(), FitWeight { fw: 1.0, fh: 1.0 }),
+            ]),
+        };
+        let raw = save_layout(&l);
+        assert_eq!(
+            load_layout(Some(&raw)).fit,
+            HashMap::from([("a".into(), FitWeight { fw: 1.5, fh: 0.75 })])
+        );
+        assert_eq!(save_layout(&load_layout(Some(&raw))), raw);
+        let fit = |raw: &str| load_layout(Some(raw)).fit;
+        assert_eq!(
+            fit(r#"{"order":["a"],"size":{},"fit":{"a":{"fw":999,"fh":1}}}"#),
+            HashMap::from([(
+                "a".into(),
+                FitWeight {
+                    fw: FIT_WEIGHT_MAX,
+                    fh: 1.0
+                }
+            )])
+        );
+        assert!(fit(r#"{"order":["a"],"size":{},"fit":{"a":{"fw":"x","fh":-2}}}"#).is_empty());
+        let junk = load_layout(Some(
+            r#"{"order":["a"],"size":{"a":{"w":610,"h":300}},"fit":7}"#,
+        ));
+        assert_eq!(
+            (junk.order.len(), junk.size.len(), junk.fit.len()),
+            (1, 1, 0)
         );
     }
 

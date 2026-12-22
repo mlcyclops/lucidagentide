@@ -11,6 +11,13 @@
 //! answer then replaces. A refused change toasts and reads the boards back on the next poll.
 //! Window drag and resize of the floating dock are the shell's: here the area fills the main area.
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "load_layout/save_layout: no layout store in the area yet"
+    )
+)]
 mod layout;
 mod ui;
 
