@@ -1664,7 +1664,8 @@ mod golden {
     #[test]
     fn matches_the_ts_rules() {
         let tsv = include_str!("../../../../../../fixtures/lucid-ui/fleet/builder/golden.tsv");
-        let now = super::schedule::days_from_civil(2026, 11, 23) * 86_400_000 + 10 * 3_600_000;
+        let now =
+            super::super::sched::cron::days_from_civil(2026, 11, 23) * 86_400_000 + 10 * 3_600_000;
         let ids: Vec<ModelOption> = tsv
             .lines()
             .filter_map(|l| l.strip_prefix("tier\t"))

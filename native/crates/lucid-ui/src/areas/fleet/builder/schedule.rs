@@ -1,14 +1,21 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! "Schedule this Agent" as pure rules (`desktop/renderer/agent_schedule.ts`) and the slice of
-//! `desktop/cron.ts` they need (`parseCron`, `nextFireFrom`).
+//! "Schedule this Agent" as pure rules (`desktop/renderer/agent_schedule.ts`) over the fleet's
+//! one `desktop/cron.ts` port, [`super::super::sched::cron`].
 //!
 //! Every instant here is *wall* milliseconds: epoch ms on the local clock face. The crate has no
 //! time zone source, so the area feeds UTC (see `PORTING` notes in the report); the cron the form
 //! writes is clock-face text either way, and the engine reads it in its own zone.
 
 use serde_json::Value;
+
+use super::super::sched::cron::{
+    FixedZone, civil_from_days, days_from_civil, next_fire, parse_cron, wall,
+};
+
+/// The area feeds UTC wall milliseconds (see the module doc).
+const UTC: FixedZone = FixedZone(0);
 
 /// One of the five repeats (`Repeat`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,54 +73,6 @@ pub(crate) struct Cron {
     pub cron: String,
     /// `once: true` on the job.
     pub once: bool,
-}
-
-/// Days since 1970-01-01 of a civil date (Howard Hinnant's `days_from_civil`).
-pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
-}
-
-/// The civil date of a day number: (year, month 1..12, day 1..31).
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-
-/// A wall instant split into its clock face.
-#[derive(Debug, Clone, Copy)]
-struct Wall {
-    day: i64,
-    month: i64,
-    dom: i64,
-    dow: i64,
-    hour: i64,
-    minute: i64,
-}
-
-fn wall(ms: i64) -> Wall {
-    let day = ms.div_euclid(DAY);
-    let (_, month, dom) = civil_from_days(day);
-    let rest = ms.rem_euclid(DAY) / 60_000;
-    Wall {
-        day,
-        month,
-        dom,
-        dow: (day + 4).rem_euclid(7),
-        hour: rest / 60,
-        minute: rest % 60,
-    }
 }
 
 /// Two ASCII digits.
@@ -201,10 +160,10 @@ pub(crate) fn fmt_time(hour: i64, minute: i64) -> String {
 
 /// `fmtWhen`: "Tue, Dec 2, 9:00 AM".
 pub(crate) fn fmt_when(ms: i64) -> String {
-    let w = wall(ms);
+    let w = wall(&UTC, ms);
     let mon = MONTHS[usize::try_from(w.month - 1).unwrap_or(0)];
     let dow = DAY_NAMES[usize::try_from(w.dow).unwrap_or(0)];
-    format!("{dow}, {mon} {}, {}", w.dom, fmt_time(w.hour, w.minute))
+    format!("{dow}, {mon} {}, {}", w.day, fmt_time(w.hour, w.minute))
 }
 
 fn ordinal(n: u32) -> String {
@@ -217,127 +176,9 @@ fn ordinal(n: u32) -> String {
     format!("{n}{suf}")
 }
 
-/// A parsed five-field cron (`CronFields`); sets are bit masks.
-#[derive(Debug, Clone, Copy)]
-struct Fields {
-    minute: u64,
-    hour: u64,
-    dom: u64,
-    month: u64,
-    dow: u64,
-    dom_any: bool,
-    dow_any: bool,
-}
-
-fn parse_field(src: &str, lo: u32, hi: u32) -> Option<(u64, bool)> {
-    let num = |s: &str| {
-        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| s.parse::<u32>().ok())
-            .flatten()
-    };
-    let (mut set, mut any) = (0u64, false);
-    for part in src.split(',') {
-        let mut it = part.split('/');
-        let range = it.next().filter(|s| !s.is_empty())?;
-        let step_src = it.next();
-        let step = match step_src {
-            None => 1,
-            Some(s) => num(s).filter(|&n| n >= 1)?,
-        };
-        let (a, b) = if range == "*" {
-            any |= step == 1;
-            (lo, hi)
-        } else if let Some(a) = num(range) {
-            (a, if step_src.is_none() { a } else { hi })
-        } else {
-            let (x, y) = range.split_once('-')?;
-            (num(x)?, num(y)?)
-        };
-        if a < lo || b > hi || a > b {
-            return None;
-        }
-        let mut v = a;
-        while v <= b {
-            set |= 1 << v;
-            v += step;
-        }
-    }
-    Some((set, any))
-}
-
-/// Each cron field's bounds (`RANGES` in `cron.ts`).
-const CRON_RANGES: [(u32, u32); 5] = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)];
-
-/// `parseCron`, macros included.
-fn parse_cron(expr: &str) -> Option<Fields> {
-    let text = match expr.trim() {
-        "@hourly" => "0 * * * *",
-        "@daily" => "0 0 * * *",
-        "@weekly" => "0 0 * * 0",
-        t => t,
-    };
-    let p: Vec<&str> = text.split_whitespace().collect();
-    if p.len() != 5 {
-        return None;
-    }
-    let parsed: Vec<(u64, bool)> = p
-        .iter()
-        .zip(CRON_RANGES)
-        .map(|(src, (lo, hi))| parse_field(src, lo, hi))
-        .collect::<Option<_>>()?;
-    let (minute, hour, month) = (parsed[0].0, parsed[1].0, parsed[3].0);
-    let (dates, dates_any) = parsed[2];
-    let (mut weekdays, weekdays_any) = parsed[4];
-    if weekdays & (1 << 7) != 0 {
-        weekdays = (weekdays | 1) & !(1 << 7);
-    }
-    Some(Fields {
-        minute,
-        hour,
-        dom: dates,
-        month,
-        dow: weekdays,
-        dom_any: dates_any,
-        dow_any: weekdays_any,
-    })
-}
-
-fn has(set: u64, v: i64) -> bool {
-    u32::try_from(v).is_ok_and(|v| v < 64 && set & (1 << v) != 0)
-}
-
-/// `nextFireFrom`: the first instant strictly after `after`, within five years.
-// PORT-QUIRK-free deliberate difference: no DST rule (one wall clock, no gaps or repeats).
-fn next_fire(f: &Fields, after: i64) -> Option<i64> {
-    let start = after.div_euclid(60_000) * 60_000 + 60_000;
-    let first = wall(start).day;
-    for day in first..first + 5 * 366 {
-        let w = wall(day * DAY);
-        let (by_date, by_weekday) = (has(f.dom, w.dom), has(f.dow, w.dow));
-        let day_ok = match (f.dom_any, f.dow_any) {
-            (true, true) => true,
-            (true, false) => by_weekday,
-            (false, true) => by_date,
-            (false, false) => by_date || by_weekday,
-        };
-        if !has(f.month, w.month) || !day_ok {
-            continue;
-        }
-        for h in (0..24).filter(|&h| has(f.hour, h)) {
-            for m in (0..60).filter(|&m| has(f.minute, m)) {
-                let t = day * DAY + (h * 60 + m) * 60_000;
-                if t >= start {
-                    return Some(t);
-                }
-            }
-        }
-    }
-    None
-}
-
 /// `firesBetween(expr, from, to, 1)[0]`.
 fn first_fire(cron: &str, from: i64, to: i64) -> Option<i64> {
-    next_fire(&parse_cron(cron)?, from).filter(|&t| t <= to)
+    next_fire(cron, from, &UTC).filter(|&t| t <= to)
 }
 
 /// `nextRun`: the next fire after `now`, within 400 days.
@@ -374,9 +215,9 @@ pub(crate) fn describe_schedule(job: &Cron, now: i64) -> String {
         return format!("Every weekday at {at}");
     }
     // PORT-QUIRK: a dom-and-dow cron (both restricted) is read as its days of the week only.
-    let days: Vec<&str> = (0..7)
-        .filter(|&d| has(f.dow, d))
-        .map(|d| DAY_NAMES[usize::try_from(d).unwrap_or(0)])
+    let days: Vec<&str> = (0..7usize)
+        .filter(|&d| f.dow & (1 << d) != 0)
+        .map(|d| DAY_NAMES[d])
         .collect();
     format!("Every {} at {at}", days.join(", "))
 }
@@ -514,18 +355,18 @@ pub(crate) fn job_name(agent: &str, prompt: &str) -> String {
 
 /// `defaultTime`: the next whole hour.
 pub(crate) fn default_time(now: i64) -> String {
-    format!("{:02}:00", wall(now + 3_600_000).hour)
+    format!("{:02}:00", wall(&UTC, now + 3_600_000).hour)
 }
 
 /// `isoDay`: `YYYY-MM-DD`, `days` from `now`.
 pub(crate) fn iso_day(now: i64, days: i64) -> String {
-    let (y, m, d) = civil_from_days(wall(now + days * DAY).day);
-    format!("{y}-{m:02}-{d:02}")
+    let w = wall(&UTC, now + days * DAY);
+    format!("{}-{:02}-{:02}", w.year, w.month, w.day)
 }
 
 /// The day of the month of `now` (the monthly default, capped at 28 by the caller).
 pub(crate) fn day_of_month(now: i64) -> u8 {
-    u8::try_from(wall(now).dom).unwrap_or(1)
+    u8::try_from(wall(&UTC, now).day).unwrap_or(1)
 }
 
 #[cfg(test)]
