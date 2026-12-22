@@ -20,7 +20,7 @@ pub(crate) struct Approval {
 }
 
 /// One lane (`LaneView`), as the grid draws it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Lane {
     /// Lane id.
     pub(crate) id: String,
@@ -40,6 +40,10 @@ pub(crate) struct Lane {
     pub(crate) respawns: u64,
     /// The pending approval, if the engine reports one.
     pub(crate) approval: Option<Approval>,
+    /// The fields the card actions read.
+    pub(crate) acts: super::actions::LaneActs,
+    /// The lane card's part: progress, write wait, promotion, last activity.
+    pub(crate) card: super::lane::LaneWire,
 }
 
 /// Sustained-pressure evidence (`FleetStatusView.resources`).
@@ -66,11 +70,13 @@ pub(crate) struct FleetStatus {
     pub(crate) lanes: Vec<Lane>,
     /// Headroom.
     pub(crate) resources: Resources,
+    /// The engine is still bringing its lanes back (`restoring`): a missing lane may return.
+    pub(crate) restoring: bool,
 }
 
 /// The `data` of an `{ ok: true, data }` reply; `None` for anything else. A repeated key reads
 /// as its last value, as `JSON.parse` keeps it.
-fn data(body: &str) -> Option<Json> {
+pub(crate) fn data(body: &str) -> Option<Json> {
     let mut v: Json = serde_json::from_str(body).ok()?;
     if v.get("ok").and_then(Json::as_bool) != Some(true) {
         return None;
@@ -125,7 +131,8 @@ fn chip_name(v: &Json) -> String {
     }
 }
 
-fn lane(v: &Json) -> Lane {
+/// One `LaneView`.
+pub(crate) fn lane(v: &Json) -> Lane {
     let status = str_of(v, "status");
     let shown = display_status(StatusIn {
         status,
@@ -151,6 +158,8 @@ fn lane(v: &Json) -> Lane {
             summary: str_of(a, "summary").to_owned(),
             kind: str_of(a, "kind").to_owned(),
         }),
+        acts: super::actions::read_lane(v),
+        card: super::lane::LaneWire::read(v),
     }
 }
 
@@ -166,6 +175,7 @@ pub(crate) fn parse_status(body: &str) -> Option<FleetStatus> {
             .iter()
             .map(lane)
             .collect(),
+        restoring: d.get("restoring").and_then(Json::as_bool) == Some(true),
         resources: Resources {
             cpu_pct: r.get("cpuPct").and_then(Json::as_f64),
             mem_pct: r.get("memPct").and_then(Json::as_f64),

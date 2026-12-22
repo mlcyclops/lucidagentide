@@ -514,6 +514,8 @@ mod tests {
             turns: 0,
             respawns: 0,
             approval: None,
+            acts: crate::areas::fleet::actions::LaneActs::default(),
+            card: crate::areas::fleet::lane::LaneWire::default(),
         }
     }
 

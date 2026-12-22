@@ -1,0 +1,65 @@
+{
+ "labels": [
+  [
+   "xai/grok-4.7",
+   "API key: Grok 4.7"
+  ],
+  [
+   "xai-oauth/grok-4.7",
+   "X sign-in: Grok 4.7"
+  ],
+  [
+   "anthropic/opus",
+   "Opus"
+  ],
+  [
+   "plain",
+   "plain"
+  ],
+  [
+   "my-route/x",
+   "my route: Dup"
+  ],
+  [
+   "other-route/y",
+   "other route: Dup"
+  ],
+  [
+   "z",
+   "z"
+  ]
+ ],
+ "defaults": [
+  [
+   "",
+   "",
+   "xai/grok-4.7"
+  ],
+  [
+   "anthropic/opus",
+   "",
+   "anthropic/opus"
+  ],
+  [
+   "gone/m",
+   "xai/grok-4.7",
+   "xai/grok-4.7"
+  ],
+  [
+   "xai/grok-4.7",
+   "xai-oauth/grok-4.7",
+   "xai-oauth/grok-4.7"
+  ],
+  [
+   "",
+   "master/m",
+   "master/m"
+  ],
+  [
+   " plain ",
+   " x ",
+   "plain"
+  ]
+ ],
+ "empty": ""
+}

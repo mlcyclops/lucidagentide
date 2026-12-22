@@ -24,6 +24,7 @@ const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 const STARTING: &str =
     include_str!("../../../fixtures/lucid-ui/fleet/activate/status_starting.json");
 const BOARDS_NONE: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
+const T_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/lane/transcript_empty.json");
 const BUSY_MOVE: &str = r#"{"ok":false,"error":"Stop the Fleet lane in this folder first (api-server), then move it."}"#;
 const DONE_COPY: &str = r#"{"ok":true,"data":{"path":"/home/alex/projects/api-copy","mode":"copy","files":["AGENTS.md"],"unchanged":[],"worktrees":"dropped","removedOld":false,"mainMoved":false,"jobsMoved":0,"sessionsMoved":0}}"#;
 const PROGRESS: &str = r#"{"ok":true,"data":[{"from":"/home/alex/projects/api/","to":"/x","mode":"copy","phase":"copying","files":1234,"bytes":5000000,"totalFiles":98765,"totalBytes":3221225472,"cancellable":true}]}"#;
@@ -51,6 +52,7 @@ impl Engine for FakeEngine {
             // Held: the change is still running, so no answer comes.
             "/api/agents/folder" if self.hold => return,
             "/api/agents/folder" => self.folder_reply,
+            p if p.starts_with("/api/fleet/transcript") => Some(T_EMPTY),
             other => panic!("unexpected call {other}"),
         };
         reply(
@@ -69,6 +71,11 @@ enum Screen {
     Grid(Box<dyn Area>),
     Sheet(Option<BusyChoice>),
     Folder(Box<FolderForm>, FolderOutcome),
+}
+
+/// A fixed wall clock (epoch ms), so the quiet chip and other ages stay put.
+fn clock() -> f64 {
+    1_766_300_430_000.0
 }
 
 struct State {
@@ -152,7 +159,7 @@ fn walker(t: &str, tag: &str) {
     let mut h = harness(
         t,
         size(tag),
-        Screen::Grid(fleet::area()),
+        Screen::Grid(fleet::area_at(clock)),
         FakeEngine::default(),
     );
     assert!(
