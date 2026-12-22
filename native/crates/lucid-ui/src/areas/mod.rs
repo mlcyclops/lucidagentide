@@ -874,6 +874,142 @@ pub trait Engine: fmt::Debug {
 
     /// Whether an engine is running, for the status line.
     fn is_running(&self) -> bool;
+
+    /// Starts a turn stream and returns at once (`streamChat` / `attachChat` with `readChat`,
+    /// `desktop/renderer/bridge.ts`). The area polls the handle each frame; an implementation that
+    /// delivers from another thread requests an egui repaint per event. The default, for engines
+    /// that cannot stream, ends the stream at once with [`EngineError::NotStarted`].
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let _ = call;
+        let (stream, sink) = EngineStream::new();
+        sink.finish(Err(EngineError::NotStarted));
+        stream
+    }
+}
+
+/// A turn stream an area asks for ([`Engine::stream`]).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum StreamCall {
+    /// Send a prompt and stream its turn (`sendPrompt`, `POST /api/chat`).
+    Send(lucid_api::SendPrompt),
+    /// Adopt the running turn (`attachChat`): by `turn_id`, else by the last prompt this engine
+    /// handle sent.
+    Attach {
+        /// The turn to adopt.
+        turn_id: Option<String>,
+    },
+}
+
+/// One thing an [`EngineStream`] delivered.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum StreamItem {
+    /// A turn event, as `lucid_api` reads it off the stream.
+    Event(lucid_api::ChatEvent),
+    /// The stream ended; always the last item, delivered once. `Err` carries the user-facing line;
+    /// the engine may still be running the turn, so it stays recoverable with
+    /// [`StreamCall::Attach`].
+    End(Result<(), EngineError>),
+}
+
+#[derive(Default)]
+struct StreamState {
+    items: VecDeque<StreamItem>,
+    ended: bool,
+    cancel: Option<Box<dyn FnOnce() + Send>>,
+    cancelled: bool,
+}
+
+fn lock_stream(s: &std::sync::Mutex<StreamState>) -> std::sync::MutexGuard<'_, StreamState> {
+    // Plain data; a panic elsewhere leaves it consistent.
+    s.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The area's end of a turn stream: [`EngineStream::poll`] each frame, [`EngineStream::cancel`]
+/// for Stop. Dropping it does not cancel the turn.
+pub struct EngineStream(std::sync::Arc<std::sync::Mutex<StreamState>>);
+
+impl fmt::Debug for EngineStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let s = lock_stream(&self.0);
+        f.debug_struct("EngineStream")
+            .field("queued", &s.items.len())
+            .field("ended", &s.ended)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EngineStream {
+    /// A new stream and the sink its engine feeds.
+    pub fn new() -> (Self, StreamSink) {
+        let s = std::sync::Arc::default();
+        (Self(std::sync::Arc::clone(&s)), StreamSink(s))
+    }
+
+    /// Takes what arrived since the last poll, oldest first.
+    pub fn poll(&self) -> Vec<StreamItem> {
+        lock_stream(&self.0).items.drain(..).collect()
+    }
+
+    /// Stop the turn (`cancelChat`): ends the read and asks the engine to cancel it. Only the
+    /// first call acts.
+    pub fn cancel(&self) {
+        let f = {
+            let mut s = lock_stream(&self.0);
+            s.cancelled = true;
+            s.cancel.take()
+        };
+        if let Some(f) = f {
+            f();
+        }
+    }
+}
+
+/// The engine's end of an [`EngineStream`].
+#[derive(Clone)]
+pub struct StreamSink(std::sync::Arc<std::sync::Mutex<StreamState>>);
+
+impl fmt::Debug for StreamSink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("StreamSink")
+    }
+}
+
+impl StreamSink {
+    /// Queues `event`; ignored once the stream ended.
+    pub fn push(&self, event: lucid_api::ChatEvent) {
+        let mut s = lock_stream(&self.0);
+        if !s.ended {
+            s.items.push_back(StreamItem::Event(event));
+        }
+    }
+
+    /// Ends the stream with `result`; only the first call counts.
+    pub fn finish(&self, result: Result<(), EngineError>) {
+        let mut s = lock_stream(&self.0);
+        if !s.ended {
+            s.ended = true;
+            s.cancel = None;
+            s.items.push_back(StreamItem::End(result));
+        }
+    }
+
+    /// What [`EngineStream::cancel`] runs. Runs at once when the area already cancelled; dropped
+    /// when the stream already ended.
+    pub fn on_cancel(&self, f: impl FnOnce() + Send + 'static) {
+        {
+            let mut s = lock_stream(&self.0);
+            if s.ended {
+                return;
+            }
+            if !s.cancelled {
+                s.cancel = Some(Box::new(f));
+                return;
+            }
+        }
+        f();
+    }
 }
 
 /// An [`Engine`] for tests that holds every call until the test releases it, so an area can be
@@ -1179,5 +1315,46 @@ mod tests {
         assert_eq!(mem.get("lucid.settings.layout").as_deref(), Some("tabs"));
         ctx.prefs().remove("lucid.settings.layout").expect("remove");
         assert_eq!(mem.get("lucid.settings.layout"), None);
+    }
+
+    #[test]
+    fn stream_delivers_in_order_ends_once_and_cancels_once() {
+        let (s, sink) = EngineStream::new();
+        sink.push(lucid_api::ChatEvent::Token("a".into()));
+        sink.push(lucid_api::ChatEvent::Token("b".into()));
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let h = std::sync::Arc::clone(&hits);
+        sink.on_cancel(move || {
+            h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        s.cancel();
+        s.cancel();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        sink.finish(Ok(()));
+        sink.finish(Err(EngineError::NotStarted));
+        sink.push(lucid_api::ChatEvent::Token("late".into()));
+        assert_eq!(
+            s.poll(),
+            [
+                StreamItem::Event(lucid_api::ChatEvent::Token("a".into())),
+                StreamItem::Event(lucid_api::ChatEvent::Token("b".into())),
+                StreamItem::End(Ok(())),
+            ]
+        );
+        assert_eq!(s.poll(), []);
+        // A cancel hook set after the area cancelled runs at once.
+        let (s2, sink2) = EngineStream::new();
+        s2.cancel();
+        let h = std::sync::Arc::clone(&hits);
+        sink2.on_cancel(move || {
+            h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn engines_without_streaming_end_the_stream_at_once() {
+        let s = NoEngine.stream(StreamCall::Attach { turn_id: None });
+        assert_eq!(s.poll(), [StreamItem::End(Err(EngineError::NotStarted))]);
     }
 }
