@@ -1,0 +1,24 @@
+EV 0.000 start
+EV 0.100 gtk backend Some("GdkX11Display")
+EV 0.607 created A build_ms=105 rss_delta_kb=48068
+EV 0.607 visible A true Some(Bounds { x: 208, y: 27, w: 220, h: 200 })
+EV 0.989 nav A http://127.0.0.1:8765/page.html?id=A&bg=%237a2b8c&write=1 -> Allow
+EV 1.025 ipc A hello {"id":"A","js":true,"storage":null}
+EV 1.741 ipc A paint {"id":"A","t":739}
+EV 3.000 reload readers
+EV 4.588 ipc A input {"id":"A","value":"a"}
+EV 4.613 ipc A input {"id":"A","value":"ab"}
+EV 4.643 ipc A input {"id":"A","value":"abc"}
+EV 5.499 egui-text "x"
+EV 5.529 egui-text "xy"
+EV 5.563 egui-text "xyz"
+EV 6.002 probe sent
+EV 6.004 ipc A probe-got {"echo":1,"id":"A"}
+EV 6.008 new-window A https://example.com/popup -> Block
+EV 6.011 nav A about:blank -> Block
+EV 8.003 visible A false None
+EV 12.003 visible A true Some(Bounds { x: 208, y: 27, w: 220, h: 200 })
+EV 12.501 scroll 220
+EV 12.501 visible A false None
+EV 24.001 exit rss_kb=220660 views=1
+exit=0

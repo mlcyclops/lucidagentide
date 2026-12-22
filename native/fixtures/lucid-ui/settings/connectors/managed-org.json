@@ -1,0 +1,5 @@
+{"ok":true,"data":{"managed":true,"orgName":"Acme Corp","attribution":null,"asksageOnly":false,"locks":{},"mcpCatalog":[
+ {"name":"Acme Docs","url":"https://docs.acme.example/mcp","docsUrl":"https://docs.acme.example/help","category":"data","auth":"oauth","vendor":"Acme IT","note":"Search internal docs."},
+ {"name":"Acme Tickets","url":"https://tickets.acme.example/mcp","docsUrl":"https://tickets.acme.example/help","category":"saas","auth":"token","vendor":"Acme IT"},
+ {"name":"Acme Wiki","url":"https://wiki.acme.example/mcp","category":"saas","auth":"none","vendor":"Acme IT"}
+]}}

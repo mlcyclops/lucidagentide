@@ -45,7 +45,7 @@ JS string semantics the TS relies on: `trim` (strips U+FEFF, not U+0085, unlike 
 - `\p{C}` in parseDiscoveredModels: the unassigned (Cn) set depends on the Unicode version of regex-syntax versus Bun's ICU.
 - newLocalProviderId: `to_base36` is exact below 2^53; larger values are best effort (the fixture pins 1e21 against JS output only where it matches).
 - Hunk line numbers beyond u64 saturate; JS loses precision above 2^53 anyway.
-- engine_launch implements POSIX node:path only. On Windows the TS uses win32 join/dirname; platform "win32" only changes the `.exe` suffix here.
+- engine_launch joins with `std::path`, so separators follow the host OS as node:path does; platform "win32" only changes the `.exe` suffix. A joined result never keeps a trailing slash (no caller produces one). The differential and the recorded POSIX tests run off Windows only.
 - Dropped unrepresentable TS branches in validateLocalProvider: non-boolean `enclave`, api/authKind/zone values outside the enums, and a non-boolean `supportsReasoningEffort`.
 - JS toLowerCase/toUpperCase vs Rust to_lowercase/to_uppercase are assumed equal for the inputs covered (Kelvin sign, dotless and dotted i, sharp s are in the fixtures).
 - Objects: TS `Record` insertion order is not kept; Rust uses BTreeMap (sorted keys). Differential compares parsed JSON.
@@ -186,7 +186,7 @@ assumed_cache_rate_bounds_are_inclusive. Differential list_price covers every TA
 
 ## Cross-module gotchas for the smaller modules (all verified by running the TS)
 
-- node:path is POSIX here: `join("C:\\repo\\desktop", "renderer")` is `C:\repo\desktop/renderer`. join normalizes
+- node:path follows the host OS. Under Bun on Linux, `join("C:\\repo\\desktop", "renderer")` is `C:\repo\desktop/renderer`. join normalizes
   (`//a//b/./c/..` -> `/a/b`, `""` + `renderer` -> `renderer`, `a/b/../../..` + `bin` -> `../bin`), dirname("/a/b/") is
   "/a", dirname("lucid-engine") and dirname("") are ".". engine_desktop_dir returns import_meta_dir VERBATIM (not normalized)
   when the probe hits; only the probe path is normalized.

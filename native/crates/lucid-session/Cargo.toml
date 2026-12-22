@@ -7,13 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-lucid-skills.workspace = true
-lucid-base.workspace = true
-lucid-policy.workspace = true
-lucid-attach.workspace = true
-lucid-vault.workspace = true
-lucid-workspace.workspace = true
-lucid-models.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [lints]
 workspace = true

@@ -1,0 +1,1 @@
+{"ok":true,"data":{"status":{"state":"ok"},"entries":[{"ref":"git_pat","label":"Git personal access token","kind":"apikey","source":"typed","addedAt":1766300000000,"updatedAt":1766300000000,"last4":"1234"}]}}

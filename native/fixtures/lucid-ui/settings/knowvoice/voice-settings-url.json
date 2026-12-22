@@ -1,0 +1,1 @@
+{"ok":true,"data":{"sttProvider":"whisper","sttUrl":"http://localhost:9000x","ttsProvider":"elevenlabs","ttsVoice":"v2","ttsVoiceFavorites":["v2"],"ttsAutoSpeak":true,"ttsConversation":true,"dotsTtsUrl":"http://127.0.0.1:8084","ttsDigest":false,"ttsReadAloudChosen":true,"voiceEndpoints":[],"activeVoiceEndpointId":"","dotsTtsModel":"rednote-hilab/dots.tts-soar"}}

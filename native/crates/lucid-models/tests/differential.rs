@@ -9,6 +9,7 @@ use serde_json::Value;
 mod acp_client_caps;
 #[path = "differential/claude_releases.rs"]
 mod claude_releases;
+#[cfg(not(windows))]
 #[path = "differential/engine_launch.rs"]
 mod engine_launch;
 #[path = "differential/lane_review_model.rs"]
@@ -38,6 +39,8 @@ fn diff_acp_client_caps() {
     acp_client_caps::run(&fixture()["acp_client_caps"]);
 }
 
+// The fixture records POSIX node:path; Windows results are pinned in tests/engine_launch.rs.
+#[cfg(not(windows))]
 #[test]
 fn diff_claude_releases() {
     claude_releases::run(&fixture()["claude_releases"]);

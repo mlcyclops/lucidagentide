@@ -1,46 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// `node:path` posix `join` / `normalize` / `dirname`, the three calls the TS makes.
+use std::path::{Component, Path, PathBuf};
 
-/// `path.posix.normalize`.
-fn normalize(path: &str) -> String {
-    if path.is_empty() {
-        return ".".into();
-    }
-    let absolute = path.starts_with('/');
-    let trailing = path.ends_with('/');
-    let mut out: Vec<&str> = Vec::new();
-    for seg in path.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => match out.last() {
-                Some(&last) if last != ".." => {
-                    out.pop();
-                }
-                _ if absolute => {}
-                _ => out.push(".."),
-            },
-            s => out.push(s),
-        }
-    }
-    let mut r = out.join("/");
-    if r.is_empty() {
-        return if absolute {
-            "/".into()
-        } else if trailing {
-            "./".into()
-        } else {
-            ".".into()
-        };
-    }
-    if trailing {
-        r.push('/');
-    }
-    if absolute { format!("/{r}") } else { r }
-}
-
-/// `path.posix.join`.
+/// `path.join` for the host OS: skips empty parts, then collapses `.` and `..` lexically.
 fn join(parts: &[&str]) -> String {
     let joined = parts
         .iter()
@@ -48,38 +11,32 @@ fn join(parts: &[&str]) -> String {
         .copied()
         .collect::<Vec<_>>()
         .join("/");
-    if joined.is_empty() {
-        ".".into()
-    } else {
-        normalize(&joined)
-    }
-}
-
-/// `path.posix.dirname`.
-fn dirname(path: &str) -> String {
-    let b = path.as_bytes();
-    if b.is_empty() {
-        return ".".into();
-    }
-    let has_root = b[0] == b'/';
-    let mut end = None;
-    let mut matched_slash = true;
-    for i in (1..b.len()).rev() {
-        if b[i] == b'/' {
-            if !matched_slash {
-                end = Some(i);
-                break;
+    let mut out: Vec<Component<'_>> = Vec::new();
+    for part in Path::new(&joined).components() {
+        match (part, out.last()) {
+            (Component::CurDir, _) | (Component::ParentDir, Some(Component::RootDir)) => {}
+            (Component::ParentDir, Some(Component::Normal(_))) => {
+                out.pop();
             }
-        } else {
-            matched_slash = false;
+            _ => out.push(part),
         }
     }
-    match end {
-        None if has_root => "/".into(),
-        None => ".".into(),
-        Some(1) if has_root => "//".into(),
-        Some(e) => path[..e].to_string(),
+    if out.is_empty() {
+        return ".".into();
     }
+    // Every component is a slice of a `&str`, so the conversion loses nothing.
+    out.iter()
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// `path.dirname` for the host OS, for use inside [`join`]: a bare name gives `""`, a root gives itself.
+fn dirname(path: &str) -> &str {
+    Path::new(path)
+        .parent()
+        .and_then(Path::to_str)
+        .unwrap_or(path)
 }
 
 /// `lucid-engine` or `lucid-engine.exe` when platform == "win32".
@@ -90,7 +47,7 @@ pub fn engine_exe_name(platform: &str) -> String {
     )
 }
 
-/// node:path join semantics: the result is LEXICALLY NORMALIZED (`..` collapsed), as `join(dirname(exec), "..", "desktop")`.
+/// `node:path` join semantics for the host OS: the result is LEXICALLY NORMALIZED (`..` collapsed), as `join(dirname(exec), "..", "desktop")`.
 pub fn engine_desktop_dir(
     import_meta_dir: &str,
     exec_path: &str,
@@ -99,7 +56,7 @@ pub fn engine_desktop_dir(
     if exists(&join(&[import_meta_dir, "renderer"])) {
         return import_meta_dir.to_string();
     }
-    join(&[&dirname(exec_path), "..", "desktop"])
+    join(&[dirname(exec_path), "..", "desktop"])
 }
 
 /// The command line that starts the engine.

@@ -1,0 +1,2438 @@
+{
+ "metrics": [
+  {
+   "m": [
+    1000,
+    0,
+    400
+   ],
+   "below": 600,
+   "show": [
+    {
+     "threshold": null,
+     "out": true
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": true
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 364
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 392
+    },
+    {
+     "lineHeight": 0,
+     "out": 392
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    600,
+    400
+   ],
+   "below": 0,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": false
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": false
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 964
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 992
+    },
+    {
+     "lineHeight": 0,
+     "out": 992
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    900,
+    400
+   ],
+   "below": 0,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": false
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": false
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 1000
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 1000
+    },
+    {
+     "lineHeight": 0,
+     "out": 1000
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    0,
+    0,
+    0
+   ],
+   "below": 0,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": false
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": false
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 0
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 0
+    },
+    {
+     "lineHeight": 0,
+     "out": 0
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    "NaN",
+    0,
+    400
+   ],
+   "below": 0,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": false
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": false
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 0
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 0
+    },
+    {
+     "lineHeight": 0,
+     "out": 0
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    "NaN",
+    400
+   ],
+   "below": 600,
+   "show": [
+    {
+     "threshold": null,
+     "out": true
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": true
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 364
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 392
+    },
+    {
+     "lineHeight": 0,
+     "out": 392
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    0,
+    900
+   ],
+   "below": 100,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 864
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 892
+    },
+    {
+     "lineHeight": 0,
+     "out": 892
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    0,
+    800
+   ],
+   "below": 200,
+   "show": [
+    {
+     "threshold": null,
+     "out": true
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": true
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 764
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 792
+    },
+    {
+     "lineHeight": 0,
+     "out": 792
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    0,
+    860
+   ],
+   "below": 140,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 824
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 852
+    },
+    {
+     "lineHeight": 0,
+     "out": 852
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    280,
+    0,
+    180
+   ],
+   "below": 100,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 144
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 172
+    },
+    {
+     "lineHeight": 0,
+     "out": 172
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    2000,
+    0,
+    400
+   ],
+   "below": 1600,
+   "show": [
+    {
+     "threshold": null,
+     "out": true
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": true
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 364
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 392
+    },
+    {
+     "lineHeight": 0,
+     "out": 392
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    500,
+    400,
+    400
+   ],
+   "below": 0,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": false
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": false
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 500
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 500
+    },
+    {
+     "lineHeight": 0,
+     "out": 500
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    "NaN",
+    "NaN",
+    "NaN"
+   ],
+   "below": 0,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": false
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": false
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 0
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 0
+    },
+    {
+     "lineHeight": 0,
+     "out": 0
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    1900,
+    600,
+    400
+   ],
+   "below": 900,
+   "show": [
+    {
+     "threshold": null,
+     "out": true
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": true
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 964
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 992
+    },
+    {
+     "lineHeight": 0,
+     "out": 992
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    560,
+    400
+   ],
+   "below": 40,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 924
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 952
+    },
+    {
+     "lineHeight": 0,
+     "out": 952
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    900,
+    300,
+    400
+   ],
+   "below": 200,
+   "show": [
+    {
+     "threshold": null,
+     "out": true
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": true
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 664
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 692
+    },
+    {
+     "lineHeight": 0,
+     "out": 692
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  },
+  {
+   "m": [
+    1000,
+    580,
+    400
+   ],
+   "below": 20,
+   "show": [
+    {
+     "threshold": null,
+     "out": false
+    },
+    {
+     "threshold": 28,
+     "out": false
+    },
+    {
+     "threshold": "NaN",
+     "out": false
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 944
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 972
+    },
+    {
+     "lineHeight": 0,
+     "out": 972
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    }
+   ]
+  },
+  {
+   "m": [
+    2000,
+    400,
+    400
+   ],
+   "below": 1200,
+   "show": [
+    {
+     "threshold": null,
+     "out": true
+    },
+    {
+     "threshold": 28,
+     "out": true
+    },
+    {
+     "threshold": "NaN",
+     "out": true
+    },
+    {
+     "threshold": -50,
+     "out": true
+    }
+   ],
+   "pageDown": [
+    {
+     "lineHeight": 28,
+     "out": 764
+    },
+    {
+     "lineHeight": "NaN",
+     "out": 792
+    },
+    {
+     "lineHeight": 0,
+     "out": 792
+    }
+   ],
+   "follow": [
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": true,
+     "prevTop": 600,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": 300,
+     "user": false,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": true,
+     "out": true
+    },
+    {
+     "following": true,
+     "prevTop": "NaN",
+     "user": false,
+     "out": true
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 600,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": 300,
+     "user": false,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": true,
+     "out": false
+    },
+    {
+     "following": false,
+     "prevTop": "NaN",
+     "user": false,
+     "out": false
+    }
+   ]
+  }
+ ],
+ "pageStep": [
+  {
+   "clientHeight": 400,
+   "lineHeight": 28,
+   "minStep": 80,
+   "out": 364
+  },
+  {
+   "clientHeight": 180,
+   "lineHeight": 18,
+   "minStep": 80,
+   "out": 154
+  },
+  {
+   "clientHeight": 60,
+   "lineHeight": 18,
+   "minStep": 80,
+   "out": 80
+  },
+  {
+   "clientHeight": 400,
+   "lineHeight": "NaN",
+   "minStep": 80,
+   "out": 392
+  },
+  {
+   "clientHeight": "NaN",
+   "lineHeight": "NaN",
+   "minStep": 80,
+   "out": 80
+  },
+  {
+   "clientHeight": 100,
+   "lineHeight": 10,
+   "minStep": "NaN",
+   "out": 82
+  },
+  {
+   "clientHeight": 100,
+   "lineHeight": 10,
+   "minStep": 0,
+   "out": 82
+  },
+  {
+   "clientHeight": 100,
+   "lineHeight": 10,
+   "minStep": -5,
+   "out": 82
+  },
+  {
+   "clientHeight": -50,
+   "lineHeight": -10,
+   "minStep": 80,
+   "out": 80
+  }
+ ],
+ "upScroll": [
+  {
+   "chatTop": 5000,
+   "chain": [
+    {
+     "scrollTop": 200,
+     "scrollHeight": 600,
+     "clientHeight": 120,
+     "overflowY": "auto"
+    }
+   ],
+   "out": false
+  },
+  {
+   "chatTop": 5000,
+   "chain": [],
+   "out": true
+  },
+  {
+   "chatTop": 5000,
+   "chain": [
+    {
+     "scrollTop": 200,
+     "scrollHeight": 600,
+     "clientHeight": 120,
+     "overflowY": "visible"
+    }
+   ],
+   "out": true
+  },
+  {
+   "chatTop": 5000,
+   "chain": [
+    {
+     "scrollTop": 10,
+     "scrollHeight": 120,
+     "clientHeight": 120,
+     "overflowY": "auto"
+    }
+   ],
+   "out": true
+  },
+  {
+   "chatTop": 5000,
+   "chain": [
+    {
+     "scrollTop": 10,
+     "scrollHeight": 122,
+     "clientHeight": 120,
+     "overflowY": "scroll"
+    }
+   ],
+   "out": false
+  },
+  {
+   "chatTop": 5000,
+   "chain": [
+    {
+     "scrollTop": 10,
+     "scrollHeight": 600,
+     "clientHeight": 120,
+     "overflowY": "overlay auto"
+    }
+   ],
+   "out": false
+  },
+  {
+   "chatTop": 0,
+   "chain": [],
+   "out": false
+  },
+  {
+   "chatTop": -3,
+   "chain": [],
+   "out": false
+  }
+ ],
+ "anchors": {
+  "boxes": [
+   {
+    "key": "u:hi",
+    "top": 0,
+    "height": 100
+   },
+   {
+    "key": "a:hello",
+    "top": 100,
+    "height": 300
+   },
+   {
+    "key": "u:ok",
+    "top": 400,
+    "height": 50
+   },
+   {
+    "key": "a:done",
+    "top": 450,
+    "height": 200
+   },
+   {
+    "key": "u:ok",
+    "top": 650,
+    "height": 50
+   }
+  ],
+  "reading": [
+   {
+    "scrollTop": 0,
+    "out": {
+     "key": "u:hi",
+     "index": 0,
+     "offset": 0
+    }
+   },
+   {
+    "scrollTop": 99,
+    "out": {
+     "key": "u:hi",
+     "index": 0,
+     "offset": 99
+    }
+   },
+   {
+    "scrollTop": 100,
+    "out": {
+     "key": "a:hello",
+     "index": 1,
+     "offset": 0
+    }
+   },
+   {
+    "scrollTop": 250,
+    "out": {
+     "key": "a:hello",
+     "index": 1,
+     "offset": 150
+    }
+   },
+   {
+    "scrollTop": 660,
+    "out": {
+     "key": "u:ok",
+     "index": 4,
+     "offset": 10
+    }
+   },
+   {
+    "scrollTop": 700,
+    "out": null
+   },
+   {
+    "scrollTop": 5000,
+    "out": null
+   },
+   {
+    "scrollTop": -20,
+    "out": {
+     "key": "u:hi",
+     "index": 0,
+     "offset": -20
+    }
+   }
+  ],
+  "tops": [
+   {
+    "boxes": [
+     {
+      "key": "a:hello",
+      "top": 0,
+      "height": 300
+     },
+     {
+      "key": "u:ok",
+      "top": 300,
+      "height": 50
+     },
+     {
+      "key": "a:done",
+      "top": 350,
+      "height": 200
+     },
+     {
+      "key": "u:ok",
+      "top": 550,
+      "height": 50
+     }
+    ],
+    "anchor": {
+     "key": "a:hello",
+     "index": 1,
+     "offset": 150
+    },
+    "out": 150
+   },
+   {
+    "boxes": [
+     {
+      "key": "u:hi",
+      "top": 0,
+      "height": 100
+     },
+     {
+      "key": "a:hello",
+      "top": 100,
+      "height": 300
+     },
+     {
+      "key": "u:ok",
+      "top": 400,
+      "height": 50
+     },
+     {
+      "key": "a:done",
+      "top": 450,
+      "height": 200
+     },
+     {
+      "key": "u:ok",
+      "top": 650,
+      "height": 50
+     }
+    ],
+    "anchor": {
+     "key": "u:ok",
+     "index": 4,
+     "offset": 10
+    },
+    "out": 660
+   },
+   {
+    "boxes": [
+     {
+      "key": "u:hi",
+      "top": 0,
+      "height": 100
+     },
+     {
+      "key": "a:hello",
+      "top": 100,
+      "height": 300
+     },
+     {
+      "key": "u:ok",
+      "top": 400,
+      "height": 50
+     },
+     {
+      "key": "a:done",
+      "top": 450,
+      "height": 200
+     },
+     {
+      "key": "u:ok",
+      "top": 650,
+      "height": 50
+     }
+    ],
+    "anchor": {
+     "key": "u:ok",
+     "index": 3,
+     "offset": 0
+    },
+    "out": 400
+   },
+   {
+    "boxes": [
+     {
+      "key": "u:hi",
+      "top": 0,
+      "height": 100
+     },
+     {
+      "key": "a:hello",
+      "top": 100,
+      "height": 300
+     },
+     {
+      "key": "u:ok",
+      "top": 400,
+      "height": 50
+     },
+     {
+      "key": "a:done",
+      "top": 450,
+      "height": 200
+     },
+     {
+      "key": "u:ok",
+      "top": 650,
+      "height": 50
+     }
+    ],
+    "anchor": {
+     "key": "u:ok",
+     "index": 0,
+     "offset": -500
+    },
+    "out": 0
+   },
+   {
+    "boxes": [
+     {
+      "key": "u:ok",
+      "top": 400,
+      "height": 50
+     },
+     {
+      "key": "a:done",
+      "top": 450,
+      "height": 200
+     },
+     {
+      "key": "u:ok",
+      "top": 650,
+      "height": 50
+     }
+    ],
+    "anchor": {
+     "key": "a:hello",
+     "index": 1,
+     "offset": 10
+    },
+    "out": null
+   }
+  ]
+ }
+}

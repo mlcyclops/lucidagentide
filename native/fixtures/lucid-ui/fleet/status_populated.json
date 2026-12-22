@@ -1,0 +1,13 @@
+{"ok":true,"data":{"lanes":[
+{"id":"lane-1","name":"api-server","cwd":"/home/alex/projects/api","model":"claude-sonnet","status":"needs-approval","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":3,"canRetry":true,"respawns":0,"sessionId":"s-lane-1","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0,"pendingApproval":{"summary":"Run: cargo test --workspace","kind":"bash"}}
+,
+{"id":"lane-2","name":"web-frontend-refactor-of-the-settings-overlay-and-every-panel","cwd":"/home/alex/projects/web/","model":"claude-sonnet","status":"working","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":3,"canRetry":true,"respawns":0,"sessionId":"s-lane-2","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0,"progress":{"elapsedMs":42000,"lastSignalMs":800,"liveness":{"state":"working","label":"working","detail":""}}}
+,
+{"id":"lane-3","name":"docs","cwd":"/home/alex/projects/docs","model":"claude-sonnet","status":"awaiting-input","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":3,"canRetry":true,"respawns":0,"sessionId":"s-lane-3","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0}
+,
+{"id":"lane-4","name":"migrations","cwd":"/home/alex/projects/db","model":"claude-sonnet","status":"working","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":3,"canRetry":true,"respawns":0,"sessionId":"s-lane-4","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":1,"progress":{"elapsedMs":900000,"lastSignalMs":400000,"liveness":{"state":"stuck","label":"likely stuck","detail":"no output for 6m"}}}
+,
+{"id":"lane-5","name":"","cwd":"C:\\work\\tools","model":"claude-sonnet","status":"done","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":3,"canRetry":true,"respawns":0,"sessionId":"s-lane-5","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0}
+,
+{"id":"lane-6","name":"e2e","cwd":"/home/alex/projects/e2e","model":"claude-sonnet","status":"error","createdAt":1766300000000,"lastActivityAt":1766300400000,"turns":3,"canRetry":true,"respawns":0,"sessionId":"s-lane-6","hubSessionId":null,"autoApprove":false,"sessionAllow":[],"queued":[],"promoted":false,"openCalls":0}
+],"resources":{"cpuPct":93.4,"memPct":null,"pressurePct":90,"sustainMs":30000,"cpuHotMs":12400,"memHotMs":0},"masterModel":"claude-opus","hub":"s-master"}}
