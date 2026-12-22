@@ -717,3 +717,32 @@ fn a_stale_inspect_reply_is_dropped() {
         "local-notes' own answer shows"
     );
 }
+
+#[test]
+fn the_overlay_switches_between_skills_and_plugins() {
+    let e = FakeEngine::standard();
+    e.on(
+        Method::Get,
+        "/api/plugins",
+        r#"{"ok":true,"data":{"installed":[],"offered":[]}}"#,
+    );
+    let mut h = rig(e, "lucid-dark", TALL);
+    h.run();
+    assert!(h.query_by_label("Search plugins").is_none(), "skills first");
+    h.get_by_label("Plugins").click();
+    h.run();
+    assert!(
+        h.query_by_label("Search plugins").is_some(),
+        "the drawer shows"
+    );
+    assert!(
+        h.query_by_label("Draft skills from recent work").is_none(),
+        "one surface at a time"
+    );
+    h.get_by_label("Skills").click();
+    h.run();
+    assert!(
+        h.query_by_label("Draft skills from recent work").is_some(),
+        "back on skills"
+    );
+}

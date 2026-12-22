@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The `skills_plugins` area: the Skills directory overlay (`#skillsDir` in app.ts), its inspect
-//! modal and Skill Studio.
+//! modal and Skill Studio, and the Plugins drawer (`plugins_flyout.ts`). The original opens them
+//! from two places; here they are two tabs of the one overlay this area owns.
 //!
 //! Ported from `desktop/renderer/skills_dir.ts`, `skills.ts`, `desktop/skills_gov.ts` and the
 //! wiring in `desktop/renderer/app.ts` (`openSkills` through `runStudioCodify`). Row ids and the
@@ -15,6 +16,7 @@ pub mod dir;
 pub mod gov;
 mod json;
 pub mod market;
+pub mod plugins;
 pub mod restore;
 mod view;
 
@@ -211,9 +213,41 @@ pub struct SkillsArea {
     studio: Option<Studio>,
     confirm: Option<Confirm>,
     last_frame: Option<u64>,
+    surface: Surface,
+    plugins: plugins::PluginsDrawer,
+}
+
+/// Which surface of the overlay shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Surface {
+    #[default]
+    Skills,
+    Plugins,
 }
 
 impl SkillsArea {
+    /// Draws the Skills | Plugins switch.
+    fn surface_tabs(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            for (s, label) in [(Surface::Skills, "Skills"), (Surface::Plugins, "Plugins")] {
+                if ui.selectable_label(self.surface == s, label).clicked() && self.surface != s {
+                    self.surface = s;
+                    if s == Surface::Plugins {
+                        self.plugins.open();
+                    } else {
+                        self.plugins.close();
+                    }
+                }
+            }
+        });
+    }
+
+    /// The Plugins drawer, for the shell's other entry points (`plugins.open_tab`).
+    pub fn plugins_mut(&mut self) -> &mut plugins::PluginsDrawer {
+        self.surface = Surface::Plugins;
+        &mut self.plugins
+    }
+
     /// The rows the directory draws now.
     pub fn rows(&self) -> &[SkillDirRow] {
         &self.rows
@@ -625,6 +659,19 @@ impl Area for SkillsArea {
         let frame = ui.ctx().cumulative_frame_nr();
         let opened = self.last_frame.is_none_or(|f| frame > f + 1);
         self.last_frame = Some(frame);
+        if opened && self.surface == Surface::Plugins {
+            // A reopen refreshes the drawer the way every drawer open does.
+            self.plugins.close();
+            self.plugins.open();
+        }
+        self.surface_tabs(ui);
+        if self.surface == Surface::Plugins {
+            self.plugins.ui(ui, ctx);
+            if !self.plugins.is_open() {
+                self.surface = Surface::Skills;
+            }
+            return;
+        }
         if opened {
             if self.discovered.is_none() {
                 self.send(ctx, EngineCall::get("/api/build-info"), |r| {
