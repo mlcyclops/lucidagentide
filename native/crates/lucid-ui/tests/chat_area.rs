@@ -5,16 +5,20 @@
 //! to `/api/chat`, the NDJSON reply lands in the transcript, and a missing engine shows an honest
 //! notice. Snapshot evidence in both themes, wide and narrow, with a clean box audit.
 
+mod chat_fake;
+
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+use chat_fake::stream_over;
 use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, NoEngine, Requests,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, NoEngine,
+    Requests, StreamCall,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
@@ -73,6 +77,10 @@ impl Engine for FakeEngine {
     fn is_running(&self) -> bool {
         true
     }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        stream_over(self, call)
+    }
 }
 
 fn harness(engine: Box<dyn Engine>, theme: &str, size: Vec2) -> Harness<'static, Shell> {
@@ -108,12 +116,6 @@ fn enter_sends_and_answer_appears() {
     let body: serde_json::Value =
         serde_json::from_str(calls[0].body.as_deref().unwrap_or_default()).expect("JSON body");
     assert_eq!(body["text"], "What is 2 + 2?");
-    assert!(
-        body["requestId"]
-            .as_str()
-            .is_some_and(|r| r.starts_with("req-")),
-        "{body}"
-    );
     drop(calls);
     assert!(
         h.query_by_label_contains("The answer is").is_some(),
@@ -169,8 +171,6 @@ fn stop_then_late_reply_adds_no_turn() {
         let calls = calls.lock().expect("calls lock");
         assert_eq!(calls.len(), 2, "{calls:?}");
         assert_eq!(calls[1].path, "/api/chat/cancel");
-        let body = calls[1].body.as_deref().unwrap_or_default();
-        assert!(body.starts_with(r#"{"requestId":"req-"#), "{body}");
     }
     let mut replies = held.take_held().into_iter();
     let (chat, cancel) = (
@@ -208,30 +208,21 @@ fn enter_while_running_stages_the_prompt() {
 
 #[test]
 fn dropped_stream_shows_a_notice_not_answer_text() {
-    let engine = FakeEngine::answering("{\"type\":\"token\",\"text\":\"partial\"}\n");
-    let calls = Arc::clone(&engine.calls);
+    // What the stream delivers once its re-attach tries ran out.
+    let engine = FakeEngine::answering(concat!(
+        r#"{"type":"token","text":"partial"}"#,
+        "\n",
+        r#"{"type":"connection","state":"failed","message":"[connection to the engine dropped mid-turn - gone]"}"#,
+        "\n"
+    ));
     let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
     send(&mut h, "q");
-    // Every re-attach drops too; after 60 tries, one a second, the turn gives up.
-    for _ in 0..80 * 4 {
-        h.step();
-    }
-    h.run();
-    assert_eq!(
-        calls.lock().expect("calls lock").len(),
-        61,
-        "send + 60 re-attaches"
-    );
     assert!(
         h.query_by_label_contains("connection to the engine dropped mid-turn")
             .is_some(),
         "notice shown"
     );
-    // The fake replays the same body on every re-attach (a real attach opens with a snapshot).
-    assert!(
-        h.query_by_label_contains("partialpartial").is_some(),
-        "answer text alone"
-    );
+    assert!(h.query_by_label("partial").is_some(), "answer text alone");
     // app.ts showTurnReconnect: the turn may still run, so the composer stays held on Stop.
     assert!(h.query_by_label("Stop").is_some(), "turn held until Stop");
 }
@@ -267,22 +258,22 @@ fn failed_send_holds_the_turn_until_stop() {
 }
 
 #[test]
-fn failed_stop_keeps_the_reply() {
+fn a_failed_stop_can_be_reconnected_to_the_reply() {
     let engine = FakeEngine::default();
     let held = engine.clone();
     let mut h = harness(Box::new(engine), "lucid-dark", WIDE);
     send(&mut h, "What is 2 + 2?");
     h.get_by_label("Stop").click();
     h.run();
-    let mut replies = held.take_held().into_iter();
-    let (chat, cancel) = (
-        replies.next().expect("chat"),
-        replies.next().expect("cancel"),
-    );
+    let cancel = held.take_held().pop().expect("cancel");
     cancel(Err(EngineError::Failed("timed out".to_owned())));
     h.run();
     assert!(h.query_by_label("Stop").is_some(), "still running");
-    chat(Ok(STREAM.to_owned()));
+    // Stop ended the read (bridge.ts `cancelChat`); Reconnect adopts the turn again.
+    h.get_by_label("Reconnect").click();
+    h.run();
+    let attach = held.take_held().pop().expect("attach");
+    attach(Ok(STREAM.to_owned()));
     h.run();
     assert!(
         h.query_by_label_contains("The answer is").is_some(),

@@ -35,18 +35,17 @@ The chain, most used screens first. Each PR is under about 1,500 added lines of 
 - JSON is `serde_json::Value` (its 128-level recursion limit makes deep nesting an error, not a
   crash). `transcript::prose` turns the link the kit's `markdown::show_links` returns into an egui
   `OpenUrl`, and `ChatArea::ui` routes each through `AreaCtx::open_external` (refused: toast "Link not opened").
-- `events.rs` parses one NDJSON line of the `ChatEvent` union (`chat_events.ts`); an unknown
-  `type` is `ChatEvent::Unknown`, never a panic. `NdjsonSplitter` takes byte chunks and yields
-  whole lines. `STREAM_DROPPED_NOTICE` is `stream_end.ts` byte for byte; a body that ends without
-  a terminal event (`done`, `error`, `lane-error`, as `TERMINAL_EVENT_TYPES`) appends it.
+- `events.rs` turns a `lucid_api::ChatEvent`, or one NDJSON line, into the `ChatEvent` union
+  (`chat_events.ts`) the area draws; an unknown `type` is `ChatEvent::Unknown`, never a panic.
 - `transcript.rs` appends tokens to the live turn's `String`; settled turns keep their parsed
   markdown `Doc` and a generation counter, so a token re-lays only the live turn.
 - `composer/` is the main prompt bar with a small API for the other bars: `Composer::new(ComposerOpts)`,
   `ui(&mut self, ui, running: bool) -> Option<ComposerAction>` (`Send(String)` or `Stop`),
   `text`, `set_text`. Enter sends, Shift+Enter is a newline, the field grows to 3 rows then scrolls.
-- The `Engine` trait has no stream: `call` gives one reply with the whole body. The area feeds the
-  body through `NdjsonSplitter`, so a streaming engine can push chunks into the same path later.
-  Contract gap for the integration lead: a streaming call on `Engine`.
+- A turn goes out with `Engine::stream` (`StreamCall::Send`) and the area polls the `EngineStream`
+  each frame, so tokens and approval asks show while the turn runs. `lucid_api` reads the NDJSON
+  (`stream_ndjson`): it stops at the first terminal event, re-attaches after a drop and says so with
+  `connection` events.
 
 
 ## PRs 2 to 5: pure models
@@ -101,13 +100,20 @@ Day labels need the local UTC offset now: `timeline.rs` reads it from the system
   still open when a turn ends are denied with a null option. Website, local-file and command asks
   dock above the composer.
 - `turn_end.rs`: reasoning block, no-response card, health note chip, reconnect banner text.
-- Reconnect: a body with no terminal event re-attaches through `POST /api/chat/attach`, one try a
-  second, 60 at most (`ndjson_stream.ts`). Reconnect checks `GET /api/chat/status` first.
+- Re-attach after a drop is the stream's own work: `POST /api/chat/attach`, one try a second, 60 at
+  most (`ndjson_stream.ts`). While the engine is marked down it sends nothing (each try carries the
+  engine token, and the port may belong to another program); it goes on once the new engine passed the
+  nonce check. Electron keeps trying there. Only when the stream gave up does the banner show;
+  Reconnect checks `GET /api/chat/status` first, then attaches (`StreamCall::Attach`).
+- Stop ends the read at once and asks the engine (`EngineStream::cancel`, bridge.ts `cancelChat`).
+  `StreamItem::Stopped` brings the answer: a confirmed Stop settles the turn, a refused one shows the
+  banner, and Reconnect or another Stop can follow. With the engine down there is no turn left, so
+  Stop settles it.
 - The bundled font has no emoji or dingbats; the HUD mark is painted.
 
 ## Row status
 
-259 rows taken: 186 done, 73 left. Done names the test that covers the row; "(model)"
+259 rows taken: 192 done, 67 left. Done names the test that covers the row; "(model)"
 means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-032 are not in
 `docs/parity/inventory.md`, so PR 7 does not count them.
 
@@ -323,13 +329,13 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 ### PR 9
 
 - CHAT-128: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach, tests/chat_turn.rs::reconnect_banner_rejoins_or_says_why_not
-- CHAT-130: left, the 45 s idle deadline needs a streaming `Engine` call
+- CHAT-130: done, lucid-api/tests/api.rs::a_stalled_reader_is_reattached_with_the_latest_turn_body, lucid-api/tests/api.rs::pings_keep_a_long_healthy_tool_alive_past_the_idle_deadline (the pings are the engine's)
 - APPA-252: done, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
 - APPA-253: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
-- APPA-254: left, partial: the card works against a fake engine (tests/chat_turn.rs::no_response_card_and_health_note_with_dismiss, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end), but `/api/chat` returns the whole reply at once, so a real ask shows only after the engine gave up on it; needs a streaming engine contract
-- APPA-264: left, partial: the card works against a fake engine (tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external), but `/api/chat` returns the whole reply at once, so a real ask shows only after the engine gave up on it; needs a streaming engine contract
-- APPA-265: left, partial: the card works against a fake engine (tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end), but `/api/chat` returns the whole reply at once, so a real ask shows only after the engine gave up on it; needs a streaming engine contract
-- APPA-266: left, partial: the card works against a fake engine (tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end), but `/api/chat` returns the whole reply at once, so a real ask shows only after the engine gave up on it; needs a streaming engine contract
+- APPA-254: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::no_response_card_and_health_note_with_dismiss, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
+- APPA-264: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external
+- APPA-265: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
+- APPA-266: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end
 - APPA-289: done, tests/chat_turn.rs::refused_send_pauses_then_gives_the_prompt_back
 - APPA-296: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
 - APPA-297: left, needs the provider of the model (`providerForModel` over auth state) for `/api/accounts/after-limit`, and the account switch
@@ -378,7 +384,7 @@ No rows of its own; its views carry rows of PRs 2 to 5.
 - APPA-348: done, tests/chat_turn.rs::details_toggles_the_progress_strip
 - APPA-349: done, tests/chat_turn.rs::reasoning_streams_live_then_collapses_after_reattach
 - APPA-350: done, tests/chat_turn.rs::details_toggles_the_progress_strip
-- APPA-351: left, partial: the card works against a fake engine (tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external), but `/api/chat` returns the whole reply at once, so a real ask shows only after the engine gave up on it; needs a streaming engine contract
+- APPA-351: done, tests/chat_stream.rs::an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish, tests/chat_turn.rs::permission_cards_answer_dock_and_deny_at_turn_end, tests/chat_turn.rs::website_radar_opens_through_open_external
 - APPA-352: left, run reports belong to the jobs plan
 - APPA-353: left, read-aloud and voice cues belong to the voice module
 - APPA-354: left, read-aloud and voice cues belong to the voice module

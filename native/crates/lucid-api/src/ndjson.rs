@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use serde_json::Value;
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::sync::CancellationToken;
 
@@ -46,6 +47,7 @@ pub struct StreamOptions<'a> {
     reattach_delay: Duration,
     connection_timeout: Duration,
     recovery_events: bool,
+    up: Option<watch::Receiver<bool>>,
 }
 
 impl Default for StreamOptions<'_> {
@@ -63,7 +65,16 @@ impl<'a> StreamOptions<'a> {
             reattach_delay: Duration::from_secs(1),
             connection_timeout: Duration::from_secs(45),
             recovery_events: false,
+            up: None,
         }
+    }
+
+    /// Hold every re-attach while `up` is false. Each one carries the engine token, and the port of an engine that
+    /// is down may belong to another program. Waiting costs no attempt; Stop still ends it.
+    #[must_use]
+    pub fn while_up(mut self, up: watch::Receiver<bool>) -> Self {
+        self.up = Some(up);
+        self
     }
 
     /// A live tail (fleet lane watch): a clean close with no terminal event is normal, never a drop.
@@ -210,6 +221,17 @@ impl Client {
                 tokio::select! {
                     () = stop.cancelled() => return Ok(()),
                     () = sleep(opts.reattach_delay) => {}
+                }
+                if let Some(up) = &opts.up {
+                    let mut up = up.clone();
+                    let known = tokio::select! {
+                        () = stop.cancelled() => return Ok(()),
+                        known = async { up.wait_for(|up| *up).await.is_ok() } => known,
+                    };
+                    // Nobody is left to say the engine is up.
+                    if !known {
+                        break;
+                    }
                 }
                 end = self
                     .read_once(re.path, &(re.body)(), &mut sink, opts)

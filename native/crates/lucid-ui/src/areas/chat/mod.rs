@@ -26,18 +26,18 @@ pub mod views;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Key, OutputCommand, Ui, vec2};
+use lucid_api::{ImageInput, SendPrompt};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
 use self::approvals::{Answer, Approvals, RADAR_URL};
 use self::composer::attach_menu::PlusMenuConfig;
 use self::composer::{Composer, ComposerAction, ComposerOpts};
-use self::events::{ChatEvent, NdjsonSplitter, STREAM_DROPPED_NOTICE};
+use self::events::ChatEvent;
 use self::hud::{Hud, HudAction, STATUS_ASK};
 use self::queue::{
     AddOpts, EditRefusal, PushCtx, PushKeep, PushRefusalCode, QueueEntry, QueueMode, QueuedItem,
@@ -48,36 +48,22 @@ use self::stop_guard::{StopClick, StopIntent, stop_click_intent};
 use self::subagent::delegation_settled;
 use self::timeline::TimelineDock;
 use self::transcript::{Notice, NoticeKind, Slot, Transcript};
-use self::turn_end::{
-    BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, REATTACHING, Reasoning,
-};
+use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_BUSY, Reasoning};
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
-use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, StreamCall, StreamItem};
 
-/// `ndjson_stream.ts`: re-attach tries after a drop, one a second.
-const REATTACH_HOPS: u32 = 60;
+/// Status checks after a refused send, one a second.
+const RECHECKS: u32 = 60;
 
 /// What an engine reply lands in the area's inbox.
 #[derive(Debug)]
 enum Incoming {
-    Event(ChatEvent),
-    Notice(Notice),
-    /// The reply body ended after a terminal event, or the call failed; settles the turn.
-    End,
-    /// The body ended with no terminal event: the turn may still run.
-    Dropped,
-    /// The reply stream could not be read: the turn may still run.
-    AttachFailed,
-    /// The engine confirmed Stop: settles the turn and drops its later replies.
-    Stopped,
     /// `/api/chat/status` for Reconnect.
     ReconnectStatus(Result<String, String>),
     /// `/api/chat/status` after a refused send: whether the engine is idle.
     RecoveryChecked(bool),
-    /// Stop was not confirmed.
-    StopFailed(String),
     /// `/api/interject` answered.
     Interject(Result<String, String>),
     /// A `/api/subagents` poll answered.
@@ -119,7 +105,7 @@ struct TurnView {
 #[derive(Debug)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "independent per-turn flags (snapshot, rejoin, Stop hold, run edge, slow toast)"
+    reason = "independent per-turn flags (snapshot, rejoin, loss, Stop, run edge, slow toast)"
 )]
 pub struct ChatArea {
     transcript: Transcript,
@@ -127,7 +113,10 @@ pub struct ChatArea {
     inbox: Inbox,
     /// Bumped on every Send and Stop; replies tagged with an older value are stale.
     seq: u64,
-    request_id: Option<String>,
+    /// The latest turn's stream. It outlives its read, because Stop goes through it.
+    stream: Option<EngineStream>,
+    /// Ids of the files sent with that turn, until the engine took or refused them.
+    sent_files: Vec<String>,
     turn_id: Option<String>,
     turns: HashMap<usize, TurnView>,
     approvals: Approvals,
@@ -135,8 +124,10 @@ pub struct ChatArea {
     banner: Option<String>,
     saw_snapshot: bool,
     rejoined: bool,
-    hops: u32,
-    reattach_at: Option<f64>,
+    /// The stream already said why it was lost.
+    lost: bool,
+    /// Stop was pressed and the engine has not answered it yet.
+    stopping: bool,
     last_prompt: String,
     /// A prompt the engine refused, held until a status check gives it back.
     refused: Option<String>,
@@ -178,15 +169,16 @@ impl Default for ChatArea {
             ),
             inbox: Arc::default(),
             seq: 0,
-            request_id: None,
+            stream: None,
+            sent_files: Vec::new(),
             turn_id: None,
             turns: HashMap::new(),
             approvals: Approvals::default(),
             banner: None,
             saw_snapshot: false,
             rejoined: false,
-            hops: 0,
-            reattach_at: None,
+            lost: false,
+            stopping: false,
             last_prompt: String::new(),
             refused: None,
             recheck_at: None,
@@ -210,16 +202,6 @@ impl Default for ChatArea {
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
     Box::new(ChatArea::default())
-}
-
-/// A request id unique to this process (bridge.ts uses `crypto.randomUUID()`; the engine only
-/// matches it back on cancel and attach).
-fn request_id() -> String {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    format!("req-{t:x}-{}", N.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Now, epoch ms.
@@ -251,54 +233,10 @@ fn failure_notice(e: &EngineError) -> Notice {
     )
 }
 
-/// The inbox items of a `/api/chat` or `/api/chat/attach` reply body: its events up to and
-/// including the first terminal one, then the end marker, or (no terminal event) the drop marker.
-fn reply_items(body: &str) -> Vec<Incoming> {
-    let mut sp = NdjsonSplitter::new();
-    let mut items = Vec::new();
-    let mut terminal = false;
-    // A line that is not an event is skipped, as streamNdjson does.
-    for e in sp
-        .push(body.as_bytes())
-        .into_iter()
-        .chain(sp.finish())
-        .filter_map(|l| ChatEvent::parse(&l).ok())
-    {
-        terminal = e.is_terminal();
-        items.push(Incoming::Event(e));
-        if terminal {
-            break;
-        }
-    }
-    items.push(if terminal {
-        Incoming::End
-    } else {
-        Incoming::Dropped
-    });
-    items
-}
-
-/// What a failed `/api/chat` call lands. With no engine the prompt never left, so the turn ends;
-/// any other failure may have left the turn running, so it stays held (app.ts showTurnReconnect).
-fn send_failure_items(e: &EngineError) -> Vec<Incoming> {
-    let next = match e {
-        EngineError::NotStarted => Incoming::End,
-        _ => Incoming::AttachFailed,
-    };
-    vec![Incoming::Notice(failure_notice(e)), next]
-}
-
 /// Whether a `/api/chat/status` reply says no turn runs. An unreadable reply does not.
 fn is_idle(body: &str) -> bool {
     serde_json::from_str::<Json>(body)
         .is_ok_and(|v| v.get("data").is_some() && v["data"]["running"].as_bool() != Some(true))
-}
-
-/// Whether a reply body shows the engine took the turn (app.ts `settleFiles`).
-fn took_turn(items: &[Incoming]) -> bool {
-    items
-        .iter()
-        .any(|i| matches!(i, Incoming::Event(ChatEvent::TurnSnapshot(_))))
 }
 
 /// The `data` of a `/api/chat/status` reply, when it names `turn_id` (`canAdoptTurn`).
@@ -342,7 +280,75 @@ impl ChatArea {
             .call(call, Box::new(move |reply| push(&inbox, seq, map(reply))));
     }
 
+    /// Applies what the turn's stream delivered since the last frame.
+    fn drain_stream(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        let items = self
+            .stream
+            .as_ref()
+            .map(EngineStream::poll)
+            .unwrap_or_default();
+        for item in items {
+            match item {
+                StreamItem::Event(e) => self.on_event(&e.into(), ctx, now),
+                StreamItem::End(r) => self.on_end(r, ctx, now),
+                StreamItem::Stopped(r) => self.on_stopped(r, ctx, now),
+            }
+        }
+    }
+
+    /// The read ended. A turn still live then ended without a terminal event (app.ts `run`).
+    fn on_end(&mut self, r: Result<(), EngineError>, ctx: &AreaCtx<'_>, now: f64) {
+        self.settle_files(false);
+        // Stop ends the read at once; the engine's answer to it decides.
+        if self.stopping || !self.transcript.is_running() {
+            return;
+        }
+        match r {
+            // With no engine the prompt never left, so the turn ends.
+            Err(e @ EngineError::NotStarted) if !self.rejoined => {
+                self.transcript.push_notice(failure_notice(&e));
+                self.finish_turn(ctx, now);
+                return;
+            }
+            Err(e) if !self.lost => self.transcript.push_notice(failure_notice(&e)),
+            _ => {}
+        }
+        self.hold_turn(now);
+    }
+
+    /// The engine answered Stop.
+    fn on_stopped(&mut self, r: Result<(), EngineError>, ctx: &AreaCtx<'_>, now: f64) {
+        self.stopping = false;
+        match r {
+            Ok(()) => {
+                // Anything after the confirmed cancel belongs to the stopped turn.
+                self.seq += 1;
+                self.stream = None;
+                self.settle_files(false);
+                self.finish_turn(ctx, now);
+            }
+            Err(e) if self.transcript.is_running() => {
+                self.hold_turn(now);
+                self.banner = Some(format!(
+                    "Stop was not confirmed: {}. Reconnect or try Stop again.",
+                    err_text(e)
+                ));
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// The sent files leave the bar once the engine took the turn (its snapshot); a refused or
+    /// failed send puts them back, ready. Only the first call counts (app.ts `settleFiles`).
+    #[expect(clippy::fn_params_excessive_bools, reason = "the TS `accepted` flag")]
+    fn settle_files(&mut self, accepted: bool) {
+        self.composer
+            .settler()
+            .settle(std::mem::take(&mut self.sent_files), accepted);
+    }
+
     fn drain(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        self.drain_stream(ctx, now);
         let items: Vec<_> = self
             .inbox
             .lock()
@@ -354,16 +360,6 @@ impl ChatArea {
                 continue;
             }
             match item {
-                Incoming::Event(e) => self.on_event(&e, ctx, now),
-                Incoming::Notice(n) => self.transcript.push_notice(n),
-                Incoming::End => self.finish_turn(ctx, now),
-                Incoming::Dropped => self.on_dropped(ctx, now),
-                Incoming::AttachFailed => self.hold_turn(now),
-                Incoming::Stopped => {
-                    // Anything after the confirmed cancel belongs to the stopped turn.
-                    self.seq += 1;
-                    self.finish_turn(ctx, now);
-                }
                 Incoming::ReconnectStatus(r) => {
                     let id = self.turn_id.clone().unwrap_or_default();
                     match r {
@@ -375,13 +371,6 @@ impl ChatArea {
                     }
                 }
                 Incoming::RecoveryChecked(idle) => self.on_recovery_checked(idle, now),
-                Incoming::StopFailed(e) => {
-                    if self.transcript.is_running() {
-                        self.banner = Some(format!(
-                            "Stop was not confirmed: {e}. Reconnect or try Stop again."
-                        ));
-                    }
-                }
                 Incoming::Interject(r) => self.on_interject(r, ctx),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
                 Incoming::Steered(text) => self.transcript.push_notice(Notice::new(
@@ -417,7 +406,15 @@ impl ChatArea {
             self.turn_id = Some(id);
         }
         match e {
-            ChatEvent::TurnSnapshot(raw) => self.on_snapshot(raw, now),
+            ChatEvent::TurnSnapshot(raw) => {
+                self.settle_files(true);
+                self.on_snapshot(raw, now);
+            }
+            ChatEvent::Connection { state, .. } => {
+                // The next snapshot arrives on the re-attach stream.
+                self.rejoined = true;
+                self.lost = state == "failed";
+            }
             // A stream error before any snapshot: the engine refused the send.
             ChatEvent::Error(_) if !self.saw_snapshot => {
                 self.refused_send(ctx, now);
@@ -537,10 +534,9 @@ impl ChatArea {
             respond(ctx, a);
         }
         self.banner = None;
-        self.reattach_at = None;
     }
 
-    /// Settles the live turn (a body that ended, a confirmed Stop, a failed send).
+    /// Settles the live turn (a confirmed Stop, a refused or failed send).
     fn finish_turn(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         if let Some(i) = self.transcript.live_index() {
             self.finish_view(i, ctx, now);
@@ -571,14 +567,14 @@ impl ChatArea {
         });
     }
 
-    /// Gives a refused prompt back once the engine is idle (or after [`REATTACH_HOPS`] tries);
+    /// Gives a refused prompt back once the engine is idle (or after [`RECHECKS`] tries);
     /// Send stays paused until then.
     #[expect(
         clippy::fn_params_excessive_bools,
         reason = "the status reply's one flag"
     )]
     fn on_recovery_checked(&mut self, idle: bool, now: f64) {
-        if !idle && self.rechecks < REATTACH_HOPS {
+        if !idle && self.rechecks < RECHECKS {
             self.rechecks += 1;
             self.recheck_at = Some(now + 1.0);
             return;
@@ -603,52 +599,19 @@ impl ChatArea {
         self.banner = Some(MAY_STILL_RUN.to_owned());
     }
 
-    fn on_dropped(&mut self, ctx: &AreaCtx<'_>, now: f64) {
-        if self.transcript.live_index().is_none() {
-            return;
-        }
-        if self.hops < REATTACH_HOPS {
-            self.hops += 1;
-            if self.hops == 1
-                && let Some(v) = self.live_view()
-            {
-                v.hud.set_phase(REATTACHING, now);
-            }
-            self.reattach_at = Some(now + 1.0);
-        } else {
-            // streamEndEvents' notice. No invented `done`: the turn may still run.
-            self.on_event(
-                &ChatEvent::Connection {
-                    state: "failed".to_owned(),
-                    message: STREAM_DROPPED_NOTICE.to_owned(),
-                },
-                ctx,
-                now,
-            );
-            self.hold_turn(now);
-        }
-    }
-
+    /// Adopts the running turn again after its stream was lost. The stream itself re-attaches
+    /// after a drop; this is Reconnect, once it gave up.
     fn attach(&mut self, ctx: &AreaCtx<'_>) {
         self.rejoined = true;
-        let body = match (&self.turn_id, &self.request_id) {
-            (Some(t), _) => serde_json::json!({ "turnId": t }).to_string(),
-            (None, Some(r)) => serde_json::json!({ "requestId": r }).to_string(),
-            (None, None) => "{}".to_owned(),
-        };
-        self.call(
-            ctx,
-            EngineCall::post("/api/chat/attach", body),
-            |r| match r {
-                Ok(body) => reply_items(&body),
-                Err(_) => vec![Incoming::AttachFailed],
-            },
-        );
+        self.lost = false;
+        self.stopping = false;
+        self.stream = Some(ctx.engine().stream(StreamCall::Attach {
+            turn_id: self.turn_id.clone(),
+        }));
     }
 
     fn reconnect(&mut self, ctx: &AreaCtx<'_>) {
         self.banner = None;
-        self.hops = 0;
         if self.turn_id.is_some() {
             self.call(ctx, EngineCall::get("/api/chat/status"), |r| {
                 vec![Incoming::ReconnectStatus(r.map_err(err_text))]
@@ -691,31 +654,25 @@ impl ChatArea {
     }
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
-        let id = request_id();
-        // bridge.ts streamChat: `images` and `attachments` (staged file ids) only when present.
+        // The last turn's files, if it ended before its stream said so.
+        self.settle_files(false);
         let out = self.composer.take_outgoing();
-        let mut body = serde_json::json!({ "text": text, "requestId": id });
-        if !out.images.is_empty() {
-            body["images"] = out
-                .images
-                .iter()
-                .map(|b| serde_json::json!({ "data": b.data, "mimeType": b.mime_type }))
-                .collect();
-        }
-        let ids: Vec<String> = out.files.iter().map(|a| a.id.clone()).collect();
-        if !ids.is_empty() {
-            body["attachments"] = ids.clone().into();
-        }
-        let body = body.to_string();
-        let settler = self.composer.settler();
+        let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
+        let prompt = SendPrompt::new(text.as_str())
+            .with_images(
+                out.images
+                    .into_iter()
+                    .map(|b| ImageInput::new(b.data, b.mime_type))
+                    .collect(),
+            )
+            .with_attachments(ids.clone());
         self.seq += 1;
-        self.request_id = Some(id);
         self.turn_id = None;
         self.banner = None;
         self.saw_snapshot = false;
         self.rejoined = false;
-        self.hops = 0;
-        self.reattach_at = None;
+        self.lost = false;
+        self.stopping = false;
         self.stop_holds = false;
         self.turn_done = false;
         self.slow_toasted = false;
@@ -733,60 +690,29 @@ impl ChatArea {
         );
         self.last_prompt.clone_from(&text);
         self.transcript.push_user(text);
-        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
-        ctx.engine().call(
-            EngineCall::post("/api/chat", body),
-            Box::new(move |reply| {
-                let items = match reply {
-                    Ok(body) => reply_items(&body),
-                    Err(e) => send_failure_items(&e),
-                };
-                // The files leave the bar once the engine took the turn (its snapshot); a
-                // refused or failed send puts them back, ready (app.ts settleFiles).
-                settler.settle(ids, took_turn(&items));
-                push(&inbox, seq, items);
-            }),
-        );
+        self.sent_files = ids;
+        self.stream = Some(ctx.engine().stream(StreamCall::Send(prompt)));
     }
 
-    fn stop(&mut self, ctx: &AreaCtx<'_>) {
-        // dev.ts /api/chat/cancel: the turn by id once a snapshot named it, else the request.
-        let body = match (&self.turn_id, &self.request_id) {
-            (Some(t), _) => serde_json::json!({ "turnId": t }).to_string(),
-            (None, Some(r)) => serde_json::json!({ "requestId": r }).to_string(),
-            (None, None) => "{}".to_owned(),
-        };
-        // The turn's replies count until the engine confirms: a failed Stop keeps the answer.
-        self.reattach_at = None;
-        self.call(
-            ctx,
-            EngineCall::post("/api/chat/cancel", body),
-            |r| match r {
-                Ok(_) => vec![Incoming::Stopped],
-                Err(e) => vec![Incoming::StopFailed(err_text(e))],
-            },
-        );
-    }
-
-    /// Fires a due re-attach or status check; keeps a frame coming until it is.
-    fn tick(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
-        let due = |at: &mut Option<f64>| match *at {
-            Some(t) if now >= t => {
-                *at = None;
-                true
-            }
-            Some(t) => {
-                ui.ctx()
-                    .request_repaint_after(Duration::from_secs_f64(t - now));
-                false
-            }
-            None => false,
-        };
-        if due(&mut self.reattach_at) {
-            self.attach(ctx);
+    /// Asks the engine to stop the turn (`cancelChat`); [`Self::on_stopped`] gets its answer.
+    fn stop(&mut self) {
+        if let Some(s) = &self.stream {
+            self.stopping = true;
+            s.cancel();
         }
-        if due(&mut self.recheck_at) {
-            self.check_status(ctx);
+    }
+
+    /// Fires a due status check; keeps a frame coming until it is.
+    fn tick(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
+        match self.recheck_at {
+            Some(t) if now >= t => {
+                self.recheck_at = None;
+                self.check_status(ctx);
+            }
+            Some(t) => ui
+                .ctx()
+                .request_repaint_after(Duration::from_secs_f64(t - now)),
+            None => {}
         }
     }
 }
@@ -985,7 +911,7 @@ impl Area for ChatArea {
                 match intent {
                     StopIntent::Stop => {
                         self.stop_holds = true;
-                        self.stop(ctx);
+                        self.stop();
                     }
                     StopIntent::Send => self.stage_composer(ctx),
                 }
@@ -1290,13 +1216,7 @@ mod tests {
     }
 
     #[test]
-    fn reply_stops_at_first_terminal_and_flags_drops() {
-        let items = reply_items(
-            "{\"type\":\"token\",\"text\":\"a\"}\n{\"type\":\"done\"}\n{\"type\":\"token\",\"text\":\"b\"}\n",
-        );
-        assert_eq!(items.len(), 3, "{items:?}");
-        let items = reply_items("{\"type\":\"token\",\"text\":\"a\"}\n");
-        assert!(matches!(items[1], Incoming::Dropped), "{items:?}");
+    fn only_the_named_turn_can_be_adopted() {
         assert!(can_adopt(
             r#"{"data":{"turnId":"t1","running":true}}"#,
             "t1"
