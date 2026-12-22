@@ -8,6 +8,7 @@
 
 pub mod dock;
 pub mod panel;
+pub mod window;
 pub mod wire;
 
 pub use panel::AskLucid;

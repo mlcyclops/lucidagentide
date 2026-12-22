@@ -81,6 +81,8 @@ pub struct AskLucid {
     shown: bool,
     unread: bool,
     close_requested: bool,
+    /// The dock window around the panel (`window.rs`).
+    pub(super) window: super::window::DockWindow,
 }
 
 impl Default for AskLucid {
@@ -103,6 +105,7 @@ impl AskLucid {
             shown: true,
             unread: false,
             close_requested: false,
+            window: super::window::DockWindow::default(),
         }
     }
 
@@ -179,7 +182,18 @@ impl AskLucid {
         self.poll(now);
     }
 
-    fn poll(&mut self, now: f64) {
+    /// The header figure's state at `now` (ASK-013).
+    pub(super) fn figure(&self, now: f64) -> super::window::Figure {
+        use super::window::Figure;
+        match self.status {
+            Status::Idle => Figure::Idle,
+            Status::Working => Figure::Working,
+            Status::Done(t) => Figure::Done.flash(t, now),
+            Status::Error(t) => Figure::Error.flash(t, now),
+        }
+    }
+
+    pub(super) fn poll(&mut self, now: f64) {
         let Some(p) = &self.pending else { return };
         let Some(res) = p.slot.lock().expect("lock poisoned").take() else {
             return;
@@ -256,8 +270,12 @@ impl AskLucid {
         Panel::top("ask-lucid-head")
             .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
             .show(ui, |ui| {
-                ui.label(RichText::new("Ask Lucid").strong().size(16.0));
-                one_line_label(ui, self.status_line(now));
+                let line = self.status_line(now).to_owned();
+                let figure = self.figure(now);
+                super::window::head(self, ui, now, figure, |ui| {
+                    ui.label(RichText::new("Ask Lucid").strong().size(16.0));
+                    one_line_label(ui, &line);
+                });
             });
 
         let mut to_send: Option<(String, Ask)> = None;
@@ -476,7 +494,7 @@ impl Area for AskLucid {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        self.show(ui, ctx);
+        super::window::show(self, ui, ctx);
     }
 }
 
