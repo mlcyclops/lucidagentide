@@ -14,6 +14,7 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use serde_json::{Value, json};
 use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, show_card};
@@ -156,6 +157,26 @@ fn allow_all_toggle_posts_and_toasts() {
         [json!({ "allowAll": true })]
     );
     assert_eq!(toasts(&h)[0].split(':').next(), Some("Allow all on"));
+}
+
+#[test]
+fn a_second_click_waits_for_the_first_answer() {
+    let e = engine("empty", "posture-enforced").silent(Method::Post, "/api/whitelist/posture");
+    let mut h = open(lucid_dark(), WIDE, e);
+    for _ in 0..2 {
+        h.get_by_label("Allow all websites + local LAN").click();
+        h.run();
+    }
+    assert_eq!(
+        body(&h, "/api/whitelist/posture"),
+        [json!({ "allowAll": true })]
+    );
+    for name in ["Allow web search", "Allow all websites + local LAN"] {
+        assert!(
+            h.get_by_label(name).accesskit_node().is_disabled(),
+            "{name}"
+        );
+    }
 }
 
 #[test]

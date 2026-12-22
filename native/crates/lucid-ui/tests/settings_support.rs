@@ -30,6 +30,8 @@ pub(crate) struct FakeEngine {
     pub(crate) routes: Vec<(Method, String, Result<String, EngineError>)>,
     /// Every call made, in order.
     pub(crate) calls: RefCell<Vec<EngineCall>>,
+    /// `(method, path)` that are recorded and never answered, as a call still under way.
+    pub(crate) silent: Vec<(Method, String)>,
 }
 
 impl FakeEngine {
@@ -60,6 +62,13 @@ impl FakeEngine {
         self
     }
 
+    /// Never answers `method path`.
+    #[must_use]
+    pub(crate) fn silent(mut self, method: Method, path: &str) -> Self {
+        self.silent.push((method, path.to_owned()));
+        self
+    }
+
     /// The calls made to `path`, in order.
     pub(crate) fn calls_to(&self, path: &str) -> Vec<EngineCall> {
         self.calls
@@ -82,8 +91,14 @@ impl Engine for FakeEngine {
                 || Err(EngineError::Failed(format!("no route {}", call.path))),
                 |(_, _, r)| r.clone(),
             );
+        let silent = self
+            .silent
+            .iter()
+            .any(|(m, p)| *m == call.method && *p == call.path);
         self.calls.borrow_mut().push(call);
-        reply(r);
+        if !silent {
+            reply(r);
+        }
     }
 
     fn is_running(&self) -> bool {

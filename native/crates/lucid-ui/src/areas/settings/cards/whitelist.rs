@@ -217,6 +217,9 @@ impl Whitelist {
 
     fn toggles(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Value) {
         let locked = b(p, "managedLocked");
+        // Until the answer is in, the box still shows the old value: a second click would send the
+        // same value again instead of taking the first one back.
+        let open = !locked && !self.toggle.busy();
         let rows: [(Toggle, &str, &str, &str, &str); 2] = [
             (
                 Toggle::Search,
@@ -240,7 +243,7 @@ impl Whitelist {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     let mut on = b(p, key);
-                    let r = ui.add_enabled(!locked, egui::Checkbox::without_text(&mut on));
+                    let r = ui.add_enabled(open, egui::Checkbox::without_text(&mut on));
                     ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
                     ui.add_space(2.0);
                     icon_button(ui, "i", tip);
