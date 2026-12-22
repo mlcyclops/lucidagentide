@@ -187,15 +187,16 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | Module | Lines | Level | Tests | Imports (desktop) | Imported by |
 |---|---|---|---|---|---|
 | `acp_client_caps.ts` | 56 | 0 | 7 in acp_client_caps.test.ts | - | acp_backend, fleet_lanes |
+| `claude_releases.ts` | 95 | 0 | 9 in claude_releases.test.ts | - | model_pricing |
 | `engine_launch.ts` | 61 | 0 | 7 in engine_launch.test.ts | - | dev, engine_pf_smoke, main, scripts/demo_p_winboot_2 |
 | `lane_review_model.ts` | 243 | 0 | 14 in lane_review_model.test.ts | - | lane_review |
 | `local_providers.ts` | 469 | 0 | 56 in local_providers.test.ts, local_providers_runtime.test.ts | - | dev, local_providers_runtime, model_endpoints, scripts/demo_p_local_1, scripts/demo_p_local_5, scripts/demo_p_local_6, settings_store, vault_env |
 | `market_config.ts` | 43 | 0 | 4 in market_config.test.ts | - | preload |
-| `model_pricing.ts` | 136 | 0 | 23 in model_pricing.test.ts | - | scripts/demo_p_model_8 |
 | `model_roles.ts` | 60 | 0 | 6 in model_roles.test.ts | - | acp_backend, scripts/demo_p_model_8 |
 | `acp.ts` | 504 | 1 | 30 in acp.test.ts, acp_backend_recovery.test.ts, acp_client_caps.test.ts | exe_path | acp_backend, dev, fleet_lanes, scripts/demo_p_kg_ingest_5, scripts/demo_p_stall_2, scripts/probe_lane_spawn |
 | `engine_pf_smoke.ts` | 89 | 1 | 14 in engine_pf_smoke.test.ts | engine_launch, exe_path | scripts/demo_p_winboot_2c |
 | `local_providers_runtime.ts` | 140 | 1 | 10 in local_providers_runtime.test.ts | local_providers, network_whitelist | main, vault_env |
+| `model_pricing.ts` | 126 | 1 | 25 in model_pricing.test.ts | claude_releases | scripts/demo_p_model_8 |
 | `omp_bin.ts` | 225 | 1 | 41 in omp_bin.test.ts | exe_path | acp_backend, agent_run, dev, main, runtime |
 | `checker_model.ts` | 206 | 2 | 45 in checker_model.test.ts | lockdown_route, managed_config, renderer/model_families | acp_backend, dev, startup_model, trainer_model |
 | `engine_discovery.ts` | 245 | 2 | 16 in engine_discovery.test.ts | port_guard | dev, live_sessions, scripts/demo_p_tui_0 |
