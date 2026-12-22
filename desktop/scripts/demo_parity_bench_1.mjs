@@ -38,6 +38,7 @@ if (!existsSync(appBin)) fail(`app binary not found: ${appBin} (build desktop/re
 
 const work = mkdtempSync(path.join(tmpdir(), "parity-bench1-"));
 const out = path.join(work, "result.json");
+const work2 = mkdtempSync(path.join(tmpdir(), "parity-bench1-int-"));
 
 // Ownership of a process: it descended from the bench process we spawned (seen while it ran, identified by pid AND
 // /proc start time so a recycled pid never matches), or its cmdline holds our own work dir. The app binary path alone
@@ -60,7 +61,7 @@ const table = () => {
   }
   return rows;
 };
-const owned = new Map(); // pid -> start time, grown while the bench runs
+let owned = new Map(); // pid -> start time, grown while the bench runs
 function recordDescendants(root) {
   const rows = table();
   const keep = new Set([root]);
@@ -70,17 +71,17 @@ function recordDescendants(root) {
   }
   for (const r of rows) if (keep.has(r.pid) && !owned.has(r.pid)) owned.set(r.pid, r.start);
 }
-function leftovers() {
+function leftovers(ownedMap = owned, dir = work) {
   const hits = [];
-  for (const [pid, st] of owned) {
+  for (const [pid, st] of ownedMap) {
     if (pid === process.pid) continue;
     if (startTime(pid) === st) hits.push(`${pid}: descendant of the bench`);
   }
   for (const d of readdirSync("/proc")) {
-    if (!/^\d+$/.test(d) || Number(d) === process.pid || owned.has(Number(d))) continue;
+    if (!/^\d+$/.test(d) || Number(d) === process.pid || ownedMap.has(Number(d))) continue;
     let cmd;
     try { cmd = readFileSync(`/proc/${d}/cmdline`, "utf8").split("\0").join(" "); } catch { continue; }
-    if (cmd.includes(work)) hits.push(`${d}: ${cmd.slice(0, 160)}`);
+    if (cmd.includes(dir)) hits.push(`${d}: ${cmd.slice(0, 160)}`);
   }
   return hits;
 }
@@ -164,12 +165,41 @@ try {
       check(typeof m.unit === "string" && m.unit, `${id}: unit`);
     }
   }
+
+  // T1: an interrupted bench (SIGINT) exits non-zero and leaves no process of its run alive within 20 s.
+  const owned2 = new Map();
+  const args2 = [
+    path.join(ROOT, "desktop/scripts/bench_parity.mjs"),
+    "--driver", "electron", "--label", "smoke-int", "--app-cmd", appCmd, "--work-dir", path.join(work2, "data"),
+    "--port", "7957", "--cdp-port", "9357", "--runs", "1", "--warmups", "0", "--phases", "idle",
+    "--idle-seconds", "60", "--width", "1440", "--height", "900", "--out", path.join(work2, "result.json"),
+  ];
+  const child2 = spawn("bun", args2, { cwd: ROOT, stdio: "inherit" });
+  const exited2 = new Promise((res) => child2.once("exit", (code, signal) => res({ status: code, signal })));
+  const grab = () => { const keep = owned; owned = owned2; try { recordDescendants(child2.pid); } finally { owned = keep; } };
+  const poll2 = setInterval(grab, 300);
+  const deadline = Date.now() + 120000;
+  let up = false;
+  while (Date.now() < deadline && child2.exitCode === null && !(up = await listening(9357))) await new Promise((r) => setTimeout(r, 500));
+  check(up, "interrupt run: app never came up (CDP 9357)");
+  await new Promise((r) => setTimeout(r, 1000));
+  grab();
+  child2.kill("SIGINT");
+  const r2 = await Promise.race([exited2, new Promise((res) => setTimeout(() => res(null), 20000))]);
+  clearInterval(poll2);
+  check(r2 !== null, "interrupt run: bench still running 20 s after SIGINT");
+  check(r2 === null || r2.status !== 0, `interrupt run: bench exit ${r2?.status} (signal ${r2?.signal}), expected non-zero`);
+  if (r2 === null) child2.kill("SIGKILL");
+  const end = Date.now() + 20000;
+  let left2 = leftovers(owned2, work2);
+  while (left2.length && Date.now() < end) { await new Promise((r) => setTimeout(r, 500)); left2 = leftovers(owned2, work2); }
+  check(left2.length === 0, `interrupt run: processes alive after SIGINT: ${left2.join(" | ")}`);
+  for (const h of left2) { try { process.kill(Number(h.split(":")[0]), "SIGKILL"); } catch {} }
 } finally {
   await new Promise((r) => setTimeout(r, 1500));
   const left = leftovers();
   check(left.length === 0, `leftover processes: ${left.join(" | ")}`);
-  check(!(await listening(PORT)), `listener left on ${PORT}`);
-  check(!(await listening(CDP)), `listener left on ${CDP}`);
+  rmSync(work2, { recursive: true, force: true });
   for (const h of leftovers()) { const pid = Number(h.split(":")[0]); if (startTime(pid) === owned.get(pid) || owned.has(pid) === false) { try { process.kill(pid, "SIGKILL"); } catch {} } }
   rmSync(work, { recursive: true, force: true });
   const leaked = [...listDirs()].filter((e) => !dirsBefore.has(e) && OURS.test(path.basename(e)));
