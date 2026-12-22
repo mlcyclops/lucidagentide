@@ -39,6 +39,25 @@ function firstRunGate() {
   return null;
 }
 
+// Runs in the page, at document start. Stamps window.__fmp = { at: epoch ms of the first animation frame after the main view
+// was held, late: true when the view was already held when the hook ran (the stamp would then be the driver's first look) }.
+function installFmpHook(origin) {
+  if (location.origin !== origin || window.__fmp !== undefined) return;
+  window.__fmp = null;
+  const held = () => { const i = document.querySelector("#input"); return !!i && i.offsetParent !== null && document.querySelectorAll(".rail-btn").length >= 5 && !!document.querySelector("#sessList"); };
+  const late = held();
+  let armed = false;
+  const look = () => {
+    if (window.__fmp || armed || !held()) return;
+    armed = true;
+    mo.disconnect();
+    requestAnimationFrame((t) => { window.__fmp = { at: performance.timeOrigin + t, late }; });
+  };
+  const mo = new MutationObserver(look);
+  mo.observe(document, { subtree: true, childList: true, attributes: true });
+  look();
+}
+
 export function createDriver(options = {}) {
   let emptyProfile = true;
   const driver = {
@@ -46,7 +65,7 @@ export function createDriver(options = {}) {
     definitions: {
       frameSource: "requestAnimationFrame callback timestamps in the document that owns the view (main-thread frame start at vsync while the page is visible; not display presentation time); intervals between consecutive callbacks.",
       keyToPaint: "From the keydown event timestamp (browser process, created from the CDP key event) to a MessageChannel message posted inside the next animation frame, so after that frame's main-thread work; excludes raster, GPU and scan-out; checks the character was in the textarea.",
-      firstMeaningfulPaint: "Page clock: the later of first-contentful-paint and the last largest-contentful-paint candidate up to the moment the main view (composer, five rail buttons, session list) was first seen present; resolution one frame; independent of when the driver attached.",
+      firstMeaningfulPaint: "Page clock: requestAnimationFrame timestamp of the first animation frame after the main view (composer visible, five rail buttons, session list) was first present, caught by a DOM observer installed at document start; main-thread frame start, not display presentation; independent of when the driver attached.",
       interactive: "Timestamp of the input event produced by a real key press (CDP Input.dispatchKeyEvent after a real click) in the main composer on a primed profile; the driver polls every 10 ms and then needs a click and a key dispatch, so it can read late by the poll interval plus a few CDP round trips (single-digit to low tens of ms); no first-run dialogs are in a measured launch.",
     },
     capabilities: { paint: true, interactive: true, views: true, frames: true, input: true, scroll: true },
@@ -78,6 +97,16 @@ export function createDriver(options = {}) {
       const origin = `http://127.0.0.1:${port}`;
 
       const state = { page: null, frameTarget: null, seedTitle: null, keyHook: false, seeded: false, detached: false, emptyProfile };
+      const hooked = new WeakSet();
+      const hook = async (p) => {
+        if (hooked.has(p)) return;
+        hooked.add(p);
+        await p.evaluateOnNewDocument(installFmpHook, origin); // every later document of this page (load, reload) from its first line
+        await p.evaluate(installFmpHook, origin); // the current document, in case it already exists
+      };
+      // Before anything navigates to the app: hook every page that exists and every one created later.
+      for (const p of await browser.pages()) await hook(p);
+      browser.on("targetcreated", (t) => { t.page().then((p) => p && hook(p)).catch(() => {}); });
       const findPage = async () => {
         for (const end = Date.now() + 60_000; Date.now() < end;) {
           const p = (await browser.pages()).find((x) => x.url().startsWith(origin));
@@ -153,38 +182,29 @@ export function createDriver(options = {}) {
         },
 
         /**
-         * Epoch ms of the first meaningful paint, from the page's own clock (Paint Timing and Largest Contentful Paint
-         * entries, which are buffered by the browser), never from when the driver attached. The content test (composer
-         * visible, five rail buttons, session list) only says when to look; the stamp is the later of the page's
-         * first-contentful-paint and its last largest-contentful-paint candidate up to the moment the test first held.
+         * Epoch ms of the first frame that shows the main view, from the page's own clock. The hook installed at document
+         * start (installFmpHook) watches DOM changes; the frame it stamps is the first requestAnimationFrame after the
+         * content test (composer visible, five rail buttons, session list) first held. Paint Timing and Largest Contentful
+         * Paint are not used: Chromium stamps them from compositor presentation feedback, which Hyprland on a headless
+         * (FALLBACK) output does not send, so they never exist on such a host (DRIVER.md section 4).
          */
         async firstMeaningfulPaint() {
-          for (let attempt = 0; ; attempt++) {
+          const end = Date.now() + 60_000;
+          for (;;) {
+            if (Date.now() > end) throw new Error("timeout after 60000 ms: first meaningful paint (the main view never showed a frame)");
             try {
               state.page = await findPage();
-              return await withTimeout(page().evaluate(() => new Promise((res, rej) => {
-                const held = () => { const i = document.querySelector("#input"); return !!i && i.offsetParent !== null && document.querySelectorAll(".rail-btn").length >= 5 && !!document.querySelector("#sessList"); };
-                const stamp = (seen) => {
-                  let fcp = performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0;
-                  let lcp = 0;
-                  const done = () => (fcp || lcp ? res(performance.timeOrigin + Math.max(fcp, lcp)) : rej(new Error("no paint entry (first-contentful-paint or largest-contentful-paint) on the page (visibility " + document.visibilityState + ")")));
-                  try {
-                    const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.startTime <= seen) lcp = Math.max(lcp, e.startTime); });
-                    po.observe({ type: "largest-contentful-paint", buffered: true });
-                    const pp = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.name === "first-contentful-paint") fcp = e.startTime; });
-                    pp.observe({ type: "paint", buffered: true });
-                    const t0 = performance.now();
-                    const wait = () => { if (fcp || lcp || performance.now() - t0 > 3000) { po.disconnect(); pp.disconnect(); done(); } else setTimeout(wait, 50); }; // buffered entries arrive in the first task; a slow host gets 3 s more
-                    setTimeout(wait, 50);
-                  } catch { done(); }
-                };
-                const tick = () => { if (held()) stamp(performance.now()); else requestAnimationFrame(tick); };
-                requestAnimationFrame(tick);
-              })), 60_000, "first meaningful paint");
+              await hook(state.page);
+              const r = await state.page.evaluate(() => window.__fmp ?? null);
+              if (r) {
+                if (r.late) throw Object.assign(new Error("the driver attached after the main view was already shown, so its first frame is unknown"), { lateAttach: true });
+                return r.at;
+              }
             } catch (e) {
-              if (attempt > 40 || /timeout/.test(String(e.message))) throw e;
-              await sleep(25); // the document was replaced while waiting (load, reload)
+              if (e.lateAttach) throw e;
+              // the document was replaced while waiting (load, reload)
             }
+            await sleep(15);
           }
         },
 

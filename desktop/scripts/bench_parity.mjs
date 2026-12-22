@@ -234,8 +234,21 @@ async function pollEngine(port, timeoutMs, app) {
   return null;
 }
 
+/**
+ * One launch, retried at most twice when the driver reports it attached after the main view was shown (a CDP connect that
+ * stalled for seconds on a loaded host): that launch has no first-frame stamp, so it is discarded and logged, never used.
+ */
+async function startApp(ctx, args) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await startAppOnce(ctx, args); } catch (e) {
+      if (!e.lateAttach || attempt >= 3) throw e;
+      log(args.tag + ": driver attached too late for a first-frame stamp, relaunching (attempt " + (attempt + 1) + " of 3)");
+    }
+  }
+}
+
 /** One launch: the driver-free startup times, then (with wantDriver) the driver's session. Returns { app, session, t }. */
-async function startApp(ctx, { cold, tag, wantDriver }) {
+async function startAppOnce(ctx, { cold, tag, wantDriver }) {
   const { o, driver, caps } = ctx;
   const app = await launch(ctx, { cold, tag });
   const t = {};
@@ -271,7 +284,7 @@ async function startApp(ctx, { cold, tag, wantDriver }) {
   const r = await Promise.allSettled([winP, engP, drvP]);
   app.watcher?.close();
   const bad = r.find((x) => x.status === "rejected");
-  if (bad) return fail(new Error(tag + ": " + (bad.reason?.message ?? bad.reason)));
+  if (bad) return fail(Object.assign(new Error(tag + ": " + (bad.reason?.message ?? bad.reason)), { lateAttach: !!bad.reason?.lateAttach }));
   if (app.exited) return fail(new Error(tag + ": the app exited early" + (app.error ? ": " + app.error.message : "")));
   return { app, session, t };
 }

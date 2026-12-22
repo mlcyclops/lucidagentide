@@ -33,7 +33,7 @@ All times are wall-clock epoch milliseconds that compare with `Date.now()` in th
 
 | Signal | Meaning | Resolution and limits |
 | --- | --- | --- |
-| `firstMeaningfulPaint()` | Epoch of the first frame in which the main view shows real content: the composer is visible, the rail has its buttons and the session list exists. Not the splash, not an empty shell. | One frame. Taken from the page's own clock, never from when the driver attached (section 4). Electron: needs a visible window, because the content test runs in animation frames. |
+| `firstMeaningfulPaint()` | Epoch of the first frame in which the main view shows real content: the composer is visible, the rail has its buttons and the session list exists. Not the splash, not an empty shell. | One frame. Taken from the page's own clock, never from when the driver attached (section 4). Electron: needs a visible window, because frames drive the stamp. |
 | `interactive()` | Epoch at which a real key press, dispatched through the automation channel as an input event, landed in the main composer and the composer's value contained the character. Measured on a primed profile, so no first-run dialog is in it. | The input event's own timestamp. Late by the poll interval plus the click and key round trips, no bench-side waiting; the exact wording is `definitions.interactive`. |
 | `listViews()` | `[{ id, label, evidence }]`, the heavy views this app can open offline. | |
 | `openView(id)` | `{ openMs }`: from the dispatched click that opens the view to the first frame in which the view's root, and its canvas when it has one, exists, has a size and (when the view has a loading state) has left it. For a view that lives in an iframe the end is the first frame of that document in which its body has a box and its canvas is sized. | One frame. The click time is the page's own `pointerdown` timestamp. Setup clicks that only navigate to the control (open a rail panel, set a demo flag) are not timed. |
@@ -117,12 +117,15 @@ on `session.firstRun`. The driver recognises the priming launch because `<workDi
 
 ## 4. How each Electron signal is taken
 
-- `firstMeaningfulPaint`: the page's own clock. An in-page `requestAnimationFrame` loop only decides when to look (`#input`
-  visible, at least five `.rail-btn` buttons, `#sessList`). The stamp is then read from the browser's buffered Paint Timing
-  and Largest Contentful Paint entries: the later of the first-contentful-paint time and the last largest-contentful-paint
-  candidate up to the moment the test first held, plus `timeOrigin`. So attach latency is not a floor. Limit: small
-  elements such as icons do not create LCP candidates, so the stamp can be earlier than the last pixel of the rail; it is
-  never later than the frame that found the content. If the document is replaced while waiting (load, reload) the wait restarts.
+- `firstMeaningfulPaint`: the page's own clock. A hook injected at document start (`evaluateOnNewDocument`, so it runs before the
+  app's first line in every document, reloads included) watches DOM mutations; when the content test holds (`#input`
+  visible, at least five `.rail-btn` buttons, `#sessList`) it stamps `performance.timeOrigin` plus the timestamp of the next
+  `requestAnimationFrame` callback, the first frame that can draw the view. Attach latency is not a floor. If the hook runs
+  when the view is already shown (attach after the fact) the run fails instead of reporting the driver's first look. Why
+  not Paint Timing or Largest Contentful Paint: Chromium stamps those from compositor presentation feedback; on this host
+  (Hyprland, one headless FALLBACK output) a headed Chromium and the Electron app produced no paint entry for minutes, so
+  they are unavailable there. The signal is main-thread frame start, like `frameSource`; it excludes raster and scan-out,
+  which a native app can mirror by stamping its first submitted frame with the view.
 - `interactive`: on a primed profile there are no bench-side waits: a 10 ms poll until `#input` is visible with no modal
   up, then a real mouse click on it, a one-shot `input` listener, `x` through `Input.dispatchKeyEvent`, a check that the
   textarea value ends in `x`, and the listener event's timestamp is returned (then Backspace). The error is the poll interval
