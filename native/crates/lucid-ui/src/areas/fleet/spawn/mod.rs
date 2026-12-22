@@ -20,7 +20,7 @@ use lucid_ui_kit::widgets::{
 use serde_json::{Map, Value as Json};
 
 use super::super::{AreaCtx, EngineCall};
-use git_url::{Scheme, git_auth_hint, parse_git_remote, provider_label};
+use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use models::{ModelOption, fleet_model_options, spawn_model_default};
 
 /// `.fleet-spawn-card`: `width: 360px; max-width: 100%`.
@@ -34,8 +34,16 @@ const BAD_URL_ERR: &str =
 const NO_FOLDER_ERR: &str = "Pick the folder the agent works in, or paste a repo URL to clone.";
 const SLOW_NOTE: &str = "Taking longer than usual. If this folder lives under OneDrive, open it in Explorer once (cloud placeholders can stall the engine while they hydrate); the engine window may name the holdup.";
 const REFUSED: &str = "The engine refused the agent.";
-/// `vaultAvailable()` is false outside Electron: this shell has no OS vault to write to.
+/// Shown when `/api/vault/list` says the engine vault cannot store a token (`vaultAvailable()`).
 const NO_VAULT: &str = "This build cannot store tokens - it will be used for this clone only";
+
+/// A spawn asked for: the vault put to send first (Remember ticked), then the spawn body.
+#[derive(Default)]
+struct Pending {
+    put: Option<String>,
+    spawn: String,
+    cloning: bool,
+}
 const WT_TEXT: &str = "Own worktree: this agent gets a new branch and its own copy of the repo, so it runs beside other agents here. I accept that merging it back can conflict.";
 const WT_TIP: &str = "The worktree is created next to the repo, starts at its last commit (uncommitted edits in this folder are not copied), and is kept when the agent closes.";
 const BROWSE_NOTE: &str =
@@ -70,6 +78,10 @@ struct Inbox {
     config: Option<Result<(Vec<ModelOption>, String), ()>>,
     /// `fleetSpawn`'s answer: `Ok(())` or the refusal text.
     spawned: Option<Result<(), String>>,
+    /// `/api/vault/list` answered: whether the engine vault can store a token.
+    vault: Option<bool>,
+    /// The vault put answered: "" when stored, else the warning to lead a refusal with.
+    saved: Option<String>,
 }
 
 impl fmt::Debug for Inbox {
@@ -101,7 +113,11 @@ pub(crate) struct SpawnForm {
     /// Spawn in flight: started at (input time) and whether it clones.
     busy: Option<(f64, bool)>,
     /// The JSON body to POST on the next pump, and whether it clones.
-    pending: Option<(String, bool)>,
+    pending: Option<Pending>,
+    /// "Remember this token": `None` while the engine vault is unavailable (or not read yet).
+    remember: Option<bool>,
+    /// `warn` in `submitSpawn`: a token that was not saved, said before the refusal.
+    warn: String,
     /// Where focus moves on the next frame.
     focus: Option<Focus>,
     inbox: Arc<Mutex<Inbox>>,
@@ -164,42 +180,42 @@ impl SpawnForm {
     /// grid refreshes at once (`await refresh()`).
     pub(crate) fn pump(&mut self, now: f64, ctx: &AreaCtx<'_>) -> bool {
         if std::mem::take(&mut self.load) {
-            let inbox = Arc::clone(&self.inbox);
-            ctx.engine().call(
-                EngineCall::get("/api/workspace"),
-                Box::new(move |r| {
-                    let cur = r.ok().and_then(|b| {
-                        data(&b)?
-                            .get("current")
-                            .and_then(Json::as_str)
-                            .map(str::to_owned)
-                    });
-                    lock(&inbox).workspace = Some(cur.unwrap_or_default());
-                }),
-            );
-            let inbox = Arc::clone(&self.inbox);
-            ctx.engine().call(
-                EngineCall::get("/api/config"),
-                Box::new(move |r| {
-                    lock(&inbox).config = Some(r.ok().and_then(|b| parse_models(&b)).ok_or(()));
-                }),
-            );
+            self.send_loads(ctx);
         }
-        if let Some((body, cloning)) = self.pending.take() {
-            self.busy = Some((now, cloning));
-            let inbox = Arc::clone(&self.inbox);
-            ctx.engine().call(
-                EngineCall::post("/api/fleet/spawn", body),
-                Box::new(move |r| {
-                    let out = match r {
-                        Ok(b) => parse_spawn(&b),
-                        Err(e) => Err(e.to_string()),
-                    };
-                    lock(&inbox).spawned = Some(out);
-                }),
-            );
+        if self.busy.is_none()
+            && let Some(p) = self.pending.as_mut()
+        {
+            self.busy = Some((now, p.cloning));
+            // The token is vaulted BEFORE the clone, under its host's ref; failing to store it is a
+            // warning, not a stop.
+            if let Some(put) = p.put.take() {
+                let inbox = Arc::clone(&self.inbox);
+                ctx.engine().call(
+                    EngineCall::post("/api/vault/put", put),
+                    Box::new(move |r| {
+                        let warn = match r.map(|b| parse_put(&b)) {
+                            Ok(Ok(())) => String::new(),
+                            Ok(Err(e)) => e,
+                            Err(e) => e.to_string(),
+                        };
+                        lock(&inbox).saved = Some(warn);
+                    }),
+                );
+            } else {
+                self.send_spawn(ctx);
+            }
+        }
+        let saved = lock(&self.inbox).saved.take();
+        if let Some(why) = saved {
+            if !why.is_empty() {
+                self.warn = format!("Token not saved ({why}) - used for this clone only.");
+            }
+            self.send_spawn(ctx);
         }
         let mut i = lock(&self.inbox);
+        if let Some(on) = i.vault.take() {
+            self.remember = on.then_some(true);
+        }
         if let Some(cur) = i.workspace.take()
             && self.cwd.is_empty()
         {
@@ -239,11 +255,100 @@ impl SpawnForm {
                 self.close();
                 true
             }
+            // PORT-QUIRK: a token-save warning shows only with a refusal; a spawn that succeeds
+            // closes the form and the warning is never seen, as in `submitSpawn`.
             Err(reason) => {
-                self.err = Some(reason);
+                let warn = std::mem::take(&mut self.warn);
+                self.err = Some(if warn.is_empty() {
+                    reason
+                } else {
+                    format!("{warn} {reason}")
+                });
                 false
             }
         }
+    }
+
+    /// The https token field and its Remember checkbox; returns the field.
+    fn token_row(&mut self, ui: &mut Ui, p: &Palette, host: &str) -> egui::Response {
+        let dim = |t: &str| RichText::new(t).size(11.0).color(c(p, "txt-3"));
+        // Deliberate: the TS placeholder "Personal access token (private repos)" is a label
+        // here, since a masked egui field shows no hint text.
+        ui.label(dim("Personal access token (private repos)"));
+        let r = secret_field(
+            ui,
+            &mut self.pat,
+            "Personal access token for this repository host",
+        );
+        let text = match self.remember {
+            Some(_) => format!("Remember this token for {host}, encrypted by this machine"),
+            None => NO_VAULT.to_owned(),
+        };
+        ui.horizontal(|ui| {
+            let vault = self.remember.is_some();
+            let mut on = self.remember.unwrap_or(false);
+            let shown = on;
+            ui.add_enabled(vault, Checkbox::new(&mut on, ""))
+                .widget_info(|| {
+                    egui::WidgetInfo::selected(Role::CheckBox, vault, shown, "Remember this token")
+                });
+            if vault {
+                self.remember = Some(on);
+            }
+            ui.add_enabled_ui(vault, |ui| one_line_label(ui, &text));
+        });
+        r
+    }
+
+    /// Reads the folder, the model list and the vault state for a newly opened form.
+    fn send_loads(&self, ctx: &AreaCtx<'_>) {
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/workspace"),
+            Box::new(move |r| {
+                let cur = r.ok().and_then(|b| {
+                    data(&b)?
+                        .get("current")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned)
+                });
+                lock(&inbox).workspace = Some(cur.unwrap_or_default());
+            }),
+        );
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/config"),
+            Box::new(move |r| {
+                lock(&inbox).config = Some(r.ok().and_then(|b| parse_models(&b)).ok_or(()));
+            }),
+        );
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/vault/list"),
+            Box::new(move |r| {
+                let state = r.ok().and_then(|b| {
+                    let d = data(&b)?;
+                    d.get("status")?.get("state")?.as_str().map(str::to_owned)
+                });
+                lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
+            }),
+        );
+    }
+
+    /// POSTs the pending spawn body.
+    fn send_spawn(&mut self, ctx: &AreaCtx<'_>) {
+        let Some(p) = self.pending.take() else { return };
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::post("/api/fleet/spawn", p.spawn),
+            Box::new(move |r| {
+                let out = match r {
+                    Ok(b) => parse_spawn(&b),
+                    Err(e) => Err(e.to_string()),
+                };
+                lock(&inbox).spawned = Some(out);
+            }),
+        );
     }
 
     /// Draws the card at the top of the grid when open.
@@ -325,23 +430,8 @@ impl SpawnForm {
         }
         // An ssh remote hides the token row: it authenticates with keys.
         if remote.as_ref().is_some_and(|rm| rm.scheme == Scheme::Https) {
-            // Deliberate: the TS placeholder "Personal access token (private repos)" is a label
-            // here, since a masked egui field shows no hint text.
-            ui.label(dim("Personal access token (private repos)"));
-            let r = secret_field(
-                ui,
-                &mut self.pat,
-                "Personal access token for this repository host",
-            );
+            let r = self.token_row(ui, p, remote.as_ref().map_or("", |rm| rm.host.as_str()));
             submit_on(&r, ui);
-            ui.horizontal(|ui| {
-                let mut off = false;
-                ui.add_enabled(false, Checkbox::new(&mut off, ""))
-                    .widget_info(|| {
-                        egui::WidgetInfo::selected(Role::CheckBox, false, false, NO_VAULT)
-                    });
-                ui.add_enabled_ui(false, |ui| one_line_label(ui, NO_VAULT));
-            });
         }
         let wt = ui
             .horizontal(|ui| {
@@ -441,7 +531,32 @@ impl SpawnForm {
         if self.worktree {
             b.insert("worktree".into(), true.into());
         }
-        self.pending = Some((Json::Object(b).to_string(), remote.is_some()));
+        self.warn.clear();
+        let save = remote
+            .filter(|rm| rm.scheme == Scheme::Https && !self.pat.is_empty())
+            .filter(|_| self.remember == Some(true));
+        let mut put = None;
+        if let Some(rm) = save {
+            // `saveGitToken`: always under the HOST it was typed for (`gitCredRef`).
+            let r = git_cred_ref(&rm.host);
+            if r.is_empty() {
+                self.warn = format!(
+                    "Token not saved (unusable host \"{}\") - used for this clone only.",
+                    rm.host
+                );
+            } else {
+                let label = format!("{} token ({})", provider_label(rm.provider), rm.host);
+                let body = serde_json::json!({
+                    "ref": r, "kind": "apikey", "value": self.pat, "label": label,
+                });
+                put = Some(body.to_string());
+            }
+        }
+        self.pending = Some(Pending {
+            put,
+            spawn: Json::Object(b).to_string(),
+            cloning: remote.is_some(),
+        });
     }
 }
 
@@ -510,6 +625,20 @@ fn parse_models(body: &str) -> Option<(Vec<ModelOption>, String)> {
     Some((opts, s(model, "currentValue")))
 }
 
+/// `/api/vault/put`: `Ok` when stored, else the engine's error (`the secret was not stored: ...`).
+fn parse_put(body: &str) -> Result<(), String> {
+    let v: Json = serde_json::from_str(body).map_err(|_| "vault unavailable".to_owned())?;
+    if v.get("ok").and_then(Json::as_bool) == Some(true) {
+        return Ok(());
+    }
+    Err(v
+        .get("error")
+        .and_then(Json::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("vault unavailable")
+        .to_owned())
+}
+
 /// `/api/fleet/spawn`: `Ok` on `data.ok`, else the engine's reason verbatim.
 fn parse_spawn(body: &str) -> Result<(), String> {
     let v: Json = serde_json::from_str(body).map_err(|_| REFUSED.to_owned())?;
@@ -562,7 +691,11 @@ mod tests {
     fn debug_never_prints_the_token() {
         let f = SpawnForm {
             pat: "ghp_secret".into(),
-            pending: Some(("ghp_secret".into(), true)),
+            pending: Some(Pending {
+                put: Some("ghp_secret".into()),
+                spawn: "ghp_secret".into(),
+                cloning: true,
+            }),
             ..SpawnForm::default()
         };
         assert!(!format!("{f:?}").contains("ghp_secret"));

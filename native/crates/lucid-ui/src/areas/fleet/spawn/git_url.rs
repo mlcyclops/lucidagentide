@@ -158,6 +158,26 @@ pub(crate) fn parse_git_remote(raw: &str) -> Option<Remote> {
     })
 }
 
+/// `gitCredRef`: the vault ref holding this host's token (`git_pat_github_com`), "" for an
+/// unusable host. The slug is `gitHostSlug`: lowercase, non-alphanumeric runs to `_`, trimmed,
+/// at most 100 chars.
+pub(crate) fn git_cred_ref(host: &str) -> String {
+    let mut slug = String::new();
+    for ch in host.to_lowercase().chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            slug.push(ch);
+        } else if !slug.ends_with('_') {
+            slug.push('_');
+        }
+    }
+    let slug: String = slug.trim_matches('_').chars().take(100).collect();
+    if slug.is_empty() {
+        slug
+    } else {
+        format!("git_pat_{slug}")
+    }
+}
+
 /// `providerLabel`.
 pub(crate) fn provider_label(p: Provider) -> &'static str {
     match p {
@@ -277,6 +297,18 @@ mod tests {
         ] {
             assert_eq!(parse_git_remote(s), None, "{s}");
         }
+    }
+
+    #[test]
+    fn cred_ref_per_host() {
+        assert_eq!(git_cred_ref("github.com"), "git_pat_github_com");
+        assert_eq!(git_cred_ref("dev.azure.com"), "git_pat_dev_azure_com");
+        assert_eq!(
+            git_cred_ref("gitlab.my-corp.example"),
+            "git_pat_gitlab_my_corp_example"
+        );
+        assert_eq!(git_cred_ref(""), "");
+        assert_eq!(git_cred_ref("..."), "");
     }
 
     #[test]

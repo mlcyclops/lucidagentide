@@ -29,6 +29,10 @@ const HELD: &str = "system CPU has been at 93% for 34s (held 90%+ for 30s is not
 const OK: &str = r#"{"ok":true,"data":{"ok":true,"lane":{"id":"l9"}}}"#;
 const URL: &str = "https://github.com/acme/widgets.git";
 const PAT: &str = "ghp_test_not_real";
+const VAULT_LIST: &str =
+    r#"{"ok":true,"data":{"status":{"custody":"os","state":"ok"},"entries":[]}}"#;
+const PUT_OK: &str = r#"{"ok":true,"data":{"ref":"git_pat_github_com"}}"#;
+const PUT_FAIL: &str = r#"{"ok":false,"error":"the secret was not stored: disk full"}"#;
 
 fn refused(reason: &str) -> String {
     json!({"ok": true, "data": {"ok": false, "reason": reason}}).to_string()
@@ -41,6 +45,7 @@ type Asked = (String, Option<String>);
 #[derive(Debug)]
 struct FakeEngine {
     workspace: &'static str,
+    put: &'static str,
     spawn: Option<String>,
     asked: Arc<Mutex<Vec<Asked>>>,
 }
@@ -55,6 +60,8 @@ impl Engine for FakeEngine {
             (Method::Get, "/api/fleet/status") => EMPTY.to_owned(),
             (Method::Get, "/api/fleet/boards") => BOARDS_NONE.to_owned(),
             (Method::Get, "/api/workspace") => self.workspace.to_owned(),
+            (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
+            (Method::Post, "/api/vault/put") => self.put.to_owned(),
             (Method::Get, "/api/config") => CONFIG.to_owned(),
             (Method::Post, "/api/fleet/spawn") => match &self.spawn {
                 Some(b) => b.clone(),
@@ -88,6 +95,7 @@ fn harness(
         area: fleet::area(),
         engine: FakeEngine {
             workspace,
+            put: PUT_OK,
             spawn,
             asked: Arc::default(),
         },
@@ -249,6 +257,26 @@ fn spawn_posts_the_bridge_body_and_clears_the_token() {
             json!({"cwd": "/home/me/projects/lucidagentide", "model": "anthropic/claude-opus-5-5", "name": "scout", "repoUrl": URL, "pat": PAT, "worktree": true})
         ]
     );
+    // Remember is on: the token is vaulted under its host before the spawn.
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    let order: Vec<&str> = asked
+        .iter()
+        .map(|(p, _)| p.as_str())
+        .filter(|p| p.contains("put") || p.contains("spawn"))
+        .collect();
+    assert_eq!(order, ["/api/vault/put", "/api/fleet/spawn"]);
+    let put: Value = serde_json::from_str(
+        asked
+            .iter()
+            .find(|(p, _)| p == "/api/vault/put")
+            .and_then(|(_, b)| b.as_deref())
+            .expect("put"),
+    )
+    .expect("json");
+    assert_eq!(
+        put,
+        json!({"ref": "git_pat_github_com", "kind": "apikey", "value": PAT, "label": "GitHub token (github.com)"})
+    );
     // The refusal is the engine's words; the token field is empty after the attempt.
     h.get_by_label(HELD);
     let pat = h.get_by_label("Personal access token for this repository host");
@@ -326,4 +354,32 @@ fn spawn_esc_closes_and_x_closes() {
     h.get_by_label("Close the new-agent form").click();
     h.run();
     assert!(h.query_by_label("The folder this agent works in").is_none());
+}
+
+#[test]
+fn spawn_token_not_saved_leads_the_refusal() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(refused(HELD)));
+    h.state_mut().engine.put = PUT_FAIL;
+    type_url(&mut h, URL);
+    type_into(
+        &mut h,
+        "Personal access token for this repository host",
+        PAT,
+    );
+    click_spawn(&mut h);
+    h.get_by_label(&format!(
+        "Token not saved (the secret was not stored: disk full) - used for this clone only. {HELD}"
+    ));
+    // Unticking Remember sends no put at all.
+    h.state_mut().engine.asked.lock().expect("lock").clear();
+    type_into(
+        &mut h,
+        "Personal access token for this repository host",
+        PAT,
+    );
+    h.get_by_label("Remember this token").click();
+    h.run();
+    click_spawn(&mut h);
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
 }
