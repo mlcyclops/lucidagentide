@@ -165,7 +165,7 @@ pub(super) fn header_sub(sec: &str) -> Cow<'static, str> {
         "workingStatus" => "one line \u{b7} details \u{b7} estimate",
         "notifications" => "needs you \u{b7} sound \u{b7} per kind",
         "miniLucid" => {
-            "show \u{b7} off \u{b7} sometimes \u{b7} always \u{b7} size \u{b7} suggestions \u{b7} sight"
+            "show \u{b7} off \u{b7} sometimes \u{b7} always \u{b7} size \u{b7} suggestions"
         }
         "floatingAgents" => "buddies \u{b7} ideas after each turn",
         // `secTrivia` while off, the default; the trivia port adds " · on-device" once on.
