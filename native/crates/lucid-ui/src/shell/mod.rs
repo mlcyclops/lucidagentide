@@ -251,8 +251,8 @@ impl Shell {
             ..
         } = self;
         let ctx = AreaCtx::new(palette, requests, engine.as_ref()).with_prefs(prefs.as_ref());
-        for a in areas.iter_mut() {
-            a.background(&ctx);
+        for area in areas.iter_mut() {
+            area.background(&ctx);
         }
         let main = &mut areas[slot(nav.main())];
         if nav.main() == AreaId::Chat {

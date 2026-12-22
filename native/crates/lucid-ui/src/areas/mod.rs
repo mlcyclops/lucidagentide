@@ -231,8 +231,8 @@ pub trait Area: fmt::Debug {
     /// Draws the area into the main area (or into its overlay, see [`AreaId::is_overlay`]).
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>);
 
-    /// Runs every frame, drawn or not: lands replies whose next step must happen even after the
-    /// user has closed the area (a save of two calls).
+    /// Runs once a frame whether or not the area is drawn, for work started here that must
+    /// finish after the user has moved on. The default does nothing.
     fn background(&mut self, _ctx: &AreaCtx<'_>) {}
 
     /// Draws the composer slot under the main area. The shell calls it only for

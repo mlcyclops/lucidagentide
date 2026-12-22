@@ -1,0 +1,1066 @@
+{
+ "lines": [
+  {
+   "name": "Ada",
+   "clamped": "Ada",
+   "lines": [
+    "Ada is getting ready for some work",
+    "Ada is warming up the keyboard",
+    "Ada is packing the tool belt",
+    "Ada is tying the headband",
+    "Ada is checking in with the security gate",
+    "Almost there, Ada is on the way",
+    "Ada is stretching before the first task",
+    "Ada is grabbing a coffee, back in a sec",
+    "Ada is lacing up",
+    "Ada is finding a good desk",
+    "Ada is waking up the model",
+    "Ada is getting dressed, hang on",
+    "Ada is reading the folder map",
+    "Ada is taking longer than usual, still on it",
+    "Ada is still starting: the machine looks busy"
+   ]
+  },
+  {
+   "name": "Lucid Docs",
+   "clamped": "Lucid Docs",
+   "lines": [
+    "Lucid Docs is getting ready for some work",
+    "Lucid Docs is grabbing a coffee, back in a sec",
+    "Almost there, Lucid Docs is on the way",
+    "Lucid Docs is lacing up",
+    "Lucid Docs is waking up the model",
+    "Lucid Docs is tying the headband",
+    "Lucid Docs is finding a good desk",
+    "Lucid Docs is packing the tool belt",
+    "Lucid Docs is stretching before the first task",
+    "Lucid Docs is reading the folder map",
+    "Lucid Docs is warming up the keyboard",
+    "Lucid Docs is checking in with the security gate",
+    "Lucid Docs is getting dressed, hang on",
+    "Lucid Docs is taking longer than usual, still on it",
+    "Lucid Docs is still starting: the machine looks busy"
+   ]
+  },
+  {
+   "name": "api-gateway",
+   "clamped": "api-gateway",
+   "lines": [
+    "api-gateway is getting ready for some work",
+    "api-gateway is warming up the keyboard",
+    "api-gateway is tying the headband",
+    "api-gateway is getting dressed, hang on",
+    "api-gateway is checking in with the security gate",
+    "Almost there, api-gateway is on the way",
+    "api-gateway is waking up the model",
+    "api-gateway is reading the folder map",
+    "api-gateway is grabbing a coffee, back in a sec",
+    "api-gateway is stretching before the first task",
+    "api-gateway is finding a good desk",
+    "api-gateway is packing the tool belt",
+    "api-gateway is lacing up",
+    "api-gateway is taking longer than usual, still on it",
+    "api-gateway is still starting: the machine looks busy"
+   ]
+  },
+  {
+   "name": "A very long agent name that keeps on going",
+   "clamped": "A very long agent name that…",
+   "lines": [
+    "A very long agent name that… is getting ready for some work",
+    "A very long agent name that… is finding a good desk",
+    "Almost there, A very long agent name that… is on the way",
+    "A very long agent name that… is warming up the keyboard",
+    "A very long agent name that… is lacing up",
+    "A very long agent name that… is tying the headband",
+    "A very long agent name that… is packing the tool belt",
+    "A very long agent name that… is stretching before the first task",
+    "A very long agent name that… is reading the folder map",
+    "A very long agent name that… is checking in with the security gate",
+    "A very long agent name that… is waking up the model",
+    "A very long agent name that… is grabbing a coffee, back in a sec",
+    "A very long agent name that… is getting dressed, hang on",
+    "A very long agent name that… is taking longer than usual, still on it",
+    "A very long agent name that… is still starting: the machine looks busy"
+   ]
+  },
+  {
+   "name": "  ",
+   "clamped": "Agent",
+   "lines": [
+    "Agent is getting ready for some work",
+    "Agent is checking in with the security gate",
+    "Agent is stretching before the first task",
+    "Agent is lacing up",
+    "Agent is waking up the model",
+    "Agent is warming up the keyboard",
+    "Agent is getting dressed, hang on",
+    "Agent is tying the headband",
+    "Agent is packing the tool belt",
+    "Agent is finding a good desk",
+    "Almost there, Agent is on the way",
+    "Agent is reading the folder map",
+    "Agent is grabbing a coffee, back in a sec",
+    "Agent is taking longer than usual, still on it",
+    "Agent is still starting: the machine looks busy"
+   ]
+  },
+  {
+   "name": "été 😀 bot",
+   "clamped": "été 😀 bot",
+   "lines": [
+    "été 😀 bot is getting ready for some work",
+    "Almost there, été 😀 bot is on the way",
+    "été 😀 bot is warming up the keyboard",
+    "été 😀 bot is grabbing a coffee, back in a sec",
+    "été 😀 bot is getting dressed, hang on",
+    "été 😀 bot is packing the tool belt",
+    "été 😀 bot is waking up the model",
+    "été 😀 bot is reading the folder map",
+    "été 😀 bot is checking in with the security gate",
+    "été 😀 bot is tying the headband",
+    "été 😀 bot is finding a good desk",
+    "été 😀 bot is lacing up",
+    "été 😀 bot is stretching before the first task",
+    "été 😀 bot is taking longer than usual, still on it",
+    "été 😀 bot is still starting: the machine looks busy"
+   ]
+  }
+ ],
+ "picks": [
+  [
+   0,
+   0,
+   "Ada is getting ready for some work"
+  ],
+  [
+   1,
+   0,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   2,
+   0,
+   "Ada is packing the tool belt"
+  ],
+  [
+   3,
+   0,
+   "Ada is tying the headband"
+  ],
+  [
+   4,
+   0,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   5,
+   0,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   6,
+   0,
+   "Ada is stretching before the first task"
+  ],
+  [
+   7,
+   0,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   8,
+   0,
+   "Ada is lacing up"
+  ],
+  [
+   9,
+   0,
+   "Ada is finding a good desk"
+  ],
+  [
+   10,
+   0,
+   "Ada is waking up the model"
+  ],
+  [
+   11,
+   0,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   12,
+   0,
+   "Ada is reading the folder map"
+  ],
+  [
+   13,
+   0,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   14,
+   0,
+   "Ada is packing the tool belt"
+  ],
+  [
+   15,
+   0,
+   "Ada is tying the headband"
+  ],
+  [
+   16,
+   0,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   17,
+   0,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   18,
+   0,
+   "Ada is stretching before the first task"
+  ],
+  [
+   19,
+   0,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   20,
+   0,
+   "Ada is lacing up"
+  ],
+  [
+   21,
+   0,
+   "Ada is finding a good desk"
+  ],
+  [
+   22,
+   0,
+   "Ada is waking up the model"
+  ],
+  [
+   23,
+   0,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   24,
+   0,
+   "Ada is reading the folder map"
+  ],
+  [
+   25,
+   0,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   26,
+   0,
+   "Ada is packing the tool belt"
+  ],
+  [
+   27,
+   0,
+   "Ada is tying the headband"
+  ],
+  [
+   28,
+   0,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   29,
+   0,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   30,
+   0,
+   "Ada is stretching before the first task"
+  ],
+  [
+   31,
+   0,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   32,
+   0,
+   "Ada is lacing up"
+  ],
+  [
+   33,
+   0,
+   "Ada is finding a good desk"
+  ],
+  [
+   34,
+   0,
+   "Ada is waking up the model"
+  ],
+  [
+   35,
+   0,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   36,
+   0,
+   "Ada is reading the folder map"
+  ],
+  [
+   37,
+   0,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   38,
+   0,
+   "Ada is packing the tool belt"
+  ],
+  [
+   39,
+   0,
+   "Ada is tying the headband"
+  ],
+  [
+   0,
+   29999,
+   "Ada is getting ready for some work"
+  ],
+  [
+   1,
+   29999,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   2,
+   29999,
+   "Ada is packing the tool belt"
+  ],
+  [
+   3,
+   29999,
+   "Ada is tying the headband"
+  ],
+  [
+   4,
+   29999,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   5,
+   29999,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   6,
+   29999,
+   "Ada is stretching before the first task"
+  ],
+  [
+   7,
+   29999,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   8,
+   29999,
+   "Ada is lacing up"
+  ],
+  [
+   9,
+   29999,
+   "Ada is finding a good desk"
+  ],
+  [
+   10,
+   29999,
+   "Ada is waking up the model"
+  ],
+  [
+   11,
+   29999,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   12,
+   29999,
+   "Ada is reading the folder map"
+  ],
+  [
+   13,
+   29999,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   14,
+   29999,
+   "Ada is packing the tool belt"
+  ],
+  [
+   15,
+   29999,
+   "Ada is tying the headband"
+  ],
+  [
+   16,
+   29999,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   17,
+   29999,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   18,
+   29999,
+   "Ada is stretching before the first task"
+  ],
+  [
+   19,
+   29999,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   20,
+   29999,
+   "Ada is lacing up"
+  ],
+  [
+   21,
+   29999,
+   "Ada is finding a good desk"
+  ],
+  [
+   22,
+   29999,
+   "Ada is waking up the model"
+  ],
+  [
+   23,
+   29999,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   24,
+   29999,
+   "Ada is reading the folder map"
+  ],
+  [
+   25,
+   29999,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   26,
+   29999,
+   "Ada is packing the tool belt"
+  ],
+  [
+   27,
+   29999,
+   "Ada is tying the headband"
+  ],
+  [
+   28,
+   29999,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   29,
+   29999,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   30,
+   29999,
+   "Ada is stretching before the first task"
+  ],
+  [
+   31,
+   29999,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   32,
+   29999,
+   "Ada is lacing up"
+  ],
+  [
+   33,
+   29999,
+   "Ada is finding a good desk"
+  ],
+  [
+   34,
+   29999,
+   "Ada is waking up the model"
+  ],
+  [
+   35,
+   29999,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   36,
+   29999,
+   "Ada is reading the folder map"
+  ],
+  [
+   37,
+   29999,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   38,
+   29999,
+   "Ada is packing the tool belt"
+  ],
+  [
+   39,
+   29999,
+   "Ada is tying the headband"
+  ],
+  [
+   0,
+   30000,
+   "Ada is getting ready for some work"
+  ],
+  [
+   1,
+   30000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   2,
+   30000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   3,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   4,
+   30000,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   5,
+   30000,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   6,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   7,
+   30000,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   8,
+   30000,
+   "Ada is lacing up"
+  ],
+  [
+   9,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   10,
+   30000,
+   "Ada is waking up the model"
+  ],
+  [
+   11,
+   30000,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   12,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   13,
+   30000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   14,
+   30000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   15,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   16,
+   30000,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   17,
+   30000,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   18,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   19,
+   30000,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   20,
+   30000,
+   "Ada is lacing up"
+  ],
+  [
+   21,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   22,
+   30000,
+   "Ada is waking up the model"
+  ],
+  [
+   23,
+   30000,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   24,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   25,
+   30000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   26,
+   30000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   27,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   28,
+   30000,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   29,
+   30000,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   30,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   31,
+   30000,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   32,
+   30000,
+   "Ada is lacing up"
+  ],
+  [
+   33,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   34,
+   30000,
+   "Ada is waking up the model"
+  ],
+  [
+   35,
+   30000,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   36,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   37,
+   30000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   38,
+   30000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   39,
+   30000,
+   "Ada is taking longer than usual, still on it"
+  ],
+  [
+   0,
+   90000,
+   "Ada is getting ready for some work"
+  ],
+  [
+   1,
+   90000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   2,
+   90000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   3,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   4,
+   90000,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   5,
+   90000,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   6,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   7,
+   90000,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   8,
+   90000,
+   "Ada is lacing up"
+  ],
+  [
+   9,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   10,
+   90000,
+   "Ada is waking up the model"
+  ],
+  [
+   11,
+   90000,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   12,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   13,
+   90000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   14,
+   90000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   15,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   16,
+   90000,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   17,
+   90000,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   18,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   19,
+   90000,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   20,
+   90000,
+   "Ada is lacing up"
+  ],
+  [
+   21,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   22,
+   90000,
+   "Ada is waking up the model"
+  ],
+  [
+   23,
+   90000,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   24,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   25,
+   90000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   26,
+   90000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   27,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   28,
+   90000,
+   "Ada is checking in with the security gate"
+  ],
+  [
+   29,
+   90000,
+   "Almost there, Ada is on the way"
+  ],
+  [
+   30,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   31,
+   90000,
+   "Ada is grabbing a coffee, back in a sec"
+  ],
+  [
+   32,
+   90000,
+   "Ada is lacing up"
+  ],
+  [
+   33,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   34,
+   90000,
+   "Ada is waking up the model"
+  ],
+  [
+   35,
+   90000,
+   "Ada is getting dressed, hang on"
+  ],
+  [
+   36,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ],
+  [
+   37,
+   90000,
+   "Ada is warming up the keyboard"
+  ],
+  [
+   38,
+   90000,
+   "Ada is packing the tool belt"
+  ],
+  [
+   39,
+   90000,
+   "Ada is still starting: the machine looks busy"
+  ]
+ ],
+ "tracks": [
+  {
+   "args": [
+    700,
+    280,
+    25,
+    32
+   ],
+   "out": {
+    "inset": 146,
+    "run": 408,
+    "dur": 25.5
+   }
+  },
+  {
+   "args": [
+    60,
+    0,
+    25,
+    32
+   ],
+   "out": {
+    "inset": 18.5,
+    "run": 23,
+    "dur": 3
+   }
+  },
+  {
+   "args": [
+    100,
+    280,
+    25,
+    32
+   ],
+   "out": {
+    "inset": 146,
+    "run": 0,
+    "dur": 3
+   }
+  },
+  {
+   "args": [
+    400,
+    0,
+    25,
+    0
+   ],
+   "out": {
+    "inset": 18.5,
+    "run": 363,
+    "dur": 22.69
+   }
+  },
+  {
+   "args": [
+    300,
+    210,
+    36.7,
+    32
+   ],
+   "out": {
+    "inset": 111,
+    "run": 78,
+    "dur": 4.88
+   }
+  }
+ ],
+ "keys": [
+  {
+   "p": "C:\\Code\\Api\\",
+   "key": "c:/code/api",
+   "name": "Api"
+  },
+  {
+   "p": "/home/a//",
+   "key": "/home/a",
+   "name": "a"
+  },
+  {
+   "p": "/",
+   "key": "/",
+   "name": "/"
+  },
+  {
+   "p": "C:/",
+   "key": "c:/",
+   "name": "C:"
+  },
+  {
+   "p": "  /x/y/  ",
+   "key": "/x/y",
+   "name": "y"
+  },
+  {
+   "p": "c:\\",
+   "key": "c:/",
+   "name": "c:"
+  }
+ ],
+ "phases": [
+  {
+   "phase": "waiting",
+   "text": "Getting ready: checking that no agent is working in this folder..."
+  },
+  {
+   "phase": "moving",
+   "text": "Moving the folder..."
+  },
+  {
+   "phase": "counting",
+   "text": "Counting the files to copy..."
+  },
+  {
+   "phase": "copying",
+   "text": "Copying 1,234 of 98,765 files (4.8 MB of 3.0 GB)..."
+  },
+  {
+   "phase": "verifying",
+   "text": "Checking all 98,765 files against the original..."
+  },
+  {
+   "phase": "saving",
+   "text": "Saving where the Agent lives now..."
+  },
+  {
+   "phase": "repointing",
+   "text": "Updating the folder's path in its instruction files..."
+  },
+  {
+   "phase": "removing",
+   "text": "Removing the old folder..."
+  }
+ ],
+ "small": "Copying 3 of 7 files (1 KB of 2 KB)..."
+}
