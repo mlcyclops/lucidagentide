@@ -99,6 +99,11 @@ impl FakeEngine {
     }
 }
 
+/// A fixed wall clock (epoch ms), so the quiet chip and other ages stay put.
+fn clock() -> f64 {
+    1_766_300_430_000.0
+}
+
 struct State {
     area: Box<dyn Area>,
     engine: Arc<FakeEngine>,
@@ -120,7 +125,7 @@ fn harness(
     engine.set("/api/ui/prefs", "GET", prefs);
     engine.set("/api/ui/prefs", "POST", PREFS_NONE);
     let state = State {
-        area: fleet::area(),
+        area: fleet::area_at(clock),
         engine,
         palette: theme::palette(theme_id).expect("theme"),
         applied: false,
