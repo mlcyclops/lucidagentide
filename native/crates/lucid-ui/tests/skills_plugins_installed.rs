@@ -115,6 +115,7 @@ struct Rig {
     requests: Requests,
     engine: FakeEngine,
     toasts: Vec<ToastOpts>,
+    dismissed: Vec<&'static str>,
 }
 
 fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> {
@@ -126,6 +127,7 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
         requests: Requests::default(),
         engine,
         toasts: Vec::new(),
+        dismissed: Vec::new(),
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -136,6 +138,7 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
                 let ctx = AreaCtx::new(palette, &r.requests, &r.engine);
                 egui::CentralPanel::default().show(ui, |ui| r.drawer.ui(ui, &ctx));
                 r.toasts.extend(r.requests.take_toasts());
+                r.dismissed.extend(r.requests.take_dismissed());
             },
             state,
         );
@@ -589,4 +592,71 @@ fn evidence_134_light_wide() {
 #[test]
 fn evidence_134_light_narrow() {
     evidence("134", "lucid-light", NARROW, "narrow");
+}
+
+#[test]
+fn a_row_without_a_source_is_not_shown_as_the_store() {
+    let e = FakeEngine::standard();
+    e.set(
+        Method::Get,
+        "/api/plugins",
+        r#"{"ok":true,"data":{"plugins":[{"id":"odd","name":"Odd","version":"1","kind":"web","state":"stopped"}]}}"#,
+    );
+    let h = rig(e, "lucid-dark", TALL);
+    assert!(h.query_by_label("LUCID store").is_none(), "no store chip");
+    assert!(h.query_by_label("Private, unsigned").is_some());
+    assert!(h.query_by_label("Remove Odd").is_none(), "nor removable");
+}
+
+#[test]
+fn a_health_reply_without_items_is_not_an_all_clear() {
+    let e = FakeEngine::standard();
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    let odd = r#"{"ok":true,"data":{}}"#;
+    e.set(Method::Get, "/api/plugins/health", odd);
+    e.set(Method::Post, "/api/plugins/restore", odd);
+    h.get_by_label("Restore purchases").click();
+    h.run();
+    assert_eq!(titles(&h), ["Purchases were not checked"]);
+}
+
+#[test]
+fn an_add_on_that_does_not_start_says_so_on_this_tab() {
+    let e = FakeEngine::standard();
+    e.set(
+        Method::Get,
+        "/api/plugins",
+        r#"{"ok":true,"data":{"plugins":[{"id":"herd","name":"Herd","version":"1","kind":"daemon","state":"stopped","source":"private","signed":true}]}}"#,
+    );
+    e.set(
+        Method::Post,
+        "/api/plugins/start",
+        reply!("start_fail.json"),
+    );
+    let mut h = rig(e, "lucid-dark", TALL);
+    h.get_by_label("Open Herd").click();
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label_contains("Herd did not start").is_some(),
+        "the note shows on the Installed tab"
+    );
+}
+
+#[test]
+fn a_later_all_clear_dismisses_the_restore_warnings() {
+    let e = FakeEngine::standard();
+    let broken = reply!("health_broken.json");
+    e.set(Method::Get, "/api/plugins/health", broken);
+    e.set(Method::Post, "/api/plugins/restore", broken);
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    let keys: Vec<_> = h.state().toasts.iter().filter_map(|t| t.key).collect();
+    assert_eq!(keys.len(), 2, "each lasting warning can be replaced");
+    let ok = reply!("health_ok.json");
+    e.set(Method::Get, "/api/plugins/health", ok);
+    e.set(Method::Post, "/api/plugins/restore", ok);
+    h.get_by_label("Restore purchases").click();
+    h.run();
+    let gone = &h.state().dismissed;
+    assert!(keys.iter().all(|k| gone.contains(k)), "{gone:?}");
 }

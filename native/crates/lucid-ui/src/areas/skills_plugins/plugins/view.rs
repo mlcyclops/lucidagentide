@@ -13,7 +13,7 @@ use lucid_ui_kit::widgets::{icon_button, one_line_label, tooltip};
 
 use super::super::catalog::{
     self, AddonAction, CardAction, DrawerTab, FreePlugin, FreeStatus, PluginSection, PosterTone,
-    PremiumPlugin, Sale,
+    PremiumPlugin, Sale, Source,
 };
 use super::{Act, Note, PluginsDrawer, Sheet, Tone};
 use crate::areas::AreaCtx;
@@ -447,7 +447,7 @@ fn premium_card(
     let (d, w) = (dr, width);
     let action = d.action_for(p);
     let a = &action;
-    let installed = d.row(p.id).is_some_and(|r| !r.private);
+    let installed = d.row(p.id).is_some_and(|r| r.source == Source::Catalog);
     let meta = match (&p.sale, &a) {
         (
             Sale::LinkOut {
@@ -697,12 +697,7 @@ fn sheet_ui(ui: &mut Ui, ctx: &AreaCtx<'_>, sheet: &mut Sheet, acts: &mut Vec<Ac
             Sheet::AddonRunning(id) => {
                 let Some(p) = super::addon(id) else { return true };
                 let mut close = sheet_head(ui, &format!("{} is running", p.name));
-                let page = if p.page {
-                    format!(" Its live view, read only, is open in the {} Preview tab.", p.name)
-                } else {
-                    String::new()
-                };
-                ui.label(format!("It runs on this machine and keeps running after a terminal closes.{page} Use it from any terminal:"));
+                ui.label("It runs on this machine and keeps running after a terminal closes. Use it from any terminal:");
                 for s in p.how_to {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(s.command).monospace().color(tok(ctx, "txt-code", Color32::WHITE)));

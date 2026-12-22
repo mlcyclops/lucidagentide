@@ -220,6 +220,8 @@ pub enum Source {
     Catalog,
     /// A private file.
     Private,
+    /// The engine named no source this build knows: neither the store's nor removable.
+    Unknown,
 }
 
 /// The engine's `GET /api/plugins` row facts.
@@ -473,11 +475,11 @@ pub fn provenance_chip(p: &InstalledFacts) -> ProvenanceChip {
             tone: ChipTone::Ok,
             label: "LUCID store",
         },
-        (Source::Private, true) => ProvenanceChip {
+        (Source::Private | Source::Unknown, true) => ProvenanceChip {
             tone: ChipTone::Ok,
             label: "Private, signed by TECHLEAD 187 LLC",
         },
-        (Source::Private, false) => ProvenanceChip {
+        (Source::Private | Source::Unknown, false) => ProvenanceChip {
             tone: ChipTone::Warn,
             label: "Private, unsigned",
         },

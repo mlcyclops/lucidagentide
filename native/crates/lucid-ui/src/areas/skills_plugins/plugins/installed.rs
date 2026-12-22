@@ -40,6 +40,11 @@ const RESTORE_TIP: &str = "Check every store plugin and world installed on this 
 /// The Installed lede.
 const LEDE: &str = "Plugins on this machine. Store plugins install and update from their cards. A private plugin is a .lplugin.zip you install here yourself: it runs in the same sandbox as a store plugin, is marked when it is unsigned, and is never updated automatically.";
 
+/// Toast keys of the restore outcomes that stay up: a later check replaces or clears them.
+const PENDING_KEY: &str = "plugins-restore-pending";
+const NOT_ENTITLED_KEY: &str = "plugins-restore-not-entitled";
+const NOT_IN_STORE_KEY: &str = "plugins-restore-not-in-store";
+
 /// One row of `GET /api/plugins` (`InstalledPluginView`), the fields this tab reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstalledPlugin {
@@ -48,8 +53,7 @@ pub(crate) struct InstalledPlugin {
     pub(crate) version: String,
     pub(crate) kind: String,
     pub(crate) state: String,
-    /// `source === "private"` (else `"catalog"`).
-    pub(crate) private: bool,
+    pub(crate) source: Source,
     pub(crate) signed: bool,
 }
 
@@ -61,7 +65,11 @@ impl InstalledPlugin {
             version: json::str_or_empty(v, "version"),
             kind: json::str_or_empty(v, "kind"),
             state: json::str_or_empty(v, "state"),
-            private: v.get("source").and_then(Value::as_str) == Some("private"),
+            source: match v.get("source").and_then(Value::as_str) {
+                Some("catalog") => Source::Catalog,
+                Some("private") => Source::Private,
+                _ => Source::Unknown,
+            },
             signed: v.get("signed").and_then(Value::as_bool) == Some(true),
         }
     }
@@ -70,11 +78,7 @@ impl InstalledPlugin {
         InstalledFacts {
             id: self.id.clone(),
             version: self.version.clone(),
-            source: if self.private {
-                Source::Private
-            } else {
-                Source::Catalog
-            },
+            source: self.source,
             signed: self.signed,
         }
     }
@@ -99,7 +103,7 @@ fn kind_label(kind: &str) -> &str {
 fn installed_desc(p: &InstalledPlugin) -> &'static str {
     if p.is_world() {
         "A Lucid Agent World for the Visualize view. Pick it in Visualize's style picker; it never runs as a program."
-    } else if !p.private {
+    } else if p.source == Source::Catalog {
         "From the LUCID store. Updates come from its card on the Premium tab."
     } else if p.signed {
         "Installed from a file you chose, signed by TECHLEAD 187 LLC. Never updated automatically: install a newer file to update it."
@@ -120,7 +124,7 @@ fn state_label(state: &str) -> &'static str {
 
 /// A card status note (`CardNote`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NoteTone {
+pub(super) enum NoteTone {
     Info,
     Danger,
 }
@@ -238,11 +242,11 @@ impl InstalledTab {
         }
         self.restoring = true;
         self.send(ctx, EngineCall::get("/api/plugins/health"), move |r| {
-            Msg::Health(mode, r.ok().and_then(|b| json::envelope_data(&b)))
+            Msg::Health(mode, health_of(r))
         });
     }
 
-    fn set_note(&mut self, id: &str, note: Option<(NoteTone, String)>) {
+    pub(super) fn set_note(&mut self, id: &str, note: Option<(NoteTone, String)>) {
         match note {
             Some(n) => self.notes.insert(id.to_owned(), n),
             None => self.notes.remove(id),
@@ -272,9 +276,7 @@ impl InstalledTab {
                     self.send(
                         ctx,
                         EngineCall::post("/api/plugins/restore", "{}"),
-                        move |r| {
-                            Msg::Restored(mode, first, r.ok().and_then(|b| json::envelope_data(&b)))
-                        },
+                        move |r| Msg::Restored(mode, first, health_of(r)),
                     );
                 } else {
                     self.after_health(ctx, mode, &first);
@@ -342,6 +344,9 @@ impl InstalledTab {
             .filter(|i| json::str_or_empty(i, "status") != "ok")
             .collect();
         if broken.is_empty() {
+            for key in [PENDING_KEY, NOT_ENTITLED_KEY, NOT_IN_STORE_KEY] {
+                ctx.dismiss_toast(key);
+            }
             self.needs_restoring_key = None;
             self.refresh();
             if mode == Mode::Manual {
@@ -391,21 +396,38 @@ impl InstalledTab {
             .extend(plan.not_entitled.iter().chain(&plan.not_in_store).cloned());
         let names = |ids: &[String]| ids.iter().map(|id| label(id)).collect::<Vec<_>>();
         if !plan.not_entitled.is_empty() {
-            toast_copy(
-                ctx,
-                restore::not_entitled_copy(&names(&plan.not_entitled)),
-                ToastTone::Warn,
-                0.0,
+            ctx.toast(
+                copy_toast(
+                    restore::not_entitled_copy(&names(&plan.not_entitled)),
+                    ToastTone::Warn,
+                    0.0,
+                )
+                .key(NOT_ENTITLED_KEY),
             );
         }
         if !plan.not_in_store.is_empty() {
-            toast_copy(
-                ctx,
-                restore::not_in_store_copy(&names(&plan.not_in_store)),
-                ToastTone::Warn,
-                0.0,
+            ctx.toast(
+                copy_toast(
+                    restore::not_in_store_copy(&names(&plan.not_in_store)),
+                    ToastTone::Warn,
+                    0.0,
+                )
+                .key(NOT_IN_STORE_KEY),
             );
         }
+        self.report_pending(ctx, mode, &plan, &label);
+        self.refresh();
+    }
+
+    /// `showPending`: one lasting "needs restoring" toast, replaced or cleared by a later check.
+    fn report_pending(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        mode: Mode,
+        plan: &restore::RestorePlan,
+        label: &dyn Fn(&str) -> String,
+    ) {
+        let names = |ids: &[String]| ids.iter().map(|id| label(id)).collect::<Vec<_>>();
         let still_missing: Vec<String> = plan
             .signin
             .iter()
@@ -415,6 +437,7 @@ impl InstalledTab {
             .collect();
         let signed_out = !plan.signin.is_empty();
         if still_missing.is_empty() {
+            ctx.dismiss_toast(PENDING_KEY);
             self.needs_restoring_key = None;
         } else {
             let key = format!("{signed_out}:{}", still_missing.join(","));
@@ -424,16 +447,17 @@ impl InstalledTab {
                 } else {
                     Pending::Offline
                 };
-                toast_copy(
-                    ctx,
-                    restore::pending_copy(&names(&still_missing), why),
-                    ToastTone::Warn,
-                    0.0,
+                ctx.toast(
+                    copy_toast(
+                        restore::pending_copy(&names(&still_missing), why),
+                        ToastTone::Warn,
+                        0.0,
+                    )
+                    .key(PENDING_KEY),
                 );
             }
             self.needs_restoring_key = Some(key);
         }
-        self.refresh();
     }
 
     /// `announceRepairs`: each engine reinstall from backup, announced once.
@@ -469,7 +493,11 @@ impl InstalledTab {
             .collect();
         let fresh_owned: Vec<RepairView> = fresh.into_iter().cloned().collect();
         self.repairs_seen = restore::newest_repair_at(&fresh_owned, seen).map(str::to_owned);
-        toast_copy(ctx, restore::repaired_copy(&named), ToastTone::Ok, 10_000.0);
+        ctx.toast(copy_toast(
+            restore::repaired_copy(&named),
+            ToastTone::Ok,
+            10_000.0,
+        ));
     }
 
     fn act(&mut self, act: Act, ctx: &AreaCtx<'_>, list: &[InstalledPlugin]) {
@@ -507,7 +535,10 @@ impl InstalledTab {
                 }
             }
             Act::AskRemove(id) => {
-                if let Some(p) = list.iter().find(|p| p.id == id && p.private) {
+                if let Some(p) = list
+                    .iter()
+                    .find(|p| p.id == id && p.source == Source::Private)
+                {
                     self.sheet = Some(RemoveSheet {
                         id,
                         name: p.name.clone(),
@@ -518,7 +549,10 @@ impl InstalledTab {
             Act::CloseSheet => self.sheet = None,
             Act::Remove => {
                 let Some(s) = self.sheet.take() else { return };
-                if !list.iter().any(|p| p.id == s.id && p.private) {
+                if !list
+                    .iter()
+                    .any(|p| p.id == s.id && p.source == Source::Private)
+                {
                     return;
                 }
                 let keep = if s.delete_data {
@@ -596,6 +630,11 @@ impl InstalledTab {
     }
 }
 
+/// A health reply. One without the `items` list was not read, so it cannot say all is well.
+fn health_of(r: Result<String, EngineError>) -> Option<Value> {
+    json::envelope_data(&r.ok()?).filter(|v| v.get("items").and_then(Value::as_array).is_some())
+}
+
 fn items(health: &Value) -> &[Value] {
     health
         .get("items")
@@ -604,8 +643,8 @@ fn items(health: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-fn toast_copy(ctx: &AreaCtx<'_>, c: RestoreCopy, tone: ToastTone, ms: f64) {
-    ctx.toast(ToastOpts::new(c.title, c.desc).tone(tone).timeout(ms));
+fn copy_toast(c: RestoreCopy, tone: ToastTone, ms: f64) -> ToastOpts {
+    ToastOpts::new(c.title, c.desc).tone(tone).timeout(ms)
 }
 
 fn tok(ctx: &AreaCtx<'_>, name: &str, fallback: Color32) -> Color32 {
@@ -684,7 +723,8 @@ fn foot(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &InstalledPlugin, acts: &mut Vec<Act>
                 if named_button(ui, "Open", &format!("Open {}", p.name)).clicked() {
                     acts.push(Act::Open(p.id.clone()));
                 }
-                if p.private && named_button(ui, "Remove", &format!("Remove {}", p.name)).clicked()
+                if p.source == Source::Private
+                    && named_button(ui, "Remove", &format!("Remove {}", p.name)).clicked()
                 {
                     acts.push(Act::AskRemove(p.id.clone()));
                 }
@@ -707,7 +747,7 @@ fn named_button(ui: &mut Ui, label: &str, name: &str) -> egui::Response {
 
 /// The generated poster: the plugin glyph on its tone (green store, cyan signed, amber unsigned).
 fn poster(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &InstalledPlugin) {
-    let tone = if !p.private {
+    let tone = if p.source == Source::Catalog {
         "green"
     } else if p.signed {
         "cyan"
@@ -718,7 +758,7 @@ fn poster(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &InstalledPlugin) {
     // A store item shows its store card's poster tone; the glyph is its name's first letter.
     let letter = PREMIUM_PLUGINS
         .iter()
-        .find(|x| !p.private && x.id == p.id)
+        .find(|x| p.source == Source::Catalog && x.id == p.id)
         .map_or(p.name.as_str(), |x| x.name)
         .chars()
         .next()

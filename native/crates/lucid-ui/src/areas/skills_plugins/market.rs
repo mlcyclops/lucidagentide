@@ -7,6 +7,7 @@
 //! parser (`market_auth.ts`), the pack checkout resume rule and its copy (`pack_cta.ts`) and the
 //! import status line (`import_progress.ts`). No network, no storage.
 
+use std::fmt;
 use std::fmt::Write as _;
 
 use super::restore::RestoreCopy;
@@ -93,7 +94,7 @@ pub const AUTH_REDIRECT: &str = "lucid://auth";
 // ── market_auth.ts ───────────────────────────────────────────────────────────
 
 /// The sign-in record a `lucid://auth` deep link carries.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct TokenRecord {
     /// The Firebase ID token.
     pub id_token: String,
@@ -109,12 +110,26 @@ pub struct TokenRecord {
     pub drive_expires_at: Option<f64>,
 }
 
+/// Never prints a token: only the email, the expiries and whether the optional tokens are there.
+impl fmt::Debug for TokenRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenRecord")
+            .field("email", &self.email)
+            .field("expires_at", &self.expires_at)
+            .field("has_refresh_token", &self.refresh_token.is_some())
+            .field("has_drive_token", &self.drive_token.is_some())
+            .field("drive_expires_at", &self.drive_expires_at)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Parses `lucid://auth?token=...&email=...&exp=<epochSeconds>&refresh=...`; `None` unless it is a
 /// valid, token-bearing callback. A missing or bad `exp` means now + 1h.
 #[must_use]
 pub fn parse_auth_callback(url: &str, now_ms: f64) -> Option<TokenRecord> {
     let u = Url::parse(url)?;
-    if u.scheme != "lucid" {
+    // `URL.host` carries the port, so `auth:1234` is not the `auth` action.
+    if u.scheme != "lucid" || u.authority.as_ref().is_some_and(|a| !a.port.is_empty()) {
         return None;
     }
     let action = if u.host.is_empty() {

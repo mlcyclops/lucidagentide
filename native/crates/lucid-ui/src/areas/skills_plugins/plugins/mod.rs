@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
-use super::catalog::{self, AddonAction, CardAction, DrawerTab, FreePlugin, PremiumPlugin};
+use super::catalog::{self, AddonAction, CardAction, DrawerTab, FreePlugin, PremiumPlugin, Source};
 use super::json::{self, Value, quote};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 use installed::InstalledPlugin;
@@ -70,16 +70,20 @@ pub(crate) enum Sheet {
 enum Msg {
     List(Option<Value>),
     AddonInstalled(&'static str, Option<Value>),
-    Started(String, Via, Option<Value>),
-    License(String, Option<Value>),
+    /// The number is the drawer open that asked: a later open shows no sheet for it.
+    Started(String, Via, u64, Option<Value>),
+    License(String, u64, Option<Value>),
     Removed(String, bool, Option<Value>),
 }
 
-/// Which card an Open came from: an add-on's opens its running sheet.
+/// Where an Open came from: an add-on's opens its running sheet, and the Installed tab shows its
+/// own notes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Via {
     Card,
     Addon,
+    /// An installed add-on's Open on the Installed tab.
+    Installed,
 }
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
@@ -109,6 +113,8 @@ pub(crate) enum Act {
 )]
 pub struct PluginsDrawer {
     open: bool,
+    /// How many times the drawer opened.
+    opens: u64,
     /// The first frame after an open: refresh, restore and focus the tab.
     fresh: bool,
     tab: DrawerTab,
@@ -134,6 +140,7 @@ impl PluginsDrawer {
     pub fn open_tab(&mut self, tab: DrawerTab) {
         if !self.open {
             self.open = true;
+            self.opens += 1;
             self.fresh = true;
             self.worlds_open = false;
         }
@@ -187,7 +194,7 @@ impl PluginsDrawer {
         if let Some(id) = self.installed_tab.take_open_addon()
             && let Some(p) = addon(&id)
         {
-            self.start(ctx, p.id, p.name, Via::Addon);
+            self.start(ctx, p.id, p.name, Via::Installed);
         }
         if !had_sheet && ui.input(|i| i.key_pressed(egui::Key::Escape)) && self.open {
             self.close();
@@ -256,8 +263,13 @@ impl PluginsDrawer {
                 );
             }
             Msg::AddonInstalled(id, v) => self.addon_installed(ctx, id, v),
-            Msg::Started(id, via, v) => self.started(ctx, &id, via, v.as_ref()),
-            Msg::License(id, v) => {
+            Msg::Started(id, via, opened, v) => {
+                self.started(ctx, &id, via, opened, v.as_ref());
+            }
+            Msg::License(id, opened, v) => {
+                if !self.shows(opened) {
+                    return;
+                }
                 let text = v
                     .as_ref()
                     .filter(|v| v.get("ok").and_then(Value::as_bool) == Some(true))
@@ -357,7 +369,12 @@ impl PluginsDrawer {
         );
     }
 
-    fn started(&mut self, ctx: &AreaCtx<'_>, id: &str, via: Via, v: Option<&Value>) {
+    /// Whether the drawer open that sent a request is still the one on screen.
+    fn shows(&self, opened: u64) -> bool {
+        self.open && self.opens == opened
+    }
+
+    fn started(&mut self, ctx: &AreaCtx<'_>, id: &str, via: Via, opened: u64, v: Option<&Value>) {
         let name = premium(id)
             .map(|p| p.name.to_owned())
             .or_else(|| addon(id).map(|p| p.name.to_owned()))
@@ -369,19 +386,28 @@ impl PluginsDrawer {
                 .and_then(|v| v.get("error").and_then(Value::as_str))
                 .filter(|e| !e.is_empty())
                 .map_or_else(|| ".".to_owned(), |e| format!(": {e}"));
-            self.notes.insert(
-                id.to_owned(),
-                note(Tone::Danger, format!("{name} did not start{why}")),
-            );
+            let text = format!("{name} did not start{why}");
+            if via == Via::Installed {
+                self.installed_tab
+                    .set_note(id, Some((installed::NoteTone::Danger, text)));
+            } else {
+                self.notes.insert(id.to_owned(), note(Tone::Danger, text));
+            }
             return;
         }
-        self.notes.remove(id);
-        match addon(id).filter(|_| via == Via::Addon) {
+        if via == Via::Installed {
+            self.installed_tab.set_note(id, None);
+        } else {
+            self.notes.remove(id);
+        }
+        match addon(id).filter(|_| via != Via::Card) {
             Some(a) => {
                 if a.page {
                     ctx.toast(tabs_toast(&name));
                 }
-                self.sheet = Some(Sheet::AddonRunning(a.id));
+                if self.shows(opened) {
+                    self.sheet = Some(Sheet::AddonRunning(a.id));
+                }
             }
             None => ctx.toast(tabs_toast(&name)),
         }
@@ -452,15 +478,16 @@ impl PluginsDrawer {
                     Self::external(ctx, catalog::PLUGIN_LICENSE_URL);
                 } else {
                     let path = format!("/api/plugins/license?id={}", encode(id));
+                    let opened = self.opens;
                     self.call(ctx, EngineCall::get(path), move |v| {
-                        Msg::License(id.to_owned(), v)
+                        Msg::License(id.to_owned(), opened, v)
                     });
                 }
             }
             Act::Card(id) => self.card(ctx, id),
             Act::Addon(id) => self.addon_act(ctx, id),
             Act::AskRemove(id) => {
-                if let Some(r) = self.row(&id).filter(|r| r.private) {
+                if let Some(r) = self.row(&id).filter(|r| r.source == Source::Private) {
                     self.sheet = Some(Sheet::Remove(id, r.name.clone(), false));
                 }
             }
@@ -468,6 +495,10 @@ impl PluginsDrawer {
                 let Some(Sheet::Remove(id, _, delete)) = self.sheet.take() else {
                     return;
                 };
+                // The list may have changed under the sheet, and the engine removes by id alone.
+                if !self.row(&id).is_some_and(|r| r.source == Source::Private) {
+                    return;
+                }
                 let keep = !delete;
                 let body = format!(r#"{{"id":{},"keepData":{keep}}}"#, quote(&id));
                 self.post(ctx, "/api/plugins/uninstall", body, move |v| {
@@ -503,13 +534,19 @@ impl PluginsDrawer {
     }
 
     fn start(&mut self, ctx: &AreaCtx<'_>, id: &'static str, name: &str, via: Via) {
-        self.notes
-            .insert(id.to_owned(), note(Tone::Info, format!("Starting {name}.")));
+        let text = format!("Starting {name}.");
+        if via == Via::Installed {
+            self.installed_tab
+                .set_note(id, Some((installed::NoteTone::Info, text)));
+        } else {
+            self.notes.insert(id.to_owned(), note(Tone::Info, text));
+        }
+        let opened = self.opens;
         self.post(
             ctx,
             "/api/plugins/start",
             format!(r#"{{"id":{}}}"#, quote(id)),
-            move |v| Msg::Started(id.to_owned(), via, v),
+            move |v| Msg::Started(id.to_owned(), via, opened, v),
         );
     }
 

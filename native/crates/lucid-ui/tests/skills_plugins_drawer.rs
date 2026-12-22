@@ -993,3 +993,66 @@ fn addon_shows_installing_while_it_installs() {
     h.run();
     assert!(!has(&h, "Installing: Herd"));
 }
+
+#[test]
+fn remove_checks_again_that_the_plugin_is_still_private() {
+    let e = FakeEngine::with_list(reply!("list_installed.json"));
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    h.state_mut().drawer.close();
+    h.run();
+    // The reopen's list is held back and will say the id now belongs to the store.
+    e.set(
+        Method::Get,
+        "/api/plugins",
+        &reply!("list_installed.json").replace(r#""source":"private""#, r#""source":"catalog""#),
+    );
+    e.hold();
+    h.state_mut().drawer.open();
+    h.run();
+    press(&mut h, "Free");
+    press(&mut h, "Remove: Herd");
+    e.release();
+    h.run();
+    press(&mut h, "Remove");
+    assert_eq!(e.posts_to("/api/plugins/uninstall"), Vec::<String>::new());
+}
+
+#[test]
+fn a_late_answer_opens_no_sheet_in_a_reopened_drawer() {
+    let e = FakeEngine::with_list(reply!("list_installed.json"));
+    e.on(
+        Method::Get,
+        "/api/plugins/license?id=quantum-cloak",
+        r#"{"ok":true,"data":{"ok":true,"version":"1.0.0","text":"LATE TERMS"}}"#,
+    );
+    e.on(Method::Post, "/api/plugins/start", reply!("start_ok.json"));
+    let mut h = rig(e.clone(), "lucid-dark", TALL);
+    e.hold();
+    press(&mut h, "License: Quantum Cloak");
+    press(&mut h, "Free");
+    press(&mut h, "Open: Herd");
+    h.state_mut().drawer.close();
+    h.run();
+    h.state_mut().drawer.open();
+    h.run();
+    e.release();
+    h.run();
+    assert!(!has(&h, "LATE TERMS"), "no license sheet");
+    assert!(!has(&h, "Herd is running"), "no add-on sheet");
+    assert_eq!(
+        h.state().external,
+        Vec::<String>::new(),
+        "no browser tab either"
+    );
+}
+
+#[test]
+fn the_running_sheet_does_not_claim_a_preview_tab() {
+    let e = FakeEngine::with_list(reply!("list_installed.json"));
+    e.on(Method::Post, "/api/plugins/start", reply!("start_ok.json"));
+    let mut h = rig(e, "lucid-dark", TALL);
+    press(&mut h, "Free");
+    press(&mut h, "Open: Herd");
+    assert!(has(&h, "Herd is running"));
+    assert!(h.query_by_label_contains("Preview tab.").is_none());
+}

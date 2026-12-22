@@ -331,3 +331,23 @@ fn import_line_matches_ts() {
         );
     }
 }
+
+#[test]
+fn an_auth_link_with_a_port_is_refused() {
+    // `URL.host` in market_auth.ts includes the port, so `auth:1234` is not `auth`.
+    assert_eq!(
+        parse_auth_callback("lucid://auth:1234?token=t", AUTH_NOW),
+        None
+    );
+}
+
+#[test]
+fn token_record_debug_hides_every_token() {
+    let t = parse_auth_callback(
+        "lucid://auth?token=SECRET-ID&refresh=SECRET-R&drive_token=SECRET-D",
+        AUTH_NOW,
+    )
+    .expect("record");
+    let shown = format!("{t:?}");
+    assert!(!shown.contains("SECRET"), "{shown}");
+}
