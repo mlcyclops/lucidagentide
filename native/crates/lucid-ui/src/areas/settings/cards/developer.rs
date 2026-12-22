@@ -22,6 +22,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
         build: Fetch::new("/api/build-info"),
         save: Call::default(),
         asked: false,
+        mode: None,
     })
 }
 
@@ -32,12 +33,18 @@ struct Developer {
     save: Call,
     /// The value last posted, for the toast once the engine answers.
     asked: bool,
+    /// The mode the POST reply reported (`data.developerMode`), shown until the re-read lands.
+    mode: Option<bool>,
 }
 
 impl Card for Developer {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         match self.save.poll() {
-            Some(Ok(_)) => {
+            Some(Ok(v)) => {
+                self.mode = v
+                    .get("data")
+                    .and_then(|d| d.get("developerMode"))
+                    .and_then(serde_json::Value::as_bool);
                 self.dev.reload(ctx);
                 let (title, desc) = if self.asked {
                     (
@@ -61,7 +68,9 @@ impl Card for Developer {
         let busy = self.save.busy();
         let load = self.dev.poll(ctx);
         let Some(v) = ready(ui, load) else { return };
-        let mut on = v.get("data").is_some_and(|d| b(d, "enabled"));
+        let mut on = self
+            .mode
+            .unwrap_or_else(|| v.get("data").is_some_and(|d| b(d, "enabled")));
         let r = ui.add_enabled(
             !busy,
             Checkbox::new(&mut on, RichText::new("Developer mode").strong()),

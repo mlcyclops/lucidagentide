@@ -118,8 +118,8 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 | SETTINGS-241 | Overview repaints at most once per frame as other cards load, keeping keyboard focus on the focused tile | done (tiles_read_each_route_like_the_original) |
 | SETTINGS-358 | Theme card: tile grid with "Match system" ("Follows your OS. Currently <scheme>.") plus Light and Dark grou... | done (theme_tiles_show_registry_and_pick_saves) |
 | SETTINGS-359 | Picking a theme turns off an active special theme; toast "<label> theme turned off" | done (special_themes_status_pin_and_theme_pick_turns_off) |
-| SETTINGS-360 | Special themes: "Change with U.S. holidays and events" checkbox and a "Today:" / "Next up:" status line | done (special_themes_status_pin_and_theme_pick_turns_off) |
-| SETTINGS-361 | Special themes listbox dropdown (Follow the calendar/None, then each holiday/event with swatch, kind, dates... | done (special_themes_listbox_keys_and_backdrop_selects) |
+| SETTINGS-360 | Special themes: "Change with U.S. holidays and events" checkbox and a "Today:" / "Next up:" status line | done (special_themes_read_engine_kept_prefs) |
+| SETTINGS-361 | Special themes listbox dropdown (Follow the calendar/None, then each holiday/event with swatch, kind, dates... | done (special_themes_status_pin_and_theme_pick_turns_off) |
 | SETTINGS-362 | "Backdrop" select (Match the theme, scenes, No backdrop) and "Show it" select (On the LUCID Agent stage / B... | done (special_themes_listbox_keys_and_backdrop_selects) |
 | SETTINGS-363 | Live season preview tile animating the hovered, pinned or next season, with caption | left: the animated preview tile needs the shell's season backdrop renderer |
 | SETTINGS-364 | Chat background card: thumbnail or "no image", "Choose image…"/"Replace image…" (png/jpeg/webp/gif under 9... | partial: Choose image is disabled (no file picker yet, so the 9 MB check is not ported) and the thumbnail shows "image set" (no image loader for data URLs) (chat_bg_remove_and_refused_save_toasts) |
