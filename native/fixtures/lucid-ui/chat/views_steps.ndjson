@@ -1,0 +1,9 @@
+{"type":"tool","id":"c1","name":"read","detail":"src/a.ts","input":"src/a.ts"}
+{"type":"tool-meta","id":"c1","name":"read","ok":true,"elapsedMs":120}
+{"type":"tool","id":"c2","name":"read","detail":"src/b.ts","input":"src/b.ts"}
+{"type":"tool-meta","id":"c2","name":"read","ok":true,"elapsedMs":90}
+{"type":"tool","id":"c3","name":"bash","detail":"cargo test -p lucid-ui","input":"cargo test -p lucid-ui","intent":"Running the chat tests"}
+{"type":"tool-meta","id":"c3","name":"bash","ok":true,"elapsedMs":65000}
+{"type":"tool","id":"c4","name":"read","detail":"src/a.ts","input":"src/a.ts"}
+{"type":"tool-meta","id":"c4","name":"read","ok":true,"elapsedMs":80}
+{"type":"done","text":"All tests pass."}

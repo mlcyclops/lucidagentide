@@ -4,7 +4,7 @@
 // Stills mode walks the steps and takes X screenshots; --video adds a live x11grab recording at fps. Never reads
 // target.selector. Not frame-stepped.
 import { spawn, execFile } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAtspi, startSession } from "./atspi.mjs";
@@ -23,7 +23,9 @@ export function xdoKeys(keys) {
 }
 
 // Split a --cmd string into argv without a shell: single or double quotes group words, nothing expands.
-// Unquoted shell operators are refused; argv[0] must be an existing file or a program on PATH.
+// Unquoted shell operators are refused; argv[0] comes back as the absolute path of an existing file (searched on PATH
+// when it has no slash). A POSIX shell with -c is refused: it would interpret the next word as shell code.
+// ponytail: the -c check stops a mistake, not the operator, who can name any program (env sh -c still runs one).
 export function parseCommand(cmd, pathEnv = process.env.PATH ?? "") {
   const argv = []; let cur = null, q = null;
   for (const ch of String(cmd)) {
@@ -36,10 +38,21 @@ export function parseCommand(cmd, pathEnv = process.env.PATH ?? "") {
   if (q) throw new Error("--cmd: unterminated quote");
   if (cur !== null) argv.push(cur);
   if (!argv.length) throw new Error("--cmd is empty");
-  const f = argv[0];
-  const found = f.includes("/") || path.isAbsolute(f) ? existsSync(f) : pathEnv.split(path.delimiter).some((d) => d && existsSync(path.join(d, f)));
+  const [f, ...args] = argv;
+  const candidates = f.includes("/") || path.isAbsolute(f) ? [f] : pathEnv.split(path.delimiter).filter(Boolean).map((d) => path.join(d, f));
+  const found = candidates.map((p) => path.resolve(p)).find(isFile);
   if (!found) throw new Error(`--cmd: program not found: ${f}`);
-  return argv;
+  if (/^(ba|da|z|k|a)?sh$|^fish$/.test(path.basename(found))) {
+    for (const a of args) {
+      if (!/^[-+]/.test(a)) break; // the script file: what follows belongs to it
+      if (/^-[A-Za-z]*c/.test(a)) throw new Error(`--cmd: a shell with ${a} is not supported, pass a script file or the program itself`);
+    }
+  }
+  return [found, ...args];
+}
+
+function isFile(p) {
+  try { return statSync(p).isFile(); } catch { return false; }
 }
 
 export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {

@@ -1,0 +1,444 @@
+{
+ "humanMs": [
+  {
+   "ms": "-1",
+   "out": "?"
+  },
+  {
+   "ms": "NaN",
+   "out": "?"
+  },
+  {
+   "ms": "Infinity",
+   "out": "?"
+  },
+  {
+   "ms": "0",
+   "out": "0 s"
+  },
+  {
+   "ms": "499",
+   "out": "0 s"
+  },
+  {
+   "ms": "500",
+   "out": "1 s"
+  },
+  {
+   "ms": "1499",
+   "out": "1 s"
+  },
+  {
+   "ms": "59499",
+   "out": "59 s"
+  },
+  {
+   "ms": "59500",
+   "out": "1 m"
+  },
+  {
+   "ms": "60000",
+   "out": "1 m"
+  },
+  {
+   "ms": "70000",
+   "out": "1 m 10 s"
+  },
+  {
+   "ms": "3599499",
+   "out": "59 m 59 s"
+  },
+  {
+   "ms": "3600000",
+   "out": "1 h 0 m"
+  },
+  {
+   "ms": "3661000",
+   "out": "1 h 1 m"
+  },
+  {
+   "ms": "90061000",
+   "out": "25 h 1 m"
+  }
+ ],
+ "runEta": [
+  {
+   "run": {
+    "name": "a",
+    "done": true,
+    "lastAt": 1700000000000,
+    "startedAt": 1700000000000,
+    "endedAt": 1700000070000
+   },
+   "samples": [],
+   "now": 1700000080000,
+   "out": {
+    "live": false,
+    "etaMs": 0,
+    "label": "took 1 m 10 s"
+   }
+  },
+  {
+   "run": {
+    "name": "a",
+    "done": true,
+    "lastAt": 1700000000000
+   },
+   "samples": [],
+   "now": 1700000000000,
+   "out": {
+    "live": false,
+    "etaMs": 0,
+    "label": "done"
+   }
+  },
+  {
+   "run": {
+    "name": "a",
+    "done": true,
+    "lastAt": 1700000000000,
+    "startedAt": 1700000000005,
+    "endedAt": 1700000000000
+   },
+   "samples": [],
+   "now": 1700000000000,
+   "out": {
+    "live": false,
+    "etaMs": 0,
+    "label": "done"
+   }
+  },
+  {
+   "run": {
+    "name": "b",
+    "done": false,
+    "lastAt": 1700000000000,
+    "startedAt": 1700000000000
+   },
+   "samples": [
+    "60000",
+    "120000"
+   ],
+   "now": 1700000660000,
+   "out": {
+    "live": false,
+    "etaMs": null,
+    "label": "stopped reporting"
+   }
+  },
+  {
+   "run": {
+    "name": "c",
+    "done": false,
+    "lastAt": 1700000000000
+   },
+   "samples": [
+    "60000",
+    "120000"
+   ],
+   "now": 1700000001000,
+   "out": {
+    "live": true,
+    "etaMs": null,
+    "label": "ETA estimating"
+   }
+  },
+  {
+   "run": {
+    "name": "c",
+    "done": false,
+    "lastAt": 1700000000000,
+    "startedAt": 0
+   },
+   "samples": [
+    "60000",
+    "120000"
+   ],
+   "now": 1700000001000,
+   "out": {
+    "live": true,
+    "etaMs": null,
+    "label": "ETA estimating"
+   }
+  },
+  {
+   "run": {
+    "name": "d",
+    "done": false,
+    "lastAt": 1700000001000,
+    "startedAt": 1700000000000
+   },
+   "samples": [
+    "60000"
+   ],
+   "now": 1700000001000,
+   "out": {
+    "live": true,
+    "etaMs": null,
+    "label": "ETA estimating"
+   }
+  },
+  {
+   "run": {
+    "name": "d",
+    "done": false,
+    "lastAt": 1700000001000,
+    "startedAt": 1700000000000
+   },
+   "samples": [
+    "60000",
+    "-5",
+    "NaN",
+    "0"
+   ],
+   "now": 1700000001000,
+   "out": {
+    "live": true,
+    "etaMs": null,
+    "label": "ETA estimating"
+   }
+  },
+  {
+   "run": {
+    "name": "e",
+    "done": false,
+    "lastAt": 1700000001000,
+    "startedAt": 1700000000000
+   },
+   "samples": [
+    "60000",
+    "120000",
+    "180000",
+    "240000"
+   ],
+   "now": 1700000030000,
+   "out": {
+    "live": true,
+    "etaMs": 150000,
+    "label": "about 2 m 30 s left (est.)"
+   }
+  },
+  {
+   "run": {
+    "name": "e",
+    "done": false,
+    "lastAt": 1700000001000,
+    "startedAt": 1700000000000
+   },
+   "samples": [
+    "60000",
+    "120000"
+   ],
+   "now": 1700000500000,
+   "out": {
+    "live": true,
+    "etaMs": null,
+    "label": "longer than usual (typically 2 m)"
+   }
+  },
+  {
+   "run": {
+    "name": "e",
+    "done": false,
+    "lastAt": 1700000001000,
+    "startedAt": 1700000000000
+   },
+   "samples": [
+    "0.5",
+    "0.2"
+   ],
+   "now": 1700000000000,
+   "out": {
+    "live": true,
+    "etaMs": 1,
+    "label": "about 0 s left (est.)"
+   }
+  }
+ ],
+ "merge": [
+  {
+   "stored": [
+    {
+     "k": "x@1",
+     "ms": 5
+    },
+    {
+     "k": "y@2",
+     "ms": 6
+    }
+   ],
+   "runs": [],
+   "cap": 100,
+   "out": [
+    {
+     "k": "x@1",
+     "ms": 5
+    },
+    {
+     "k": "y@2",
+     "ms": 6
+    }
+   ],
+   "same": true
+  },
+  {
+   "stored": [
+    {
+     "k": "x@1",
+     "ms": 5
+    },
+    {
+     "k": "y@2",
+     "ms": 6
+    }
+   ],
+   "runs": [
+    {
+     "name": "x",
+     "done": true,
+     "lastAt": 9,
+     "startedAt": 1,
+     "endedAt": 9
+    },
+    {
+     "name": "z",
+     "done": false,
+     "lastAt": 9,
+     "startedAt": 3,
+     "endedAt": 9
+    }
+   ],
+   "cap": 100,
+   "out": [
+    {
+     "k": "x@1",
+     "ms": 5
+    },
+    {
+     "k": "y@2",
+     "ms": 6
+    }
+   ],
+   "same": true
+  },
+  {
+   "stored": [
+    {
+     "k": "x@1",
+     "ms": 5
+    },
+    {
+     "k": "y@2",
+     "ms": 6
+    }
+   ],
+   "runs": [
+    {
+     "name": "z",
+     "done": true,
+     "lastAt": 9,
+     "startedAt": 3,
+     "endedAt": 9
+    },
+    {
+     "name": "z",
+     "done": true,
+     "lastAt": 9,
+     "startedAt": 3,
+     "endedAt": 12
+    },
+    {
+     "name": "w",
+     "done": true,
+     "lastAt": 9,
+     "startedAt": 1.5,
+     "endedAt": 4
+    }
+   ],
+   "cap": 100,
+   "out": [
+    {
+     "k": "x@1",
+     "ms": 5
+    },
+    {
+     "k": "y@2",
+     "ms": 6
+    },
+    {
+     "k": "z@3",
+     "ms": 6
+    },
+    {
+     "k": "w@1.5",
+     "ms": 2.5
+    }
+   ],
+   "same": false
+  },
+  {
+   "stored": [
+    {
+     "k": "x@1",
+     "ms": 5
+    },
+    {
+     "k": "y@2",
+     "ms": 6
+    }
+   ],
+   "runs": [
+    {
+     "name": "z",
+     "done": true,
+     "lastAt": 9,
+     "startedAt": 3,
+     "endedAt": 9
+    },
+    {
+     "name": "w",
+     "done": true,
+     "lastAt": 9,
+     "startedAt": 4,
+     "endedAt": 8
+    }
+   ],
+   "cap": 3,
+   "out": [
+    {
+     "k": "y@2",
+     "ms": 6
+    },
+    {
+     "k": "z@3",
+     "ms": 6
+    },
+    {
+     "k": "w@4",
+     "ms": 4
+    }
+   ],
+   "same": false
+  },
+  {
+   "stored": [],
+   "runs": [
+    {
+     "name": "n",
+     "done": true,
+     "lastAt": 9
+    },
+    {
+     "name": "m",
+     "done": true,
+     "lastAt": 9,
+     "startedAt": 2,
+     "endedAt": 1
+    }
+   ],
+   "cap": 100,
+   "out": [],
+   "same": true
+  }
+ ]
+}
