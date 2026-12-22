@@ -43,7 +43,7 @@ const extractCases: Array<[string, string]> = [
   ["long_code", "Enter code: ABCDEFGHI-1234\n"], ["min_max", "Enter code: ABCD-12345678\n"], ["two_hyphens", "Enter code: AB-CD-EFGH\n"], ["empty", ""], ["only_instruction", "Enter code:"],
   ["first_instruction_wins", "Enter code: nope\nEnter code: AAAA-BBBB\n"], ["tab_sep", "Enter code:\t\tAAAA-BBBB\t\n"], ["nbsp", "Enter code:\u00a0AAAA-BBBB\n"], ["nel", "Enter code:\u0085AAAA-BBBB\n"],
   ["bom", "Enter code:\ufeffAAAA-BBBB\n"], ["ideographic_space", "Enter code:\u3000AAAA-BBBB\u3000\n"], ["word_boundary_accent", "\u00e9Enter code: AAAA-BBBB\n"], ["word_boundary_ascii", "xEnter code: AAAA-BBBB\n"],
-  ["long_s", "Enter code: ABC\u017f-1234\n"], ["kelvin", "Enter code: ABCD-123\u212a\n"], ["kelvin_instruction", "Enter code: AAAA-BBBB\n".replace("Enter", "Enter")], ["unicode_noise", "\u4e2d\u6587 \ud83d\ude00\nEnter code: AAAA-BBBB\n"],
+  ["long_s", "Enter code: ABC\u017f-1234\n"], ["kelvin", "Enter code: ABCD-123\u212a\n"], ["kelvin_instruction", "Enter code: AAAA-BBBB\n"], ["unicode_noise", "\u4e2d\u6587 \ud83d\ude00\nEnter code: AAAA-BBBB\n"],
   ["lf_ls", "Enter code: AAAA-BBBB\u2028"], ["this_one_time", "Enter this one-time code:\n  ZZZZ-0000\n"], ["this_one_time_tab", "Enter this one-time code\u00a0: ZZZZ-0000\n"],
 ];
 for (const [k, v] of extractCases) for (const fin of [false, true]) add("extract_device_code", `${k}/final=${fin}`, { text: v, final: fin }, (i) => extractDeviceCode(i.text, i.final));
