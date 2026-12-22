@@ -101,6 +101,21 @@ fn quick_connect_shows_the_community_catalog_and_filters_by_chip() {
 }
 
 #[test]
+fn quick_connect_without_the_org_list_says_why_connect_is_off() {
+    let e = engine("managed-org.json", "empty.json", "empty.json").fail(
+        Method::Get,
+        "/api/managed",
+        "offline",
+    );
+    let mut h = harness(lucid_dark(), WIDE, e, open("mcpQuick"));
+    run(&mut h);
+    assert!(shows(
+        &h,
+        "Couldn't load your organization's server list, so Connect is off."
+    ));
+}
+
+#[test]
 fn quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected() {
     let mut h = harness(
         lucid_dark(),

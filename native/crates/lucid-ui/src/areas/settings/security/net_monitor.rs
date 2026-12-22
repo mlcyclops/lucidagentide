@@ -3,8 +3,8 @@
 
 //! Port of `desktop/renderer/net_monitor.ts` (P-NETSTAT.1, ADR-0423): the status-bar network
 //! segment, its popover, the held-toast list and the stand-by card that replaces a reply which
-//! died on the network. Timers belong to the host: it calls [`NetMonitor::due`] each frame and
-//! [`NetMonitor::poll`] when a probe is due. Every verdict is a call into [`super::net_status`].
+//! died on the network. The host calls [`NetMonitor::poll`] every frame; it lands a finished
+//! probe and starts the next one when due. Every verdict is a call into [`super::net_status`].
 
 use std::sync::{Arc, Mutex, PoisonError};
 
