@@ -9,6 +9,7 @@ pub mod composer;
 pub mod events;
 pub mod hud;
 pub mod images;
+mod jsnum;
 pub mod judgment;
 pub mod queue;
 pub mod stall;

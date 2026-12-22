@@ -596,4 +596,59 @@ mod tests {
         );
         assert_eq!(s.iter().map(|x| x.ms).collect::<Vec<_>>(), [20.0, 30.0]);
     }
+
+    #[test]
+    fn golden_matches_ts() {
+        use serde_json::Value as Json;
+        let g: Json = serde_json::from_str(include_str!(
+            "../../../../../fixtures/lucid-ui/chat/subagent.json"
+        ))
+        .expect("golden parses");
+        let arr = |j: &Json, k: &str| j.get(k).and_then(Json::as_array).expect(k).clone();
+        let num = |j: &Json, k: &str| j.get(k).and_then(Json::as_f64);
+        let st = |j: &Json, k: &str| j.get(k).and_then(Json::as_str).expect(k).to_owned();
+        let parse = |s: &str| s.parse::<f64>().expect("number");
+        let timed = |j: &Json| TimedRun {
+            name: st(j, "name"),
+            done: j.get("done").and_then(Json::as_bool).expect("done"),
+            last_at: num(j, "lastAt").expect("lastAt"),
+            started_at: num(j, "startedAt"),
+            ended_at: num(j, "endedAt"),
+        };
+        let samples = |j: &Json, k: &str| -> Vec<RunSample> {
+            arr(j, k)
+                .iter()
+                .map(|s| RunSample {
+                    k: st(s, "k"),
+                    ms: num(s, "ms").expect("ms"),
+                })
+                .collect()
+        };
+        for c in arr(&g, "humanMs") {
+            assert_eq!(human_ms(parse(&st(&c, "ms"))), st(&c, "out"));
+        }
+        for c in arr(&g, "runEta") {
+            let r = timed(c.get("run").expect("run"));
+            let s: Vec<f64> = arr(&c, "samples")
+                .iter()
+                .map(|v| parse(v.as_str().expect("sample")))
+                .collect();
+            let o = c.get("out").expect("out");
+            let want = RunEta {
+                live: o.get("live").and_then(Json::as_bool).expect("live"),
+                eta_ms: num(o, "etaMs"),
+                label: st(o, "label"),
+            };
+            assert_eq!(run_eta(&r, &s, num(&c, "now").expect("now")), want, "{c}");
+        }
+        for c in arr(&g, "merge") {
+            let stored = samples(&c, "stored");
+            let runs: Vec<TimedRun> = arr(&c, "runs").iter().map(timed).collect();
+            let cap = c.get("cap").and_then(Json::as_u64).expect("cap");
+            let got = merge_run_samples(&stored, &runs, usize::try_from(cap).expect("cap"));
+            let same = c.get("same").and_then(Json::as_bool).expect("same");
+            assert_eq!(matches!(got, Cow::Borrowed(_)), same, "{c}");
+            assert_eq!(got.as_ref(), samples(&c, "out").as_slice(), "{c}");
+        }
+    }
 }
