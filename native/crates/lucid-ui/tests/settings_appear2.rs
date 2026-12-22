@@ -4,7 +4,9 @@
 //! The Notifications, Mini Lucid, Floating Agents, Trivia Wire and Developer cards, driven with
 //! real input against fixture replies. Fixture shapes: `/api/ui/prefs` from `desktop/dev.ts:7065`,
 //! `/api/dev` from `desktop/dev.ts:3456`, `/api/build-info` from `desktop/dev.ts:4934`,
-//! `/api/settings` from `desktop/dev.ts:6049` (`settingsData`, `desktop/dev.ts:252`).
+//! `/api/settings` from `desktop/dev.ts:6049` (`settingsData`, `desktop/dev.ts:252`),
+//! `/api/model/chosen` and `/api/model/last` from `desktop/dev.ts:6423,6434`, `/api/trivia/reseed`
+//! from `desktop/dev.ts:6446` (`seedTrivia`, `desktop/trivia_seed.ts:151`).
 
 #[path = "settings_support.rs"]
 mod support;
@@ -26,6 +28,8 @@ fn engine() -> FakeEngine {
         .get("/api/dev", &fixture("appear2/dev-off.json"))
         .get("/api/build-info", &fixture("appear2/build-info.json"))
         .get("/api/settings", &fixture("appear2/settings.json"))
+        .get("/api/model/chosen", &fixture("appear2/model-empty.json"))
+        .get("/api/model/last", &fixture("appear2/model-empty.json"))
 }
 
 fn open(cat: &'static str, sec: &'static str) -> impl FnOnce(&mut SettingsArea) {
@@ -331,4 +335,106 @@ fn developer_without_a_dump_dir_has_no_crash_note() {
     );
     let h = harness(lucid_dark(), WIDE, e, open("developer", "developer"));
     assert!(h.query_by_label_contains("Crash dumps are kept").is_none());
+}
+
+/// Trivia on, with the last-used model standing in for the picker's.
+fn trivia_on(e: FakeEngine) -> Harness<'static, St> {
+    let e = e.get("/api/model/last", &fixture("appear2/model-chosen.json"));
+    let mut h = harness(lucid_dark(), WIDE, e, open("appearance", "trivia"));
+    h.get_by_role_and_label(Role::CheckBox, "Show the Trivia Wire")
+        .click();
+    h.run();
+    toasts(&h.state().requests);
+    h
+}
+
+fn recycle(h: &mut Harness<'_, St>) {
+    let b = h.get_by_role_and_label(Role::Button, "Recycle trivia");
+    assert!(!b.accesskit_node().is_disabled(), "a model is known");
+    b.scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Recycle trivia")
+        .click();
+    h.run();
+}
+
+#[test]
+fn trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it() {
+    let e = engine().post("/api/trivia/reseed", &fixture("appear2/reseed-ok.json"));
+    let mut h = trivia_on(e);
+    h.get_by_role_and_label(Role::CheckBox, "Knowledge Graph")
+        .click();
+    h.run();
+    recycle(&mut h);
+    let b = body(&h, "/api/trivia/reseed", 0);
+    assert_eq!(b["model"], "claude-sonnet");
+    assert_eq!(b["role"], "security");
+    assert_eq!(b["sources"]["kg"], true);
+    assert_eq!(b["sources"]["sessions"], false);
+    let t = h.state().requests.take_toasts();
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].title, "Fresh trivia ready");
+    assert_eq!(
+        t[0].desc,
+        "8 questions generated for your security role from kg."
+    );
+    assert!(
+        h.query_by_label_contains("Using a generated security pack (8 questions)")
+            .is_some()
+    );
+    h.get_by_role_and_label(Role::Button, "Use built-in")
+        .click();
+    h.run();
+    assert_eq!(toasts(&h.state().requests), ["Back to the built-in pack"]);
+    assert!(
+        h.query_by_label_contains("Using the built-in security pack")
+            .is_some()
+    );
+}
+
+#[test]
+fn trivia_recycle_keeps_the_pack_when_blocked_or_short() {
+    let e = engine().post(
+        "/api/trivia/reseed",
+        &fixture("appear2/reseed-blocked.json"),
+    );
+    let mut h = trivia_on(e);
+    recycle(&mut h);
+    assert_eq!(toasts(&h.state().requests), ["Re-seed blocked"]);
+
+    h.state_mut().engine.routes.push((
+        Method::Post,
+        "/api/trivia/reseed".to_owned(),
+        Ok(fixture("appear2/reseed-few.json")),
+    ));
+    recycle(&mut h);
+    let t = h.state().requests.take_toasts();
+    assert_eq!(t[0].title, "Kept the current pack");
+    assert_eq!(
+        t[0].desc,
+        "generation produced too few valid questions - keeping your current pack."
+    );
+    assert!(
+        h.query_by_label_contains("Using the built-in security pack")
+            .is_some()
+    );
+
+    let failing = engine().fail(Method::Post, "/api/trivia/reseed", "down");
+    let mut h = trivia_on(failing);
+    recycle(&mut h);
+    let t = h.state().requests.take_toasts();
+    assert_eq!(t[0].title, "Kept the current pack");
+    assert_eq!(
+        t[0].desc,
+        "The model didn't return enough usable questions - keeping your current pack."
+    );
+}
+
+#[test]
+fn trivia_chosen_model_wins_over_last() {
+    let e = engine().get("/api/model/chosen", r#"{"ok":true,"data":"gpt-picked"}"#);
+    let e = e.post("/api/trivia/reseed", &fixture("appear2/reseed-few.json"));
+    let mut h = trivia_on(e);
+    recycle(&mut h);
+    assert_eq!(body(&h, "/api/trivia/reseed", 0)["model"], "gpt-picked");
 }

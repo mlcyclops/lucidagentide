@@ -1,40 +1,173 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The "Trivia Wire" card (`secTrivia` in `desktop/renderer/app.ts`). The on switch (default off)
-//! and the re-seed sources live in the original's localStorage and here in the card's memory (no
-//! prefs store yet). The role comes from `/api/settings` (`state.userRole`, "developer" when
-//! none). The Rust app has no selected model yet (`state.model`), so "Recycle trivia" is disabled
-//! as the original's is without a model, and no generated pack can exist.
+//! The "Trivia Wire" card (`secTrivia` and `reseedTrivia` in `desktop/renderer/app.ts`). The on
+//! switch (default off), the re-seed sources and the generated pack live in the original's
+//! localStorage and here in the card's memory (no prefs store yet). The role comes from
+//! `/api/settings` (`state.userRole`, "developer" when none). The model stands in for
+//! `state.model`: the sticky pick from `/api/model/chosen`, else `/api/model/last`, as the
+//! renderer's boot default does.
 
 use egui::{Button, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, tooltip};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
+use serde_json::{Value, json};
 
-use super::super::fetch::{Fetch, Load, s};
+use super::super::fetch::{Call, Fetch, Load, arr, s};
 use super::notifications::{group, note, switch};
 use super::{Card, CardReq};
-use crate::areas::AreaCtx;
+use crate::areas::{AreaCtx, EngineCall};
+
+/// `TRIVIA_MIN_PACK`: below this the current pack is kept.
+const MIN_PACK: usize = 8;
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Trivia {
         settings: Fetch::new("/api/settings"),
+        chosen: Fetch::new("/api/model/chosen"),
+        last: Fetch::new("/api/model/last"),
+        reseed: Call::default(),
+        role: String::new(),
         on: false,
         sources: [false; 3],
+        pack: None,
     })
 }
 
 #[derive(Debug)]
 struct Trivia {
     settings: Fetch,
+    chosen: Fetch,
+    last: Fetch,
+    reseed: Call,
+    /// The role the in-flight re-seed asked for.
+    role: String,
     /// `triviaEnabled` (memory, default off).
     on: bool,
     /// `triviaSources` (memory, all off): sessions, kg, codegraph.
     sources: [bool; 3],
+    /// `storedTriviaPack`: the generated pack's size and role (memory).
+    pack: Option<(usize, String)>,
+}
+
+/// `isTriviaQuestion`: topic, q, four choices, answer 0-3 and an explanation, all non-blank.
+fn is_question(v: &Value) -> bool {
+    let filled = |k: &str| !s(v, k).trim().is_empty();
+    let choices = arr(v, "c");
+    filled("topic")
+        && filled("q")
+        && filled("x")
+        && choices.len() == 4
+        && choices
+            .iter()
+            .all(|c| c.as_str().is_some_and(|c| !c.trim().is_empty()))
+        && v.get("a").and_then(Value::as_u64).is_some_and(|a| a <= 3)
+}
+
+/// A string reply's `data`, if loaded.
+fn data_str(load: &Load) -> &str {
+    match load {
+        Load::Ready(v) => v.get("data").and_then(Value::as_str).unwrap_or(""),
+        _ => "",
+    }
+}
+
+impl Trivia {
+    /// Lands a re-seed reply: adopt a valid pack, else keep the current one (fail-quiet).
+    fn landed(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
+        let res = r.ok().and_then(|v| v.get("data").cloned());
+        let res = res.as_ref();
+        let ok = res.is_some_and(|d| d.get("ok").and_then(Value::as_bool) == Some(true));
+        let n = if ok {
+            res.map_or(0, |d| {
+                arr(d, "questions")
+                    .iter()
+                    .filter(|q| is_question(q))
+                    .count()
+            })
+        } else {
+            0
+        };
+        let role = std::mem::take(&mut self.role);
+        if n >= MIN_PACK {
+            let used: Vec<&str> = res
+                .map(|d| arr(d, "usedSources"))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            let from = if used.is_empty() {
+                String::new()
+            } else {
+                format!(" from {}", used.join(", "))
+            };
+            ctx.toast(
+                ToastOpts::new(
+                    "Fresh trivia ready",
+                    format!("{n} questions generated for your {role} role{from}."),
+                )
+                .timeout(3600.0),
+            );
+            self.pack = Some((n, role));
+            return;
+        }
+        let blocked = res.is_some_and(|d| d.get("blocked").and_then(Value::as_bool) == Some(true));
+        let opts = if blocked {
+            ToastOpts::new(
+                "Re-seed blocked",
+                "The source content didn't pass the security scan, so nothing was generated - your current pack is unchanged.",
+            )
+            .tone(ToastTone::Warn)
+        } else {
+            let reason = res.map_or("", |d| s(d, "reason"));
+            let reason = if reason.is_empty() {
+                "The model didn't return enough usable questions"
+            } else {
+                reason
+            };
+            ToastOpts::new(
+                "Kept the current pack",
+                format!("{reason} - keeping your current pack."),
+            )
+            .tone(ToastTone::Info)
+        };
+        ctx.toast(opts.timeout(4200.0));
+    }
+
+    /// The pack status line and its "Use built-in" reset.
+    fn pack_status(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, role: &str) {
+        match &self.pack {
+            Some((n, r)) if r == role => {
+                note(
+                    ui,
+                    &format!("Using a generated {role} pack ({n} questions)."),
+                );
+                if button(ui, "Use built-in").clicked() {
+                    self.pack = None;
+                    ctx.toast(
+                        ToastOpts::new(
+                            "Back to the built-in pack",
+                            "The generated questions were cleared for this role. Arcade and trivia points and trivia accuracy are unchanged.",
+                        )
+                        .timeout(2600.0),
+                    );
+                }
+            }
+            _ => note(
+                ui,
+                &format!(
+                    "Using the built-in {role} pack. Check a source and Recycle to tailor it to your work."
+                ),
+            ),
+        }
+    }
 }
 
 impl Card for Trivia {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        if let Some(r) = self.reseed.poll() {
+            self.landed(ctx, r);
+        }
         if switch(
             ui,
             &mut self.on,
@@ -66,7 +199,13 @@ impl Card for Trivia {
             Load::Ready(v) => v.get("data").map_or("", |d| s(d, "role")),
             _ => "",
         };
-        let role = if role.is_empty() { "developer" } else { role };
+        let role = if role.is_empty() { "developer" } else { role }.to_owned();
+        let chosen = data_str(self.chosen.poll(ctx)).to_owned();
+        let model = if chosen.is_empty() {
+            data_str(self.last.poll(ctx)).to_owned()
+        } else {
+            chosen
+        };
 
         group(ui, "Personalize from your context");
         let rows: [(&str, &str); 3] = [
@@ -86,19 +225,38 @@ impl Card for Trivia {
         for (on, (label, tip)) in self.sources.iter_mut().zip(rows) {
             tooltip(ui.checkbox(on, label), tip);
         }
-        let reseed = ui.add_enabled(false, Button::new("Recycle trivia"));
-        tooltip(
-            reseed,
+        let busy = self.reseed.busy();
+        let label = if busy {
+            "Generating…"
+        } else {
+            "Recycle trivia"
+        };
+        let shown = if model.is_empty() {
+            "your model"
+        } else {
+            model.as_str()
+        };
+        let r = ui.add_enabled(!model.is_empty() && !busy, Button::new(label));
+        let r = tooltip(
+            r,
             &format!(
-                "Recycle the trivia: generates a fresh {role} pack with your model from the sources you've checked. Runs on your model, scanned and tool-free. Falls back to the built-in pack if it can't."
+                "Recycle the trivia: generates a fresh {role} pack with {shown} from the sources you've checked. Runs on your model, scanned and tool-free. Falls back to the built-in pack if it can't."
             ),
         );
-        note(
-            ui,
-            &format!(
-                "Using the built-in {role} pack. Check a source and Recycle to tailor it to your work."
-            ),
-        );
+        if r.clicked() {
+            let [sessions, kg, codegraph] = self.sources;
+            let body = json!({
+                "model": model,
+                "role": role,
+                "sources": { "sessions": sessions, "kg": kg, "codegraph": codegraph },
+            });
+            self.role.clone_from(&role);
+            self.reseed.send(
+                ctx,
+                EngineCall::post("/api/trivia/reseed", body.to_string()),
+            );
+        }
+        self.pack_status(ui, ctx, &role);
         note(
             ui,
             "LUCID points combine arcade and trivia earnings and are saved on this device. Recycling questions or switching packs keeps your points and trivia accuracy.",
