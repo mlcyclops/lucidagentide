@@ -1,7 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+// @ts-ignore .ts helper next to the tests
+import { testNeeding } from "./test_needs.ts";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -226,8 +228,8 @@ describe("resolveFixture (F): a fixture resolves only inside the manifest folder
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   test("a present file resolves to its absolute path", () => {
-    expect(resolveFixture(dir, "a.png")).toBe(join(dir, "a.png"));
-    expect(resolveFixture(dir, "sub/b.txt")).toBe(join(dir, "sub", "b.txt"));
+    expect(resolveFixture(dir, "a.png")).toBe(realpathSync(join(dir, "a.png")));
+    expect(resolveFixture(dir, "sub/b.txt")).toBe(realpathSync(join(dir, "sub", "b.txt")));
   });
   test("absolute, escaping and missing names throw", () => {
     expect(() => resolveFixture(dir, "/etc/passwd")).toThrow(/not an absolute path/);
@@ -235,5 +237,15 @@ describe("resolveFixture (F): a fixture resolves only inside the manifest folder
     expect(() => resolveFixture(dir, "sub/../../a.png")).toThrow(/escapes the manifest folder/);
     expect(() => resolveFixture(dir, "nope.png")).toThrow(/not found/);
     expect(() => resolveFixture(dir, "")).toThrow(/non-empty string/);
+  });
+  testNeeding(["symlinks"], "a symlink that points outside the folder is refused; one staying inside is allowed", () => {
+    const outside = mkdtempSync(join(tmpdir(), "parity-outside-"));
+    try {
+      writeFileSync(join(outside, "secret"), "s");
+      symlinkSync(join(outside, "secret"), join(dir, "escape"));
+      expect(() => resolveFixture(dir, "escape")).toThrow(/through a link to outside/);
+      symlinkSync(join(dir, "a.png"), join(dir, "inside"));
+      expect(resolveFixture(dir, "inside")).toBe(realpathSync(join(dir, "a.png")));
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 });

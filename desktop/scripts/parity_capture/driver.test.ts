@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -503,10 +503,10 @@ describe("new step kinds dispatch (F)", () => {
     await runStep(f.stage, { do: "drag", target: T("Card"), to: { x: 0.9, y: 0.1 }, button: "right" }, console.error, ctx);
     expect(f.calls).toEqual([
       "wheel:Grid:200:10",
-      `upload:Drop:${join(fdir, "a.png")},${join(fdir, "img.png")}`,
-      `drop:Drop:${join(fdir, "a.png")}`,
+      `upload:Drop:${realpathSync(join(fdir, "a.png"))},${realpathSync(join(fdir, "img.png"))}`,
+      `drop:Drop:${realpathSync(join(fdir, "a.png"))}`,
       "paste:Box:hi",
-      `paste:Box:${join(fdir, "img.png")}`,
+      `paste:Box:${realpathSync(join(fdir, "img.png"))}`,
       "resize:390x844",
       "drag:Card:right",
     ]);
@@ -514,7 +514,7 @@ describe("new step kinds dispatch (F)", () => {
   test("type { fixture } types the fixture's absolute path", async () => {
     const f = fake();
     await runStep(f.stage, { do: "type", target: { role: "textbox", name: "Path" }, text: { fixture: "note.txt" } }, console.error, { fixtureDir: fdir });
-    expect(f.calls).toEqual([`type:Path:${join(fdir, "note.txt")}`]);
+    expect(f.calls).toEqual([`type:Path:${realpathSync(join(fdir, "note.txt"))}`]);
   });
   test("a fixture that escapes the manifest folder is refused, the stage is not touched", async () => {
     const f = fake();

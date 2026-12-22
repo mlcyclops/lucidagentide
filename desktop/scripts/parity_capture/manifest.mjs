@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Parity capture manifest: load, default and validate. One manifest runs unchanged on both backends.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,7 +18,7 @@ const DRAG_BUTTONS = new Set(["left", "middle", "right"]);
 // A fixture is named relative to the manifest's own folder and must resolve inside it, so fixtures travel with the
 // entries and no host path is ever hard-coded. The name is checked statically here, then resolved to an absolute path
 // (and its existence checked) at run time with resolveFixture.
-const isFixtureName = (s) => typeof s === "string" && s !== "" && !isAbsolute(s) && !s.split(/[\\/]/).includes("..");
+const isFixtureName = (s) => typeof s === "string" && s !== "" && s !== "." && !isAbsolute(s) && !s.split(/[\\/]/).includes("..");
 // A `type` value is either literal text or { fixture: "name" } (the fixture's absolute path is typed).
 const isFixtureRef = (v) => isObj(v) && typeof v.fixture === "string";
 
@@ -31,7 +31,10 @@ export function resolveFixture(fixtureDir, name) {
   const rel = relative(fixtureDir, abs);
   if (rel === "" || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel)) throw new Error(`fixture "${name}" escapes the manifest folder ${fixtureDir}`);
   if (!existsSync(abs)) throw new Error(`fixture "${name}" not found at ${abs}`);
-  return abs;
+  // Follow links: a symlink inside the folder pointing out would otherwise read an arbitrary host file into a public still.
+  const real = realpathSync(abs), realRoot = realpathSync(fixtureDir), realRel = relative(realRoot, real);
+  if (realRel === ".." || realRel.startsWith("../") || realRel.startsWith("..\\") || isAbsolute(realRel)) throw new Error(`fixture "${name}" resolves through a link to outside the manifest folder`);
+  return real;
 }
 /** Parses and validates; throws one Error listing every problem. */
 export function loadManifest(file = DEFAULT_MANIFEST) {

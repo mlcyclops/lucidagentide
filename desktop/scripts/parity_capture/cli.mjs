@@ -278,9 +278,9 @@ async function cmdInspect(f) {
     await backend.open({ workDir: join(work, `${backendName}-${port}`), width: defaults.width, height: defaults.height, fps: defaults.fps, theme: defaults.theme, fixedTime: defaults.fixed_time, port, engineUrl: engine.url, engine, side: "before", repoRoot: REPO, log: (s) => console.error(s) });
     await backend.reset(entry);
     const setup = [...(defaults.setup ?? []), ...(entry.setup ?? [])];
-    if (setup.length) await backend.runSetup(setup);
+    if (setup.length) await backend.runSetup(setup, { fixtureDir });
     const { failed, tree } = await backend.inspectEntry({ steps: entry.steps, upto, fixtureDir });
-    const report = { id, backend: backendName, steps: entry.steps.length, ran_upto: upto ?? entry.steps.length, failed, nodes: reduceTree(tree) };
+    const report = { id, backend: backendName, steps: entry.steps.length, ran_upto: failed ? failed.index : (upto ?? entry.steps.length), failed, nodes: reduceTree(tree) };
     if (failed?.step?.target) report.nearest = nearestNames(tree, failed.step.target);
     console.log(JSON.stringify(report, null, 2));
   } finally {

@@ -189,9 +189,9 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       const clicks = (delta, down, up) => delta === 0 ? [] : Array.from({ length: Math.max(1, Math.round(Math.abs(delta) / 40)) }, () => (delta > 0 ? down : up));
       for (const btn of [...clicks(dy, "5", "4"), ...clicks(dx, "7", "6")]) await xdo(["click", btn]);
     },
-    async upload() { throw new Error("upload unsupported on native until the Rust app exposes a file input through AT-SPI or a hook"); },
-    async drop() { throw new Error("drop unsupported on native until the Rust app exposes a drop target through a hook"); },
-    async paste() { throw new Error("paste unsupported on native until the Rust app exposes a paste path through a hook"); },
+    async upload(target, files) { if (await postHook({ do: "upload", target, files })) return; throw new Error("upload unsupported on native until the Rust app exposes a file input through a hook"); },
+    async drop(target, file) { if (await postHook({ do: "drop", target, file })) return; throw new Error("drop unsupported on native until the Rust app exposes a drop target through a hook"); },
+    async paste(target, data) { if (await postHook({ do: "paste", target, ...data })) return; throw new Error("paste unsupported on native until the Rust app exposes a paste path through a hook"); },
     async resize(width, height) {
       if (await postHook({ do: "resize", width, height })) return;
       if (win) await xdo(["windowsize", win, String(width), String(height)]);
@@ -249,7 +249,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       if (entry?.skip?.native) throw new Error(`skipped on native: ${entry.skip.native}`);
       await launch();
     },
-    async runSetup(steps = []) { await runSteps(stage, steps); },
+    async runSetup(steps = [], ctx = {}) { await runSteps(stage, steps, undefined, console.error, ctx); },
     /** Stills mode: runs the script against the app and records nothing (no x11grab, no record slot). */
     async walk(_opts, script) { await script(stage); },
     async record(outMp4, opts = {}, script) {

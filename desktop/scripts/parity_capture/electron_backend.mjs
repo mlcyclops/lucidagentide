@@ -394,7 +394,7 @@ export function createElectronBackend(opts = {}) {
       await page.setViewport({ width: ctx.width, height: ctx.height, deviceScaleFactor: 1 }); // a prior entry's resize must not leak into this one
       await launch();
     },
-    async runSetup(steps) {
+    async runSetup(steps, ctx = {}) {
       const real = common({
         async click(t, at) { await page.mouse.click(...pointIn((await reveal(t)).rect, at)); await sleep(200); },
         async hover(t, at) { await page.mouse.move(...pointIn((await reveal(t)).rect, at)); await sleep(200); },
@@ -404,7 +404,7 @@ export function createElectronBackend(opts = {}) {
         async waitFor(t, state, s) { await pollFor(t, state, s, () => sleep(100)); },
         async settle(s) { await sleep(s * 1000); },
       });
-      await runSteps(real, steps);
+      await runSteps(real, steps, undefined, console.error, ctx);
     },
     /** Stills mode: runs the script against the page and records nothing (no frames, no ffmpeg, no record slot). */
     async walk(o, script) {

@@ -102,7 +102,7 @@ export async function runEntry(backend, entry, { outDir, workDir, side, defaults
 
   await backend.reset(entry);
   const setup = [...(defaults.setup ?? []), ...(entry.setup ?? [])];
-  if (setup.length) await backend.runSetup(setup);
+  if (setup.length) await backend.runSetup(setup, { fixtureDir }); // setup steps may use fixtures too (checkSteps validates setup like steps)
 
   const grab = async (stage, shot) => {
     const a = shot.annotate;
