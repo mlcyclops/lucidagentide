@@ -81,16 +81,30 @@ impl Wire {
     }
 }
 
-/// RELAUNCH: acts on [`Relaunch`] once the frame that asked for it ends. The app relaunch starts
-/// this binary again with the same arguments and closes the window (`app.relaunch(); app.quit()`).
-fn relaunch_app(ctx: &egui::Context) {
-    let started = std::env::current_exe().and_then(|exe| {
-        std::process::Command::new(exe)
-            .args(std::env::args_os().skip(1))
-            .spawn()
-    });
-    if started.is_ok() {
+/// RELAUNCH: the command an app relaunch runs, set when the window is asked to close for it.
+type RelaunchCell = Shared<Option<std::process::Command>>;
+
+/// `app.relaunch(); app.quit()`: remembers this binary with the same arguments and closes the
+/// window. Like Electron, the new process starts only when this one is done ([`after_window`]). The
+/// window stays open when the app cannot find itself.
+fn relaunch_app(ctx: &egui::Context, relaunch: &RelaunchCell) {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(std::env::args_os().skip(1));
+        *lock(relaunch) = Some(cmd);
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+}
+
+/// What follows the window: free the instance lock, stop the engine, then start the relaunch. A
+/// relaunch that starts earlier finds the lock held, takes itself for a second launch and quits.
+fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
+    // The lock first, so that a launch by hand while the engine stops becomes the new primary
+    // instead of handing its argv to this exiting process.
+    drop(instance);
+    drop(engine);
+    if let Some(mut cmd) = lock(relaunch).take() {
+        let _ = cmd.spawn();
     }
 }
 
@@ -102,6 +116,7 @@ struct App {
     failed: Option<String>,
     product: &'static str,
     last_check: Instant,
+    relaunch: RelaunchCell,
 }
 
 impl App {
@@ -156,7 +171,7 @@ impl App {
                     ctx.request_repaint_after(LIVENESS_EVERY);
                 }
                 match self.shell.take_relaunch() {
-                    Some(Relaunch::App) => relaunch_app(&ctx),
+                    Some(Relaunch::App) => relaunch_app(&ctx, &self.relaunch),
                     Some(Relaunch::Engine) => {
                         if let Some(w) = &self.wire {
                             w.settle(EngineRun::restart);
@@ -248,12 +263,14 @@ fn main() -> eframe::Result {
     let shell = Shell::new(engine)
         .with_prefs(open_prefs())
         .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&ctx_cell))));
+    let relaunch = RelaunchCell::default();
     let mut app = App {
         shell,
         wire,
         failed,
         product,
         last_check: Instant::now(),
+        relaunch: Arc::clone(&relaunch),
     };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -266,9 +283,57 @@ fn main() -> eframe::Result {
         let _ = ctx_cell.set(ui.ctx().clone());
         app.frame(ui);
     });
-    // The window is gone: free the instance lock first, so a relaunch while the engine stops
-    // becomes the new primary instead of handing its argv to this exiting process.
-    drop(instance);
-    drop(end);
+    after_window(instance, end, &relaunch);
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::time::Duration;
+
+    use super::*;
+
+    /// Stands for the instance lock or the engine: gives the relaunch time to start too early,
+    /// then checks that it did not.
+    struct Held(PathBuf);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            assert!(!self.0.exists(), "the new process started too early");
+        }
+    }
+
+    #[test]
+    fn the_relaunch_starts_after_the_lock_and_the_engine_are_gone() {
+        let marker =
+            std::env::temp_dir().join(format!("lucid-app-relaunch-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "copy", "/Y", "NUL"]);
+            c
+        } else {
+            Command::new("touch")
+        };
+        cmd.arg(&marker);
+        let relaunch: RelaunchCell = Arc::new(Mutex::new(Some(cmd)));
+        after_window(
+            Held(marker.clone()),
+            Held(marker.clone()),
+            // The window may still hold its side when the event loop returns.
+            &Arc::clone(&relaunch),
+        );
+        let started = Instant::now();
+        while !marker.exists() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.exists(), "the relaunch did not start");
+        let _ = std::fs::remove_file(&marker);
+    }
 }
