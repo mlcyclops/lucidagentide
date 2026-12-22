@@ -180,6 +180,14 @@ pub(super) fn live_agents(f: &Fleet) -> Vec<LiveAgent> {
     out
 }
 
+/// Shows a lane the Agents rail just started (`revealFleetLane`): the dock opens, Everything is
+/// shown and the card scrolls into view.
+pub(super) fn reveal(f: &mut Fleet, lane: &str) {
+    f.dock.minimized = false;
+    EVERYTHING.clone_into(&mut f.current);
+    f.dock.scroll_to = Some(lane.to_owned());
+}
+
 /// Whether the dock is minimized to its pill.
 pub(super) fn minimized(f: &Fleet) -> bool {
     f.dock.minimized

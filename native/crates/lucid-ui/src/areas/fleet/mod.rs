@@ -192,6 +192,9 @@ impl Area for FleetArea {
             self.agents.lanes_loaded = agents::LanesLoaded::Yes;
         }
         self.agents.ui(ui, ctx, self.fleet.last.as_ref());
+        if let Some(lane) = self.agents.take_reveal() {
+            dock::reveal(&mut self.fleet, &lane);
+        }
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {
             dock::pill(ui, ctx.palette(), &mut self.fleet);

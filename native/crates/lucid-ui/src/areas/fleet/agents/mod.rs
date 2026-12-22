@@ -38,16 +38,18 @@ const TURN_DEDUPE_S: f64 = 4.0;
 /// The Undo toast's 6 s.
 const UNDO_S: f64 = 6.0;
 
-/// One of the three Activate choices (`ActivateKind`).
+/// An Activate choice (`ActivateKind`). Deliberate: "Agent World session" is left out until
+/// Agent Worlds is ported, since nothing here could show the lane it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Activate {
     /// Take over the main composer.
     Takeover,
     /// A new Fleet lane.
     Fleet,
-    /// A lane shown in Agent Worlds.
-    World,
 }
+
+/// How an Activate ended: `Ok` with the new lane id (none for a takeover), or the reason.
+type Outcome = Result<Option<String>, String>;
 
 /// Replies that landed since the last frame.
 #[derive(Debug, Default)]
@@ -58,8 +60,8 @@ struct Inbox {
     busy: Option<bool>,
     /// Reads in flight.
     pending: u8,
-    /// Finished activations: agent id, kind, the failure reason.
-    activated: Vec<(String, Activate, Option<String>)>,
+    /// Finished activations: agent id, kind, and the new lane id or the failure reason.
+    activated: Vec<(String, Activate, Outcome)>,
 }
 
 fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
@@ -146,6 +148,8 @@ pub(super) struct Agents {
     focus: Option<String>,
     /// The tile being dragged and the pointer y it started at.
     drag: Option<(String, f32)>,
+    /// A lane an Activate started, for the Fleet to show.
+    reveal: Option<String>,
     /// Whether the first fleet poll answered, success or failure (`lanesLoaded`).
     pub(super) lanes_loaded: LanesLoaded,
     /// Each tile's rect last frame, the add tile last; the popouts anchor on them.
@@ -183,6 +187,11 @@ impl Agents {
         }
         self.land(ui.ctx(), ctx, status, now);
         view::draw(ui, ctx, self, now);
+    }
+
+    /// The lane an Activate just started, once (`revealFleetLane`).
+    pub(super) fn take_reveal(&mut self) -> Option<String> {
+        self.reveal.take()
     }
 
     /// Reads the lanes and plays the ring for turns that ended (`pollLanes`, `ring`). True when
@@ -374,24 +383,40 @@ impl Agents {
             return;
         };
         let name = self.name_of(&a.id);
+        let id = a.id.clone();
+        let path = a.path.clone();
+        if kind == Activate::Takeover {
+            if self.main.as_deref().map(store::norm_folder).as_deref() == Some(id.as_str()) {
+                // Electron only brings Main forward here; a switch would restart it.
+                ctx.toast(
+                    ToastOpts::new(format!("Main is already in {name}"), "")
+                        .tone(ToastTone::Info)
+                        .timeout(4000.0),
+                );
+                return;
+            }
+            if self.main_busy {
+                // Deliberate: Electron asks before it interrupts a running turn; with no ask
+                // sheet here, the switch is refused instead of cutting the turn off.
+                let why = "Main is in the middle of a turn. Take over once it finishes.";
+                self.activated(ctx, &id, kind, Err(why.to_owned()));
+                return;
+            }
+        }
         let (call, title) = match kind {
             Activate::Takeover => (
                 EngineCall::post(
                     "/api/workspace",
-                    Json::from_iter([("path", a.path.as_str())]).to_string(),
+                    Json::from_iter([("path", path.as_str())]).to_string(),
                 ),
                 format!("Moving Main to {name}"),
             ),
-            Activate::Fleet | Activate::World => (
+            Activate::Fleet => (
                 EngineCall::post(
                     "/api/fleet/spawn",
-                    serde_json::json!({ "cwd": a.path, "name": name }).to_string(),
+                    serde_json::json!({ "cwd": path, "name": name }).to_string(),
                 ),
-                if kind == Activate::Fleet {
-                    format!("Starting {name} in the Fleet")
-                } else {
-                    format!("Starting {name} in Agent Worlds")
-                },
+                format!("Starting {name} in the Fleet"),
             ),
         };
         ctx.toast(
@@ -400,15 +425,14 @@ impl Agents {
                 .timeout(4000.0),
         );
         let inbox = Arc::clone(&self.inbox);
-        let id = a.id.clone();
         ctx.engine().call(
             call,
             Box::new(move |r| {
-                let failed = match r {
-                    Err(e) => Some(e.to_string()),
-                    Ok(body) => activate_failure(&body, kind),
+                let out = match r {
+                    Err(e) => Err(e.to_string()),
+                    Ok(body) => activate_outcome(&body, kind, &path),
                 };
-                lock(&inbox).activated.push((id, kind, failed));
+                lock(&inbox).activated.push((id, kind, out));
             }),
         );
         self.polled_at = None;
@@ -416,8 +440,15 @@ impl Agents {
 
     /// A failed Activate brings the module back with the reason, or warns by toast when the user
     /// has moved on.
-    fn activated(&mut self, ctx: &AreaCtx<'_>, id: &str, kind: Activate, failed: Option<String>) {
-        let Some(reason) = failed else { return };
+    fn activated(&mut self, ctx: &AreaCtx<'_>, id: &str, kind: Activate, out: Outcome) {
+        let reason = match out {
+            Ok(lane) => {
+                // The Fleet shows the new lane (`revealFleetLane`).
+                self.reveal = lane;
+                return;
+            }
+            Err(reason) => reason,
+        };
         let fallback = if kind == Activate::Takeover {
             "Main did not move to this folder."
         } else {
@@ -581,9 +612,11 @@ fn parse_workspace(body: &str) -> Option<(Option<String>, Vec<String>)> {
     Some((current, recent))
 }
 
-/// Why an Activate reply failed, or `None` when it worked. A spawn answers `{ ok, lane, reason }`
-/// inside `data`; a workspace switch answers the new `WorkspaceInfo`, whose `error` is a refusal.
-fn activate_failure(body: &str, kind: Activate) -> Option<String> {
+/// How an Activate reply ended. A spawn answers `{ ok, lane, reason }` inside `data`; a workspace
+/// switch answers the resulting `WorkspaceInfo`, and only a `current` equal to the folder asked
+/// for means Main moved (the engine answers ok with the old folder when the path is bad, as
+/// `app.ts` checks).
+fn activate_outcome(body: &str, kind: Activate, asked: &str) -> Outcome {
     let v: Json = serde_json::from_str(body).unwrap_or(Json::Null);
     let reason = |o: &Json| {
         o.get("reason")
@@ -593,14 +626,27 @@ fn activate_failure(body: &str, kind: Activate) -> Option<String> {
             .to_owned()
     };
     if v.get("ok").and_then(Json::as_bool) != Some(true) {
-        return Some(reason(&v));
+        return Err(reason(&v));
     }
     let d = v.get("data").unwrap_or(&Json::Null);
     match kind {
-        Activate::Takeover => d.get("error").and_then(Json::as_str).map(str::to_owned),
-        Activate::Fleet | Activate::World => {
-            let ok = d.get("ok").and_then(Json::as_bool) == Some(true) && d.get("lane").is_some();
-            (!ok).then(|| reason(d))
+        Activate::Takeover => {
+            let now = d
+                .get("current")
+                .and_then(Json::as_str)
+                .map(store::norm_folder);
+            if now.as_deref() == Some(store::norm_folder(asked).as_str()) {
+                Ok(None)
+            } else {
+                Err(reason(d))
+            }
+        }
+        Activate::Fleet => {
+            let ok = d.get("ok").and_then(Json::as_bool) == Some(true);
+            match d.pointer("/lane/id").and_then(Json::as_str) {
+                Some(lane) if ok => Ok(Some(lane.to_owned())),
+                _ => Err(reason(d)),
+            }
         }
     }
 }
@@ -617,19 +663,29 @@ mod tests {
         assert_eq!(w, Some((Some("/w/a".into()), vec!["/w/b".into()])));
         assert_eq!(parse_workspace(r#"{"ok":false}"#), None);
         let ok = r#"{"ok":true,"data":{"ok":true,"lane":{"id":"l1"}}}"#;
-        assert_eq!(activate_failure(ok, Activate::Fleet), None);
+        assert_eq!(
+            activate_outcome(ok, Activate::Fleet, "/w"),
+            Ok(Some("l1".into()))
+        );
         let no = r#"{"ok":true,"data":{"ok":false,"reason":"No room"}}"#;
         assert_eq!(
-            activate_failure(no, Activate::World).as_deref(),
-            Some("No room")
+            activate_outcome(no, Activate::Fleet, "/w"),
+            Err("No room".into())
+        );
+        let moved = r#"{"ok":true,"data":{"current":"/W/A/"}}"#;
+        assert_eq!(
+            activate_outcome(moved, Activate::Takeover, "/w/a"),
+            Ok(None)
+        );
+        // A bad path: the engine answers ok with the old folder.
+        let stayed = r#"{"ok":true,"data":{"current":"/w/old"}}"#;
+        assert_eq!(
+            activate_outcome(stayed, Activate::Takeover, "/w/a"),
+            Err(String::new())
         );
         assert_eq!(
-            activate_failure(r#"{"ok":true,"data":{"current":"/w"}}"#, Activate::Takeover),
-            None
-        );
-        assert_eq!(
-            activate_failure("nope", Activate::Takeover).as_deref(),
-            Some("")
+            activate_outcome("nope", Activate::Takeover, "/w/a"),
+            Err(String::new())
         );
     }
 }
