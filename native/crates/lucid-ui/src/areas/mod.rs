@@ -231,6 +231,10 @@ pub trait Area: fmt::Debug {
     /// Draws the area into the main area (or into its overlay, see [`AreaId::is_overlay`]).
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>);
 
+    /// Runs once a frame whether or not the area is drawn, for work started here that must
+    /// finish after the user has moved on. The default does nothing.
+    fn background(&mut self, _ctx: &AreaCtx<'_>) {}
+
     /// Draws the composer slot under the main area. The shell calls it only for
     /// [`AreaId::Chat`]; the default shows the not-ported state.
     fn composer_ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
