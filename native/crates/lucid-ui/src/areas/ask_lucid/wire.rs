@@ -4,11 +4,12 @@
 //! What goes over `POST /api/ask-lucid` and what comes back, plus the pure text helpers of
 //! `desktop/renderer/ask_lucid_panel.ts` (`seenLine`, `phaseLine`, `waitClock`, `historyToSend`).
 //!
-//! Bodies are read with [`super::json`]; string quoting follows `JSON.stringify`.
+//! Bodies are read with `serde_json`. The request body is written by hand so its keys keep the
+//! bridge's order (`serde_json` without `preserve_order` sorts object keys).
 
 use std::fmt::Write as _;
 
-use super::json::{Json, parse_json};
+use serde_json::Value as Json;
 
 /// The route a question is posted to.
 pub const ASK_PATH: &str = "/api/ask-lucid";
@@ -98,25 +99,10 @@ pub fn request_body(text: &str, turns: &[Turn], ask: Ask) -> String {
     out
 }
 
-/// Appends `s` as a JSON string, escaped the way `JSON.stringify` does.
+/// Appends `s` as a JSON string; `serde_json` escapes exactly as `JSON.stringify` does.
 fn quote_into(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    // Serializing a `&str` cannot fail.
+    out.push_str(&serde_json::to_string(s).unwrap_or_default());
 }
 
 /// How much Lucid was shown (`AskSeen`). Counts are JS numbers.
@@ -182,8 +168,8 @@ impl Reply {
             withheld: v
                 .get("withheld")
                 .and_then(Json::as_array)
-                .unwrap_or_default()
-                .iter()
+                .into_iter()
+                .flatten()
                 .filter_map(|w| w.as_str().map(str::to_owned))
                 .collect(),
             total_ms: v
@@ -230,9 +216,11 @@ pub fn parse_answer(body: &str) -> Answer {
         if line.trim().is_empty() {
             continue;
         }
-        let Ok(v) = parse_json(line) else { continue };
+        let Ok(v) = serde_json::from_str::<Json>(line) else {
+            continue;
+        };
         match v.get("type") {
-            Some(Json::Str(t)) if t == "phase" => {
+            Some(Json::String(t)) if t == "phase" => {
                 if let Some(phase) = v.get("phase").and_then(Json::as_str) {
                     out.phases.push(Phase {
                         phase: phase.to_owned(),
@@ -240,13 +228,13 @@ pub fn parse_answer(body: &str) -> Answer {
                     });
                 }
             }
-            Some(Json::Str(t)) if t == "reply" => {
-                if let Some(d @ Json::Obj(_)) = v.get("data") {
+            Some(Json::String(t)) if t == "reply" => {
+                if let Some(d @ Json::Object(_)) = v.get("data") {
                     out.reply = Some(Reply::from_json(d));
                 }
             }
             None => {
-                if let Some(d @ Json::Obj(_)) = v.get("data") {
+                if let Some(d @ Json::Object(_)) = v.get("data") {
                     out.reply = Some(Reply::from_json(d));
                 }
             }
@@ -375,7 +363,7 @@ mod tests {
         include_str!("../../../../../fixtures/lucid-ui/ask_lucid/panel_golden.json");
 
     fn golden() -> Json {
-        parse_json(GOLDEN).expect("golden parses")
+        serde_json::from_str::<Json>(GOLDEN).expect("golden parses")
     }
 
     fn s<'a>(v: &'a Json, k: &str) -> &'a str {

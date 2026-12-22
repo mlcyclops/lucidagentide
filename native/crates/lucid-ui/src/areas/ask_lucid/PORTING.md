@@ -45,7 +45,15 @@ the engine's; the area is its client.
 - Golden: `native/fixtures/lucid-ui/ask_lucid/panel_gen.ts` runs the real `answerAskLucid` with stub deps inside
   the real `ndjsonStream` (the route's `stream: true` path), the renderer's own `seenLine`, `phaseLine`,
   `waitClock`, `historyToSend`, and the bridge's `JSON.stringify` of the body. Output: `panel_golden.json`.
-- `lucid-ui` has no JSON crate (no Cargo.toml edits in this PR), so `json.rs` holds one strict reader shared by `dock.rs` and `wire.rs`.
+- JSON is read with `serde_json`. The request body is written by hand so its keys keep the bridge's order
+  (`text`, `history`, `brief`, `stream`); `serde_json` without `preserve_order` would sort them.
+- The `requests` golden restates the body shape of `desktop/renderer/bridge.ts:2044` (`{...body, stream: true}`) by
+  hand in `panel_gen.ts`; it is not captured from the bridge itself.
+- The refusal path (`blank_question`) assumes `Engine::call` hands a non-streamed JSON answer back as `Ok(body)`,
+  as dev.ts:7530 answers a refused question with a plain `json(...)` body, not an HTTP error.
+- Links in an answer go through `AreaCtx::open_external`: the kit's markdown opens links with egui's
+  `hyperlink_to`, so the panel takes those `OpenUrl` commands back out of the frame and reroutes them.
+- PR 2 (dock window) must wire `AskLucid::take_close_request`, `is_unread` and `is_open` into the shell.
 - Request body omits what the Rust side cannot produce yet: `screen`, `shot`, `settings`, `unusedFeatures`,
   `images`, `attachments`.
 - Every `EngineError` shows "Lucid could not be reached...", as the bridge's `catch` returns null.

@@ -13,7 +13,6 @@ use egui::{Key, Modifiers, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::ask_lucid::AskLucid;
-use lucid_ui::areas::ask_lucid::json::{Json, parse_json};
 use lucid_ui::areas::ask_lucid::panel::IDLE_LINE;
 use lucid_ui::areas::ask_lucid::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Role as TurnRole, Turn,
@@ -22,6 +21,7 @@ use lucid_ui::areas::ask_lucid::wire::{
 use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineReply, Method, NoEngine, Requests};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
+use serde_json::Value as Json;
 
 const GOLDEN: &str = include_str!("../../../fixtures/lucid-ui/ask_lucid/panel_golden.json");
 const WIDE: Vec2 = Vec2::new(900.0, 700.0);
@@ -30,7 +30,7 @@ const EVIDENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parit
 
 /// One string of a golden case.
 fn golden(case: &str, key: &str) -> String {
-    parse_json(GOLDEN)
+    serde_json::from_str::<Json>(GOLDEN)
         .expect("golden parses")
         .get(case)
         .and_then(|c| c.get(key))
@@ -187,7 +187,10 @@ fn enter_sends_and_answer_lands_with_meta() {
     assert!(has(&h, "What now?"), "user turn in the transcript");
     assert!(has(&h, "Nothing is waiting on you."), "answer markdown");
     assert!(has(&h, &golden("answered", "meta")), "meta line");
-    assert!(has(&h, "Answered"), "status line");
+    assert!(
+        h.query_all_by_label("Answered").next().is_some(),
+        "status line reads exactly Answered"
+    );
     assert!(
         !has(&h, "A side conversation that does not interrupt"),
         "welcome removed on first message"
@@ -286,6 +289,45 @@ fn route_errors_show_their_own_text() {
     let mut h = harness(Fake::answering("stream_failed"));
     ask(&mut h, "Hi");
     assert!(has(&h, COULD_NOT_REACH), "no reply line");
+}
+
+#[test]
+fn text_and_enter_in_one_frame_send_that_text() {
+    let mut h = harness(Fake::answering("answered"));
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .focus();
+    h.run();
+    h.get_by_role_and_label(Role::MultilineTextInput, "Ask Lucid")
+        .type_text("Same frame");
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(
+        h.state().engine.bodies(),
+        [request_body("Same frame", &[], Ask::Question)]
+    );
+}
+
+#[test]
+fn answer_links_open_through_open_external() {
+    let body = r#"{"type":"reply","data":{"ok":true,"reply":"See [the docs](https://example.com/docs).","seen":{"lanes":0,"tasks":0,"hits":0},"withheld":[]}}"#;
+    let mut h = harness(Fake {
+        body: Some(body.to_owned()),
+        ..Fake::default()
+    });
+    ask(&mut h, "Where?");
+    h.get_by_label("the docs").click();
+    h.step();
+    let opened_by_egui = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)));
+    assert!(!opened_by_egui, "egui never opens the link itself");
+    assert_eq!(
+        h.state().requests.take_external(),
+        ["https://example.com/docs"]
+    );
 }
 
 #[test]

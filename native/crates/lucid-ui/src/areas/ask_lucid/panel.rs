@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use egui::{
-    Button, CentralPanel, Color32, Frame, Key, Margin, Modifiers, Panel, RichText, ScrollArea,
-    TextEdit, TextWrapMode, Ui, vec2,
+    Button, CentralPanel, Color32, Frame, Key, Margin, Modifiers, OutputCommand, Panel, RichText,
+    ScrollArea, TextEdit, TextWrapMode, Ui, vec2,
 };
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
@@ -243,12 +243,12 @@ impl AskLucid {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let input_id = ui.scope_id().with("ask-lucid-input");
 
-        // Escape inside the panel closes it (app.ts keydown on `.ald`). egui drops focus on Escape
-        // before this runs, so the input's focus is the one remembered from the last frame.
+        // Escape with focus inside the panel closes it (app.ts keydown on `.ald`). egui drops
+        // focus on Escape before this runs, so the input's focus is the one remembered from the
+        // last frame.
         let had_focus_id = input_id.with("had-focus");
         let had_focus = ui.data(|d| d.get_temp::<bool>(had_focus_id).unwrap_or_default());
-        let inside = had_focus || ui.ui_contains_pointer();
-        if inside && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if had_focus && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             self.close();
             self.close_requested = true;
         }
@@ -274,15 +274,14 @@ impl AskLucid {
                 }
                 // The input, then "Ask" at its right.
                 ui.horizontal(|ui| {
-                    // Enter sends, Shift+Enter is a newline (IME composition never sends Key events).
+                    // Enter sends, Shift+Enter is a newline (IME composition never sends Key
+                    // events). The key is taken before the input sees it (no newline), and the
+                    // text is read after the input applied this frame's typing.
                     let focused = ui.memory(|m| m.has_focus(input_id));
-                    if focused
+                    let enter = focused
                         && ui.input_mut(|i| {
                             !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter)
-                        })
-                    {
-                        to_send = Some((self.input.clone(), Ask::Question));
-                    }
+                        });
                     let w = ui.available_width() - ASK_W - ui.spacing().item_spacing.x;
                     ScrollArea::vertical()
                         .id_salt("ask-lucid-input-scroll")
@@ -301,6 +300,9 @@ impl AskLucid {
                             let focused = resp.has_focus();
                             ui.data_mut(|d| d.insert_temp(had_focus_id, focused));
                         });
+                    if enter {
+                        to_send = Some((self.input.clone(), Ask::Question));
+                    }
                     let ask = ui.add_enabled(!busy, Button::new("Ask").min_size(vec2(ASK_W, 38.0)));
                     if ask.clicked() {
                         to_send = Some((self.input.clone(), Ask::Question));
@@ -315,9 +317,11 @@ impl AskLucid {
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     ui.add_space(4.0);
+                    let before = ui.output(|o| o.commands.len());
                     if let Some(q) = self.log_ui(ui, now, &color) {
                         to_send = Some((q.to_owned(), Ask::Question));
                     }
+                    open_links_externally(ui, ctx, before);
                 });
         });
 
@@ -433,6 +437,31 @@ impl AskLucid {
         if let Some(s) = next {
             ui.ctx().request_repaint_after(Duration::from_secs_f64(s));
         }
+    }
+}
+
+/// Takes the links the kit's markdown opened (its `hyperlink_to` asks egui to open them) since
+/// command `from` of this frame and hands them to [`AreaCtx::open_external`] instead, so the
+/// http(s)-only policy applies. A refused link opens nothing.
+fn open_links_externally(ui: &Ui, ctx: &AreaCtx<'_>, from: usize) {
+    let urls: Vec<String> = ui.ctx().output_mut(|o| {
+        let mut urls = Vec::new();
+        let mut i = 0;
+        o.commands.retain(|c| {
+            i += 1;
+            match c {
+                OutputCommand::OpenUrl(u) if i > from => {
+                    urls.push(u.url.clone());
+                    false
+                }
+                _ => true,
+            }
+        });
+        urls
+    });
+    for url in urls {
+        // A refused URL is not opened; the TS policy drops it silently too.
+        let _ = ctx.open_external(&url);
     }
 }
 
