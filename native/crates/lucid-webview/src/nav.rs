@@ -267,10 +267,16 @@ mod tests {
         let g = NavGate::new();
         g.host_load("http://127.0.0.1:3000/");
         assert_eq!(g.navigate("http://127.0.0.1:3000/"), NavDecision::Allow);
-        assert_eq!(g.navigate("http://127.0.0.1:3000/login"), NavDecision::Allow);
+        assert_eq!(
+            g.navigate("http://127.0.0.1:3000/login"),
+            NavDecision::Allow
+        );
         assert_eq!(g.navigate("https://example.com/"), NavDecision::Block);
         g.committed();
-        assert_eq!(g.navigate("http://127.0.0.1:3000/other"), NavDecision::Block);
+        assert_eq!(
+            g.navigate("http://127.0.0.1:3000/other"),
+            NavDecision::Block
+        );
 
         g.host_load("file:///tmp/a.html");
         assert_eq!(g.navigate("file:///tmp/a.html"), NavDecision::Allow);
