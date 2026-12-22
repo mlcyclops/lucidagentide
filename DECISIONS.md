@@ -30258,3 +30258,19 @@ Relates to ADR-R001.
 **Consequences.** One web view and the vendored Monaco remain in the Rust app, with the content security policy and worker setup of today. The editor theme lives in two places (Monaco themes and the syntect palette) that must be kept in step. ADR-R002's Linux and untested-OS limits apply to the IDE panel too.
 
 Relates to ADR-R001 and ADR-R002.
+
+## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
+
+**Status:** Accepted. The owner approved it on 2026-12-22.
+
+**Context.** The merge gate in `docs/parity/README.md` requires every row of `docs/parity/inventory.md` to reach `parity` or `retired`. The WORLDS, VIZ and PLAY areas hold 3,307 of the 10,188 rows, and four more trainer rows sit in the `app.ts` areas. None of them was ported when this was decided. #1024 added the `deferred (<decision>)` status for this case.
+
+**Decision.**
+1. Every row of the WORLDS (Agent Worlds), VIZ (visualizations) and PLAY (games and the trainer) sections reads `deferred (ADR-R004)`.
+2. So do the trainer rows outside PLAY: APPA-046 (rail button), APPA-180 (stage), APPB-503 (panel) and APPB-504 (closing it). Rows that only mention the trainer among other things (the theme tiles SHELL-323 to SHELL-329, the rail toggle APPD-149, the marketplace cards in PLUGINS) are not deferred.
+3. The Electron app keeps serving these functions until a later port moves their rows back to `missing`.
+4. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they count against whatever gate applies and reach `parity` the same way as other rows.
+
+**Consequences.** The merge to master does not wait for these areas. The rows stay in the inventory, and the totals line and `cargo xtask parity` count them under Deferred. Changes to these areas on master still update their rows.
+
+Relates to ADR-R001.

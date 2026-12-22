@@ -43,7 +43,7 @@ Status meanings:
 - `missing`: nothing in the Rust app yet.
 - `retired`: an ADR removes the function. The row names the ADR.
 - `deferred`: the function stays in the product but its port waits until after this merge, written
-  `deferred (ADR-R00N)`. An ADR names the areas it covers (planned: Agent Worlds, visualizations, games and
+  `deferred (ADR-R00N)`. An ADR names the areas it covers (ADR-R004: Agent Worlds, visualizations, games and
   trainer, owner 2026-12-22). Deferred rows do not count against the gate; the Electron app keeps serving them
   until a later port moves them back to `missing`.
 
