@@ -93,7 +93,7 @@ Test-to-test mapping is by title: each Rust name is the TS `test(...)` title in 
 
 How the less direct ones work:
 
-- symbol_graph: the Rust side gets a parsed-file table, produced in gen.ts by a COPY of `parseFile`/`refsOf` (those are not exported from the TS module) using the real compiler. The expected graph is the original `buildSymbolGraph` output with the real compiler. If the copy drifted from the TS in a way the fixture inputs exercise, the graphs would differ and the test would fail; drift outside those inputs goes unnoticed. `gen.ts` builds the imports table as a plain object, so an import aliased `__proto__` loses its binding in the fixture.
+- symbol_graph: the Rust side gets a parsed-file table, produced in gen.ts by a COPY of `parseFile`/`refsOf` (those are not exported from the TS module) using the real compiler. The expected graph is the original `buildSymbolGraph` output with the real compiler. If the copy drifted from the TS in a way the fixture inputs exercise, the graphs would differ and the test would fail; drift outside those inputs goes unnoticed. `gen.ts` emits the imports table as Map entries, so an import aliased `__proto__` keeps its binding (fixture `proto_import_binding`).
 - Sorting: node and edge lists are compared sorted (byte order), because directory order is OS defined in TS.
 - workspace_setup `error` text of a failed scaffold is an OS message that differs per runtime: only `ok:false` is compared.
 
