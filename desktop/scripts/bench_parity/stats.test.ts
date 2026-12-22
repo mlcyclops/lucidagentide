@@ -38,3 +38,15 @@ test("single sample", () => {
 test("empty list throws", () => {
   expect(() => summarize([])).toThrow();
 });
+
+// @ts-ignore untyped .mjs
+import { droppedFrames } from "./stats.mjs";
+
+test("droppedFrames (R7): sum of round(interval / period) - 1 over intervals above 1.5 periods", () => {
+  expect(droppedFrames([16.7, 16.7, 5000], 16.667)).toBe(299);
+  expect(droppedFrames([16.7, 16.7, 16.7], 16.667)).toBe(0);
+  expect(droppedFrames([], 16.667)).toBe(0);
+  // 25 ms is exactly 1.5 periods: not over the threshold; 33.4 ms is two periods: one dropped
+  expect(droppedFrames([25], 16.667)).toBe(0);
+  expect(droppedFrames([33.4, 33.4], 16.667)).toBe(2);
+});

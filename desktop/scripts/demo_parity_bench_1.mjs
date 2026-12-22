@@ -9,19 +9,21 @@
 // min <= median <= p95 <= max, host fields, window verified 1440x900, no leftover process or listener.
 // App command: PARITY_APP_CMD (default desktop/release/linux-unpacked/lucidagentide-desktop). Ports 7950 / 9350.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const PORT = 7950;
-const CDP = 9350;
+const PORT = 7958;
+const CDP = 9358;
 const defaultBin = path.join(ROOT, "desktop/release/linux-unpacked/lucidagentide-desktop");
 const appCmd = process.env.PARITY_APP_CMD || defaultBin;
-const appBin = appCmd.trim().split(/\s+/)[0];
+// The bench splits PARITY_APP_CMD itself; here only the existence check needs the binary, so take the whole value
+// when it is an existing file (a path with spaces) and otherwise its first whitespace-separated word.
+const appBin = existsSync(appCmd) ? appCmd : appCmd.trim().split(/\s+/)[0];
 
 const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
@@ -36,18 +38,49 @@ if (!existsSync(appBin)) fail(`app binary not found: ${appBin} (build desktop/re
 
 const work = mkdtempSync(path.join(tmpdir(), "parity-bench1-"));
 const out = path.join(work, "result.json");
-const appReal = realpathSync(appBin);
 
-const baseline = new Set();
-// cmdline of every live process that mentions the app dir, the work dir or a bench port argument
+// Ownership of a process: it descended from the bench process we spawned (seen while it ran, identified by pid AND
+// /proc start time so a recycled pid never matches), or its cmdline holds our own work dir. The app binary path alone
+// is never a match: other agents run the same binary on this host.
+const startTime = (pid) => {
+  try {
+    const t = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return t.slice(t.lastIndexOf(")") + 2).split(" ")[19];
+  } catch { return null; }
+};
+const table = () => {
+  const rows = [];
+  for (const d of readdirSync("/proc")) {
+    if (!/^\d+$/.test(d)) continue;
+    try {
+      const t = readFileSync(`/proc/${d}/stat`, "utf8");
+      const f = t.slice(t.lastIndexOf(")") + 2).split(" ");
+      rows.push({ pid: Number(d), ppid: Number(f[1]), start: f[19] });
+    } catch {}
+  }
+  return rows;
+};
+const owned = new Map(); // pid -> start time, grown while the bench runs
+function recordDescendants(root) {
+  const rows = table();
+  const keep = new Set([root]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const r of rows) if (!keep.has(r.pid) && keep.has(r.ppid)) { keep.add(r.pid); grew = true; }
+  }
+  for (const r of rows) if (keep.has(r.pid) && !owned.has(r.pid)) owned.set(r.pid, r.start);
+}
 function leftovers() {
   const hits = [];
+  for (const [pid, st] of owned) {
+    if (pid === process.pid) continue;
+    if (startTime(pid) === st) hits.push(`${pid}: descendant of the bench`);
+  }
   for (const d of readdirSync("/proc")) {
-    if (!/^\d+$/.test(d) || Number(d) === process.pid) continue;
+    if (!/^\d+$/.test(d) || Number(d) === process.pid || owned.has(Number(d))) continue;
     let cmd;
     try { cmd = readFileSync(`/proc/${d}/cmdline`, "utf8").split("\0").join(" "); } catch { continue; }
-    if (!cmd) continue;
-    if (cmd.includes(appReal) || cmd.includes(work) || cmd.includes(`--remote-debugging-port=${CDP}`)) { if (!baseline.has(d) || cmd.includes(work)) hits.push(`${d}: ${cmd.slice(0, 160)}`); }
+    if (cmd.includes(work)) hits.push(`${d}: ${cmd.slice(0, 160)}`);
   }
   return hits;
 }
@@ -57,8 +90,16 @@ const listening = (port) => new Promise((res) => {
   s.once("error", () => res(false));
 });
 
-for (const h of leftovers()) baseline.add(h.split(":")[0]);
-// pids already running the app binary (another run) are not ours: only new ones count
+// /tmp and /dev/shm: entries the run adds and leaves. Decision rule: only names Chromium or the app create count
+// (org.chromium.*, scoped_dir*, Singleton*, .com.google*, chrome*, electron*, lucid*, parity*, playwright*,
+// puppeteer*, bench*, pulse*, v8*). Any other new name belongs to some other process on this shared host and is ignored.
+const OURS = /^(\.?org\.chromium\.|scoped_dir|Singleton|\.com\.google|\.?chrome|\.?electron|\.?lucid|parity|playwright|puppeteer|bench|pulse|v8)/i;
+const listDirs = () => {
+  const s = new Set();
+  for (const d of ["/tmp", "/dev/shm"]) { try { for (const e of readdirSync(d)) s.add(`${d}/${e}`); } catch {} }
+  return s;
+};
+const dirsBefore = listDirs();
 
 try {
   if (await listening(PORT) || await listening(CDP)) fail(`port ${PORT} or ${CDP} already in use before the run`);
@@ -68,12 +109,31 @@ try {
     "--port", String(PORT), "--cdp-port", String(CDP), "--runs", "1", "--warmups", "0",
     "--idle-seconds", "5", "--frame-seconds", "2", "--width", "1440", "--height", "900", "--out", out,
   ];
-  const r = spawnSync("bun", args, { cwd: ROOT, stdio: "inherit", timeout: 20 * 60 * 1000 });
+  const child = spawn("bun", args, { cwd: ROOT, stdio: "inherit" });
+  const exited = new Promise((res) => child.once("exit", (code, signal) => res({ status: code, signal })));
+  const timer = setTimeout(() => child.kill("SIGTERM"), 20 * 60 * 1000);
+  const poll = setInterval(() => recordDescendants(child.pid), 300);
+  const r = await exited;
+  clearInterval(poll); clearTimeout(timer);
   check(r.status === 0, `bench_parity.mjs exit ${r.status} (signal ${r.signal})`);
   check(existsSync(out), "result JSON not written");
 
   if (existsSync(out)) {
-    const j = JSON.parse(readFileSync(out, "utf8"));
+    const text = readFileSync(out, "utf8");
+    const j = JSON.parse(text);
+    const home = homedir();
+    check(!text.includes(home), `result JSON contains the absolute home path ${home}`);
+    check(j.run?.offline === true, `run.offline is ${j.run?.offline}`);
+    const defs = j.run?.definitions;
+    for (const k of ["frameSource", "keyToPaint", "firstMeaningfulPaint", "interactive"]) check(typeof defs?.[k] === "string" && defs[k].length > 0, `run.definitions.${k} missing`);
+    check(fin(j.run?.refreshHz) && j.run.refreshHz > 0, `run.refreshHz ${j.run?.refreshHz}`);
+    check(fin(j.run?.droppedFrameThresholdMs) && j.run.droppedFrameThresholdMs > 0, `run.droppedFrameThresholdMs ${j.run?.droppedFrameThresholdMs}`);
+    const ce = j.app?.coldEviction;
+    const coldPresent = Object.keys(j.metrics || {}).some((k) => k.startsWith("startup.cold."));
+    if (coldPresent) {
+      const fr = Array.isArray(ce) ? ce.map((e) => (typeof e === "number" ? e : e?.cachedFraction)) : [ce?.cachedFraction ?? ce?.fraction];
+      check(fr.length > 0 && fr.every((x) => fin(x) && x <= 0.05), `app.coldEviction not a verified eviction (<= 0.05): ${JSON.stringify(ce)}`);
+    }
     check(j.schema === "lucid-parity-bench/1", `schema is ${j.schema}`);
     check(j.driver === "electron", `driver is ${j.driver}`);
     for (const k of ["hostname", "cpuModel", "cores", "ramBytes", "gpu", "gpuDriver", "kernel", "os", "displayServer", "compositor", "resolution", "refreshHz", "powerProfile"]) {
@@ -89,9 +149,9 @@ try {
     const need = [];
     for (const w2 of ["cold", "warm"]) for (const m of ["window_shown_ms", "first_paint_ms", "interactive_ms", "engine_ready_ms"]) need.push(`startup.${w2}.${m}`);
     for (const m of ["rss_kb", "pss_kb", "cpu_pct", "threads", "processes", "voluntary_ctx_switches_per_s"]) need.push(`idle.${m}`);
-    for (const v of views) for (const m of ["open_ms", "frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames", "pss_open_delta_kb", "pss_close_delta_kb", "cpu_pct", "gpu_cpu_pct"]) need.push(`view.${v}.${m}`);
+    for (const v of views) for (const m of ["open_ms", "frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames", "frames", "pss_open_delta_kb", "pss_close_delta_kb", "cpu_pct", "gpu_cpu_pct"]) need.push(`view.${v}.${m}`);
     need.push("input.key_to_paint_ms");
-    for (const m of ["frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames"]) need.push(`scroll.${m}`);
+    for (const m of ["frame_median_ms", "frame_p95_ms", "frame_p99_ms", "dropped_frames", "frames"]) need.push(`scroll.${m}`);
 
     // smoke criterion: every required id must be a real measurement here, so skipped is NOT accepted
     for (const id of need) {
@@ -110,8 +170,10 @@ try {
   check(left.length === 0, `leftover processes: ${left.join(" | ")}`);
   check(!(await listening(PORT)), `listener left on ${PORT}`);
   check(!(await listening(CDP)), `listener left on ${CDP}`);
-  for (const h of leftovers()) { try { process.kill(Number(h.split(":")[0]), "SIGKILL"); } catch {} }
+  for (const h of leftovers()) { const pid = Number(h.split(":")[0]); if (startTime(pid) === owned.get(pid) || owned.has(pid) === false) { try { process.kill(pid, "SIGKILL"); } catch {} } }
   rmSync(work, { recursive: true, force: true });
+  const leaked = [...listDirs()].filter((e) => !dirsBefore.has(e) && OURS.test(path.basename(e)));
+  check(leaked.length === 0, `entries left in /tmp or /dev/shm: ${leaked.join(", ")}`);
 }
 
 if (failures.length) {

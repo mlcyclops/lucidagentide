@@ -67,3 +67,42 @@ test("liveTree finds a real child and grandchild of a spawned shell", async () =
     Bun.spawnSync(["pkill", "-P", String(p.pid)]);
   }
 });
+
+// R9 and R10. ASSUMED export names, see the round 2 report: proc.mjs exports startTimeOf(pid) (the /proc stat
+// start time field as a string, null when the pid is gone), killIfSame(pid, startTime, signal) (boolean, sends the
+// signal only when the start time still matches), and parseStat returns the same value as `startTime`;
+// workdir.mjs exports assertWorkDir(dir) which throws unless dir is missing, empty or holds `.parity-bench`.
+test("parseStat exposes the start time (field 22)", () => {
+  const line = "4242 (x) S 100 4242 4242 0 -1 4194304 10 0 0 0 150 50 0 0 20 0 7 0 12345 1000 100";
+  expect(String(proc.parseStat(line).startTime)).toBe("12345");
+});
+
+test("killIfSame refuses a pid whose start time differs and kills one that matches", async () => {
+  const p = spawn("sleep", ["30"], { stdio: "ignore" });
+  try {
+    await Bun.sleep(100);
+    const st = proc.startTimeOf(p.pid!);
+    expect(st).toBeTruthy();
+    expect(proc.killIfSame(p.pid!, String(Number(st) + 1), "SIGKILL")).toBe(false);
+    expect(() => process.kill(p.pid!, 0)).not.toThrow();
+    expect(proc.killIfSame(p.pid!, st, "SIGKILL")).toBe(true);
+    await new Promise((r) => p.once("exit", r));
+  } finally { p.kill("SIGKILL"); }
+});
+
+test("assertWorkDir refuses a non-empty dir without the .parity-bench marker", async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  // @ts-ignore untyped .mjs
+  const { assertWorkDir } = await import("./workdir.mjs");
+  const d = mkdtempSync(join(tmpdir(), "parity-wd-test-"));
+  try {
+    expect(() => assertWorkDir(d)).not.toThrow(); // empty
+    writeFileSync(join(d, "precious.txt"), "x");
+    expect(() => assertWorkDir(d)).toThrow();
+    writeFileSync(join(d, ".parity-bench"), "");
+    expect(() => assertWorkDir(d)).not.toThrow();
+    expect(() => assertWorkDir(join(d, "does-not-exist"))).not.toThrow();
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});

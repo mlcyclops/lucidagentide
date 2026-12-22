@@ -745,8 +745,7 @@ bench-devset: ## P-BENCH.2a (ADR-0591): score a local model on the long-context 
 	$(BUN) run desktop/scripts/bench_devset.ts $(ARGS)
 
 .PHONY: demo-P-PARITY.BENCH1
-demo-P-PARITY.BENCH1: ## P-PARITY.BENCH1: one-iteration smoke of the parity bench against the real Electron release build (PARITY_APP_CMD overrides desktop/release/linux-unpacked/lucidagentide-desktop; ports 7950/9350): exits 0 and the result JSON has every required metric, host fields, a verified 1440x900 window, and nothing left running. Not part of make test.
-	node --check desktop/scripts/demo_parity_bench_1.mjs
+demo-P-PARITY.BENCH1: ## P-PARITY.BENCH1: one-iteration smoke of the parity bench against the real Electron release build (PARITY_APP_CMD overrides desktop/release/linux-unpacked/lucidagentide-desktop; ports 7958/9358): exits 0 and the result JSON has every required metric, host fields, a verified 1440x900 window, and nothing left running. Not part of make test.
 	$(BUN) run desktop/scripts/demo_parity_bench_1.mjs
 
 .PHONY: bench-parity
