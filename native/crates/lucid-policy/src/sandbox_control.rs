@@ -1,17 +1,23 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/sandbox_control.ts: On/Off control policy for the Windows AppContainer sandbox (pure).
+//! Port of `desktop/sandbox_control.ts`: On/Off control policy for the Windows `AppContainer` sandbox (pure).
 
 use crate::jsutil::js_trim;
 
+/// The `sandbox.windows.mode` setting.
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxWindowsMode {
+    /// Sandbox on (the default).
     Auto,
+    /// User turned the sandbox off.
     Off,
 }
 
 impl SandboxWindowsMode {
+    /// The setting's string form.
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -31,38 +37,67 @@ impl std::str::FromStr for SandboxWindowsMode {
     }
 }
 
+/// MXC sandbox backend status as reported by the host.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MxcView {
+    /// MXC runtime is staged on this host.
     pub staged: bool,
+    /// Isolation tier, if known.
     pub tier: Option<String>,
+    /// Host preparation steps still needed.
     pub prep_needed: Vec<String>,
+    /// Loopback exemption still needed.
     pub loopback_needed: bool,
+    /// Where the status came from.
     pub source: Option<String>,
+    /// Why MXC is or is not usable.
     pub reason: Option<String>,
+    /// Boot task installed, if known.
     pub boot_task: Option<bool>,
 }
 
+/// What the sandbox On/Off control shows.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the TS view object field for field"
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct SandboxControlView {
+    /// The sandbox can run on this host.
     pub available: bool,
+    /// The user turned it off (and policy allows that).
     pub user_off: bool,
+    /// Organization policy requires isolation.
     pub policy_locked: bool,
+    /// The `AppContainer` profile is registered.
     pub registered: bool,
+    /// Organization policy manages the folder list.
     pub folders_locked: bool,
+    /// MXC backend status.
     pub mxc: Option<MxcView>,
 }
 
+/// Inputs to [`sandbox_control_view`].
 #[derive(Debug, Clone)]
 pub struct SandboxControlInput {
+    /// `process.platform` value.
     pub platform: String,
+    /// The sandbox helper ships with this build.
     pub helper_bundled: bool,
+    /// The user's mode setting.
     pub mode: Option<SandboxWindowsMode>,
+    /// Organization policy requires isolation.
     pub policy_requires_isolation: bool,
+    /// The `AppContainer` profile is registered.
     pub registered: bool,
+    /// Organization policy manages the folder list.
     pub folders_locked: Option<bool>,
+    /// MXC backend status.
     pub mxc: Option<MxcView>,
 }
 
+/// Builds the On/Off control view.
+#[must_use]
 pub fn sandbox_control_view(i: SandboxControlInput) -> SandboxControlView {
     let available =
         i.platform == "win32" && (i.helper_bundled || i.mxc.as_ref().is_some_and(|m| m.staged));
@@ -78,14 +113,25 @@ pub fn sandbox_control_view(i: SandboxControlInput) -> SandboxControlView {
     }
 }
 
+/// Which MXC host preparation steps to run.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the TS steps object field for field"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MxcHostPrepSteps {
+    /// Prepare the system drive.
     pub system_drive: bool,
+    /// Prepare the null device.
     pub null_device: bool,
+    /// Add the loopback exemption.
     pub loopback: bool,
+    /// Install the boot task.
     pub boot_task: bool,
 }
 
+/// Host prep steps still needed for a staged MXC, or `None` when nothing is needed.
+#[must_use]
 pub fn mxc_host_prep_steps(v: &SandboxControlView) -> Option<MxcHostPrepSteps> {
     let m = v.mxc.as_ref().filter(|m| m.staged)?;
     let null_device = m.prep_needed.iter().any(|s| s == "prepare-null-device");
@@ -98,6 +144,12 @@ pub fn mxc_host_prep_steps(v: &SandboxControlView) -> Option<MxcHostPrepSteps> {
     (steps.system_drive || steps.null_device || steps.loopback).then_some(steps)
 }
 
+/// True when the user turned the sandbox off and policy does not forbid it.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "signature mirrors the TS function"
+)]
+#[must_use]
 pub fn user_turned_sandbox_off(
     mode: Option<SandboxWindowsMode>,
     policy_requires_isolation: bool,
@@ -105,19 +157,36 @@ pub fn user_turned_sandbox_off(
     mode == Some(SandboxWindowsMode::Off) && !policy_requires_isolation
 }
 
+/// A requested mode change.
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeRequest {
+    /// Turn the sandbox off.
     Off,
+    /// Turn the sandbox on.
     Auto,
+    /// Remove the Windows registration.
     Unregister,
 }
 
+/// What to do for a [`ModeRequest`].
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModeAction {
+    /// Set the mode to off.
     SetOff,
-    SetOn { register_first: bool },
+    /// Set the mode to on.
+    SetOn {
+        /// Register the profile before turning on.
+        register_first: bool,
+    },
+    /// Remove the Windows registration.
     Unregister,
-    Refuse { reason: String },
+    /// Refuse the request.
+    Refuse {
+        /// User-facing reason.
+        reason: String,
+    },
 }
 
 fn refuse(s: &str) -> ModeAction {
@@ -126,6 +195,8 @@ fn refuse(s: &str) -> ModeAction {
     }
 }
 
+/// Plans the action for a mode change request.
+#[must_use]
 pub fn plan_mode_change(req: ModeRequest, v: &SandboxControlView) -> ModeAction {
     if !v.available {
         return refuse("the Windows sandbox helper is not available on this host");
@@ -160,6 +231,8 @@ fn bs_trim(path: &str) -> String {
     path.replace('/', "\\").trim_end_matches('\\').to_string()
 }
 
+/// Reason a folder cannot be granted to the sandbox, or `None` when it can.
+#[must_use]
 pub fn refuse_grant_path(path: &str, home: &str, data_root: Option<&str>) -> Option<String> {
     let n = bs_trim(path);
     let lower = n.to_lowercase();
@@ -221,6 +294,12 @@ fn data_root_relation(path: &str, data_root: Option<&str>) -> Option<Relation> {
     n.starts_with(&format!("{r}\\")).then_some(Relation::Inside)
 }
 
+/// Reason the sandbox cannot start because it would reach LUCID's data folder.
+#[expect(
+    clippy::similar_names,
+    reason = "names mirror the TS rw/rx grant lists"
+)]
+#[must_use]
 pub fn data_root_refusal(
     workspace: &str,
     grant_rw: &[String],
@@ -248,6 +327,8 @@ pub fn data_root_refusal(
     ))
 }
 
+/// Reason the user cannot add a folder, or `None` when they can.
+#[must_use]
 pub fn refuse_user_folder_add(v: &SandboxControlView) -> Option<String> {
     if !v.available {
         return Some("the Windows sandbox helper is not available on this host".into());
@@ -258,6 +339,8 @@ pub fn refuse_user_folder_add(v: &SandboxControlView) -> Option<String> {
     None
 }
 
+/// Expands `%VAR%` and a leading `~` in a policy folder entry; `None` when a variable is unset.
+#[must_use]
 pub fn expand_policy_path(
     raw: &str,
     env: &[(String, Option<String>)],
@@ -309,29 +392,61 @@ pub fn expand_policy_path(
     Some(bs_trim(&out))
 }
 
+/// A policy folder entry that was not granted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkippedEntry {
+    /// The raw policy entry.
     pub entry: String,
+    /// Why it was skipped.
     pub why: String,
 }
 
+/// Folders policy grants to the sandbox.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PolicyFolderPlan {
+    /// Read-only folders.
     pub grant_rx: Vec<String>,
+    /// Read-write folders.
     pub grant_rw: Vec<String>,
+    /// Entries not granted.
     pub skipped: Vec<SkippedEntry>,
 }
 
+/// Inputs to [`policy_folder_plan`].
 pub struct PolicyFolderPlanInput<'a> {
+    /// Read-only policy entries.
     pub read: Vec<String>,
+    /// Read-write policy entries.
     pub read_write: Vec<String>,
+    /// Environment variables for `%VAR%` expansion.
     pub env: Vec<(String, Option<String>)>,
+    /// User home folder.
     pub home: String,
+    /// LUCID's data folder.
     pub data_root: Option<String>,
+    /// Folder existence check.
     pub is_dir: &'a dyn Fn(&str) -> bool,
 }
 
-pub fn policy_folder_plan(i: PolicyFolderPlanInput) -> PolicyFolderPlan {
+impl std::fmt::Debug for PolicyFolderPlanInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PolicyFolderPlanInput")
+            .field("read", &self.read)
+            .field("read_write", &self.read_write)
+            .field("env", &self.env)
+            .field("home", &self.home)
+            .field("data_root", &self.data_root)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Resolves policy folder entries into grants and skips.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public signature mirrors the TS function; callers pass the input by value"
+)]
+#[must_use]
+pub fn policy_folder_plan(i: PolicyFolderPlanInput<'_>) -> PolicyFolderPlan {
     let mut plan = PolicyFolderPlan::default();
     let mut seen: Vec<String> = Vec::new();
     let mut take = |entry: &str, rw: bool, plan: &mut PolicyFolderPlan| {
@@ -339,7 +454,7 @@ pub fn policy_folder_plan(i: PolicyFolderPlanInput) -> PolicyFolderPlan {
             plan.skipped.push(SkippedEntry {
                 entry: entry.to_string(),
                 why: why.to_string(),
-            })
+            });
         };
         let path = match expand_policy_path(entry, &i.env, &i.home) {
             Some(p) if !p.is_empty() => p,
@@ -362,9 +477,9 @@ pub fn policy_folder_plan(i: PolicyFolderPlanInput) -> PolicyFolderPlan {
         }
         seen.push(key);
         if rw {
-            plan.grant_rw.push(path)
+            plan.grant_rw.push(path);
         } else {
-            plan.grant_rx.push(path)
+            plan.grant_rx.push(path);
         }
     };
     for e in &i.read_write {
@@ -376,13 +491,19 @@ pub fn policy_folder_plan(i: PolicyFolderPlanInput) -> PolicyFolderPlan {
     plan
 }
 
+/// Sandbox access mode for a folder.
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderMode {
+    /// Read and execute.
     Rx,
+    /// Read and write.
     Rw,
 }
 
 impl FolderMode {
+    /// The mode's string form.
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Rx => "rx",
@@ -391,22 +512,38 @@ impl FolderMode {
     }
 }
 
+/// One folder the sandbox can reach, with why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeFolderView {
+    /// Folder path.
     pub path: String,
+    /// Access mode.
     pub mode: FolderMode,
+    /// Why the sandbox has it.
     pub why: String,
 }
 
+/// Inputs to [`runtime_folder_view`].
 #[derive(Debug, Clone)]
 pub struct RuntimeFolderViewInput {
+    /// Current workspace.
     pub workspace: String,
+    /// Runtime read-only grants.
     pub grant_rx: Vec<String>,
+    /// Agent state read-write grants.
     pub grant_rw: Vec<String>,
+    /// Temp folder, hidden from the list.
     pub tmp_dir: String,
+    /// Policy grants.
     pub policy: Option<PolicyFolderPlan>,
 }
 
+/// Lists the folders the sandbox can reach at runtime.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public signature mirrors the TS function; callers pass the input by value"
+)]
+#[must_use]
 pub fn runtime_folder_view(i: RuntimeFolderViewInput) -> Vec<RuntimeFolderView> {
     let f = |p: &str, mode, why: &str| RuntimeFolderView {
         path: p.to_string(),

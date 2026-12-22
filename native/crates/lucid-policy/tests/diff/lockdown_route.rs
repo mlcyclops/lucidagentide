@@ -37,7 +37,7 @@ fn sorted(mut v: Vec<String>) -> Value {
     varr(v.iter().map(|x| vs(x)).collect())
 }
 
-pub fn run(m: &Value) {
+pub(crate) fn run(m: &Value) {
     let Value::Object(fns) = m else {
         panic!("{M}: not an object")
     };

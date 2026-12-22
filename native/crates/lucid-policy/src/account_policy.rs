@@ -1,21 +1,28 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/account_policy.ts: pure named-provider-account policy.
+//! Port of `desktop/account_policy.ts`: pure named-provider-account policy.
 
 use crate::jsutil::{is_js_ws, utf16_len};
 
-/// The disabled_cause LUCID owns.
+/// The `disabled_cause` LUCID owns.
 pub const LUCID_INACTIVE_CAUSE: &str = "lucid:inactive-account";
+/// Account id of the single pre-accounts API key.
 pub const LEGACY_KEY_ACCOUNT_ID: &str = "key:legacy";
 
+/// How an account authenticates.
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountKind {
+    /// API key account.
     Key,
+    /// OAuth sign-in account.
     Oauth,
 }
 
 impl AccountKind {
+    /// Wire name (`key` or `oauth`).
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             AccountKind::Key => "key",
@@ -36,37 +43,60 @@ impl std::str::FromStr for AccountKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// An account as persisted by LUCID.
 pub struct StoredAccount {
+    /// Stable account id.
     pub id: String,
+    /// User-chosen display name.
     pub name: String,
+    /// Key or OAuth.
     pub kind: AccountKind,
+    /// API key, for key accounts.
     pub key: Option<String>,
+    /// OAuth identity key, for OAuth accounts.
     pub identity_key: Option<String>,
+    /// Creation time (ms since epoch).
     pub created_at: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// An account as shown in the UI.
 pub struct AccountView {
+    /// Stable account id.
     pub id: String,
+    /// Display name.
     pub name: String,
+    /// Key or OAuth.
     pub kind: AccountKind,
+    /// Whether this is the active account.
     pub active: bool,
+    /// Identity label, for OAuth accounts.
     pub identity: Option<String>,
+    /// Last 4 UTF-16 units of the key, for key accounts.
     pub key_last4: Option<String>,
+    /// Whether every OAuth row is parked by LUCID (OAuth only).
     pub parked: Option<bool>,
+    /// Whether the user may remove it.
     pub removable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// The OAuth credential row fields the policy reads.
 pub struct OauthRowLite {
+    /// OAuth identity key.
     pub identity_key: Option<String>,
+    /// Why the row is disabled, if it is.
     pub disabled_cause: Option<String>,
 }
 
+/// Account id for an OAuth identity (`oauth:<identity>`).
+#[must_use]
 pub fn oauth_account_id(identity_key: Option<&str>) -> String {
     format!("oauth:{}", identity_key.unwrap_or("unknown"))
 }
 
+/// Human label for an OAuth identity key (text after the first `:`).
+#[must_use]
 pub fn identity_label(identity_key: Option<&str>) -> String {
     match identity_key {
         None | Some("") => "signed-in account".to_string(),
@@ -78,10 +108,15 @@ pub fn identity_label(identity_key: Option<&str>) -> String {
 }
 
 #[derive(Debug, Clone, Default)]
+/// Inputs to [`derive_accounts`].
 pub struct DeriveArgs {
+    /// OAuth credential rows.
     pub oauth_rows: Vec<OauthRowLite>,
+    /// Stored LUCID accounts.
     pub stored: Vec<StoredAccount>,
+    /// Pre-accounts API key, if any.
     pub legacy_key: Option<String>,
+    /// Id of the active account, if any.
     pub active_id: Option<String>,
 }
 
@@ -90,6 +125,9 @@ fn last4(s: &str) -> String {
     crate::jsutil::utf16_tail(s, 4)
 }
 
+/// Merge OAuth rows, stored accounts and the legacy key into the UI account list.
+#[must_use]
+#[expect(clippy::too_many_lines, reason = "straight port of one TS function")]
 pub fn derive_accounts(args: &DeriveArgs) -> Vec<AccountView> {
     // insertion-ordered map
     let mut by_identity: Vec<(String, bool)> = Vec::new();
@@ -115,8 +153,7 @@ pub fn derive_accounts(args: &DeriveArgs) -> Vec<AccountView> {
         let name = names
             .iter()
             .find(|(k, _)| k == id)
-            .map(|(_, n)| n.to_string())
-            .unwrap_or_else(|| label.clone());
+            .map_or_else(|| label.clone(), |(_, n)| (*n).to_string());
         views.push(AccountView {
             id: id.clone(),
             kind: AccountKind::Oauth,
@@ -202,19 +239,29 @@ pub fn derive_accounts(args: &DeriveArgs) -> Vec<AccountView> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// The account a switch offer moves to.
 pub struct SwitchTarget {
+    /// Account id.
     pub id: String,
+    /// Display name.
     pub name: String,
+    /// Key or OAuth.
     pub kind: AccountKind,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// Offer to switch a provider to another account.
 pub struct SwitchOffer {
+    /// Provider the offer is for.
     pub provider_id: String,
+    /// Name of the current active account, if any.
     pub from: Option<String>,
+    /// Account to switch to.
     pub to: SwitchTarget,
 }
 
+/// Offer the first inactive account (OAuth preferred), or None when there is none.
+#[must_use]
 pub fn switch_offer(provider_id: &str, accounts: &[AccountView]) -> Option<SwitchOffer> {
     let others: Vec<&AccountView> = accounts.iter().filter(|a| !a.active).collect();
     let to = others
@@ -233,16 +280,23 @@ pub fn switch_offer(provider_id: &str, accounts: &[AccountView]) -> Option<Switc
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// An active OAuth row.
 pub struct ActiveRow {
+    /// OAuth identity key.
     pub identity_key: Option<String>,
+    /// Last update time (ms since epoch).
     pub updated_at: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// The identity to keep active.
 pub struct KeepIdentity {
+    /// OAuth identity key.
     pub identity_key: Option<String>,
 }
 
+/// When several identities are active, pick the one to keep (pinned, else newest).
+#[must_use]
 pub fn one_active_keep(active: &[ActiveRow], active_id: Option<&str>) -> Option<KeepIdentity> {
     let mut seen: Vec<&Option<String>> = Vec::new();
     for r in active {
@@ -268,6 +322,8 @@ pub fn one_active_keep(active: &[ActiveRow], active_id: Option<&str>) -> Option<
     })
 }
 
+/// Normalize whitespace and validate an account name; None when invalid.
+#[must_use]
 pub fn valid_account_name(name: &str) -> Option<String> {
     let mut out = String::new();
     let mut pending = false;

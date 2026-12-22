@@ -1,7 +1,6 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-
-// Ported from desktop/judgment_policy.test.ts, one test per TS test.
+//! Ported from `desktop/judgment_policy.test.ts`, one test per TS test.
 
 use lucid_policy::judgment_policy::{
     JEV_SELECTOR, JudgeChainInput, JudgmentProvider, NO_JUDGE_SELECTOR, ResolvedJudgmentProvider,
@@ -9,6 +8,10 @@ use lucid_policy::judgment_policy::{
     write_judgment_overlay,
 };
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test builder mirrors the TS fixture fields positionally"
+)]
 fn resolved(
     stored: JudgmentProvider,
     effective: JudgmentProvider,
@@ -92,6 +95,10 @@ fn locals() -> Vec<String> {
 }
 const CHAT: &str = "anthropic/claude-fable-5-1";
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test builder mirrors the TS fixture fields positionally"
+)]
 fn chain(
     effective: JudgmentProvider,
     key_set: bool,
@@ -107,12 +114,15 @@ fn chain(
 }
 
 fn strs(v: &[&str]) -> Vec<String> {
-    v.iter().map(|s| s.to_string()).collect()
+    v.iter().map(ToString::to_string).collect()
 }
 
 #[test]
 fn ts_judgment_policy_none_is_no_judge_model_at_all_whatever_is_configured() {
-    assert!(chain(JudgmentProvider::None, true, locals(), CHAT).is_empty());
+    assert_eq!(
+        chain(JudgmentProvider::None, true, locals(), CHAT),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -147,7 +157,10 @@ fn ts_judgment_policy_typesafe_jev_first_then_the_same_auto_jev_only_with_a_save
 fn ts_judgment_policy_a_chat_model_that_is_itself_a_local_provider_model_appears_once() {
     let l0 = locals()[0].clone();
     assert_eq!(chain(JudgmentProvider::Llm, false, locals(), &l0), locals());
-    assert!(chain(JudgmentProvider::Llm, false, vec![], "").is_empty());
+    assert_eq!(
+        chain(JudgmentProvider::Llm, false, vec![], ""),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
+//! Port of `desktop/network_whitelist.test.ts`.
 
 use lucid_policy::json::Value;
 use lucid_policy::network_whitelist::*;
@@ -38,9 +39,13 @@ fn none_ctx() -> WhitelistContext {
 }
 
 fn v(s: &str) -> Value {
-    Value::parse(s).unwrap()
+    Value::parse(s).expect("valid test json")
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test builder mirrors the TS fixture fields positionally"
+)]
 fn posture(all: bool, web: bool) -> EgressPosture {
     EgressPosture {
         allow_all: all,
@@ -146,8 +151,8 @@ fn ts_network_whitelist_case_insensitive_leading_dot_tolerated_empty_guards() {
 #[test]
 fn ts_network_whitelist_valid_invalid_dotted_quads() {
     assert_eq!(ipv4_to_int("0.0.0.0"), Some(0));
-    assert_eq!(ipv4_to_int("255.255.255.255"), Some(4294967295));
-    assert_eq!(ipv4_to_int("10.0.0.5"), Some(167772165));
+    assert_eq!(ipv4_to_int("255.255.255.255"), Some(4_294_967_295));
+    assert_eq!(ipv4_to_int("10.0.0.5"), Some(167_772_165));
     assert_eq!(ipv4_to_int("256.0.0.1"), None);
     assert_eq!(ipv4_to_int("10.0.0"), None);
     assert_eq!(ipv4_to_int("example.com"), None);

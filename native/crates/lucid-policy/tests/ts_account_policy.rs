@@ -1,5 +1,6 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
+//! Port of `desktop/account_policy.test.ts`.
 
 use lucid_policy::account_policy::{
     AccountKind, AccountView, ActiveRow, DeriveArgs, LEGACY_KEY_ACCOUNT_ID, LUCID_INACTIVE_CAUSE,
@@ -14,7 +15,7 @@ fn key_work() -> StoredAccount {
         kind: AccountKind::Key,
         key: Some("sk-work-1234".into()),
         identity_key: None,
-        created_at: 1 as _,
+        created_at: 1.0,
     }
 }
 
@@ -25,7 +26,7 @@ fn key_pers() -> StoredAccount {
         kind: AccountKind::Key,
         key: Some("sk-pers-9999".into()),
         identity_key: None,
-        created_at: 2 as _,
+        created_at: 2.0,
     }
 }
 
@@ -54,10 +55,10 @@ fn find<'a>(v: &'a [AccountView], id: &str) -> &'a AccountView {
     v.iter().find(|x| x.id == id).expect("account present")
 }
 
-fn active(identity: Option<&str>, updated_at: i64) -> ActiveRow {
+fn active(identity: Option<&str>, updated_at: i32) -> ActiveRow {
     ActiveRow {
         identity_key: identity.map(Into::into),
-        updated_at: updated_at as _,
+        updated_at: f64::from(updated_at),
     }
 }
 
@@ -95,7 +96,7 @@ fn ts_account_policy_stored_oauth_record_contributes_only_a_rename_identities_de
             kind: AccountKind::Oauth,
             key: None,
             identity_key: Some("email:a@work.com".into()),
-            created_at: 1 as _,
+            created_at: 1.0,
         }],
         None,
         None,
@@ -279,6 +280,10 @@ fn ts_account_policy_one_active_identity_even_over_several_rows_or_none_needs_no
 }
 
 // TS returns `{ identityKey } | null`; Rust returns Option<KeepIdentity>. Flatten for assertions.
+#[expect(
+    clippy::option_option,
+    reason = "outer None is TS null, inner None is a null identityKey; tests assert both"
+)]
 fn keep(active: &[ActiveRow], active_id: Option<&str>) -> Option<Option<String>> {
     one_active_keep(active, active_id).map(|k| k.identity_key)
 }

@@ -1,27 +1,39 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/incident_report.ts: the self-recovery incident report (pure).
+//! Port of `desktop/incident_report.ts`: the self-recovery incident report (pure).
 
 use crate::jsutil::{WS_CLASS, js_trim, utf16_head, utf16_len, utf16_tail};
 use regex::{NoExpand, Regex};
 use std::sync::OnceLock;
 
+/// GitHub repo that incident issues are filed against.
 pub const INCIDENT_REPO: &str = "mlcyclops/lucidagentide";
+/// Log tail length kept in the report, in UTF-16 units.
 pub const LOG_TAIL_CHARS: usize = 12_000;
+/// Max issue body length, in UTF-16 units.
 pub const ISSUE_BODY_MAX: usize = 5_500;
 
+/// What went wrong.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 pub enum IncidentKind {
+    /// The last run did not shut down cleanly.
     UncleanShutdown,
+    /// Processes from a previous run were still alive.
     LeftoverProcesses,
+    /// The previous chat session could not be recovered.
     SessionUnrecoverable,
+    /// The engine stopped answering and was restarted.
     EngineUnreachable,
+    /// The agent child process failed.
     AgentChildFailed,
+    /// Automatic recovery gave up.
     RecoveryExhausted,
 }
 
 impl IncidentKind {
+    /// The TS string id.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::UncleanShutdown => "unclean-shutdown",
@@ -32,7 +44,7 @@ impl IncidentKind {
             Self::RecoveryExhausted => "recovery-exhausted",
         }
     }
-    fn title(&self) -> &'static str {
+    fn title(self) -> &'static str {
         match self {
             Self::UncleanShutdown => "LUCID did not shut down cleanly last time",
             Self::LeftoverProcesses => "Processes from a previous LUCID run were still running",
@@ -62,14 +74,20 @@ impl std::str::FromStr for IncidentKind {
     }
 }
 
+/// How recovery ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 pub enum IncidentOutcome {
+    /// Recovered automatically.
     Recovered,
+    /// Could not recover automatically.
     NotRecovered,
+    /// Recovery still running.
     Pending,
 }
 
 impl IncidentOutcome {
+    /// The TS string id.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Recovered => "recovered",
@@ -77,7 +95,7 @@ impl IncidentOutcome {
             Self::Pending => "pending",
         }
     }
-    fn text(&self) -> &'static str {
+    fn text(self) -> &'static str {
         match self {
             Self::Recovered => "Recovered automatically",
             Self::NotRecovered => "Could not recover automatically",
@@ -97,28 +115,39 @@ impl std::str::FromStr for IncidentOutcome {
     }
 }
 
+/// Whether `v` names an [`IncidentKind`].
 pub fn is_incident_kind(v: &str) -> bool {
     v.parse::<IncidentKind>().is_ok()
 }
 
+/// Whether `v` names an [`IncidentOutcome`].
 pub fn is_incident_outcome(v: &str) -> bool {
     v.parse::<IncidentOutcome>().is_ok()
 }
 
+/// One timeline entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IncidentEvent {
+    /// Epoch ms.
     pub at: i64,
+    /// What happened.
     pub what: String,
 }
 
+/// What recovery did with a leftover process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 pub enum IncidentProcessAction {
+    /// Stopped.
     Stopped,
+    /// Left running.
     LeftRunning,
+    /// Stopping failed.
     StopFailed,
 }
 
 impl IncidentProcessAction {
+    /// The TS string id.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Stopped => "stopped",
@@ -139,44 +168,73 @@ impl std::str::FromStr for IncidentProcessAction {
     }
 }
 
+/// A leftover process seen during recovery.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IncidentProcess {
+    /// Process id.
     pub pid: i64,
+    /// Process name.
     pub name: String,
+    /// Its role in LUCID.
     pub role: String,
+    /// Start time, if known.
     pub started_at: Option<String>,
+    /// What recovery did with it.
     pub action: IncidentProcessAction,
 }
 
+/// A log to include as a redacted tail.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IncidentLog {
+    /// Log name.
     pub name: String,
+    /// Full log text.
     pub text: String,
 }
 
+/// Input to [`build_incident`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct IncidentInput {
+    /// What went wrong.
     pub kind: IncidentKind,
+    /// How recovery ended.
     pub outcome: IncidentOutcome,
+    /// Product name.
     pub product: String,
+    /// Product version.
     pub version: String,
+    /// OS platform.
     pub platform: String,
+    /// CPU arch.
     pub arch: String,
+    /// One-paragraph summary.
     pub summary: String,
+    /// Timeline entries.
     pub events: Vec<IncidentEvent>,
+    /// Leftover processes, if any.
     pub processes: Option<Vec<IncidentProcess>>,
+    /// Logs to tail, if any.
     pub logs: Option<Vec<IncidentLog>>,
+    /// Home folder to redact.
     pub home: Option<String>,
 }
 
+/// A built incident report.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Incident {
+    /// Sortable incident id.
     pub id: String,
+    /// Epoch ms.
     pub created_at: i64,
+    /// What went wrong.
     pub kind: IncidentKind,
+    /// How recovery ended.
     pub outcome: IncidentOutcome,
+    /// Full redacted report.
     pub markdown: String,
+    /// Prefilled issue title.
     pub issue_title: String,
+    /// Prefilled issue body.
     pub issue_body: String,
 }
 
@@ -213,7 +271,7 @@ fn rules() -> &'static Vec<(Regex, &'static str)> {
 
 fn raw_marker() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(&format!("\"raw\"[{WS_CLASS}]*:")).unwrap())
+    R.get_or_init(|| Regex::new(&format!("\"raw\"[{WS_CLASS}]*:")).expect("raw marker regex"))
 }
 
 /// Drop every developer diagnostic record from a log. Idempotent.
@@ -225,6 +283,9 @@ pub fn strip_diagnostics(text: &str) -> String {
 }
 
 /// Burn secrets and the home path out of `text`. Idempotent.
+///
+/// # Panics
+/// Never in practice: the escaped home pattern is always a valid regex.
 pub fn redact(text: &str, home: Option<&str>) -> String {
     let mut out = text.to_string();
     if let Some(home) = home
@@ -250,7 +311,7 @@ pub fn redact(text: &str, home: Option<&str>) -> String {
         out = if *rep == KV_RULE {
             // JS counts `{8,}` in UTF-16 units; the regex crate counts scalars. Match the run
             // with `+` and apply the 8-unit minimum here (a short run can hide no inner match).
-            re.replace_all(&out, |c: &regex::Captures| {
+            re.replace_all(&out, |c: &regex::Captures<'_>| {
                 if utf16_len(&c[2]) >= 8 {
                     format!("{}<redacted>", &c[1])
                 } else {
@@ -270,6 +331,11 @@ fn to_iso_string(ms: f64) -> Option<String> {
     if ms.abs() > 8.64e15 {
         return None;
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::as_conversions,
+        reason = "abs(ms) <= 8.64e15 was checked, so the truncated value fits i64 exactly (JS TimeClip)"
+    )]
     let ms = ms.trunc() as i64;
     let days = ms.div_euclid(86_400_000);
     let rem = ms.rem_euclid(86_400_000);
@@ -305,23 +371,31 @@ fn to_iso_string(ms: f64) -> Option<String> {
 fn iso(ms: i64) -> String {
     if ms > 0 {
         // ponytail: JS throws RangeError past 8.64e15 ms; here that is "unknown time".
-        to_iso_string(ms as f64).unwrap_or_else(|| "unknown time".into())
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::as_conversions,
+            reason = "mirrors JS: the ms value is a Number (f64)"
+        )]
+        let msf = ms as f64;
+        to_iso_string(msf).unwrap_or_else(|| "unknown time".into())
     } else {
         "unknown time".into()
     }
 }
 
 fn to_base36(mut n: u64) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
     if n == 0 {
         return "0".into();
     }
     let mut b = Vec::new();
     while n > 0 {
-        b.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(n % 36) as usize]);
+        // n % 36 < 36, so the index always fits.
+        let d = usize::try_from(n % 36).unwrap_or(0);
+        b.push(char::from(DIGITS[d]));
         n /= 36;
     }
-    b.reverse();
-    String::from_utf8(b).unwrap()
+    b.into_iter().rev().collect()
 }
 
 /// A short, sortable id: time plus 4 random base36 chars. `rand` is Math.random.
@@ -341,6 +415,12 @@ pub fn incident_id(now: i64, mut rand: impl FnMut() -> f64) -> String {
         stamp.truncate(dot);
         stamp.push('Z');
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::as_conversions,
+        reason = "Math.random() is in [0, 1), so the floor is in [0, 36^4) and fits u64"
+    )]
     let n = (rand() * 36f64.powi(4)).floor() as u64;
     format!("{stamp}-{:0>4}", to_base36(n))
 }
@@ -461,7 +541,7 @@ pub fn build_incident(
         created_at: now,
         kind: i.kind,
         outcome: i.outcome,
-        markdown: md.join("\n") + "\n",
+        markdown: format!("{}\n", md.join("\n")),
         issue_title: format!(
             "[incident] {title} ({}, {})",
             i.outcome.text().to_lowercase(),
@@ -471,15 +551,20 @@ pub fn build_incident(
     }
 }
 
-/// application/x-www-form-urlencoded byte serializer (URLSearchParams).
+/// `application/x-www-form-urlencoded` byte serializer (`URLSearchParams`).
 fn form_encode(s: &str, out: &mut String) {
     for b in s.bytes() {
         match b {
             b'*' | b'-' | b'.' | b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' => {
-                out.push(b as char)
+                out.push(char::from(b));
             }
             b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                out.push('%');
+                out.push(char::from(HEX[usize::from(b >> 4)]));
+                out.push(char::from(HEX[usize::from(b & 0xF)]));
+            }
         }
     }
 }

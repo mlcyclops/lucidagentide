@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/network_whitelist.ts: the user-authored network whitelist (matching, verdict, store edits).
+//! Port of `desktop/network_whitelist.ts`: the user-authored network whitelist (matching, verdict, store edits).
 
 use crate::json::Value;
 use crate::jsutil::{Json, WS_CLASS, js_to_number, js_trim};
@@ -10,14 +10,19 @@ use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+/// On-disk schema version written by `save_whitelist`.
 pub const WHITELIST_SCHEMA_VERSION: u32 = 1;
 
 macro_rules! closed_enum {
-    ($name:ident { $($v:ident = $s:literal),+ }) => {
+    ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $v:ident = $s:literal),+ }) => {
+        $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum $name { $($v),+ }
+        #[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
+        pub enum $name { $($(#[$vdoc])* $v),+ }
         impl $name {
+            /// Every variant, in declaration order.
             pub const ALL: &'static [$name] = &[$($name::$v),+];
+            /// The TS string literal for this variant.
             pub fn as_str(&self) -> &'static str { match self { $($name::$v => $s),+ } }
         }
         impl std::str::FromStr for $name {
@@ -27,34 +32,93 @@ macro_rules! closed_enum {
     };
 }
 
-closed_enum!(TrustScope { Always = "always", Project = "project", Loop = "loop" });
-closed_enum!(AuthKind { Jwt = "jwt", Oauth = "oauth", Saml = "saml", Pem = "pem", Apikey = "apikey", Basic = "basic" });
-closed_enum!(NetZone { Internal = "internal", External = "external" });
-closed_enum!(EntryKind { Domain = "domain", Ip = "ip" });
+closed_enum!(
+    /// How widely a whitelist entry applies.
+    TrustScope {
+        /// Everywhere.
+        Always = "always",
+        /// Only inside the entry's project.
+        Project = "project",
+        /// Only during an agent loop.
+        Loop = "loop"
+    }
+);
+closed_enum!(
+    /// Credential kind referenced by an `AuthRef`.
+    AuthKind {
+        /// JSON Web Token.
+        Jwt = "jwt",
+        /// `OAuth` token.
+        Oauth = "oauth",
+        /// SAML assertion.
+        Saml = "saml",
+        /// PEM key or certificate.
+        Pem = "pem",
+        /// API key.
+        Apikey = "apikey",
+        /// HTTP basic auth.
+        Basic = "basic"
+    }
+);
+closed_enum!(
+    /// Network zone of a whitelisted target.
+    NetZone {
+        /// Internal network.
+        Internal = "internal",
+        /// Public internet.
+        External = "external"
+    }
+);
+closed_enum!(
+    /// Whether an entry pattern is a domain or an IP/CIDR.
+    EntryKind {
+        /// Domain name or `*.` wildcard.
+        Domain = "domain",
+        /// IPv4 address or CIDR.
+        Ip = "ip"
+    }
+);
 
+/// Reference to a credential stored in the vault (never the secret itself).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuthRef {
+    /// Credential kind.
     pub kind: AuthKind,
+    /// Vault key holding the secret.
     pub vault_ref: String,
+    /// Optional username.
     pub username: Option<String>,
+    /// Optional header name the credential goes in.
     pub header: Option<String>,
+    /// Optional free-text note.
     pub note: Option<String>,
 }
 
+/// One user-authored whitelist entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WhitelistEntry {
+    /// Stable entry id.
     pub id: String,
+    /// Domain or IP pattern.
     pub kind: EntryKind,
+    /// Pattern text (domain, `*.` wildcard, IP or CIDR).
     pub pattern: String,
+    /// Network zone.
     pub zone: NetZone,
+    /// Where the entry applies.
     pub scope: TrustScope,
+    /// Project path for `TrustScope::Project`.
     pub project: Option<String>,
+    /// Maximum calls allowed, if limited.
     pub call_budget: Option<f64>,
+    /// Optional credential reference.
     pub auth: Option<AuthRef>,
+    /// Epoch millis when added.
     pub added_at: Option<f64>,
 }
 
 impl WhitelistEntry {
+    /// Entry with the required fields and every optional field unset.
     pub fn new(id: &str, kind: EntryKind, pattern: &str, zone: NetZone, scope: TrustScope) -> Self {
         WhitelistEntry {
             id: id.into(),
@@ -70,37 +134,51 @@ impl WhitelistEntry {
     }
 }
 
+/// Global egress posture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EgressPosture {
+    /// Allow all egress regardless of the whitelist.
     pub allow_all: bool,
+    /// Allow the web search tool.
     pub allow_web_search: bool,
 }
 
+/// Posture used when the store has none.
 pub const DEFAULT_POSTURE: EgressPosture = EgressPosture {
     allow_all: true,
     allow_web_search: true,
 };
 
-/// Partial<EgressPosture>: None = key absent.
+/// `Partial<EgressPosture>`: None = key absent.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PartialEgressPosture {
+    /// New `allow_all`, if set.
     pub allow_all: Option<bool>,
+    /// New `allow_web_search`, if set.
     pub allow_web_search: Option<bool>,
 }
 
+/// The whole persisted whitelist.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WhitelistStore {
+    /// Schema version.
     pub version: u32,
+    /// Entries in insertion order.
     pub entries: Vec<WhitelistEntry>,
+    /// Egress posture.
     pub posture: EgressPosture,
 }
 
+/// Caller context used to filter scoped entries.
 #[derive(Debug, Clone, Default)]
 pub struct WhitelistContext {
+    /// Current project path.
     pub project: Option<String>,
+    /// True inside an agent loop.
     pub r#loop: Option<bool>,
 }
 
+/// A fresh store with no entries and the default posture.
 pub fn empty_store() -> WhitelistStore {
     WhitelistStore {
         version: WHITELIST_SCHEMA_VERSION,
@@ -114,7 +192,12 @@ pub fn empty_store() -> WhitelistStore {
 /// Lowercase host of a URL or a bare host, port stripped; None if nothing host-like.
 /// Quirk kept: a bare "host:port" parses as a URL with an empty hostname and yields None; the
 /// fallback pattern can return Some("") (e.g. "[").
+///
+/// # Panics
+///
+/// Never in practice: the fallback regex is a constant and always compiles.
 pub fn normalize_host(target: &str) -> Option<String> {
+    static R: OnceLock<Regex> = OnceLock::new();
     if target.is_empty() {
         return None;
     }
@@ -123,8 +206,8 @@ pub fn normalize_host(target: &str) -> Option<String> {
         let h = strip_brackets(&h.to_lowercase());
         return (!h.is_empty()).then_some(h);
     }
-    static R: OnceLock<Regex> = OnceLock::new();
     let re = R.get_or_init(|| {
+        #[expect(clippy::unwrap_used, reason = "constant pattern, always valid")]
         Regex::new(&format!(
             "^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([^/:{WS_CLASS}]+)"
         ))
@@ -133,10 +216,12 @@ pub fn normalize_host(target: &str) -> Option<String> {
     re.captures(t).map(|m| strip_brackets(&m[1].to_lowercase()))
 }
 
+/// True if `host` is a dotted-quad IPv4 address.
 pub fn is_ipv4(host: &str) -> bool {
     ipv4_to_int(host).is_some()
 }
 
+/// Parse a strict dotted-quad IPv4 address to its 32-bit value.
 pub fn ipv4_to_int(ip: &str) -> Option<u32> {
     let parts: Vec<&str> = js_trim(ip).split('.').collect();
     if parts.len() != 4 {
@@ -153,9 +238,11 @@ pub fn ipv4_to_int(ip: &str) -> Option<u32> {
         }
         n = n * 256 + v;
     }
-    Some(n as u32)
+    // Four octets each <= 255 always fit in u32, so this never fails.
+    u32::try_from(n).ok()
 }
 
+/// True if `host` is an IPv4 address equal to `pattern` or inside the `pattern` CIDR.
 pub fn match_ip(pattern: &str, host: &str) -> bool {
     let Some(host_int) = ipv4_to_int(host) else {
         return false;
@@ -170,6 +257,12 @@ pub fn match_ip(pattern: &str, host: &str) -> bool {
     if bits.fract() != 0.0 || !(0.0..=32.0).contains(&bits) {
         return false;
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::as_conversions,
+        reason = "bits is checked above to be an integer in 0..=32"
+    )]
     let bits = bits as u32;
     if bits == 0 {
         return true;
@@ -182,6 +275,7 @@ pub fn match_ip(pattern: &str, host: &str) -> bool {
     base & mask == host_int & mask
 }
 
+/// True if `host` equals `pattern`, or matches a `*.suffix` wildcard (apex included).
 pub fn match_domain(pattern: &str, host: &str) -> bool {
     let pl = js_trim(pattern).to_lowercase();
     let pat = pl.strip_prefix('.').unwrap_or(&pl);
@@ -200,10 +294,12 @@ pub fn match_domain(pattern: &str, host: &str) -> bool {
 
 // ---- verdict ----------------------------------------------------------------------------------
 
+/// Normalize a project path for comparison: trimmed, trailing slashes dropped, lowercased.
 pub fn norm_project(p: &str) -> String {
     js_trim(p).trim_end_matches(['\\', '/']).to_lowercase()
 }
 
+/// First entry in `store` that allows `target` under `ctx`.
 pub fn whitelist_match<'a>(
     store: Option<&'a WhitelistStore>,
     target: &str,
@@ -248,13 +344,18 @@ pub fn whitelist_match<'a>(
     None
 }
 
+/// Outcome of a whitelist check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 pub enum WhitelistVerdict {
+    /// A whitelist entry matched.
     Allow,
+    /// No entry matched.
     None,
 }
 
 impl WhitelistVerdict {
+    /// The TS string literal for this verdict.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Allow => "allow",
@@ -263,6 +364,7 @@ impl WhitelistVerdict {
     }
 }
 
+/// `Allow` if any entry matches `target`, else `None`.
 pub fn whitelist_verdict(
     store: Option<&WhitelistStore>,
     target: &str,
@@ -275,6 +377,7 @@ pub fn whitelist_verdict(
     }
 }
 
+/// True if `used` calls is still under `budget` (no budget means unlimited).
 pub fn within_call_budget(used: f64, budget: Option<f64>) -> bool {
     match budget {
         None => true,
@@ -344,6 +447,7 @@ fn sanitize_entry(v: &Value) -> Option<WhitelistEntry> {
     })
 }
 
+/// Read a posture from JSON, defaulting each missing or non-boolean key.
 pub fn sanitize_posture(raw: &Value) -> EgressPosture {
     let b = |k: &str, d: bool| raw.get(k).and_then(Value::as_bool).unwrap_or(d);
     EgressPosture {
@@ -366,6 +470,7 @@ pub fn sanitize_store(raw: &Value) -> WhitelistStore {
     }
 }
 
+/// Copy of `store` with the keys present in `patch` applied to its posture.
 pub fn set_posture(store: &WhitelistStore, patch: &PartialEgressPosture) -> WhitelistStore {
     WhitelistStore {
         version: WHITELIST_SCHEMA_VERSION,
@@ -379,6 +484,7 @@ pub fn set_posture(store: &WhitelistStore, patch: &PartialEgressPosture) -> Whit
     }
 }
 
+/// Copy of `store` with `entry` cleaned and appended, replacing any entry with the same id; invalid entries are ignored.
 pub fn upsert_entry(store: &WhitelistStore, entry: &WhitelistEntry) -> WhitelistStore {
     let posture = store.posture;
     match clean_entry(entry.clone()) {
@@ -404,6 +510,7 @@ pub fn upsert_entry(store: &WhitelistStore, entry: &WhitelistEntry) -> Whitelist
     }
 }
 
+/// Copy of `store` without the entry whose id is `id`.
 pub fn remove_entry(store: &WhitelistStore, id: &str) -> WhitelistStore {
     WhitelistStore {
         version: WHITELIST_SCHEMA_VERSION,
@@ -428,6 +535,7 @@ pub fn default_whitelist_path() -> Option<PathBuf> {
     )
 }
 
+/// Load and sanitize the store at `path`; missing or invalid files yield an empty store.
 pub fn load_whitelist(path: &Path) -> WhitelistStore {
     let Ok(bytes) = std::fs::read(path) else {
         return empty_store();
@@ -438,7 +546,7 @@ pub fn load_whitelist(path: &Path) -> WhitelistStore {
     }
 }
 
-fn opt_str(o: &mut Vec<(&'static str, Json)>, k: &'static str, v: &Option<String>) {
+fn opt_str(o: &mut Vec<(&'static str, Json)>, k: &'static str, v: Option<&String>) {
     if let Some(s) = v {
         o.push((k, Json::Str(s.clone())));
     }
@@ -456,7 +564,7 @@ fn store_json(store: &WhitelistStore) -> Json {
                 ("zone", Json::Str(e.zone.as_str().into())),
                 ("scope", Json::Str(e.scope.as_str().into())),
             ];
-            opt_str(&mut o, "project", &e.project);
+            opt_str(&mut o, "project", e.project.as_ref());
             if let Some(b) = e.call_budget {
                 o.push(("callBudget", Json::Num(b)));
             }
@@ -468,16 +576,16 @@ fn store_json(store: &WhitelistStore) -> Json {
                     ("kind", Json::Str(a.kind.as_str().into())),
                     ("vaultRef", Json::Str(a.vault_ref.clone())),
                 ];
-                opt_str(&mut ao, "username", &a.username);
-                opt_str(&mut ao, "header", &a.header);
-                opt_str(&mut ao, "note", &a.note);
+                opt_str(&mut ao, "username", a.username.as_ref());
+                opt_str(&mut ao, "header", a.header.as_ref());
+                opt_str(&mut ao, "note", a.note.as_ref());
                 o.push(("auth", Json::Obj(ao)));
             }
             Json::Obj(o)
         })
         .collect();
     Json::Obj(vec![
-        ("version", Json::Num(WHITELIST_SCHEMA_VERSION as f64)),
+        ("version", Json::Num(f64::from(WHITELIST_SCHEMA_VERSION))),
         ("entries", Json::Arr(entries)),
         (
             "posture",

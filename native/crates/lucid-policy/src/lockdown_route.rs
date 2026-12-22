@@ -1,30 +1,46 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/lockdown_route.ts: the one CUI-lockdown routing predicate.
+//! Port of `desktop/lockdown_route.ts`: the one CUI-lockdown routing predicate.
 
 use crate::jsutil::{js_trim, utf16_head};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
+/// A configured provider as seen by the lockdown routing checks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnclaveProviderRef {
+    /// omp provider id (model selector prefix).
     pub omp_provider: String,
+    /// Whether the provider is enabled.
     pub enabled: bool,
+    /// Marked as a DGX enclave host (`None` = unset).
     pub enclave: Option<bool>,
+    /// Provider base URL.
     pub base_url: Option<String>,
 }
 
+/// Short UI label for the lockdown mode.
 pub const LOCKDOWN_LABEL: &str = "CUI lockdown";
+/// One-line description of what lockdown allows.
 pub const LOCKDOWN_DETAIL: &str = "Only AskSage (CUI-authorized) and local DGX enclave services";
+/// Error shown when lockdown is on and no allowed model exists.
 pub const LOCKDOWN_NO_ROUTE_ERROR: &str = "CUI lockdown is ON but no allowed model is available. Add your AskSage API key in Settings (the CUI-authorized gov gateway), or enable a Local Provider marked as a DGX enclave host, or turn lockdown off.";
+/// Error shown when switching to an allowed model fails.
 pub const LOCKDOWN_SWITCH_FAILED_ERROR: &str =
     "Could not switch to an AskSage or DGX enclave model for CUI lockdown.";
 
+/// True when the selector's provider segment starts with `asksage` (ASCII case-insensitive).
 pub fn is_asksage_routed(value: &str) -> bool {
     let seg = value.split('/').next().unwrap_or(value);
     seg.len() >= 7 && seg.as_bytes()[..7].eq_ignore_ascii_case(b"asksage")
 }
 
+/// Lowercased provider ids of enabled enclave providers; empty under an org-managed lock.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "signature mirrors TS enclaveProviderSet"
+)]
 pub fn enclave_provider_set(
     providers: Option<&[EnclaveProviderRef]>,
     managed_locked: bool,
@@ -41,6 +57,7 @@ pub fn enclave_provider_set(
     out
 }
 
+/// True when `value` may be used while lockdown is on.
 pub fn is_lockdown_routable(value: &str, enclave_providers: &BTreeSet<String>) -> bool {
     if value.is_empty() {
         return false;
@@ -54,20 +71,33 @@ pub fn is_lockdown_routable(value: &str, enclave_providers: &BTreeSet<String>) -
     }
 }
 
+/// Inputs for [`lockdown_toggle_decision`].
 #[derive(Debug, Clone)]
 pub struct LockdownToggleInput {
+    /// True when turning lockdown on.
     pub enable: bool,
+    /// Whether an `AskSage` key is configured.
     pub asksage_configured: bool,
+    /// Configured providers.
     pub providers: Option<Vec<EnclaveProviderRef>>,
+    /// Whether the lock is org-managed.
     pub managed_locked: bool,
 }
 
+/// Whether the toggle may proceed, with the refusal reason.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockdownToggleDecision {
+    /// True when the toggle is allowed.
     pub ok: bool,
+    /// Refusal reason when `ok` is false.
     pub reason: Option<String>,
 }
 
+/// Refuses turning lockdown on when no allowed model route exists.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public signature takes the input object by value, like TS"
+)]
 pub fn lockdown_toggle_decision(input: LockdownToggleInput) -> LockdownToggleDecision {
     if !input.enable
         || input.asksage_configured
@@ -105,6 +135,7 @@ pub(crate) fn strip_brackets(h: &str) -> String {
     h.strip_suffix(']').unwrap_or(h).to_string()
 }
 
+/// True for `localhost`, `*.localhost`, `::1` and dotted `127.x.x.x`.
 pub fn is_loopback_host(host: &str) -> bool {
     let h = strip_brackets(&host.to_lowercase());
     if h == "localhost" || h.ends_with(".localhost") || h == "::1" {
@@ -118,6 +149,11 @@ pub fn is_loopback_host(host: &str) -> bool {
             .all(|s| (1..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Hostnames of enabled enclave providers; empty under an org-managed lock.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "signature mirrors TS enclaveHostSet"
+)]
 pub fn enclave_host_set(
     providers: Option<&[EnclaveProviderRef]>,
     managed_locked: bool,
@@ -137,6 +173,7 @@ pub fn enclave_host_set(
     out
 }
 
+/// True when an http(s) target is loopback or an enclave host, so lockdown egress allows it.
 pub fn lockdown_egress_exempt(target: Option<&str>, enclave_hosts: &BTreeSet<String>) -> bool {
     let Some(t) = target.filter(|t| !t.is_empty()) else {
         return false;
@@ -155,14 +192,20 @@ pub fn lockdown_egress_exempt(target: Option<&str>, enclave_hosts: &BTreeSet<Str
 
 // ---- voice ------------------------------------------------------------------------------------
 
+/// Voice service kind (closed TS union).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set mirrored from TS")]
 pub enum VoiceKind {
+    /// Text to speech.
     Tts,
+    /// Speech to text.
     Stt,
+    /// Music generation.
     Music,
 }
 
 impl VoiceKind {
+    /// Wire string of this kind.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Tts => "tts",
@@ -184,12 +227,20 @@ impl std::str::FromStr for VoiceKind {
     }
 }
 
+/// Whether a voice engine may run under lockdown, and why.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoiceVerdict {
+    /// True when the engine is allowed.
     pub allowed: bool,
+    /// Human-readable reason.
     pub reason: String,
 }
 
+/// Decides whether a voice engine at `url` is allowed while lockdown is on.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "signature mirrors TS lockdownVoiceVerdict"
+)]
 pub fn lockdown_voice_verdict(
     locked: bool,
     kind: VoiceKind,
@@ -391,6 +442,10 @@ fn forbidden_host_cp(c: char) -> bool {
     )
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "mirrors the WHATWG host parser special-scheme flag"
+)]
 fn parse_host(h: &str, special: bool) -> Option<String> {
     if let Some(inner) = h.strip_prefix('[') {
         let inner = inner.strip_suffix(']')?;
@@ -402,10 +457,10 @@ fn parse_host(h: &str, special: bool) -> Option<String> {
         }
         let mut o = String::new();
         for c in h.chars() {
-            if (c as u32) <= 0x1f || (c as u32) >= 0x7f {
+            if u32::from(c) <= 0x1f || u32::from(c) >= 0x7f {
                 let mut b = [0u8; 4];
                 for x in c.encode_utf8(&mut b).bytes() {
-                    o.push_str(&format!("%{x:02X}"));
+                    let _ = write!(o, "%{x:02X}");
                 }
             } else {
                 o.push(c);
@@ -417,7 +472,7 @@ fn parse_host(h: &str, special: bool) -> Option<String> {
     let ascii = domain_to_ascii(&decoded)?;
     if ascii
         .chars()
-        .any(|c| forbidden_host_cp(c) || (c as u32) <= 0x1f || c == '%' || c == '\u{7f}')
+        .any(|c| forbidden_host_cp(c) || u32::from(c) <= 0x1f || c == '%' || c == '\u{7f}')
     {
         return None;
     }
@@ -434,12 +489,9 @@ fn percent_decode(s: &str) -> String {
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()
-            && let (Some(x), Some(y)) = (
-                (b[i + 1] as char).to_digit(16),
-                (b[i + 2] as char).to_digit(16),
-            )
+            && let (Some(x), Some(y)) = (hex_digit(b[i + 1]), hex_digit(b[i + 2]))
         {
-            o.push((x * 16 + y) as u8);
+            o.push(x * 16 + y);
             i += 3;
         } else {
             o.push(b[i]);
@@ -449,7 +501,14 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&o).into_owned()
 }
 
-/// WHATWG domain to ASCII (UTS46 non-transitional, CheckBidi, CheckJoiners, no STD3 rules).
+/// One ASCII hex digit as its value (0..=15).
+fn hex_digit(b: u8) -> Option<u8> {
+    char::from(b)
+        .to_digit(16)
+        .and_then(|d| u8::try_from(d).ok())
+}
+
+/// WHATWG domain to ASCII (`UTS46` non-transitional, `CheckBidi`, `CheckJoiners`, no `STD3` rules).
 /// Delegated to the `idna` crate; any error fails closed.
 fn domain_to_ascii(s: &str) -> Option<String> {
     let out = idna::domain_to_ascii_cow(s.as_bytes(), idna::AsciiDenyList::EMPTY).ok()?;
@@ -470,8 +529,8 @@ fn ipv4_number(s: &str) -> Option<u64> {
     let mut v: u64 = 0;
     for c in digits.chars() {
         v = v
-            .saturating_mul(radix as u64)
-            .saturating_add(c.to_digit(radix)? as u64);
+            .saturating_mul(u64::from(radix))
+            .saturating_add(u64::from(c.to_digit(radix)?));
     }
     Some(v)
 }
@@ -501,12 +560,14 @@ fn ipv4_parse(h: &str) -> Option<String> {
         .map(|p| ipv4_number(p))
         .collect::<Option<_>>()?;
     let (last, init) = nums.split_last()?;
-    if init.iter().any(|n| *n > 255) || *last >= 256u64.pow(5 - nums.len() as u32) {
+    // nums.len() is 1..=4 here and i < 3 below, so the u32 conversions never fail.
+    let len = u32::try_from(nums.len()).ok()?;
+    if init.iter().any(|n| *n > 255) || *last >= 256u64.pow(5 - len) {
         return None;
     }
     let mut v = *last;
     for (i, n) in init.iter().enumerate() {
-        v += n * 256u64.pow(3 - i as u32);
+        v += n * 256u64.pow(3 - u32::try_from(i).ok()?);
     }
     Some(format!(
         "{}.{}.{}.{}",
@@ -517,6 +578,10 @@ fn ipv4_parse(h: &str) -> Option<String> {
     ))
 }
 
+#[expect(
+    clippy::many_single_char_names,
+    reason = "names follow the WHATWG IPv6 parser spec"
+)]
 fn ipv6_parse(s: &str) -> Option<[u16; 8]> {
     let c: Vec<char> = s.chars().collect();
     let mut addr = [0u16; 8];
@@ -581,7 +646,8 @@ fn ipv6_parse(s: &str) -> Option<[u16; 8]> {
                     }
                     p += 1;
                 }
-                addr[piece] = (addr[piece] as u32 * 0x100 + v4?) as u16;
+                // WHATWG: piece * 0x100 + ipv4Piece; first byte <= 255, so it fits in u16.
+                addr[piece] = u16::try_from(u32::from(addr[piece]) * 0x100 + v4?).ok()?;
                 seen += 1;
                 if seen == 2 || seen == 4 {
                     piece += 1;
@@ -599,7 +665,8 @@ fn ipv6_parse(s: &str) -> Option<[u16; 8]> {
         } else if p < c.len() {
             return None;
         }
-        addr[piece] = value as u16;
+        // At most 4 hex digits, so value <= 0xFFFF.
+        addr[piece] = u16::try_from(value).ok()?;
         piece += 1;
     }
     if let Some(cmp) = compress {
@@ -644,7 +711,7 @@ fn ipv6_serialize(a: &[u16; 8]) -> String {
             ignore0 = true;
             continue;
         }
-        o.push_str(&format!("{v:x}"));
+        let _ = write!(o, "{v:x}");
         if i != 7 {
             o.push(':');
         }

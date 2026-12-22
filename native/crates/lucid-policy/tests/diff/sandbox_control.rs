@@ -127,7 +127,11 @@ fn str_or(v: &Value) -> &str {
     s(v).unwrap_or("")
 }
 
-pub fn run(m: &Value) {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flat match arm per ported TS function reads best as a single dispatch table"
+)]
+pub(crate) fn run(m: &Value) {
     let Value::Object(fns) = m else {
         panic!("{M}: not an object")
     };

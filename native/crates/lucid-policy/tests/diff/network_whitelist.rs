@@ -1,6 +1,6 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-//! Differential cases for network_whitelist. Store and entry inputs are built with
+//! Differential cases for `network_whitelist`. Store and entry inputs are built with
 //! `sanitize_store`, the module's own JSON reader (fixture stores are already sanitized shape).
 use super::common::*;
 use lucid_policy::json::Value;
@@ -32,7 +32,7 @@ fn entry_v(e: &WhitelistEntry) -> Value {
     ])
 }
 
-fn posture_v(p: &EgressPosture) -> Value {
+fn posture_v(p: EgressPosture) -> Value {
     vobj(vec![
         ("allowAll", vb(p.allow_all)),
         ("allowWebSearch", vb(p.allow_web_search)),
@@ -41,9 +41,9 @@ fn posture_v(p: &EgressPosture) -> Value {
 
 fn store_v(st: &WhitelistStore) -> Value {
     vobj(vec![
-        ("version", vn(st.version as f64)),
+        ("version", vn(f64::from(st.version))),
         ("entries", varr(st.entries.iter().map(entry_v).collect())),
-        ("posture", posture_v(&st.posture)),
+        ("posture", posture_v(st.posture)),
     ])
 }
 
@@ -105,7 +105,7 @@ fn str_of(v: &Value) -> &str {
     s(v).unwrap_or("")
 }
 
-pub fn run(m: &Value) {
+pub(crate) fn run(m: &Value) {
     let Value::Object(fns) = m else {
         panic!("network_whitelist fixture missing")
     };
@@ -117,7 +117,7 @@ pub fn run(m: &Value) {
             let got = match func.as_str() {
                 "normalizeHost" => vopt(normalize_host(str_of(i)).as_deref()),
                 "isIpv4" => vb(is_ipv4(str_of(i))),
-                "ipv4ToInt" => ipv4_to_int(str_of(i)).map_or(Value::Null, |x| vn(x as f64)),
+                "ipv4ToInt" => ipv4_to_int(str_of(i)).map_or(Value::Null, |x| vn(f64::from(x))),
                 "matchDomain" => vb(match_domain(str_of(&a[0]), str_of(&a[1]))),
                 "matchIp" => vb(match_ip(str_of(&a[0]), str_of(&a[1]))),
                 "normProject" => vs(&norm_project(str_of(i))),
@@ -130,9 +130,12 @@ pub fn run(m: &Value) {
                     let st = store_of(&a[0]);
                     vs(whitelist_verdict(st.as_ref(), str_of(&a[1]), &ctx_of(&a[2])).as_str())
                 }
-                "withinCallBudget" => vb(within_call_budget(n(&a[0]).unwrap(), n(&a[1]))),
+                "withinCallBudget" => vb(within_call_budget(
+                    n(&a[0]).expect("fixture number"),
+                    n(&a[1]),
+                )),
                 "sanitizeStore" => store_v(&sanitize_store(i)),
-                "sanitizePosture" => posture_v(&sanitize_posture(i)),
+                "sanitizePosture" => posture_v(sanitize_posture(i)),
                 "setPosture" => {
                     let p = PartialEgressPosture {
                         allow_all: opt_bool(get(&a[1], "allowAll")),

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-
-// Port of desktop/sandbox_control.test.ts. The two managed_config-only tests (GPO parse, mergeManaged)
-// are not ported here: managed_config is not part of this crate (see notes_sandbox_control.md).
+//! Port of `desktop/sandbox_control.test.ts`. The two `managed_config`-only tests (GPO parse, mergeManaged)
+//! are not ported here: `managed_config` is not part of this crate (see `notes_sandbox_control.md`).
 
 use lucid_policy::sandbox_control::*;
 
@@ -29,7 +28,7 @@ fn off(i: &mut SandboxControlInput) {
     i.mode = Some(SandboxWindowsMode::Off);
 }
 fn s(v: &[&str]) -> Vec<String> {
-    v.iter().map(|x| x.to_string()).collect()
+    v.iter().map(ToString::to_string).collect()
 }
 fn is_refuse(a: &ModeAction) -> bool {
     matches!(a, ModeAction::Refuse { .. })

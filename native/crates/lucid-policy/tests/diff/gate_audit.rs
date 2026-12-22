@@ -4,7 +4,7 @@ use super::common::*;
 use lucid_policy::gate_audit::gate_deny_reason;
 use lucid_policy::json::Value;
 
-pub fn run(m: &Value) {
+pub(crate) fn run(m: &Value) {
     let Value::Object(fns) = m else {
         panic!("gate_audit: module is not an object")
     };

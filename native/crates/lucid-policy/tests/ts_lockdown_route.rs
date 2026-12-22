@@ -1,10 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-
-// Port of desktop/lockdown_route.test.ts.
+//! Port of `desktop/lockdown_route.test.ts`.
 
 use lucid_policy::lockdown_route::*;
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test builder mirrors the TS fixture fields positionally"
+)]
 fn p(omp: &str, enabled: bool, enclave: Option<bool>, base: Option<&str>) -> EnclaveProviderRef {
     EnclaveProviderRef {
         omp_provider: omp.to_string(),
@@ -60,7 +63,7 @@ fn ts_lockdown_route_only_enabled_and_enclave_attested_providers_count_a_garbled
     ps.push(p("dgx-str", true, None, None));
     let set = enclave_provider_set(Some(&ps), false);
     assert_eq!(
-        set.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        set.iter().map(String::as_str).collect::<Vec<_>>(),
         vec!["dgx-spark"]
     );
     assert_eq!(enclave_provider_set(None, false).len(), 0);
@@ -127,14 +130,18 @@ fn ts_lockdown_route_empty_refused() {
 fn ts_lockdown_route_with_no_enclave_providers_declared_only_asksage_passes() {
     assert!(!is_lockdown_routable(
         "dgx-spark/glm-5.3-flash",
-        &Default::default()
+        &std::collections::BTreeSet::default()
     ));
     assert!(is_lockdown_routable(
         "asksage-openai/gpt-5.6-luna",
-        &Default::default()
+        &std::collections::BTreeSet::default()
     ));
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "test builder mirrors the TS fixture fields positionally"
+)]
 fn toggle(
     enable: bool,
     asksage: bool,
@@ -357,6 +364,9 @@ fn ts_lockdown_route_google_ai_ultra_models_are_neither_asksage_routed_nor_encla
         "google-ai-ultra/gemini-3.5-flash-lite",
     ] {
         assert!(!is_asksage_routed(m));
-        assert!(!is_lockdown_routable(m, &Default::default()));
+        assert!(!is_lockdown_routable(
+            m,
+            &std::collections::BTreeSet::default()
+        ));
     }
 }

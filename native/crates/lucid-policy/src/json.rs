@@ -3,18 +3,29 @@
 
 //! Minimal JSON.parse-compatible reader (std only), used for untrusted JSON input.
 
+/// A parsed JSON value.
 #[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::exhaustive_enums, reason = "closed set: the JSON value kinds")]
 pub enum Value {
+    /// `null`.
     Null,
+    /// `true` or `false`.
     Bool(bool),
+    /// A number, as a JS double.
     Number(f64),
+    /// A string.
     String(String),
+    /// An array.
     Array(Vec<Value>),
     /// Insertion-ordered; on duplicate keys the last one wins in `get`.
     Object(Vec<(String, Value)>),
 }
 
 impl Value {
+    /// Parse `s` like `JSON.parse`.
+    ///
+    /// # Errors
+    /// Returns a message when `s` is not valid JSON.
     pub fn parse(s: &str) -> Result<Value, String> {
         let mut p = P {
             c: s.chars().collect(),
@@ -28,12 +39,14 @@ impl Value {
         }
         Ok(v)
     }
+    /// Look up key `k` in an object; `None` for non-objects.
     pub fn get(&self, k: &str) -> Option<&Value> {
         match self {
             Value::Object(m) => m.iter().rev().find(|(kk, _)| kk == k).map(|(_, v)| v),
             _ => None,
         }
     }
+    /// The string, if this is a string.
     pub fn as_str(&self) -> Option<&str> {
         if let Value::String(s) = self {
             Some(s)
@@ -41,6 +54,7 @@ impl Value {
             None
         }
     }
+    /// The number, if this is a number.
     pub fn as_f64(&self) -> Option<f64> {
         if let Value::Number(n) = self {
             Some(*n)
@@ -48,6 +62,7 @@ impl Value {
             None
         }
     }
+    /// The boolean, if this is a boolean.
     pub fn as_bool(&self) -> Option<bool> {
         if let Value::Bool(b) = self {
             Some(*b)
@@ -55,6 +70,7 @@ impl Value {
             None
         }
     }
+    /// The elements, if this is an array.
     pub fn as_array(&self) -> Option<&Vec<Value>> {
         if let Value::Array(a) = self {
             Some(a)
@@ -62,6 +78,7 @@ impl Value {
             None
         }
     }
+    /// Whether this is an object.
     pub fn is_object(&self) -> bool {
         matches!(self, Value::Object(_))
     }
@@ -166,7 +183,7 @@ impl P {
         }
         let digits = |p: &mut P| {
             let s = p.i;
-            while p.c.get(p.i).is_some_and(|c| c.is_ascii_digit()) {
+            while p.c.get(p.i).is_some_and(char::is_ascii_digit) {
                 p.i += 1;
             }
             p.i - s
@@ -245,7 +262,8 @@ impl P {
                                         char::from_u32(
                                             0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00),
                                         )
-                                        .unwrap(),
+                                        // A valid surrogate pair always maps to a scalar; the fallback is unreachable.
+                                        .unwrap_or('\u{fffd}'),
                                     );
                                     continue;
                                 }
@@ -257,7 +275,7 @@ impl P {
                         _ => return Err("bad escape".into()),
                     }
                 }
-                c if (c as u32) < 0x20 => return Err("control char in string".into()),
+                c if u32::from(c) < 0x20 => return Err("control char in string".into()),
                 c => o.push(c),
             }
         }

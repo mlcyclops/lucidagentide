@@ -1,8 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-
-// Ported from desktop/incident_report.test.ts, one test per TS test. That file also exercises
-// incident_store.ts (it imports both), so the store tests live here too.
+//! Ported from `desktop/incident_report.test.ts`, one test per TS test. That file also exercises
+//! `incident_store.ts` (it imports both), so the store tests live here too.
 
 use std::path::{Path, PathBuf};
 
@@ -60,16 +59,16 @@ impl Scratch {
             N.fetch_add(1, Ordering::SeqCst),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
+                .expect("clock after epoch")
                 .as_nanos()
         ));
-        std::fs::create_dir_all(&d).unwrap();
+        std::fs::create_dir_all(&d).expect("create scratch dir");
         Scratch(d)
     }
     fn files(&self) -> Vec<PathBuf> {
         std::fs::read_dir(&self.0)
-            .unwrap()
-            .map(|e| e.unwrap().path())
+            .expect("read scratch dir")
+            .map(|e| e.expect("dir entry").path())
             .collect()
     }
 }
@@ -79,7 +78,7 @@ impl Drop for Scratch {
     }
 }
 
-/// URLSearchParams decoding of one query parameter (`+` is a space, %XX is a UTF-8 byte).
+/// `URLSearchParams` decoding of one query parameter (`+` is a space, `%XX` is a UTF-8 byte).
 fn query_param(url: &str, key: &str) -> Option<String> {
     let q = url.split_once('?')?.1;
     for pair in q.split('&') {
@@ -98,14 +97,14 @@ fn decode(s: &str) -> String {
         match b[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < b.len() => {
-                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).expect("hex escape"));
                 i += 2;
             }
             c => out.push(c),
         }
         i += 1;
     }
-    String::from_utf8(out).unwrap()
+    String::from_utf8(out).expect("utf-8 query value")
 }
 
 /// Byte range of the JSON value (string or scalar) for `"key"` at or after `from`.
@@ -144,7 +143,7 @@ fn set_value(json: &str, key: &str, within: Option<&str>, raw_value: &str) -> St
     format!("{}{}{}", &json[..s], raw_value, &json[e..])
 }
 fn add_top_keys(json: &str, raw_pairs: &str) -> String {
-    let open = json.find('{').unwrap();
+    let open = json.find('{').expect("json object");
     format!(
         "{}{}{},{}",
         &json[..open],
@@ -365,7 +364,10 @@ fn ts_incident_report_a_record_edited_on_disk_cannot_change_the_public_issue_the
     ];
     for b in bad {
         std::fs::write(&file, b).unwrap();
-        assert!(list_incidents(Some(&dir.0)).is_empty());
+        assert_eq!(
+            list_incidents(Some(&dir.0)),
+            Vec::<lucid_policy::incident_store::IncidentMeta>::new()
+        );
         assert!(read_incident(&meta.id, Some(&dir.0)).is_none());
         assert!(incident_report(&meta.id, Some(&dir.0)).is_none());
     }
@@ -411,7 +413,10 @@ fn ts_incident_report_incidents_are_kept_only_under_a_data_root_outside_the_agen
     }
     assert!(r.is_none());
     assert!(record_incident(&base(), None, T0).is_none());
-    assert!(list_incidents(None).is_empty());
+    assert_eq!(
+        list_incidents(None),
+        Vec::<lucid_policy::incident_store::IncidentMeta>::new()
+    );
 }
 
 #[test]
@@ -425,7 +430,11 @@ fn ts_incident_report_ids_from_the_window_cannot_address_files_outside_the_incid
 fn ts_incident_report_only_the_newest_incidents_are_kept() {
     let dir = Scratch::new();
     for n in 0..(INCIDENT_KEEP + 3) {
-        record_incident(&base(), Some(&dir.0), T0 + n as i64 * 1000);
+        record_incident(
+            &base(),
+            Some(&dir.0),
+            T0 + i64::try_from(n).expect("small count") * 1000,
+        );
     }
     assert_eq!(list_incidents(Some(&dir.0)).len(), INCIDENT_KEEP);
     let md = dir

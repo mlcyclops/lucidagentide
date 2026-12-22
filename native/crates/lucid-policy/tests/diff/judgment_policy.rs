@@ -15,7 +15,7 @@ fn prov(v: &Value) -> JudgmentProvider {
     p
 }
 
-pub fn run(m: &Value) {
+pub(crate) fn run(m: &Value) {
     let Value::Object(fns) = m else {
         panic!("judgment_policy: module is not an object")
     };

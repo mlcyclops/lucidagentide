@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of desktop/incident_store.ts: where incident reports live on disk.
+//! Port of `desktop/incident_store.ts`: where incident reports live on disk.
 
 use crate::incident_report::{
     IncidentEvent, IncidentInput, IncidentKind, IncidentLog, IncidentOutcome, IncidentProcess,
@@ -13,6 +13,7 @@ use regex::Regex;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
+/// How many incident records are kept on disk.
 pub const INCIDENT_KEEP: usize = 20;
 const TEXT_MAX: usize = 2_000;
 const NAME_MAX: usize = 300;
@@ -24,22 +25,36 @@ const LOGS_MAX: usize = 4;
 pub type StoredInput = IncidentInput;
 
 #[derive(Debug, Clone, PartialEq)]
+/// A stored incident as listed to the UI.
 pub struct IncidentMeta {
+    /// Incident id.
     pub id: String,
+    /// Creation time (ms since epoch).
     pub created_at: i64,
+    /// Incident kind.
     pub kind: IncidentKind,
+    /// How the incident ended.
     pub outcome: IncidentOutcome,
+    /// Prefilled issue title.
     pub issue_title: String,
+    /// Prefilled issue body.
     pub issue_body: String,
+    /// Path of the stored record.
     pub report_path: PathBuf,
+    /// Whether the user has seen it.
     pub seen: bool,
+    /// The stored (redacted) input.
     pub input: StoredInput,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// Changes applied by [`update_incident`].
 pub struct IncidentPatch {
+    /// New outcome.
     pub outcome: IncidentOutcome,
+    /// Events to append.
     pub events: Option<Vec<IncidentEvent>>,
+    /// Replacement summary.
     pub summary: Option<String>,
 }
 
@@ -53,6 +68,7 @@ struct StoredRecord {
 
 /// A home folder argument: a path text, or None for the OS home.
 pub trait HomeArg {
+    /// The home path text, or None for the OS home.
     fn home(&self) -> Option<&str>;
 }
 impl HomeArg for &str {
@@ -107,27 +123,31 @@ fn resolve(p: &Path) -> PathBuf {
     out
 }
 
-/// The engine data root, resolved, or None: unset (None reads LUCID_DATA_ROOT), relative, or inside ~/.omp.
+/// The engine data root, resolved, or None: unset (None reads `LUCID_DATA_ROOT`), relative, or inside `~/.omp`.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public API takes `home` by value like the TS optional arg"
+)]
 pub fn engine_data_root(data_root: Option<&str>, home: impl HomeArg) -> Option<PathBuf> {
     let env;
-    let dr = match data_root {
-        Some(d) => d,
-        None => {
-            env = std::env::var("LUCID_DATA_ROOT").unwrap_or_default();
-            &env
-        }
+    let dr = if let Some(d) = data_root {
+        d
+    } else {
+        env = std::env::var("LUCID_DATA_ROOT").unwrap_or_default();
+        &env
     };
     if dr.is_empty() || !Path::new(dr).is_absolute() {
         return None;
     }
     let root = resolve(Path::new(dr));
-    let home = home.home().map(str::to_string).unwrap_or_else(os_home);
+    let home = home.home().map_or_else(os_home, str::to_string);
     if root.starts_with(resolve(&Path::new(&home).join(".omp"))) {
         return None;
     }
     Some(root)
 }
 
+/// The incidents folder under the engine data root, or None when there is no valid root.
 pub fn incident_dir(data_root: Option<&str>, home: impl HomeArg) -> Option<PathBuf> {
     engine_data_root(data_root, home).map(|r| r.join("incidents"))
 }
@@ -196,6 +216,11 @@ fn atomic_write(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "JSON numbers are JS Numbers (f64); ms timestamps and pids are far below 2^53"
+)]
 fn record_json(rec: &StoredRecord) -> String {
     let s = |x: &str| Json::Str(x.to_string());
     let i = &rec.input;
@@ -283,6 +308,11 @@ fn parse_list<T>(v: &Value, max: usize, parse: impl Fn(&Value) -> Option<T>) -> 
     a.iter().map(parse).collect()
 }
 
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "TS keeps a finite JS number; Rust stores i64, so `as` truncates toward zero and saturates"
+)]
 fn parse_event(v: &Value) -> Option<IncidentEvent> {
     if !v.is_object() {
         return None;
@@ -293,6 +323,11 @@ fn parse_event(v: &Value) -> Option<IncidentEvent> {
     })
 }
 
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "TS keeps a finite JS number; Rust stores i64, so `as` truncates toward zero and saturates"
+)]
 fn parse_process(v: &Value) -> Option<IncidentProcess> {
     if !v.is_object() {
         return None;
@@ -364,10 +399,19 @@ fn parse_input(v: &Value) -> Option<StoredInput> {
 
 fn id_shape(id: &str) -> bool {
     static R: OnceLock<Regex> = OnceLock::new();
+    #[expect(
+        clippy::unwrap_used,
+        reason = "constant regex that is known to compile"
+    )]
     R.get_or_init(|| Regex::new("^[0-9TZ]+-[0-9a-z]{4}$").unwrap())
         .is_match(id)
 }
 
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "TS keeps a finite JS number; Rust stores i64, so `as` truncates toward zero and saturates"
+)]
 fn read_record(dir: &Path, id: &str) -> Option<StoredRecord> {
     let bytes = std::fs::read(dir.join(format!("{id}.json"))).ok()?;
     let raw = Value::parse(&String::from_utf8_lossy(&bytes)).ok()?;
@@ -450,6 +494,7 @@ pub fn list_incidents(dir: Option<&Path>) -> Vec<IncidentMeta> {
     out
 }
 
+/// Read and validate one incident record; None when missing or invalid.
 pub fn read_incident(id: &str, dir: Option<&Path>) -> Option<IncidentMeta> {
     let dir = dir.filter(|_| id_shape(id))?;
     read_record(dir, id).map(|r| meta_of(dir, &r))
@@ -462,6 +507,7 @@ pub fn incident_report(id: &str, dir: Option<&Path>) -> Option<String> {
     Some(build_incident(&rec.input, rec.created_at, math_random, Some(&rec.id)).markdown)
 }
 
+/// Mark an incident seen; false when it could not be read or written.
 pub fn mark_incident_seen(id: &str, dir: Option<&Path>) -> bool {
     let Some(dir) = dir.filter(|_| id_shape(id)) else {
         return false;
@@ -474,6 +520,10 @@ pub fn mark_incident_seen(id: &str, dir: Option<&Path>) -> bool {
 }
 
 /// Settle an incident's outcome and append events, rebuilding the report under the same id.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public API takes `home` by value like the TS optional arg"
+)]
 pub fn update_incident(
     id: &str,
     patch: &IncidentPatch,
@@ -482,7 +532,7 @@ pub fn update_incident(
 ) -> Option<IncidentMeta> {
     let dir = dir.filter(|_| id_shape(id))?;
     let mut rec = read_record(dir, id)?;
-    let home_s = home.home().map(str::to_string).unwrap_or_else(os_home);
+    let home_s = home.home().map_or_else(os_home, str::to_string);
     let home = Some(home_s.as_str());
     let mut events = rec.input.events.clone();
     events.extend(stored_events(patch.events.as_deref().unwrap_or(&[]), home));

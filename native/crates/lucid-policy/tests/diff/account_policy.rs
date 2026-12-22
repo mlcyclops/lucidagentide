@@ -44,7 +44,7 @@ fn view_out(a: &AccountView) -> Value {
     vobj(kv)
 }
 
-pub fn run(m: &Value) {
+pub(crate) fn run(m: &Value) {
     let Value::Object(fns) = m else {
         panic!("account_policy: module is not an object")
     };
@@ -71,7 +71,7 @@ pub fn run(m: &Value) {
                                 kind: kind(get(r, "kind")),
                                 key: opt_s(get(r, "key")),
                                 identity_key: opt_s(get(r, "identityKey")),
-                                created_at: n(get(r, "createdAt")).unwrap_or(0.0) as _,
+                                created_at: n(get(r, "createdAt")).unwrap_or(0.0),
                             })
                             .collect(),
                         legacy_key: opt_s(get(input, "legacyKey")),
@@ -103,7 +103,7 @@ pub fn run(m: &Value) {
                         .iter()
                         .map(|r| ActiveRow {
                             identity_key: opt_s(get(r, "identityKey")),
-                            updated_at: n(get(r, "updatedAt")).unwrap_or(0.0) as _,
+                            updated_at: n(get(r, "updatedAt")).unwrap_or(0.0),
                         })
                         .collect();
                     match one_active_keep(&rows, s(get(input, "activeId"))) {

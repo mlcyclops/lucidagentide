@@ -1,5 +1,6 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
+//! Port of `desktop/gate_audit.test.ts`.
 
 use lucid_policy::gate_audit::gate_deny_reason;
 

@@ -4,10 +4,11 @@
 //! Small JavaScript-semantics helpers shared by the ports (not a TS module).
 
 use std::collections::hash_map::RandomState;
+use std::fmt::Write as _;
 use std::hash::{BuildHasher, Hasher};
 
-/// JS WhiteSpace + LineTerminator (what String.prototype.trim and regex \s use). Differs from
-/// char::is_whitespace: includes U+FEFF, excludes U+0085.
+/// JS `WhiteSpace` + `LineTerminator` (what `String.prototype.trim` and regex `\s` use). Differs from
+/// `char::is_whitespace`: includes U+FEFF, excludes U+0085.
 pub(crate) fn is_js_ws(c: char) -> bool {
     matches!(
         c,
@@ -46,7 +47,11 @@ pub(crate) fn utf16_tail(s: &str, n: usize) -> String {
     String::from_utf16_lossy(&u[u.len().saturating_sub(n)..])
 }
 
-/// Number.prototype.toString().
+/// `Number.prototype.toString()`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "`{:e}` of a finite nonzero f64 always has one 'e' and an integer exponent"
+)]
 pub(crate) fn js_num_to_string(v: f64) -> String {
     if v.is_nan() {
         return "NaN".into();
@@ -58,67 +63,70 @@ pub(crate) fn js_num_to_string(v: f64) -> String {
         return if v > 0.0 { "Infinity" } else { "-Infinity" }.into();
     }
     let sign = if v < 0.0 { "-" } else { "" };
-    let e = format!("{:e}", v.abs());
-    let (mant, exp) = e.split_once('e').unwrap();
+    let sci = format!("{:e}", v.abs());
+    let (mant, exp) = sci.split_once('e').unwrap();
     let digits: String = mant.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n = exp.parse::<i32>().unwrap() + 1;
-    let body = if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
+    // Shortest round-trip digits: at most 17, so the i32 conversion never saturates.
+    let len = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+    let point = exp.parse::<i32>().unwrap() + 1;
+    // Every call site below passes a value its branch guarantees is >= 0.
+    let idx = |x: i32| usize::try_from(x).unwrap_or(0);
+    let body = if len <= point && point <= 21 {
+        format!("{digits}{}", "0".repeat(idx(point - len)))
+    } else if 0 < point && point <= 21 {
+        format!("{}.{}", &digits[..idx(point)], &digits[idx(point)..])
+    } else if -6 < point && point <= 0 {
+        format!("0.{}{digits}", "0".repeat(idx(-point)))
     } else {
-        let x = n - 1;
-        let s = if x < 0 { '-' } else { '+' };
-        if k == 1 {
-            format!("{digits}e{s}{}", x.abs())
+        let exp10 = point - 1;
+        let esign = if exp10 < 0 { '-' } else { '+' };
+        if len == 1 {
+            format!("{digits}e{esign}{}", exp10.abs())
         } else {
-            format!("{}.{}e{s}{}", &digits[..1], &digits[1..], x.abs())
+            format!("{}.{}e{esign}{}", &digits[..1], &digits[1..], exp10.abs())
         }
     };
     format!("{sign}{body}")
 }
 
-/// Number(string): StringNumericLiteral. NaN when invalid.
+/// `Number(string)`: `StringNumericLiteral`. NaN when invalid.
 pub(crate) fn js_to_number(s: &str) -> f64 {
-    let t = js_trim(s);
-    if t.is_empty() {
+    let trimmed = js_trim(s);
+    if trimmed.is_empty() {
         return 0.0;
     }
-    match t {
+    match trimmed {
         "Infinity" | "+Infinity" => return f64::INFINITY,
         "-Infinity" => return f64::NEG_INFINITY,
         _ => {}
     }
-    let radix = match t.get(..2) {
+    let radix = match trimmed.get(..2) {
         Some("0x" | "0X") => Some(16),
         Some("0o" | "0O") => Some(8),
         Some("0b" | "0B") => Some(2),
         _ => None,
     };
-    if let Some(r) = radix {
-        let d = &t[2..];
-        if d.is_empty() {
+    if let Some(radix) = radix {
+        let body = &trimmed[2..];
+        if body.is_empty() {
             return f64::NAN;
         }
-        let mut v = 0.0f64;
-        for c in d.chars() {
-            match c.to_digit(r) {
-                Some(x) => v = v * r as f64 + x as f64,
+        let mut acc = 0.0f64;
+        for ch in body.chars() {
+            match ch.to_digit(radix) {
+                Some(digit) => acc = acc * f64::from(radix) + f64::from(digit),
                 None => return f64::NAN,
             }
         }
-        return v;
+        return acc;
     }
-    if !t
+    if !trimmed
         .chars()
         .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'))
     {
         return f64::NAN;
     }
-    t.parse::<f64>().unwrap_or(f64::NAN)
+    trimmed.parse::<f64>().unwrap_or(f64::NAN)
 }
 
 /// JSON.stringify of a string.
@@ -134,7 +142,10 @@ pub(crate) fn json_quote(s: &str) -> String {
             '\t' => o.push_str("\\t"),
             '\u{8}' => o.push_str("\\b"),
             '\u{c}' => o.push_str("\\f"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c if u32::from(c) < 0x20 => {
+                // Writing to a String cannot fail.
+                write!(o, "\\u{:04x}", u32::from(c)).ok();
+            }
             c => o.push(c),
         }
     }
@@ -196,9 +207,14 @@ impl Json {
     }
 }
 
-/// Math.random(): [0, 1) from std's randomly seeded hasher.
+/// `Math.random()`: [0, 1) from std's randomly seeded hasher.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    reason = "the value is below 2^53 after the shift, so the f64 conversion is exact"
+)]
 pub(crate) fn math_random() -> f64 {
-    (RandomState::new().build_hasher().finish() >> 11) as f64 / (1u64 << 53) as f64
+    (RandomState::new().build_hasher().finish() >> 11) as f64 / 9_007_199_254_740_992.0
 }
 
 /// Write `bytes` to `path` created with mode 0600 (unix) so no world-readable window exists;

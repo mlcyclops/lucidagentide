@@ -1,5 +1,6 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
+//! Characterization tests for the incident store on disk.
 
 use lucid_policy::incident_report::*;
 use lucid_policy::incident_store::*;
@@ -17,7 +18,7 @@ impl TempDir {
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&p);
-        fs::create_dir_all(&p).unwrap();
+        fs::create_dir_all(&p).expect("create temp dir");
         TempDir(p)
     }
     fn inc(&self) -> PathBuf {
@@ -50,7 +51,7 @@ fn input(summary: &str, home: Option<&str>) -> IncidentInput {
 }
 
 fn record(dir: &Path, now: i64) -> IncidentMeta {
-    record_incident(&input("It crashed.", None), Some(dir), now).unwrap()
+    record_incident(&input("It crashed.", None), Some(dir), now).expect("incident recorded")
 }
 
 /// An on-disk record JSON with the given version, id and raw input object.
@@ -166,8 +167,8 @@ fn char_incident_store_record_into_unwritable_dir_is_none() {
 #[test]
 fn char_incident_store_list_missing_or_none_dir_is_empty() {
     let t = TempDir::new("listmissing");
-    assert!(list_incidents(Some(&t.inc())).is_empty());
-    assert!(list_incidents(None).is_empty());
+    assert_eq!(list_incidents(Some(&t.inc())), Vec::<IncidentMeta>::new());
+    assert_eq!(list_incidents(None), Vec::<IncidentMeta>::new());
 }
 
 #[test]
