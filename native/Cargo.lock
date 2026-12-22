@@ -2315,9 +2315,13 @@ name = "lucid-app"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui_kittest",
+ "lucid-api",
  "lucid-shell",
  "lucid-ui",
+ "lucid-ui-kit",
  "lucid-updater",
+ "serde_json",
 ]
 
 [[package]]
@@ -2460,6 +2464,7 @@ dependencies = [
  "lucid-webview",
  "serde_json",
  "syntect",
+ "tokio",
  "two-face",
 ]
 

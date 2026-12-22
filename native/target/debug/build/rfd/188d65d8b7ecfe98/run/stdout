@@ -1,0 +1,2 @@
+cargo:rustc-check-cfg=cfg(rfd_unixlike)
+cargo:rustc-cfg=rfd_unixlike
