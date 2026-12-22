@@ -1,0 +1,6 @@
+{"ok":true,"data":[
+{"id":"wl_a1","kind":"domain","pattern":"*.example.com","zone":"external","scope":"always","addedAt":1766000000000},
+{"id":"wl_b2","kind":"ip","pattern":"10.0.0.0/8","zone":"internal","scope":"project","project":"/home/u/ws","callBudget":25},
+{"id":"wl_c3","kind":"domain","pattern":"api.partner.example.org","zone":"external","scope":"loop","auth":{"kind":"basic","vaultRef":"cred_x9","username":"svc-bot"}},
+{"id":"lp_ollama","kind":"ip","pattern":"127.0.0.1","zone":"internal","scope":"always","auth":null}
+]}
