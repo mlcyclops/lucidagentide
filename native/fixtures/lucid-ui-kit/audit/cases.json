@@ -1,0 +1,379 @@
+{
+  "min_gap": 6,
+  "cases": {
+    "good": {
+      "boxes": [
+        {
+          "name": "input#name",
+          "rect": [
+            10,
+            10,
+            310,
+            40
+          ],
+          "kind": "field",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "input#email",
+          "rect": [
+            10,
+            50,
+            310,
+            80
+          ],
+          "kind": "field",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "button#save",
+          "rect": [
+            320,
+            50,
+            400,
+            80
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "section#c1",
+          "rect": [
+            10,
+            100,
+            400,
+            150
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#list",
+          "header": 50
+        },
+        {
+          "name": "section#c2",
+          "rect": [
+            10,
+            162,
+            400,
+            212
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#list",
+          "header": 50
+        },
+        {
+          "name": "button#inner",
+          "rect": [
+            20,
+            110,
+            100,
+            140
+          ],
+          "kind": "control",
+          "parent": "section#c1",
+          "group": null,
+          "header": null
+        }
+      ],
+      "expected": []
+    },
+    "touch_h": {
+      "boxes": [
+        {
+          "name": "button#a",
+          "rect": [
+            10,
+            10,
+            90,
+            40
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "button#b",
+          "rect": [
+            91,
+            10,
+            170,
+            40
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "button#c",
+          "rect": [
+            176,
+            10,
+            250,
+            40
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        }
+      ],
+      "expected": [
+        "touch: button#a and button#b are 1px apart horizontally (min 6)"
+      ]
+    },
+    "touch_v_and_overlap": {
+      "boxes": [
+        {
+          "name": "input#a",
+          "rect": [
+            10,
+            10,
+            200,
+            40
+          ],
+          "kind": "field",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "select#b",
+          "rect": [
+            10,
+            44,
+            200,
+            74
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "button#c",
+          "rect": [
+            150,
+            60,
+            260,
+            90
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "button#tiny",
+          "rect": [
+            0,
+            0,
+            7,
+            7
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "button#edge",
+          "rect": [
+            198,
+            0,
+            260,
+            30
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        }
+      ],
+      "expected": [
+        "touch: input#a and select#b are 4px apart vertically (min 6)",
+        "touch: input#a and button#edge are -2px apart horizontally (min 6)",
+        "touch: select#b overlaps button#c"
+      ]
+    },
+    "width": {
+      "boxes": [
+        {
+          "name": "input#name",
+          "rect": [
+            10,
+            10,
+            330,
+            40
+          ],
+          "kind": "field",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "textarea#bio",
+          "rect": [
+            11,
+            50,
+            310,
+            120
+          ],
+          "kind": "field",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "input#far",
+          "rect": [
+            10,
+            200,
+            100,
+            230
+          ],
+          "kind": "field",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "input#near",
+          "rect": [
+            10,
+            240,
+            102,
+            270
+          ],
+          "kind": "field",
+          "parent": null,
+          "group": null,
+          "header": null
+        },
+        {
+          "name": "select#sel",
+          "rect": [
+            10,
+            280,
+            50,
+            310
+          ],
+          "kind": "control",
+          "parent": null,
+          "group": null,
+          "header": null
+        }
+      ],
+      "expected": [
+        "width: input#name is 320px wide but textarea#bio under it is 299px"
+      ]
+    },
+    "rhythm": {
+      "boxes": [
+        {
+          "name": "section#c1",
+          "rect": [
+            10,
+            10,
+            400,
+            64
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#list",
+          "header": 54
+        },
+        {
+          "name": "section#c2",
+          "rect": [
+            10,
+            76,
+            400,
+            111
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#list",
+          "header": 35
+        },
+        {
+          "name": "section#c3",
+          "rect": [
+            10,
+            131,
+            400,
+            300
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#list",
+          "header": null
+        },
+        {
+          "name": "section#c4",
+          "rect": [
+            10,
+            312.4,
+            400,
+            360
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#list",
+          "header": null
+        },
+        {
+          "name": "section#o1",
+          "rect": [
+            500,
+            10,
+            700,
+            60
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#other",
+          "header": null
+        },
+        {
+          "name": "section#o2",
+          "rect": [
+            500,
+            72,
+            700,
+            120
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#other",
+          "header": null
+        },
+        {
+          "name": "section#o3",
+          "rect": [
+            500,
+            132.6,
+            700,
+            180
+          ],
+          "kind": "card",
+          "parent": null,
+          "group": "div#other",
+          "header": null
+        }
+      ],
+      "expected": [
+        "rhythm: cards in div#list are 12/20/12px apart, not one even gap",
+        "rhythm: collapsed card headers in div#list are 54/35px tall, not one height"
+      ]
+    }
+  }
+}

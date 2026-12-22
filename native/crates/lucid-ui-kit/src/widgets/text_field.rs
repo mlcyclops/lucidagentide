@@ -1,0 +1,154 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Single-line text fields with the right-click Cut, Copy, Paste, Select all menu
+//! (`desktop/renderer/ctxmenu.ts` `installTextContextMenu`, P-SECACK.1). The selection keeping is
+//! the tl187-dgx-loader `ui/textmenu.rs` pattern.
+
+use std::ops::Range;
+
+use egui::text::{CCursor, CCursorRange};
+use egui::{Button, Context, Id, PointerButton, Response, TextEdit, Ui, ViewportCommand};
+
+use super::ctxmenu::{CtxAction, CtxTargetState, menu_items_for, splice_text};
+
+/// A single-line text field with the clipboard context menu. `name` is its accessible name (the
+/// visible label a screen reader announces).
+pub fn text_field(ui: &mut Ui, value: &mut String, name: &str) -> Response {
+    field(ui, value, name, Kind::Plain)
+}
+
+/// A password field: masked, and its menu never enables Cut or Copy.
+pub fn secret_field(ui: &mut Ui, value: &mut String, name: &str) -> Response {
+    field(ui, value, name, Kind::Secret)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Plain,
+    /// A password: masked, no Cut or Copy.
+    Secret,
+}
+
+fn field(ui: &mut Ui, value: &mut String, name: &str, kind: Kind) -> Response {
+    let mut resp = ui.add(TextEdit::singleline(value).password(kind == Kind::Secret));
+    ui.ctx()
+        .accesskit_node_builder(resp.id, |node| node.set_label(name));
+    // A secret keeps no undo history, so Ctrl+Z cannot bring back a wiped passphrase.
+    if kind == Kind::Secret
+        && let Some(mut state) = TextEdit::load_state(ui.ctx(), resp.id)
+    {
+        state.clear_undoer();
+        TextEdit::store_state(ui.ctx(), resp.id, state);
+    }
+    if resp.enabled() && menu(&resp, value, kind) {
+        resp.mark_changed();
+    }
+    resp
+}
+
+/// The field's selection as a non-empty char range.
+fn selection(ctx: &Context, id: Id) -> Option<Range<usize>> {
+    let r = TextEdit::load_state(ctx, id)?
+        .cursor
+        .char_range()?
+        .as_sorted_char_range();
+    let r = usize::from(r.start)..usize::from(r.end);
+    (!r.is_empty()).then_some(r)
+}
+
+fn set_cursor(ctx: &Context, id: Id, range: CCursorRange) {
+    if let Some(mut state) = TextEdit::load_state(ctx, id) {
+        state.cursor.set_char_range(Some(range));
+        TextEdit::store_state(ctx, id, state);
+    }
+}
+
+/// egui's `TextEdit` moves the caret on any press, so a right-click would drop the selection
+/// before Cut or Copy could act. Remember it while no right-click is under way and put it back
+/// when the menu opens on a point inside it, as Chromium keeps it.
+fn keep_selection(resp: &Response) {
+    let ctx = &resp.ctx;
+    let key = resp.id.with("lucid-textmenu-selection");
+    if resp.secondary_clicked() {
+        let saved = ctx
+            .data(|d| d.get_temp::<Option<Range<usize>>>(key))
+            .flatten();
+        let at = TextEdit::load_state(ctx, resp.id)
+            .and_then(|s| s.cursor.char_range())
+            .map(|r| usize::from(r.primary.index));
+        if let (Some(r), Some(at)) = (saved, at)
+            && r.start <= at
+            && at <= r.end
+        {
+            set_cursor(
+                ctx,
+                resp.id,
+                CCursorRange::two(CCursor::new(r.start), CCursor::new(r.end)),
+            );
+        }
+    } else if !ctx.input(|i| {
+        i.pointer.button_down(PointerButton::Secondary)
+            || i.pointer.button_released(PointerButton::Secondary)
+    }) {
+        let sel = selection(ctx, resp.id);
+        ctx.data_mut(|d| d.insert_temp(key, sel));
+    }
+}
+
+/// Attach the menu; true when it changed the text.
+fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
+    keep_selection(resp);
+    let ctx = resp.ctx.clone();
+    let id = resp.id;
+    let mut changed = false;
+    resp.context_menu(|ui| {
+        let sel = selection(&ctx, id);
+        let state = CtxTargetState {
+            editable: true,
+            has_selection: sel.is_some(),
+            secret: kind == Kind::Secret,
+        };
+        let picked = menu_items_for(state).into_iter().find(|it| {
+            ui.add_enabled(it.enabled, Button::new(it.label).shortcut_text(it.kbd))
+                .clicked()
+        });
+        let Some(it) = picked else { return };
+        let selected = || {
+            sel.clone().map(|r| {
+                value
+                    .chars()
+                    .skip(r.start)
+                    .take(r.len())
+                    .collect::<String>()
+            })
+        };
+        match it.act {
+            CtxAction::Cut => {
+                if let (Some(r), Some(text)) = (sel.clone(), selected()) {
+                    ctx.copy_text(text);
+                    let cut = splice_text(value, r.start, r.end, "");
+                    *value = cut.value;
+                    set_cursor(&ctx, id, CCursorRange::one(CCursor::new(cut.caret)));
+                    changed = true;
+                }
+            }
+            CtxAction::Copy => {
+                if let Some(text) = selected() {
+                    ctx.copy_text(text);
+                }
+            }
+            CtxAction::Paste => {
+                // The platform answers with a paste event the focused field takes next frame, as Ctrl+V.
+                ctx.memory_mut(|m| m.request_focus(id));
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+            }
+            CtxAction::SelectAll => {
+                ctx.memory_mut(|m| m.request_focus(id));
+                set_cursor(&ctx, id, CCursorRange::select_all_str(value));
+            }
+        }
+        ui.close();
+    });
+    changed
+}

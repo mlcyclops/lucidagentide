@@ -1,0 +1,309 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The toast stack (`desktop/renderer/ui.ts` `showToast`, P-TOAST.2): newest on top, older ones
+//! tucked behind it, opening into a column while hovered; each toast counts down, fades and goes,
+//! and a fading toast the pointer reaches stays until dismissed. Layout and life rules are
+//! [`super::toast_stack`].
+
+use egui::{
+    Area, Color32, Context, Frame, Id, LayerId, Order, Pos2, Rect, RichText, Stroke, StrokeKind,
+    pos2, vec2,
+};
+
+use super::controls::icon_button;
+use super::toast_stack::{CLOSE_MS, Life, Phase, collapsed_slots, expanded_slots, overflow};
+use crate::theme::Palette;
+
+/// Width of a toast card.
+const WIDTH: f32 = 360.0;
+/// Distance from the window's top and right edges.
+const EDGE: f32 = 12.0;
+
+/// A toast's tone: its accent color and its role (warn and danger are alerts).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of ui.ts ToastTone")]
+pub enum ToastTone {
+    /// A confirmation (the default).
+    #[default]
+    Ok,
+    /// Information.
+    Info,
+    /// A warning.
+    Warn,
+    /// A failure.
+    Danger,
+}
+
+impl ToastTone {
+    fn token(self) -> &'static str {
+        match self {
+            Self::Ok => "green",
+            Self::Info => "accent",
+            Self::Warn => "amber",
+            Self::Danger => "red",
+        }
+    }
+}
+
+/// What a toast says.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ToastOpts {
+    /// Bold first line.
+    pub title: String,
+    /// Body.
+    pub desc: String,
+    /// Small print under the body.
+    pub meta: Option<String>,
+    /// Milliseconds before it fades; `None` (or <= 0) stays until dismissed.
+    pub timeout_ms: Option<f64>,
+    /// Its tone.
+    pub tone: ToastTone,
+}
+
+impl ToastOpts {
+    /// A toast with a title and body, no timeout, tone [`ToastTone::Ok`].
+    pub fn new(title: impl Into<String>, desc: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            desc: desc.into(),
+            ..Self::default()
+        }
+    }
+
+    /// Fade after `ms` milliseconds.
+    #[must_use]
+    pub fn timeout(mut self, ms: f64) -> Self {
+        self.timeout_ms = Some(ms);
+        self
+    }
+
+    /// Set the tone.
+    #[must_use]
+    pub fn tone(mut self, tone: ToastTone) -> Self {
+        self.tone = tone;
+        self
+    }
+}
+
+#[derive(Debug)]
+struct Toast {
+    id: u64,
+    opts: ToastOpts,
+    life: Life,
+    /// Milliseconds left of the dismiss fade.
+    closing_left: f64,
+    /// Measured last frame.
+    rect: Rect,
+}
+
+/// The app's toast stack; push toasts any time and call [`ToastStack::show`] every frame.
+#[derive(Debug, Default)]
+pub struct ToastStack {
+    /// Oldest first.
+    toasts: Vec<Toast>,
+    next_id: u64,
+    last_time: Option<f64>,
+}
+
+impl ToastStack {
+    /// Show a toast; returns its id for [`ToastStack::dismiss`]. Past the cap the oldest goes.
+    pub fn push(&mut self, opts: ToastOpts) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let life = Life::start(opts.timeout_ms);
+        self.toasts.push(Toast {
+            id,
+            opts,
+            life,
+            closing_left: CLOSE_MS,
+            rect: Rect::NOTHING,
+        });
+        let alive = self
+            .toasts
+            .iter()
+            .filter(|t| t.life.phase != Phase::Closing)
+            .count();
+        for t in self
+            .toasts
+            .iter_mut()
+            .filter(|t| t.life.phase != Phase::Closing)
+            .take(overflow(alive))
+        {
+            t.life = t.life.close();
+        }
+        id
+    }
+
+    /// Dismiss a toast (it fades out over `CLOSE_MS`).
+    pub fn dismiss(&mut self, id: u64) {
+        if let Some(t) = self.toasts.iter_mut().find(|t| t.id == id) {
+            t.life = t.life.close();
+        }
+    }
+
+    /// Toasts not yet removed (closing ones included).
+    pub fn len(&self) -> usize {
+        self.toasts.len()
+    }
+
+    /// No toasts.
+    pub fn is_empty(&self) -> bool {
+        self.toasts.is_empty()
+    }
+
+    /// Advance the clock and draw the stack in the window's top-right corner, colored from `palette`.
+    pub fn show(&mut self, ctx: &Context, palette: &Palette) {
+        let now = ctx.input(|i| i.time) * 1000.0;
+        let dt = self.last_time.map_or(0.0, |t| now - t);
+        self.last_time = Some(now);
+        let pointer = ctx.pointer_hover_pos();
+        let over = |r: Rect| pointer.is_some_and(|p| r.contains(p));
+        // The stack is held open while the pointer is on any toast.
+        let held = self
+            .toasts
+            .iter()
+            .any(|t| t.life.phase != Phase::Closing && over(t.rect));
+        for t in &mut self.toasts {
+            if over(t.rect) {
+                t.life = t.life.touch();
+            }
+            t.life = t.life.advance(dt, held);
+            if t.life.phase == Phase::Closing {
+                t.closing_left -= dt;
+            }
+        }
+        self.toasts
+            .retain(|t| t.life.phase != Phase::Gone && t.closing_left > 0.0);
+
+        let screen = ctx.content_rect();
+        let origin = pos2(screen.right() - WIDTH - EDGE, screen.top() + EDGE);
+        let open: Vec<usize> = (0..self.toasts.len())
+            .rev()
+            .filter(|&i| self.toasts[i].life.phase != Phase::Closing)
+            .collect();
+        let heights: Vec<f32> = open
+            .iter()
+            .map(|&i| self.toasts[i].rect.height().max(0.0))
+            .collect();
+        let slots = if held {
+            expanded_slots(&heights, screen.bottom() - origin.y - EDGE)
+        } else {
+            collapsed_slots(&heights)
+        };
+        let mut dismissed = Vec::new();
+        // Oldest first, so the newest paints on top.
+        for (&i, slot) in open.iter().zip(&slots).rev() {
+            if slot.hidden {
+                continue;
+            }
+            let t = &mut self.toasts[i];
+            let fade = match t.life.phase {
+                Phase::Fading => t.life.fade / super::toast_stack::FADE_MS,
+                Phase::Live | Phase::Sticky | Phase::Closing | Phase::Gone => 1.0,
+            };
+            let opacity = slot.opacity * as_f32(fade);
+            let at = origin + vec2(0.0, slot.y);
+            if slot.scale < 1.0 && t.rect.is_positive() {
+                // Tucked behind the front toast: only its scaled, clipped card edge shows.
+                let size = t.rect.size();
+                let w = size.x * slot.scale;
+                let card = Rect::from_min_size(
+                    at + vec2((size.x - w) / 2.0, 0.0),
+                    vec2(w, (size.y - slot.clip.max(0.0)) * slot.scale),
+                );
+                let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
+                let visuals = &ctx.global_style().visuals;
+                ctx.layer_painter(LayerId::new(Order::Foreground, toast_id(t.id)))
+                    .rect(
+                        card,
+                        visuals.window_corner_radius,
+                        visuals.window_fill.gamma_multiply(opacity),
+                        Stroke::new(1.0, accent.gamma_multiply(opacity)),
+                        StrokeKind::Inside,
+                    );
+                t.rect = Rect::from_min_size(at, size);
+                continue;
+            }
+            let (rect, closed) = draw(ctx, palette, t, at, opacity);
+            t.rect = rect;
+            if closed {
+                dismissed.push(t.id);
+            }
+        }
+        for id in dismissed {
+            self.dismiss(id);
+        }
+        if self
+            .toasts
+            .iter()
+            .any(|t| t.life.ticking() || t.life.phase == Phase::Closing)
+        {
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "an opacity in 0..=1"
+)]
+fn as_f32(x: f64) -> f32 {
+    x as f32
+}
+
+/// The layer id of toast `id` (its Area and its tucked card share it).
+fn toast_id(id: u64) -> Id {
+    Id::unique(("lucid-toast", id))
+}
+
+/// Draw one toast; returns its rect and whether its dismiss button was clicked.
+fn draw(ctx: &Context, palette: &Palette, t: &Toast, at: Pos2, opacity: f32) -> (Rect, bool) {
+    let accent = palette.color(t.opts.tone.token()).unwrap_or(Color32::GRAY);
+    let mut closed = false;
+    let area = Area::new(toast_id(t.id))
+        .order(Order::Foreground)
+        .fixed_pos(at)
+        .show(ctx, |ui| {
+            ui.multiply_opacity(opacity);
+            let frame = Frame::popup(ui.style()).stroke(Stroke::new(1.0, accent));
+            let inner_w = WIDTH - frame.total_margin().sum().x;
+            frame.show(ui, |ui| {
+                ui.set_width(inner_w);
+                // ui.ts:546: warn and danger are alerts, the rest polite status updates.
+                let alert = matches!(t.opts.tone, ToastTone::Warn | ToastTone::Danger);
+                ui.ctx().accesskit_node_builder(ui.unique_id(), |n| {
+                    if alert {
+                        n.set_role(egui::accesskit::Role::Alert);
+                        n.set_live(egui::accesskit::Live::Assertive);
+                    } else {
+                        n.set_role(egui::accesskit::Role::Status);
+                        n.set_live(egui::accesskit::Live::Polite);
+                    }
+                    n.set_label(t.opts.title.as_str());
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&t.opts.title).strong().color(accent));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        closed = icon_button(ui, "x", "Dismiss notification").clicked();
+                    });
+                });
+                ui.label(&t.opts.desc);
+                if let Some(meta) = &t.opts.meta {
+                    ui.label(RichText::new(meta).small().weak());
+                }
+                if t.life.ticking() && t.life.phase == Phase::Live {
+                    let (r, _) = ui
+                        .allocate_exact_size(vec2(ui.available_width(), 2.0), egui::Sense::hover());
+                    let w = r.width() * as_f32(t.life.fraction());
+                    ui.painter().line_segment(
+                        [r.left_center(), r.left_center() + vec2(w, 0.0)],
+                        Stroke::new(2.0, accent),
+                    );
+                }
+            });
+        });
+    (area.response.rect, closed)
+}
