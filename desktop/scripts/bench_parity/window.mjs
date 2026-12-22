@@ -45,16 +45,17 @@ export async function watchWindows() {
     pending += buf.toString();
     const lines = pending.split("\n");
     pending = lines.pop();
+    let sawOpen = false;
     for (const l of lines) {
       const m = /^openwindow>>(?:0x)?([0-9a-f]+),/.exec(l); // the event carries the address without 0x
-      if (m && !opened.has("0x" + m[1])) opened.set("0x" + m[1], at);
+      if (m) { sawOpen = true; if (!opened.has("0x" + m[1])) opened.set("0x" + m[1], at); }
     }
-    for (const f of listeners) f(at);
+    if (sawOpen) for (const f of listeners) f(at); // hyprctl runs for openwindow events only
   });
   await new Promise((res, rej) => {
     sock.once("connect", res);
     sock.once("error", rej);
-  });
+  }).catch((e) => { sock.destroy(); throw e; });
   sock.on("error", () => {});
   return {
     close: () => sock.destroy(),

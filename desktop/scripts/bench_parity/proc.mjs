@@ -206,3 +206,22 @@ export function killIfSame(pid, startTime, signal) {
     return false;
   }
 }
+
+/** Live (non-zombie) pids whose process group is pgid. The kernel never reuses a pid that is still a pgid, so signalling -pgid is safe while this is non-empty. */
+export function groupMembers(pgid) {
+  const out = [];
+  let names;
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return out;
+  }
+  for (const n of names) {
+    if (!/^\d+$/.test(n)) continue;
+    const t = tryRead("/proc/" + n + "/stat");
+    if (!t) continue;
+    const st = parseStat(t);
+    if (st.pgrp === pgid && st.state !== "Z") out.push(st.pid);
+  }
+  return out;
+}

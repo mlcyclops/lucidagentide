@@ -61,12 +61,12 @@ export function createDriver(options = {}) {
       return { cmd: appCmd[0], args, env: { LUCID_PORT: String(port) } };
     },
 
-    async attach({ pid, port, cdpPort, logPath }) {
+    async attach({ pid, port, cdpPort, logPath, workDir }) {
       let appHome = "";
       for (const end = Date.now() + 5000; !appHome && Date.now() < end; await sleep(20)) { // empty until the child has exec'd
         try { appHome = (readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").find((e) => e.startsWith("HOME=")) ?? "").slice(5); } catch { /* not readable yet */ }
       }
-      if (!appHome) throw new Error(`pid ${pid} has no HOME in its environment; the transcript cannot be seeded`);
+      if (!appHome) appHome = workDir; // Core sets HOME to the data dir; Electron can overwrite its own environ block, which then reads back empty
       const { default: puppeteer } = await import("puppeteer-core");
       const base = `http://127.0.0.1:${cdpPort}`;
       let wsUrl = null;
@@ -162,16 +162,20 @@ export function createDriver(options = {}) {
           for (let attempt = 0; ; attempt++) {
             try {
               state.page = await findPage();
-              return await withTimeout(page().evaluate(() => new Promise((res) => {
+              return await withTimeout(page().evaluate(() => new Promise((res, rej) => {
                 const held = () => { const i = document.querySelector("#input"); return !!i && i.offsetParent !== null && document.querySelectorAll(".rail-btn").length >= 5 && !!document.querySelector("#sessList"); };
                 const stamp = (seen) => {
-                  const fcp = performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0;
+                  let fcp = performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0;
                   let lcp = 0;
-                  const done = () => res(performance.timeOrigin + Math.max(fcp, lcp));
+                  const done = () => (fcp || lcp ? res(performance.timeOrigin + Math.max(fcp, lcp)) : rej(new Error("no paint entry (first-contentful-paint or largest-contentful-paint) on the page (visibility " + document.visibilityState + ")")));
                   try {
                     const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.startTime <= seen) lcp = Math.max(lcp, e.startTime); });
                     po.observe({ type: "largest-contentful-paint", buffered: true });
-                    setTimeout(() => { po.disconnect(); done(); }, 50); // buffered entries are delivered in the first task
+                    const pp = new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.name === "first-contentful-paint") fcp = e.startTime; });
+                    pp.observe({ type: "paint", buffered: true });
+                    const t0 = performance.now();
+                    const wait = () => { if (fcp || lcp || performance.now() - t0 > 3000) { po.disconnect(); pp.disconnect(); done(); } else setTimeout(wait, 50); }; // buffered entries arrive in the first task; a slow host gets 3 s more
+                    setTimeout(wait, 50);
                   } catch { done(); }
                 };
                 const tick = () => { if (held()) stamp(performance.now()); else requestAnimationFrame(tick); };

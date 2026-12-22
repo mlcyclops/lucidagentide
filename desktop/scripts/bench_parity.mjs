@@ -12,13 +12,13 @@
 // --allow-network (default: the run is re-executed under `bwrap --unshare-net`, loopback only), --keep.
 
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, readFileSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evictDir } from "./bench_parity/cold.mjs";
-import { killIfSame, listTree, snapshot, startTimeOf, TreeSampler } from "./bench_parity/proc.mjs";
+import { groupMembers, killIfSame, listTree, snapshot, startTimeOf, TreeSampler } from "./bench_parity/proc.mjs";
 import { SCHEMA, validateResult } from "./bench_parity/schema.mjs";
 import { installedBytes, packageSizes } from "./bench_parity/size.mjs";
 import { hostSpecs, loadAvg } from "./bench_parity/specs.mjs";
@@ -73,20 +73,30 @@ export function parseArgs(argv) {
   // spawn runs in the data dir, so a relative binary must be made absolute here
   if (o.appCmd[0].includes("/")) o.appCmd[0] = resolve(o.appCmd[0]);
   // no --install-dir: the install dir of a binary given by path is the dir that holds it (recorded under app.meta)
-  if (!o.installDir && o.appCmd[0].includes("/")) { o.installDir = dirname(o.appCmd[0]); o.meta.installDirDerived = "true"; }
+  if (!o.installDir && o.appCmd[0].includes("/")) {
+    const d = dirname(o.appCmd[0]);
+    // a dir that also holds other things (a system bin dir, a Cargo target dir) is not the install: eviction and size would be wrong
+    if (["/usr/bin", "/usr/local/bin", "/bin"].includes(d) || existsSync(join(d, "deps")) || existsSync(join(d, ".fingerprint"))) o.installDirRefused = d;
+    else { o.installDir = d; o.meta.installDirDerived = "true"; log("install dir derived from the binary: " + d + " (pass --install-dir to override)"); }
+  }
   for (const p of o.phases ?? []) if (!PHASES.includes(p)) throw new Error("unknown phase " + p + " (known: " + PHASES.join(", ") + ")");
   return o;
 }
 
 // ---------- offline: re-run ourselves in a network namespace with loopback only ----------
 function reexecOffline(argv) {
-  const child = spawn("bwrap", ["--unshare-net", "--die-with-parent", "--dev-bind", "/", "/", process.execPath, SELF, ...argv], {
-    stdio: "inherit",
-    env: { ...process.env, PARITY_BENCH_OFFLINE: "1" },
-  });
-  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => child.kill(s));
+  const child = spawn("bwrap", ["--unshare-net", "--die-with-parent", "--dev-bind", "/", "/", process.execPath, SELF, ...argv], { stdio: "inherit", detached: true }); // own process group: a group signal (Ctrl-C) reaches only this launcher, which forwards it; bwrap would otherwise die first and SIGKILL the inner process through --die-with-parent
+  // Forward only; the inner process does the cleanup and this launcher exits after it, never before.
+  // bwrap (--die-with-parent) would SIGKILL the inner process the moment it dies from the signal itself, so the signal goes to the inner bench process directly.
+  const forward = (s) => { if (spawnSync("pkill", ["-" + s.slice(3), "-P", String(child.pid)]).status !== 0) child.kill(s); };
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => forward(s));
   child.on("error", (e) => { console.error("cannot start bwrap for the offline run (pass --allow-network to skip): " + e.message); process.exit(1); });
   child.on("exit", (code, sig) => process.exit(code ?? (sig ? 130 : 1)));
+}
+
+/** Fact, not a flag: the network namespace holds only loopback. */
+export function onlyLoopback() {
+  try { const n = readFileSync("/proc/self/net/dev", "utf8").split("\n").slice(2).map((l) => l.split(":")[0].trim()).filter(Boolean); return n.length > 0 && n.every((x) => x === "lo"); } catch { return false; } // /proc/self/net follows the process namespace; /sys/class/net shows the namespace sysfs was mounted in
 }
 
 // ---------- child tracking and cleanup ----------
@@ -98,10 +108,11 @@ function noteTree(app) {
 function killApp(app) {
   noteTree(app);
   for (const sig of ["SIGTERM", "SIGKILL"]) {
-    if (startTimeOf(app.pid) === app.seen.get(app.pid)) { try { process.kill(-app.pid, sig); } catch {} } // the group, while its leader is still ours
+    if (groupMembers(app.pid).length) { try { process.kill(-app.pid, sig); } catch {} } // the group, while any member exists (a pgid is never reused while in use)
     for (const [p, st] of app.seen) killIfSame(p, st, sig);
     if (sig === "SIGTERM") spawnSync("sleep", ["0.3"]);
   }
+  for (let i = 0; i < 20 && groupMembers(app.pid).length; i++) { try { process.kill(-app.pid, "SIGKILL"); } catch {} spawnSync("sleep", ["0.1"]); }
 }
 function exitCleanup() {
   for (const a of live) killApp(a);
@@ -110,7 +121,9 @@ function exitCleanup() {
 }
 const cleanupDirs = [];
 process.on("exit", exitCleanup);
-for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { exitCleanup(); process.exit(130); });
+function installSignalCleanup() {
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { exitCleanup(); process.exit(130); });
+}
 
 // ---------- result store ----------
 function makeStore() {
@@ -147,6 +160,7 @@ function appEnv(dataDir, tmpDir, extra) {
     XDG_CACHE_HOME: join(dataDir, "cache"),
     XDG_STATE_HOME: join(dataDir, "state"),
     TMPDIR: tmpDir,
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent", // libdbus would otherwise default to $XDG_RUNTIME_DIR/bus
     ...extra,
   };
 }
@@ -297,7 +311,7 @@ async function phaseStartup(ctx) {
       if (kind === "cold") {
         const ev = app.evict;
         ctx.coldEvict.push({ run: i, warmup: warm, ...(ev ?? {}), cachedFraction: ev?.cachedFractionAfter ?? null });
-        if (!o.installDir) { coldOk = false; coldReason = "no --install-dir, so no page cache was evicted"; }
+        if (!o.installDir) { coldOk = false; coldReason = "give --install-dir, so the page cache can be evicted" + (o.installDirRefused ? " (" + o.installDirRefused + " is not an install dir of its own)" : ""); }
         else if (!ev?.fincore) { coldOk = false; coldReason = "fincore is not available, so the eviction was not verified"; }
         else if (ev.cachedFractionAfter > COLD_MAX_CACHED) { coldOk = false; coldReason = "eviction left " + ev.cachedFractionAfter.toFixed(3) + " of the install dir cached (limit " + COLD_MAX_CACHED + ")"; }
         pending.push({ warm, t });
@@ -482,7 +496,7 @@ export async function main(argv) {
   const app = { cmd: o.appCmd, installDir: o.installDir ? resolve(o.installDir) : undefined, meta: { ...o.meta } };
   if (run("size")) {
     if (o.installDir) app.installedBytes = installedBytes(o.installDir);
-    else store.skip("size.installed", "no --install-dir");
+    else store.skip("size.installed", o.installDirRefused ? "give --install-dir (" + o.installDirRefused + " is not an install dir of its own)" : "no --install-dir");
     app.packages = o.packages.length ? packageSizes(o.packages) : [];
     if (!o.packages.length) store.skip("size.package", "no --package");
   }
@@ -522,7 +536,7 @@ export async function main(argv) {
       window: ctx.window ?? { width: o.width, height: o.height, verified: false, xwayland: false },
       refreshHz: ctx.window?.refreshHz ?? null,
       droppedFrameThresholdMs: ctx.periodMs ? 1.5 * ctx.periodMs : null,
-      offline: process.env.PARITY_BENCH_OFFLINE === "1",
+      offline: onlyLoopback(),
       definitions: driver.definitions ?? {},
       loadAvgStart, loadAvgEnd: loadAvg(),
       belowBaselineMinimum: o.runs < 10 || o.warmups < 2,
@@ -543,6 +557,12 @@ export async function main(argv) {
     console.error("result written to " + out + " but invalid:\n- " + problems.join("\n- "));
     return 1;
   }
+  const stray = [];
+  for (const port of [o.port, o.cdpPort]) if (await listening(port)) stray.push(port);
+  if (stray.length) {
+    console.error("a listener is still answering on 127.0.0.1:" + stray.join(", ") + " after the run: the app left something behind");
+    return 1;
+  }
   console.log("wrote " + out);
   return 0;
 }
@@ -561,8 +581,9 @@ if (import.meta.main) {
   try {
     const argv = process.argv.slice(2);
     const o = parseArgs(argv);
-    if (!o.allowNetwork && process.env.PARITY_BENCH_OFFLINE !== "1") reexecOffline(argv);
+    if (!o.allowNetwork && !onlyLoopback()) reexecOffline(argv);
     else {
+      installSignalCleanup();
       main(argv).then(
         (c) => process.exit(c),
         (e) => { console.error("bench_parity failed: " + (e?.stack ?? e)); process.exit(1); },
