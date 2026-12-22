@@ -293,8 +293,9 @@ pub fn tex_to_unicode(tex: &str) -> Result<String, Unsupported> {
     Ok(s)
 }
 
-/// Deepest `{..}` nesting `tex_to_unicode` renders; deeper falls back to raw TeX.
-const MAX_GROUP_DEPTH: u32 = 64;
+/// Deepest atom nesting (`{..}` groups, `\sqrt`, `\frac` and other argument-taking commands)
+/// `tex_to_unicode` renders; deeper falls back to raw TeX so no input can overflow the stack.
+const MAX_DEPTH: u32 = 128;
 
 /// Spacing context: scripts get no operator padding.
 #[derive(Clone, Copy)]
@@ -320,7 +321,7 @@ enum Close {
 struct Tex<'a> {
     c: &'a [char],
     i: usize,
-    /// Open `{` groups; capped at [`MAX_GROUP_DEPTH`] so nested braces cannot overflow the stack.
+    /// Nested `atom` calls; capped at [`MAX_DEPTH`] so every recursive path is bounded.
     depth: u32,
 }
 
@@ -332,7 +333,12 @@ impl Tex<'_> {
     /// Atoms until end of input (or `}` when `until` is `Close::Brace`).
     fn seq(&mut self, until: Close, ctx: Ctx) -> Result<String, Unsupported> {
         let mut out = String::new();
-        while let Some(ch) = self.peek() {
+        loop {
+            // Whitespace is dropped in math mode; skip it here so `{b }` still sees its `}`.
+            while self.peek().is_some_and(char::is_whitespace) {
+                self.i += 1;
+            }
+            let Some(ch) = self.peek() else { break };
             if ch == '}' {
                 if matches!(until, Close::Brace) {
                     return Ok(out);
@@ -359,6 +365,16 @@ impl Tex<'_> {
 
     /// One atom: a group, a command, or a char. Whitespace is skipped, as in `TeX` math mode.
     fn atom(&mut self, ctx: Ctx) -> Result<String, Unsupported> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Unsupported("nesting too deep".into()));
+        }
+        self.depth += 1;
+        let r = self.atom_inner(ctx);
+        self.depth -= 1;
+        r
+    }
+
+    fn atom_inner(&mut self, ctx: Ctx) -> Result<String, Unsupported> {
         while self.peek().is_some_and(char::is_whitespace) {
             self.i += 1;
         }
@@ -388,13 +404,7 @@ impl Tex<'_> {
 
     /// After a consumed `{`: the group's content up to its `}`.
     fn group_body(&mut self, ctx: Ctx) -> Result<String, Unsupported> {
-        if self.depth >= MAX_GROUP_DEPTH {
-            return Err(Unsupported("nesting too deep".into()));
-        }
-        self.depth += 1;
-        let s = self.seq(Close::Brace, ctx);
-        self.depth -= 1;
-        let s = s?;
+        let s = self.seq(Close::Brace, ctx)?;
         self.i += 1; // the `}`
         Ok(s)
     }
