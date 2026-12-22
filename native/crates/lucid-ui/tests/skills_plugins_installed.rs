@@ -15,7 +15,7 @@ use lucid_ui::areas::skills_plugins::catalog::DrawerTab;
 use lucid_ui::areas::skills_plugins::plugins::PluginsDrawer;
 use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests};
 use lucid_ui::shell::MIN_SIZE;
-use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
+use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
@@ -519,14 +519,6 @@ fn evidence_dir() -> &'static str {
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence")
 }
 
-/// The remove sheet's controls.
-const SHEET: [&str; 4] = [
-    "\"Remove Home Lab Monitor?\"",
-    "\"Also delete its data folder\"",
-    "\"Cancel\"",
-    "\"Remove\"",
-];
-
 fn evidence(row: &str, theme_id: &str, size: Vec2, tag: &str) {
     let sheet = row == "134";
     let mut h = rig(FakeEngine::standard(), theme_id, size);
@@ -540,13 +532,7 @@ fn evidence(row: &str, theme_id: &str, size: Vec2, tag: &str) {
             "sheet open"
         );
     }
-    // The kit audit has no layers: with the sheet open, audit only what is above the scrim (the DOM
-    // audit skips what a scrim covers, kit `PORTING.md`).
-    let boxes: Vec<_> = collect_boxes(&h)
-        .into_iter()
-        .filter(|b| !sheet || SHEET.iter().any(|s| b.name.ends_with(s)))
-        .collect();
-    let report = audit_boxes(&boxes, MIN_GAP);
+    let report = audit_harness(&h);
     assert!(report.is_clean(), "{row} {theme_id} {tag}: {report:?}");
     h.snapshot_options(
         format!("PLUGINS-{row}-after-{theme_id}-{tag}"),
