@@ -22,8 +22,15 @@ const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 
 const POPULATED: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_populated.json");
+const STATUS_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_empty.json");
 const BOARDS_NONE: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
 const AUTOMATIONS: &str = include_str!("../../../fixtures/lucid-ui/fleet/shots/automations.json");
+const T_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/lane/transcript_empty.json");
+
+/// A fixed wall clock (epoch ms), so the quiet chip and other ages stay put.
+fn clock() -> f64 {
+    1_766_300_430_000.0
+}
 
 /// One call the fake engine saw: method, path, body.
 type Asked = (Method, String, Option<String>);
@@ -31,6 +38,8 @@ type Asked = (Method, String, Option<String>);
 /// Answers each call from a fixed table, synchronously, and records what was asked.
 #[derive(Debug)]
 struct FakeEngine {
+    /// `GET /api/fleet/status`.
+    status: &'static str,
     /// `GET /api/automations`; `None` fails.
     automations: Option<&'static str>,
     /// The reply to every POST.
@@ -45,9 +54,10 @@ impl Engine for FakeEngine {
             .expect("lock")
             .push((call.method, call.path.clone(), call.body.clone()));
         let body = match (call.method, call.path.as_str()) {
-            (Method::Get, "/api/fleet/status") => Some(POPULATED),
+            (Method::Get, "/api/fleet/status") => Some(self.status),
             (Method::Get, "/api/fleet/boards") => Some(BOARDS_NONE),
             (Method::Get, "/api/automations") => self.automations,
+            (Method::Get, p) if p.starts_with("/api/fleet/transcript") => Some(T_EMPTY),
             (Method::Post, _) => Some(self.post_reply),
             other => panic!("unexpected call {other:?}"),
         };
@@ -108,11 +118,22 @@ fn harness(
     size: Vec2,
     automations: Option<&'static str>,
 ) -> Harness<'static, State> {
+    harness_on(theme_id, size, automations, POPULATED)
+}
+
+/// [`harness`] over the given fleet status.
+fn harness_on(
+    theme_id: &str,
+    size: Vec2,
+    automations: Option<&'static str>,
+    status: &'static str,
+) -> Harness<'static, State> {
     record_shots();
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
-        area: fleet::area(),
+        area: fleet::area_at(clock),
         engine: FakeEngine {
+            status,
             automations,
             post_reply: r#"{"ok":true,"data":{}}"#,
             asked: Arc::default(),
@@ -184,18 +205,8 @@ fn snap(h: &mut Harness<'_, State>, name: &str) {
     assert!(report.is_clean(), "{name}: {report:?}");
 }
 
-/// The modal covers the grid, so only the boxes inside it are audited (the grid's own boxes
-/// sit under the dim layer, not next to these).
-/// Grid boxes the modal's bound can cover.
-const GRID: [&str; 6] = [
-    "this agent\"",
-    "Open the preview",
-    "\"Allow\"",
-    "\"Session\"",
-    "\"Deny\"",
-    "Next that needs you",
-];
-
+/// Only the boxes inside the modal are audited; the evidence runs with no lanes, so no grid
+/// control sits under it.
 fn snap_modal(h: &mut Harness<'_, State>, name: &str) {
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
@@ -207,7 +218,7 @@ fn snap_modal(h: &mut Harness<'_, State>, name: &str) {
         .expect("modal");
     let boxes: Vec<AuditBox> = collect_boxes(h)
         .into_iter()
-        .filter(|b| bound.contains_rect(b.rect) && !GRID.iter().any(|g| b.name.contains(g)))
+        .filter(|b| bound.contains_rect(b.rect))
         .map(|b| AuditBox { parent: None, ..b })
         .collect();
     let report = audit_boxes(&boxes, MIN_GAP);
@@ -225,7 +236,7 @@ fn strip_evidence(theme_id: &str, tag: &str) {
 /// FLEET-613: the automations panel.
 fn panel_evidence(theme_id: &str, tag: &str) {
     let size = if tag == "wide" { WIDE } else { NARROW };
-    let mut h = harness(theme_id, size, Some(AUTOMATIONS));
+    let mut h = harness_on(theme_id, size, Some(AUTOMATIONS), STATUS_EMPTY);
     open_panel(&mut h);
     h.get_by_label("Scheduled automations");
     snap_modal(&mut h, &format!("FLEET-613-after-{theme_id}-{tag}"));
