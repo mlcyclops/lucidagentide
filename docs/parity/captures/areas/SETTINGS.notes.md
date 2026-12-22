@@ -139,3 +139,12 @@ not build entries on that, for four reasons:
 - The pause order bars starting anything, so it could not be tried.
 If you want it anyway, the dialog entry drafts above apply unchanged once a request is pending; add a
 `wait_for` dialog "A secret is needed" with a long `timeout_s` as their first step.
+# SETTINGS retake notes (2026-12-22)
+
+- `QA_AGENT_MODEL` set in the shell never reaches the engine: `cli.mjs` builds the engine environment from the allow list in `env.mjs`. Until the harness passes it, put a wrapper named `bun` first in PATH that exports it and execs the real bun (`/home/alex/laparity-captures/SETTINGS/fix-shim/{plain,xai,sage}/bun`).
+- Entries that save a key or create a store run with a file-backed `secret-tool` first in PATH (same folders), so no run can write the login keyring.
+- Settings search plus Enter already opens the card; a following click on its header collapses it.
+- A success toast covers the Settings close button: dismiss it before clicking "Close settings", or the next click lands on the scrim.
+- Escape in the Rename account prompt also closes Settings: use the prompt's Cancel button.
+- SETTINGS-SOVEREIGNTY renders only when a China-origin model is listed (see its `prerequisite`).
+- SETTINGS-VIZ-GPU: the Quality tooltip shows in a real browser but not in the harness still.

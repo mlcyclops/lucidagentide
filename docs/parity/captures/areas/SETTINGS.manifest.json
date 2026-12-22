@@ -234,13 +234,39 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Name",
+            "exact": true,
+            "selector": "#setUsername"
+          },
+          "text": "Ada Lovelace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Email",
+            "exact": true,
+            "selector": "#setEmail"
+          },
+          "text": "ada.lovelace@example.com"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Profile"
+          "role": "group",
+          "name": "(by selector) Profile card",
+          "exact": true,
+          "selector": "#setBody [data-sec=\"profile\"]"
         },
         "caption": "Profile card: name and work email"
       }
@@ -292,7 +318,7 @@
         "APPB-242",
         "APPB-410"
       ],
-      "title": "Personalization card: private, opt-in, locked until enabled",
+      "title": "Personalization card: private, opt-in, off until enabled",
       "setup": [],
       "steps": [
         {
@@ -325,26 +351,17 @@
         {
           "do": "settle",
           "seconds": 1.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Personalization"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.2
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Personalization"
+          "role": "group",
+          "name": "(by selector) Personalization card",
+          "exact": true,
+          "selector": "#setBody [data-sec=\"personal\"]"
         },
-        "caption": "Personalization card: private, opt-in, locked until enabled"
+        "caption": "Personalization card: private and opt-in; nothing is stored until you enable it"
       }
     },
     {
@@ -892,11 +909,14 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Restricted-origin models"
+          "role": "group",
+          "name": "(by selector) Restricted-origin card",
+          "exact": true,
+          "selector": "#setBody [data-sec=\"sovereignty\"] .set-coll-h"
         },
         "caption": "Restricted-origin models card"
-      }
+      },
+      "prerequisite": "Run in its own --only run (own --port and --out) with QA_AGENT_MODEL=deepseek/deepseek-chat in the engine environment: the card renders only when a China-origin model is listed. Not yet captured."
     },
     {
       "id": "SETTINGS-SUBAGENTS",
@@ -1161,10 +1181,12 @@
       ],
       "still_at": "end",
       "annotate": {
-        "target": {
-          "role": "button",
-          "name": "Quick connect"
-        },
+        "box": [
+          404,
+          149,
+          864,
+          699
+        ],
         "caption": "Quick connect catalog of official MCP servers"
       }
     },
@@ -1827,24 +1849,35 @@
           "seconds": 1.2
         },
         {
-          "do": "click",
+          "do": "type",
           "target": {
-            "role": "button",
-            "name": "Voice"
-          }
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Voice"
         },
         {
           "do": "settle",
-          "seconds": 1
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "heading",
-          "name": "Voice"
+          "role": "combobox",
+          "name": "(by selector) TTS engine",
+          "exact": true,
+          "selector": "#voiceTts"
         },
-        "caption": "Voice settings: read aloud and dictation"
+        "caption": "Voice card: STT engine for dictation above, TTS engine for read aloud (boxed)"
       }
     },
     {
@@ -2621,17 +2654,31 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "(by selector) hub body",
+            "exact": true,
+            "selector": "#provHubBody"
+          },
+          "dy": 420
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
       "annotate": {
         "box": [
-          420,
-          120,
-          600,
-          500
+          398,
+          652,
+          644,
+          184
         ],
-        "caption": "Provider Hub: frontier and local provider tiles"
+        "caption": "Provider Hub: frontier tiles above, Local & self-hosted tiles boxed"
       }
     },
     {
@@ -2700,14 +2747,29 @@
           "seconds": 1.5
         }
       ],
-      "still_at": "end",
+      "still_at": 3,
       "annotate": {
         "target": {
-          "role": "searchbox",
-          "name": "Search settings"
+          "role": "group",
+          "name": "(by selector) category nav",
+          "exact": true,
+          "selector": "#setNav"
         },
-        "caption": "Settings window with category nav; a query with no match shows the empty state"
-      }
+        "caption": "Settings window with the category nav; hovering a category shows its blurb"
+      },
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "no-match",
+          "annotate": {
+            "target": {
+              "role": "searchbox",
+              "name": "Search settings"
+            },
+            "caption": "A query with no match: the nav column shows the empty state"
+          }
+        }
+      ]
     },
     {
       "id": "SETTINGS-PROVACCOUNT",
@@ -2761,18 +2823,6 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Providers"
-          },
-          "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 1.2
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
             "name": "OpenAI · ChatGPT",
             "selector": "details[data-prov-acc=\"openai\"] > summary"
           }
@@ -2780,6 +2830,20 @@
         {
           "do": "settle",
           "seconds": 1.2
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "(by selector) settings body",
+            "exact": true,
+            "selector": "#setBody"
+          },
+          "dy": 330
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         },
         {
           "do": "type",
@@ -2824,8 +2888,12 @@
           "seconds": 1.0
         },
         {
-          "do": "key",
-          "keys": "Escape"
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel",
+            "exact": true
+          }
         },
         {
           "do": "settle",
@@ -2835,9 +2903,9 @@
           "do": "type",
           "target": {
             "role": "textbox",
-            "name": "OPENAI_API_KEY",
-            "selector": ".prov-key[data-env=\"OPENAI_API_KEY\"]",
-            "nth": 1
+            "name": "(by selector) OpenAI key field",
+            "exact": true,
+            "selector": ".prov-key[data-env=\"OPENAI_API_KEY\"]"
           },
           "text": "sk-parity-fake-0000000000002222"
         },
@@ -2845,7 +2913,8 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Save",
+            "name": "(by selector) OpenAI key Save",
+            "exact": true,
             "selector": "[data-savekey=\"OPENAI_API_KEY\"]"
           }
         },
@@ -2884,7 +2953,7 @@
               "name": "Rename this account",
               "nth": 0
             },
-            "caption": "Added key account row: active dot, name with last4, rename and remove"
+            "caption": "Added key account row: switch dot, name with last4, rename and remove"
           }
         },
         {
@@ -2944,18 +3013,6 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Providers"
-          },
-          "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 1.2
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
             "name": "Azure · OpenAI",
             "selector": "details[data-prov-acc=\"azure\"] > summary"
           }
@@ -2963,16 +3020,31 @@
         {
           "do": "settle",
           "seconds": 1.2
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "(by selector) settings body",
+            "exact": true,
+            "selector": "#setBody"
+          },
+          "dy": 300
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "combobox",
-          "name": "Sign-in",
-          "selector": "details[data-prov-acc=\"azure\"] select"
+          "role": "textbox",
+          "name": "(by selector) Azure API version",
+          "exact": true,
+          "selector": "#prov-azure-AZURE_OPENAI_API_VERSION"
         },
-        "caption": "Azure fields: resource, version, and a closed-choice Sign-in select"
+        "caption": "Azure card: Sign-in select, resource name, base URL and API version (boxed)"
       }
     },
     {
@@ -3025,18 +3097,6 @@
         {
           "do": "settle",
           "seconds": 1.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Personalization"
-          },
-          "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 1.2
         },
         {
           "do": "click",
@@ -3151,7 +3211,7 @@
       },
       "stills": [
         {
-          "after_step": 9,
+          "after_step": 7,
           "name": "setup",
           "annotate": {
             "target": {
@@ -3163,7 +3223,7 @@
           }
         },
         {
-          "after_step": 12,
+          "after_step": 10,
           "name": "unlocked",
           "annotate": {
             "target": {
@@ -3175,7 +3235,7 @@
           }
         },
         {
-          "after_step": 16,
+          "after_step": 14,
           "name": "cui-setup",
           "annotate": {
             "target": {
@@ -3187,7 +3247,7 @@
           }
         },
         {
-          "after_step": 19,
+          "after_step": 17,
           "name": "cui-unlocked",
           "annotate": {
             "target": {
@@ -3199,7 +3259,7 @@
           }
         },
         {
-          "after_step": 21,
+          "after_step": 19,
           "name": "cui-locked",
           "annotate": {
             "target": {
@@ -3544,21 +3604,9 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Providers"
-          },
-          "optional": true
-        },
-        {
-          "do": "settle",
-          "seconds": 1.2
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "OpenAI"
-          },
-          "optional": true
+            "name": "OpenAI · ChatGPT",
+            "selector": "details[data-prov-acc=\"openai\"] > summary"
+          }
         },
         {
           "do": "settle",
@@ -3568,7 +3616,9 @@
           "do": "type",
           "target": {
             "role": "textbox",
-            "name": "OPENAI_API_KEY"
+            "name": "(by selector) OpenAI key field",
+            "exact": true,
+            "selector": ".prov-key[data-env=\"OPENAI_API_KEY\"]"
           },
           "text": "sk-parity-fake-0000"
         },
@@ -3576,7 +3626,9 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Save"
+            "name": "(by selector) OpenAI key Save",
+            "exact": true,
+            "selector": "[data-savekey=\"OPENAI_API_KEY\"]"
           }
         },
         {
@@ -3587,7 +3639,9 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Clear"
+            "name": "(by selector) OpenAI key Clear",
+            "exact": true,
+            "selector": "[data-clearkey=\"OPENAI_API_KEY\"]"
           }
         },
         {
@@ -3595,11 +3649,13 @@
           "seconds": 2
         }
       ],
-      "still_at": 12,
+      "still_at": 10,
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Clear"
+          "name": "(by selector) OpenAI key Clear",
+          "exact": true,
+          "selector": "[data-clearkey=\"OPENAI_API_KEY\"]"
         },
         "caption": "Saved provider key row shows Clear (data-clearkey)"
       }
@@ -3646,19 +3702,21 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Providers"
-          },
-          "optional": true
+            "name": "OpenAI · ChatGPT",
+            "selector": "details[data-prov-acc=\"openai\"] > summary"
+          }
         },
         {
           "do": "settle",
-          "seconds": 1.2
+          "seconds": 1
         },
         {
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Which plan do I need? Open the guide"
+            "name": "(by selector) OpenAI plan guide",
+            "exact": true,
+            "selector": "[data-guide=\"openai\"]"
           }
         },
         {
@@ -3669,10 +3727,10 @@
       "still_at": "end",
       "annotate": {
         "box": [
-          720,
-          60,
-          700,
-          800
+          668,
+          46,
+          768,
+          818
         ],
         "caption": "Provider setup guide opens in the Preview panel (data-guide)"
       }
@@ -3719,19 +3777,21 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Providers"
-          },
-          "optional": true
+            "name": "Google · Antigravity (AI Pro / Ultra)",
+            "selector": "details[data-prov-acc=\"antigravity-cli\"] > summary"
+          }
         },
         {
           "do": "settle",
-          "seconds": 1.2
+          "seconds": 1
         },
         {
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Sign in with Antigravity CLI"
+            "name": "(by selector) Antigravity sign-in",
+            "exact": true,
+            "selector": "[data-prov-acc=\"antigravity-cli\"] [data-oauth]"
           }
         },
         {
@@ -4003,17 +4063,6 @@
         {
           "do": "settle",
           "seconds": 6
-        },
-        {
-          "do": "hover",
-          "target": {
-            "role": "button",
-            "name": "Refresh providers"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1
         }
       ],
       "still_at": "end",
@@ -4037,7 +4086,7 @@
           "role": "button",
           "name": "Refresh providers"
         },
-        "caption": "Refresh providers re-reads providers; Pick another model opens the picker"
+        "caption": "No response card: Refresh providers (boxed) re-reads providers; Pick another model"
       }
     },
     {
@@ -4749,6 +4798,14 @@
           "do": "click",
           "target": {
             "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
             "name": "Close settings",
             "exact": true
           }
@@ -4810,7 +4867,7 @@
           }
         },
         {
-          "after_step": 19,
+          "after_step": 20,
           "name": "segment",
           "annotate": {
             "target": {
@@ -4908,6 +4965,14 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
         },
         {
           "do": "click",
@@ -5080,6 +5145,14 @@
           "do": "click",
           "target": {
             "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
             "name": "Close settings",
             "exact": true
           }
@@ -5096,7 +5169,7 @@
       "still_at": "end",
       "stills": [
         {
-          "after_step": 25,
+          "after_step": 26,
           "name": "held",
           "annotate": {
             "target": {
@@ -5109,7 +5182,7 @@
           }
         },
         {
-          "after_step": 27,
+          "after_step": 28,
           "name": "stopped",
           "annotate": {
             "target": {
@@ -5122,7 +5195,7 @@
           }
         },
         {
-          "after_step": 31,
+          "after_step": 32,
           "name": "second-held",
           "annotate": {
             "target": {
@@ -5217,6 +5290,14 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
         },
         {
           "do": "click",
@@ -5335,6 +5416,14 @@
           "do": "click",
           "target": {
             "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
             "name": "Close settings",
             "exact": true
           }
@@ -5371,7 +5460,7 @@
       "still_at": "end",
       "stills": [
         {
-          "after_step": 33,
+          "after_step": 35,
           "name": "badge",
           "annotate": {
             "target": {
@@ -5383,7 +5472,7 @@
           }
         },
         {
-          "after_step": 35,
+          "after_step": 37,
           "name": "held-list",
           "annotate": {
             "target": {
