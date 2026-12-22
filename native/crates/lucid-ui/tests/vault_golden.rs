@@ -6,8 +6,7 @@
 //! (`desktop/renderer/vault_settings_view.ts`) via `export_vault_view.ts`, and the Rust port must
 //! give the same output.
 //!
-//! The fixture is one flat array of strings/nulls per line, so a tiny parser reads it
-//! (lucid-ui has no `serde_json`).
+//! The fixture is an array of cases, each a flat array of strings or nulls.
 
 use lucid_ui::areas::vault::view::{
     VaultMeta, kind_label, parse_vault_list, passphrase_strength, short_date, source_label,
@@ -16,61 +15,8 @@ use lucid_ui::areas::vault::view::{
 
 const FIXTURE: &str = include_str!("../../../fixtures/lucid-ui/vault/vault_view.json");
 
-/// Parses one fixture line: a JSON array of strings or nulls.
-fn parse_line(line: &str) -> Vec<Option<String>> {
-    let line = line.trim().trim_end_matches(',');
-    let inner = line
-        .strip_prefix('[')
-        .and_then(|l| l.strip_suffix(']'))
-        .expect("array line");
-    let mut out = Vec::new();
-    let mut it = inner.chars().peekable();
-    loop {
-        match it.peek() {
-            None => break,
-            Some(',') => {
-                it.next();
-            }
-            Some('n') => {
-                for want in "null".chars() {
-                    assert_eq!(it.next(), Some(want), "bad null literal in {line}");
-                }
-                out.push(None);
-            }
-            Some('"') => {
-                it.next();
-                let mut units: Vec<u16> = Vec::new();
-                loop {
-                    let c = it.next().expect("unterminated string");
-                    match c {
-                        '"' => break,
-                        '\\' => match it.next().expect("escape") {
-                            'u' => {
-                                let hex: String = (0..4).map(|_| it.next().expect("hex")).collect();
-                                units.push(u16::from_str_radix(&hex, 16).expect("hex"));
-                            }
-                            'n' => units.push(b'\n'.into()),
-                            't' => units.push(b'\t'.into()),
-                            'r' => units.push(b'\r'.into()),
-                            other => units.extend(other.encode_utf16(&mut [0; 2]).iter()),
-                        },
-                        other => units.extend(other.encode_utf16(&mut [0; 2]).iter()),
-                    }
-                }
-                out.push(Some(String::from_utf16(&units).expect("utf16")));
-            }
-            Some(c) => panic!("unexpected {c:?} in {line}"),
-        }
-    }
-    out
-}
-
 fn cases() -> Vec<Vec<Option<String>>> {
-    FIXTURE
-        .lines()
-        .filter(|l| l.starts_with('[') && l.len() > 2)
-        .map(parse_line)
-        .collect()
+    serde_json::from_str(FIXTURE).expect("fixture is an array of string/null arrays")
 }
 
 fn s(c: Option<&String>) -> &str {

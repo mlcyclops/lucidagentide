@@ -24,13 +24,13 @@ use lucid_ui_kit::widgets::{
 };
 
 use super::super::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineError};
-use super::json::{self, Value};
 use super::view::{
     EMPTY, UNREADABLE_LIST, VaultList, VaultMeta, backup_desc, civil, dates_line, kind_label,
     last4_badge, list_from, load_error, passphrase_strength, remove_desc, restore_summary,
     rotate_error_desc, rotated_desc, section_sub, source_label, status_note, strength_line,
     where_used,
 };
+use serde_json::{Value, json};
 
 /// Larger than any real backup; the engine enforces its own cap too.
 const MAX_BACKUP_BYTES: u64 = 16 * 1024 * 1024;
@@ -73,13 +73,23 @@ fn api_result(r: Result<String, EngineError>) -> ApiResult {
         Err(EngineError::NotStarted) => Err(UNREACHABLE.into()),
         Err(EngineError::Failed(why)) => Err(why),
         Ok(body) => {
-            let v = json::parse(&body).ok_or_else(|| UNREADABLE_REPLY.to_owned())?;
+            let mut v: Value =
+                serde_json::from_str(&body).map_err(|_| UNREADABLE_REPLY.to_owned())?;
             match (v.get("ok"), v.get("data")) {
-                (Some(Value::Bool(true)), Some(d)) => Ok(d.clone()),
-                _ => Err(v.str_at("error").unwrap_or(UNREADABLE_REPLY).to_owned()),
+                (Some(Value::Bool(true)), Some(_)) => Ok(v["data"].take()),
+                _ => Err(str_at(&v, "error").unwrap_or(UNREADABLE_REPLY).to_owned()),
             }
         }
     }
+}
+
+fn str_at<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str)
+}
+
+/// A finite number member, as `typeof x === "number"` on parsed JSON.
+fn num_at(v: &Value, k: &str) -> Option<f64> {
+    v.get(k).and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
 /// Overwrite a buffer that held a typed value, then leave it empty.
@@ -262,7 +272,7 @@ impl VaultArea {
                             actx.toast(danger("Nothing restored", e, 6000.0));
                         }
                         Ok(d) => {
-                            let n = |k: &str| d.num_at(k).unwrap_or(0.0);
+                            let n = |k: &str| num_at(&d, k).unwrap_or(0.0);
                             let summary = restore_summary(n("added"), n("updated"), n("skipped"));
                             actx.toast(
                                 ToastOpts::new("Vault restored", summary.clone())
@@ -312,7 +322,7 @@ impl VaultArea {
                 if current.is_some() {
                     self.close_rotate();
                 }
-                let last4 = d.str_at("last4").unwrap_or("");
+                let last4 = str_at(&d, "last4").unwrap_or("");
                 actx.toast(
                     ToastOpts::new("Secret rotated", rotated_desc(last4))
                         .tone(ToastTone::Ok)
@@ -329,7 +339,7 @@ impl VaultArea {
             Err(e) => return actx.toast(danger("Backup not made", e, 5200.0)),
             Ok(d) => d,
         };
-        let file = d.str_at("file").unwrap_or("");
+        let file = str_at(&d, "file").unwrap_or("");
         if file.is_empty() {
             return actx.toast(danger(
                 "Backup not made",
@@ -337,8 +347,8 @@ impl VaultArea {
                 5200.0,
             ));
         }
-        let filename = d.str_at("filename").unwrap_or("lucid-vault.lucidvault");
-        let count = d.num_at("count").unwrap_or(0.0);
+        let filename = str_at(&d, "filename").unwrap_or("lucid-vault.lucidvault");
+        let count = num_at(&d, "count").unwrap_or(0.0);
         let target = if self.bk_path.trim().is_empty() {
             home().map(|h| h.join(filename))
         } else {
@@ -384,11 +394,7 @@ impl VaultArea {
             );
             return;
         }
-        let body = format!(
-            "{{\"ref\":{},\"value\":{}}}",
-            json::quote(&rot.reference),
-            json::quote(&rot.value)
-        );
+        let body = json!({ "ref": rot.reference, "value": rot.value }).to_string();
         wipe(&mut rot.value);
         rot.busy = true;
         let reference = rot.reference.clone();
@@ -415,7 +421,7 @@ impl VaultArea {
             ));
         }
         self.bk_busy = true;
-        let body = format!("{{\"passphrase\":{}}}", json::quote(&self.bk_pass));
+        let body = json!({ "passphrase": self.bk_pass }).to_string();
         self.send(
             ectx,
             actx.engine(),
@@ -464,11 +470,7 @@ impl VaultArea {
                 return actx.toast(danger("Nothing restored", e.to_string(), 6000.0));
             }
         };
-        let body = format!(
-            "{{\"passphrase\":{},\"file\":{}}}",
-            json::quote(&self.rs_pass),
-            json::quote(&text)
-        );
+        let body = json!({ "passphrase": self.rs_pass, "file": text }).to_string();
         wipe(&mut self.rs_pass);
         self.rs_busy = true;
         self.send(
@@ -605,7 +607,7 @@ impl VaultArea {
         match confirm {
             Some(true) => {
                 if let Some(reference) = self.confirm_remove.take() {
-                    let body = format!("{{\"ref\":{}}}", json::quote(&reference));
+                    let body = json!({ "ref": reference }).to_string();
                     self.send(
                         ectx,
                         actx.engine(),

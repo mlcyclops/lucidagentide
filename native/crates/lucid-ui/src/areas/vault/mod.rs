@@ -5,7 +5,6 @@
 //! [`view`] is the pure layer (list shape, parser, texts); [`VaultArea`] draws the card.
 
 mod card;
-mod json;
 pub mod view;
 
 pub use card::VaultArea;
