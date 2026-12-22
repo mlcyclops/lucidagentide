@@ -8,6 +8,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { cases as acp_client_caps } from "./cases_acp_client_caps.ts";
+import { cases as claude_releases } from "./cases_claude_releases.ts";
 import { cases as engine_launch } from "./cases_engine_launch.ts";
 import { cases as lane_review_model } from "./cases_lane_review_model.ts";
 import { cases as local_providers } from "./cases_local_providers.ts";
@@ -17,6 +18,7 @@ import { cases as model_roles } from "./cases_model_roles.ts";
 
 const fixture = {
   acp_client_caps: acp_client_caps(),
+  claude_releases: claude_releases(),
   engine_launch: engine_launch(),
   lane_review_model: lane_review_model(),
   local_providers: local_providers(),

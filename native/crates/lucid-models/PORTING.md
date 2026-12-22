@@ -1,19 +1,21 @@
 # lucid-models porting notes
 
-Rust port of seven `desktop/*.ts` modules: acp_client_caps, engine_launch, lane_review_model, local_providers,
-market_config, model_pricing, model_roles. Library only, no async. Regenerate the differential fixture from the repo root
-with `bun native/crates/lucid-models/diff/gen.ts` (deterministic). Checks: `from native/: cargo fmt -p lucid-models --check && cargo clippy -p lucid-models --all-targets -- -D warnings && cargo test -p lucid-models`, then regenerate and `git diff --exit-code tests/fixtures`.
+Rust port of eight `desktop/*.ts` modules: acp_client_caps, claude_releases, engine_launch, lane_review_model,
+local_providers, market_config, model_pricing, model_roles. Library only, no async. Regenerate the differential fixture
+from the repo root with `bun native/crates/lucid-models/diff/gen.ts` (deterministic; on Linux or macOS, because
+engine_launch records POSIX paths). Checks: `from native/: cargo fmt -p lucid-models --check && cargo clippy -p lucid-models --all-targets -- -D warnings && cargo test -p lucid-models`, then regenerate and `git diff --exit-code tests/fixtures`.
 
 ## Source modules
 
 | module | TS path | git hash-object |
 | --- | --- | --- |
 | acp_client_caps | desktop/acp_client_caps.ts | a60a041918731bb77622e484ddc8b0f6f1725900 |
+| claude_releases | desktop/claude_releases.ts | c2aa64c60769515a59244ed67336529073de8376 |
 | engine_launch | desktop/engine_launch.ts | 3a1b80b4a90c66b7b2c8ed0ccf782ab7fd2a56b5 |
 | lane_review_model | desktop/lane_review_model.ts | ede07831f0dd6625ed2c2ae408b536fc1360064f |
 | local_providers | desktop/local_providers.ts | 1271580cd255df187969cc05b1ab5485d4a72dfc |
 | market_config | desktop/market_config.ts | 457fb82ae3f7b080039805259279da5b2135450e |
-| model_pricing | desktop/model_pricing.ts | 0487b09e18845332e4b2fe2b023ede751c058b8f |
+| model_pricing | desktop/model_pricing.ts | 501365dd552a9a11d0a6ed6d554956c353da8504 |
 | model_roles | desktop/model_roles.ts | 120ca9607ba63b77e48d41ce25142f908ba669ff |
 
 ## Dependencies
@@ -55,6 +57,7 @@ JS string semantics the TS relies on: `trim` (strips U+FEFF, not U+0085, unlike 
 - acp_client_caps tests that read acp_backend.ts and fleet_lanes.ts source text (5 cases).
 - model_roles tests needing omp `Settings.loadReadOnly` and `resolveRoleChain` (3 tests); the overlay YAML is pinned by characterization tests instead.
 - lane_review_model: nothing skipped.
+- claude_releases: cmpClaudeVersion, newestAtOrBelow and claudeVersionLabel. Outside the module only the picker's hover card uses them, and it is not ported yet. claude_releases.test.ts is covered by the differential cases; its two ctxWindow tests belong to tools/session_metrics.ts.
 
 ## Differential coverage
 
@@ -63,11 +66,12 @@ Fixture: `tests/fixtures/differential.json`, cases in `diff/cases_<module>.ts` k
 | module | fn: cases |
 | --- | --- |
 | acp_client_caps | acp_interactive_client_caps 1, advertises_elicitation_form 39 |
+| claude_releases | parse_claude_version 52, claude_release_for 52 |
 | engine_launch | engine_exe_name 11, engine_desktop_dir 16, resolve_engine_spawn 14 |
 | lane_review_model | unquote_git_path 25, parse_unified_diff 33, added_file_diff 12, select_in_hunk 29, range_label 13, note_location 13, first_line 13, find_rows 17, quote_row 18 |
 | local_providers | sanitizeModelCompat 13, slugify 15, newLocalProviderId 14, providerModelsUrl 54, parseDiscoveredModels 17, hostFromBaseUrl 54, scanForInlineSecret 20, validateLocalProvider 27, baseUrlOrigin 54, localProviderOwnVaultRef 10, vaultBindingReasons 17, HostConfirmRequired 10, providerRunnable 12, toOmpProviderEntry 13, toOmpConfigOverlay 23, providerEnvVar 11, discoveryHeaders 12, toOmpRuntimeOverlay 20, egressProposal 12 |
 | market_config | market_boot_config 33 |
-| model_pricing | list_price 176, price_for 20, assumed_cache_rate 13 |
+| model_pricing | list_price 186, price_for 20, assumed_cache_rate 13 |
 | model_roles | heavy_role_model 23, model_roles_overlay_yaml 14 |
 
 Not differentially checkable: `write_model_roles_overlay` (file write, covered by temp-dir tests), the constants and the `HostConfirmRequired` Display only via its fixture entry, `acp_interactive_client_caps` (nullary, one case), and anything with lone surrogates (JSON cannot carry them).
@@ -81,7 +85,7 @@ Fixture regen: `bun native/crates/lucid-models/diff/gen.ts` from the repo root (
 Differential cases live in `diff/cases_<module>.ts`, keyed by the RUST fn name (snake_case). Runners: `tests/differential/<module>.rs`.
 Case counts: acp_interactive_client_caps 1 (nullary constant, one case is all there is), advertises_elicitation_form 39,
 engine_exe_name 11, engine_desktop_dir 16, resolve_engine_spawn 14, market_boot_config 33, heavy_role_model 23,
-model_roles_overlay_yaml 14, list_price 176, price_for 20, assumed_cache_rate 13. Generation is deterministic (two runs, byte-identical).
+model_roles_overlay_yaml 14, list_price 186, price_for 20, assumed_cache_rate 13. Generation is deterministic (two runs, byte-identical).
 
 ## acp_client_caps (desktop/acp_client_caps.ts a60a041918731bb77622e484ddc8b0f6f1725900)
 
@@ -144,7 +148,7 @@ allow_list_is_asked_only_about_argon_and_only_after_the_other_checks, overlay_wi
 overlay_with_argon_is_exact, overlay_quotes_with_json_stringify_escapes, write_overlay_writes_the_yaml_and_truncates_an_older_file
 (temp dir), write_overlay_into_a_missing_dir_errors (temp dir). write_model_roles_overlay is not in the differential (file write).
 
-## model_pricing (desktop/model_pricing.ts 0487b09e18845332e4b2fe2b023ede751c058b8f)
+## model_pricing (desktop/model_pricing.ts 501365dd552a9a11d0a6ed6d554956c353da8504)
 
 | TS test | Rust test | note |
 | --- | --- | --- |
@@ -160,6 +164,8 @@ overlay_with_argon_is_exact, overlay_quotes_with_json_stringify_escapes, write_o
 | Haiku 5.5 (P-MODEL.7) carries its cataloged $0.10/$0.50 ... | ts_model_pricing_haiku_5_5_p_model_7_carries_its_cataloged_0_10_0_50_on_both | |
 | GPT-6.3 and 6.2 Astra (P-MODEL.12) carry their cataloged $8/$40 ... | ts_model_pricing_gpt_6_3_and_6_2_astra_p_model_12_carry_their_cataloged_8_40 | |
 | Sonnet 5.5 (P-MODEL.6) carries its cataloged $2/$10 ... | ts_model_pricing_sonnet_5_5_p_model_6_carries_its_cataloged_2_10_on_every | |
+| Opus 5.6 and Sonnet 5.6 (P-MODEL.13) keep the 5.5 rates ... | ts_model_pricing_opus_5_6_and_sonnet_5_6_p_model_13_keep_the_5_5_rates_on | |
+| a Claude release newer than the table is estimated at its own line's newest row ... | ts_model_pricing_a_claude_release_newer_than_the_table_is_estimated_at_its | |
 | omp's on-device apple provider has no API bill ... | ts_model_pricing_omp_s_on_device_apple_provider_has_no_api_bill_so_it_lists | |
 | Fable / Mythos are priced at the frontier rate ... | ts_model_pricing_fable_mythos_are_priced_at_the_frontier_rate_not_the_sonnet | |
 | Fable / Mythos 5.2 (P-MODEL.10) carry their cataloged $8/$40 ... | ts_model_pricing_fable_mythos_5_2_p_model_10_carry_their_cataloged_8_40_on | |
@@ -200,7 +206,9 @@ assumed_cache_rate_bounds_are_inclusive. Differential list_price covers every TA
 - write_model_roles_overlay: opens with "w" (truncate); a missing parent dir is an error and creates nothing.
 - list_price: lowercase first (full Unicode: U+212A KELVIN -> "k" so "HAI\u{212a}U" is Haiku; U+0130 -> "i\u{307}"),
   then strip ":batch" recursively (":batch:batch" quarters, ":batch" alone is default/2, trailing space defeats it).
-- list_price regex semantics: `\b` and `\d` are ASCII-only (é is a non-word char, so "claude-haiku-5-5é" is Haiku 5.5;
+- parse_claude_version: `(?!\d)` is not in the regex crate, so digit runs are captured whole and one over two digits is no
+  version ("claude-opus-5-20260101" is Opus 5, "claude-opus-555" is nothing). What follows the digits does not matter.
+- list_price regex semantics: `\b` and `\d` are ASCII-only (é is a non-word char, so "grok-4.7é" is Grok 4.7;
   Arabic-Indic digits never match \d). Markers are unanchored substrings (`boss` -> oss, `foo3`/`photo4k` -> o3/o4 row,
   `gemini-4-argonaut` -> Argon). First match wins: `\bpro\b` precedes the GPT/Gemini rows, so "gemini-4-argon-pro",
   "gpt-6.2-astra-pro", "ergo-1.0-pro", "o3-pro" all price at 1.25/10; `apple/` beats `nano`.

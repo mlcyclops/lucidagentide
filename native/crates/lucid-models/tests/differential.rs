@@ -7,6 +7,8 @@ use serde_json::Value;
 
 #[path = "differential/acp_client_caps.rs"]
 mod acp_client_caps;
+#[path = "differential/claude_releases.rs"]
+mod claude_releases;
 #[path = "differential/engine_launch.rs"]
 mod engine_launch;
 #[path = "differential/lane_review_model.rs"]
@@ -34,6 +36,11 @@ fn fixture() -> Value {
 #[test]
 fn diff_acp_client_caps() {
     acp_client_caps::run(&fixture()["acp_client_caps"]);
+}
+
+#[test]
+fn diff_claude_releases() {
+    claude_releases::run(&fixture()["claude_releases"]);
 }
 
 #[test]
