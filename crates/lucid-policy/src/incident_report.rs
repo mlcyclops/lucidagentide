@@ -180,6 +180,8 @@ pub struct Incident {
     pub issue_body: String,
 }
 
+const KV_RULE: &str = "KV_RULE";
+
 fn rules() -> &'static Vec<(Regex, &'static str)> {
     static R: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     R.get_or_init(|| {
@@ -194,8 +196,8 @@ fn rules() -> &'static Vec<(Regex, &'static str)> {
             ("AIza[A-Za-z0-9_-]{20,}".into(), "AIza<redacted>"),
             ("eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]+".into(), "<redacted-jwt>"),
             (
-                format!("(\"?(?i-u:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|client[_-]?secret|authorization)\"?[{ws}]*[:=][{ws}]*)[\"']?[^\"'{ws},;}}\\]]{{8,}}"),
-                "${1}<redacted>",
+                format!("(\"?(?i-u:api[_-]?key|apikey|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|client[_-]?secret|authorization)\"?[{ws}]*[:=][{ws}]*)[\"']?([^\"'{ws},;}}\\]]+)"),
+                KV_RULE,
             ),
             ("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}".into(), "<redacted-email>"),
             ("(?-u:\\b)[0-9a-fA-F]{40,}(?-u:\\b)".into(), "<hex>"),
@@ -245,7 +247,20 @@ pub fn redact(text: &str, home: Option<&str>) -> String {
         }
     }
     for (re, rep) in rules() {
-        out = re.replace_all(&out, *rep).into_owned();
+        out = if *rep == KV_RULE {
+            // JS counts `{8,}` in UTF-16 units; the regex crate counts scalars. Match the run
+            // with `+` and apply the 8-unit minimum here (a short run can hide no inner match).
+            re.replace_all(&out, |c: &regex::Captures| {
+                if utf16_len(&c[2]) >= 8 {
+                    format!("{}<redacted>", &c[1])
+                } else {
+                    c[0].to_string()
+                }
+            })
+            .into_owned()
+        } else {
+            re.replace_all(&out, *rep).into_owned()
+        };
     }
     out
 }

@@ -436,26 +436,121 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&o).into_owned()
 }
 
+/// Combining marks (general category M, common blocks): a label may not start with one.
+fn is_combining(c: char) -> bool {
+    matches!(c as u32, 0x300..=0x36f | 0x483..=0x489 | 0x591..=0x5bd | 0x610..=0x61a | 0x64b..=0x65f | 0x900..=0x903 | 0x93a..=0x94f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x20d0..=0x20ff | 0x3099..=0x309a | 0xfe00..=0xfe0f | 0xfe20..=0xfe2f)
+}
+
+/// Code points UTS46 (non-transitional, as WHATWG URL) disallows in a label.
+fn disallowed_label_cp(c: char) -> bool {
+    let u = c as u32;
+    c == '\u{fffd}'
+        || c.is_control()
+        || matches!(u, 0x200c | 0x200d | 0x200e | 0x200f | 0x202a..=0x202e | 0x2060..=0x206f | 0xfeff | 0xe000..=0xf8ff | 0xfff0..=0xfffb | 0xfffe | 0xffff)
+        || (u & 0xfffe) == 0xfffe
+        || u >= 0xf0000
+        || (0xfdd0..=0xfdef).contains(&u)
+}
+
+/// RFC 3492 decode; None on any malformed or overflowing input.
+fn punycode_decode(input: &str) -> Option<Vec<char>> {
+    const BASE: u32 = 36;
+    let (basic, ext) = match input.rfind('-') {
+        Some(i) => (&input[..i], &input[i + 1..]),
+        None => ("", input),
+    };
+    if !basic.is_ascii() {
+        return None;
+    }
+    let mut out: Vec<char> = basic.chars().collect();
+    let (mut n, mut i, mut bias) = (128u32, 0u32, 72u32);
+    let mut it = ext.bytes().peekable();
+    while it.peek().is_some() {
+        let oldi = i;
+        let mut w = 1u32;
+        let mut k = BASE;
+        loop {
+            let d = match it.next()? {
+                b @ b'a'..=b'z' => (b - b'a') as u32,
+                b @ b'A'..=b'Z' => (b - b'A') as u32,
+                b @ b'0'..=b'9' => (b - b'0') as u32 + 26,
+                _ => return None,
+            };
+            i = i.checked_add(d.checked_mul(w)?)?;
+            let t = if k <= bias {
+                1
+            } else if k >= bias + 26 {
+                26
+            } else {
+                k - bias
+            };
+            if d < t {
+                break;
+            }
+            w = w.checked_mul(BASE - t)?;
+            k += BASE;
+        }
+        let len = out.len() as u32 + 1;
+        let mut d = if oldi == 0 {
+            (i - oldi) / 700
+        } else {
+            (i - oldi) / 2
+        };
+        d += d / len;
+        let mut k2 = 0;
+        while d > 455 {
+            d /= BASE - 1;
+            k2 += BASE;
+        }
+        bias = k2 + (BASE * d) / (d + 38);
+        n = n.checked_add(i / len)?;
+        i %= len;
+        out.insert(i as usize, char::from_u32(n)?);
+        i += 1;
+    }
+    Some(out)
+}
+
+/// An ASCII `xn--` label must be valid punycode that decodes to a non-ASCII, allowed label.
+fn valid_ace_label(l: &str) -> bool {
+    let Some(rest) = l.strip_prefix("xn--") else {
+        return true;
+    };
+    match punycode_decode(rest) {
+        Some(d) => {
+            !d.is_empty()
+                && !d.iter().all(char::is_ascii)
+                && !d.iter().copied().any(disallowed_label_cp)
+                && !is_combining(d[0])
+        }
+        None => false,
+    }
+}
+
 fn domain_to_ascii(s: &str) -> Option<String> {
     let lower = s.to_lowercase();
     if lower.is_empty() {
         return None;
     }
-    let labels: Vec<String> = lower
-        .split(['.', '\u{3002}', '\u{ff0e}', '\u{ff61}'])
-        .map(|l| {
-            if l.is_ascii() {
-                l.to_string()
-            } else {
-                format!("xn--{}", punycode(l))
+    let mut labels: Vec<String> = Vec::new();
+    for l in lower.split(['.', '\u{3002}', '\u{ff0e}', '\u{ff61}']) {
+        if l.is_ascii() {
+            if !valid_ace_label(l) {
+                return None;
             }
-        })
-        .collect();
+            labels.push(l.to_string());
+        } else {
+            if l.chars().any(disallowed_label_cp) || l.chars().next().is_some_and(is_combining) {
+                return None;
+            }
+            labels.push(format!("xn--{}", punycode(l)?));
+        }
+    }
     let out = labels.join(".");
     (!out.is_empty()).then_some(out)
 }
 
-fn punycode(input: &str) -> String {
+fn punycode(input: &str) -> Option<String> {
     const BASE: u32 = 36;
     let cps: Vec<u32> = input.chars().map(|c| c as u32).collect();
     let mut out: String = input.chars().filter(|c| c.is_ascii()).collect();
@@ -474,7 +569,7 @@ fn punycode(input: &str) -> String {
     };
     while (h as usize) < cps.len() {
         let m = *cps.iter().filter(|c| **c >= n).min().unwrap();
-        delta += (m - n) * (h + 1);
+        delta = delta.checked_add((m - n).checked_mul(h + 1)?)?;
         n = m;
         for &c in &cps {
             if c < n {
@@ -512,10 +607,10 @@ fn punycode(input: &str) -> String {
                 h += 1;
             }
         }
-        delta += 1;
+        delta = delta.checked_add(1)?;
         n += 1;
     }
-    out
+    Some(out)
 }
 
 fn ipv4_number(s: &str) -> Option<u64> {

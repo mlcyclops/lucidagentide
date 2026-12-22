@@ -200,3 +200,29 @@ impl Json {
 pub(crate) fn math_random() -> f64 {
     (RandomState::new().build_hasher().finish() >> 11) as f64 / (1u64 << 53) as f64
 }
+
+/// Write `bytes` to `path` created with mode 0600 (unix) so no world-readable window exists;
+/// an existing file is tightened too.
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        o.mode(0o600);
+        let mut f = o.open(path)?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        f.write_all(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        o.open(path)?.write_all(bytes)
+    }
+}
+
+/// OS home directory (`std::env::home_dir`: HOME on unix with passwd fallback, USERPROFILE on
+/// Windows, as node's `os.homedir()`); None when unknown or empty.
+pub(crate) fn os_home_dir() -> Option<std::path::PathBuf> {
+    std::env::home_dir().filter(|p| !p.as_os_str().is_empty())
+}

@@ -306,7 +306,8 @@ pub fn expand_policy_path(
     if out == "~" || out.starts_with("~\\") || out.starts_with("~/") {
         out = format!("{home}{}", &out[1..]);
     }
-    Some(bs_trim(&out))
+    let t = bs_trim(&out);
+    if t.is_empty() { None } else { Some(t) }
 }
 
 #[derive(Debug, Clone, PartialEq)]

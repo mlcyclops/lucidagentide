@@ -211,11 +211,13 @@ pub fn whitelist_match<'a>(
 ) -> Option<&'a WhitelistEntry> {
     let host = normalize_host(target).filter(|h| !h.is_empty())?;
     let entries = &store?.entries;
+    // TS: `ctx.project ? normProject(..) : null`, then `!proj`: empty after normalizing is none.
     let proj = ctx
         .project
         .as_deref()
         .filter(|p| !p.is_empty())
-        .map(norm_project);
+        .map(norm_project)
+        .filter(|p| !p.is_empty());
     for e in entries {
         match e.scope {
             TrustScope::Project => {
@@ -417,11 +419,10 @@ pub fn remove_entry(store: &WhitelistStore, id: &str) -> WhitelistStore {
 
 // ---- thin persistence -------------------------------------------------------------------------
 
-/// `~/.omp/lucid-whitelist.json` (HOME, else USERPROFILE).
+/// `~/.omp/lucid-whitelist.json` (OS home dir, as node `homedir()`).
 pub fn default_whitelist_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(
-        PathBuf::from(home)
+        crate::jsutil::os_home_dir()?
             .join(".omp")
             .join("lucid-whitelist.json"),
     )
@@ -499,12 +500,5 @@ pub fn save_whitelist(path: &Path, store: &WhitelistStore) {
             .collect(),
         posture: store.posture,
     };
-    if std::fs::write(path, store_json(&clean).pretty()).is_err() {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
+    let _ = crate::jsutil::write_private(path, store_json(&clean).pretty().as_bytes());
 }
