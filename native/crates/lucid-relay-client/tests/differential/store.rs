@@ -122,6 +122,7 @@ fn mask(v: &Value) -> Value {
 
 fn crl_from(v: &Value) -> Crl {
     Crl {
+        extra: serde_json::Map::new(),
         version: v["version"].as_u64().expect("crl.version"),
         serials: v["serials"]
             .as_array()
@@ -135,6 +136,7 @@ fn crl_from(v: &Value) -> Crl {
 
 fn remote_from(v: &Value) -> RemotePolicy {
     RemotePolicy {
+        extra: serde_json::Map::new(),
         root: v["root"]
             .as_str()
             .expect("remote.root is a string")

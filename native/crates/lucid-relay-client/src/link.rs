@@ -23,8 +23,8 @@ impl fmt::Display for LinkError {
 
 impl std::error::Error for LinkError {}
 
-/// A successfully parsed share link.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A successfully parsed share link. `Debug` hides the key and the write token.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ParsedShareLink {
     /// Room id (the part before the first `.`).
     pub room_id: String,
@@ -48,8 +48,8 @@ pub struct RelayBases {
     pub pwa_base: Option<String>,
 }
 
-/// Every link minted for one room by [`mint_room_links`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Every link minted for one room by [`mint_room_links`]. `Debug` hides the links (they carry the key).
+#[derive(Clone, PartialEq, Eq)]
 pub struct RoomLinks {
     /// Relay link carrying the key and the write token (can edit).
     pub full_link: String,
@@ -59,6 +59,22 @@ pub struct RoomLinks {
     pub browser_link: String,
     /// View-only browser or PWA link.
     pub browser_view_link: String,
+}
+
+impl std::fmt::Debug for ParsedShareLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ParsedShareLink")
+            .field("room_id", &self.room_id)
+            .field("can_write", &self.write_token.is_some())
+            .field("relay", &self.relay)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RoomLinks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RoomLinks").finish_non_exhaustive()
+    }
 }
 
 fn b64url(bytes: &[u8]) -> String {

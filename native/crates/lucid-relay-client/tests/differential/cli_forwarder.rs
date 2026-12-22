@@ -23,6 +23,7 @@ fn scenario(s: &Value) -> Value {
     let root = temp_root();
     let root_str = root.to_str().expect("temp dir path is UTF-8").to_string();
     let resources = root.join("resources");
+    let exe = resources.join("repo").join("bin").join("lucid.exe");
     let local = root.join("local");
     if s["exe"].as_bool().expect("scenario.exe is a bool") {
         fs::create_dir_all(resources.join("repo").join("bin")).expect("create bin dir");
@@ -54,7 +55,14 @@ fn scenario(s: &Value) -> Value {
     let outcome = install_cli_forwarder(&local, &resources);
     let content = fs::read_to_string(&file)
         .ok()
-        .map(|t| t.replace(&root_str, "<ROOT>"));
+        // The fixture was recorded with POSIX separators; Path::join writes `\` on Windows.
+        .map(|t| {
+            t.replace(
+                exe.to_str().expect("exe path is UTF-8"),
+                "<ROOT>/resources/repo/bin/lucid.exe",
+            )
+            .replace(&root_str, "<ROOT>")
+        });
     let _ = fs::remove_dir_all(&root);
     json!({ "outcome": outcome.as_str(), "content": content })
 }

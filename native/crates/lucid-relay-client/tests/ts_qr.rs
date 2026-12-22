@@ -178,6 +178,51 @@ fn ts_qr_encodes_a_fixed_string_to_a_stable_matrix_fingerprint() {
         }
     }
     assert_eq!(size, 29);
-    assert_eq!(dark, 442);
-    assert_eq!(fp, 224_929_517);
+    assert_eq!(dark, 447);
+    assert_eq!(fp, 1_607_498_438);
+}
+
+/// Reads a version-1 symbol the way ISO/IEC 18004 orders it: column pairs from the right, stepping
+/// over the timing column, alternating up and down.
+#[test]
+fn ts_qr_codewords_follow_the_standard_column_order() {
+    let qr = encode_qr("hello").unwrap();
+    assert_eq!(qr.size, 21);
+    let function = |r: usize, c: usize| {
+        r == 6 || c == 6 || (r <= 8 && (c <= 8 || c >= 13)) || (r >= 13 && c <= 8)
+    };
+    let readable = (0..8).any(|mask| {
+        let mut bits = Vec::new();
+        for (n, right) in [20usize, 18, 16, 14, 12, 10, 8, 5, 3, 1]
+            .into_iter()
+            .enumerate()
+        {
+            for v in 0..21 {
+                let r = if n % 2 == 0 { 20 - v } else { v };
+                for c in [right, right - 1] {
+                    if !function(r, c) {
+                        let flip = match mask {
+                            0 => (r + c) % 2 == 0,
+                            1 => r % 2 == 0,
+                            2 => c % 3 == 0,
+                            3 => (r + c) % 3 == 0,
+                            4 => (r / 2 + c / 3) % 2 == 0,
+                            5 => (r * c) % 2 + (r * c) % 3 == 0,
+                            6 => ((r * c) % 2 + (r * c) % 3) % 2 == 0,
+                            _ => ((r + c) % 2 + (r * c) % 3) % 2 == 0,
+                        };
+                        bits.push(u8::from(qr.modules[r][c] != flip));
+                    }
+                }
+            }
+        }
+        let words: Vec<u8> = bits
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| b.iter().fold(0, |a, x| (a << 1) | x))
+            .collect();
+        words.len() == 26 && words[0] >> 4 == 4 && rs_encode(&words[..16], 10) == words[16..]
+    });
+    assert!(readable, "no mask yields a valid version-1 codeword stream");
 }

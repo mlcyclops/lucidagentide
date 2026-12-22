@@ -46,7 +46,7 @@ pub fn is_lane_count(n: i64) -> bool {
 }
 
 /// A certificate revocation list snapshot held for a remote pairing.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Crl {
     /// Monotonic CRL version; the held list only ever moves forward.
     pub version: u64,
@@ -54,10 +54,12 @@ pub struct Crl {
     pub serials: Vec<String>,
     /// The list's `nextUpdate` (seconds) when it carried one; once held, a list without it is never taken.
     pub next_update: Option<u64>,
+    /// Fields this build does not know, written back unchanged (the TS keeps the parsed object).
+    pub extra: Map<String, Value>,
 }
 
 /// The tiered remote policy a pairing's lanes run, set by the human at pairing time.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RemotePolicy {
     /// The owner root's P-256 public key, base64url SPKI DER; remote decisions are verified against it.
     pub root: String,
@@ -69,6 +71,8 @@ pub struct RemotePolicy {
     pub crl: Crl,
     /// Every remote allow must carry user-presence evidence (`presence: "required"`).
     pub presence_required: bool,
+    /// Fields this build does not know, written back unchanged (the TS keeps the parsed object).
+    pub extra: Map<String, Value>,
 }
 
 /// root `/^[A-Za-z0-9_-]{40,400}$/`, hours 1 to 24, CRL numbers safe integers.
@@ -203,20 +207,30 @@ fn remote_from_json(v: &Value) -> Option<RemotePolicy> {
             version: safe_uint(crl.get("version")?)?,
             serials,
             next_update,
+            extra: unknown(crl, &["version", "serials", "nextUpdate"]),
         },
         presence_required,
+        extra: unknown(o, &["root", "approvalHours", "offTask", "crl", "presence"]),
     };
     is_remote_policy(&policy).then_some(policy)
 }
 
+/// The entries of `o` whose keys are not in `known`.
+fn unknown(o: &Map<String, Value>, known: &[&str]) -> Map<String, Value> {
+    o.iter()
+        .filter(|(k, _)| !known.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 fn remote_to_json(r: &RemotePolicy) -> Value {
-    let mut crl = Map::new();
+    let mut crl = r.crl.extra.clone();
     crl.insert("version".into(), json!(r.crl.version));
     crl.insert("serials".into(), json!(r.crl.serials));
     if let Some(n) = r.crl.next_update {
         crl.insert("nextUpdate".into(), json!(n));
     }
-    let mut m = Map::new();
+    let mut m = r.extra.clone();
     m.insert("root".into(), json!(r.root));
     m.insert("approvalHours".into(), json!(r.approval_hours));
     m.insert("offTask".into(), json!(r.off_task));
@@ -280,11 +294,7 @@ fn pairing_from_json(v: &Value) -> Option<Pairing> {
         remote,
         max_lanes,
         spoke_node,
-        extra: obj
-            .iter()
-            .filter(|(k, _)| !PAIRING_KNOWN.contains(&k.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
+        extra: unknown(obj, &PAIRING_KNOWN),
     })
 }
 

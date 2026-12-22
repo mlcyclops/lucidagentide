@@ -1,10 +1,12 @@
 //! Every mutator surfaces a failed save, like TS #save (writeFileSync throws).
+#![cfg(unix)]
 use lucid_relay_client::store::{Crl, PairOptions, PairingStore, RemotePolicy};
 use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
 
 fn crl(version: u64) -> Crl {
     Crl {
+        extra: serde_json::Map::new(),
         version,
         serials: vec![],
         next_update: None,
@@ -29,6 +31,7 @@ fn char_every_mutator_returns_the_save_error() {
             "r",
             "/w",
             opts(Some(RemotePolicy {
+                extra: serde_json::Map::new(),
                 root: "A".repeat(43),
                 approval_hours: 2,
                 off_task: false,

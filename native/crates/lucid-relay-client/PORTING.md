@@ -16,7 +16,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/collab/link.ts` | `c32cd881b7ef8b52dbe15d82571955e219726fdb` | `src/link.rs` |
 | `desktop/collab/net_addrs.ts` | `dce507aed4cfaa0c0b754b80e529090f1b7b407e` | `src/net_addrs.rs` |
 | `desktop/collab/preview_snapshot.ts` | `4fb5cef9261db8818fae43fec2d7b3b517c9a5c6` | `src/preview_snapshot.rs` |
-| `desktop/collab/qr.ts` | `24c3028cc7a47a7b3e29481a0ec40afc9ca21649` | `src/qr.rs` |
+| `desktop/collab/qr.ts` | `663b269a095af483af74fc2a8f237cb9afa162cf` | `src/qr.rs` |
 | `desktop/collab/relay_auth.ts` | `832031acbd6883fc586f97bb4bac40472bb3ce55` | `src/relay_auth.rs` |
 | `desktop/collab/relay_presence.ts` | `3c74235b54e2a2cec869a2707b928ca617776ef4` | `src/relay_presence.rs` |
 | `desktop/collab/relay_token_cache.ts` | `33aee60ecbaedc4284bbdca8a4dde77e4e9b73bf` | `src/relay_token_cache.rs` |
@@ -57,7 +57,7 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
   "object"` and none of the claims read exist on them). JWK import follows WebCrypto: `kty` RSA, `alg` RS256 if present,
   `use` sig if present, `key_ops` must allow verify. `Number()` env parsing handles empty, `0x`/`0o`/`0b`, `Infinity`.
 - `store`: files are rewritten in the canonical key order. Save drops unknown top-level fields, which matches the
-  TS (it writes only `{pairings}`). Unknown per-pairing fields round-trip (`Pairing::extra`), written after the known
+  TS (it writes only `{pairings}`). Unknown fields on a pairing, on `remote` and on `remote.crl` round-trip (the `extra` maps), written with the known
   fields; the TS keeps its original key order instead. Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns
   `Err(<io message>)` where the TS `#save` throws; none swallows a failed save. I/O error texts are Rust's, not Node's.
 - `cli_forwarder`: file contents are read as lossy UTF-8, like `readFileSync(..., "utf8")`.

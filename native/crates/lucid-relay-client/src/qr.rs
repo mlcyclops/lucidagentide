@@ -289,14 +289,16 @@ fn place_modules(version: usize, stream: &[u8]) -> QrMatrix {
 
     let mut bit_index = 0usize;
     let total_bits = stream.len() * 8;
-    // `right` stays even (size is odd), so stepping by 2 lands on 0 and stops, as the TS loop does.
     let mut right = size - 1;
     while right >= 1 {
-        let col0 = if right == 6 { 5 } else { right };
+        // Hop over the timing column and keep pairing from there (3, then 1).
+        if right == 6 {
+            right = 5;
+        }
         for vert in 0..size {
             for j in 0..2 {
-                let col = col0 - j;
-                let upward = ((col0 + 1) & 2) == 0;
+                let col = right - j;
+                let upward = ((right + 1) & 2) == 0;
                 let row = if upward { size - 1 - vert } else { vert };
                 if !fixed[row][col] && bit_index < total_bits {
                     mods[row][col] = bit(u32::from(stream[bit_index >> 3]), 7 - (bit_index & 7));

@@ -35,8 +35,8 @@ pub enum AuthVerdict {
     },
 }
 
-/// A JWT split into its decoded parts, not yet verified.
-#[derive(Debug, Clone)]
+/// A JWT split into its decoded parts, not yet verified. `Debug` prints the header only.
+#[derive(Clone)]
 pub struct Jwt {
     /// Decoded JOSE header (`alg`, `kid`, ...).
     pub header: Map<String, Value>,
@@ -46,6 +46,14 @@ pub struct Jwt {
     pub signed_input: Vec<u8>,
     /// Raw signature bytes from the third segment.
     pub signature: Vec<u8>,
+}
+
+impl std::fmt::Debug for Jwt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Jwt")
+            .field("header", &self.header)
+            .finish_non_exhaustive()
+    }
 }
 
 const GOOGLE_SECURETOKEN_JWKS: &str =

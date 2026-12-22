@@ -16,8 +16,9 @@ pub fn system_clock() -> Clock {
     })
 }
 
-/// One outgoing HTTP request handed to a [`Fetch`] implementation.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// One outgoing HTTP request handed to a [`Fetch`] implementation. `Debug` prints header names
+/// only (`authorization` carries a bearer token) and no body.
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct HttpRequest {
     /// HTTP verb, uppercase (`GET`, `POST`, ...).
     pub method: String,
@@ -29,6 +30,18 @@ pub struct HttpRequest {
     pub body: Option<String>,
     /// Abort the request after this many milliseconds; `None` waits indefinitely.
     pub timeout_ms: Option<u64>,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&str> = self.headers.iter().map(|(k, _)| k.as_str()).collect();
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &names)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpRequest {

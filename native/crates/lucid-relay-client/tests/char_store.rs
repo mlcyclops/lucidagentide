@@ -38,10 +38,12 @@ const FAKE_HASH: &str = "$argon2id$v=19$m=65536,t=2,p=1$x$y";
 
 fn remote() -> RemotePolicy {
     RemotePolicy {
+        extra: serde_json::Map::new(),
         root: "A".repeat(43),
         approval_hours: 2,
         off_task: false,
         crl: Crl {
+            extra: serde_json::Map::new(),
             version: 2,
             serials: vec!["s".into()],
             next_update: None,
@@ -168,6 +170,7 @@ fn char_remote_policy_root_is_40_to_400_base64url_chars() {
     ] {
         assert_eq!(
             is_remote_policy(&RemotePolicy {
+                extra: serde_json::Map::new(),
                 root: root.clone(),
                 ..remote()
             }),
@@ -182,6 +185,7 @@ fn char_remote_policy_approval_hours_is_1_to_24() {
     for (h, ok) in [(0, false), (1, true), (24, true), (25, false)] {
         assert_eq!(
             is_remote_policy(&RemotePolicy {
+                extra: serde_json::Map::new(),
                 approval_hours: h,
                 ..remote()
             }),
@@ -195,7 +199,9 @@ fn char_remote_policy_approval_hours_is_1_to_24() {
 fn char_remote_policy_crl_numbers_are_safe_integers() {
     let max = (1u64 << 53) - 1;
     let with = |version: u64, next_update: Option<u64>| RemotePolicy {
+        extra: serde_json::Map::new(),
         crl: Crl {
+            extra: serde_json::Map::new(),
             version,
             serials: vec![],
             next_update,
@@ -299,6 +305,7 @@ fn char_open_accepts_every_optional_field_and_integral_floats() {
     assert_eq!(
         r.crl,
         Crl {
+            extra: serde_json::Map::new(),
             version: 3,
             serials: vec!["x".into()],
             next_update: Some(9)
@@ -328,6 +335,7 @@ fn char_broken_store_refuses_pair_unpair_verify_and_retain() {
     st.advance_crl(
         "x",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 9,
             serials: vec![],
             next_update: None,
@@ -418,6 +426,7 @@ fn char_pair_validation_messages_in_ts_order() {
             "r",
             PairOptions {
                 remote: Some(RemotePolicy {
+                    extra: serde_json::Map::new(),
                     root: "x".into(),
                     ..remote()
                 }),
@@ -486,8 +495,10 @@ fn char_pair_persists_optional_fields_only_when_set() {
     )
     .unwrap();
     let full_remote = RemotePolicy {
+        extra: serde_json::Map::new(),
         presence_required: true,
         crl: Crl {
+            extra: serde_json::Map::new(),
             version: 5,
             serials: vec!["a".into()],
             next_update: Some(7),
@@ -824,6 +835,7 @@ fn char_advance_crl_only_moves_forward() {
         st.advance_crl(
             "8899aabbccddeeff",
             &Crl {
+                extra: serde_json::Map::new(),
                 version: v,
                 serials: vec!["new".into()],
                 next_update: None,
@@ -834,6 +846,7 @@ fn char_advance_crl_only_moves_forward() {
     st.advance_crl(
         "0011223344556677",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 9,
             serials: vec![],
             next_update: None,
@@ -843,6 +856,7 @@ fn char_advance_crl_only_moves_forward() {
     st.advance_crl(
         "missing",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 9,
             serials: vec![],
             next_update: None,
@@ -857,6 +871,7 @@ fn char_advance_crl_only_moves_forward() {
     st.advance_crl(
         "8899aabbccddeeff",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 3,
             serials: vec!["s".into(), "t".into()],
             next_update: None,
@@ -877,6 +892,7 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
     st.advance_crl(
         "fedcba9876543210",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 5,
             serials: vec!["x".into()],
             next_update: None,
@@ -896,6 +912,7 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
     st.advance_crl(
         "fedcba9876543210",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 5,
             serials: vec!["x".into()],
             next_update: Some(200),
@@ -910,6 +927,7 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
     st.advance_crl(
         "8899aabbccddeeff",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 9,
             serials: vec![],
             next_update: Some(50),
@@ -919,6 +937,7 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
     st.advance_crl(
         "8899aabbccddeeff",
         &Crl {
+            extra: serde_json::Map::new(),
             version: 10,
             serials: vec!["z".into()],
             next_update: None,
@@ -933,9 +952,24 @@ fn char_advance_crl_once_next_update_is_held_a_list_without_it_is_refused() {
             .unwrap()
             .crl,
         Crl {
+            extra: serde_json::Map::new(),
             version: 9,
             serials: vec![],
             next_update: Some(50)
         }
     );
+}
+
+#[test]
+fn char_unknown_fields_inside_remote_and_crl_survive_a_save() {
+    let dir = TempDir::new();
+    let extra = json!({ "remote": { "root": "A".repeat(43), "approvalHours": 2, "offTask": false,
+        "future": {"x": 1}, "crl": { "version": 3, "serials": [], "later": "y" } } });
+    let path = write_raw(&dir, &one_pairing(&extra));
+    let mut st = PairingStore::open(&path);
+    st.add_lane("0011223344556677", "lane-1").unwrap();
+    let saved = read(&path);
+    let r = &saved["pairings"][0]["remote"];
+    assert_eq!(r["future"], json!({"x": 1}));
+    assert_eq!(r["crl"]["later"], json!("y"));
 }
