@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Rust port of the LUCID desktop engine's pure helper modules (`desktop/*.ts`), one module per TS file.
 
 pub mod addon_seam;

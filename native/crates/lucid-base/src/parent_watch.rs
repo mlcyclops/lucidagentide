@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The engine's parent-death watchdog, pure core (port of `desktop/parent_watch.ts`).
 
 use std::collections::HashMap;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ported from `desktop/util_conn.test.ts`: one #[test] per TS test, same order.
 
 use lucid_base::util_conn::{CompletionPath, completion_path, needs_chat_yield};

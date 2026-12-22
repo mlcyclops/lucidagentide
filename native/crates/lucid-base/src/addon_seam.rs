@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The seam to the LUCID enterprise add-on's connectors (port of `desktop/addon_seam.ts`).
 //!
 //! Fail-honest: every failure mode (missing connector, bad exit, unparseable reply, timeout) returns

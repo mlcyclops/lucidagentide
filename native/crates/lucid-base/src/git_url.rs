@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Pure git remote-URL parsing (port of `desktop/git_url.ts`).
 //!
 //! The TS uses three regexes; they are hand-matched here (std only) with the same JS semantics:

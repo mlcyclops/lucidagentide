@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Runs the Rust port against fixtures/differential.json (TS outputs).
 mod addon_seam;
 mod atomic_file;

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 #![expect(
     clippy::ref_option,
     reason = "test helper takes the same Option reference shape as the API under test"

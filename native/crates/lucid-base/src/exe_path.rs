@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! How LUCID's own code names a program it starts (port of `desktop/exe_path.ts`, ADR-0833).
 //!
 //! A first-party spawn never passes a bare name: a Windows system tool by its System32 path, anything

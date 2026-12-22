@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Is this machine fit for heavy features (port of `desktop/system_profile.ts`)? Evidence-only: an unknown
 //! reading never raises the level, and a zeroed snapshot is "ok" (fail-open).
 //!
@@ -474,13 +477,9 @@ pub fn aggregate_procs(rows: &[ProcRow], top: usize) -> Vec<ProcGroup> {
 
 /// Read-only process listing via a FIXED argv (nothing user-controlled reaches the command line).
 /// Fail-quiet: any exec failure is empty.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "env feeds exe_path::powershell_exe, which takes the default-hasher HashMap"
-)]
-pub fn top_processes(
+pub fn top_processes<S: std::hash::BuildHasher>(
     platform: &str,
-    env: &HashMap<String, String>,
+    env: &HashMap<String, String, S>,
     mut exec: impl FnMut(&[String]) -> std::io::Result<String>,
     top: usize,
 ) -> Vec<ProcGroup> {

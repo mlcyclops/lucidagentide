@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The build-time capability list (port of `desktop/build_capabilities.ts`, P-CAPS.1 / ADR-0829).
 //!
 //! Pure apart from the one per-process list; file reads are injected.
@@ -77,6 +80,9 @@ pub const BUILD_CAPABILITIES_ENV: &str = "LUCID_BUILD_CAPABILITIES";
 
 /// The largest asar header or loose package.json read (bytes).
 const STAMP_READ_MAX: u64 = 64 * 1024 * 1024;
+
+/// `STAMP_READ_MAX` as a JS Number (exactly representable); keep in sync.
+const STAMP_READ_MAX_F64: f64 = 67_108_864.0;
 
 type Env<'a> = Option<&'a HashMap<String, String>>;
 
@@ -231,7 +237,7 @@ pub fn package_json_from_asar(asar_path: &str, read: &ReadRange<'_>) -> Option<S
         return None;
     }
     // STAMP_READ_MAX (64 MiB) as a JS Number.
-    if want < 0.0 || want > 67_108_864.0 || want.fract() != 0.0 {
+    if want < 0.0 || want > STAMP_READ_MAX_F64 || want.fract() != 0.0 {
         return None;
     }
     let want = want as u64;

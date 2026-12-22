@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Ports of `desktop/crash_dumps.test.ts` and `desktop/crash_dumps_installer.test.ts`.
 #![expect(
     clippy::as_conversions,

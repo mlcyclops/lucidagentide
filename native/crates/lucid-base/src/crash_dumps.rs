@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Where local crash dumps live, the startup cap, and the Windows Error Reporting `LocalDumps` values the
 //! per-machine installer writes (port of `desktop/crash_dumps.ts`, ADR-0748). Nothing here uploads.
 

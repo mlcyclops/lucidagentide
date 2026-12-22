@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Port of `desktop/path_guard.test.ts` (3 tests, describe "pathWithin").
 //! POSIX paths: the TS test compares against node `resolve`, which is platform specific.
 #![cfg(unix)]

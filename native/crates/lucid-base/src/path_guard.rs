@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Filesystem path containment (port of `desktop/path_guard.ts`).
 
 use std::path::{Component, Path, PathBuf};

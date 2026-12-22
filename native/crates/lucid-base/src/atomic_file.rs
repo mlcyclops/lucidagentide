@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The crash-safe write shared by the settings store and the engine vault (port of `desktop/atomic_file.ts)`:
 //! temp file + fsync + rename, so a reader sees the old bytes or the new bytes, never a torn file, and the
 //! result is user-only (0600; best effort on Windows).

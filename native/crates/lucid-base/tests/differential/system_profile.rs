@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 #![expect(
     clippy::too_many_lines,
     reason = "one case-table test mirrors the TS differential driver"

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Characterization of desktop/version.ts, which has no TS tests. Its only export is the
 //! `APP_VERSION` constant (the rest of the file is a release-notes comment).
 #![expect(

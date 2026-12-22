@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Characterization tests for `desktop/process_view.ts` (the TS module has no tests).
 
 use std::sync::Arc;

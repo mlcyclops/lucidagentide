@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Session health watchdog verdicts (port of `desktop/health_watch.ts`).
 //!
 //! Times, durations, counters and budgets are `f64` on purpose: the TS contract is defined on

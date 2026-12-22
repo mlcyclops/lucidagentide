@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Port of `desktop/build_flavor.test.ts` (13 tests).
 #![expect(
     clippy::trivially_copy_pass_by_ref,

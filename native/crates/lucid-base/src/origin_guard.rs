@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Origin, Host and token gates for the two loopback servers (port of `desktop/origin_guard.ts`).
 //!
 //! The TS leans on the WHATWG `URL` parser; std has none, so the subset the guards need lives in

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! JavaScript / Node `path` semantics the ported modules rely on (crate-private).
 //!
 //! The TS code calls `path.posix.*` and `path.win32.*` explicitly so that a platform string,

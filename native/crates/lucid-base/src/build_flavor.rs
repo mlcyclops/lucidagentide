@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The two build flavors and the composer's UI modes (port of `desktop/build_flavor.ts`).
 //!
 //! Anything unrecognized is the STANDARD build: a typo can never silently unlock Creator surfaces.

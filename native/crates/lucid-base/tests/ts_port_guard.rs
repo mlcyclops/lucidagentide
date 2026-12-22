@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Port of `desktop/port_guard.test.ts` (23 tests; the `test.each(["darwin", "linux"])` case is two tests).
 #![expect(
     clippy::fn_params_excessive_bools,

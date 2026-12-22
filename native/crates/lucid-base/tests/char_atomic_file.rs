@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Characterization of `desktop/atomic_file.ts`, which has no TS tests.
 #![expect(
     clippy::as_conversions,

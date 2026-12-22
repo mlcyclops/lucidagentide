@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The run ledger (port of `desktop/run_ledger.ts)`: what the previous launch left behind, so the next
 //! launch can tell a clean quit from a crash.
 

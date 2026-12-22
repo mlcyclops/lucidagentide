@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Where the repo root is, and a path to the security gate (port of `desktop/repo_root.ts`).
 //!
 //! The root is only trusted when it provably carries the gate keystone on disk; a root that cannot

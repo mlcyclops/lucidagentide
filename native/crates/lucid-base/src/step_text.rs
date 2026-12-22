@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! One turn's assistant text across its tool steps (port of `desktop/step_text.ts`).
 
 /// Joins assistant text chunks across tool steps, TS `createStepTextJoiner`.

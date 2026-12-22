@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Port of `desktop/synced_path.test.ts`. The TS uses the host's node:path (`POSIX` on the CI hosts these run on);
 //! paths here are written for `POSIX` hosts, so the suite is `POSIX`-only like the TS literals assume.
 #![cfg(unix)]

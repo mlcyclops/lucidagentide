@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! The unified "what is running right now" shape (port of `desktop/process_view.ts`).
 //!
 //! The TS keeps the browser source in a module-level `let`; here the caller owns a

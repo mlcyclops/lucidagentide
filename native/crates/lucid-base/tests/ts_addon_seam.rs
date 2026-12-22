@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Port of `desktop/addon_seam.test.ts`. Like the TS, the seam reads `LUCID_ADDON_DIR` from the process
 //! environment, so every test here holds `ENV_LOCK` while it changes it.
 #![expect(

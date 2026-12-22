@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 //! Is a path inside a cloud-sync folder (port of `desktop/synced_path.ts`)? Used to keep a lane's worktree
 //! and secrets out of `OneDrive`, Dropbox, iCloud and friends.
 //!
