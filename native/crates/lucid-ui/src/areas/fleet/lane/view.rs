@@ -13,7 +13,7 @@ use lucid_ui_kit::markdown;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::linediff::DiffKind;
 use lucid_ui_kit::widgets::scroll_jump::{
-    LANE_JUMP_SHOW_PX, ScrollMetrics, page_down_target, should_show_jump,
+    LANE_JUMP_SHOW_PX, ScrollMetrics, below_fold, page_down_target, should_show_jump,
 };
 use lucid_ui_kit::widgets::tip_text::tip_name;
 
@@ -188,11 +188,32 @@ pub(in super::super) fn ring(ui: &mut Ui, p: &Palette, lanes: &Lanes, lane: &Lan
 pub(in super::super) fn lane_body(ui: &mut Ui, p: &Palette, lanes: &mut Lanes, lane: &Lane) {
     if let Some(t) = lanes.copy_out.take() {
         ui.ctx().copy_text(t);
+        lanes.copy_written = true;
     }
     let progress = aged(ui, lanes, lane);
-    let Lanes { cards, actions, .. } = lanes;
+    let Lanes {
+        cards,
+        actions,
+        links,
+        ..
+    } = lanes;
     let card = cards.entry(lane.id.clone()).or_default();
+    // A reply's links go through `AreaCtx::open_external` (next frame), never egui's own open.
+    let before = ui.ctx().output(|o| o.commands.len());
     pane(ui, p, card, lane);
+    ui.ctx().output_mut(|o| {
+        let mut n = 0;
+        o.commands.retain(|c| {
+            n += 1;
+            match c {
+                egui::OutputCommand::OpenUrl(u) if n > before => {
+                    links.push(u.url.clone());
+                    false
+                }
+                _ => true,
+            }
+        });
+    });
     progress_strip(ui, p, lane, progress.as_ref());
     queue_strip(ui, p, card, lane, actions);
 }
@@ -315,6 +336,17 @@ fn jump_pair(ui: &mut Ui, card: &mut Card, out: &egui::scroll_area::ScrollAreaOu
     let r = out.inner_rect;
     let bottom = (out.content_size.y - r.height()).max(0.0);
     card.bottom = bottom;
+    // `paintLaneOutput`: within the lane's 28 px of the end when new content lands, keep following.
+    // egui's own stick needs the exact end, so a small scroll would stop it.
+    let growth = out.content_size.y - card.content_h;
+    card.content_h = out.content_size.y;
+    let below = below_fold(m);
+    if growth > 0.5 && below > 0.5 && below - growth < LANE_JUMP_SHOW_PX {
+        card.jump = Some(bottom);
+        card.jump_shown = false;
+        ui.ctx().request_repaint();
+        return;
+    }
     card.jump_shown = should_show_jump(m, LANE_JUMP_SHOW_PX);
     if !card.jump_shown {
         return;
@@ -441,7 +473,7 @@ fn turn(
 fn queue_strip(
     ui: &mut Ui,
     p: &Palette,
-    card: &Card,
+    card: &mut Card,
     lane: &Lane,
     actions: &mut Vec<(String, Action)>,
 ) {
@@ -451,10 +483,16 @@ fn queue_strip(
     }
     let running = super::queue::busy(lane) == push::Source::Busy;
     let mut act = None;
+    // The engine works by index: after a change, no control until a status asked after it lands, so a
+    // second press can never hit the row that moved into the first one's place.
+    let held = card.held_at.is_some();
     Frame::new()
         .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if held {
+                ui.disable();
+            }
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for (i, s) in shown.iter().enumerate() {
                 let n = i + 1;
@@ -531,6 +569,9 @@ fn queue_strip(
             }
         });
     if let Some(a) = act {
+        if !matches!(a, Action::Copy(_, false)) {
+            card.held_at = Some(ui.input(|i| i.time));
+        }
         actions.push((lane.id.clone(), a));
         ui.ctx().request_repaint();
     }
