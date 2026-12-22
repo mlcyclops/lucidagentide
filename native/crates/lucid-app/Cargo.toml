@@ -12,6 +12,7 @@ lucid-ui.workspace = true
 lucid-shell.workspace = true
 lucid-updater.workspace = true
 eframe.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

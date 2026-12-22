@@ -386,3 +386,24 @@ fn markdown_svg_attr_name_case_folds() {
     assert!(!svg_attr_allowed("rect", "XLINK:HREF", "javascript:x"));
     assert!(!svg_attr_allowed("rect", "STYLE", "#a"));
 }
+
+#[test]
+fn show_links_returns_the_clicked_url_and_opens_nothing() {
+    let doc = parse("see [the docs](https://example.com/d)");
+    let mut h = Harness::new_ui_state(
+        |ui, got: &mut Vec<String>| got.extend(show_links(ui, &doc)),
+        Vec::new(),
+    );
+    h.run();
+    h.get_by_label("the docs").click();
+    h.run();
+    assert_eq!(h.state(), &["https://example.com/d".to_owned()]);
+    assert!(
+        !h.output()
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))),
+        "the caller routes the link"
+    );
+}

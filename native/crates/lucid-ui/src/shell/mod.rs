@@ -11,13 +11,16 @@ mod nav;
 pub use nav::Nav;
 
 use egui::{
-    Align, Button, CentralPanel, ComboBox, Id, Layout, Modal, Panel, Rect, RichText, ScrollArea,
-    Ui, vec2,
+    Align, Area as EguiArea, Button, CentralPanel, ComboBox, Frame, Id, Key, KeyboardShortcut,
+    Layout, Modal, Modifiers, Order, Panel, Rect, RichText, ScrollArea, Ui, UiBuilder, vec2,
 };
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
 use lucid_ui_kit::widgets::{ToastStack, button, one_line_label};
 
-use crate::areas::{self, Area, AreaCtx, AreaId, Engine, Requests};
+use crate::areas::{
+    self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch, Requests,
+    UiPrefs,
+};
 
 /// The window title, `BUILD.displayName` of the Lucid Agent flavor (`desktop/build_flavor.ts`).
 pub const WINDOW_TITLE: &str = "Lucid Agent";
@@ -41,6 +44,41 @@ const RAIL_ITEM_H: f32 = 28.0;
 /// Vertical gap between rail entries (the kit audit wants at least 6).
 const RAIL_GAP: f32 = 6.0;
 
+/// What a global shortcut does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ShortcutAction {
+    /// Floats the area, or closes its float when it is floated (`askLucid().toggle()`).
+    ToggleFloat(AreaId),
+}
+
+/// One global shortcut: taken before any area sees the keys, as the original's capture-phase
+/// `keydown` listener on `window` (desktop/renderer/app.ts:19838).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Shortcut {
+    /// The keys; [`Modifiers::COMMAND`] is Ctrl, or Cmd on macOS.
+    pub keys: KeyboardShortcut,
+    /// What they do.
+    pub action: ShortcutAction,
+}
+
+/// Every global shortcut of the window.
+pub const SHORTCUTS: &[Shortcut] = &[Shortcut {
+    // Ctrl or Cmd+Shift+L, no Alt (P-ASKLUCID.3, ADR-0584).
+    keys: KeyboardShortcut::new(
+        Modifiers {
+            alt: false,
+            ctrl: false,
+            shift: true,
+            mac_cmd: false,
+            command: true,
+        },
+        Key::L,
+    ),
+    action: ShortcutAction::ToggleFloat(AreaId::AskLucid),
+}];
+
 /// The whole window: navigation, the areas, the theme and the toasts.
 #[derive(Debug)]
 pub struct Shell {
@@ -52,7 +90,11 @@ pub struct Shell {
     toasts: ToastStack,
     requests: Requests,
     engine: Box<dyn Engine>,
+    prefs: Box<dyn UiPrefs>,
+    dialogs: Box<dyn FileDialogs>,
     main_rect: Option<Rect>,
+    floating: Option<AreaId>,
+    relaunch: Option<Relaunch>,
 }
 
 impl Shell {
@@ -66,8 +108,34 @@ impl Shell {
             toasts: ToastStack::default(),
             requests: Requests::default(),
             engine,
+            prefs: Box::new(MemPrefs::default()),
+            dialogs: Box::new(NoDialogs::default()),
             main_rect: None,
+            floating: None,
+            relaunch: None,
         }
+    }
+
+    /// The same shell keeping UI preferences in `prefs` (the default keeps them in memory).
+    #[must_use]
+    pub fn with_prefs(self, prefs: Box<dyn UiPrefs>) -> Self {
+        Self { prefs, ..self }
+    }
+
+    /// The same shell running file dialogs with `dialogs` (the default fails every request).
+    #[must_use]
+    pub fn with_dialogs(self, dialogs: Box<dyn FileDialogs>) -> Self {
+        Self { dialogs, ..self }
+    }
+
+    /// The area floated over the window, if any (see [`Area::floating_rect`]).
+    pub fn floating(&self) -> Option<AreaId> {
+        self.floating
+    }
+
+    /// Takes the relaunch an area asked for. The app acts on it after the frame.
+    pub fn take_relaunch(&mut self) -> Option<Relaunch> {
+        self.relaunch.take()
     }
 
     /// Current navigation.
@@ -110,11 +178,22 @@ impl Shell {
             self.applied = Some(self.theme.id);
         }
         let wide = usize::from(ui.available_width() >= WIDE_FROM);
+        let window = ui.max_rect();
+        self.frame_start(palette);
+        for s in SHORTCUTS {
+            if ui.ctx().input_mut(|i| i.consume_shortcut(&s.keys)) {
+                match s.action {
+                    ShortcutAction::ToggleFloat(id) => {
+                        self.floating = (self.floating != Some(id)).then_some(id);
+                    }
+                }
+            }
+        }
 
         Panel::top("lucid-titlebar")
             .exact_size(TITLEBAR_H)
             .resizable(false)
-            .show(ui, |ui| self.titlebar(ui));
+            .show(ui, |ui| self.titlebar(ui, palette));
         Panel::bottom("lucid-status")
             .exact_size(STATUS_H)
             .resizable(false)
@@ -129,6 +208,11 @@ impl Shell {
             .show(ui, |ui| {
                 ui.heading("Inspector");
                 one_line_label(ui, "Security, memory and metrics are not ported yet.");
+                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
+                for a in &mut self.areas {
+                    a.metrics_ui(ui, &ctx);
+                }
             });
 
         let nav = self.nav;
@@ -136,9 +220,10 @@ impl Shell {
             areas,
             requests,
             engine,
+            prefs,
             ..
         } = self;
-        let ctx = AreaCtx::new(palette, requests, engine.as_ref());
+        let ctx = AreaCtx::new(palette, requests, engine.as_ref()).with_prefs(prefs.as_ref());
         let main = &mut areas[slot(nav.main())];
         if nav.main() == AreaId::Chat {
             Panel::bottom("lucid-composer")
@@ -150,7 +235,7 @@ impl Shell {
             .response
             .rect;
         // An area hosting an `EmbeddedView` (Preview) places it in this rect.
-        self.main_rect = (!nav.main_covered()).then_some(rect);
+        self.main_rect = (!nav.main_covered() && self.floating.is_none()).then_some(rect);
 
         // The overlay is an egui `Modal`: Esc (when no popup is open) or a press outside it,
         // the rail included, closes it.
@@ -167,7 +252,8 @@ impl Shell {
                         .inner
                     })
                     .inner;
-                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref());
+                let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+                    .with_prefs(self.prefs.as_ref());
                 self.areas[slot(top)].ui(ui, &ctx);
                 close
             });
@@ -176,11 +262,29 @@ impl Shell {
             }
         }
 
+        self.float_ui(ui, palette, window);
+        self.frame_end(ui, palette);
+    }
+
+    /// After every area drew: acts on what they asked for.
+    fn frame_end(&mut self, ui: &Ui, palette: &'static Palette) {
         if let Some(id) = self.requests.take_open() {
             self.nav = self.nav.open(id);
         }
         for t in self.requests.take_toasts() {
             self.toasts.push(t);
+        }
+        for (t, d) in self.requests.take_dialogs() {
+            self.dialogs.open(t, d);
+        }
+        if let Some(id) = self.requests.take_float() {
+            self.floating = Some(id);
+        }
+        if let Some(r) = self.requests.take_relaunch() {
+            self.relaunch = Some(match self.relaunch {
+                Some(Relaunch::App) => Relaunch::App,
+                _ => r,
+            });
         }
         for url in self.requests.take_external() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -188,9 +292,69 @@ impl Shell {
         self.toasts.show(ui.ctx(), palette);
     }
 
-    fn titlebar(&mut self, ui: &mut Ui) {
+    /// Before any area draws: dialog results, last frame's events, and floats areas ask for.
+    fn frame_start(&mut self, palette: &'static Palette) {
+        for (t, r) in self.dialogs.poll() {
+            self.requests.deliver_dialog(t, r);
+        }
+        let events = self.requests.take_events();
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref());
+        for a in &mut self.areas {
+            for e in &events {
+                a.on_event(e, &ctx);
+            }
+        }
+        for a in &mut self.areas {
+            if a.wants_float(&ctx) && self.floating.is_none() {
+                self.floating = Some(a.id());
+            }
+        }
+    }
+
+    /// Draws the floated area over everything, in the rect it asks for. No rect drops the float.
+    fn float_ui(&mut self, ui: &mut Ui, palette: &'static Palette, window: Rect) {
+        let Some(id) = self.floating else { return };
+        let window = Rect::from_min_max(window.min + vec2(0.0, TITLEBAR_H), window.max);
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref());
+        let area = &mut self.areas[slot(id)];
+        let Some(rect) = area.floating_rect(window, &ctx) else {
+            self.floating = None;
+            return;
+        };
+        let resp = EguiArea::new(Id::unique("lucid-float"))
+            .order(Order::Foreground)
+            .fixed_pos(rect.min)
+            .show(ui.ctx(), |ui| {
+                Frame::window(ui.style())
+                    .show(ui, |ui| {
+                        ui.scope_builder(
+                            UiBuilder::new().max_rect(Rect::from_min_size(
+                                ui.cursor().min,
+                                rect.size() - Frame::window(ui.style()).total_margin().sum(),
+                            )),
+                            |ui| area.floating_ui(ui, &ctx),
+                        )
+                        .inner
+                    })
+                    .inner
+            });
+        // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3).
+        ui.ctx().move_to_top(resp.response.layer_id);
+        if resp.inner {
+            self.floating = None;
+        }
+    }
+
+    fn titlebar(&mut self, ui: &mut Ui, palette: &'static Palette) {
         ui.horizontal_centered(|ui| {
             ui.label(RichText::new("LUCID").strong().size(16.0));
+            let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+                .with_prefs(self.prefs.as_ref());
+            for a in &mut self.areas {
+                a.titlebar_chip_ui(ui, &ctx);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let current = self.theme;
                 ComboBox::from_id_salt("lucid-theme")

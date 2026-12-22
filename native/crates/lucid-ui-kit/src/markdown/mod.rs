@@ -595,10 +595,27 @@ fn autolinks(t: &str) -> Vec<(String, Option<String>)> {
     out
 }
 
-/// Draw a parsed reply.
+/// Draw a parsed reply. A clicked link opens through egui (`OutputCommand::OpenUrl`); an area
+/// that must route links through its own policy calls [`show_links`] instead.
 pub fn show(ui: &mut Ui, doc: &Doc) {
+    if let Some(url) = show_links(ui, doc) {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+    }
+}
+
+/// Draw a parsed reply and return the URL of the link clicked this frame, if any. Nothing is
+/// opened: the caller routes it (an area hands it to `AreaCtx::open_external`).
+pub fn show_links(ui: &mut Ui, doc: &Doc) -> Option<String> {
     let root = ui.scope_id().with("lucid-md");
+    ui.ctx().data_mut(|d| d.remove_temp::<String>(link_key()));
     ui.vertical(|ui| blocks(ui, &doc.blocks, root, 0));
+    ui.ctx().data_mut(|d| d.remove_temp::<String>(link_key()))
+}
+
+/// Where a link click waits for [`show_links`] to take it; one draw runs at a time per `Ui`
+/// thread, and each [`show_links`] clears it before drawing.
+fn link_key() -> Id {
+    Id::unique("lucid-md-clicked-link")
 }
 
 /// Deepest quote/list nesting drawn as widgets; deeper content shows as plain text so the
@@ -803,7 +820,10 @@ fn inline(ui: &mut Ui, spans: &[Span], scale: f32, weight: Weight) {
                     }
                     match &s.link {
                         Some(url) => {
-                            ui.hyperlink_to(rt, url);
+                            if ui.link(rt).on_hover_text(url).clicked() {
+                                ui.ctx()
+                                    .data_mut(|d| d.insert_temp(link_key(), url.clone()));
+                            }
                         }
                         None => {
                             ui.label(rt);

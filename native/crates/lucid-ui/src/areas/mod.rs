@@ -12,9 +12,11 @@
 //! [`create`] shows [`NotPorted`] for [`AreaId::Ide`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::path::PathBuf;
 
-use egui::{RichText, Ui};
+use egui::{Rect, RichText, Ui};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
 
@@ -232,6 +234,200 @@ pub trait Area: fmt::Debug {
     fn composer_ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
         not_ported_note(ui, "The composer");
     }
+
+    /// Floating slot: where this area floats over the window while it is floated (Ask Lucid
+    /// docked right, docked bottom or floating, `ask_lucid_panel.ts`). `window` is the window
+    /// rect below the title bar. `None` (the default) draws nothing and the shell drops the
+    /// float. The shell asks every frame, so the area moves or resizes by answering differently.
+    fn floating_rect(&mut self, _window: Rect, _ctx: &AreaCtx<'_>) -> Option<Rect> {
+        None
+    }
+
+    /// Draws the floated area into the rect [`Area::floating_rect`] gave, over every other
+    /// area and overlay. Returns true to close the float (its close button, Esc typed inside).
+    fn floating_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) -> bool {
+        false
+    }
+
+    /// Title bar chip slot: one compact chip right of the LUCID mark (`#tbAskLucid`). The shell
+    /// calls it for every area each frame, in [`AreaId::ALL`] order; the default draws nothing.
+    fn titlebar_chip_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
+
+    /// Metrics rail slot: one tile in the right inspector (the Jobs tile). The shell calls it
+    /// for every area each frame, in [`AreaId::ALL`] order; the default draws nothing.
+    fn metrics_ui(&mut self, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
+
+    /// Asked every frame for every area, drawn or not: true asks the shell to float this area
+    /// (a dialog shown whatever area is active, as the vault's agent credential request). The
+    /// shell floats the first area that asks while nothing is floated.
+    fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
+        false
+    }
+
+    /// Observes a [`ShellEvent`]. Every area gets every event, drawn or not, at the start of
+    /// the frame after it was raised.
+    fn on_event(&mut self, _event: &ShellEvent, _ctx: &AreaCtx<'_>) {}
+}
+
+/// Something that happened to the window, sent to every area ([`Area::on_event`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ShellEvent {
+    /// A workspace folder was opened.
+    WorkspaceOpened(PathBuf),
+}
+
+/// A native file dialog an area asks for ([`AreaCtx::file_dialog`]), as the Electron
+/// `lucid:pickFolder`, `lucid:pickFile` and `lucid:saveTextFile` channels (desktop/main.ts:801-842).
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FileDialog {
+    /// Choose or create a folder.
+    PickFolder {
+        /// Dialog title; empty takes "Choose or create a workspace folder".
+        title: String,
+        /// Folder the dialog starts in.
+        default_path: Option<PathBuf>,
+        /// Label of the accept button; empty takes the platform's.
+        button_label: String,
+    },
+    /// Choose an existing file.
+    PickFile {
+        /// Dialog title; empty takes "Choose a file".
+        title: String,
+        /// File type filters; none shows all files.
+        filters: Vec<FileFilter>,
+    },
+    /// Choose a path and write `text` there, owner-only (0600 where the OS honors it).
+    SaveText {
+        /// Dialog title; empty takes "Save file".
+        title: String,
+        /// Suggested file name (its base name only is used).
+        default_name: String,
+        /// File type filters.
+        filters: Vec<FileFilter>,
+        /// The text to write. Not shown by `Debug`.
+        text: String,
+    },
+}
+
+impl fmt::Debug for FileDialog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PickFolder { title, .. } => f
+                .debug_struct("PickFolder")
+                .field("title", title)
+                .finish_non_exhaustive(),
+            Self::PickFile { title, .. } => f
+                .debug_struct("PickFile")
+                .field("title", title)
+                .finish_non_exhaustive(),
+            Self::SaveText { title, text, .. } => f
+                .debug_struct("SaveText")
+                .field("title", title)
+                .field("text_len", &text.len())
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+/// One file type filter of a [`FileDialog`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FileFilter {
+    /// What the user sees, e.g. "Lucid vault backup".
+    pub name: String,
+    /// Extensions without the dot.
+    pub extensions: Vec<String>,
+}
+
+impl FileFilter {
+    /// A filter named `name` over `extensions`.
+    pub fn new(
+        name: impl Into<String>,
+        extensions: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            extensions: extensions.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// How a [`FileDialog`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FileDialogResult {
+    /// The chosen path (for [`FileDialog::SaveText`], the path written).
+    Picked(PathBuf),
+    /// The user cancelled.
+    Cancelled,
+    /// No dialog could be shown, or the save failed; a short message for the user.
+    Failed(String),
+}
+
+/// Names one [`AreaCtx::file_dialog`] request, to collect its result later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DialogTicket(u64);
+
+/// Runs native file dialogs for the shell. `lucid-app` supplies the real one; tests use
+/// [`FakeDialogs`].
+pub trait FileDialogs: fmt::Debug {
+    /// Starts `dialog`; its result comes back from [`FileDialogs::poll`] under `ticket`.
+    fn open(&mut self, ticket: DialogTicket, dialog: FileDialog);
+
+    /// Takes the results of dialogs that ended since the last poll.
+    fn poll(&mut self) -> Vec<(DialogTicket, FileDialogResult)>;
+}
+
+/// The dialogs of a window with none: every request fails at once.
+#[derive(Debug, Default)]
+pub struct NoDialogs {
+    done: Vec<DialogTicket>,
+}
+
+impl FileDialogs for NoDialogs {
+    fn open(&mut self, ticket: DialogTicket, _dialog: FileDialog) {
+        self.done.push(ticket);
+    }
+
+    fn poll(&mut self) -> Vec<(DialogTicket, FileDialogResult)> {
+        self.done
+            .drain(..)
+            .map(|t| {
+                (
+                    t,
+                    FileDialogResult::Failed("file dialogs are not available".into()),
+                )
+            })
+            .collect()
+    }
+}
+
+/// A [`FileDialogs`] for tests: records each request and answers each with the next scripted
+/// result ([`FileDialogResult::Cancelled`] when the script runs out).
+#[derive(Debug, Default)]
+pub struct FakeDialogs {
+    /// Every dialog asked for, oldest first.
+    pub asked: Vec<FileDialog>,
+    /// Answers, front first.
+    pub script: VecDeque<FileDialogResult>,
+    done: Vec<(DialogTicket, FileDialogResult)>,
+}
+
+impl FileDialogs for FakeDialogs {
+    fn open(&mut self, ticket: DialogTicket, dialog: FileDialog) {
+        self.asked.push(dialog);
+        let r = self
+            .script
+            .pop_front()
+            .unwrap_or(FileDialogResult::Cancelled);
+        self.done.push((ticket, r));
+    }
+
+    fn poll(&mut self) -> Vec<(DialogTicket, FileDialogResult)> {
+        std::mem::take(&mut self.done)
+    }
 }
 
 /// Creates the area for `id`. Each arm calls the area module's own constructor.
@@ -268,6 +464,7 @@ pub struct AreaCtx<'a> {
     palette: &'static Palette,
     requests: &'a Requests,
     engine: &'a dyn Engine,
+    prefs: &'a dyn UiPrefs,
 }
 
 impl<'a> AreaCtx<'a> {
@@ -278,6 +475,54 @@ impl<'a> AreaCtx<'a> {
             palette,
             requests,
             engine,
+            prefs: &NoPrefs,
+        }
+    }
+
+    /// The same context over `prefs` (a context from [`AreaCtx::new`] keeps none: reads find
+    /// nothing and writes fail with [`PrefsWriteError::NoStore`]).
+    #[must_use]
+    pub fn with_prefs(self, prefs: &'a dyn UiPrefs) -> Self {
+        Self { prefs, ..self }
+    }
+
+    /// The UI preferences store: what the renderer keeps in `localStorage`.
+    pub fn prefs(&self) -> &'a dyn UiPrefs {
+        self.prefs
+    }
+
+    /// Floats `id` over the window after this frame (`askLucid().open()`, the `data-ask-lucid`
+    /// buttons); its [`Area::floating_rect`] places it. The last request of a frame wins.
+    pub fn float(&self, id: AreaId) {
+        self.requests.float.set(Some(id));
+    }
+
+    /// Raises `event` for every area ([`Area::on_event`]) at the start of the next frame.
+    pub fn raise(&self, event: ShellEvent) {
+        self.requests.events.borrow_mut().push(event);
+    }
+
+    /// Asks for a native file dialog after this frame. Keep the ticket and call
+    /// [`AreaCtx::dialog_result`] on later frames; the dialog runs while the window keeps drawing.
+    pub fn file_dialog(&self, dialog: FileDialog) -> DialogTicket {
+        let n = self.requests.next_ticket.get();
+        self.requests.next_ticket.set(n + 1);
+        let t = DialogTicket(n);
+        self.requests.dialogs.borrow_mut().push((t, dialog));
+        t
+    }
+
+    /// Takes the result of the dialog `ticket` names, once it ended. A result is handed out once.
+    pub fn dialog_result(&self, ticket: DialogTicket) -> Option<FileDialogResult> {
+        self.requests.dialog_results.borrow_mut().remove(&ticket)
+    }
+
+    /// Asks for a relaunch after this frame: the app (`lucid:relaunch`, desktop/main.ts:1573)
+    /// or the engine only (`lucid:engineRestart`, desktop/main.ts:1543). An app relaunch asked
+    /// in the same frame as an engine restart wins, since it restarts the engine too.
+    pub fn relaunch(&self, what: Relaunch) {
+        if self.requests.relaunch.get() != Some(Relaunch::App) {
+            self.requests.relaunch.set(Some(what));
         }
     }
 
@@ -315,6 +560,117 @@ impl<'a> AreaCtx<'a> {
     /// The engine handle for async calls.
     pub fn engine(&self) -> &'a dyn Engine {
         self.engine
+    }
+}
+
+/// What [`AreaCtx::relaunch`] restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two Electron channels, lucid:relaunch and lucid:engineRestart"
+)]
+pub enum Relaunch {
+    /// Quit and start the app again (`app.relaunch(); app.quit()`).
+    App,
+    /// Restart the engine and keep the window (`restartEngine`).
+    Engine,
+}
+
+/// The UI preferences store: string values by key, what the renderer keeps in `localStorage`
+/// (`lucid.model-favs`, `lucid.settings.layout`, `lucid.asklucid.dock.v1`; every key is listed
+/// in PORTING.md). Values are whatever the area serializes; keys keep their renderer names.
+pub trait UiPrefs: fmt::Debug {
+    /// The value kept under `key` (`localStorage.getItem`).
+    fn get(&self, key: &str) -> Option<String>;
+
+    /// Keeps `value` under `key` (`localStorage.setItem`).
+    ///
+    /// # Errors
+    /// [`PrefsWriteError`] when it could not be kept; what [`UiPrefs::get`] returns then is
+    /// up to the store (the file store keeps the new value in memory).
+    fn set(&self, key: &str, value: &str) -> Result<(), PrefsWriteError>;
+
+    /// Drops `key` (`localStorage.removeItem`).
+    ///
+    /// # Errors
+    /// As [`UiPrefs::set`].
+    fn remove(&self, key: &str) -> Result<(), PrefsWriteError>;
+}
+
+/// A [`UiPrefs`] write that was not kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PrefsWriteError {
+    /// The context has no store ([`AreaCtx::new`] without [`AreaCtx::with_prefs`]).
+    NoStore,
+    /// The store could not write; the text says why.
+    Io(String),
+}
+
+impl fmt::Display for PrefsWriteError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoStore => f.write_str("no preferences store"),
+            Self::Io(why) => write!(f, "preferences not saved: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for PrefsWriteError {}
+
+/// The store of a context with none: nothing is found, nothing is kept.
+#[derive(Debug, Clone, Copy)]
+struct NoPrefs;
+
+impl UiPrefs for NoPrefs {
+    fn get(&self, _key: &str) -> Option<String> {
+        None
+    }
+
+    fn set(&self, _key: &str, _value: &str) -> Result<(), PrefsWriteError> {
+        Err(PrefsWriteError::NoStore)
+    }
+
+    fn remove(&self, _key: &str) -> Result<(), PrefsWriteError> {
+        Err(PrefsWriteError::NoStore)
+    }
+}
+
+/// A [`UiPrefs`] in memory: for tests, and for a window whose file store could not load.
+#[derive(Debug, Default)]
+pub struct MemPrefs {
+    map: RefCell<BTreeMap<String, String>>,
+}
+
+impl MemPrefs {
+    /// A store holding `entries`.
+    pub fn from_entries(entries: BTreeMap<String, String>) -> Self {
+        Self {
+            map: RefCell::new(entries),
+        }
+    }
+
+    /// Every entry, sorted by key.
+    pub fn entries(&self) -> BTreeMap<String, String> {
+        self.map.borrow().clone()
+    }
+}
+
+impl UiPrefs for MemPrefs {
+    fn get(&self, key: &str) -> Option<String> {
+        self.map.borrow().get(key).cloned()
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), PrefsWriteError> {
+        self.map
+            .borrow_mut()
+            .insert(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn remove(&self, key: &str) -> Result<(), PrefsWriteError> {
+        self.map.borrow_mut().remove(key);
+        Ok(())
     }
 }
 
@@ -363,6 +719,12 @@ pub struct Requests {
     toasts: RefCell<Vec<ToastOpts>>,
     open: Cell<Option<AreaId>>,
     external: RefCell<Vec<String>>,
+    float: Cell<Option<AreaId>>,
+    relaunch: Cell<Option<Relaunch>>,
+    events: RefCell<Vec<ShellEvent>>,
+    next_ticket: Cell<u64>,
+    dialogs: RefCell<Vec<(DialogTicket, FileDialog)>>,
+    dialog_results: RefCell<BTreeMap<DialogTicket, FileDialogResult>>,
 }
 
 impl Requests {
@@ -380,6 +742,31 @@ impl Requests {
     pub fn take_external(&self) -> Vec<String> {
         self.external.take()
     }
+
+    /// Takes the area to float, if one was asked for.
+    pub fn take_float(&self) -> Option<AreaId> {
+        self.float.take()
+    }
+
+    /// Takes the events raised this frame, oldest first.
+    pub fn take_events(&self) -> Vec<ShellEvent> {
+        self.events.take()
+    }
+
+    /// Takes the file dialogs asked for, oldest first.
+    pub fn take_dialogs(&self) -> Vec<(DialogTicket, FileDialog)> {
+        self.dialogs.take()
+    }
+
+    /// Hands back the result of the dialog `ticket` names, for [`AreaCtx::dialog_result`].
+    pub fn deliver_dialog(&self, ticket: DialogTicket, result: FileDialogResult) {
+        self.dialog_results.borrow_mut().insert(ticket, result);
+    }
+
+    /// Takes the relaunch asked for, if any.
+    pub fn take_relaunch(&self) -> Option<Relaunch> {
+        self.relaunch.take()
+    }
 }
 
 /// HTTP method of an [`EngineCall`].
@@ -396,8 +783,9 @@ pub enum Method {
     Delete,
 }
 
-/// One call to the engine's local API.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One call to the engine's local API. Its `Debug` shows the method, the path and the body
+/// length only: a body can carry a credential (the vault area posts secret values).
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EngineCall {
     /// Method.
@@ -406,6 +794,16 @@ pub struct EngineCall {
     pub path: String,
     /// JSON body, if any.
     pub body: Option<String>,
+}
+
+impl fmt::Debug for EngineCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EngineCall")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("body_len", &self.body.as_ref().map(String::len))
+            .finish()
+    }
 }
 
 impl EngineCall {
@@ -619,5 +1017,81 @@ mod tests {
         assert!(q.take_toasts().is_empty(), "take empties the queue");
         assert_eq!(q.take_open(), Some(AreaId::Settings));
         assert_eq!(q.take_open(), None);
+    }
+
+    #[test]
+    fn engine_call_debug_hides_the_body() {
+        let c = EngineCall::post("/api/vault/set", r#"{"value":"SECRET-MARKER-42"}"#);
+        let d = format!("{c:?}");
+        assert!(!d.contains("SECRET-MARKER-42"), "{d}");
+        assert!(
+            d.contains("/api/vault/set") && d.contains("body_len"),
+            "{d}"
+        );
+        let f = FileDialog::SaveText {
+            title: String::new(),
+            default_name: "a.lucidvault".into(),
+            filters: Vec::new(),
+            text: "SECRET-MARKER-42".into(),
+        };
+        assert!(!format!("{f:?}").contains("SECRET-MARKER-42"));
+    }
+
+    #[test]
+    fn dialog_results_reach_the_ticket_once() {
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &NoEngine);
+        let a = ctx.file_dialog(FileDialog::PickFile {
+            title: String::new(),
+            filters: Vec::new(),
+        });
+        let b = ctx.file_dialog(FileDialog::PickFile {
+            title: String::new(),
+            filters: Vec::new(),
+        });
+        assert_ne!(a, b);
+        let mut fake = FakeDialogs::default();
+        fake.script
+            .push_back(FileDialogResult::Picked("/tmp/x".into()));
+        for (t, d) in q.take_dialogs() {
+            fake.open(t, d);
+        }
+        for (t, r) in fake.poll() {
+            q.deliver_dialog(t, r);
+        }
+        assert_eq!(
+            ctx.dialog_result(a),
+            Some(FileDialogResult::Picked("/tmp/x".into()))
+        );
+        assert_eq!(ctx.dialog_result(a), None);
+        assert_eq!(ctx.dialog_result(b), Some(FileDialogResult::Cancelled));
+    }
+
+    #[test]
+    fn app_relaunch_wins_over_engine_restart_in_one_frame() {
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &NoEngine);
+        ctx.relaunch(Relaunch::App);
+        ctx.relaunch(Relaunch::Engine);
+        assert_eq!(q.take_relaunch(), Some(Relaunch::App));
+        assert_eq!(q.take_relaunch(), None);
+        ctx.relaunch(Relaunch::Engine);
+        assert_eq!(q.take_relaunch(), Some(Relaunch::Engine));
+    }
+
+    #[test]
+    fn prefs_default_to_none_and_mem_prefs_keep_values() {
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &NoEngine);
+        assert_eq!(ctx.prefs().get("lucid.model-favs"), None);
+        assert_eq!(ctx.prefs().set("k", "v"), Err(PrefsWriteError::NoStore));
+        let mem = MemPrefs::default();
+        let ctx = ctx.with_prefs(&mem);
+        ctx.prefs()
+            .set("lucid.settings.layout", "tabs")
+            .expect("set");
+        assert_eq!(mem.get("lucid.settings.layout").as_deref(), Some("tabs"));
+        ctx.prefs().remove("lucid.settings.layout").expect("remove");
+        assert_eq!(mem.get("lucid.settings.layout"), None);
     }
 }

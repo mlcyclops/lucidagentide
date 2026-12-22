@@ -1697,6 +1697,7 @@ dependencies = [
  "lucid-shell",
  "lucid-ui",
  "lucid-updater",
+ "serde_json",
 ]
 
 [[package]]

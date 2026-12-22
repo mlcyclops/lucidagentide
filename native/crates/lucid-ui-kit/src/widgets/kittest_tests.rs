@@ -9,7 +9,9 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 use super::palette_rank::Rankable;
-use super::{CommandPalette, icon_button, one_line_label, text_field};
+use super::{
+    CommandPalette, icon_button, one_line_label, secret_field_hint, text_field, text_field_hint,
+};
 
 #[test]
 fn icon_button_exposes_its_name_in_the_accesskit_tree() {
@@ -138,4 +140,20 @@ fn command_palette_filters_and_enter_selects() {
     let (pal, picked) = h.state();
     assert_eq!(*picked, Some("Security"));
     assert!(!pal.is_open());
+}
+
+#[test]
+fn hint_fields_keep_their_name_and_menu() {
+    let mut h = Harness::new_ui_state(
+        |ui, v: &mut (String, String)| {
+            text_field_hint(ui, &mut v.0, "Job name", "e.g. nightly backup");
+            secret_field_hint(ui, &mut v.1, "API key", "sk-...");
+        },
+        (String::new(), "hunter2".to_owned()),
+    );
+    h.run();
+    h.get_by_label("Job name");
+    h.get_by_label("API key").click_secondary();
+    h.run();
+    assert!(h.query_by_label("Paste Ctrl+V").is_some(), "menu kept");
 }
