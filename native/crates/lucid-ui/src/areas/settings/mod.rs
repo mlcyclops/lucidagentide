@@ -305,7 +305,11 @@ impl SettingsArea {
                 };
                 let layout = self.layout;
                 let mut picked = None;
-                let header = card::card(ui, p, s, fold, look, |ui| match ported {
+                let sub = ported
+                    .as_ref()
+                    .and_then(|c| c.sub())
+                    .unwrap_or_else(|| cards::header_sub(s.sec));
+                let header = card::card(ui, p, s, &sub, fold, look, |ui| match ported {
                     Some(c) => c.ui(ui, ctx, &mut req),
                     None if s.sec == "settingsLayout" => {
                         picked = cards::settings_layout(ui, layout);

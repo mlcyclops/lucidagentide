@@ -75,6 +75,7 @@ pub(super) fn card(
     ui: &mut Ui,
     p: &Palette,
     s: &SettingsSection,
+    sub: &str,
     fold: Fold,
     look: Look,
     body: impl FnOnce(&mut Ui),
@@ -96,7 +97,7 @@ pub(super) fn card(
         .corner_radius(CornerRadius::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let h = header(ui, p, s, fold);
+            let h = header(ui, p, s, sub, fold);
             if open {
                 Frame::new()
                     .inner_margin(Margin {
@@ -128,7 +129,7 @@ pub(super) fn card(
 
 /// The header button: title and sub on one line, ellipsized together (invariant 11), chevron on
 /// the right. Its accessible name is the title; expanded state rides on `selected`.
-fn header(ui: &mut Ui, p: &Palette, s: &SettingsSection, fold: Fold) -> Response {
+fn header(ui: &mut Ui, p: &Palette, s: &SettingsSection, sub: &str, fold: Fold) -> Response {
     let open = fold == Fold::Open;
     let fixed = fold == Fold::Fixed;
     let sense = if fixed {
@@ -180,9 +181,9 @@ fn header(ui: &mut Ui, p: &Palette, s: &SettingsSection, fold: Fold) -> Response
             ..Default::default()
         },
     );
-    if !s.sub.is_empty() {
+    if !sub.is_empty() {
         job.append(
-            s.sub,
+            sub,
             8.0,
             egui::TextFormat {
                 font_id: egui::FontId::new(font.size - 1.5, egui::FontFamily::Proportional),
