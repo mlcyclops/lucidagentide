@@ -154,15 +154,21 @@ fn parse_field(src: &str, lo: u64, hi: u64) -> Option<(BTreeSet<u32>, bool)> {
     Some((set, any))
 }
 
+/// JavaScript's `\s` (what `trim` and `split(/\s+/)` use): unlike `char::is_whitespace` it
+/// includes U+FEFF and excludes U+0085, so the form accepts exactly what the engine accepts.
+fn js_space(c: char) -> bool {
+    c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace())
+}
+
 /// Parses a five-field expression or a macro (`parseCron`); `None` for anything malformed.
 pub fn parse_cron(expr: &str) -> Option<CronFields> {
-    let text = match expr.trim() {
+    let text = match expr.trim_matches(js_space) {
         "@hourly" => "0 * * * *",
         "@daily" => "0 0 * * *",
         "@weekly" => "0 0 * * 0",
         t => t,
     };
-    let parts: Vec<&str> = text.split_whitespace().collect();
+    let parts: Vec<&str> = text.split(js_space).filter(|p| !p.is_empty()).collect();
     // `"".split(/\s+/)` is `[""]` in JS: one part, rejected like any count but five.
     if parts.len() != 5 {
         return None;
