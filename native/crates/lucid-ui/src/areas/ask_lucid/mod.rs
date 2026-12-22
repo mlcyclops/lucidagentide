@@ -7,7 +7,6 @@
 //! pure dock geometry the shell places it with.
 
 pub mod dock;
-pub mod json;
 pub mod panel;
 pub mod wire;
 
