@@ -6,7 +6,7 @@ Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/rende
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
 
-Taken: 372. Through PR 3: done 69, partial 18, left 55 (each with its reason), planned in later PRs 230, moved between subs 0.
+Taken: 372. Through PR 3: done 69, partial 19, left 54 (each with its reason), planned in later PRs 230, moved between subs 0.
 
 ## Quirks kept from the original
 
@@ -133,7 +133,7 @@ Taken: 372. Through PR 3: done 69, partial 18, left 55 (each with its reason), p
 | SETTINGS-381 | Trivia Wire "Show the Trivia Wire" toggle; toast "Trivia Wire on/off"; off-state note | done (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
 | SETTINGS-382 | Trivia sources checkboxes "Past sessions & chats", "Knowledge Graph", "Code graph" | done (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
 | SETTINGS-383 | "Recycle trivia" (disabled without a model, "Generating…"); toasts "Fresh trivia ready", "Re-seed blocked",... | done (trivia_recycle_keeps_the_pack_when_blocked_or_short) |
-| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | done; kept deviation: tooltip names the raw model id, modelLabel needs session config (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it) |
+| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | done (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it, model_label_matches_the_typescript) |
 | SETTINGS-385 | Settings window card radios "Window" (recommended) / "Side panel" | left: drawn by the lead's settings_layout.rs |
 | SETTINGS-386 | Developer card "Developer mode" checkbox: respawns the agent, shows/hides the Logs rail panel, AskSage tool... | partial: Logs rail show/hide is the shell (developer_mode_posts_rereads_and_toasts) |
 | SETTINGS-387 | Developer crash-dump note naming the dump folder and its caveat | done (developer_without_a_dump_dir_has_no_crash_note) |
@@ -157,11 +157,11 @@ Taken: 372. Through PR 3: done 69, partial 18, left 55 (each with its reason), p
 | SECURITY-255 | Gov dialog choice "Yes - set up CUI (gov) mode" ("Route through AskSage gov gateway (lockdown). We'll help... | left: first-run gov dialog (onboarding) |
 | SECURITY-256 | Gov dialog choice "No - standard use"; toast "Standard mode" / "You can enable AskSage gov lockdown any tim... | left: first-run gov dialog (onboarding) |
 | SETTINGS-196 | Workspace pill (folder/git icon, folder name, sliders icon, repo push line) opens Settings > Workspace card | left: the workspace pill is in the title bar (shell) |
-| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | done (workspace_shows_current_folder_and_opens_a_typed_path) |
+| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | partial: folder name shown in the body; cards cannot set their header sub yet (workspace_shows_current_folder_and_opens_a_typed_path) |
 | SETTINGS-243 | Workspace "Folder path" input with "Browse" (native dialog "Choose or create a workspace folder", confirm "... | partial: Browse uses the engine native dialog; the in-app folder browser fallback is not ported (workspace_shows_current_folder_and_opens_a_typed_path) |
 | SETTINGS-244 | Workspace "Clone a git repo" URL input + "Clone"; toasts "Cloning…", "Cloned & opened" "Agent now works in... | done (workspace_clone_sends_the_inline_token_and_never_shows_it) |
-| SETTINGS-245 | Workspace "Git access token" password field + "Save" (to the OS vault as git_pat) + "Remove" when saved; no... | done (workspace_token_saves_to_the_vault_and_clones_with_it) |
-| SETTINGS-246 | Recent workspaces chip row (tooltip = path), click opens, small X "Remove from recents" | done (workspace_recent_chip_opens_and_x_removes) |
+| SETTINGS-245 | Workspace "Git access token" password field + "Save" (to the OS vault as git_pat) + "Remove" when saved; no... | done (workspace_token_saves_to_the_vault_and_clones_with_it, workspace_token_save_failure_and_remove, workspace_remove_with_nothing_deleted_still_clears) |
+| SETTINGS-246 | Recent workspaces chip row (tooltip = path), click opens, small X "Remove from recents" | done (workspace_recent_chip_opens_and_x_removes, workspace_recent_chip_tip_is_its_path) |
 | SETTINGS-247 | Profile card: "Name" and "Email" fields with "Save"; invalid email toast "Check the email"; success toast "... | partial: relabeling existing chat turns belongs to the chat area (profile_save_greets_with_the_attribution) |
 | SETTINGS-248 | Profile managed-policy note "Managed by <org> - a corporate email is required (@domains)" | done (profile_shows_managed_policy_and_attribution) |
 | SETTINGS-249 | Profile attribution note "Code activity is attributed to <identity>" (workstation hint when no email) | done (profile_shows_managed_policy_and_attribution) |
@@ -173,9 +173,9 @@ Taken: 372. Through PR 3: done 69, partial 18, left 55 (each with its reason), p
 | SETTINGS-256 | Personalization unlock row: "Passphrase" + "Unlock" (Enter submits), optional "Unlock with <Windows Hello/T... | partial: Hello or Touch ID unlock is main process kgDevice (personal_unlock_on_enter_clears_the_passphrase) |
 | SETTINGS-257 | Compartment selector Personal Life / Work / Combined / CUI with tone notes; switching asks for confirmation... | partial: confirmation asked inline, the kit toast has no actions (personal_scope_switch_asks_first) |
 | SETTINGS-258 | KG hero button (active KG name, "select · edit · upload") opens the knowledge-graph picker | partial: KG button opens the Knowledge area, the picker popover is not ported (personal_tiles_match_personal_stat_tiles) |
-| SETTINGS-259 | Personalization stat tiles with per-KG page counts filled in a second pass | done (personal_tiles_match_personal_stat_tiles) |
+| SETTINGS-259 | Personalization stat tiles with per-KG page counts filled in a second pass | done (personal_tiles_match_personal_stat_tiles, personal_tiles_show_dashes_until_page_counts_land) |
 | SETTINGS-260 | Toggle "Richer graph (uses the model)" (one extra model call per turn, off by default) | partial: wired like the toggle, no dedicated test (personal_toggle_on_saves_and_toasts) |
-| SETTINGS-261 | "Change passphrase" collapsible (current/new/confirm + "Change") for the main and the CUI store; mismatch t... | done (personal_passphrase_change_sends_when_matching) |
+| SETTINGS-261 | "Change passphrase" collapsible (current/new/confirm + "Change") for the main and the CUI store; mismatch t... | done (personal_passphrase_change_sends_when_matching, personal_cui_passphrase_change_sends_cui, personal_transport_error_names_the_action_and_skips_refresh) |
 | SETTINGS-262 | Device unlock block: enroll "Turn on <label>" with passphrase, "Also allow my Apple Watch", "Unlock with <l... | left: device unlock is main process kgDevice |
 | SETTINGS-263 | "Lock" button wipes both in-memory keys; toast "Locked" | partial: wired, no dedicated test (personal_scope_switch_asks_first) |
 | SETTINGS-264 | CUI store: create, unlock, lock, "Destroy CUI records" (confirmation toast, irreversible), "Move into the C... | partial: destroy confirmed inline; create, unlock, lock and migrate wired without their own tests (personal_cui_destroy_asks_then_destroys) |
@@ -250,11 +250,11 @@ Taken: 372. Through PR 3: done 69, partial 18, left 55 (each with its reason), p
 | SETTINGS-086 | Re-login re-check (throttled to 15 s) on boot, window focus and every config adopt | planned in PR 4 |
 | SETTINGS-091 | After a re-login the displaced model comes back, toast "Back on <model>" / "You logged in to <provider> aga... | planned in PR 4 |
 | SETTINGS-093 | AskSage base URL input (placeholder "https://api.civ.asksage.ai/server") + "Save URL"; toast "AskSage base... | planned in PR 4 |
-| SETTINGS-094 | "CUI lockdown" toggle ("Only AskSage (CUI-authorized) and local DGX enclave services. Direct providers are... | planned in PR 4 |
+| SETTINGS-094 | "CUI lockdown" toggle ("Only AskSage (CUI-authorized) and local DGX enclave services. Direct providers are... | planned in PR 6 |
 | SETTINGS-096 | Gateway status note "Gov gateway active - AskSage models appear in the picker, with monthly-usage and scann... | planned in PR 4 |
 | SETTINGS-097 | "AskSage Monthly Token Usage" bar above Providers: "<used> / <limit>", "<pct>% used · <n> left", green/ambe... | planned in PR 4 |
 | SETTINGS-100 | Gov usage refreshes on the 5-minute budget poll | planned in PR 4 |
-| SETTINGS-101 | "Gov datasets & persona" accordion: dataset chips toggle RAG grounding, "<n>/<m> selected", empty "No datas... | planned in PR 4 |
+| SETTINGS-101 | "Gov datasets & persona" accordion: dataset chips toggle RAG grounding, "<n>/<m> selected", empty "No datas... | planned in PR 6 |
 | SETTINGS-102 | "RAG persona" button and dropdown ("RAG persona native · /query", "No persona - plain grounded RAG"); toast... | planned in PR 4 |
 | SETTINGS-103 | Titlebar datasets chip "Datasets" / "<n> dataset(s)": dropdown "RAG datasets ground the AskSage RAG model",... | planned in PR 4 |
 | SETTINGS-104 | Composer "Persona" chip and dropdown "Persona scanned before use" with "No persona - default behavior", per... | planned in PR 4 |
@@ -266,8 +266,8 @@ Taken: 372. Through PR 3: done 69, partial 18, left 55 (each with its reason), p
 | SETTINGS-268 | Local Providers card mount (auto-collapsed, filled by hydrateLocalProviders) | planned in PR 4 |
 | SETTINGS-269 | "More providers" gate: danger note + "Type ACKNOWLEDGE to reveal" input, "Reveal" enabled only for exact te... | planned in PR 4 |
 | SETTINGS-270 | "Restricted-origin models" card (only when China-origin models exist): "<n> hidden" + "Type ACKNOWLEDGE to... | planned in PR 4 |
-| SETTINGS-271 | Subagents card select "Subagents may pick their model": Off (default) / Only in eval agents / On; lockdown... | planned in PR 4 |
-| SETTINGS-272 | Judgment card select "Judgment backend": None / Auto / Jev (TypeSafe) / Your models; lockdown note; effecti... | planned in PR 4 |
+| SETTINGS-271 | Subagents card select "Subagents may pick their model": Off (default) / Only in eval agents / On; lockdown... | planned in PR 6 |
+| SETTINGS-272 | Judgment card select "Judgment backend": None / Auto / Jev (TypeSafe) / Your models; lockdown note; effecti... | planned in PR 6 |
 | SETTINGS-273 | Token compression card: "Compress context with headroom" toggle with "running · :<port>" badge when install... | planned in PR 4 |
 | SETTINGS-409 | Model list re-loaded once the link stabilizes during boot (at most every 15 s); engine probe recovery hides... | planned in PR 4 |
 | SETTINGS-434 | Ask Lucid action open_view "local-models" opens Settings at Local Providers | planned in PR 4 |
