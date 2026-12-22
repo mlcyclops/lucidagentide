@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EnvVar {
     pub name: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PluginMcpServer {
     pub name: String,
     pub command: String,
@@ -16,9 +16,38 @@ pub struct PluginMcpServer {
     pub env: Vec<EnvVar>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct PluginMcpRegistry {
     registered: BTreeMap<String, PluginMcpServer>,
+}
+
+impl std::fmt::Debug for EnvVar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvVar")
+            .field("name", &self.name)
+            .field("value", &"<redacted>")
+            .finish()
+    }
+}
+
+// env values are redacted by EnvVar's Debug.
+impl std::fmt::Debug for PluginMcpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginMcpServer")
+            .field("name", &self.name)
+            .field("command", &self.command)
+            .field("args", &self.args)
+            .field("env", &self.env)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for PluginMcpRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluginMcpRegistry")
+            .field("registered", &self.registered)
+            .finish()
+    }
 }
 
 impl PluginMcpRegistry {

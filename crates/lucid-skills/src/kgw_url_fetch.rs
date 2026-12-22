@@ -66,6 +66,9 @@ pub struct Response {
     pub body: Box<dyn Iterator<Item = Vec<u8>>>,
 }
 
+/// Invariants a real transport MUST honor: never follow redirects (TS `redirect: "manual"`),
+/// never use a proxy, connect only to the pinned IP in the URL, verify the certificate against
+/// `tls_server_name`, return lowercase header names, and use `Request::deadline` as the socket timeout.
 pub trait Transport {
     fn get(&self, url: &str, req: &Request) -> Result<Response, String>;
 }

@@ -45,7 +45,7 @@ Ported: `blocked_address`, `html_to_text`, `URL_FETCH_DEFAULTS`, `safe_fetch_tex
 
 ### Not ported
 
-- The real network transport: Bun `fetch` with `redirect: "manual"`, TLS `serverName` and `checkServerIdentity` pinning, and the `node:dns` `lookup` resolver. std has no HTTP or TLS client. `Request::tls_server_name` carries the name a transport must verify the certificate against; a transport that pins to the checked IP must honor it. Adding an HTTP client is a separate decision.
+- The real network transport: Bun `fetch` with `redirect: "manual"`, TLS `serverName` and `checkServerIdentity` pinning, and the `node:dns` `lookup` resolver. std has no HTTP or TLS client. `Request::tls_server_name` carries the name a transport must verify the certificate against; a transport that pins to the checked IP must honor it. Adding an HTTP client is a separate decision. A real transport must also never follow redirects, never use a proxy, and use `Request::deadline` as its socket timeout.
 - `node:tls checkServerIdentity` itself: that belongs to the transport.
 
 ### Deadline
