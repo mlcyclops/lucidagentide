@@ -8,8 +8,10 @@ use std::fmt::Write as _;
 
 use lucid_ui_kit::widgets::format::fmt_num;
 
+use super::jsnum::{js_round, to_fixed};
+
 /// Which judge class answered.
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JudgmentBackend {
     /// Jev (api.typesafe.ai).
@@ -19,7 +21,7 @@ pub enum JudgmentBackend {
 }
 
 /// A traced question.
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 #[derive(Clone, Debug, PartialEq)]
 pub enum TraceQuestion {
     /// Pick one option; criteria in option order.
@@ -67,7 +69,7 @@ impl TraceQuestion {
 
 /// A traced answer. Probability maps keep wire order.
 // Quirk not reproduced: JS objects enumerate integer-like keys first; callers pass wire order.
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 #[derive(Clone, Debug, PartialEq)]
 pub enum TraceAnswer {
     /// Chosen option.
@@ -206,7 +208,10 @@ pub fn jev_consulted(reports: &[JudgmentReport]) -> bool {
 pub fn backend_label(r: &JudgmentReport) -> String {
     match (r.backend, &r.provider, &r.model) {
         (JudgmentBackend::Typesafe, _, m) => format!("Jev ({})", m.as_deref().unwrap_or(&r.label)),
-        (JudgmentBackend::Text, Some(p), Some(m)) => format!("{p}/{m}"),
+        // TS `provider && model`: an empty string is missing too.
+        (JudgmentBackend::Text, Some(p), Some(m)) if !p.is_empty() && !m.is_empty() => {
+            format!("{p}/{m}")
+        }
         _ => r.label.clone(),
     }
 }
@@ -229,11 +234,6 @@ pub struct AnswerSummary {
     pub bars: Vec<Bar>,
     /// Confidence.
     pub confidence: Option<f64>,
-}
-
-/// JS `Math.round` (half toward +inf).
-fn js_round(x: f64) -> f64 {
-    (x + 0.5).floor()
 }
 
 /// Percent as the view prints it: `Math.round(p * 100)`.
@@ -317,9 +317,10 @@ pub fn answer_summary(q: &TraceQuestion, a: Option<&TraceAnswer>) -> AnswerSumma
                 TraceQuestion::Score { criteria, .. } => criteria,
                 _ => &[],
             };
+            let fixed = to_fixed(*score, 2);
             let headline = match level_at(levels, js_round(*score)) {
-                Some(n) => format!("{score:.2} \u{00b7} {n}"),
-                None => format!("{score:.2}"),
+                Some(n) => format!("{fixed} \u{00b7} {n}"),
+                None => fixed,
             };
             let bars = probabilities
                 .iter()
@@ -371,7 +372,7 @@ pub fn failure_note(error: &str) -> String {
 
 /// The Judgment backend setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(clippy::exhaustive_enums, reason = "the closed set of the TS union")]
 pub enum JudgeSetting {
     /// A judge backend is configured.
     Configured,
@@ -694,5 +695,135 @@ mod tests {
             "Jev consulted \u{00b7} 1 judgment \u{00b7} 1 failed \u{00b7} 1 by anthropic/c"
         );
         assert!(v.jev);
+    }
+
+    use serde_json::Value as Json;
+
+    fn arr(j: &Json, k: &str) -> Vec<Json> {
+        j.get(k).and_then(Json::as_array).expect(k).clone()
+    }
+    fn st(j: &Json, k: &str) -> Option<String> {
+        j.get(k).and_then(Json::as_str).map(str::to_owned)
+    }
+    fn num(j: &Json, k: &str) -> Option<f64> {
+        j.get(k).and_then(Json::as_f64)
+    }
+    /// A record sent as `Object.entries` (JS key order kept).
+    fn entries(j: &Json, k: &str) -> Vec<(String, Json)> {
+        arr(j, k)
+            .iter()
+            .map(|e| (e[0].as_str().expect("key").to_owned(), e[1].clone()))
+            .collect()
+    }
+    fn probs(j: &Json) -> Vec<(String, f64)> {
+        entries(j, "probabilities")
+            .into_iter()
+            .map(|(k, v)| (k, v.as_f64().expect("p")))
+            .collect()
+    }
+    fn golden_question(q: &Json) -> TraceQuestion {
+        let instructions = st(q, "instructions").expect("instructions");
+        match st(q, "type").as_deref() {
+            Some("choice") => TraceQuestion::Choice {
+                instructions,
+                criteria: entries(q, "criteria")
+                    .into_iter()
+                    .map(|(k, v)| (k, v.as_str().map(str::to_owned)))
+                    .collect(),
+            },
+            Some("score") => TraceQuestion::Score {
+                instructions,
+                criteria: arr(q, "criteria")
+                    .iter()
+                    .map(|c| c.as_str().expect("level").to_owned())
+                    .collect(),
+            },
+            _ => TraceQuestion::Noul { instructions },
+        }
+    }
+    fn golden_answer(a: &Json) -> TraceAnswer {
+        match st(a, "type").as_deref() {
+            Some("choice") => TraceAnswer::Choice {
+                choice: st(a, "choice").expect("choice"),
+                probabilities: probs(a),
+                confidence: num(a, "confidence").expect("confidence"),
+            },
+            Some("score") => TraceAnswer::Score {
+                score: num(a, "score").expect("score"),
+                probabilities: probs(a),
+                confidence: num(a, "confidence").expect("confidence"),
+            },
+            _ => TraceAnswer::Noul {
+                noul: num(a, "noul").expect("noul"),
+            },
+        }
+    }
+
+    #[test]
+    fn golden_matches_ts() {
+        let g: Json = serde_json::from_str(include_str!(
+            "../../../../../fixtures/lucid-ui/chat/judgment.json"
+        ))
+        .expect("golden parses");
+        for c in arr(&g, "summaries") {
+            let q = golden_question(c.get("q").expect("q"));
+            let a = c.get("a").filter(|a| !a.is_null()).map(golden_answer);
+            let o = c.get("out").expect("out");
+            let want = AnswerSummary {
+                headline: st(o, "headline").expect("headline"),
+                bars: arr(o, "bars")
+                    .iter()
+                    .map(|b| Bar {
+                        label: st(b, "label").expect("label"),
+                        p: num(b, "p").expect("p"),
+                    })
+                    .collect(),
+                confidence: num(o, "confidence"),
+            };
+            assert_eq!(answer_summary(&q, a.as_ref()), want, "{c}");
+        }
+        for c in arr(&g, "labels") {
+            let r = c.get("r").expect("r");
+            let mut rep = report(JudgmentBackend::Text, Vec::new());
+            rep.backend = if st(r, "backend").as_deref() == Some("typesafe") {
+                JudgmentBackend::Typesafe
+            } else {
+                JudgmentBackend::Text
+            };
+            rep.label = st(r, "label").expect("label");
+            rep.provider = st(r, "provider");
+            rep.model = st(r, "model");
+            assert_eq!(Some(backend_label(&rep)), st(&c, "out"), "{c}");
+        }
+        for c in arr(&g, "purposes") {
+            let qs: Vec<(String, TraceQuestion)> = arr(&c, "ids")
+                .iter()
+                .map(|i| {
+                    let instructions = String::new();
+                    (
+                        i.as_str().expect("id").to_owned(),
+                        TraceQuestion::Noul { instructions },
+                    )
+                })
+                .collect();
+            assert_eq!(Some(judgment_purpose(&qs).to_owned()), st(&c, "out"), "{c}");
+        }
+        for c in arr(&g, "failures") {
+            let e = st(&c, "error").expect("error");
+            assert_eq!(Some(failure_note(&e)), st(&c, "out"), "{c}");
+        }
+    }
+
+    #[test]
+    fn score_headline_rounds_like_to_fixed() {
+        let q = TraceQuestion::Noul {
+            instructions: String::new(),
+        };
+        let a = TraceAnswer::Score {
+            score: 1.125,
+            probabilities: Vec::new(),
+            confidence: 1.0,
+        };
+        assert_eq!(answer_summary(&q, Some(&a)).headline, "1.13");
     }
 }
