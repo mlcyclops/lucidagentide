@@ -274,3 +274,24 @@ fn load_failure_is_shown() {
     let h = open(lucid_dark(), WIDE, e);
     h.get_by_label("Could not load this card.");
 }
+
+/// SETTINGS-337: with "Allow all" on and no managed lock the list and form draw at 0.55 opacity
+/// (`.wl-standby`) and stay usable, as in the original; the snapshot pins the dimming.
+#[test]
+fn allow_all_dims_list_and_form() {
+    let mut h = open(lucid_dark(), WIDE, engine("list", "posture-default"));
+    h.get_by_label_contains("enforced only when \"Allow all\" is off");
+    assert!(!h.get_by_label("Add").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("Pattern").accesskit_node().is_disabled());
+    evidence(
+        &mut h,
+        "SETTINGS-109-whitelist-standby-lucid-dark-wide-after",
+    );
+}
+
+/// SETTINGS-344: the footnote under the form.
+#[test]
+fn footnote_is_shown() {
+    let h = open(lucid_dark(), WIDE, engine("empty", "posture-enforced"));
+    h.get_by_label("A whitelist match auto-allows the agent's network calls to that site (no prompt), always under your organization's managed policy ceiling - a managed-denied host is never granted (fail-closed). Anything not whitelisted still goes through the normal per-site approval.");
+}

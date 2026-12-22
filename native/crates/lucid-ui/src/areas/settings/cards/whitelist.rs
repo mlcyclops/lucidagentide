@@ -53,9 +53,28 @@ fn budget(raw: &str) -> Option<Value> {
     if t.is_empty() {
         return None;
     }
-    Some(match t.parse::<f64>() {
-        Ok(n) if n.is_finite() => json!(n.floor().max(0.0)),
-        _ => Value::Null,
+    // `Number()` also reads unsigned 0x / 0b / 0o integers; Rust floats cover the rest
+    // (decimals, exponents, a sign, "Infinity" and "NaN" both end as null).
+    let radix = |p: &str| {
+        let (r, digits) = match p.get(..2).map(str::to_ascii_lowercase).as_deref() {
+            Some("0x") => (16, &p[2..]),
+            Some("0b") => (2, &p[2..]),
+            Some("0o") => (8, &p[2..]),
+            _ => return None,
+        };
+        Some(
+            u64::from_str_radix(digits, r)
+                .ok()
+                .filter(|_| !digits.starts_with('+')),
+        )
+    };
+    Some(match radix(t) {
+        Some(Some(n)) => json!(n),
+        Some(None) => Value::Null,
+        None => match t.parse::<f64>() {
+            Ok(n) if n.is_finite() => json!(n.floor().max(0.0)),
+            _ => Value::Null,
+        },
     })
 }
 
@@ -196,7 +215,6 @@ impl Whitelist {
 
     fn toggles(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Value) {
         let locked = b(p, "managedLocked");
-        let busy = self.toggle.busy();
         let rows: [(Toggle, &str, &str, &str, &str); 2] = [
             (
                 Toggle::Search,
@@ -220,7 +238,7 @@ impl Whitelist {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     let mut on = b(p, key);
-                    let r = ui.add_enabled(!locked && !busy, egui::Checkbox::without_text(&mut on));
+                    let r = ui.add_enabled(!locked, egui::Checkbox::without_text(&mut on));
                     ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
                     ui.add_space(2.0);
                     icon_button(ui, "i", tip);
@@ -412,5 +430,13 @@ mod tests {
         assert_eq!(budget("2.9"), Some(json!(2.0)));
         assert_eq!(budget("-3"), Some(json!(0.0)));
         assert_eq!(budget("abc"), Some(Value::Null));
+        assert_eq!(budget("0x10"), Some(json!(16)));
+        assert_eq!(budget("0B101"), Some(json!(5)));
+        assert_eq!(budget("0o7"), Some(json!(7)));
+        assert_eq!(budget("-0x10"), Some(Value::Null));
+        assert_eq!(budget("0x+1"), Some(Value::Null));
+        assert_eq!(budget("0x"), Some(Value::Null));
+        assert_eq!(budget("\t1e2\n"), Some(json!(100.0)));
+        assert_eq!(budget("Infinity"), Some(Value::Null));
     }
 }
