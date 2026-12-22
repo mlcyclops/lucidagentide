@@ -6,7 +6,7 @@ Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/rende
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
 
-Taken: 372. Through PR 4: done 86, partial 25, left 140 (each with its reason), planned in later PRs 121, moved between subs 0.
+Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason), planned in later PRs 89, moved between subs 0.
 
 ## Quirks kept from the original
 
@@ -299,38 +299,38 @@ Taken: 372. Through PR 4: done 86, partial 25, left 140 (each with its reason), 
 
 | Row | Function | Status |
 |---|---|---|
-| SECURITY-022 | Managed `mcpCatalog`: org-authorized https MCP servers replace community catalog in Settings > Connectors "... | planned in PR 5 |
-| SETTINGS-035 | "ElevenLabs · Voice" key card, shown in the Voice card and never in the model-provider lists | planned in PR 5 |
-| SETTINGS-124 | Embeddings key reaches the engine as LUCID_EMBEDDINGS_KEY only when embeddings are enabled with bearer or a... | planned in PR 5 |
-| SETTINGS-274 | Quick connect card "Quick connect", sub "official MCP servers", not collapsible | planned in PR 5 |
-| SETTINGS-277 | Quick connect empty filter state "Nothing in this category." | planned in PR 5 |
-| SETTINGS-278 | Quick connect tile: name, vendor, category badge, auth badge ("OAuth sign-in" / "Token" / "No sign-in"), no... | planned in PR 5 |
-| SETTINGS-279 | Tile already configured: badge "Connected" or "Added, off", button "Manage" jumps to MCP connectors | planned in PR 5 |
-| SETTINGS-281 | Token-auth tile: first Connect reveals an inline password field "<name> token" (Enter connects); empty toke... | planned in PR 5 |
-| SETTINGS-283 | Quick connect footnote: connecting adds to MCP connectors below; tool output still scanned | planned in PR 5 |
-| SETTINGS-318 | MCP connectors card: per-server row with name, transport badge, "on"/"off" badge, "token ••<last4>", URL, "... | planned in PR 5 |
-| SETTINGS-319 | MCP connectors empty state "No MCP servers yet. Add one below - it's handed to the agent via omp's native M... | planned in PR 5 |
-| SETTINGS-320 | "Add an MCP server" form: Name, Server URL, Transport (HTTP/SSE), Bearer token (optional), "Connect"; toast... | planned in PR 5 |
-| SETTINGS-321 | MCP connectors note "Auth + config only - omp owns the MCP connection ... Authorization: Bearer header..." | planned in PR 5 |
-| SETTINGS-323 | Remote agents card: row with name, kind badge, on/off, "perm: <policy>", command line, Disable/Enable, Remo... | planned in PR 5 |
-| SETTINGS-324 | Remote agents empty state "No remote agents yet. Add a hermes/openclaw connection below..." | planned in PR 5 |
-| SETTINGS-325 | "Add a remote agent" form: Name, kind (hermes/openclaw/acp), Command, Args, permissions deny/allow, "Connec... | planned in PR 5 |
-| SETTINGS-326 | Remote agents firewall note (scanned both ways, UNTRUSTED_CONTENT, default deny, prefer --token-file) | planned in PR 5 |
-| SETTINGS-328 | Semantic search card: intro note with active/off/"needs a key / relaunch" pill; "Enable semantic search" to... | planned in PR 5 |
-| SETTINGS-329 | Semantic search fields Base URL, Embedding model, Dims, Auth (No auth/Bearer key/API-key header), key field... | planned in PR 5 |
-| SETTINGS-330 | Semantic search "Test": probes one vector, fills Dims; toasts "Endpoint reachable", "Couldn't reach the end... | planned in PR 5 |
-| SETTINGS-331 | Semantic search "Save": vaults a key, toasts "Semantic search saved/off" with "Relaunch"/"Later" when a clo... | planned in PR 5 |
-| SETTINGS-332 | Semantic search "Re-index knowledge graphs" (only when active); toasts "Semantic index rebuilt" (<n> passag... | planned in PR 5 |
-| SETTINGS-347 | Voice card: ElevenLabs key row, STT note, "STT engine" select (Offline Whisper - air-gap / DoD; Whistle (in... | planned in PR 5 |
-| SETTINGS-348 | "Whisper URL" field (only for Offline Whisper), default http://localhost:9000 | planned in PR 5 |
-| SETTINGS-349 | Local Whisper block: hardware summary, model tier select (unrunnable tiers greyed with reason), "Install &... | planned in PR 5 |
-| SETTINGS-350 | "TTS engine" select: ElevenLabs, ChatGPT / OpenAI, Kokoro - offline, dots.tts; engines that cannot speak ar... | planned in PR 5 |
-| SETTINGS-351 | "dots.tts URL" field (only for dots.tts), default http://127.0.0.1:8084 | planned in PR 5 |
-| SETTINGS-352 | Imported voice endpoints: "Endpoints" select (choosing one activates it, toast "Endpoint activated"), "Impo... | planned in PR 5 |
-| SETTINGS-353 | "Voice" picker (Favorites optgroup first, then All voices; "loading voices…"; "no voices to list" with an e... | planned in PR 5 |
-| SETTINGS-354 | "Auto-speak" checkbox: read every reply aloud as it streams | planned in PR 5 |
-| SETTINGS-355 | "Conversation" checkbox (hands-free turn-taking), disabled unless auto-speak | planned in PR 5 |
-| SETTINGS-356 | "Spoken digest" checkbox, disabled unless auto-speak | planned in PR 5 |
+| SECURITY-022 | Managed `mcpCatalog`: org-authorized https MCP servers replace community catalog in Settings > Connectors "... | done (quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected) |
+| SETTINGS-035 | "ElevenLabs · Voice" key card, shown in the Voice card and never in the model-provider lists | partial: name, key badge, Save/Clear via /api/auth/key, hint and links; full provider card (accounts, quota) is the providers card port (elevenlabs_key_saves_through_the_engine) |
+| SETTINGS-124 | Embeddings key reaches the engine as LUCID_EMBEDDINGS_KEY only when embeddings are enabled with bearer or a... | left: key reaches the engine as LUCID_EMBEDDINGS_KEY in the main process (cred_env.ts), not a Settings surface |
+| SETTINGS-274 | Quick connect card "Quick connect", sub "official MCP servers", not collapsible | done (quick_connect_shows_the_community_catalog_and_filters_by_chip) |
+| SETTINGS-277 | Quick connect empty filter state "Nothing in this category." | partial: empty filter text drawn but unreachable since chips come only from present categories, as in the original (quick_connect_shows_the_community_catalog_and_filters_by_chip) |
+| SETTINGS-278 | Quick connect tile: name, vendor, category badge, auth badge ("OAuth sign-in" / "Token" / "No sign-in"), no... | done (quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected) |
+| SETTINGS-279 | Tile already configured: badge "Connected" or "Added, off", button "Manage" jumps to MCP connectors | done (quick_connect_configured_tile_shows_its_state_and_manage_jumps) |
+| SETTINGS-281 | Token-auth tile: first Connect reveals an inline password field "<name> token" (Enter connects); empty toke... | done (quick_connect_token_tile_asks_for_the_token_then_connects_on_enter) |
+| SETTINGS-283 | Quick connect footnote: connecting adds to MCP connectors below; tool output still scanned | done (quick_connect_shows_the_community_catalog_and_filters_by_chip) |
+| SETTINGS-318 | MCP connectors card: per-server row with name, transport badge, "on"/"off" badge, "token ••<last4>", URL, "... | done (mcp_rows_show_badges_and_toggle_and_remove) |
+| SETTINGS-319 | MCP connectors empty state "No MCP servers yet. Add one below - it's handed to the agent via omp's native M... | done (mcp_empty_state_and_add_form) |
+| SETTINGS-320 | "Add an MCP server" form: Name, Server URL, Transport (HTTP/SSE), Bearer token (optional), "Connect"; toast... | done (mcp_empty_state_and_add_form) |
+| SETTINGS-321 | MCP connectors note "Auth + config only - omp owns the MCP connection ... Authorization: Bearer header..." | done (mcp_rows_show_badges_and_toggle_and_remove) |
+| SETTINGS-323 | Remote agents card: row with name, kind badge, on/off, "perm: <policy>", command line, Disable/Enable, Remo... | done (agent_rows_show_policy_and_command_and_toggle_and_remove) |
+| SETTINGS-324 | Remote agents empty state "No remote agents yet. Add a hermes/openclaw connection below..." | done (agents_empty_state_and_add_form) |
+| SETTINGS-325 | "Add a remote agent" form: Name, kind (hermes/openclaw/acp), Command, Args, permissions deny/allow, "Connec... | done (agents_empty_state_and_add_form) |
+| SETTINGS-326 | Remote agents firewall note (scanned both ways, UNTRUSTED_CONTENT, default deny, prefer --token-file) | done (agent_rows_show_policy_and_command_and_toggle_and_remove) |
+| SETTINGS-328 | Semantic search card: intro note with active/off/"needs a key / relaunch" pill; "Enable semantic search" to... | done (embeddings_pill_and_reindex_follow_the_engine) |
+| SETTINGS-329 | Semantic search fields Base URL, Embedding model, Dims, Auth (No auth/Bearer key/API-key header), key field... | done (embeddings_cloud_key_is_vaulted_then_saved_with_its_ref) |
+| SETTINGS-330 | Semantic search "Test": probes one vector, fills Dims; toasts "Endpoint reachable", "Couldn't reach the end... | done (embeddings_test_fills_dims_and_toasts) |
+| SETTINGS-331 | Semantic search "Save": vaults a key, toasts "Semantic search saved/off" with "Relaunch"/"Later" when a clo... | partial: no Relaunch/Later toast actions in the kit (embeddings_cloud_key_is_vaulted_then_saved_with_its_ref) |
+| SETTINGS-332 | Semantic search "Re-index knowledge graphs" (only when active); toasts "Semantic index rebuilt" (<n> passag... | done (embeddings_reindex_toasts_counts) |
+| SETTINGS-347 | Voice card: ElevenLabs key row, STT note, "STT engine" select (Offline Whisper - air-gap / DoD; Whistle (in... | done (voice_shows_key_engines_whisper_and_voices) |
+| SETTINGS-348 | "Whisper URL" field (only for Offline Whisper), default http://localhost:9000 | done (voice_shows_key_engines_whisper_and_voices) |
+| SETTINGS-349 | Local Whisper block: hardware summary, model tier select (unrunnable tiers greyed with reason), "Install &... | partial: all drawn and wired; only Remove tested, Install and start, Stop and live progress untested (removing_a_whisper_model_posts_its_tier) |
+| SETTINGS-350 | "TTS engine" select: ElevenLabs, ChatGPT / OpenAI, Kokoro - offline, dots.tts; engines that cannot speak ar... | done (unready_tts_engine_is_greyed) |
+| SETTINGS-351 | "dots.tts URL" field (only for dots.tts), default http://127.0.0.1:8084 | done (choosing_dots_tts_shows_its_url_and_endpoints) |
+| SETTINGS-352 | Imported voice endpoints: "Endpoints" select (choosing one activates it, toast "Endpoint activated"), "Impo... | partial: import is a paste field, no OS file dialog in native crates (pasted_endpoint_imports_or_is_rejected) |
+| SETTINGS-353 | "Voice" picker (Favorites optgroup first, then All voices; "loading voices…"; "no voices to list" with an e... | done (favorite_toggles_the_selected_voice) |
+| SETTINGS-354 | "Auto-speak" checkbox: read every reply aloud as it streams | done (turning_auto_speak_off_clears_conversation) |
+| SETTINGS-355 | "Conversation" checkbox (hands-free turn-taking), disabled unless auto-speak | done (turning_auto_speak_off_clears_conversation) |
+| SETTINGS-356 | "Spoken digest" checkbox, disabled unless auto-speak | done (read_aloud_matches_voice_flags_ts) |
 
 ## PR 6: Security: Network Whitelist and the security panels (sandbox, review, network, GPU, meters, CUI onboarding) (89 rows)
 
