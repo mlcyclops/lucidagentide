@@ -222,19 +222,38 @@ fn snapshot_dark() {
     snapshot(EditorTheme::Dark, "IDE-editor-dark");
 }
 
-/// Opens dark, switches live, must match the light snapshot (no stale token colors).
 #[test]
-fn snapshot_light_after_live_switch() {
+fn snapshot_light() {
+    snapshot(EditorTheme::Light, "IDE-editor-light");
+}
+
+/// Opens dark, switches live, must render the same pixels as an editor opened in light
+/// (no stale token colors). Compared with a fresh render, not with a stored snapshot this
+/// test could itself have written.
+#[test]
+fn live_switch_to_light_matches_opening_in_light() {
     if !gpu() {
         return;
     }
-    let ed = CodeEditor::open("sample.ts", &fixture("sample.ts"), None);
-    let mut h = harness(ed, EditorTheme::Dark);
-    h.run();
-    h.state_mut().0.theme = EditorTheme::Light;
-    h.ctx.set_theme(egui::Theme::Light);
-    h.run();
-    h.snapshot_options("IDE-editor-light", &evidence());
+    let mut switched = harness(
+        CodeEditor::open("sample.ts", &fixture("sample.ts"), None),
+        EditorTheme::Dark,
+    );
+    switched.run();
+    switched.state_mut().0.theme = EditorTheme::Light;
+    switched.ctx.set_theme(egui::Theme::Light);
+    switched.run();
+    let mut direct = harness(
+        CodeEditor::open("sample.ts", &fixture("sample.ts"), None),
+        EditorTheme::Light,
+    );
+    direct.run();
+    let (a, b) = (
+        switched.render().expect("render"),
+        direct.render().expect("render"),
+    );
+    let differing = a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).count();
+    assert_eq!(differing, 0, "live switch left {differing} stale pixels");
 }
 
 #[test]
@@ -288,12 +307,15 @@ fn measure(n: usize) {
     let hl = Highlighter::new();
     let load = t.elapsed();
 
+    // `build_ui_state` runs frames itself, so build it empty, then open the file and time
+    // the one frame that parses and lays it out.
     let mut h = Harness::builder()
         .with_size(egui::vec2(1200.0, 800.0))
         .build_ui_state(
             |ui, (ed, hl): &mut (CodeEditor, Highlighter)| ed.show(ui, hl),
-            (CodeEditor::open("big.ts", &src, None), hl),
+            (CodeEditor::open("big.ts", "", None), hl),
         );
+    h.state_mut().0 = CodeEditor::open("big.ts", &src, None);
     let t = Instant::now();
     h.step();
     let open = t.elapsed();
