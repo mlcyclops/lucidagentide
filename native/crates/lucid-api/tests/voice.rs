@@ -12,8 +12,8 @@
 )]
 mod support;
 
+use lucid_api::Client;
 use lucid_api::voice::{MeetingsQuery, SttProvider, TtsProvider, VoiceSettingsPatch};
-use lucid_api::{ApiError, Client};
 use serde_json::json;
 use support::{Reply, Server};
 
@@ -57,7 +57,7 @@ async fn voice_settings_read_and_patch_send_only_the_set_fields() {
 }
 
 #[tokio::test]
-async fn an_unknown_engine_reads_as_unknown_and_is_refused_on_send() {
+async fn an_unknown_engine_reads_as_unknown_and_is_sent_back_as_unknown() {
     let s = Server::start(|_| {
         Reply::Json(
             200,
@@ -75,11 +75,14 @@ async fn an_unknown_engine_reads_as_unknown_and_is_refused_on_send() {
         tts_provider: Some(TtsProvider::Unknown),
         ..VoiceSettingsPatch::new()
     };
-    assert!(matches!(
-        c.set_voice_settings(&patch).await,
-        Err(ApiError::Decode(_))
-    ));
-    assert_eq!(s.count("/api/voice-settings"), before, "nothing sent");
+    c.set_voice_settings(&patch)
+        .await
+        .expect("sent, never a panic");
+    assert_eq!(s.count("/api/voice-settings"), before + 1);
+    assert_eq!(
+        s.bodies("/api/voice-settings")[before]["ttsProvider"],
+        "unknown"
+    );
 }
 
 #[tokio::test]

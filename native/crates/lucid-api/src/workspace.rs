@@ -367,7 +367,7 @@ pub struct DevView {
     /// Captured prompt and response transcripts.
     #[serde(default)]
     pub turns: Vec<TurnView>,
-    /// AskSage tool-loop diagnostics.
+    /// `AskSage` tool-loop diagnostics.
     pub asksage: Option<Vec<Value>>,
     /// Gate-decision diagnostics.
     pub gate: Option<Vec<Value>>,

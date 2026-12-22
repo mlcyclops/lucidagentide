@@ -39,6 +39,14 @@ and cost a hand-written pool, timeouts and redirect policy. `ureq` is blocking, 
   message }` (`dev.ts` `/api/chat` attachment refusal) and `TERMINAL_EVENT_TYPES` names it.
 - Redirects are not followed (`fetch` follows them). The engine's API routes never redirect, and a followed redirect
   would carry `x-lucid-token` to wherever it points.
+- Enums the engine may extend read an unknown value as `Unknown`. Sent back, `Unknown` serializes as `unknown`,
+  which the engine refuses; it never panics (the TS types cannot express such a value at all).
+- URLs that carry the token as `?t=` (`/api/worlds/export`, `/api/kgw/asset`, `/api/preview/serve`) are built
+  by free functions that take the token from the caller (`world_export_url`, `kgw_asset_url`,
+  `preview_serve_url`); `Client` exposes no token accessor.
+- Some creator calls (`creator_generate_image`, `creator_store_artifact`, `creator_build_sheet`,
+  `creator_build_gif`, `creator_editor_*`) return `ApiError::Refused` for `{ ok: false, error }` where the TS
+  returns that object; the error text is the same.
 
 ## Quirks kept
 
@@ -67,8 +75,8 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `AgentsInitResult` | `workspace::AgentsInitResult` | ported |
 | `ApprovalScope` | `fleet::ApprovalScope` | ported |
 | `ArchivePolicyState` | `sessions::ArchivePolicyState` | ported |
-| `ArchivePolicyView` |  | todo |
-| `ArchiveRunView` |  | todo |
+| `ArchivePolicyView` | `sessions::ArchivePolicy` | ported |
+| `ArchiveRunView` | `sessions::ArchiveRun` | ported |
 | `Attribution` | `settings::Attribution` | ported |
 | `AuthStatus` | `providers::AuthStatus` | ported |
 | `Automation` | `agents::Automation` | ported |
@@ -77,18 +85,18 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `BrowserRelayInstallView` | `remote::BrowserRelayInstallView` | ported |
 | `BrowserRelayStatusView` | `remote::BrowserRelayStatusView` | ported |
 | `BrowserStatusView` | `remote::BrowserStatusView` | ported |
-| `BuildInfoView` |  | todo |
+| `BuildInfoView` | `app::BuildInfo` | ported |
 | `Cadence` | `agents::Cadence` | ported |
 | `CheckerModelInfo` | `providers::CheckerModelInfo` | ported |
 | `CodeActivity` | `app::CodeActivity` | ported |
 | `CodeGraphView` | `knowledge::CodeGraphView` | ported |
-| `CollabBindAddress` |  | todo |
+| `CollabBindAddress` | nested rows kept as `serde_json::Value` in `remote::CollabRelayServeStatus.addresses` | n/a |
 | `CollabGuestFrame` | `remote::CollabGuestFrame` | ported |
 | `CollabP2PConfig` | `remote::CollabP2PConfig` | ported |
-| `CollabParticipantView` |  | todo |
+| `CollabParticipantView` | `remote::CollabParticipant` | ported |
 | `CollabRelay` | `remote::CollabRelay` | ported |
 | `CollabRelayServeStatus` | `remote::CollabRelayServeStatus` | ported |
-| `CollabSessionHeaderView` |  | todo |
+| `CollabSessionHeaderView` | `remote::CollabSessionHeader` | ported |
 | `CollabShareStatus` | `remote::CollabShareStatus` | ported |
 | `ConfigOption` | `providers::ConfigOption` | ported |
 | `CreatorArtifactView` | `creator::CreatorArtifactView` | ported |
@@ -97,7 +105,7 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `CreatorGenerateInput` | `creator::CreatorGenerateInput` | ported |
 | `CreatorLibraryOp` | `creator::CreatorLibraryOp` | ported |
 | `CreatorModelView` | `creator::CreatorModelView` | ported |
-| `CredMetaView` |  | todo |
+| `CredMetaView` | `lucid-shell`: credential IPC of `window.lucid`, no engine route | n/a |
 | `DevView` | `workspace::DevView` | ported |
 | `EditorReadResult` | `creator::EditorReadResult` | ported |
 | `EditorSaveResult` | `creator::EditorSaveResult` | ported |
@@ -117,13 +125,13 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `GraphFact` | `personal::GraphFact` | ported |
 | `GraphNode` | `knowledge::GraphNode` | ported |
 | `HeadroomStatus` | `providers::HeadroomStatus` | ported |
-| `HistoryExportScope` |  | todo |
-| `HistoryExportView` |  | todo |
-| `HistoryImportView` |  | todo |
+| `HistoryExportScope` | `personal::ExportScope` | ported |
+| `HistoryExportView` | `sessions::HistoryExport` | ported |
+| `HistoryImportView` | `sessions::HistoryImport` | ported |
 | `HistoryTransferInfo` | `sessions::HistoryTransferInfo` | ported |
 | `ImageEditView` | `creator::ImageEditView` | ported |
 | `InstalledPluginView` | `skills::InstalledPluginView` | ported |
-| `IntelNewsView` |  | todo |
+| `IntelNewsView` | `app::IntelNews` | ported |
 | `InterjectResult` | `fleet::InterjectResult` | ported |
 | `JudgmentView` | `agents::JudgmentView` | ported |
 | `KbBatchResultView` | `knowledge::KbBatchResultView` | ported |
@@ -140,8 +148,8 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `KbRetrieveResultView` | `knowledge::KbRetrieveResultView` | ported |
 | `KbRetrievedItemView` | `knowledge::KbRetrievedItemView` | ported |
 | `KeyVaultStatus` | `providers::KeyVaultStatus` | ported |
-| `KgDeviceReply` |  | todo |
-| `KgDeviceStatus` |  | todo |
+| `KgDeviceReply` | `lucid-shell`: device unlock IPC of `window.lucid`, no engine route | n/a |
+| `KgDeviceStatus` | `lucid-shell`: device unlock IPC of `window.lucid`, no engine route | n/a |
 | `KgListItemView` | `knowledge::KgListItemView` | ported |
 | `KgListView` | `knowledge::KgListView` | ported |
 | `KgwSystemView` | `knowledge::KgwSystemView` | ported |
@@ -153,7 +161,7 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `LoopRunRecord` | `agents::LoopRunRecord` | ported |
 | `LoopRunStats` | `agents::LoopRunStats` | ported |
 | `LoopScopes` | `agents::LoopScopes` | ported |
-| `LucidBridge` |  | todo |
+| `LucidBridge` | the TS interface itself; its methods are the rows below | n/a |
 | `ManagedPolicy` | `security::ManagedPolicy` | ported |
 | `McpCatalogTool` | `agents::McpCatalogTool` | ported |
 | `McpServerStatus` | `skills::McpServerStatus` | ported |
@@ -173,7 +181,7 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `PersonalImportJob` | `personal::PersonalImportJob` | ported |
 | `PersonalImportResult` | `personal::PersonalImportResult` | ported |
 | `PersonalImportStart` | `personal::PersonalImportStart` | ported |
-| `PersonalScopeView` |  | todo |
+| `PersonalScopeView` | `personal::PersonalScope` | ported |
 | `PersonalStatus` | `personal::PersonalStatus` | ported |
 | `PickFolderOpts` | `workspace::PickFolderOpts` | ported |
 | `PluginActionView` | `skills::PluginActionView` | ported |
@@ -204,17 +212,17 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `ResultWindowView` | `providers::ResultWindowView` | ported |
 | `ResumableLoop` | `agents::ResumableLoop` | ported |
 | `RunStats` | `agents::RunStats` | ported |
-| `RuntimeFolderView` |  | todo |
-| `SandboxBlockView` |  | todo |
-| `SandboxControlView` |  | todo |
-| `SandboxGrantView` |  | todo |
-| `SandboxStateView` |  | todo |
-| `SandboxStatusView` |  | todo |
+| `RuntimeFolderView` | `security::RuntimeFolder` | ported |
+| `SandboxBlockView` | nested rows kept as `serde_json::Value` in `security::SandboxStatus.egress_blocks` | n/a |
+| `SandboxControlView` | `security::SandboxControl` | ported |
+| `SandboxGrantView` | `security::SandboxGrant` | ported |
+| `SandboxStateView` | `security::SandboxState` | ported |
+| `SandboxStatusView` | `security::SandboxStatus` | ported |
 | `SecuritySnapshot` | `security::SecuritySnapshot` | ported |
 | `SessionInfo` | `sessions::SessionInfo` | ported |
 | `SessionList` | `sessions::SessionList` | ported |
 | `SessionSearch` | `sessions::SessionSearch` | ported |
-| `SessionSwitchResult` |  | todo |
+| `SessionSwitchResult` | `sessions::SessionSwitch` | ported |
 | `SignInCopy` | `providers::SignInCopy` | ported |
 | `SkillCandidateView` | `skills::SkillCandidateView` | ported |
 | `SkillImportResult` | `skills::SkillImportResult` | ported |
@@ -231,7 +239,7 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `TimelineKind` | `fleet::TimelineKind` | ported |
 | `TimelinePage` | `fleet::TimelinePage` | ported |
 | `TriviaSeedSources` | `app::TriviaSeedSources` | ported |
-| `TriviaSeedView` |  | todo |
+| `TriviaSeedView` | `app::TriviaSeed` | ported |
 | `TtsEngineView` | `voice::TtsEngineView` | ported |
 | `TurnView` | `workspace::TurnView` | ported |
 | `UsageLedger` | `providers::UsageLedger` | ported |
@@ -246,11 +254,11 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `WhitelistEntryView` | `skills::WhitelistEntryView` | ported |
 | `WireFrameView` | `creator::WireFrameView` | ported |
 | `WorkspaceInfo` | `workspace::WorkspaceInfo` | ported |
-| `WorkspaceProfile` |  | todo |
+| `WorkspaceProfile` | `workspace::WorkspaceSetupProfile` | ported |
 | `WorkspacePurpose` | `workspace::WorkspacePurpose` | ported |
 | `authHeaders` | `Client` (private `authed`): token header on every call | ported |
-| `bridge` |  | todo |
-| `saveNativeSkillOverrides` |  | todo |
+| `bridge` | the TS object itself; replaced by `Client` | n/a |
+| `saveNativeSkillOverrides` | `skills`: `save_native_skill_overrides` | ported |
 
 ## bridge object methods
 
@@ -347,11 +355,11 @@ Types are `ported` when the family that returns them defines a Rust type of the 
 | `collabGuestSetWorkspace` | remote | `remote`: `collab_guest_set_workspace` | ported |
 | `collabJoin` | remote | `remote`: `collab_join` | ported |
 | `collabLeave` | remote | `remote`: `collab_leave` | ported |
-| `collabP2PConfig` | remote | `/api/collab/p2p` | | todo |
+| `collabP2PConfig` | remote | `/api/collab/p2p` | `remote`: `collab_p2p_config` | ported |
 | `collabPushToken` | remote | `remote`: `collab_push_token` | ported |
 | `collabRelayServe` | remote | `remote`: `collab_relay_serve` | ported |
 | `collabRelayServeStatus` | remote | `remote`: `collab_relay_serve_status` | ported |
-| `collabSetP2P` | remote | `/api/collab/p2p` | | todo |
+| `collabSetP2P` | remote | `/api/collab/p2p` | `remote`: `collab_set_p2p` | ported |
 | `collabSetRelay` | remote | `remote`: `collab_set_relay` | ported |
 | `collabStart` | remote | `remote`: `collab_start` | ported |
 | `collabStatus` | remote | `remote`: `collab_status` | ported |
