@@ -26,7 +26,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
 use bundled::{Flavor, installed_skills};
-use dir::{Overrides, SkillDirRow, SkillView, Switch, rows_from};
+use dir::{Gate, Overrides, SkillDirRow, SkillView, Switch, rows_from};
 use gov::{SkillRoot, Trust};
 use json::{Value, quote};
 
@@ -52,8 +52,8 @@ enum Msg {
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
 
-/// A toggle waiting on its save: `(key, trust, previous)`.
-type Toggle = (String, Trust, Switch);
+/// A toggle waiting on its save: `(key, gate, previous)`.
+type Toggle = (String, Gate, Switch);
 
 /// Where the directory list stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -278,8 +278,8 @@ impl SkillsArea {
                 });
             }
             Msg::Saved(_, toggle, Err(why)) => {
-                if let Some((key, trust, previous)) = toggle {
-                    self.overrides.switch(&key, trust, previous);
+                if let Some((key, gate, previous)) = toggle {
+                    self.overrides.switch(&key, gate, previous);
                     self.recompose();
                     ctx.toast(
                         ToastOpts::new("Skill setting not saved", format!("Error: {why}"))
@@ -409,11 +409,11 @@ impl SkillsArea {
         match act {
             Act::Toggle(i) => {
                 let Some(r) = self.rows.get(i) else { return };
-                let (key, trust) = (r.key.clone(), r.trust);
-                let previous = self.overrides.state(&key, trust);
-                self.overrides.switch(&key, trust, previous.flip());
+                let (key, gate) = (r.key.clone(), Gate::from(r.enableable));
+                let previous = self.overrides.state(&key, gate);
+                self.overrides.switch(&key, gate, previous.flip());
                 self.recompose();
-                self.sync_then_list(ctx, Some((key, trust, previous)));
+                self.sync_then_list(ctx, Some((key, gate, previous)));
             }
             Act::Inspect(i) => self.open_inspect(i, ctx),
             Act::Rescan(i) => {

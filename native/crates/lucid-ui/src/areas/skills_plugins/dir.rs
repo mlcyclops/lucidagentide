@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::bundled::{Flavor, installed_skills};
-use super::gov::{ROOT_ORDER, SkillRoot, Trust, effective_enabled, skill_key, trust_enableable};
+use super::gov::{ROOT_ORDER, SkillRoot, Trust, skill_key};
 use super::json::{Value, str_or_empty};
 use serde_json::json;
 
@@ -28,6 +28,9 @@ pub struct SkillView {
     pub invocation: String,
     /// Whether the engine allows Remove.
     pub removable: bool,
+    /// Whether the engine allows enabling. Only an explicit `true` counts: a missing or non-boolean
+    /// field is not enableable (fail closed).
+    pub enableable: bool,
     /// Findings of the last re-scan, when there was one.
     pub findings: Option<u32>,
 }
@@ -48,6 +51,7 @@ impl SkillView {
                     trust: Trust::parse(v.get("trust")?.as_str()?)?,
                     invocation: str_or_empty(v, "invocation"),
                     removable: v.get("removable").and_then(Value::as_bool) == Some(true),
+                    enableable: v.get("enableable").and_then(Value::as_bool) == Some(true),
                     findings: v
                         .get("scanned")
                         .and_then(|s| s.get("findings"))
@@ -93,7 +97,7 @@ pub struct SkillDirRow {
     pub removable: bool,
     /// Currently on.
     pub enabled: bool,
-    /// Trust permits enabling; false draws the locked pill.
+    /// The engine permits enabling; false draws the locked pill.
     pub enableable: bool,
     /// On disk: Inspect, Re-scan and Remove go to the engine.
     pub file_backed: bool,
@@ -110,26 +114,28 @@ impl Overrides {
         self.0.get(key).copied()
     }
 
-    pub(crate) fn is_enabled(&self, key: &str, trust: Trust) -> bool {
-        effective_enabled(self.get(key), trust)
+    /// On when the engine allows it and the user has not turned it off.
+    pub(crate) fn is_enabled(&self, key: &str, gate: Gate) -> bool {
+        gate == Gate::Allowed && self.get(key).unwrap_or(true)
     }
 
     /// The toggle position of `key` now.
-    pub(crate) fn state(&self, key: &str, trust: Trust) -> Switch {
-        if self.is_enabled(key, trust) {
+    pub(crate) fn state(&self, key: &str, gate: Gate) -> Switch {
+        if self.is_enabled(key, gate) {
             Switch::On
         } else {
             Switch::Off
         }
     }
 
-    /// `setSkillEnabled(.., true)`: clears the override; a flagged skill is never turned on.
-    pub(crate) fn enable(&mut self, key: &str, trust: Trust) -> bool {
-        if !trust_enableable(trust) {
+    /// `setSkillEnabled(.., true)`: clears the override; a skill the engine does not allow is never
+    /// turned on.
+    pub(crate) fn enable(&mut self, key: &str, gate: Gate) -> bool {
+        if gate != Gate::Allowed {
             return false;
         }
         self.0.remove(key);
-        self.is_enabled(key, trust)
+        self.is_enabled(key, gate)
     }
 
     /// `setSkillEnabled(.., false)`: stores the OFF override.
@@ -138,10 +144,10 @@ impl Overrides {
     }
 
     /// Turns `key` to `on`, the way the toggle and its rollback do.
-    pub(crate) fn switch(&mut self, key: &str, trust: Trust, on: Switch) {
+    pub(crate) fn switch(&mut self, key: &str, gate: Gate, on: Switch) {
         match on {
             Switch::On => {
-                self.enable(key, trust);
+                self.enable(key, gate);
             }
             Switch::Off => self.disable(key),
         }
@@ -161,6 +167,23 @@ impl Overrides {
             .map(|k| (k.clone(), Value::Bool(self.0[k])))
             .collect();
         json!({ "overrides": map }).to_string()
+    }
+}
+
+/// The engine's answer to "may this skill be enabled", as carried on a row's `enableable`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gate {
+    Allowed,
+    Refused,
+}
+
+impl From<bool> for Gate {
+    fn from(enableable: bool) -> Self {
+        if enableable {
+            Self::Allowed
+        } else {
+            Self::Refused
+        }
     }
 }
 
@@ -186,10 +209,12 @@ pub(crate) fn rows_from(
     flavor: Flavor,
     over: &Overrides,
 ) -> Vec<SkillDirRow> {
+    // The bundled corpus is compiled in, not discovered: no engine reply covers it, and it is
+    // trusted and enableable by construction, as in the renderer.
     let bundled = installed_skills(flavor).map(|s| {
         let key = skill_key(SkillRoot::Bundled, s.command);
         SkillDirRow {
-            enabled: over.is_enabled(&key, Trust::Trusted),
+            enabled: over.is_enabled(&key, Gate::Allowed),
             key,
             name: s.command.to_owned(),
             description: s.description.to_owned(),
@@ -205,7 +230,7 @@ pub(crate) fn rows_from(
     let found = discovered.iter().map(|s| {
         let key = skill_key(s.root, &s.name);
         SkillDirRow {
-            enabled: over.is_enabled(&key, s.trust),
+            enabled: over.is_enabled(&key, s.enableable.into()),
             key,
             name: s.name.clone(),
             description: s.description.clone(),
@@ -213,7 +238,7 @@ pub(crate) fn rows_from(
             root: s.root,
             trust: s.trust,
             removable: s.removable,
-            enableable: trust_enableable(s.trust),
+            enableable: s.enableable,
             file_backed: true,
             findings: s.findings,
         }
@@ -277,14 +302,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn overrides_store_only_off_and_never_enable_flagged() {
+    fn overrides_store_only_off_and_never_enable_refused() {
         let mut o = Overrides::default();
-        assert!(!o.enable("project:x", Trust::Suspicious));
+        assert!(!o.enable("project:x", Gate::Refused));
         assert_eq!(o.get("project:x"), None);
+        assert!(!o.is_enabled("project:x", Gate::Refused));
         o.disable("builtin:b");
-        assert!(!o.is_enabled("builtin:b", Trust::Trusted));
+        assert!(!o.is_enabled("builtin:b", Gate::Allowed));
         assert_eq!(o.native_body(), r#"{"overrides":{"builtin:b":false}}"#);
-        assert!(o.enable("builtin:b", Trust::Trusted));
+        assert!(o.enable("builtin:b", Gate::Allowed));
         assert_eq!(o.native_body(), r#"{"overrides":{}}"#);
+    }
+
+    #[test]
+    fn enableable_is_read_from_the_engine_and_fails_closed() {
+        let data: Value = serde_json::from_str(
+            r#"[{"name":"a","root":"project","trust":"trusted","enableable":true},
+                {"name":"b","root":"project","trust":"trusted"},
+                {"name":"c","root":"project","trust":"trusted","enableable":"yes"},
+                {"name":"d","root":"project","trust":"quarantined","enableable":true}]"#,
+        )
+        .unwrap();
+        let got: Vec<bool> = SkillView::list_from(&data)
+            .iter()
+            .map(|s| s.enableable)
+            .collect();
+        assert_eq!(got, [true, false, false, true]);
     }
 }
