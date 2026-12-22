@@ -1,0 +1,1 @@
+{"ok":true,"data":{"configured":true,"base":"https://api.civ.asksage.ai/server","only":true,"limit":200000,"datasets":["user_custom_12_fed_regs_content"],"queryModel":"gpt-5.6-luna","persona":""}}
