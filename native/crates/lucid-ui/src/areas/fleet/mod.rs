@@ -4,9 +4,10 @@
 //! The `fleet` area: the Fleet grid dock's read side (`desktop/renderer/fleet_grid.ts`).
 //!
 //! It polls `GET /api/fleet/status` every 2.5 s and `GET /api/fleet/boards` every 10 s, as
-//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. Nothing here
-//! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
-//! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
+//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. The grid
+//! itself writes nothing (only the `shots` automations panel posts): the approval and prompt
+//! controls show disabled until the next fleet PR wires them. Notes on what is kept, changed
+//! and left out: `PORTING.md` in this folder.
 
 mod headroom;
 mod model;
