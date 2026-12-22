@@ -179,7 +179,6 @@ enum Confirm {
     Destroy,
 }
 
-#[derive(Debug)]
 struct Personal {
     status: Fetch,
     kgs: Fetch,
@@ -191,6 +190,17 @@ struct Personal {
     call: Call,
     act: Act,
     confirm: Option<Confirm>,
+}
+
+/// Never prints the passphrases.
+impl std::fmt::Debug for Personal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Personal")
+            .field("status", &self.status)
+            .field("act", &self.act)
+            .field("confirm", &self.confirm)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Personal {
@@ -241,16 +251,9 @@ impl Personal {
 
     fn landed(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
         let act = std::mem::take(&mut self.act);
-        let v = match r {
-            Ok(v) => v,
-            Err(why) => {
-                ctx.toast(
-                    toast("Personalization not changed", &why, 5000.0).tone(ToastTone::Danger),
-                );
-                self.hydrate(ctx);
-                return;
-            }
-        };
+        // A transport failure reads like the original's `post()` returning null: no `ok`, no
+        // `error`, so each action shows its own failure title with "Try again.".
+        let v = r.unwrap_or(Value::Null);
         let (ok, _) = reply_ok(&v);
         if let Some(t) = act_toast(act, &v) {
             ctx.toast(t);
