@@ -263,6 +263,9 @@ fn ok(data: &Value) -> String {
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.clone();
+        let body: Value =
+            serde_json::from_str(call.body.as_deref().unwrap_or("null")).unwrap_or(Value::Null);
+        let url = body["baseUrl"].as_str().unwrap_or_default().to_owned();
         self.calls.lock().expect("calls lock").push(call);
         if self.mode == Mode::Fail {
             return reply(Err(EngineError::Failed("engine said no".into())));
@@ -270,6 +273,9 @@ impl Engine for FakeEngine {
         let f = fx();
         let full = self.mode == Mode::Ok;
         match path.as_str() {
+            "/api/local-providers" if body["provider"]["name"] == "Rejected" => {
+                reply(Ok(json!({ "ok": false, "error": "a GitHub token looks pasted into a text field" }).to_string()));
+            }
             "/api/local-providers" => {
                 let list: Vec<Value> = if full {
                     arr(&f["providers"])
@@ -288,9 +294,26 @@ impl Engine for FakeEngine {
             } else {
                 json!({"endpoints": [], "rejects": [], "overflow": 0, "reviews": []})
             }))),
+            "/api/local-providers/test" if url.contains("down") => reply(Ok(ok(
+                &json!({ "reachable": false, "error": "connect refused." }),
+            ))),
             "/api/local-providers/test" => reply(Ok(ok(
                 &json!({ "reachable": true, "status": 401, "authed": true }),
             ))),
+            "/api/local-providers/discover" => reply(Ok(ok(&if url.contains("down") {
+                json!({ "reachable": false })
+            } else if url.contains("auth") {
+                json!({ "reachable": true, "status": 401, "authRequired": true })
+            } else if url.contains("empty") {
+                json!({ "reachable": true, "status": 200, "models": [] })
+            } else {
+                json!({ "reachable": true, "status": 200, "dropped": 1, "models": [{ "id": "m-a", "contextWindow": 32768 }, { "id": "m-b", "contextWindow": 16384 }, { "id": "m-c" }] })
+            }))),
+            "/api/vault/main/store" if body["secret"] == "fail" => {
+                reply(Ok(
+                    json!({ "ok": false, "error": "vault locked" }).to_string()
+                ));
+            }
             "/api/model-endpoints/add" => reply(Ok(ok(
                 &json!({ "status": "saved", "review": f["endpoints"]["listing"]["reviews"][1], "provider": { "id": "lp_b", "name": "Endpoint b", "vaultRef": "DGX_KEY" } }),
             ))),
@@ -717,4 +740,162 @@ fn providers_local_error_state() {
         "unknown is never empty"
     );
     snap(&mut h, "SETTINGS-431-local-after-error");
+}
+
+fn click(h: &mut Harness<'static, Rig>, label: &str) -> Vec<ToastOpts> {
+    h.get_by_label(label).click();
+    toasts(h)
+}
+
+fn has(t: &[ToastOpts], title: &str, desc: &str) -> bool {
+    t.iter().any(|t| t.title == title && t.desc.contains(desc))
+}
+
+#[test]
+fn providers_local_form_test_and_discover_post_and_toast() {
+    let engine = FakeEngine::new(Mode::Empty);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    open_form(&mut h);
+    let t = click(&mut h, "Test connection");
+    assert!(has(&t, "Enter a base URL first", "then test it"), "{t:?}");
+    let t = click(&mut h, "Discover models");
+    assert!(
+        has(&t, "Enter a base URL first", "discover its models"),
+        "{t:?}"
+    );
+    assert!(
+        engine.posts("/api/local-providers/test").is_empty()
+            && engine.posts("/api/local-providers/discover").is_empty()
+    );
+    type_into(&mut h, PH_URL, "https://down.lan/v1");
+    let t = click(&mut h, "Test connection");
+    assert_eq!(
+        engine.posts("/api/local-providers/test"),
+        vec![json!({"baseUrl": "https://down.lan/v1"})]
+    );
+    assert!(
+        has(&t, "Testing connection\u{2026}", "https://down.lan/v1"),
+        "{t:?}"
+    );
+    assert!(
+        has(
+            &t,
+            "Not reachable",
+            "connect refused. Check the VPN tunnel, TLS cert, and port."
+        ),
+        "{t:?}"
+    );
+    let t = click(&mut h, "Discover models");
+    assert_eq!(
+        engine.posts("/api/local-providers/discover"),
+        vec![json!({"baseUrl": "https://down.lan/v1"})]
+    );
+    assert!(has(&t, "Asking the endpoint\u{2026}", "down.lan"), "{t:?}");
+    assert!(
+        has(&t, "Not reachable", "no response. Check the VPN tunnel"),
+        "{t:?}"
+    );
+    for (url, title, desc) in [
+        (
+            "http://auth.lan/v1",
+            "This endpoint needs a key",
+            "LUCID never sends a key through this probe.",
+        ),
+        (
+            "http://empty.lan/v1",
+            "No models reported",
+            "HTTP 200 with an empty list. Type the model ids by hand.",
+        ),
+    ] {
+        h.get_by_label(PH_URL).click();
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.key_press(egui::Key::Backspace);
+        h.run();
+        type_into(&mut h, PH_URL, url);
+        let t = click(&mut h, "Discover models");
+        assert!(has(&t, title, desc), "{url}: {t:?}");
+    }
+    assert_eq!(
+        h.get_by_label(PH_MODELS)
+            .value()
+            .as_deref()
+            .unwrap_or_default(),
+        "",
+        "refusals leave the form"
+    );
+    h.get_by_label(PH_URL).click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.key_press(egui::Key::Backspace);
+    h.run();
+    type_into(&mut h, PH_URL, "http://ok.lan/v1");
+    let t = click(&mut h, "Discover models");
+    assert!(
+        has(
+            &t,
+            "Found 3 models",
+            "2 with a real context window \u{b7} 1 entry skipped as unusable. Edit the list"
+        ),
+        "{t:?}"
+    );
+    assert_eq!(
+        h.get_by_label(PH_MODELS).value().as_deref(),
+        Some("m-a, m-b, m-c")
+    );
+    assert_eq!(
+        h.get_by_label(PH_CTX).value().as_deref(),
+        Some("16384"),
+        "smallest window"
+    );
+}
+
+#[test]
+fn providers_local_add_toasts_for_vault_and_save_failures() {
+    let engine = FakeEngine::new(Mode::Empty);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    open_form(&mut h);
+    let t = click(&mut h, "Add provider");
+    assert!(
+        t.iter()
+            .any(|t| t.title == "Check the provider details" && t.desc == "name is required"),
+        "{t:?}"
+    );
+    type_into(&mut h, PH_NAME, "Rejected");
+    type_into(&mut h, PH_URL, "http://x.lan/v1");
+    type_into(&mut h, PH_MODELS, "m");
+    let t = click(&mut h, "Add provider");
+    assert!(
+        has(
+            &t,
+            "Couldn't save the provider",
+            "a GitHub token looks pasted"
+        ),
+        "{t:?}"
+    );
+    assert!(
+        h.query_by_label(PH_URL).is_some(),
+        "a refused save keeps the form"
+    );
+    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.run();
+    h.get_by_label("Bearer token").click();
+    h.run();
+    type_into(&mut h, PH_KEY, "fail");
+    let t = click(&mut h, "Add provider");
+    assert!(has(&t, "Couldn't store the key", "vault locked"), "{t:?}");
+    assert_eq!(engine.posts("/api/vault/main/store").len(), 1);
+    assert_eq!(
+        engine.posts("/api/local-providers").len(),
+        1,
+        "no save after a failed store"
+    );
+    assert_eq!(
+        h.get_by_label(PH_KEY)
+            .value()
+            .as_deref()
+            .unwrap_or_default(),
+        "",
+        "key cleared after the post"
+    );
 }
