@@ -8,35 +8,24 @@
 use std::fmt::Write as _;
 
 use egui::{
-    Align, Button, Color32, CornerRadius, FontId, Frame, Label, Layout, Margin, RichText, Sense,
-    Stroke, TextEdit, Ui, vec2,
+    Align, Color32, CornerRadius, FontId, Frame, Label, Layout, Margin, RichText, Sense, Stroke,
+    Ui, vec2,
 };
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{icon_button, tooltip};
+use lucid_ui_kit::widgets::tooltip;
 
 use super::Fleet;
+use super::actions::{self, Actions};
+use super::dock;
 use super::headroom::{Meter, lanes_chip, meters};
-use super::model::boards::{
-    AgentState, EVERYTHING, LiveAgent, agents_on, board_has_needs, find_board, needs_you,
-};
+use super::model::boards::{LiveAgent, agents_on, board_layout_of, find_board};
 use super::wire::{FleetStatus, Lane};
 
-/// `CARD_DEF_W` in `lane_layout.ts`.
-const CARD_W: f32 = 300.0;
-/// `CARD_GAP`.
-const CARD_GAP: f32 = 10.0;
-/// `CARD_MIN_H`.
-const CARD_MIN_H: f32 = 150.0;
 /// `.fleet-cwd-chip` in the roomy card head: `max-width: 110px`.
 const CHIP_MAX_W: f32 = 110.0;
-/// `.fleet-board-tab`: `max-width: 180px`.
-const TAB_MAX_W: f32 = 180.0;
-/// Shown on every control this read-only slice draws but does not wire.
-const NOT_YET: &str = "Arrives in the next fleet PR";
 
 const EMPTY_NONE: &str = "No agents yet - start one with + Agent. Each agent is a headless LUCID engine working its own folder.";
 const EMPTY_BOARD: &str = "No agents on this board yet. Open Everything and use the board button on an agent's card, or start a new agent while this board is shown.";
-const EVERYTHING_TIP: &str = "Everything|Every agent on this computer and on your remote computers. A board shows just the ones you pick.";
 const HEADROOM_TIP: &str = "Local headroom|Live CPU and memory. Agents are UNLIMITED - a new one is refused only while a metric stays at or above the tick for 30 seconds straight, so a burst never blocks you.";
 
 fn c(p: &Palette, token: &str) -> Color32 {
@@ -44,7 +33,7 @@ fn c(p: &Palette, token: &str) -> Color32 {
 }
 
 /// The lane color (`--lane`) and card border of a shown status (`.fleet-card.lane-*`).
-fn lane_colors(p: &Palette, shown: &str) -> (Color32, Color32) {
+pub(super) fn lane_colors(p: &Palette, shown: &str) -> (Color32, Color32) {
     let line = c(p, "line");
     match shown {
         "working" => (c(p, "cyan"), c(p, "cyan").gamma_multiply(0.5)),
@@ -57,34 +46,31 @@ fn lane_colors(p: &Palette, shown: &str) -> (Color32, Color32) {
 
 /// Draws the whole dock body for this frame.
 pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
+    let menu_was_open = egui::Popup::is_any_open(ui.ctx());
     // The kit audit wants 6 px between any two controls; egui's default row gap is 3.
     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-    let live: Vec<LiveAgent> = f
-        .last
-        .as_ref()
-        .map(|st| {
-            st.lanes
-                .iter()
-                .map(|l| LiveAgent {
-                    key: l.id.clone(),
-                    needs: needs_you(AgentState::Local {
-                        displayed: &l.shown,
-                    }),
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let live = dock::live_agents(f);
     header(ui, p, f, &live);
-    tabs(ui, p, f, &live);
+    dock::tabs(ui, p, f, &live);
     ui.separator();
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .show(ui, |ui| body(ui, p, f, &live));
+    // The risk modal takes Esc before the dock reads it as minimize.
+    actions::risk_modal(ui.ctx(), p, &mut f.acts);
+    if menu_was_open {
+        // A popup open as the frame began took this Esc to close; it never minimizes too.
+        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    }
+    dock::overlays(ui, f);
 }
 
 fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
-    ui.horizontal(|ui| {
+    // Wrapped: on a narrow window the right-side controls drop to a second line instead of
+    // running under the Agents rail.
+    ui.horizontal_wrapped(|ui| {
         ui.add(Label::new(RichText::new("LUCID Fleet").strong().size(14.0)).selectable(false));
+        f.spawn.add_button(ui);
         let hr = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             if f.offline {
@@ -95,15 +81,8 @@ fn header(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
         });
         tooltip(hr.response, HEADROOM_TIP);
         f.jobs.header_button(ui);
-        // "Next that needs you (N)", shown only when N > 0. Jumping arrives with the write side.
-        let n = live.iter().filter(|a| a.needs).count();
-        if n > 0 {
-            ui.add_enabled(
-                false,
-                Button::new(format!("Next that needs you ({n})")).min_size(vec2(0.0, 24.0)),
-            )
-            .on_disabled_hover_text(NOT_YET);
-        }
+        super::builder::entry(ui, &mut f.builder);
+        dock::header_controls(ui, f, live);
     });
 }
 
@@ -163,67 +142,56 @@ fn meter(ui: &mut Ui, p: &Palette, m: &Meter, line: f64) {
     }
 }
 
-/// The tab row: Everything plus one tab per board. With no boards there is no row, as with
-/// the TS handle hidden (P-FLEET.HEAD1).
-fn tabs(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
-    let Some(view) = &f.boards else { return };
-    if view.boards.is_empty() {
-        return;
-    }
-    // Deliberate: the row shows open. The TS slides it open from a handle under the header
-    // and remembers that in storage; the handle arrives with the write side.
-    let mut pick = None;
-    ui.horizontal_wrapped(|ui| {
-        let everything = std::iter::once((EVERYTHING, "Everything", None));
-        let boards = view
-            .boards
-            .iter()
-            .map(|b| (b.id.as_str(), b.name.as_str(), Some(b)));
-        for (id, name, board) in everything.chain(boards) {
-            let on = f.current == id;
-            let text = RichText::new(name).color(if on { c(p, "accent-2") } else { c(p, "txt-3") });
-            let resp = ui
-                .scope(|ui| {
-                    ui.set_max_width(TAB_MAX_W);
-                    ui.add(
-                        Button::selectable(on, text)
-                            .truncate()
-                            .min_size(vec2(0.0, 24.0)),
-                    )
-                })
-                .inner;
-            let resp = if board.is_none() {
-                tooltip(resp, EVERYTHING_TIP)
-            } else {
-                resp
-            };
-            if resp.clicked() {
-                pick = Some(id.to_owned());
-            }
-            // `paintNeeds`: a tab's dot shows whenever an agent it shows needs you.
-            if board_has_needs(board, live) {
-                let (rect, dot) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
-                ui.painter().circle_filled(rect.center(), 3.5, c(p, "red"));
-                dot.on_hover_text("An agent here needs you");
-            }
-        }
-    });
-    if let Some(id) = pick {
-        f.current = id;
-    }
-}
-
-fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
+    f.spawn
+        .card(ui, p, f.last.as_ref().map_or(0, |s| s.lanes.len()));
     // PORT-QUIRK: an offline first poll paints no empty text and no cards, only "fleet
     // offline" in the header: `refresh()` returns before `paintEmpty`.
-    let Some(st) = &f.last else { return };
+    let Fleet {
+        last,
+        boards,
+        current,
+        acts,
+        clock,
+        lanes,
+        dock,
+        spinups,
+        ..
+    } = f;
+    let Some(st) = last.as_ref() else { return };
+    let mut models: Vec<String> = st
+        .lanes
+        .iter()
+        .map(|l| l.acts.model.clone())
+        .filter(|m| !m.is_empty())
+        .collect();
+    models.sort();
+    models.dedup();
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "epoch ms fits f64"
+    )]
+    let now_ms = clock.map_or_else(
+        || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_millis() as f64)
+        },
+        |c| c(),
+    );
+    let now = (now_ms, ui.input(|i| i.time));
+    let view = (boards.as_ref(), current.as_str());
     let keys: Vec<&str> = live.iter().map(|a| a.key.as_str()).collect();
-    let board = find_board(f.boards.as_ref(), &f.current);
+    let board = find_board(view.0, view.1);
     let shown: Vec<&Lane> = agents_on(board, &keys)
         .iter()
         .filter_map(|k| st.lanes.iter().find(|l| &l.id == k))
         .collect();
-    let empty = if st.lanes.is_empty() {
+    // `paintEmpty`: an open New agent form hides the empty text.
+    let empty = if f.spawn.is_open() {
+        None
+    } else if st.lanes.is_empty() {
         Some(EMPTY_NONE)
     } else if board.is_some() && shown.is_empty() {
         Some(EMPTY_BOARD)
@@ -234,28 +202,68 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
         ui.add(Label::new(RichText::new(text).size(12.0).color(c(p, "txt-3"))).wrap());
         return;
     }
-    let avail = ui.available_width();
-    let w = CARD_W.min(avail);
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a small positive column count"
-    )]
-    let cols = (((avail + CARD_GAP) / (w + CARD_GAP)).floor() as usize).max(1);
-    ui.spacing_mut().item_spacing.y = CARD_GAP;
-    for row in shown.chunks(cols) {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = CARD_GAP;
-            for lane in row {
-                ui.push_id(("fleet-lane", &lane.id), |ui| card(ui, p, lane, w));
-            }
+    let lay = board_layout_of(view.0, view.1);
+    let mut paint = |ui: &mut Ui,
+                     lane: &Lane,
+                     size: (f32, f32, bool),
+                     target: f32,
+                     extra: &mut dyn FnMut(&mut Ui)| {
+        let r = ui.scope(|ui| {
+            card(
+                ui,
+                p,
+                lane,
+                size,
+                target,
+                extra,
+                acts,
+                lanes,
+                (&models, now),
+            )
         });
-    }
+        // A starting lane's spin-up walker rides over its card.
+        spinups.draw(ui, p, &lane.id, r.response.rect, now.1 * 1000.0);
+        r.inner
+    };
+    dock::body(ui, p, dock, &lay, &shown, &mut paint);
 }
 
-fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
+type CardCtx<'a> = (&'a [String], (f64, f64));
+
+/// One lane card at `w` by at least `h`, padded so its compose bar sits `target` below its
+/// top; `extra` adds the dock's chips beside the status. With `fit` (a dock preset sized the
+/// card) the transcript pane shrinks so the card keeps to `h`, by the rest of the card's height
+/// measured last pass. Returns the natural height of
+/// everything above the compose bar, so the dock can line a row up.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the card's shared state, borrowed apart"
+)]
+fn card(
+    ui: &mut Ui,
+    p: &Palette,
+    lane: &Lane,
+    (w, h, fit): (f32, f32, bool),
+    target: f32,
+    extra: &mut dyn FnMut(&mut Ui),
+    acts: &mut Actions,
+    lanes: &mut super::lane::Lanes,
+    (models, now): CardCtx<'_>,
+) -> f32 {
     let (accent, border) = lane_colors(p, &lane.shown);
+    let mut top = 0.0;
+    let key = ui.scope_id().with(("fleet-card-chrome", &lane.id));
+    // Last pass's height of everything but the transcript pane, and of the composer.
+    let chrome = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(key));
+    // The pane frame's 4 px margins top and bottom sit outside the scroll height.
+    let fit_out = chrome
+        .filter(|_| fit)
+        .map(|(c, _)| (h - 2.0 - c - 8.0).max(40.0));
+    // A fitted card keeps its composer on its bottom edge.
+    let target = match chrome.filter(|_| fit) {
+        Some((_, comp)) => target.max(h - 2.0 - comp),
+        None => target,
+    };
     ui.scope(|ui| {
         if lane.shown == "stopped" {
             ui.multiply_opacity(0.55);
@@ -267,19 +275,43 @@ fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
             .show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(w - 2.0);
-                    ui.set_min_height(CARD_MIN_H - 2.0);
+                    ui.set_min_height(h - 2.0);
+                    let start = ui.cursor().top();
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    card_head(ui, p, lane, accent);
-                    if lane.status == "needs-approval" {
-                        approval(ui, p, lane);
+                    card_head(ui, p, lane, accent, lanes, extra);
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(10, 0))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            actions::card_tools(ui, p, acts, lane, models, now);
+                        });
+                    // The kit audit wants 6 px between the tool row and the pane's buttons.
+                    ui.add_space(6.0);
+                    let pane_h = super::lane::lane_body(ui, p, lanes, lane, fit_out);
+                    top = actions::card_body(ui, p, acts, lane, now.0, (start, target), lanes);
+                    let natural = ui.cursor().top() - start - (target - top).max(0.0);
+                    let now_chrome = (natural - pane_h, natural - top);
+                    let moved = |(c, k): (f32, f32)| {
+                        (c - now_chrome.0).abs() > 0.5 || (k - now_chrome.1).abs() > 0.5
+                    };
+                    if fit && chrome.is_none_or(moved) {
+                        ui.ctx().data_mut(|d| d.insert_temp(key, now_chrome));
+                        ui.ctx().request_discard("fleet card fit");
                     }
-                    compose(ui, p);
                 });
             });
     });
+    top
 }
 
-fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
+fn card_head(
+    ui: &mut Ui,
+    p: &Palette,
+    lane: &Lane,
+    accent: Color32,
+    lanes: &mut super::lane::Lanes,
+    extra: &mut dyn FnMut(&mut Ui),
+) {
     let fill = if lane.shown == "needs-approval" {
         c(p, "red").gamma_multiply(0.14)
     } else {
@@ -295,6 +327,8 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
         })
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
+            // The band spans the card, not just its buttons.
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
@@ -307,7 +341,10 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                     .x
                     + 14.0)
                     .min(CHIP_MAX_W);
-                let name_w = (ui.available_width() - chip_w - 7.0).max(20.0);
+                // The ring, the copy button and Changes sit right of the chip.
+                let name_w =
+                    (ui.available_width() - chip_w - 7.0 - 56.0 - super::review::CHANGES_W - 7.0)
+                        .max(20.0);
                 let shown_name = if lane.name.is_empty() {
                     &lane.id
                 } else {
@@ -363,76 +400,15 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                         });
                     chip.response.on_hover_text(&lane.cwd);
                 }
+                super::review::changes_button(ui, &lane.id, shown_name);
+                super::lane::ring(ui, p, lane);
+                super::lane::copy_all_button(ui, lanes, lane);
             });
             // The status, in words a glance reads; the TS says it with the LED and the border
             // only, and in the name's tooltip.
-            ui.label(RichText::new(&lane.shown).size(11.0).color(accent));
-        });
-}
-
-fn approval(ui: &mut Ui, p: &Palette, lane: &Lane) {
-    let red = c(p, "red");
-    Frame::new()
-        .fill(red.gamma_multiply(0.14))
-        .inner_margin(Margin::symmetric(9, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = vec2(7.0, 6.0);
-            let summary = lane
-                .approval
-                .as_ref()
-                .map_or("The agent asks to run a gated action.", |a| {
-                    a.summary.as_str()
-                });
-            let tip = match &lane.approval {
-                Some(a) if !a.kind.is_empty() => format!("{summary} ({})", a.kind),
-                _ => summary.to_owned(),
-            };
-            ui.add(
-                Label::new(RichText::new(summary).size(12.0).color(c(p, "txt")))
-                    .truncate()
-                    .show_tooltip_when_elided(false),
-            )
-            .on_hover_text(tip);
-            // Shown as the engine reports the ask; answering it arrives with the write side.
             ui.horizontal(|ui| {
-                for (label, color) in [
-                    ("Allow", c(p, "green")),
-                    ("Session", c(p, "green")),
-                    ("Deny", red),
-                ] {
-                    ui.add_enabled(
-                        false,
-                        Button::new(RichText::new(label).color(color)).min_size(vec2(0.0, 22.0)),
-                    )
-                    .on_disabled_hover_text(NOT_YET);
-                }
-            });
-        });
-}
-
-/// The lane's prompt bar, a minimal slot: a disabled one-line field and a disabled send. The
-/// chat unit's composer replaces it (the TS `fleet-compose` row with the plus, mic and cancel).
-fn compose(ui: &mut Ui, p: &Palette) {
-    Frame::new()
-        .inner_margin(Margin::symmetric(8, 8))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(false, |ui| {
-                    let mut text = String::new();
-                    let w = ui.available_width() - 28.0 - 8.0;
-                    let field = ui.add(
-                        TextEdit::singleline(&mut text)
-                            .hint_text(
-                                RichText::new("Prompt this agent\u{2026}").color(c(p, "txt-4")),
-                            )
-                            .desired_width(w),
-                    );
-                    ui.ctx()
-                        .accesskit_node_builder(field.id, |n| n.set_label("Prompt this agent"));
-                    field.on_disabled_hover_text(NOT_YET);
-                    icon_button(ui, "\u{bb}", "Send to this agent").on_disabled_hover_text(NOT_YET);
-                });
+                ui.label(RichText::new(&lane.shown).size(11.0).color(accent));
+                extra(ui);
             });
         });
 }
