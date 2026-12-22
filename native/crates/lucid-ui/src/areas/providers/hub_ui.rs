@@ -18,7 +18,7 @@ use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
 };
 
-use super::auth::{AuthStatus, ProviderAuth};
+use super::auth::{AuthStatus, ProviderAuth, ProviderField};
 use super::hub::{
     HubOpts, HubProvider, HubSection, HubSectionKey, QUOTA_LINKS, QUOTA_NOTICE, build_hub_sections,
     prov_hint, tile_badge,
@@ -88,6 +88,8 @@ enum AcctOp {
 #[derive(Debug)]
 struct Poll {
     oauth_id: String,
+    /// `HubUi::attempt` when it started: only that attempt's flow box closes on the verdict.
+    attempt: u64,
     base: Baseline,
     tries: u32,
     next_at: f64,
@@ -166,6 +168,27 @@ enum Cleared {
 }
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
+
+/// A field the user types a secret into; `Debug` prints its length only.
+#[derive(Default)]
+pub(crate) struct Typed(pub(crate) String);
+
+impl std::fmt::Debug for Typed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        Redacted(self.0.len()).fmt(f)
+    }
+}
+
+/// What an extra field shows before the user edits it: the engine's echo, never a secret.
+fn field_seed(f: &ProviderField) -> String {
+    if f.secret {
+        return String::new();
+    }
+    f.value
+        .clone()
+        .or_else(|| f.options.first().map(|o| o.0.clone()))
+        .unwrap_or_default()
+}
 
 /// The hub's state across frames. `Debug` is hand-written so typed secrets never print.
 pub struct HubUi {
@@ -381,6 +404,7 @@ impl HubUi {
         if let Load::Ready(a) = &self.auth {
             self.poll = Some(Poll {
                 oauth_id: oauth_id.to_owned(),
+                attempt: self.attempt,
                 base: Baseline::of(a, &self.accounts, oauth_id, now_ms()),
                 tries: 0,
                 next_at: now + POLL_EVERY_S,
@@ -638,14 +662,16 @@ impl HubUi {
                         self.asksage_stale = false;
                         self.load_asksage(ctx);
                     }
-                    // Non-secret field values re-seed from the engine's echo.
-                    let secret: Vec<String> = a
-                        .all()
-                        .flat_map(|p| &p.fields)
-                        .filter(|f| f.secret)
-                        .map(|f| f.env.clone())
-                        .collect();
-                    self.field_text.retain(|env, _| secret.contains(env));
+                    // An untouched non-secret field re-seeds from the engine's new echo;
+                    // what the user typed and has not saved stays.
+                    if let Load::Ready(old) = &self.auth {
+                        self.field_text.retain(|env, text| {
+                            old.all()
+                                .flat_map(|p| &p.fields)
+                                .find(|f| f.env == *env)
+                                .is_some_and(|f| f.secret || field_seed(f) != *text)
+                        });
+                    }
                     self.auth = Load::Ready(a);
                 }
                 Msg::Accounts(s) => {
@@ -1018,8 +1044,10 @@ impl HubUi {
         };
         let verdict = poll_verdict(&auth, snap.as_ref(), &poll.oauth_id, &poll.base);
         if let Some(verdict) = verdict {
+            if poll.attempt == self.attempt {
+                self.flow = None;
+            }
             self.poll = None;
-            self.flow = None;
             self.auth = Load::Ready(auth);
             if let Some(snap) = snap {
                 self.accounts = snap;
@@ -1525,13 +1553,7 @@ impl HubUi {
                             let text = self
                                 .field_text
                                 .entry(f.env.clone())
-                                .or_insert_with(|| {
-                                    if f.secret {
-                                        String::new()
-                                    } else {
-                                        f.value.clone().or_else(|| f.options.first().map(|o| o.0.clone())).unwrap_or_default()
-                                    }
-                                });
+                                .or_insert_with(|| field_seed(f));
                             ui.horizontal(|ui| {
                                 ui.scope(|ui| {
                                     ui.set_width(140.0);

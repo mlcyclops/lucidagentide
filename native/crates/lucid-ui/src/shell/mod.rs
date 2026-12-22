@@ -139,6 +139,9 @@ impl Shell {
             ..
         } = self;
         let ctx = AreaCtx::new(palette, requests, engine.as_ref());
+        for area in areas.iter_mut() {
+            area.background(&ctx);
+        }
         let main = &mut areas[slot(nav.main())];
         if nav.main() == AreaId::Chat {
             Panel::bottom("lucid-composer")

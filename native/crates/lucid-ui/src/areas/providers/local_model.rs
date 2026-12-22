@@ -118,7 +118,8 @@ impl LocalProviderDef {
                 .get("headerName")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            external: s(v, "zone") == "external",
+            // Fail closed: only a literal "internal" counts as internal.
+            external: s(v, "zone") != "internal",
             enclave: v.get("enclave").and_then(Value::as_bool),
             models: v
                 .get("models")
@@ -214,6 +215,14 @@ pub fn own_vault_ref(id: &str) -> String {
     format!("lpkey_{id}")
 }
 
+/// Whether `r` is a ref the vault takes as a file name (`cred_vault.ts` `REF_RE`). A ref like
+/// `key:OPENAI_API_KEY` names another provider's global key and must never be written.
+pub fn is_vault_ref(r: &str) -> bool {
+    (1..=120).contains(&r.len())
+        && r.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
 /// Whether `url` parses as an http(s) URL with a host (`hostFromBaseUrl` is non-null). An
 /// approximation of WHATWG URL parsing: scheme, optional userinfo, host or `[v6]`, numeric port.
 pub fn is_http_base_url(url: &str) -> bool {
@@ -307,10 +316,14 @@ fn bearer(s: &[u8]) -> bool {
         {
             return false;
         }
-        let ws = s[i + 6..]
-            .iter()
-            .take_while(|c| c.is_ascii_whitespace())
-            .count();
+        // JavaScript's `\s`: Unicode white space plus U+FEFF. "bearer" is ASCII, so `i + 6`
+        // is a character boundary.
+        let ws: usize = std::str::from_utf8(&s[i + 6..]).map_or(0, |rest| {
+            rest.chars()
+                .take_while(|c| c.is_whitespace() || *c == '\u{feff}')
+                .map(char::len_utf8)
+                .sum()
+        });
         ws > 0
             && token_at(
                 s,

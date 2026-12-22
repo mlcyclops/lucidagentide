@@ -281,8 +281,8 @@ pub enum RiskStage {
     Failed(String, String),
 }
 
-/// A sign-in box open in a card.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A sign-in box open in a card. `Debug` names the step only: the boxes hold one-time codes.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Flow {
     /// Risk-gated (Antigravity, AI Ultra).
@@ -305,6 +305,17 @@ pub enum Flow {
         /// The broker's output, once started.
         out: Option<String>,
     },
+}
+
+impl std::fmt::Debug for Flow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Risk(_) => "Risk",
+            Self::Paste => "Paste",
+            Self::ShowCode { .. } => "ShowCode",
+            Self::Copilot { .. } => "Copilot",
+        })
+    }
 }
 
 /// A click inside a flow box.

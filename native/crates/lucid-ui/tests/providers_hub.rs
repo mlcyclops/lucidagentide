@@ -1402,3 +1402,78 @@ fn providers_hub_shows_the_subscription_notice() {
             .is_some()
     );
 }
+
+#[test]
+fn providers_debug_never_prints_the_one_time_code() {
+    use lucid_ui::areas::providers::hub_signin::Flow;
+    for flow in [
+        Flow::ShowCode {
+            started: true,
+            code: Some("WXYZ-1234".into()),
+            url: None,
+            failed: None,
+        },
+        Flow::Copilot {
+            out: Some("Enter WXYZ-1234".into()),
+        },
+    ] {
+        let shown = format!("{flow:?}");
+        assert!(!shown.contains("WXYZ-1234"), "{shown}");
+    }
+}
+
+#[test]
+fn providers_hub_reload_keeps_unsaved_field_text() {
+    let engine = FakeEngine::new(Mode::Ok);
+    engine.set_auth(round2_auth());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    h.get_by_label("Amazon \u{b7} Bedrock").click();
+    h.run();
+    h.get_by_label("AWS_REGION").click();
+    h.run();
+    h.get_by_label("AWS_REGION").type_text("-edited");
+    h.run();
+    let typed = h.get_by_label("AWS_REGION").value();
+    assert!(typed.as_deref().is_some_and(|v| v.contains("-edited")));
+    away_and_back(&mut h);
+    h.run();
+    assert_eq!(h.get_by_label("AWS_REGION").value(), typed);
+}
+
+#[test]
+fn providers_older_sign_in_landing_keeps_the_other_cards_flow() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut auth = parse(&round2_auth());
+    engine.set_auth(auth.to_string());
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Google \u{b7} Gemini").click();
+    h.run();
+    h.get_by_label("Connect via OAuth").click();
+    h.run();
+    h.get_by_label("GitHub \u{b7} Copilot").click();
+    h.run();
+    h.get_by_label("Connect via OAuth").click();
+    h.run();
+    let field = "GitHub Enterprise domain (blank for github.com)";
+    assert!(h.query_by_label(field).is_some());
+    h.state().requests.take_toasts();
+    for list in ["majors", "open"] {
+        for p in auth["data"][list].as_array_mut().into_iter().flatten() {
+            if p["oauthId"] == "google-gemini-cli" {
+                p["oauthActive"] = json!(true);
+            }
+        }
+    }
+    engine.set_auth(auth.to_string());
+    for _ in 0..12 {
+        h.step();
+    }
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts
+            .iter()
+            .any(|t| t.title == "Connected - models updated"),
+        "{toasts:?}"
+    );
+    assert!(h.query_by_label(field).is_some(), "Copilot box stays open");
+}

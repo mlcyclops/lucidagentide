@@ -170,6 +170,8 @@ enum Mode {
     Fail,
     /// Reads work, a POST to `/api/mcp` fails.
     SaveFails,
+    /// `/api/managed` never answers.
+    Hangs,
 }
 
 /// Records every call; keeps a server list that POSTs change, and a managed policy.
@@ -179,6 +181,8 @@ struct FakeEngine {
     servers: Arc<Mutex<Vec<Value>>>,
     managed: Value,
     mode: Mode,
+    /// POSTs to `/api/mcp` never answer.
+    hang_saves: bool,
 }
 
 impl FakeEngine {
@@ -188,6 +192,7 @@ impl FakeEngine {
             servers: Arc::default(),
             managed: json!({ "managed": false, "orgName": "", "mcpCatalog": [] }),
             mode,
+            hang_saves: false,
         }
     }
 
@@ -219,6 +224,8 @@ impl Engine for FakeEngine {
         let mut servers = self.servers.lock().expect("lock");
         match (self.mode, path.as_str(), post) {
             (Mode::Fail, _, _) | (Mode::SaveFails, "/api/mcp", true) => reply(fail()),
+            (Mode::Hangs, "/api/managed", _) => {}
+            (_, "/api/mcp", true) if self.hang_saves => {}
             (_, "/api/managed", _) => reply(ok(self.managed.clone())),
             (_, "/api/mcp", false) => reply(ok(Value::Array(servers.clone()))),
             (_, "/api/mcp", true) => {
@@ -643,4 +650,49 @@ fn providers_mcp_no_engine_state() {
 fn providers_mcp_error_state() {
     let h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Fail)));
     assert!(h.query_by_label_contains("engine said no").is_some());
+}
+
+#[test]
+fn providers_mcp_quick_connect_waits_for_the_org_policy() {
+    let engine = FakeEngine::new(Mode::Hangs);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    chip(&mut h, "Payments");
+    h.get_by_label("Connect Stripe").click();
+    settle(&mut h);
+    assert!(engine.posts("/api/mcp").is_empty(), "policy not in yet");
+}
+
+#[test]
+fn providers_mcp_screen_debug_never_prints_tokens() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    chip(&mut h, "Developer tools");
+    h.get_by_label("Connect GitHub").click();
+    settle(&mut h);
+    h.get_by_label("GitHub token").click();
+    h.run();
+    h.get_by_label("GitHub token").type_text("ghp_secret9876");
+    h.run();
+    let shown = format!("{:?}", h.state().screen);
+    assert!(!shown.contains("ghp_secret"), "{shown}");
+}
+
+#[test]
+fn providers_mcp_enter_does_not_connect_twice() {
+    let mut engine = FakeEngine::new(Mode::Ok);
+    engine.hang_saves = true;
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    chip(&mut h, "Developer tools");
+    h.get_by_label("Connect GitHub").click();
+    settle(&mut h);
+    for token in ["ghp_one", "ghp_two"] {
+        h.get_by_label("GitHub token").click();
+        h.run();
+        h.get_by_label("GitHub token").type_text(token);
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        h.run();
+    }
+    assert_eq!(engine.posts("/api/mcp").len(), 1);
 }

@@ -206,9 +206,9 @@ enum Msg {
     Config(Result<ModelConfig, EngineError>),
     Auth(AuthStatus),
     /// The lockdown setting; `None` when the read failed.
-    Gov(Option<GovState>),
+    Gov(Option<GovState>, u64),
     /// The org-managed lock; `None` when the read failed.
-    Managed(Option<ManagedLock>),
+    Managed(Option<ManagedLock>, u64),
     Sessions(Vec<(String, f64)>),
     China(bool),
     Local(Vec<LocalProviderRef>),
@@ -241,6 +241,10 @@ pub struct PickerScreen {
     gov: Read<GovState>,
     /// `/api/managed`; the list waits for it and hides on a failed read.
     managed: Read<ManagedLock>,
+    /// Number of the last policy read sent; only its answers apply.
+    policy_read: u64,
+    /// An overlay was drawn over the picker last frame.
+    covered: bool,
     usage: HashMap<String, ModelUsage>,
     claude_ok: bool,
     china_ok: bool,
@@ -344,28 +348,33 @@ impl PickerScreen {
         if !matches!(self.config, Some(Load::Ready(_) | Load::Offline(_))) {
             self.config = Some(Load::Loading);
         }
-        self.gov.retry();
-        self.managed.retry();
+        // The lockdown setting may have changed: the list waits for this read's answers.
+        self.gov = Read::Pending;
+        self.managed = Read::Pending;
+        self.policy_read += 1;
+        let read = self.policy_read;
         self.call(ctx, EngineCall::get("/api/config"), |r| {
             Some(Msg::Config(r.map(|d| ModelConfig::from_json(&d))))
         });
         self.call(ctx, EngineCall::get("/api/auth"), |r| {
             r.ok().map(|d| Msg::Auth(AuthStatus::from_json(&d)))
         });
-        self.call(ctx, EngineCall::get("/api/asksage"), |r| {
-            Some(Msg::Gov(r.ok().map(|d| GovState {
+        self.call(ctx, EngineCall::get("/api/asksage"), move |r| {
+            let gov = r.ok().map(|d| GovState {
                 configured: d.get("configured").is_some_and(truthy),
                 only: d.get("only").is_some_and(truthy),
-            })))
+            });
+            Some(Msg::Gov(gov, read))
         });
-        self.call(ctx, EngineCall::get("/api/managed"), |r| {
-            Some(Msg::Managed(r.ok().map(|d| {
+        self.call(ctx, EngineCall::get("/api/managed"), move |r| {
+            let lock = r.ok().map(|d| {
                 if d.get("asksageOnly").is_some_and(truthy) {
                     ManagedLock::On
                 } else {
                     ManagedLock::Off
                 }
-            })))
+            });
+            Some(Msg::Managed(lock, read))
         });
         self.call(ctx, EngineCall::get("/api/sessions"), |r| {
             r.ok().map(|d| Msg::Sessions(sessions_of(&d)))
@@ -423,8 +432,14 @@ impl PickerScreen {
                         .any(|m| m.id == "anthropic" && (m.oauth_active || m.key_set));
                     self.auth = Some(a);
                 }
-                Msg::Gov(g) => self.gov = g.map_or(Read::Failed, Read::Got),
-                Msg::Managed(m) => self.managed = m.map_or(Read::Failed, Read::Got),
+                Msg::Gov(g, n) if n == self.policy_read => {
+                    self.gov = g.map_or(Read::Failed, Read::Got);
+                }
+                Msg::Managed(m, n) if n == self.policy_read => {
+                    self.managed = m.map_or(Read::Failed, Read::Got);
+                }
+                // An answer to an older read.
+                Msg::Gov(..) | Msg::Managed(..) => {}
                 Msg::Sessions(rows) => self.usage = usage_from_sessions(&rows),
                 Msg::China(on) => self.china_ok = on,
                 Msg::Local(l) => self.locals = l,
@@ -516,7 +531,11 @@ impl PickerScreen {
         let pass = ui.ctx().cumulative_pass_nr();
         // First draw, or back after the user was elsewhere: accounts, local providers and
         // policy may have changed there.
-        let back = self.last_pass.is_none_or(|p| pass > p + 1);
+        // Settings draws on top without stopping this screen, so its closing counts too.
+        let covered = ui.ctx().memory(|m| m.top_modal_layer().is_some());
+        let uncovered = self.covered && !covered;
+        self.covered = covered;
+        let back = self.last_pass.is_none_or(|p| pass > p + 1) || uncovered;
         self.last_pass = Some(pass);
         if self.config.is_none() || back {
             self.load(ctx);
@@ -984,13 +1003,6 @@ impl<T: Copy> Read<T> {
         match self {
             Self::Got(t) => Some(*t),
             Self::Pending | Self::Failed => None,
-        }
-    }
-
-    /// A new read is under way: a failure is forgotten, a good answer stays until replaced.
-    fn retry(&mut self) {
-        if matches!(self, Self::Failed) {
-            *self = Self::Pending;
         }
     }
 }

@@ -15,6 +15,7 @@ use lucid_ui_kit::widgets::{
 };
 use serde_json::{Value, json};
 
+use super::hub_ui::Typed;
 use super::mcp_catalog::{
     MCP_OAUTH_HINT, McpAuth, McpCatalogEntry, McpCategory, McpTransport, catalog_entry_is_official,
     community_catalog, configured_for, normalize_org_catalog,
@@ -127,9 +128,11 @@ struct TokenState {
     /// The token tile showing its field, or "".
     for_id: String,
     /// The field; cleared when posted.
-    text: String,
+    text: Typed,
     /// The entry whose connect is in flight.
     connecting: Option<String>,
+    /// `/api/managed` has answered; until then the catalog may still be replaced.
+    policy_in: bool,
     /// Focus the field on its first frame.
     focus: bool,
 }
@@ -158,7 +161,7 @@ pub struct McpScreen {
     form_name: String,
     form_url: String,
     form_sse: bool,
-    form_token: String,
+    form_token: Typed,
     inbox: Inbox,
 }
 
@@ -198,7 +201,7 @@ impl McpScreen {
             form_name: String::new(),
             form_url: String::new(),
             form_sse: false,
-            form_token: String::new(),
+            form_token: Typed::default(),
             inbox: Arc::default(),
         };
         s.refresh_facts();
@@ -301,7 +304,10 @@ impl McpScreen {
                         self.servers = Load::Failed(why);
                     }
                 }
-                Msg::Managed(m) => self.managed = m,
+                Msg::Managed(m) => {
+                    self.managed = m;
+                    self.tok.policy_in = true;
+                }
                 Msg::Changed => reload = true,
                 Msg::QuickSaved {
                     name,
@@ -354,7 +360,7 @@ impl McpScreen {
         }
         if !self.tok.for_id.is_empty() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.tok.for_id.clear();
-            self.tok.text.clear();
+            self.tok.text.0.clear();
         }
         let mut act = None;
         ScrollArea::vertical()
@@ -400,6 +406,11 @@ impl McpScreen {
     }
 
     fn connect(&mut self, ctx: &AreaCtx<'_>, id: &str) {
+        // Nothing connects before the organization's list is in, or while a connect runs
+        // (the engine adds a server per request, and Enter reaches here past the button).
+        if !self.tok.policy_in || self.tok.connecting.is_some() {
+            return;
+        }
         let Some(e) = self.entries().iter().find(|e| e.id == id).cloned() else {
             return;
         };
@@ -411,11 +422,11 @@ impl McpScreen {
         if e.auth == McpAuth::Token {
             if self.tok.for_id != id {
                 id.clone_into(&mut self.tok.for_id);
-                self.tok.text.clear();
+                self.tok.text.0.clear();
                 self.tok.focus = true;
                 return;
             }
-            let token = self.tok.text.trim().to_owned();
+            let token = self.tok.text.0.trim().to_owned();
             if token.is_empty() {
                 ctx.toast(
                     ToastOpts::new(
@@ -431,7 +442,7 @@ impl McpScreen {
                 return;
             }
             body["token"] = Value::String(token);
-            self.tok.text.clear();
+            self.tok.text.0.clear();
         }
         self.tok.connecting = Some(e.id.clone());
         let push = self.sink();
@@ -458,7 +469,7 @@ impl McpScreen {
             );
             return;
         }
-        let token = self.form_token.trim().to_owned();
+        let token = self.form_token.0.trim().to_owned();
         let transport = if self.form_sse {
             McpTransport::Sse
         } else {
@@ -476,7 +487,7 @@ impl McpScreen {
         // app.ts re-renders the card, which empties the form.
         self.form_name.clear();
         self.form_url.clear();
-        self.form_token.clear();
+        self.form_token.0.clear();
         self.form_sse = false;
         let mut t = ToastOpts::new(
             "MCP connector added",
@@ -661,15 +672,15 @@ fn tile(
                         *act = Some(Action::Manage);
                     }
                 } else {
-                    let busy = tok.connecting.as_deref() == Some(e.id.as_str());
+                    let busy = !tok.policy_in || tok.connecting.is_some();
                     if e.auth == McpAuth::Token && tok.for_id == e.id {
                         ui.spacing_mut().text_edit_width = (ui.available_width() - 80.0).max(60.0);
                         let label = format!("{} token", e.name);
-                        let r = secret_field(ui, &mut tok.text, &label);
+                        let r = secret_field(ui, &mut tok.text.0, &label);
                         if std::mem::take(&mut tok.focus) {
                             r.request_focus();
                         }
-                        hint(ui, &r, &tok.text, &label, col("txt-4"));
+                        hint(ui, &r, &tok.text.0, &label, col("txt-4"));
                         if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             *act = Some(Action::Connect(e.id.clone()));
                         }
@@ -777,8 +788,8 @@ impl McpScreen {
                 });
                 ui.horizontal(|ui| {
                     one_line_label(ui, "Bearer token");
-                    let r = secret_field(ui, &mut self.form_token, "Bearer token");
-                    hint(ui, &r, &self.form_token, "Optional", col("txt-4"));
+                    let r = secret_field(ui, &mut self.form_token.0, "Bearer token");
+                    hint(ui, &r, &self.form_token.0, "Optional", col("txt-4"));
                     if button(ui, "Connect").clicked() {
                         *act = Some(Action::Add);
                     }

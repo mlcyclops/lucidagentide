@@ -6,6 +6,7 @@
 //! drawn picker driven through a fake engine.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
@@ -362,6 +363,8 @@ enum Mode {
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
     mode: Mode,
+    /// Set mid-test: the user switched CUI lockdown on.
+    locked: Arc<AtomicBool>,
 }
 
 fn config_json(current: &str, ids: &[&str]) -> Value {
@@ -395,6 +398,7 @@ impl FakeEngine {
         Self {
             calls: Arc::default(),
             mode,
+            locked: Arc::default(),
         }
     }
     fn posts(&self, path: &str) -> Vec<String> {
@@ -443,7 +447,9 @@ impl Engine for FakeEngine {
             (Mode::Lockdown | Mode::ManagedLockdown | Mode::LockdownStrEnabled, "/api/asksage") => {
                 ok(json!({ "configured": true, "only": true }))
             }
-            (_, "/api/asksage") => ok(json!({ "configured": true, "only": false })),
+            (_, "/api/asksage") => {
+                ok(json!({ "configured": true, "only": self.locked.load(Ordering::SeqCst) }))
+            }
             (Mode::PolicyFails, "/api/managed") => {
                 Err(EngineError::Failed("engine said no".into()))
             }
@@ -476,6 +482,8 @@ struct Rig {
     engine: Box<dyn Engine>,
     requests: Requests,
     theme: &'static str,
+    /// An overlay (Settings) is drawn on top of the picker.
+    covered: bool,
 }
 
 fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harness<'static, Rig> {
@@ -484,6 +492,7 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
         engine,
         requests: Requests::default(),
         theme: theme_id,
+        covered: false,
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, rig: &mut Rig| {
@@ -493,6 +502,11 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
                 let ctx = AreaCtx::new(palette, &rig.requests, rig.engine.as_ref());
                 rig.screen.ui(ui, &ctx);
             });
+            if rig.covered {
+                egui::Modal::new(egui::Id::new("over")).show(ui.ctx(), |ui| {
+                    ui.label("Settings");
+                });
+            }
         },
         rig,
     );
@@ -961,5 +975,25 @@ fn providers_picker_copilot_login_opens_its_hub_card() {
     assert_eq!(
         h.state_mut().screen.take_focus().as_deref(),
         Some("github-copilot")
+    );
+}
+
+#[test]
+fn providers_picker_rereads_lockdown_when_an_overlay_closes() {
+    let engine = FakeEngine::new(Mode::Ok);
+    let locked = Arc::clone(&engine.locked);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    assert!(h.query_by_label("Grok 4.7").is_some());
+    h.state_mut().covered = true;
+    h.run();
+    h.run();
+    locked.store(true, Ordering::SeqCst);
+    h.state_mut().covered = false;
+    h.run();
+    h.run();
+    h.run();
+    assert!(
+        h.query_by_label("Grok 4.7").is_none(),
+        "direct rows hidden under the new lockdown"
     );
 }

@@ -73,6 +73,10 @@ impl Area for ProvidersArea {
         AreaId::Providers
     }
 
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.local.background(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;

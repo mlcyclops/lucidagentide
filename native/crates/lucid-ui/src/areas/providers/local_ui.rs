@@ -20,10 +20,11 @@ use lucid_ui_kit::widgets::{
 };
 use serde_json::{Value, json};
 
+use super::hub_ui::Typed;
 use super::local_model::{
     AuthKind, EndpointAction, EndpointCfg, EndpointListing, EndpointReview, HostClass,
     LocalProviderDef, LpForm, MAILBOX_NOTE, MIN_CONTEXT_WINDOW, ResultWindowView, RwSetting, Tone,
-    commas, context_field_value, draft_from_form, models_field_value, own_vault_ref,
+    commas, context_field_value, draft_from_form, is_vault_ref, models_field_value, own_vault_ref,
     provider_status, provider_subline, provider_with_discovered,
 };
 use super::local_presets::{
@@ -125,9 +126,9 @@ pub struct LocalScreen {
     endpoints: Option<EndpointListing>,
     add_open: bool,
     form: LpForm,
-    key: String,
+    key: Typed,
     rekey: Option<String>,
-    rekey_text: String,
+    rekey_text: Typed,
     confirms: Vec<String>,
     /// An endpoint the engine asked to confirm again, with its reasons.
     reconfirm: Option<(String, String)>,
@@ -238,9 +239,9 @@ impl LocalScreen {
                 auth: "none".to_owned(),
                 ..LpForm::default()
             },
-            key: String::new(),
+            key: Typed::default(),
             rekey: None,
-            rekey_text: String::new(),
+            rekey_text: Typed::default(),
             confirms: Vec::new(),
             reconfirm: None,
             busy: None,
@@ -288,14 +289,9 @@ impl LocalScreen {
         if !matches!(self.list, Load::Ready(_)) {
             self.list = Load::Loading;
         }
-        self.add_open = false;
-        self.form = LpForm {
-            auth: "none".to_owned(),
-            ..LpForm::default()
-        };
-        self.key.clear();
+        self.reset_add();
         self.rekey = None;
-        self.rekey_text.clear();
+        self.rekey_text.0.clear();
         self.confirms.clear();
         let push = self.sink();
         ctx.engine().call(
@@ -333,6 +329,24 @@ impl LocalScreen {
                     .map(|d| EndpointListing::from_json(&d)),
             )
         });
+    }
+
+    /// Closes the add form and drops everything typed into it, the key first of all.
+    fn reset_add(&mut self) {
+        self.add_open = false;
+        self.form = LpForm {
+            auth: "none".to_owned(),
+            ..LpForm::default()
+        };
+        self.key.0.clear();
+    }
+
+    /// Reads landed replies, drawn or not: a key that is stored still has to be bound to its
+    /// provider when the user has moved on.
+    pub fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if self.drain(ctx) {
+            self.load(ctx);
+        }
     }
 
     fn provider(&self, id: &str) -> Option<&LocalProviderDef> {
@@ -827,7 +841,7 @@ impl LocalScreen {
                 );
             }
             Action::ToggleKey(id) => {
-                self.rekey_text.clear();
+                self.rekey_text.0.clear();
                 self.rekey = if self.rekey.as_deref() == Some(id.as_str()) {
                     None
                 } else {
@@ -838,8 +852,8 @@ impl LocalScreen {
                 let Some(def) = self.provider(&id).cloned() else {
                     return;
                 };
-                let key = self.rekey_text.trim().to_owned();
-                self.rekey_text.clear();
+                let key = self.rekey_text.0.trim().to_owned();
+                self.rekey_text.0.clear();
                 if key.is_empty() {
                     ctx.toast(warn(
                         "Paste the key first",
@@ -852,6 +866,13 @@ impl LocalScreen {
                     .clone()
                     .filter(|r| !r.is_empty())
                     .unwrap_or_else(|| own_vault_ref(&def.id));
+                if !is_vault_ref(&vault_ref) {
+                    ctx.toast(danger(
+                        "Couldn't store the key",
+                        "This provider points at a vault entry this card may not write (invalid-ref). Remove it and add it again.",
+                    ));
+                    return;
+                }
                 let bind = if def.vault_ref.as_deref() == Some(vault_ref.as_str()) {
                     Bind::No
                 } else {
@@ -873,7 +894,8 @@ impl LocalScreen {
                 &json!({ "setting": setting.to_json() }),
                 |r| Msg::WindowSaved(r.is_ok_and(|d| !d.is_null())),
             ),
-            Action::ToggleAdd => self.add_open = !self.add_open,
+            Action::ToggleAdd if self.add_open => self.reset_add(),
+            Action::ToggleAdd => self.add_open = true,
             Action::Preset(id) => self.fill_preset(id),
             Action::FormDiscover => {
                 let u = self.form.base_url.trim().to_owned();
@@ -941,8 +963,8 @@ impl LocalScreen {
             });
             return;
         }
-        let key = self.key.trim().to_owned();
-        self.key.clear();
+        let key = self.key.0.trim().to_owned();
+        self.key.0.clear();
         if key.is_empty() {
             ctx.toast(warn(
                 "Paste the API key",
@@ -960,14 +982,12 @@ impl LocalScreen {
         if self.list == Load::Idle {
             self.load(ctx);
         }
-        if self.drain(ctx) {
-            self.load(ctx);
-        }
+        self.background(ctx);
         if ui.input(|i| i.key_pressed(Key::Escape)) {
             self.rekey = None;
-            self.rekey_text.clear();
+            self.rekey_text.0.clear();
             self.confirms.clear();
-            self.add_open = false;
+            self.reset_add();
         }
         let p = ctx.palette();
         let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
@@ -1106,8 +1126,8 @@ impl LocalScreen {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().text_edit_width = (ui.available_width() - 110.0).max(120.0);
                     {
-                        let r = secret_field(ui, &mut self.rekey_text, PH_REKEY);
-                        placeholder(ui, ctx, &r, PH_REKEY, &self.rekey_text);
+                        let r = secret_field(ui, &mut self.rekey_text.0, PH_REKEY);
+                        placeholder(ui, ctx, &r, PH_REKEY, &self.rekey_text.0);
                     }
                     if button(ui, "Save key").clicked() {
                         *act = Some(Action::SaveKey(pr.id.clone()));
@@ -1255,8 +1275,8 @@ impl LocalScreen {
                 .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, cur.label()));
             ui.spacing_mut().text_edit_width = ui.available_width() - 14.0;
             {
-                let r = secret_field(ui, &mut self.key, PH_KEY);
-                placeholder(ui, ctx, &r, PH_KEY, &self.key);
+                let r = secret_field(ui, &mut self.key.0, PH_KEY);
+                placeholder(ui, ctx, &r, PH_KEY, &self.key.0);
             }
         });
         ui.horizontal(|ui| {

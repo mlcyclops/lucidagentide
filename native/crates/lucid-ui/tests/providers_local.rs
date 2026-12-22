@@ -235,6 +235,8 @@ enum Mode {
 struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
     mode: Mode,
+    /// Replaces the fixture's provider list.
+    providers: Option<Value>,
 }
 
 impl FakeEngine {
@@ -242,6 +244,7 @@ impl FakeEngine {
         Self {
             calls: Arc::default(),
             mode,
+            providers: None,
         }
     }
 
@@ -275,6 +278,11 @@ impl Engine for FakeEngine {
         match path.as_str() {
             "/api/local-providers" if body["provider"]["name"] == "Rejected" => {
                 reply(Ok(json!({ "ok": false, "error": "a GitHub token looks pasted into a text field" }).to_string()));
+            }
+            "/api/local-providers" if self.providers.is_some() => {
+                reply(Ok(ok(
+                    &json!({ "providers": self.providers, "saved": true }),
+                )));
             }
             "/api/local-providers" => {
                 let list: Vec<Value> = if full {
@@ -939,8 +947,65 @@ fn providers_local_inline_secret_shapes() {
         ("AIzaabcdefghijklmnopqrst", Some("Google API key")),
         ("bearer  abcdefghijklmnopqrst", Some("bearer token")),
         ("Bearer short", None),
+        ("bearer\u{a0}abcdefghijklmnopqrst", Some("bearer token")),
         ("Hybrid/Private Cloud LLM", None),
     ] {
         assert_eq!(inline_secret(&def(name)), want, "{name}");
     }
+}
+
+fn one_provider(extra: &Value) -> FakeEngine {
+    let mut p = json!({"id": "lp_a", "name": "One", "ompProvider": "one", "baseUrl": "http://10.0.0.5/v1",
+        "authKind": "apikey", "zone": "internal", "enabled": true, "models": [{"id": "m"}]});
+    for (k, v) in extra.as_object().expect("object") {
+        p[k] = v.clone();
+    }
+    let mut engine = FakeEngine::new(Mode::Ok);
+    engine.providers = Some(json!([p]));
+    engine
+}
+
+#[test]
+fn providers_local_replace_key_refuses_a_foreign_vault_ref() {
+    let engine = one_provider(&json!({"vaultRef": "key:OPENAI_API_KEY"}));
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Key").click();
+    h.run();
+    type_into(&mut h, PH_REKEY, "tok-1");
+    h.get_by_label("Save key").click();
+    let t = toasts(&mut h);
+    assert!(engine.posts("/api/vault/put").is_empty());
+    assert!(
+        t.iter().any(|t| t.title == "Couldn't store the key"),
+        "{t:?}"
+    );
+}
+
+#[test]
+fn providers_local_unknown_zone_is_not_internal() {
+    for zone in [json!("dmz"), Value::Null] {
+        let engine = one_provider(&json!({ "zone": zone }));
+        let h = harness("lucid-dark", WIDE, Box::new(engine));
+        assert!(h.query_by_label(ENCLAVE_LABEL).is_none(), "{zone}");
+    }
+}
+
+#[test]
+fn providers_local_esc_drops_the_add_forms_key() {
+    let engine = FakeEngine::new(Mode::Empty);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    open_form(&mut h);
+    type_into(&mut h, PH_URL, "http://a/v1");
+    h.get_by_label("Bearer token").click();
+    h.run();
+    type_into(&mut h, PH_KEY, "tok-secret-7");
+    let shown = format!("{:?}", h.state().screen);
+    assert!(!shown.contains("tok-secret-7"), "{shown}");
+    h.key_press(egui::Key::Escape);
+    h.run();
+    open_form(&mut h);
+    assert!(
+        h.query_by_label(PH_KEY).is_none(),
+        "the form starts over, with no auth kind and no key"
+    );
 }
