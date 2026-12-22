@@ -40,6 +40,8 @@ pub(crate) struct Lane {
     pub(crate) respawns: u64,
     /// The pending approval, if the engine reports one.
     pub(crate) approval: Option<Approval>,
+    /// The lane card's part: progress, write wait, promotion, last activity.
+    pub(crate) card: super::lane::LaneWire,
 }
 
 /// Sustained-pressure evidence (`FleetStatusView.resources`).
@@ -151,6 +153,7 @@ fn lane(v: &Json) -> Lane {
             summary: str_of(a, "summary").to_owned(),
             kind: str_of(a, "kind").to_owned(),
         }),
+        card: super::lane::LaneWire::read(v),
     }
 }
 

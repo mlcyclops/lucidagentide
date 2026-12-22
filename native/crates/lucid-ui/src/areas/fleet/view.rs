@@ -79,7 +79,11 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
     ui.separator();
     egui::ScrollArea::vertical()
         .auto_shrink(false)
-        .show(ui, |ui| body(ui, p, f, &live));
+        .show(ui, |ui| {
+            let mut lanes = std::mem::take(&mut f.lanes);
+            body(ui, p, f, &live, &mut lanes);
+            f.lanes = lanes;
+        });
 }
 
 fn header(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
@@ -212,7 +216,7 @@ fn tabs(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     }
 }
 
-fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
+fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent], lanes: &mut super::lane::Lanes) {
     // PORT-QUIRK: an offline first poll paints no empty text and no cards, only "fleet
     // offline" in the header: `refresh()` returns before `paintEmpty`.
     let Some(st) = &f.last else { return };
@@ -247,13 +251,13 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = CARD_GAP;
             for lane in row {
-                ui.push_id(("fleet-lane", &lane.id), |ui| card(ui, p, lane, w));
+                ui.push_id(("fleet-lane", &lane.id), |ui| card(ui, p, lane, w, lanes));
             }
         });
     }
 }
 
-fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
+fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32, lanes: &mut super::lane::Lanes) {
     let (accent, border) = lane_colors(p, &lane.shown);
     ui.scope(|ui| {
         if lane.shown == "stopped" {
@@ -268,7 +272,8 @@ fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
                     ui.set_width(w - 2.0);
                     ui.set_min_height(CARD_MIN_H - 2.0);
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    card_head(ui, p, lane, accent);
+                    card_head(ui, p, lane, accent, lanes);
+                    super::lane::lane_body(ui, p, lanes, lane);
                     if lane.status == "needs-approval" {
                         approval(ui, p, lane);
                     }
@@ -278,7 +283,13 @@ fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32) {
     });
 }
 
-fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
+fn card_head(
+    ui: &mut Ui,
+    p: &Palette,
+    lane: &Lane,
+    accent: Color32,
+    lanes: &mut super::lane::Lanes,
+) {
     let fill = if lane.shown == "needs-approval" {
         c(p, "red").gamma_multiply(0.14)
     } else {
@@ -306,7 +317,7 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                     .x
                     + 14.0)
                     .min(CHIP_MAX_W);
-                let name_w = (ui.available_width() - chip_w - 7.0).max(20.0);
+                let name_w = (ui.available_width() - chip_w - 7.0 - 56.0).max(20.0);
                 let shown_name = if lane.name.is_empty() {
                     &lane.id
                 } else {
@@ -362,6 +373,8 @@ fn card_head(ui: &mut Ui, p: &Palette, lane: &Lane, accent: Color32) {
                         });
                     chip.response.on_hover_text(&lane.cwd);
                 }
+                super::lane::ring(ui, p, lane);
+                super::lane::copy_all_button(ui, lanes, lane);
             });
             // The status, in words a glance reads; the TS says it with the LED and the border
             // only, and in the name's tooltip.

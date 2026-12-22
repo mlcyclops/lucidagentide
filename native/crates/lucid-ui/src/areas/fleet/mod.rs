@@ -9,6 +9,7 @@
 //! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
 mod headroom;
+mod lane;
 mod model;
 pub mod status;
 mod view;
@@ -56,6 +57,8 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// Each lane card's transcript state.
+    lanes: lane::Lanes,
 }
 
 #[derive(Debug, Default)]
@@ -152,6 +155,9 @@ impl Area for FleetArea {
         let now = ui.input(|i| i.time);
         self.poll(now, ctx);
         self.land();
+        if let Some(st) = &self.fleet.last {
+            self.fleet.lanes.poll(ctx, &st.lanes, self.fleet.status_at);
+        }
         ui.ctx().request_repaint_after(POLL);
         view::draw(ui, ctx.palette(), &mut self.fleet);
     }
