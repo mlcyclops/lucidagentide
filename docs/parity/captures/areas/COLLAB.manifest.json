@@ -206,6 +206,18 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "#meetDetail"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
@@ -661,17 +673,43 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "#shareBody .share-qr"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Copy desktop link",
-          "selector": ".share-copy-desktop"
+          "role": "generic",
+          "name": "by-selector",
+          "selector": "#shareBody .share-qr"
         },
-        "caption": "Live view-only share: phone link, desktop link, LAN caution and QR"
-      }
+        "caption": "Live view-only share: desktop link and the QR for the phone link"
+      },
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "links",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "by-selector",
+              "selector": ".share-copy-desktop"
+            },
+            "caption": "Live view-only share: phone link, LAN caution and desktop link"
+          }
+        }
+      ]
     },
     {
       "id": "COLLAB-SHARE-EDIT",
@@ -833,17 +871,43 @@
         {
           "do": "settle",
           "seconds": 2
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "#shareViewLinkLucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Copy desktop link",
-          "selector": ".share-copy-desktop"
+          "role": "generic",
+          "name": "by-selector",
+          "selector": "#shareViewLinkLucid"
         },
-        "caption": "Edit share: an edit invite link and a separate view-only link"
-      }
+        "caption": "Edit share: a separate view-only (watch only) link below the edit invite link"
+      },
+      "stills": [
+        {
+          "after_step": 6,
+          "name": "edit-link",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "by-selector",
+              "selector": "#shareEditLinkLucid"
+            },
+            "caption": "Edit share: the edit invite link a guest can drive with"
+          }
+        }
+      ]
     },
     {
       "id": "COLLAB-SHARE-COPY",
@@ -3074,7 +3138,7 @@
         "APPD-100",
         "APPD-051"
       ],
-      "title": "Minimize the dock, reload: the dock state persists",
+      "title": "Minimize the dock, reload: reopening restores its place, expanded",
       "setup": [
         {
           "do": "click",
@@ -3086,6 +3150,27 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "body"
+          },
+          "at": {
+            "x": 0.7889,
+            "y": 0.3889
+          },
+          "to": {
+            "x": 0.625,
+            "y": 0.2222
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "steps": [
@@ -3107,16 +3192,41 @@
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Restore Session Share"
+          "role": "dialog",
+          "name": "Session Share"
         },
-        "caption": "After a reload the dock is still minimized to its pill"
-      }
+        "caption": "After reload, the rail reopens the dock expanded where it was left (not as a pill)"
+      },
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "pill",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Restore Session Share",
+              "selector": "#shareDockPill"
+            },
+            "caption": "Before the reload: the dock minimized to its status-bar pill"
+          }
+        }
+      ]
     },
     {
       "id": "COLLAB-DOCK-COLLAPSE-RELOAD",
@@ -3235,7 +3345,7 @@
             "name": "Six-digit pairing code",
             "selector": "#meetPairCode"
           },
-          "text": "12ab34"
+          "text": "1234"
         },
         {
           "do": "settle",
@@ -3249,7 +3359,7 @@
           "name": "Six-digit pairing code",
           "selector": "#meetPairCode"
         },
-        "caption": "Not paired: six-digit code field strips non-digits; Pair and Open the Hub (fixture hub)"
+        "caption": "Not paired: the pairing notice, six-digit code field, Pair and Open the Hub (fixture hub)"
       }
     },
     {
@@ -3434,6 +3544,30 @@
         {
           "do": "settle",
           "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "#meetDetail"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
@@ -3643,11 +3777,11 @@
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "button",
-          "name": "Mark done in the Meeting Hub",
-          "selector": "[data-meet-todo]"
+          "role": "generic",
+          "name": "by-selector",
+          "selector": ".meet-todo.done"
         },
-        "caption": "Action item marked done in the Hub (fixture hub)"
+        "caption": "The clicked action item is now checked and struck through (fixture hub)"
       }
     },
     {
@@ -4219,13 +4353,34 @@
         {
           "do": "settle",
           "seconds": 2.5
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": ".meet-more"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "#meetDetail"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "searchbox",
-          "name": "Search meetings"
+          "role": "generic",
+          "name": "by-selector",
+          "selector": ".meet-more"
         },
         "caption": "Showing 50 of 80: narrow the search (fixture hub)"
       }
@@ -4519,13 +4674,29 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Close",
+            "name": "meetClose",
             "selector": "#meetClose"
           }
         },
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "body"
+          },
+          "at": {
+            "x": 0.4,
+            "y": 0.7
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
@@ -4554,6 +4725,27 @@
         {
           "do": "settle",
           "seconds": 1.5
+        },
+        {
+          "do": "drag",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "body"
+          },
+          "at": {
+            "x": 0.7889,
+            "y": 0.3889
+          },
+          "to": {
+            "x": 0.7889,
+            "y": 0.1111
+          },
+          "seconds": 0.8
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "steps": [
@@ -4906,12 +5098,45 @@
         {
           "do": "settle",
           "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Edit invite (if open)",
+            "selector": "[data-sec=sec-invite][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View invite (if open)",
+            "selector": "[data-sec=sec-invite-view][open] > summary"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
         }
       ],
       "steps": [
         {
           "do": "settle",
-          "seconds": 2
+          "seconds": 12
         }
       ],
       "still_at": "end",
@@ -4920,7 +5145,7 @@
           "role": "dialog",
           "name": "Session Share"
         },
-        "caption": "Direct P2P share: live head carries the direct tag and the guest is listed"
+        "caption": "Direct P2P share live: the head carries the direct P2P and can edit tags"
       },
       "stills": [
         {
@@ -5186,6 +5411,16 @@
         }
       ],
       "steps": [
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Drive the session",
+            "selector": "#joinPrompt"
+          },
+          "state": "visible",
+          "timeout_s": 40
+        },
         {
           "do": "click",
           "target": {
@@ -5486,6 +5721,17 @@
           "do": "click",
           "target": {
             "role": "button",
+            "name": "Share session (live)"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
             "name": "Stop sharing"
           }
         },
@@ -5494,7 +5740,7 @@
           "seconds": 2
         }
       ],
-      "still_at": 3,
+      "still_at": 1,
       "annotate": {
         "target": {
           "role": "dialog",
@@ -5504,7 +5750,7 @@
       },
       "stills": [
         {
-          "after_step": 3,
+          "after_step": 5,
           "name": "host-stopped",
           "annotate": {
             "target": {
@@ -6153,9 +6399,12 @@
           "target": {
             "role": "heading",
             "name": "Watching",
-            "selector": ".share-dock-title",
-            "nth": 1
+            "selector": "#joinModal .share-dock-title"
           }
+        },
+        {
+          "do": "key",
+          "keys": "Tab"
         },
         {
           "do": "key",
@@ -6170,7 +6419,8 @@
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Watching a shared session"
+          "name": "Restore the watched session",
+          "selector": "#joinDockPill"
         },
         "caption": "Escape minimized the Join dock to a status-bar pill"
       }
@@ -6300,6 +6550,30 @@
         {
           "do": "settle",
           "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "#meetDetail"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
@@ -6317,7 +6591,81 @@
         "APPB-472"
       ],
       "title": "Marking an action item done fails in the Hub (with the fixture hub)",
-      "setup": [],
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "meeting row 0",
+            "selector": "[data-meet-open$=\"_0.json\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
       "steps": [
         {
           "do": "click",
@@ -6365,16 +6713,16 @@
         {
           "do": "drag",
           "target": {
-            "role": "complementary",
-            "name": "Meetings",
-            "selector": "#meetings"
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "body"
           },
           "at": {
-            "x": 0.0,
+            "x": 0.6125,
             "y": 0.5
           },
           "to": {
-            "x": 0.5,
+            "x": 0.5139,
             "y": 0.5
           },
           "seconds": 0.8
@@ -6391,7 +6739,7 @@
           "name": "Meetings",
           "selector": "#meetings"
         },
-        "caption": "Dragging the panel edge resizes the Meetings panel (fixture hub)"
+        "caption": "Dragging the panel's left edge widened the Meetings panel (fixture hub)"
       }
     },
     {
@@ -6726,11 +7074,11 @@
       "still_at": 3,
       "annotate": {
         "target": {
-          "role": "complementary",
-          "name": "Remote agents",
-          "selector": "#remoteSpokes"
+          "role": "button",
+          "name": "dgx-spark",
+          "selector": "[data-rs-open=\"n_44444444444444444444444444444444\"]"
         },
-        "caption": "Spokes grouped Working, No task and Deactivated with the alert list on top (fixture hub)"
+        "caption": "dgx-spark hover card: DGX workloads and the paused model (fixture hub)"
       },
       "stills": [
         {
@@ -6968,11 +7316,20 @@
           }
         },
         {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": ".rs-sess-out"
+          },
+          "dy": -100000
+        },
+        {
           "do": "settle",
           "seconds": 1
         }
       ],
-      "still_at": 4,
+      "still_at": "end",
       "annotate": {
         "target": {
           "role": "region",
@@ -7060,16 +7417,36 @@
         {
           "do": "click",
           "target": {
-            "role": "textbox",
-            "name": "Follow-up",
+            "role": "button",
+            "name": "Follow up",
+            "selector": "[data-rs-follow-open]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "[data-rs-follow-text]"
+          }
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
             "selector": "[data-rs-follow-text]"
           }
         },
         {
           "do": "type",
           "target": {
-            "role": "textbox",
-            "name": "Follow-up",
+            "role": "generic",
+            "name": "by-selector",
             "selector": "[data-rs-follow-text]"
           },
           "text": "Please continue with the migration"
@@ -7077,14 +7454,39 @@
         {
           "do": "click",
           "target": {
-            "role": "button",
-            "name": "Send",
+            "role": "generic",
+            "name": "by-selector",
             "selector": "[data-rs-follow-go]"
           }
         },
         {
           "do": "settle",
           "seconds": 5
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "[data-rs-session]"
+          },
+          "dy": -2000
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "scroll",
+          "target": {
+            "role": "generic",
+            "name": "by-selector",
+            "selector": "[data-rs-row=\"1000\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
       "still_at": "end",
@@ -7312,37 +7714,6 @@
       }
     },
     {
-      "id": "COLLAB-REMOTE-SLOW",
-      "rows": [
-        "COLLAB-254"
-      ],
-      "title": "First answer pending (mode slow) (with the fixture hub)",
-      "setup": [],
-      "steps": [
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Remote agents",
-            "selector": "#railRemote"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.2
-        }
-      ],
-      "still_at": 1,
-      "annotate": {
-        "target": {
-          "role": "complementary",
-          "name": "Remote agents",
-          "selector": "#remoteSpokes"
-        },
-        "caption": "Asking the hub while the first answer is pending (fixture hub)"
-      }
-    },
-    {
       "id": "COLLAB-REMOTE-SESSION-ERROR",
       "rows": [
         "COLLAB-065"
@@ -7391,7 +7762,69 @@
         "APPB-469"
       ],
       "title": "Meeting detail while the Hub is still answering (stub mode slowdetail) (with the fixture hub)",
-      "setup": [],
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Meetings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          }
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Six-digit pairing code",
+            "selector": "#meetPairCode"
+          },
+          "text": "123456"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pair",
+            "selector": "#meetPairGo"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Refresh"
+          },
+          "state": "visible",
+          "timeout_s": 20
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OK"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        }
+      ],
       "steps": [
         {
           "do": "click",

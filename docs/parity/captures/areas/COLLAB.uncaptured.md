@@ -149,3 +149,4 @@ APPD-089: share audit events, a SECURITY audit log row; nothing on a COLLAB scre
 APPD-510: sidebar Spokes toggle, belongs to WORKSPACE (WORKSPACE-AGENTS-TOGGLE).
 APPA-161: Preview "Send to phone" toasts; route is Preview, More, "Send to phone" after opening a local file (app.ts:788, 13122). Not yet an entry: to be tried after the pause.
 APPC-108: Preview "Send to phone" toasts; route is Preview, More, "Send to phone" after opening a local file (app.ts:788, 13122). Not yet an entry: to be tried after the pause.
+COLLAB-254: "Asking the hub..." is not reachable from the UI: the Remote agents rail button stays hidden until the first /host/spokes answer (desktop/renderer/orbit_remote.ts:277-279 remoteHubVisible), and the only other route into the view needs a listed agent.

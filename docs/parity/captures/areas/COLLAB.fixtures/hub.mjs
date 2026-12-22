@@ -181,9 +181,10 @@ function longJournal(idle) {
   return out;
 }
 
+const sent = []; // follow-ups received since the engine started, journaled as the real hub does
 function journalFor(n, m) {
   if (n === N.azure) return showcaseJournal();
-  if (n === N.vm218) return longJournal(m === "idle");
+  if (n === N.vm218) return longJournal(m === "idle").concat(sent);
   if (n === N.dgx) return [
     { seq: 1, ts: T0 - 60 * MIN, task: T.bench, kind: "task.created", data: { name: "bench-report", originLabel: "workstation" } },
     { seq: 2, ts: T0 - 45 * MIN, task: T.bench, kind: "task.turn", data: { text: "glm-5.3-flash serves 41 requests an hour at p50 380 ms; the LoRA job pauses it while it runs." } },
@@ -231,7 +232,7 @@ Bun.serve({
     const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
     const journal = journalFor(n, m);
     switch (op) {
-      case "status": return json({ journalHead: journal.length ? journal[journal.length - 1].seq : 0, tasks: spoke.tasks ?? [] });
+      case "status": return json({ journalHead: journal.length ? journal[journal.length - 1].seq : 0, tasks: (spoke.tasks ?? []).map((t) => (n === N.vm218 && sent.some((e) => e.task === t.id) ? { ...t, turns: t.turns + 1 } : t)) });
       case "approvals": return json({ approvals: m === "idle" ? [] : (APPROVALS[n] ?? []) });
       case "recall": {
         if (m === "recallfail") return new Response(JSON.stringify({ error: "The spoke did not answer the recall." }), { status: 502, headers: { "content-type": "application/json" } });
@@ -241,7 +242,10 @@ Bun.serve({
         return json({ entries: out });
       }
       case "submit": return json({ task: tid(0x9000 + Math.floor(Math.random() * 0xfff)), state: "working" });
-      case "followup": case "cancel": case "close": return json({ ok: true, task: body.task });
+      case "followup":
+        if (n === N.vm218) sent.push({ seq: 1000 + sent.length, ts: T0, task: body.task, kind: "task.prompted", data: { textSha256: sha(String(body.text)), chars: String(body.text).length } });
+        return json({ ok: true, task: body.task });
+      case "cancel": case "close": return json({ ok: true, task: body.task });
       case "decide": return json({ ok: true, task: body.task, allow: body.allow === true });
       default: return json({ error: "not found" }, 404);
     }
