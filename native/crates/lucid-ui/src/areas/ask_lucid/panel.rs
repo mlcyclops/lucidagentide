@@ -297,8 +297,6 @@ impl AskLucid {
                             );
                             ui.ctx()
                                 .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
-                            let focused = resp.has_focus();
-                            ui.data_mut(|d| d.insert_temp(had_focus_id, focused));
                         });
                     if enter {
                         to_send = Some((self.input.clone(), Ask::Question));
@@ -328,6 +326,13 @@ impl AskLucid {
         if let Some((text, ask)) = to_send {
             self.send(&text, ask, ctx, now);
         }
+        // Any focused widget inside the panel counts, as `closest(".ald")` does (chip, Copy, Ask).
+        let area = ui.max_rect();
+        let focused = ui
+            .memory(egui::Memory::focused)
+            .and_then(|id| ui.ctx().read_response(id))
+            .is_some_and(|r| area.contains_rect(r.rect));
+        ui.data_mut(|d| d.insert_temp(had_focus_id, focused));
         self.schedule_repaint(ui, now);
     }
 

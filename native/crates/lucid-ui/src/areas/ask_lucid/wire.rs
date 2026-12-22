@@ -101,8 +101,7 @@ pub fn request_body(text: &str, turns: &[Turn], ask: Ask) -> String {
 
 /// Appends `s` as a JSON string; `serde_json` escapes exactly as `JSON.stringify` does.
 fn quote_into(out: &mut String, s: &str) {
-    // Serializing a `&str` cannot fail.
-    out.push_str(&serde_json::to_string(s).unwrap_or_default());
+    out.push_str(&serde_json::to_string(s).expect("a str serializes"));
 }
 
 /// How much Lucid was shown (`AskSeen`). Counts are JS numbers.

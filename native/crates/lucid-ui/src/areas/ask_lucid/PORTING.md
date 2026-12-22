@@ -56,6 +56,8 @@ the engine's; the area is its client.
 - Dock state from localStorage: `JSON.parse` reads `1e400` as Infinity; serde_json rejects the whole text. The
   dock retries with overflowing literals as `null` (`null_overflows`), which reads the same because every field
   drops non-finite numbers. The golden keeps the TS behavior (`{"w":-1E1,"hb":1e400}`).
+- serde_json also rejects a lone UTF-16 surrogate escape (`"\ud800"`) that `JSON.parse` keeps, so such a blob falls
+  back to the defaults. `serializeDockState` never writes one.
 - PR 2 (dock window) must wire `AskLucid::take_close_request`, `is_unread` and `is_open` into the shell.
 - Request body omits what the Rust side cannot produce yet: `screen`, `shot`, `settings`, `unusedFeatures`,
   `images`, `attachments`.

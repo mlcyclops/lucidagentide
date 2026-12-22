@@ -400,6 +400,19 @@ fn unread_when_answer_lands_hidden_and_escape_closes() {
     assert!(!h.state_mut().panel.take_close_request(), "taken once");
 }
 
+#[test]
+fn escape_closes_with_a_panel_button_focused() {
+    let mut h = harness(Fake::default());
+    h.get_by_label(ASK_SUGGESTIONS[0]).focus();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(
+        !h.state().panel.is_open(),
+        "focus on a chip is inside the panel"
+    );
+}
+
 /// Snapshot and box audit of one state.
 fn evidence(
     row: &str,
