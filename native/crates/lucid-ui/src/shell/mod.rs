@@ -274,6 +274,9 @@ impl Shell {
         for t in self.requests.take_toasts() {
             self.toasts.push(t);
         }
+        if let Some(id) = self.requests.take_theme() {
+            self.set_theme(&id);
+        }
         for (t, d) in self.requests.take_dialogs() {
             self.dialogs.open(t, d);
         }

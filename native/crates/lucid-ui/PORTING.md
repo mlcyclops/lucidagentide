@@ -5,13 +5,15 @@
 | Need | Rust | Electron original |
 |---|---|---|
 | Relaunch | `AreaCtx::relaunch(Relaunch::App or Engine)`, `Requests::take_relaunch`, `Shell::take_relaunch`; lucid-app `relaunch()` seam | `lucid:relaunch` (desktop/main.ts:1573), `lucid:engineRestart` (desktop/main.ts:1543) |
-| UI preferences | `UiPrefs` trait, `AreaCtx::prefs`, `MemPrefs`; lucid-app `FilePrefs` | renderer `localStorage` (table below) |
+| UI preferences | `UiPrefs` trait, `AreaCtx::prefs`, `MemPrefs`; lucid-app `FilePrefs` (any key, so `lucid.settings.layout` and `lucid.settings.category` included) | renderer `localStorage` (table below) |
 | Floating slot | `Area::floating_rect`, `Area::floating_ui`, `Area::wants_float`, `AreaCtx::float` | Ask Lucid panel (ask_lucid_panel.ts), vault credential request dialog |
 | Title bar chip | `Area::titlebar_chip_ui` | `#tbAskLucid` (app.ts:19829) |
 | Metrics rail | `Area::metrics_ui` (in the inspector) | Jobs tile |
 | Global shortcuts | `shell::SHORTCUTS` (Ctrl or Cmd+Shift+L toggles the Ask Lucid float) | app.ts:19838 capture-phase keydown |
 | Shell events | `ShellEvent::WorkspaceOpened`, `AreaCtx::raise`, `Area::on_event` | workspace open |
 | File dialogs | `AreaCtx::file_dialog` returns a `DialogTicket`; `AreaCtx::dialog_result` on a later frame; `FileDialogs` trait, `NoDialogs`, `FakeDialogs` | `lucid:pickFolder`, `lucid:pickFile`, `lucid:saveTextFile` (desktop/main.ts:801-842) |
+| Theme switch | `AreaCtx::set_theme`, `Requests::take_theme`, applied by `Shell::set_theme` | title bar theme menu |
+| In-flight engine tests | `HeldEngine` holds calls until `release` | |
 | Markdown links | `lucid_ui_kit::markdown::show_links` returns the clicked URL; area passes it to `AreaCtx::open_external` | |
 | Placeholder fields | `text_field_hint`, `secret_field_hint` | `placeholder` attribute |
 

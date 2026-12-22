@@ -497,6 +497,12 @@ impl<'a> AreaCtx<'a> {
         self.requests.float.set(Some(id));
     }
 
+    /// Switches the window to the theme `id` (theme.ts `THEMES`) after this frame, as the title
+    /// bar's theme menu does; an unknown id falls back to the default. The last request wins.
+    pub fn set_theme(&self, id: &str) {
+        *self.requests.theme.borrow_mut() = Some(id.to_owned());
+    }
+
     /// Raises `event` for every area ([`Area::on_event`]) at the start of the next frame.
     pub fn raise(&self, event: ShellEvent) {
         self.requests.events.borrow_mut().push(event);
@@ -721,6 +727,7 @@ pub struct Requests {
     external: RefCell<Vec<String>>,
     float: Cell<Option<AreaId>>,
     relaunch: Cell<Option<Relaunch>>,
+    theme: RefCell<Option<String>>,
     events: RefCell<Vec<ShellEvent>>,
     next_ticket: Cell<u64>,
     dialogs: RefCell<Vec<(DialogTicket, FileDialog)>>,
@@ -746,6 +753,11 @@ impl Requests {
     /// Takes the area to float, if one was asked for.
     pub fn take_float(&self) -> Option<AreaId> {
         self.float.take()
+    }
+
+    /// Takes the theme id asked for, if any.
+    pub fn take_theme(&self) -> Option<String> {
+        self.theme.take()
     }
 
     /// Takes the events raised this frame, oldest first.
@@ -862,6 +874,54 @@ pub trait Engine: fmt::Debug {
 
     /// Whether an engine is running, for the status line.
     fn is_running(&self) -> bool;
+}
+
+/// An [`Engine`] for tests that holds every call until the test releases it, so an area can be
+/// checked while a call is in flight.
+#[derive(Debug, Default)]
+pub struct HeldEngine {
+    held: std::sync::Mutex<Vec<(EngineCall, HeldReply)>>,
+}
+
+/// An [`EngineReply`] waiting in a [`HeldEngine`].
+struct HeldReply(EngineReply);
+
+impl fmt::Debug for HeldReply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HeldReply")
+    }
+}
+
+impl HeldEngine {
+    /// The calls still held, oldest first.
+    pub fn pending(&self) -> Vec<EngineCall> {
+        self.lock().iter().map(|(c, _)| c.clone()).collect()
+    }
+
+    /// Answers the oldest held call with `result`; false when none is held.
+    pub fn release(&self, result: Result<String, EngineError>) -> bool {
+        let next = {
+            let mut held = self.lock();
+            (!held.is_empty()).then(|| held.remove(0))
+        };
+        next.map(|(_, HeldReply(reply))| reply(result)).is_some()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(EngineCall, HeldReply)>> {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Engine for HeldEngine {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.lock().push((call, HeldReply(reply)));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
 }
 
 /// The engine of a window with no engine: every call fails with [`EngineError::NotStarted`].
@@ -1065,6 +1125,32 @@ mod tests {
         );
         assert_eq!(ctx.dialog_result(a), None);
         assert_eq!(ctx.dialog_result(b), Some(FileDialogResult::Cancelled));
+    }
+
+    #[test]
+    fn held_engine_replies_only_when_released() {
+        let got = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let sink = std::sync::Arc::clone(&got);
+        let e = HeldEngine::default();
+        e.call(
+            EngineCall::get("/api/x"),
+            Box::new(move |r| *sink.lock().expect("lock") = Some(r)),
+        );
+        assert_eq!(e.pending(), [EngineCall::get("/api/x")]);
+        assert_eq!(*got.lock().expect("lock"), None, "in flight");
+        assert!(e.release(Ok("{}".into())));
+        assert_eq!(*got.lock().expect("lock"), Some(Ok("{}".into())));
+        assert!(!e.release(Ok(String::new())));
+    }
+
+    #[test]
+    fn last_theme_request_wins() {
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &NoEngine);
+        ctx.set_theme("lucid-light");
+        ctx.set_theme("nord");
+        assert_eq!(q.take_theme().as_deref(), Some("nord"));
+        assert_eq!(q.take_theme(), None);
     }
 
     #[test]
