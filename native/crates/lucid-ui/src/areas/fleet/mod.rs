@@ -1,15 +1,154 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `fleet` area. The pure rules of the Fleet grid are ported in `model`; the grid itself is
-//! not drawn yet, so the area shows the shared "not ported yet" state. The chain of PRs that ports
-//! the rest is planned in `PORTING.md` next to this file.
+//! The `fleet` area: the Fleet grid dock's read side (`desktop/renderer/fleet_grid.ts`).
+//!
+//! It polls `GET /api/fleet/status` every 2.5 s and `GET /api/fleet/boards` every 10 s, as
+//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. Nothing here
+//! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
+//! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
+mod headroom;
+mod json;
 mod model;
+pub mod status;
+mod view;
+mod wire;
 
-use super::{Area, AreaId, NotPorted};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use egui::Ui;
+
+use super::{Area, AreaCtx, AreaId, EngineCall};
+use model::boards::{BoardsView, EVERYTHING};
+use wire::FleetStatus;
+
+/// `POLL_MS`: the status poll.
+const POLL: Duration = Duration::from_millis(2500);
+/// `BOARDS_MS`: boards change rarely, so they are read less often.
+const BOARDS_EVERY: Duration = Duration::from_secs(10);
+
+/// Replies that landed since the last frame, written from the engine's reply callbacks.
+#[derive(Debug, Default)]
+struct Inbox {
+    /// A status poll that answered `ok`.
+    status: Option<FleetStatus>,
+    /// A status poll answered but failed (the fleet is offline).
+    status_failed: bool,
+    /// A boards read that answered `ok`.
+    boards: Option<BoardsView>,
+    status_pending: bool,
+    boards_pending: bool,
+}
+
+/// What the grid shows, kept between frames.
+#[derive(Debug, Default)]
+struct Fleet {
+    /// The last status that answered. An offline poll keeps it, as `refresh()` returns before
+    /// touching the cards.
+    last: Option<FleetStatus>,
+    /// The latest poll failed: the header says "fleet offline".
+    offline: bool,
+    /// The last boards read that answered.
+    boards: Option<BoardsView>,
+    /// The board tab shown (`currentBoard`); [`EVERYTHING`] or a board id.
+    current: String,
+    /// When each route was last asked, in `egui` input time (s).
+    status_at: Option<f64>,
+    boards_at: Option<f64>,
+}
+
+#[derive(Debug, Default)]
+struct FleetArea {
+    fleet: Fleet,
+    inbox: Arc<Mutex<Inbox>>,
+}
+
+fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl FleetArea {
+    /// Asks each route whose interval has passed. Replies land in the inbox; the lock is never
+    /// held across `call`, since an engine may answer synchronously.
+    fn poll(&mut self, now: f64, ctx: &AreaCtx<'_>) {
+        let due =
+            |at: Option<f64>, every: Duration| at.is_none_or(|t| now - t >= every.as_secs_f64());
+        let (status_busy, boards_busy) = {
+            let i = lock(&self.inbox);
+            (i.status_pending, i.boards_pending)
+        };
+        if !boards_busy && due(self.fleet.boards_at, BOARDS_EVERY) {
+            self.fleet.boards_at = Some(now);
+            lock(&self.inbox).boards_pending = true;
+            let inbox = Arc::clone(&self.inbox);
+            ctx.engine().call(
+                EngineCall::get("/api/fleet/boards"),
+                Box::new(move |r| {
+                    let mut i = lock(&inbox);
+                    i.boards_pending = false;
+                    // A failed read keeps the boards shown, as `loadBoards` does.
+                    if let Some(b) = r.ok().as_deref().and_then(wire::parse_boards) {
+                        i.boards = Some(b);
+                    }
+                }),
+            );
+        }
+        // Deliberate: one status poll in flight at a time. The TS lets polls overlap and sorts
+        // them by ask time (P-FLEET.DRAIN1); with no stream here, the newest answer is enough.
+        if !status_busy && due(self.fleet.status_at, POLL) {
+            self.fleet.status_at = Some(now);
+            lock(&self.inbox).status_pending = true;
+            let inbox = Arc::clone(&self.inbox);
+            ctx.engine().call(
+                EngineCall::get("/api/fleet/status"),
+                Box::new(move |r| {
+                    let mut i = lock(&inbox);
+                    i.status_pending = false;
+                    match r.ok().as_deref().and_then(wire::parse_status) {
+                        Some(st) => i.status = Some(st),
+                        None => i.status_failed = true,
+                    }
+                }),
+            );
+        }
+    }
+
+    /// Moves landed replies into the shown state.
+    fn land(&mut self) {
+        let mut i = lock(&self.inbox);
+        if let Some(b) = i.boards.take() {
+            self.fleet.boards = Some(b);
+        }
+        if let Some(st) = i.status.take() {
+            self.fleet.last = Some(st);
+            self.fleet.offline = false;
+        }
+        if std::mem::take(&mut i.status_failed) {
+            self.fleet.offline = true;
+        }
+    }
+}
+
+impl Area for FleetArea {
+    fn id(&self) -> AreaId {
+        AreaId::Fleet
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if self.fleet.current.is_empty() {
+            EVERYTHING.clone_into(&mut self.fleet.current);
+        }
+        let now = ui.input(|i| i.time);
+        self.poll(now, ctx);
+        self.land();
+        ui.ctx().request_repaint_after(POLL);
+        view::draw(ui, ctx.palette(), &mut self.fleet);
+    }
+}
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
-    Box::new(NotPorted::new(AreaId::Fleet))
+    Box::new(FleetArea::default())
 }
