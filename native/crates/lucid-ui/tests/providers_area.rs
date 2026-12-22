@@ -36,6 +36,9 @@ fn providers_area_opens_on_the_hub_and_tabs_switch() {
     h.get_by_label("Local providers").click();
     h.run();
     assert_eq!(h.state().screen(), Screen::Local);
+    h.get_by_label("MCP").click();
+    h.run();
+    assert_eq!(h.state().screen(), Screen::Mcp);
     h.get_by_label("Providers").click();
     h.run();
     assert_eq!(h.state().screen(), Screen::Hub);

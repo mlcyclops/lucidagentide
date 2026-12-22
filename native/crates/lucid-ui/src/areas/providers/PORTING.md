@@ -245,3 +245,64 @@ function is provider, model, OAuth sign-in, local LLM or MCP UI). Triage of the 
 - Esc closes the key field, host confirms and add form.
 - No Restart button: the app cannot relaunch itself; a note says to quit and reopen.
 - A failed refresh while loaded keeps the list and toasts "Couldn't refresh local providers"; an enclave reply refreshes the card in both arms.
+
+## PR4 MCP quick connect and connectors: row status
+
+| ID | Status | Test or reason |
+|---|---|---|
+| SETTINGS-274 | done | providers_mcp_lucid_dark_wide |
+| SETTINGS-275 | done | providers_mcp_lucid_dark_wide |
+| SETTINGS-283 | done | providers_mcp_lucid_dark_wide |
+| SETTINGS-276 | done | providers_mcp_chips_filter_tiles |
+| SETTINGS-277 | done | code only, unreachable: chips list only categories that have entries (same in TS) |
+| SETTINGS-278 | done | providers_mcp_lucid_dark_wide |
+| SETTINGS-279 | done | providers_mcp_connectors_rows_toggle_remove |
+| SETTINGS-280 | done | providers_mcp_org_list_replaces_catalog_and_gates_offsite, providers_mcp_not_offered_{dark,light}_{wide,narrow} |
+| SETTINGS-282 | done | providers_mcp_oauth_connect_toast_and_failure |
+| SETTINGS-284 | done | providers_mcp_golden_catalog |
+| SETTINGS-285 | done | providers_mcp_golden_catalog |
+| SETTINGS-286 | done | providers_mcp_golden_catalog |
+| SETTINGS-287 | done | providers_mcp_golden_catalog |
+| SETTINGS-288 | done | providers_mcp_golden_catalog |
+| SETTINGS-289 | done | providers_mcp_golden_catalog |
+| SETTINGS-290 | done | providers_mcp_golden_catalog |
+| SETTINGS-291 | done | providers_mcp_golden_catalog |
+| SETTINGS-292 | done | providers_mcp_golden_catalog |
+| SETTINGS-293 | done | providers_mcp_golden_catalog |
+| SETTINGS-294 | done | providers_mcp_golden_catalog |
+| SETTINGS-295 | done | providers_mcp_golden_catalog |
+| SETTINGS-296 | done | providers_mcp_golden_catalog |
+| SETTINGS-297 | done | providers_mcp_golden_catalog |
+| SETTINGS-298 | done | providers_mcp_golden_catalog |
+| SETTINGS-299 | done | providers_mcp_golden_catalog |
+| SETTINGS-300 | done | providers_mcp_golden_catalog |
+| SETTINGS-301 | done | providers_mcp_golden_catalog |
+| SETTINGS-302 | done | providers_mcp_golden_catalog |
+| SETTINGS-303 | done | providers_mcp_golden_catalog |
+| SETTINGS-304 | done | providers_mcp_golden_catalog |
+| SETTINGS-305 | done | providers_mcp_golden_catalog |
+| SETTINGS-306 | done | providers_mcp_golden_catalog |
+| SETTINGS-307 | done | providers_mcp_golden_catalog |
+| SETTINGS-308 | done | providers_mcp_golden_catalog |
+| SETTINGS-309 | done | providers_mcp_golden_catalog |
+| SETTINGS-310 | done | providers_mcp_golden_catalog |
+| SETTINGS-311 | done | providers_mcp_golden_catalog |
+| SETTINGS-312 | done | providers_mcp_golden_catalog |
+| SETTINGS-313 | done | providers_mcp_golden_catalog |
+| SETTINGS-314 | done | providers_mcp_golden_catalog |
+| SETTINGS-315 | done | providers_mcp_golden_catalog |
+| SETTINGS-316 | done | providers_mcp_golden_catalog |
+| SETTINGS-317 | done | providers_mcp_golden_catalog |
+| SETTINGS-318 | done | providers_mcp_connectors_rows_toggle_remove, providers_mcp_connectors_{dark,light}_{wide,narrow} |
+| SETTINGS-319 | done | providers_mcp_add_form_and_empty_state, providers_mcp_no_engine_*, providers_mcp_error_* (4 combos each) |
+| SETTINGS-320 | done | providers_mcp_add_form_and_empty_state |
+| SETTINGS-321 | done | providers_mcp_lucid_dark_wide |
+| SETTINGS-412 | left | Agent Builder Tools flyout (agent_builder.ts), not this screen |
+| SETTINGS-413 | left | engine-side discovery cache (mcp_probe.ts), no UI |
+
+### MCP quick connect and connectors: quirks kept
+
+- Remove and Add toast success without checking the engine reply.
+- Add posts name "MCP server" when Name is empty; its toast says "Server".
+- slug cut at 64 can keep a trailing dash; capped counts UTF-16 units.
+- Failed /api/managed read silently falls back to the community catalog.

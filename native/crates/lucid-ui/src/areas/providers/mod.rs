@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `providers` area: Provider Hub (`app.ts` `openProviderHub`, P-PROV.2), model picker (`app.ts` `openConfigPopover`), Local Providers card (`local_providers_ui.ts`), one screen each behind a tab row, with the pure logic behind
+//! The `providers` area: Provider Hub (`app.ts` `openProviderHub`, P-PROV.2), model picker (`app.ts` `openConfigPopover`), Local Providers card (`local_providers_ui.ts`), MCP quick connect and connectors (`mcp_catalog.ts`, `app.ts` `secMcp`), one screen each behind a tab row, with the pure logic behind
 //! them ported from `desktop/renderer/`.
 
 use egui::Ui;
@@ -16,6 +16,8 @@ pub mod hub_ui;
 pub mod local_model;
 pub mod local_presets;
 pub mod local_ui;
+pub mod mcp_catalog;
+pub mod mcp_ui;
 pub mod picker;
 pub mod picker_families;
 pub mod relogin;
@@ -31,6 +33,8 @@ pub enum Screen {
     Models,
     /// Local Providers card (`local_providers_ui.ts`).
     Local,
+    /// MCP quick connect and connectors (`mcp_catalog.ts`, `app.ts` `secMcp`).
+    Mcp,
 }
 
 /// Tab order and labels.
@@ -38,6 +42,7 @@ const TABS: &[(Screen, &str)] = &[
     (Screen::Hub, "Providers"),
     (Screen::Models, "Models"),
     (Screen::Local, "Local providers"),
+    (Screen::Mcp, "MCP"),
 ];
 
 /// The providers area.
@@ -47,6 +52,7 @@ pub struct ProvidersArea {
     hub: hub_ui::HubUi,
     picker: picker::PickerScreen,
     local: local_ui::LocalScreen,
+    mcp: mcp_ui::McpScreen,
 }
 
 impl ProvidersArea {
@@ -80,6 +86,7 @@ impl Area for ProvidersArea {
             Screen::Hub => self.hub.ui(ui, ctx),
             Screen::Models => self.picker.ui(ui, ctx),
             Screen::Local => self.local.ui(ui, ctx),
+            Screen::Mcp => self.mcp.ui(ui, ctx),
         }
         if self.picker.take_manage() {
             self.screen = Screen::Hub;
