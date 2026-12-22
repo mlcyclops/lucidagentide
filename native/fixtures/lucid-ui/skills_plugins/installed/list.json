@@ -1,0 +1,6 @@
+{"ok":true,"data":{"plugins":[
+{"id":"pathfinder","name":"Pathfinder","version":"1.4.0","kind":"web","tier":"premium","section":"civilian","state":"running","license":"LUCID-Premium-Plugin-1.0","hasMcp":true,"source":"catalog","signed":true},
+{"id":"world-christmas","name":"Christmas","version":"1.0.2","kind":"world","tier":"premium","section":"civilian","state":"stopped","license":"LUCID-Premium-Plugin-1.0","hasMcp":false,"source":"catalog","signed":true},
+{"id":"acme-notes","name":"Acme Notes","version":"0.3.1","kind":"server","tier":"free","section":"civilian","state":"error","license":"MIT","hasMcp":false,"source":"private","signed":true},
+{"id":"home-lab","name":"Home Lab Monitor","version":"0.0.9","kind":"daemon","tier":"free","section":"civilian","state":"stopped","license":"MIT","hasMcp":false,"source":"private","signed":false}
+],"offered":[]}}
