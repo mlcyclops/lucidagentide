@@ -1,0 +1,3 @@
+before-views host_rss_kb=156036 webkit_rss_kb=0 webkit_procs=0 pss_total_kb=136079
+after-4-views host_rss_kb=223108 webkit_rss_kb=332184 webkit_procs=1 pss_total_kb=388623
+window 1,18
