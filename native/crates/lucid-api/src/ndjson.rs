@@ -165,9 +165,49 @@ fn envelope(line: &[u8]) -> Option<Value> {
     if s.is_empty() {
         return None;
     }
-    let v: Value = serde_json::from_str(s).ok()?;
+    let v: Value = match serde_json::from_str(s) {
+        Ok(v) => v,
+        Err(_) => serde_json::from_str(&lone_surrogates_to_fffd(s)?).ok()?,
+    };
     v.get("type")?.as_str()?;
     Some(v)
+}
+
+/// `JSON.parse` accepts an unpaired `\uD800`-`\uDFFF` escape (the engine cuts text mid-emoji); `serde_json` does
+/// not. Rewrite each unpaired one to `\ufffd`, the character the renderer shows for it. `None` if there is none.
+fn lone_surrogates_to_fffd(s: &str) -> Option<String> {
+    fn unit(b: &[u8], i: usize) -> Option<u16> {
+        if b.get(i) != Some(&b'\\') || b.get(i + 1) != Some(&b'u') {
+            return None;
+        }
+        u16::from_str_radix(std::str::from_utf8(b.get(i + 2..i + 6)?).ok()?, 16).ok()
+    }
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let (mut i, mut from, mut changed) = (0, 0, false);
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        match unit(b, i) {
+            Some(0xD800..=0xDBFF) if matches!(unit(b, i + 6), Some(0xDC00..=0xDFFF)) => i += 12,
+            Some(0xD800..=0xDFFF) => {
+                out.push_str(&s[from..i]);
+                out.push_str("\\ufffd");
+                i += 6;
+                from = i;
+                changed = true;
+            }
+            Some(_) => i += 6,
+            None => i += 2,
+        }
+    }
+    if !changed {
+        return None;
+    }
+    out.push_str(&s[from..]);
+    Some(out)
 }
 
 impl Client {
@@ -326,5 +366,22 @@ impl Client {
         } else {
             ReadEnd::Dropped
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::envelope;
+
+    // The engine truncates text mid-emoji and JS `JSON.stringify` writes the orphan half as `\ud83d`.
+    // `JSON.parse` accepts it; the renderer then shows it as U+FFFD (what UTF-8 encoding of a lone
+    // surrogate yields). The event must survive, with the orphan as U+FFFD and real pairs intact.
+    #[test]
+    fn keeps_an_event_with_a_lone_surrogate() {
+        let v = envelope(br#"{"type":"token","text":"hi \ud83d","ok":"\ud83d\ude00","lo":"\ude00x","esc":"\\ud83d"}"#).expect("event kept");
+        assert_eq!(v["text"], "hi \u{fffd}");
+        assert_eq!(v["ok"], "\u{1f600}");
+        assert_eq!(v["lo"], "\u{fffd}x");
+        assert_eq!(v["esc"], "\\ud83d");
     }
 }
