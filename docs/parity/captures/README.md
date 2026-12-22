@@ -66,9 +66,10 @@ The renderer runs in Chromium against the QA engine, the same way the repo's `de
 Electron shell itself (native title bar, tray, menus, installer) is not in these captures.
 
 Before the first entry the backend goes through the first-run dialogs and the one-time suggestion toasts with
-real clicks, then stops the engine and copies its folder. Every entry starts from a restore of that copy and an
-engine restart, so no entry sees another's chat or toasts, and `--only` gives the same still as a full run. This
-costs about 20 s per entry.
+real clicks, then stops the engine and copies its folder, and notes what the app's `localStorage` holds. Every entry
+starts from a restore of both (the engine restarted, `sessionStorage` empty), so no entry sees another's chat,
+toasts or settings, and `--only` gives the same still as a full run. A run deletes the Chromium profile an earlier
+run on the same `--out` left. This costs about 20 s per entry.
 
 The page runs on a virtual clock. Timers, `requestAnimationFrame` and CSS animations move only when the harness
 steps the clock, 1/30 s at a time, and a `settle` of 1.5 s is 45 steps. No frame is captured at a step; the one
@@ -232,7 +233,8 @@ before, the index lists every file under `stills`, and the contact sheet shows t
 ### Targets
 
 A target is an ARIA role and an accessible name. That pair is the only thing both backends understand, so it is
-required. `selector` is a CSS fallback the Electron backend tries when the role and name find nothing; the native
+required. The Electron backend takes a name equal to it, ignoring case and outer space, and only when no name is
+equal takes the names that contain it. `selector` is a CSS fallback the Electron backend tries when the role and name find nothing; the native
 backend never reads it. A control that can only be reached by selector has no accessible name, which is a defect
 worth reporting against the Electron app and a gap the Rust app should not copy. `nth` picks among several matches
 (0-based), by role and name and by the `selector` fallback alike.

@@ -6,7 +6,7 @@
 // clock and captures no frame, and runs from a fresh clone. --video takes go through the external frame-step.mjs
 // (external_video.mjs), which is not vendored and off by owner order of 2026-12-21.
 import { spawn, execFile } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
@@ -104,9 +104,64 @@ function parseKeys(keys) {
   return { mods: parts.filter((m) => MODS.has(m)), key };
 }
 
+// ---- targets: role+name through the browser's accessibility tree (CDP Accessibility.queryAXTree), selector only as a fallback ----
+async function infoOf(send, node) {
+  const { object } = await send("DOM.resolveNode", { backendNodeId: node });
+  try {
+    const r = await send("Runtime.callFunctionOn", {
+      objectId: object.objectId, returnByValue: true,
+      functionDeclaration: `function () { const css = (${CSS_PATH.toString()})(this); const b = this.getBoundingClientRect(); return { css, rect: { x: b.x, y: b.y, w: b.width, h: b.height } }; }`,
+    });
+    return { ...r.result.value, node };
+  } finally { await send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => {}); }
+}
+
+// CDP's answers for a node id the page has since replaced (a streaming block re-renders between two calls).
+const STALE_NODE = /(Could not find|No) node with given id/;
+
+/** A target {role, name, nth?, selector?} as { css, rect, node }, over a CDP session's send(method, params). A name
+ *  equal to the target's (ignoring case and outer space) wins; substrings count only when none is. With optional, no
+ *  match is null, and a node replaced mid-lookup is undefined: not found, but not known to be gone either. */
+export async function resolveTarget(send, t, { optional = false } = {}) {
+  const { root } = await send("DOM.getDocument", { depth: 0 });
+  const { nodes } = await send("Accessibility.queryAXTree", { backendNodeId: root.backendNodeId, role: t.role });
+  const norm = (s) => s.trim().toLowerCase();
+  const want = norm(t.name);
+  const named = nodes.filter((n) => !n.ignored && n.backendDOMNodeId && typeof n.name?.value === "string");
+  const exact = named.filter((n) => norm(n.name.value) === want);
+  const hits = (exact.length || t.exact ? exact : named.filter((n) => n.name.value.toLowerCase().includes(want))).map((n) => n.backendDOMNodeId);
+  const found = [];
+  for (const id of hits) { const i = await infoOf(send, id).catch(() => null); if (i && i.rect.w > 0 && i.rect.h > 0) found.push(i); }
+  let pick = found[t.nth ?? 0], stale = false;
+  if (!pick && !found.length && t.selector) { // the CSS fallback honors nth too (0-based), so a selector-only control is still addressable among several matches
+    try {
+      const { nodeIds } = await send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: t.selector });
+      const nodeId = nodeIds?.[t.nth ?? 0];
+      if (nodeId) { const { node } = await send("DOM.describeNode", { nodeId }); pick = await infoOf(send, node.backendNodeId); }
+    } catch (e) {
+      if (!STALE_NODE.test(e.message)) throw e;
+      stale = true;
+    }
+  }
+  if (!pick) { if (optional) return stale ? undefined : null; throw new Error(`target not found: ${JSON.stringify({ role: t.role, name: t.name, nth: t.nth })}`); }
+  return pick;
+}
+
+/** Polls resolve(t) until the target is visible, or gone; tick() passes the time between two looks. */
+export async function pollTarget(resolve, t, state, timeoutS, tick) {
+  const end = Date.now() + timeoutS * 1000;
+  for (;;) {
+    const h = await resolve(t, { optional: true });
+    if (state === "visible" ? !!h : h === null) return; // undefined (replaced mid-lookup) settles neither state
+    if (Date.now() > end) throw new Error(`wait_for ${state} timed out after ${timeoutS}s: ${JSON.stringify({ role: t.role, name: t.name })}`);
+    await tick();
+  }
+}
+
 export function createElectronBackend(opts = {}) {
   let browser, page, chrome, ctx, cdp, primed = false;
   let ids = new Map(); // init-script id -> source
+  let primedStorage = []; // the app origin's localStorage as the priming launches left it: [key, value]
   let mode = null; // "stepped" | "live": which init scripts the page carries
 
   const tab = {
@@ -138,17 +193,6 @@ export function createElectronBackend(opts = {}) {
     mode = want;
   }
 
-  // ---- targets: role+name through the browser's accessibility tree (CDP Accessibility.queryAXTree), selector only as a fallback ----
-  async function infoOf(send, node) {
-    const { object } = await send("DOM.resolveNode", { backendNodeId: node });
-    try {
-      const r = await send("Runtime.callFunctionOn", {
-        objectId: object.objectId, returnByValue: true,
-        functionDeclaration: `function () { const css = (${CSS_PATH.toString()})(this); const b = this.getBoundingClientRect(); return { css, rect: { x: b.x, y: b.y, w: b.width, h: b.height } }; }`,
-      });
-      return { ...r.result.value, node };
-    } finally { await send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => {}); }
-  }
   async function callOn(r, fn, ...args) {
     const { object } = await cdp.send("DOM.resolveNode", { backendNodeId: r.node });
     try {
@@ -157,25 +201,7 @@ export function createElectronBackend(opts = {}) {
       return res.result.value;
     } finally { await cdp.send("Runtime.releaseObject", { objectId: object.objectId }).catch(() => {}); }
   }
-  async function resolve(t, { optional = false } = {}) {
-    const send = (m, p) => cdp.send(m, p);
-    const { root } = await send("DOM.getDocument", { depth: 0 });
-    const { nodes } = await send("Accessibility.queryAXTree", { backendNodeId: root.backendNodeId, role: t.role });
-    const want = t.name.toLowerCase();
-    const named = nodes.filter((n) => !n.ignored && n.backendDOMNodeId && typeof n.name?.value === "string");
-    const exact = named.filter((n) => n.name.value === t.name);
-    const hits = (exact.length || t.exact ? exact : named.filter((n) => n.name.value.toLowerCase().includes(want))).map((n) => n.backendDOMNodeId);
-    const found = [];
-    for (const id of hits) { const i = await infoOf(send, id).catch(() => null); if (i && i.rect.w > 0 && i.rect.h > 0) found.push(i); }
-    let pick = found[t.nth ?? 0];
-    if (!pick && !found.length && t.selector) { // the CSS fallback honors nth too (0-based), so a selector-only control is still addressable among several matches
-      const { nodeIds } = await send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: t.selector });
-      const nodeId = nodeIds?.[t.nth ?? 0];
-      if (nodeId) { const { node } = await send("DOM.describeNode", { nodeId }); pick = await infoOf(send, node.backendNodeId).catch(() => null); }
-    }
-    if (!pick) { if (optional) return null; throw new Error(`target not found: ${JSON.stringify({ role: t.role, name: t.name, nth: t.nth })}`); }
-    return pick;
-  }
+  const resolve = (t, o) => resolveTarget((m, p) => cdp.send(m, p), t, o);
   const cssOf = (r) => r.css;
   const rectOf = async (t) => (await resolve(t, { optional: true }))?.rect ?? null;
   const center = (r) => pointIn(r.rect);
@@ -260,15 +286,7 @@ export function createElectronBackend(opts = {}) {
     writeFileSync(out, await page.screenshot({ type: "png", captureBeyondViewport: false }));
     if (c?.shown) await page.evaluate((c) => window.__demo.cursorTo(c.x, c.y, 1), c);
   }
-  async function pollFor(t, state, timeoutS, tick) {
-    const end = Date.now() + timeoutS * 1000;
-    for (;;) {
-      const h = await resolve(t, { optional: true });
-      if (state === "visible" ? !!h : !h) return;
-      if (Date.now() > end) throw new Error(`wait_for ${state} timed out after ${timeoutS}s: ${JSON.stringify({ role: t.role, name: t.name })}`);
-      await tick();
-    }
-  }
+  const pollFor = (t, state, timeoutS, tick) => pollTarget(resolve, t, state, timeoutS, tick);
 
   // A flat accessible-tree snapshot for `inspect`: every role-bearing element with its accessible name and whether it
   // is visible and in the viewport. Approximate (it reads ARIA and the obvious name sources, not the full name
@@ -320,6 +338,13 @@ export function createElectronBackend(opts = {}) {
     ...extra,
   });
 
+  // Puts the app origin's web storage back to what the priming left, so no entry sees what another one stored. Done on a
+  // page of that origin that runs no app code: a running app would write its own state back.
+  async function restoreStorage() {
+    await page.goto(new URL("/__parity_blank", ctx.engineUrl).href, { waitUntil: "load" });
+    await page.evaluate((items) => { localStorage.clear(); sessionStorage.clear(); for (const [k, v] of items) localStorage.setItem(k, v); }, primedStorage);
+  }
+
   // One app launch, off camera: load, dismiss first-run dialogs and toasts through the app's own controls.
   async function launch(extraMs = 0) {
     for (let attempt = 0; ; attempt++) {
@@ -362,8 +387,9 @@ export function createElectronBackend(opts = {}) {
       ctx = { ...c, engineUrl: c.engineUrl ?? `http://127.0.0.1:${c.port ?? 7841}/` };
       const cdpPort = (c.port ?? 7841) + 1500;
       const profile = join(c.workDir, "chromium-profile");
-      mkdirSync(profile, { recursive: true });
       clearStaleProfileLock(profile); // a killed run's lock; throws naming the PID when that Chromium is still alive
+      rmSync(profile, { recursive: true, force: true }); // an earlier run's web storage must not leak into this one
+      mkdirSync(profile, { recursive: true });
       await assertPortFree(cdpPort, "Chromium debugging");
       chrome = track(spawn(CHROMIUM, [
         "--headless=new", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, `--window-size=${c.width},${c.height}`,
@@ -388,9 +414,11 @@ export function createElectronBackend(opts = {}) {
         await setMode(true); // first reset of a run: each launch shows at most one one-time suggestion (what's new, holiday theme) and the app marks it seen on show; launch until one shows none
         for (let i = 0; i < 10; i++) { const n = await launch(3000); ctx.log?.(`prime launch ${i}: ${n} dismissal(s)`); if (!n) break; }
         primed = true;
+        primedStorage = await page.evaluate(() => Object.entries(localStorage));
         await ctx.engine?.snapshot(); // the state every entry starts from: first-run things remembered, no chat, no sessions
       } else await ctx.engine?.restore(); // an earlier entry's chat and sessions must not leak into this one
       await setMode(!!entry.live);
+      await restoreStorage();
       await page.setViewport({ width: ctx.width, height: ctx.height, deviceScaleFactor: 1 }); // a prior entry's resize must not leak into this one
       await launch();
     },

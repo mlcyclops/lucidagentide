@@ -10,7 +10,7 @@ import { join } from "node:path";
 // @ts-ignore .mjs without types
 import { pointIn, runEntry, runStep, runSteps } from "./driver.mjs";
 // @ts-ignore .mjs without types
-import { SCROLLER, SCROLL_PLAN, engineHref, revealTarget } from "./electron_backend.mjs";
+import { SCROLLER, SCROLL_PLAN, createElectronBackend, engineHref, pollTarget, resolveTarget, revealTarget } from "./electron_backend.mjs";
 // @ts-ignore .mjs without types
 import { assertMemory, assertPortFree, clearStaleProfileLock, killStarted, pidAlive, portHolder, signalStarted, track, untrack } from "./lifecycle.mjs";
 // @ts-ignore .mjs without types
@@ -541,4 +541,94 @@ describe("resize restores the default size after the entry's stills (F)", () => 
     await run(f.backend, entry({ id: "UNIT-NORESIZE" }));
     expect(f.calls.some((c) => c.startsWith("resize:"))).toBe(false);
   });
+});
+
+describe("target resolution (headless Chromium)", () => {
+  const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
+  let browser: any, page: any, cdp: any;
+  beforeAll(async () => {
+    if (!existsSync(CHROMIUM)) return;
+    const puppeteer = createRequire(join(import.meta.dir, "..", "..", "..", "package.json"))("puppeteer-core");
+    browser = await puppeteer.launch({ executablePath: CHROMIUM, headless: true, userDataDir: join(dir, "chromium-resolve"), args: ["--disable-gpu", "--no-first-run"] });
+    page = await browser.newPage();
+    cdp = await page.createCDPSession();
+    await cdp.send("DOM.enable");
+    await cdp.send("Accessibility.enable");
+  }, 60_000);
+  afterAll(async () => { await browser?.close(); });
+  const send = (m: string, p?: object) => cdp.send(m, p);
+  const idOf = async (t: object) => page.evaluate((css: string) => document.querySelector(css)!.id, (await resolveTarget(send, t)).css);
+  /** A session on which the page rewrites #box right after each of the first `times` selector queries, so the node ids just returned are dead. */
+  const rewriting = (times: number) => async (m: string, p?: object) => {
+    const r = await cdp.send(m, p);
+    if (m === "DOM.querySelectorAll" && times-- > 0) await page.evaluate(`document.querySelector("#box").innerHTML = '<div id="live">x</div>'`);
+    return r;
+  };
+  const streaming = () => page.setContent(`<div id="box"><div id="live">x</div></div>`);
+  const LIVE = { role: "button", name: "not an accessible name", selector: "#live" };
+
+  testNeeding([CHROMIUM], "an exact name, ignoring case and outer space, beats an earlier substring match", async () => {
+    await page.setContent(`<button id="about">About LUCID Agent IDE</button><button id="card">Lucid agent</button>`);
+    expect(await idOf({ role: "button", name: " LUCID Agent " })).toBe("card");
+  });
+  testNeeding([CHROMIUM], "a substring still resolves when no name matches exactly", async () => {
+    await page.setContent(`<button id="about">About LUCID Agent IDE</button>`);
+    expect(await idOf({ role: "button", name: "lucid agent" })).toBe("about");
+  });
+  testNeeding([CHROMIUM], "a node replaced under the selector fallback reads as not found, not as a protocol error", async () => {
+    await streaming();
+    expect(await resolveTarget(rewriting(1), LIVE, { optional: true })).toBeFalsy();
+    await streaming();
+    await expect(resolveTarget(rewriting(1), LIVE)).rejects.toThrow(/^target not found/);
+  });
+  testNeeding([CHROMIUM], "wait_for visible keeps polling across a replaced node and then finds it", async () => {
+    await streaming();
+    const s = rewriting(2);
+    let ticks = 0;
+    await pollTarget((t: object, o: object) => resolveTarget(s, t, o), LIVE, "visible", 5, async () => { ticks++; });
+    expect(ticks).toBe(2);
+  });
+  testNeeding([CHROMIUM], "wait_for gone does not take a replaced node for a gone one", async () => {
+    await streaming();
+    const s = rewriting(Infinity); // the element is on the page the whole time, under a new node on every look
+    await expect(pollTarget((t: object, o: object) => resolveTarget(s, t, o), LIVE, "gone", 0.3, () => Bun.sleep(50))).rejects.toThrow(/wait_for gone timed out/);
+  });
+});
+
+describe("web storage of the app origin (headless Chromium, a stand-in engine)", () => {
+  const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
+  // The stand-in app: a button names what web storage held when the page loaded, and a click leaves a value in both
+  // stores. It also remembers a first run, as the real app does with its one-time suggestions.
+  const APP = `<!doctype html><input id="input"><button id="leak">Leak</button><script>
+    const b = document.createElement("button");
+    b.textContent = "stored " + ["lucid.seen", "lucid.leak"].map((k) => k + "=" + localStorage.getItem(k)).join(" ") + " session=" + sessionStorage.getItem("lucid.leak");
+    document.body.append(b);
+    localStorage.setItem("lucid.seen", localStorage.getItem("lucid.seen") === null ? "first-run" : "again");
+    document.querySelector("#leak").onclick = () => { localStorage.setItem("lucid.leak", "1"); sessionStorage.setItem("lucid.leak", "1"); };
+  </script>`;
+  testNeeding([CHROMIUM, "ss"], "each entry, and each run on the same work dir, starts from the storage the priming left", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new URL(req.url).pathname === "/" ? new Response(APP, { headers: { "content-type": "text/html" } }) : new Response("not found", { status: 404 }) });
+    const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const cdpPort = free.port;
+    free.stop(true);
+    const ctx = { workDir: join(dir, "storage-run"), width: 800, height: 600, fps: 30, theme: "dark", fixedTime: "2026-01-02T03:04:05Z", port: cdpPort - 1500, engineUrl: server.url.href, log: () => {} };
+    const stored = async (backend: any) => (await backend.inspectEntry({ steps: [] })).tree.map((n: any) => n.name).find((n: string) => n.startsWith("stored "));
+    let backend = createElectronBackend();
+    try {
+      await backend.open(ctx);
+      await backend.reset({});
+      const first = await stored(backend);
+      expect(first).toContain("lucid.leak=null session=null");
+      expect(first).not.toContain("lucid.seen=null"); // what the priming launches remembered stays
+      await backend.runSetup([{ do: "click", target: { role: "button", name: "Leak" } }]);
+      await backend.reset({});
+      expect(await stored(backend)).toBe(first);
+      await backend.runSetup([{ do: "click", target: { role: "button", name: "Leak" } }]);
+      await backend.close();
+      backend = createElectronBackend();
+      await backend.open(ctx);
+      await backend.reset({});
+      expect(await stored(backend)).toBe(first);
+    } finally { await backend.close(); server.stop(true); }
+  }, 180_000);
 });
