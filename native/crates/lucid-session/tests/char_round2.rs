@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Round 2 characterization: lossy UTF-8 reads, empty HOME, JS number formatting.
-#![expect(
-    clippy::assert_is_empty,
-    reason = "assertions kept verbatim from the TS tests"
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::assert_is_empty,
+        reason = "assertions kept verbatim from the TS tests"
+    )
 )]
 mod common;
 use common::TempDir;
-use lucid_session::ailoc_read::{ailoc_log_path, read_ailoc_samples};
-use lucid_session::chat_bg::{ChatBgPatch, load_chat_bg, save_chat_bg, save_chat_bg_in};
-use lucid_session::session_steps::{begin_step_turn, read_turn_steps};
+use lucid_session::ailoc_read::read_ailoc_samples;
+use lucid_session::chat_bg::{ChatBgPatch, save_chat_bg_in};
 use lucid_session::util::js_string;
 use serde_json::json;
 
@@ -54,8 +56,15 @@ fn chat_bg_torn_utf8_is_lossy_and_opacity_one_has_no_fraction() {
     );
 }
 
+// Unix only: without USERPROFILE, Windows still resolves the real profile folder
+// (like os.homedir()), so `save_chat_bg` would write into it.
+#[cfg(unix)]
 #[test]
 fn empty_home_never_yields_relative_paths() {
+    use lucid_session::ailoc_read::ailoc_log_path;
+    use lucid_session::chat_bg::{load_chat_bg, save_chat_bg};
+    use lucid_session::session_steps::{begin_step_turn, read_turn_steps};
+
     // Single test mutating env: no other test in this binary reads HOME.
     // SAFETY: the only test in this binary that touches the env (see above).
     unsafe { std::env::set_var("HOME", "") };
