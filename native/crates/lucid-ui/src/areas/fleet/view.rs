@@ -247,18 +247,42 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent], lanes: &mut sup
     )]
     let cols = (((avail + CARD_GAP) / (w + CARD_GAP)).floor() as usize).max(1);
     ui.spacing_mut().item_spacing.y = CARD_GAP;
-    for row in shown.chunks(cols) {
+    for (i, row) in shown.chunks(cols).enumerate() {
+        // Cards in a row share one height (`lane_layout.ts`): the tallest card's top part,
+        // measured last frame, pads the others so every compose bar lines up.
+        let key = ui.scope_id().with(("fleet-row-top", i, cols));
+        let target = ui.ctx().data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+        let mut tallest = 0.0_f32;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = CARD_GAP;
             for lane in row {
-                ui.push_id(("fleet-lane", &lane.id), |ui| card(ui, p, lane, w, lanes));
+                let top = ui
+                    .push_id(("fleet-lane", &lane.id), |ui| {
+                        card(ui, p, lane, w, target, lanes)
+                    })
+                    .inner;
+                tallest = tallest.max(top);
             }
         });
+        if (tallest - target).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(key, tallest));
+            ui.ctx().request_repaint();
+        }
     }
 }
 
-fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32, lanes: &mut super::lane::Lanes) {
+/// Draws one card, padded so its compose bar sits `target` below its top; returns the
+/// natural height of everything above the compose bar.
+fn card(
+    ui: &mut Ui,
+    p: &Palette,
+    lane: &Lane,
+    w: f32,
+    target: f32,
+    lanes: &mut super::lane::Lanes,
+) -> f32 {
     let (accent, border) = lane_colors(p, &lane.shown);
+    let mut top = 0.0;
     ui.scope(|ui| {
         if lane.shown == "stopped" {
             ui.multiply_opacity(0.55);
@@ -271,16 +295,20 @@ fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32, lanes: &mut super::lane::
                 ui.vertical(|ui| {
                     ui.set_width(w - 2.0);
                     ui.set_min_height(CARD_MIN_H - 2.0);
+                    let start = ui.cursor().top();
                     ui.spacing_mut().item_spacing.y = 0.0;
                     card_head(ui, p, lane, accent, lanes);
                     super::lane::lane_body(ui, p, lanes, lane);
                     if lane.status == "needs-approval" {
                         approval(ui, p, lane);
                     }
+                    top = ui.cursor().top() - start;
+                    ui.add_space((target - top).max(0.0));
                     super::lane::composer(ui, p, lanes, lane);
                 });
             });
     });
+    top
 }
 
 fn card_head(
@@ -305,6 +333,8 @@ fn card_head(
         })
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
+            // The band spans the card, not just its buttons.
+            ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());

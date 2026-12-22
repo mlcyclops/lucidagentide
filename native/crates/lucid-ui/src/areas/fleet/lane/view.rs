@@ -203,8 +203,7 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
             let mut area = ScrollArea::vertical()
                 .id_salt(("lane-out", &lane.id))
                 .max_height(OUT_H)
-                .min_scrolled_height(OUT_H)
-                .auto_shrink([false, false])
+                .auto_shrink([false, true])
                 // Auto-follow the newest line while the reader is at the bottom, never fight a scroll up.
                 .stick_to_bottom(true);
             if let Some(y) = card.jump.take() {
@@ -863,6 +862,11 @@ fn progress_strip(ui: &mut Ui, p: &Palette, lane: &Lane) {
                     if !s.signal.is_empty() {
                         line(ui, mono(&s.signal, 10.5, c(p, "txt-4")), "");
                     }
+                });
+            }
+            if s.restart || s.stop_call {
+                // Below the pill row so the card keeps its column width (Invariant 11).
+                ui.horizontal(|ui| {
                     // Shown as the engine reports them; ending a call or respawning is a card action.
                     if s.stop_call {
                         ui.add_enabled(false, egui::Button::new("Stop command"))
