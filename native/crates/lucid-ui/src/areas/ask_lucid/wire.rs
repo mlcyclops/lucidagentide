@@ -140,6 +140,8 @@ pub struct Reply {
     pub total_ms: Option<f64>,
     /// `"sent"` when a picture of the screen went with the question, else why not.
     pub picture: Option<String>,
+    /// What happened to the user's images: `"sent"` or `"model-refused"`.
+    pub attached: Option<String>,
 }
 
 impl Reply {
@@ -176,6 +178,7 @@ impl Reply {
                 .and_then(|t| t.get("totalMs"))
                 .and_then(Json::as_f64),
             picture: s("picture"),
+            attached: s("attached"),
         }
     }
 

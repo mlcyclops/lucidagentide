@@ -16,6 +16,7 @@ use egui::{
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
+use super::attach::{self, Attach, Sent};
 use super::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Role, Turn, bare_model,
     parse_answer, phase_line, request_body, seen_line, wait_clock,
@@ -50,7 +51,9 @@ enum Status {
 
 #[derive(Debug)]
 enum Entry {
-    User(String),
+    User(String, Sent),
+    /// A small line in the conversation (`al-meta`): attachment notes, no-picture notes.
+    Note(String),
     Lucid {
         markdown: String,
         doc: Doc,
@@ -64,6 +67,7 @@ enum Entry {
 struct Pending {
     slot: Slot,
     asked_at: f64,
+    sent: Sent,
 }
 
 /// The Ask Lucid side conversation.
@@ -81,6 +85,7 @@ pub struct AskLucid {
     shown: bool,
     unread: bool,
     close_requested: bool,
+    attach: Attach,
 }
 
 impl Default for AskLucid {
@@ -103,6 +108,7 @@ impl AskLucid {
             shown: true,
             unread: false,
             close_requested: false,
+            attach: Attach::default(),
         }
     }
 
@@ -149,18 +155,24 @@ impl AskLucid {
 
     /// Posts `raw` (`send` in the TS). Blank input or a question already out does nothing.
     fn send(&mut self, raw: &str, ask: Ask, ctx: &AreaCtx<'_>, now: f64) {
-        let text = raw.trim();
+        // Images or files alone are a question too.
+        let text = attach::question_text(raw, self.attach.images().len(), self.attach.file_count());
         if text.is_empty() || self.pending.is_some() {
             return;
         }
-        let text = text.to_owned();
+        if self.attach.pending() > 0 {
+            self.log.push(Entry::Note(attach::STILL_STAGING.to_owned()));
+            return;
+        }
+        // The files stay on the bar (as sending) until Lucid answers.
+        let sent = self.attach.take_for_send();
         self.open();
         self.input.clear();
-        self.log.push(Entry::User(text.clone()));
+        self.log.push(Entry::User(text.clone(), sent.clone()));
         self.status = Status::Working;
         self.model.clear();
         self.phase = phase_line("reading", "");
-        let body = request_body(&text, &self.turns, ask);
+        let body = sent.add_to_body(request_body(&text, &self.turns, ask));
         self.turns.push(Turn {
             role: Role::User,
             text,
@@ -170,6 +182,7 @@ impl AskLucid {
         self.pending = Some(Pending {
             slot,
             asked_at: now,
+            sent,
         });
         ctx.engine().call(
             EngineCall::post(ASK_PATH, body),
@@ -184,12 +197,19 @@ impl AskLucid {
         let Some(res) = p.slot.lock().expect("lock poisoned").take() else {
             return;
         };
-        self.pending = None;
+        let sent = self.pending.take().map(|p| p.sent).unwrap_or_default();
         // quirk: every failed call reads as "could not be reached", as the bridge's `catch` returns null.
         let answer = res.ok().map(|b| parse_answer(&b));
         let (phases, reply) = answer.map_or((Vec::new(), None), |a| (a.phases, a.reply));
         for ph in &phases {
             self.on_phase(ph);
+        }
+        let answered = reply.as_ref().is_some_and(|r| r.answer().is_some());
+        // Unanswered: the files are ready again and the images come back to retry.
+        if answered {
+            self.attach.answered(&sent);
+        } else {
+            self.attach.unanswered(sent);
         }
         match reply {
             Some(r) if r.answer().is_some() => {
@@ -201,6 +221,14 @@ impl AskLucid {
                     text: text.clone(),
                 });
                 self.add_lucid(text, meta);
+                for note in [
+                    attach::shot_skip_line(r.picture.as_deref()),
+                    attach::attached_line(r.attached.as_deref()),
+                ] {
+                    if !note.is_empty() {
+                        self.log.push(Entry::Note(note.to_owned()));
+                    }
+                }
                 self.status = Status::Done(now);
             }
             r => {
@@ -238,6 +266,7 @@ impl AskLucid {
     pub fn show(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         self.poll(now);
+        self.attach.poll(ctx);
         let pal = ctx.palette();
         let color = |t: &str, fallback: Color32| pal.color(t).unwrap_or(fallback);
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -248,7 +277,10 @@ impl AskLucid {
         // last frame.
         let had_focus_id = input_id.with("had-focus");
         let had_focus = ui.data(|d| d.get_temp::<bool>(had_focus_id).unwrap_or_default());
-        if had_focus && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        if had_focus
+            && !self.attach.menu_open()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
             self.close();
             self.close_requested = true;
         }
@@ -272,12 +304,14 @@ impl AskLucid {
                 if brief.clicked() {
                     to_send = Some((BRIEF_QUESTION.to_owned(), Ask::Brief));
                 }
+                self.attach.tray_ui(ui, ctx);
                 // The input, then "Ask" at its right.
                 ui.horizontal(|ui| {
                     // Enter sends, Shift+Enter is a newline (IME composition never sends Key
                     // events). The key is taken before the input sees it (no newline), and the
                     // text is read after the input applied this frame's typing.
                     let focused = ui.memory(|m| m.has_focus(input_id));
+                    self.attach.plus_ui(ui, ctx);
                     let enter = focused
                         && ui.input_mut(|i| {
                             !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter)
@@ -297,6 +331,10 @@ impl AskLucid {
                             );
                             ui.ctx()
                                 .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
+                            // The policy is asked again whenever the input takes focus.
+                            if resp.gained_focus() {
+                                self.attach.ask_policy(ctx);
+                            }
                         });
                     if enter {
                         to_send = Some((self.input.clone(), Ask::Question));
@@ -323,6 +361,10 @@ impl AskLucid {
                 });
         });
 
+        self.attach.mount(ctx);
+        self.attach.input(ui, ctx, ui.max_rect(), input_id);
+        let notes = self.attach.take_notes();
+        self.log.extend(notes.into_iter().map(Entry::Note));
         if let Some((text, ask)) = to_send {
             self.send(&text, ask, ctx, now);
         }
@@ -350,7 +392,8 @@ impl AskLucid {
                 .corner_radius(10.0)
                 .inner_margin(Margin::same(10))
         };
-        if self.log.is_empty() && self.pending.is_none() {
+        // Notes sit under the welcome, as `attachNote` appends them after it.
+        if self.log.iter().all(|e| matches!(e, Entry::Note(_))) && self.pending.is_none() {
             ui.label(RichText::new("Ask Lucid").strong().size(15.0));
             ui.label(WELCOME_TEXT);
             ui.horizontal_wrapped(|ui| {
@@ -371,11 +414,16 @@ impl AskLucid {
         let red = color("red-txt", ui.visuals().error_fg_color);
         for e in &mut self.log {
             match e {
-                Entry::User(t) => {
+                Entry::User(t, sent) => {
                     bubble(bg_user).show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        attach::sent_images_ui(ui, sent);
                         ui.label(t.as_str());
+                        attach::sent_files_ui(ui, sent);
                     });
+                }
+                Entry::Note(t) => {
+                    ui.label(RichText::new(t.as_str()).small().weak());
                 }
                 Entry::Lucid {
                     markdown,
@@ -421,7 +469,8 @@ impl AskLucid {
     }
 
     fn schedule_repaint(&self, ui: &Ui, now: f64) {
-        let mut next: Option<f64> = self.pending.as_ref().map(|_| TICK.as_secs_f64());
+        let mut next: Option<f64> =
+            (self.pending.is_some() || self.attach.busy()).then(|| TICK.as_secs_f64());
         let mut wake = |left: f64| {
             if left > 0.0 {
                 next = Some(next.map_or(left, |n| n.min(left)));

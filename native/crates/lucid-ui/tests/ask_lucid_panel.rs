@@ -83,16 +83,18 @@ impl Fake {
         }
     }
 
+    /// The questions posted (the attachment policy read is the only other call).
     fn bodies(&self) -> Vec<String> {
         self.calls
             .lock()
             .expect("lock")
             .iter()
+            .filter(|c| c.path != "/api/attachments/policy")
             .map(|c| {
                 assert_eq!(
                     (c.method, c.path.as_str()),
                     (Method::Post, ASK_PATH),
-                    "every call posts the question"
+                    "every other call posts the question"
                 );
                 c.body.clone().expect("a body")
             })

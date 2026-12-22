@@ -30,8 +30,9 @@ the engine's; the area is its client.
    shell seam for a panel drawn over every area (title bar chip, global shortcut): an `Area` contract change the
    integration lead owns.
 3. **PR 3, suggestions**: ASK-019 to ASK-035 (rec chips, follow-up chips, learning, follow modes).
-4. **PR 4, attachments and dictation**: ASK-039 to ASK-053 on the shared attachment pipeline (prompt bar
-   `ask-lucid`), ASK-062, ASK-069 to ASK-075 (screen digest, picture, no-picture notes).
+4. **PR 4, attachments and dictation** (branch `port/ui-ask_lucid-attach`): ASK-039, ASK-041, ASK-045 to
+   ASK-053, ASK-062, ASK-071 to ASK-074 done; ASK-040, ASK-042 to ASK-044, ASK-069, ASK-070, ASK-075 left (see
+   "Attachments" below).
 5. **PR 5, action cards**: ASK-079 to ASK-095 (cards, risk labels, image edit card, Preview tab hand-off).
 
 ## Notes
@@ -68,3 +69,50 @@ the engine's; the area is its client.
   its visible label, not `aria-label="Copy this answer"` (that text is its tooltip); the 1.6 s flash is measured
   from each answer, where the TS timer of an earlier answer could cut a later "Answered" short; no right-click
   copy menu on the input or the answer yet.
+
+## Attachments (`attach.rs`, `image_card.rs`, PR 4)
+
+Golden: `native/fixtures/lucid-ui/ask_lucid/attach_gen.ts` runs the real `attach_kinds.ts`, `attach_ui.ts`
+(`effectivePolicy`, `isRoutedImage`, `folderDropNote`, `plusMenuItems`), `acceptAttachment`, `shotSkipLine`,
+`attachedLine`, `ask_image_card.ts`, a real `stageAttachment` into a temp folder wrapped as dev.ts answers
+`POST /api/attachments`, and the real `answerAskLucid` with a lockdown `pinModel`. Output: `attach_golden.json`.
+Tests: `native/crates/lucid-ui/tests/ask_lucid_attach.rs`.
+
+| Row | State | Test or reason |
+| --- | --- | --- |
+| ASK-039 | done | `plus_shows_only_when_the_policy_allows_and_its_menu_opens_knowledge` (policy from `GET /api/attachments/policy`, an unanswered read is off and asked again on input focus) |
+| ASK-040 | left: needs a file dialog dependency (rfd) | the menu item stays and says to drop or paste instead |
+| ASK-041 | done, differs | same test; opens the Knowledge area, as the Rust app has no knowledge menu to anchor at the "+" |
+| ASK-042 | left: needs the file picker (ASK-040) | |
+| ASK-043, ASK-044 | left: `lucid-audio` has no capture yet (its lib.rs is empty until its port unit lands) | |
+| ASK-045 | done, images only | `a_pasted_image_into_the_input_is_a_chip`: egui's `Event::PasteImage` gives pixels; a pasted file (not an image) has no egui event |
+| ASK-046 | done | `a_dropped_folder_is_not_added_and_says_so`, evidence `ASK-046-*` (hint) |
+| ASK-047 | done | `a_dropped_image_is_a_chip_and_goes_with_the_next_question_only`, `an_image_chip_is_removed_with_its_button`, evidence `ASK-047-*` |
+| ASK-048 | done | `an_oversize_image_is_refused_with_the_ts_line`, `image_checks_match_accept_attachment` |
+| ASK-049 | done, pure only | `routing_notes_and_reply_lines_match_the_ts` (`non_image_note`); the Rust panel always has the tray (the engine seam always exists), so the plain path never shows it |
+| ASK-050 | done | `a_document_is_staged_sent_by_id_and_leaves_the_bar_once_answered`, `an_unanswered_question_gives_files_and_images_back`, `refused_and_disallowed_files_become_blocked_chips`, `removing_a_ready_file_drops_the_engine_copy`, `stage_request_and_results_match_the_bridge_and_route` |
+| ASK-051 | done | `a_document_is_staged_sent_by_id_and_leaves_the_bar_once_answered` |
+| ASK-052 | done | `empty_questions_name_what_is_attached`, `a_dropped_image_is_a_chip_and_goes_with_the_next_question_only` |
+| ASK-053 | done | evidence `ASK-053-*` (thumbnail tile, text, sent file chip) |
+| ASK-062 | done (UI) | `a_lockdown_refusal_is_shown_as_the_engine_wrote_it`; the audit is the engine's |
+| ASK-069 | left: needs a screen digest seam in the shell (the TS reads the DOM of every open surface) | |
+| ASK-070 | left: needs a window capture seam in the shell | |
+| ASK-071, ASK-072 | done | `notes_under_a_reply_show_what_the_engine_decided`, `routing_notes_and_reply_lines_match_the_ts`, evidence `ASK-072-*` |
+| ASK-073, ASK-074 | done (UI) | engine work; the panel shows its result (the ASK-072 note, withheld views in the meta line) |
+| ASK-075 | left: the budgets bound the screen digest, extras and picture, none of which the Rust side sends yet | |
+
+`image_card.rs` ports the pure rules of `ask_image_card.ts` (`image_card_rules_match_the_ts`); the card itself
+is PR 5.
+
+Notes:
+
+- Request body: `images` and `attachments` go in before `stream`, as the bridge spreads them
+  (`Sent::add_to_body`).
+- Dropped images are not decoded (no image decoder in lucid-ui): the chip and the bubble show a tile with the
+  type (`PNG`). Pasted images show their pixels. Upgrade: egui_extras image loaders.
+- A pasted image is encoded as a stored (uncompressed) PNG, so a large paste reaches the 12 MB limit sooner than
+  the browser's PNG would.
+- A drop with no known pointer position counts as the panel's (winit reports none while an OS drag is over the
+  window).
+- The "+" tooltip says `Ctrl+U` on every platform (the TS uses `modCombo`).
+- File bytes are read on the UI thread when dropped.
