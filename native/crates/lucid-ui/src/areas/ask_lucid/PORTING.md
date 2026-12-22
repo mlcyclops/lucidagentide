@@ -53,6 +53,9 @@ the engine's; the area is its client.
   as dev.ts:7530 answers a refused question with a plain `json(...)` body, not an HTTP error.
 - Links in an answer go through `AreaCtx::open_external`: the kit's markdown opens links with egui's
   `hyperlink_to`, so the panel takes those `OpenUrl` commands back out of the frame and reroutes them.
+- Dock state from localStorage: `JSON.parse` reads `1e400` as Infinity; serde_json rejects the whole text. The
+  dock retries with overflowing literals as `null` (`null_overflows`), which reads the same because every field
+  drops non-finite numbers. The golden keeps the TS behavior (`{"w":-1E1,"hb":1e400}`).
 - PR 2 (dock window) must wire `AskLucid::take_close_request`, `is_unread` and `is_open` into the shell.
 - Request body omits what the Rust side cannot produce yet: `screen`, `shot`, `settings`, `unusedFeatures`,
   `images`, `attachments`.
