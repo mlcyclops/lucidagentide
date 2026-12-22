@@ -13,8 +13,12 @@ export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 
+function meminfoText() {
+  try { return readFileSync("/proc/meminfo", "utf8"); } catch { return ""; } // no procfs (Windows, macOS)
+}
+
 /** Refuses to start a run when the machine has under minGb GiB of available memory (what `free -g` shows as available). */
-export function assertMemory(minGb, meminfo = readFileSync("/proc/meminfo", "utf8")) {
+export function assertMemory(minGb, meminfo = meminfoText()) {
   const kb = Number(/^MemAvailable:\s+(\d+) kB/m.exec(meminfo)?.[1]);
   if (!Number.isFinite(kb)) return; // no MemAvailable line (not Linux procfs): nothing to judge by
   const gb = Math.floor(kb / 1048576);
