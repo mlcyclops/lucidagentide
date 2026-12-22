@@ -71,6 +71,29 @@ the engine's; the area is its client.
   from each answer, where the TS timer of an earlier answer could cut a later "Answered" short; no right-click
   copy menu on the input or the answer yet.
 
+| Row | State | Test or reason |
+| --- | --- | --- |
+| ASK-006 | left: needs shell seam | the agent buddy is drawn by another area; it would call `AskLucid::open_dock` and set the input |
+| ASK-012 | done | `empty_state_shows_welcome_and_idle_line`; the figure is ASK-013 (window) |
+| ASK-014 | done | `empty_state_shows_welcome_and_idle_line` |
+| ASK-015 | done | `enter_sends_and_answer_lands_with_meta`, `route_errors_show_their_own_text` |
+| ASK-016 | done | `empty_state_shows_welcome_and_idle_line`, evidence ASK-016 |
+| ASK-017 | done | `chips_send_their_question` (fixed questions; contextual first is ASK-020) |
+| ASK-018 | done | `chips_send_their_question` (Brief me sends `brief: true`) |
+| ASK-036 | done | `shift_enter_is_a_newline_and_blank_input_sends_nothing` (placeholder, 38 px minimum) |
+| ASK-037 | done | `shift_enter_is_a_newline_and_blank_input_sends_nothing`, `text_and_enter_in_one_frame_send_that_text` |
+| ASK-038 | done | `enter_sends_and_answer_lands_with_meta` (disabled while busy) |
+| ASK-054 | done | `enter_sends_and_answer_lands_with_meta` (phase text and m:ss) |
+| ASK-055 | done | `enter_sends_and_answer_lands_with_meta`, `answer_links_open_through_open_external`, evidence ASK-055 |
+| ASK-056 | partial | `copy_reads_copied`; left: "Copy blocked" and right-click copy (see Differences) |
+| ASK-057 | done | `enter_sends_and_answer_lands_with_meta` (golden `seenLine`) |
+| ASK-058 | done | `no_engine_could_not_be_reached`, `route_errors_show_their_own_text`, evidence ASK-058 |
+| ASK-060 | done | `route_errors_show_their_own_text` |
+| ASK-061 | done | `route_errors_show_their_own_text` (provider HTTP mapping) |
+| ASK-063 | engine | the route; the area is its client (`enter_sends_and_answer_lands_with_meta`) |
+| ASK-067 | engine | context assembly in dev.ts |
+| ASK-076 | done | `second_question_sends_the_earlier_turns` (last 12 turns) |
+
 ## Suggestions (`recs.rs`, PR 3)
 
 - Golden: `native/fixtures/lucid-ui/ask_lucid/recs_gen.ts` runs the real `desktop/renderer/lucid_recs.ts`
