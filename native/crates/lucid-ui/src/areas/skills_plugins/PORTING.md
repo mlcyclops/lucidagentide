@@ -57,7 +57,9 @@ PLUGINS-063 ("Request a quote") goes with PR 6. No add-on price is ever drawn.
   `taskProforma`. Regenerate with `bun native/fixtures/lucid-ui/skills_plugins/gen.ts` after
   editing skills.ts; the golden test fails until you do.
 - `dir.rs`: `SkillView`, `SkillDirRow`, `skillRowsFrom`, the enable overrides
-  (`setSkillEnabled`, `syncNativeSkillOverrides` body), grouping, `skillsDirSig`.
+  (`setSkillEnabled`), grouping, `skillsDirSig`.
+- Not ported yet: `syncNativeSkillOverrides` and `saveNativeSkillOverrides` (see "Deliberate
+  differences").
 - `json.rs`: `serde_json` helpers that read `{ ok, data }` envelopes the way `getData` and `post` do.
 - `view.rs` (1b): the drawing of `renderSkillsDirectory`, `renderSkillInspect`,
   `renderStudioCandidate` and the two scrim modals.
@@ -81,18 +83,21 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
   not U+0085). `\b` and the `i` flag in `SECRET_HINTS` are ASCII-only.
 - `skillKey("builtin", "a~1~2")` is `builtin:a~1`; `x~` keeps its `~`. The namespace strip `/^.*\//` stops at a line terminator, so `"a\nb/c~1"` keeps its namespace (only `~1` goes).
 - `taskProforma(0)` equals `taskProforma(1)`.
-- Toggling a bundled skill never reaches the engine; only `builtin:` keys are POSTed.
+- Toggling a bundled skill never reaches the engine.
 
 ### Deliberate differences
 
 - Enable overrides live in the area for the life of the window. The TS keeps them in
-  `localStorage` (`lucid.skill-enabled`); the Rust app has no UI preference store yet. The first
-  open still POSTs the (empty) native override map, as the TS does at startup.
+  `localStorage` (`lucid.skill-enabled`); the Rust app has no UI preference store yet.
+- Switches of native built-in skills (root `builtin`) are refused with "Skill setting not changed",
+  and the area never calls `POST /api/skills`. That route replaces the engine's whole map of
+  disabled built-in skills (`lucid-skill-enabled.json`), and no reply carries the stored map, so a
+  post from here would turn the user's other disabled skills back on. For the same reason a built-in
+  skill that is off in the engine still reads "On" here. Engine follow-up: a read of
+  `builtinSkillOverrides()`; then the switches can post the full map.
 - A failed `/api/skills` call shows "Could not load skills: ..." over the bundled rows. The TS
   turns the failure into an empty list and shows nothing; a silent empty list hides an engine that
   is down.
-- A failed native override save outside a toggle (the open path) shows "Skill settings not saved".
-  The TS rejects the promise and stays on its loading line.
 - The inspect modal of an on-disk skill opens at once with "Loading..." while the engine answers;
   the TS waits for the answer before opening.
 - The Remove confirmation is an inline bar in the directory, not a toast with actions: the kit's
@@ -119,7 +124,6 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
 | Call | Route (desktop/dev.ts) |
 |---|---|
 | `GET /api/skills` | `listSkills()` rows |
-| `POST /api/skills` `{ overrides }` | native built-in overrides; 409 `{ ok: false, error }` while a turn runs |
 | `POST /api/skills/inspect` `{ name }` | `inspectSkill` |
 | `POST /api/skills/rescan` `{ name }` | `rescanSkill` |
 | `POST /api/skills/remove` `{ name }` | `removeSkill` |
