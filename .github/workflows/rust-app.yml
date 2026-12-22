@@ -7,8 +7,8 @@ name: Rust app
 # checks that the head repo is this repo before it takes a runner.
 
 on:
+  # Any base branch: port pull requests are stacked on each other, and a stacked one must be checked too.
   pull_request:
-    branches: [staging/rust-integration, master]
     paths: &rust-paths
       - "native/**"
       - "docs/parity/**"
