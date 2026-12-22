@@ -1343,7 +1343,7 @@ impl Client {
     }
 
     /// `data[key]` of a `getData`, `None` when `data` has no such key.
-    async fn get_field<T: DeserializeOwned>(
+    async fn market_field<T: DeserializeOwned>(
         &self,
         path: &str,
         key: &str,
@@ -1823,7 +1823,7 @@ impl Client {
     ///
     /// As [`Client::get_data`].
     pub async fn market_auth_get(&self) -> Result<Option<Option<AuthView>>, ApiError> {
-        self.get_field("/api/market/auth", "view").await
+        self.market_field("/api/market/auth", "view").await
     }
 
     /// Hand the sign-in to the engine's custody (`marketAuthPut`). False when it was refused.
@@ -1868,7 +1868,7 @@ impl Client {
     ///
     /// As [`Client::get_data`].
     pub async fn market_receipts(&self) -> Result<Option<BTreeMap<String, f64>>, ApiError> {
-        self.get_field("/api/market/receipts", "receipts").await
+        self.market_field("/api/market/receipts", "receipts").await
     }
 
     /// Change the world receipts (`marketReceiptsPut`). False when it was refused.
