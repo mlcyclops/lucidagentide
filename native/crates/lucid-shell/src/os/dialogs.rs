@@ -225,7 +225,12 @@ pub fn save_edited_image_as(dialogs: &dyn Dialogs, source: &Path, pictures: &Pat
     let Some(path) = dialogs.save_file(&pick) else {
         return SaveOutcome::Canceled;
     };
-    if std::path::absolute(&path).is_ok_and(|p| p == source) {
+    // Same file through a link, `..` or other case: copying onto itself would truncate it first.
+    let same = match (std::fs::canonicalize(&path), std::fs::canonicalize(source)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => std::path::absolute(&path).is_ok_and(|p| p == source),
+    };
+    if same {
         return SaveOutcome::Saved(path);
     }
     match std::fs::copy(source, &path) {
@@ -373,5 +378,17 @@ mod tests {
             save_edited_image_as(&same, &src, Path::new("/pics")),
             SaveOutcome::Saved(src.clone())
         );
+        // The same file by another spelling must not be copied onto itself (that empties it).
+        std::fs::create_dir(dir.0.join("sub")).expect("sub");
+        let other = dir.0.join("sub").join("..").join("edit.webp");
+        let via = Fake {
+            answer: Some(other.clone()),
+            asked: RefCell::default(),
+        };
+        assert_eq!(
+            save_edited_image_as(&via, &src, Path::new("/pics")),
+            SaveOutcome::Saved(other)
+        );
+        assert_eq!(std::fs::read(&src).expect("src"), b"img");
     }
 }

@@ -676,15 +676,17 @@ mod tests {
                 ("HOME".to_owned(), "/h".to_owned())
             ]
         );
+        // An absolute dir on this host: `/b` has no drive on Windows and is dropped there.
+        let b = if cfg!(windows) { "C:/b" } else { "/b" };
         let p = runtime_path(
-            Some(Path::new("/b/bun")),
+            Some(&Path::new(b).join("bun")),
             Path::new("/g"),
             Some("/usr/bin"),
             Path::new("/r"),
             "linux",
-            |d| d == Path::new("/b"),
+            |d| d == Path::new(b),
         );
-        assert_eq!(p, "/b:/usr/bin");
+        assert_eq!(p, format!("{b}:/usr/bin"));
         let w = runtime_path(
             None,
             Path::new("rel"),
@@ -815,13 +817,7 @@ mod tests {
             ("LUCID_BUILD_FLAVOR", "creator"),
             ("LUCID_BUILD_CAPABILITIES", "a,b"),
             ("LUCID_DATA_ROOT", "/u/LucidCreator-5400"),
-            (
-                "LUCID_CRED_VAULT_DIR",
-                "/u/LucidCreator-5400/lucid-cred-vault",
-            ),
             ("LUCID_GUI_SETTINGS_FILE", "/custom.json"),
-            ("LUCID_PERSONAL_DIR", "/u/LucidCreator-5400/personal"),
-            ("LUCID_CREATOR_DIR", "/u/LucidCreator-5400/creator"),
             ("LUCID_RELAY_PORT", "8791"),
             ("LUCID_WHISPER_PORT", "9112"),
             ("LUCID_RESOURCES", ""),
@@ -830,6 +826,16 @@ mod tests {
             ("LUCID_FIGMA_TOKEN", "FIGMA-SECRET"),
         ] {
             assert_eq!(e.get(k), Some(v), "{k}");
+        }
+        // Joined with the host's separator (`\` on Windows).
+        let ud = Path::new("/u/LucidCreator-5400");
+        for (k, leaf) in [
+            ("LUCID_CRED_VAULT_DIR", "lucid-cred-vault"),
+            ("LUCID_PERSONAL_DIR", "personal"),
+            ("LUCID_CREATOR_DIR", "creator"),
+        ] {
+            let want = ud.join(leaf).display().to_string();
+            assert_eq!(e.get(k), Some(want.as_str()), "{k}");
         }
         let dbg = format!("{p:?}{inputs:?}");
         for secret in [
