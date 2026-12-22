@@ -29,7 +29,8 @@ the engine's; the area is its client.
 2. **PR 2, dock window and shortcuts**: ASK-002 to ASK-005, ASK-007 (live), ASK-008, ASK-011, ASK-013. Needs a
    shell seam for a panel drawn over every area (title bar chip, global shortcut): an `Area` contract change the
    integration lead owns.
-3. **PR 3, suggestions**: ASK-019 to ASK-035 (rec chips, follow-up chips, learning, follow modes).
+3. **PR 3, suggestions** (`recs.rs`, branch `port/ui-ask_lucid-recs`): ASK-020 to ASK-035 (rec chips, follow-up
+   chips, learning, follow modes); ASK-019 is the engine's.
 4. **PR 4, attachments and dictation**: ASK-039 to ASK-053 on the shared attachment pipeline (prompt bar
    `ask-lucid`), ASK-062, ASK-069 to ASK-075 (screen digest, picture, no-picture notes).
 5. **PR 5, action cards**: ASK-079 to ASK-095 (cards, risk labels, image edit card, Preview tab hand-off).
@@ -68,3 +69,42 @@ the engine's; the area is its client.
   its visible label, not `aria-label="Copy this answer"` (that text is its tooltip); the 1.6 s flash is measured
   from each answer, where the TS timer of an earlier answer could cut a later "Answered" short; no right-click
   copy menu on the input or the answer yet.
+
+## Suggestions (`recs.rs`, PR 3)
+
+- Golden: `native/fixtures/lucid-ui/ask_lucid/recs_gen.ts` runs the real `desktop/renderer/lucid_recs.ts`
+  (`candidates`, `rank`, `noteUsed`, `noteMiss`, `noteOwnQuestion`, `followMode`, `parseMemory`, `pushTrail`,
+  `trailRec`, `followupRecs`) on five contexts, four memories and four option sets. Output: `recs_golden.json`.
+  Tests: `tests/ask_lucid_recs.rs`.
+- The app's `RecSignals` is `RecContext`. What the engine can give is read from five GET routes
+  (`/api/fleet/status`, `/api/fleet/goal`, `/api/kb/list`, `/api/sessions`, `/api/session/busy`), the same reads
+  as `recSignalsForLucid` in `app.ts`. Surfaces, the Preview page, the trail and the feature fallback are the
+  screen's and the onboarding catalog's: `Recs` has public fields for them (`AskLucid::recs_mut`) that stay empty
+  until the shell's screen digest (PR 4) and the features catalog (onboarding) fill them.
+- Learning is kept in egui persisted memory under `lucid.asklucid.recs.v1`, the text `parseMemory` reads. It
+  survives a restart once the app's egui is built with `persistence`; lucid-ui does not enable it (no Cargo edits).
+- serde_json reads a float literal to within one ulp (no `float_roundtrip`), so a stored `0.9500000000000001`
+  may read back as `0.95`. The golden tests compare weights to 1e-12.
+- `parseMemory` on a text with `1e400` drops that number and keeps the rest (dock's `null_overflows`).
+- `streaming` comes from the engine's switch blocker (`/api/session/busy`); the app reads its own chat flag.
+  `otherSessions` counts the listed sessions less the open one; the app counts the sidebar's rows.
+
+| Row | State |
+| --- | --- |
+| ASK-019 | left: engine. The order rules are the brief's text (`ASK_BRIEFING_RULES`, `desktop/ask_lucid.ts`); nothing to draw |
+| ASK-020 | done: `chips_follow_the_context_and_ask_their_question`, `candidates_match_ts`, `rank_matches_ts`, evidence ASK-020 |
+| ASK-021 | done: `candidates_match_ts`, `context_reads_the_engine_routes` (pendingApproval) |
+| ASK-022 | done: `candidates_match_ts` (dupLanes: dead, stuck, fail) |
+| ASK-023 | pure done (`candidates_match_ts`, close mode); live: left, needs the screen digest (PR 4) to fill `Recs::surfaces` |
+| ASK-024 | pure done (`candidates_match_ts`); live: left, needs the Preview area to fill `Recs::preview_title` |
+| ASK-025 | done: `candidates_match_ts`, `context_reads_the_engine_routes` (blockedReason) |
+| ASK-026 | done: `candidates_match_ts` |
+| ASK-027 | done: `candidates_match_ts`, `context_reads_the_engine_routes` (title of the busy route's session) |
+| ASK-028 | done: `candidates_match_ts`, `context_reads_the_engine_routes` |
+| ASK-029 | done: `candidates_match_ts`, `context_reads_the_engine_routes` |
+| ASK-030 | pure done (`trail_and_followups_match_ts`, `rank_matches_ts` trail); live sampling every 20 s: left, needs the screen digest (PR 4) to push into `Recs::trail` |
+| ASK-031 | ranking done (`rank_matches_ts` fallback and lost); live: left, needs the features catalog (onboarding ASK-096) to fill `Recs::fallback` |
+| ASK-032 | done: `chips_follow_the_context_and_ask_their_question`, evidence ASK-032 (the engine scans; the area reads `followups`) |
+| ASK-033 | done: `something_else_is_a_miss_and_follows_closer`, `something_else_explains_itself` |
+| ASK-034 | done: `learning_steps_match_ts`, `parse_memory_matches_ts`, `hiding_an_untouched_set_after_4_s_is_a_miss`, `memory_is_read_back_from_storage` |
+| ASK-035 | done: `learning_steps_match_ts` (follow per step); the trail is cleared on Normal, sampling as ASK-030 |

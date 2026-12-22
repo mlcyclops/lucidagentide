@@ -16,6 +16,7 @@ use egui::{
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
+use super::recs::{Asked, Picked, Recs, WelcomeItem, welcome_items};
 use super::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Role, Turn, bare_model,
     parse_answer, phase_line, request_body, seen_line, wait_clock,
@@ -81,6 +82,7 @@ pub struct AskLucid {
     shown: bool,
     unread: bool,
     close_requested: bool,
+    recs: Recs,
 }
 
 impl Default for AskLucid {
@@ -103,17 +105,29 @@ impl AskLucid {
             shown: true,
             unread: false,
             close_requested: false,
+            recs: Recs::default(),
         }
     }
 
-    /// The panel came up: clears the unread flag.
+    /// The suggestions: the shell feeds them the screen (surfaces, preview, trail, features).
+    pub fn recs_mut(&mut self) -> &mut Recs {
+        &mut self.recs
+    }
+
+    /// The panel came up: clears the unread flag and reads fresh suggestions.
     pub fn open(&mut self) {
+        if !self.shown {
+            self.recs.refresh();
+        }
         self.shown = true;
         self.unread = false;
     }
 
     /// The panel was hidden; an answer that lands now sets the unread flag.
     pub fn close(&mut self) {
+        if self.shown {
+            self.recs.settle();
+        }
         self.shown = false;
     }
 
@@ -148,13 +162,15 @@ impl AskLucid {
     }
 
     /// Posts `raw` (`send` in the TS). Blank input or a question already out does nothing.
-    fn send(&mut self, raw: &str, ask: Ask, ctx: &AreaCtx<'_>, now: f64) {
+    /// `by` says whether a suggestion asked it (the TS `fromRec`).
+    fn send(&mut self, raw: &str, ask: Ask, by: Asked, ctx: &AreaCtx<'_>, now: f64) {
         let text = raw.trim();
         if text.is_empty() || self.pending.is_some() {
             return;
         }
         let text = text.to_owned();
         self.open();
+        self.recs.asked(by);
         self.input.clear();
         self.log.push(Entry::User(text.clone()));
         self.status = Status::Working;
@@ -201,6 +217,7 @@ impl AskLucid {
                     text: text.clone(),
                 });
                 self.add_lucid(text, meta);
+                self.recs.answered(&r.followups);
                 self.status = Status::Done(now);
             }
             r => {
@@ -238,6 +255,7 @@ impl AskLucid {
     pub fn show(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         self.poll(now);
+        self.recs.tick(ui, ctx, now);
         let pal = ctx.palette();
         let color = |t: &str, fallback: Color32| pal.color(t).unwrap_or(fallback);
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -260,18 +278,25 @@ impl AskLucid {
                 one_line_label(ui, self.status_line(now));
             });
 
-        let mut to_send: Option<(String, Ask)> = None;
+        // (question, kind, asked by a suggestion)
+        let mut to_send: Option<(String, Ask, Asked)> = None;
         let busy = self.pending.is_some();
+        let red = color("red-txt", ui.visuals().error_fg_color);
         Panel::bottom("ask-lucid-composer")
             .frame(Frame::new().inner_margin(Margin::symmetric(0, 8)))
             .show(ui, |ui| {
-                let brief = tooltip(
-                    button(ui, "Brief me"),
-                    "What needs you, what is running, what finished, and what Lucid would do next",
-                );
-                if brief.clicked() {
-                    to_send = Some((BRIEF_QUESTION.to_owned(), Ask::Brief));
-                }
+                ui.horizontal_wrapped(|ui| {
+                    let brief = tooltip(
+                        button(ui, "Brief me"),
+                        "What needs you, what is running, what finished, and what Lucid would do next",
+                    );
+                    if brief.clicked() {
+                        to_send = Some((BRIEF_QUESTION.to_owned(), Ask::Brief, Asked::Own));
+                    }
+                    if let Some(Picked::Rec(r)) = self.recs.chips_ui(ui, busy, red) {
+                        to_send = Some((r.question, Ask::Question, Asked::Rec));
+                    }
+                });
                 // The input, then "Ask" at its right.
                 ui.horizontal(|ui| {
                     // Enter sends, Shift+Enter is a newline (IME composition never sends Key
@@ -299,11 +324,11 @@ impl AskLucid {
                                 .accesskit_node_builder(resp.id, |n| n.set_label("Ask Lucid"));
                         });
                     if enter {
-                        to_send = Some((self.input.clone(), Ask::Question));
+                        to_send = Some((self.input.clone(), Ask::Question, Asked::Own));
                     }
                     let ask = ui.add_enabled(!busy, Button::new("Ask").min_size(vec2(ASK_W, 38.0)));
                     if ask.clicked() {
-                        to_send = Some((self.input.clone(), Ask::Question));
+                        to_send = Some((self.input.clone(), Ask::Question, Asked::Own));
                     }
                 });
             });
@@ -316,15 +341,21 @@ impl AskLucid {
                 .show(ui, |ui| {
                     ui.add_space(4.0);
                     let before = ui.output(|o| o.commands.len());
-                    if let Some(q) = self.log_ui(ui, now, &color) {
-                        to_send = Some((q.to_owned(), Ask::Question));
+                    if let Some(w) = self.log_ui(ui, now, &color) {
+                        to_send = Some(match w.rec {
+                            Some(r) => {
+                                self.recs.used(&r);
+                                (r.question, Ask::Question, Asked::Rec)
+                            }
+                            None => (w.text, Ask::Question, Asked::Own),
+                        });
                     }
                     open_links_externally(ui, ctx, before);
                 });
         });
 
-        if let Some((text, ask)) = to_send {
-            self.send(&text, ask, ctx, now);
+        if let Some((text, ask, by)) = to_send {
+            self.send(&text, ask, by, ctx, now);
         }
         // Any focused widget inside the panel counts, as `closest(".ald")` does (chip, Copy, Ask).
         let area = ui.max_rect();
@@ -342,7 +373,7 @@ impl AskLucid {
         ui: &mut Ui,
         now: f64,
         color: &dyn Fn(&str, Color32) -> Color32,
-    ) -> Option<&'static str> {
+    ) -> Option<WelcomeItem> {
         let mut picked = None;
         let bubble = |fill: Color32| {
             Frame::new()
@@ -354,14 +385,14 @@ impl AskLucid {
             ui.label(RichText::new("Ask Lucid").strong().size(15.0));
             ui.label(WELCOME_TEXT);
             ui.horizontal_wrapped(|ui| {
-                for s in ASK_SUGGESTIONS {
+                for w in welcome_items(self.recs.shown(), &ASK_SUGGESTIONS) {
                     let b = ui.add(
-                        Button::new(s)
+                        Button::new(w.text.as_str())
                             .wrap_mode(TextWrapMode::Truncate)
                             .min_size(vec2(0.0, 28.0)),
                     );
-                    if tooltip(b, s).clicked() {
-                        picked = Some(s);
+                    if tooltip(b, &w.text).clicked() {
+                        picked = Some(w);
                     }
                 }
             });

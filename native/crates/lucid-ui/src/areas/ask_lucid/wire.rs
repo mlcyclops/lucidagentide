@@ -140,6 +140,8 @@ pub struct Reply {
     pub total_ms: Option<f64>,
     /// `"sent"` when a picture of the screen went with the question, else why not.
     pub picture: Option<String>,
+    /// Follow-up questions the engine kept (scanned), at most three.
+    pub followups: Vec<String>,
 }
 
 impl Reply {
@@ -176,6 +178,13 @@ impl Reply {
                 .and_then(|t| t.get("totalMs"))
                 .and_then(Json::as_f64),
             picture: s("picture"),
+            followups: v
+                .get("followups")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|q| q.as_str().map(str::to_owned))
+                .collect(),
         }
     }
 

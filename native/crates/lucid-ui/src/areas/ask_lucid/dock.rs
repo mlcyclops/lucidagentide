@@ -435,7 +435,7 @@ pub fn parse_dock_state(text: Option<&str>, vp: Viewport) -> DockState {
 /// `text` with every number literal that overflows `f64` (`1e400`) replaced by `null`.
 // quirk: `JSON.parse` reads `1e400` as Infinity where serde_json refuses the whole text. Every
 // field goes through `num`, which treats a non-finite number as absent, so `null` reads the same.
-fn null_overflows(text: &str) -> String {
+pub(super) fn null_overflows(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut in_str = false;
