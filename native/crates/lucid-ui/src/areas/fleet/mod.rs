@@ -1,13 +1,14 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `fleet` area: the Fleet grid dock's read side (`desktop/renderer/fleet_grid.ts`).
+//! The `fleet` area: the Fleet grid dock (`desktop/renderer/fleet_grid.ts`).
 //!
 //! It polls `GET /api/fleet/status` every 2.5 s and `GET /api/fleet/boards` every 10 s, as
-//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. Nothing here
-//! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
-//! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
+//! `refresh()` does, and draws the header HUD, the board tabs and one card per lane. The card and
+//! header controls write through `actions`. Notes on what is kept, changed and left out:
+//! `PORTING.md` in this folder.
 
+mod actions;
 mod headroom;
 mod model;
 pub mod status;
@@ -56,6 +57,10 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// The card and header actions.
+    acts: actions::Actions,
+    /// Wall clock in epoch ms for the quiet chip and Check in; `None` reads the system clock.
+    clock: Option<fn() -> f64>,
 }
 
 #[derive(Debug, Default)]
@@ -154,10 +159,20 @@ impl Area for FleetArea {
         self.land();
         ui.ctx().request_repaint_after(POLL);
         view::draw(ui, ctx.palette(), &mut self.fleet);
+        let mut acts = std::mem::take(&mut self.fleet.acts);
+        acts.run(&mut self.fleet, ctx, ui.ctx(), now);
+        self.fleet.acts = acts;
     }
 }
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
     Box::new(FleetArea::default())
+}
+
+/// Creates this area on a fixed wall clock (epoch ms), so ages it prints are reproducible.
+pub fn area_at(clock: fn() -> f64) -> Box<dyn Area> {
+    let mut a = FleetArea::default();
+    a.fleet.clock = Some(clock);
+    Box::new(a)
 }
