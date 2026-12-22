@@ -69,6 +69,11 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        // The composer's attachment policy fetch is not what these tests count.
+        if call.path == "/api/attachments/policy" {
+            reply(Err(EngineError::NotStarted));
+            return;
+        }
         let slot = if call.path.starts_with("/api/timeline/session") {
             &self.session
         } else {
