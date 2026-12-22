@@ -193,8 +193,13 @@ impl AssistantTurn {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Entry {
-    /// What the user sent.
-    User(String),
+    /// What the user sent, parsed once for its inline markdown (APPA-209).
+    User {
+        /// The prompt as sent.
+        text: String,
+        /// Its markdown.
+        doc: Doc,
+    },
     /// The agent's turn.
     Assistant(AssistantTurn),
     /// A notice.
@@ -244,7 +249,9 @@ impl Transcript {
     /// Adds the user's prompt and opens the assistant turn that answers it.
     pub fn push_user(&mut self, text: impl Into<String>) {
         self.settle();
-        self.entries.push(Entry::User(text.into()));
+        let text = text.into();
+        let doc = markdown::parse(&text);
+        self.entries.push(Entry::User { text, doc });
         self.live = Some(self.entries.len());
         self.entries.push(Entry::Assistant(AssistantTurn {
             live: true,
@@ -272,7 +279,7 @@ impl Transcript {
         self.entries
             .iter()
             .rev()
-            .take_while(|e| !matches!(e, Entry::User(_)))
+            .take_while(|e| !matches!(e, Entry::User { .. }))
             .any(|e| matches!(e, Entry::Delegation(_)))
     }
 
@@ -281,7 +288,7 @@ impl Transcript {
         let mut out = Vec::new();
         for e in self.entries.iter().rev() {
             match e {
-                Entry::User(_) => break,
+                Entry::User { .. } => break,
                 Entry::Delegation(d) => out.extend(
                     super::subagent::filter_runs_for_batch(&d.runs, &d.batch)
                         .into_iter()
@@ -300,7 +307,7 @@ impl Transcript {
     pub fn set_runs(&mut self, runs: &[RunView]) {
         for e in self.entries.iter_mut().rev() {
             match e {
-                Entry::User(_) => break,
+                Entry::User { .. } => break,
                 Entry::Delegation(d) => d.runs = runs.to_vec(),
                 _ => {}
             }
@@ -312,7 +319,7 @@ impl Transcript {
         let mut others = false;
         for e in self.entries.iter_mut().rev() {
             match e {
-                Entry::User(_) => break,
+                Entry::User { .. } => break,
                 Entry::Delegation(o) => {
                     o.batch.sole_card = false;
                     others = true;
@@ -557,15 +564,26 @@ fn entry_ui(
     hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
 ) -> Option<Download> {
     match e {
-        Entry::User(text) => {
+        Entry::User { text, doc } => {
+            // The bubble hugs short prompts: markdown fills its width, so cap it at the text's.
+            let natural = ui
+                .painter()
+                .layout_no_wrap(
+                    text.clone(),
+                    egui::TextStyle::Body.resolve(ui.style()),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x
+                + 4.0;
             ui.with_layout(Layout::top_down(Align::Max), |ui| {
                 Frame::new()
                     .fill(ui.visuals().widgets.inactive.weak_bg_fill)
                     .corner_radius(8.0)
                     .inner_margin(8.0)
                     .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width() * 0.8);
-                        ui.label(text.as_str());
+                        ui.set_max_width((ui.available_width() * 0.8).min(natural));
+                        markdown::show(ui, doc);
                     });
             });
         }
