@@ -252,7 +252,9 @@ fn floating_agents_default_on_and_flip() {
 
 #[test]
 fn trivia_toggle_toasts_and_shows_sources_and_role_pack() {
-    let mut h = harness(lucid_dark(), WIDE, engine(), open("appearance", "trivia"));
+    // No model anywhere: no session model option, no sticky pick, no last model.
+    let e = engine().get("/api/config", r#"{"ok":true,"data":[]}"#);
+    let mut h = harness(lucid_dark(), WIDE, e, open("appearance", "trivia"));
     assert!(!checked(&h, "Show the Trivia Wire"), "default off");
     assert!(
         h.query_by_label_contains("the ticker stays hidden")
@@ -368,7 +370,8 @@ fn trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it() {
     h.run();
     recycle(&mut h);
     let b = body(&h, "/api/trivia/reseed", 0);
-    assert_eq!(b["model"], "claude-sonnet");
+    // The model in use now (config `currentValue`), not the sticky pick `claude-sonnet`.
+    assert_eq!(b["model"], "asksage-openai/gpt-6");
     assert_eq!(b["role"], "security");
     assert_eq!(b["sources"]["kg"], true);
     assert_eq!(b["sources"]["sessions"], false);
@@ -433,7 +436,9 @@ fn trivia_recycle_keeps_the_pack_when_blocked_or_short() {
 
 #[test]
 fn trivia_chosen_model_wins_over_last() {
-    let e = engine().get("/api/model/chosen", r#"{"ok":true,"data":"gpt-picked"}"#);
+    // Before the session's model option is known, the sticky pick wins over the last model.
+    let e = engine().get("/api/config", r#"{"ok":true,"data":[]}"#);
+    let e = e.get("/api/model/chosen", r#"{"ok":true,"data":"gpt-picked"}"#);
     let e = e.post("/api/trivia/reseed", &fixture("appear2/reseed-few.json"));
     let mut h = trivia_on(e);
     recycle(&mut h);
