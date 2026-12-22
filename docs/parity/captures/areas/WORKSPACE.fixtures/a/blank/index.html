@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Notes app</title></head><body>
+<div id="root"></div>
+<script>
+const fs = require('fs');
+document.getElementById('root').textContent = fs.readFileSync('notes.txt', 'utf8');
+</script>
+</body></html>

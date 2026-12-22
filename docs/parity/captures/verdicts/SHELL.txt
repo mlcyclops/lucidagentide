@@ -1,0 +1,72 @@
+SHELL-ABOUT-MODAL PASS
+SHELL-ABOUT-NO-UPDATE FAIL box sits on Take the tour, not on anything about the missing Check for updates button
+SHELL-APP-INSPECTOR-RAIL FAIL hover card covers the rail, and the rail shows Agents, not quick metrics
+SHELL-APP-INSPECTOR-SECURITY PASS
+SHELL-APP-PALETTE-BUTTONS PASS
+SHELL-APP-PALETTE-ZOOM PASS
+SHELL-APP-PANEL-RESIZE FAIL sessions panel is not open and no box marks either resized panel
+SHELL-APP-RAIL-AGENTS-DEFAULT FAIL Show metrics label not visible, toggle is a bare icon with no tooltip
+SHELL-APP-RAIL-PULSE FAIL Allowed toast covers the top tile and no pulse or shine is visible
+SHELL-APP-RAIL-TOGGLE PASS
+SHELL-APP-ROLE-INSPECTOR FAIL rail still collapsed behind Settings, Security tab never shown, toast over the rail
+SHELL-APP-SEASON-RELOAD PASS
+SHELL-APP-SYSRES FAIL no modal or X shown, box is on the Search LUCID bar
+SHELL-APP-THEME-RECONCILE FAIL box is on the Search LUCID bar, unrelated to the theme
+SHELL-BROWSER-PILL-HIDDEN FAIL box frames empty chat area, not a pill location or any named target
+SHELL-CHAT-JUMP FAIL box sits on empty space where no jump button is shown
+SHELL-CLOSE-GUARD PASS
+SHELL-CONTEXT-ESC PASS
+SHELL-CONTEXT-FIELD PASS
+SHELL-CTX-CHAT-COPY PASS
+SHELL-DOCK-BOTTOM PASS
+SHELL-DOCK-CLOSE FAIL idle app with no panel, nothing shows a close by X or Esc
+SHELL-DOCK-FLOAT PASS
+SHELL-DOCK-FLOAT-RESIZE PASS
+SHELL-DOCK-HEAD-DRAG PASS
+SHELL-DOCK-MINIMIZE FAIL panel still open with no pill, box is on the close X
+SHELL-DOCK-PERSIST PASS
+SHELL-DOCK-RAIL-INSET FAIL panel is floating (Float button active, not full height), not the right dock
+SHELL-DOCK-RIGHT PASS
+SHELL-DOCK-SNAP PASS
+SHELL-DOCK-ZOOM PASS
+SHELL-FLEET-GENIE FAIL only the open Fleet panel, no minimized pill
+SHELL-FOLDER-BROWSE FAIL box is on the Browse button blurred behind the folder dialog
+SHELL-LANE-JUMP FAIL only jump-to-end shown, tooltip sits where page-down would be
+SHELL-NETWL-UPLOAD FAIL no Upload file button (auth section collapsed), box on empty space outside the dialog
+SHELL-OAUTH-CONNECT FAIL only the unclicked button, no hand-off to the system browser visible
+SHELL-PALETTE-AGENT PASS
+SHELL-PALETTE-COMMANDS PASS
+SHELL-PALETTE-EMPTY FAIL palette already closed, no Nothing matches state
+SHELL-PALETTE-MODEL PASS
+SHELL-PALETTE-OPEN PASS
+SHELL-PALETTE-SESSION FAIL no session listed, only a Project skill row
+SHELL-PALETTE-SETTINGS FAIL box is on the Appearance nav item, not the Theme card
+SHELL-PALETTE-SIDEBAR FAIL idle app with sessions panel already gone, nothing shows the palette action
+SHELL-PALETTE-SKILL FAIL title claims bundled and project skills, no project skill row shown
+SHELL-PALETTE-SLASH PASS
+SHELL-PALETTE-SLASHCMD PASS
+SHELL-PALETTE-WINDOW PASS
+SHELL-PERF-CHIP FAIL toast covers the performance chip and the box
+SHELL-POPOVER-MODEL PASS
+SHELL-POPOVER-OUTSIDE FAIL no popover evidence, box is on the Conversation rail icon
+SHELL-PREVIEW-SHOT PASS
+SHELL-PROFILE-ROLE PASS
+SHELL-RICHTIP PASS
+SHELL-SANDBOX-SECTION FAIL palette search shows only Preview, no sandbox section or Add folder control
+SHELL-SHORTCUT-LABEL PASS
+SHELL-SPECIAL-DROPDOWN PASS
+SHELL-SPECIAL-FOLLOW PASS
+SHELL-STAGE-ENTER FAIL box is on the composer, not on the stage
+SHELL-STARTUP-MODEL PASS
+SHELL-THEME-CARD PASS
+SHELL-THEME-SWITCH PASS
+SHELL-THEME-SYSTEM PASS
+SHELL-TITLEBAR-HOVER PASS
+SHELL-TOAST-STACK FAIL box is on the Stay button, not the stack, and only four toasts so the cap of five is unproven
+SHELL-TOOLTIP-FOCUS FAIL no tooltip visible
+SHELL-TOUR-KEYS PASS
+SHELL-TOUR-SKIP FAIL box is on the toast dismiss X, not on the Tour skipped message
+SHELL-TOUR-STEPS FAIL only the last step, no spotlight or Next button shown
+SHELL-WHATS-NEW PASS
+SHELL-WORKING-STATUS PASS
+SHELL-ZOOM PASS
