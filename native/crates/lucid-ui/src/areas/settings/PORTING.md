@@ -6,7 +6,7 @@ Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/rende
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
 
-Taken: 372. Through PR 2: done 59, partial 8, left 49 (each with its reason), planned in later PRs 256, moved between subs 0.
+Taken: 372. Through PR 3: done 69, partial 18, left 55 (each with its reason), planned in later PRs 230, moved between subs 0.
 
 ## Quirks kept from the original
 
@@ -154,32 +154,32 @@ Taken: 372. Through PR 2: done 59, partial 8, left 49 (each with its reason), pl
 
 | Row | Function | Status |
 |---|---|---|
-| SECURITY-255 | Gov dialog choice "Yes - set up CUI (gov) mode" ("Route through AskSage gov gateway (lockdown). We'll help... | planned in PR 3 |
-| SECURITY-256 | Gov dialog choice "No - standard use"; toast "Standard mode" / "You can enable AskSage gov lockdown any tim... | planned in PR 3 |
-| SETTINGS-196 | Workspace pill (folder/git icon, folder name, sliders icon, repo push line) opens Settings > Workspace card | planned in PR 3 |
-| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | planned in PR 3 |
-| SETTINGS-243 | Workspace "Folder path" input with "Browse" (native dialog "Choose or create a workspace folder", confirm "... | planned in PR 3 |
-| SETTINGS-244 | Workspace "Clone a git repo" URL input + "Clone"; toasts "Cloning…", "Cloned & opened" "Agent now works in... | planned in PR 3 |
-| SETTINGS-245 | Workspace "Git access token" password field + "Save" (to the OS vault as git_pat) + "Remove" when saved; no... | planned in PR 3 |
-| SETTINGS-246 | Recent workspaces chip row (tooltip = path), click opens, small X "Remove from recents" | planned in PR 3 |
-| SETTINGS-247 | Profile card: "Name" and "Email" fields with "Save"; invalid email toast "Check the email"; success toast "... | planned in PR 3 |
-| SETTINGS-248 | Profile managed-policy note "Managed by <org> - a corporate email is required (@domains)" | planned in PR 3 |
-| SETTINGS-249 | Profile attribution note "Code activity is attributed to <identity>" (workstation hint when no email) | planned in PR 3 |
-| SETTINGS-250 | Profile Role chips "Developer", "Security engineer", "Manager", "Executive" plus hero "LUCID Agent" "immers... | planned in PR 3 |
-| SETTINGS-251 | Profile "Take the tour" link replays the first-run walkthrough | planned in PR 3 |
-| SETTINGS-252 | Profile refresh from disk is skipped while the user is typing in Name/Email | planned in PR 3 |
-| SETTINGS-253 | Personalization card toggle "Learn about me to tailor responses" (off by default); off-state note "Nothing... | planned in PR 3 |
-| SETTINGS-254 | Personalization unavailable state "Personalization is unavailable - update the GUI server." | planned in PR 3 |
-| SETTINGS-256 | Personalization unlock row: "Passphrase" + "Unlock" (Enter submits), optional "Unlock with <Windows Hello/T... | planned in PR 3 |
-| SETTINGS-257 | Compartment selector Personal Life / Work / Combined / CUI with tone notes; switching asks for confirmation... | planned in PR 3 |
-| SETTINGS-258 | KG hero button (active KG name, "select · edit · upload") opens the knowledge-graph picker | planned in PR 3 |
-| SETTINGS-259 | Personalization stat tiles with per-KG page counts filled in a second pass | planned in PR 3 |
-| SETTINGS-260 | Toggle "Richer graph (uses the model)" (one extra model call per turn, off by default) | planned in PR 3 |
-| SETTINGS-261 | "Change passphrase" collapsible (current/new/confirm + "Change") for the main and the CUI store; mismatch t... | planned in PR 3 |
-| SETTINGS-262 | Device unlock block: enroll "Turn on <label>" with passphrase, "Also allow my Apple Watch", "Unlock with <l... | planned in PR 3 |
-| SETTINGS-263 | "Lock" button wipes both in-memory keys; toast "Locked" | planned in PR 3 |
-| SETTINGS-264 | CUI store: create, unlock, lock, "Destroy CUI records" (confirmation toast, irreversible), "Move into the C... | planned in PR 3 |
-| SETTINGS-265 | Personalization card auto-expands on open while unconfigured; "Set up personalization" prompt deep-links | planned in PR 3 |
+| SECURITY-255 | Gov dialog choice "Yes - set up CUI (gov) mode" ("Route through AskSage gov gateway (lockdown). We'll help... | left: first-run gov dialog (onboarding) |
+| SECURITY-256 | Gov dialog choice "No - standard use"; toast "Standard mode" / "You can enable AskSage gov lockdown any tim... | left: first-run gov dialog (onboarding) |
+| SETTINGS-196 | Workspace pill (folder/git icon, folder name, sliders icon, repo push line) opens Settings > Workspace card | left: the workspace pill is in the title bar (shell) |
+| SETTINGS-242 | Workspace card, titled with the folder name: current folder name with git/folder icon and "git" badge, full... | done (workspace_shows_current_folder_and_opens_a_typed_path) |
+| SETTINGS-243 | Workspace "Folder path" input with "Browse" (native dialog "Choose or create a workspace folder", confirm "... | partial: Browse uses the engine native dialog; the in-app folder browser fallback is not ported (workspace_shows_current_folder_and_opens_a_typed_path) |
+| SETTINGS-244 | Workspace "Clone a git repo" URL input + "Clone"; toasts "Cloning…", "Cloned & opened" "Agent now works in... | done (workspace_clone_sends_the_inline_token_and_never_shows_it) |
+| SETTINGS-245 | Workspace "Git access token" password field + "Save" (to the OS vault as git_pat) + "Remove" when saved; no... | done (workspace_token_saves_to_the_vault_and_clones_with_it) |
+| SETTINGS-246 | Recent workspaces chip row (tooltip = path), click opens, small X "Remove from recents" | done (workspace_recent_chip_opens_and_x_removes) |
+| SETTINGS-247 | Profile card: "Name" and "Email" fields with "Save"; invalid email toast "Check the email"; success toast "... | partial: relabeling existing chat turns belongs to the chat area (profile_save_greets_with_the_attribution) |
+| SETTINGS-248 | Profile managed-policy note "Managed by <org> - a corporate email is required (@domains)" | done (profile_shows_managed_policy_and_attribution) |
+| SETTINGS-249 | Profile attribution note "Code activity is attributed to <identity>" (workstation hint when no email) | done (profile_shows_managed_policy_and_attribution) |
+| SETTINGS-250 | Profile Role chips "Developer", "Security engineer", "Manager", "Executive" plus hero "LUCID Agent" "immers... | partial: role saved and toasted; the immersive stage flip is the shell (profile_role_pick_saves_and_toasts) |
+| SETTINGS-251 | Profile "Take the tour" link replays the first-run walkthrough | left: the tour is a shell overlay |
+| SETTINGS-252 | Profile refresh from disk is skipped while the user is typing in Name/Email | partial: refill skipped while Name or Email has focus, but no per-open refresh exists yet and no dedicated test (profile_save_greets_with_the_attribution) |
+| SETTINGS-253 | Personalization card toggle "Learn about me to tailor responses" (off by default); off-state note "Nothing... | done (personal_toggle_on_saves_and_toasts) |
+| SETTINGS-254 | Personalization unavailable state "Personalization is unavailable - update the GUI server." | done (personal_unavailable_when_the_engine_has_no_status) |
+| SETTINGS-256 | Personalization unlock row: "Passphrase" + "Unlock" (Enter submits), optional "Unlock with <Windows Hello/T... | partial: Hello or Touch ID unlock is main process kgDevice (personal_unlock_on_enter_clears_the_passphrase) |
+| SETTINGS-257 | Compartment selector Personal Life / Work / Combined / CUI with tone notes; switching asks for confirmation... | partial: confirmation asked inline, the kit toast has no actions (personal_scope_switch_asks_first) |
+| SETTINGS-258 | KG hero button (active KG name, "select · edit · upload") opens the knowledge-graph picker | partial: KG button opens the Knowledge area, the picker popover is not ported (personal_tiles_match_personal_stat_tiles) |
+| SETTINGS-259 | Personalization stat tiles with per-KG page counts filled in a second pass | done (personal_tiles_match_personal_stat_tiles) |
+| SETTINGS-260 | Toggle "Richer graph (uses the model)" (one extra model call per turn, off by default) | partial: wired like the toggle, no dedicated test (personal_toggle_on_saves_and_toasts) |
+| SETTINGS-261 | "Change passphrase" collapsible (current/new/confirm + "Change") for the main and the CUI store; mismatch t... | done (personal_passphrase_change_sends_when_matching) |
+| SETTINGS-262 | Device unlock block: enroll "Turn on <label>" with passphrase, "Also allow my Apple Watch", "Unlock with <l... | left: device unlock is main process kgDevice |
+| SETTINGS-263 | "Lock" button wipes both in-memory keys; toast "Locked" | partial: wired, no dedicated test (personal_scope_switch_asks_first) |
+| SETTINGS-264 | CUI store: create, unlock, lock, "Destroy CUI records" (confirmation toast, irreversible), "Move into the C... | partial: destroy confirmed inline; create, unlock, lock and migrate wired without their own tests (personal_cui_destroy_asks_then_destroys) |
+| SETTINGS-265 | Personalization card auto-expands on open while unconfigured; "Set up personalization" prompt deep-links | left: auto-expand and the setup prompt belong to the nav and shell |
 
 ## PR 4: Models and providers category (109 rows)
 
