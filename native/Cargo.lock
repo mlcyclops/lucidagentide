@@ -2362,6 +2362,9 @@ dependencies = [
  "lucid-skills",
  "lucid-vault",
  "lucid-workspace",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
