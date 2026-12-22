@@ -184,4 +184,4 @@ ${sigs.map(([rows, s]) => `    (&[${rows.map(row).join(", ")}], ${rs(s)}),`).joi
 const dataPath = join(crate, "tests/skills_plugins_golden/data.rs");
 writeFileSync(dataPath, data);
 rustfmt(dataPath);
-console.log(`bundled ${INSTALLED_SKILLS.length}, readiness ${readiness.length}, keys ${keys.length}, rootTrust ${trustRows.length}, effectiveEnabled ${enabledRows.length}, proforma ${proformas.length}, sig ${sigs.length}`);
+console.log(`bundled ${INSTALLED_SKILLS.length}, readiness ${readiness.length}, keys ${keys.length}, proforma ${proformas.length}, sig ${sigs.length}`);
