@@ -5,17 +5,17 @@
 // target.selector. Not frame-stepped.
 import { spawn, execFile } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAtspi, startSession } from "./atspi.mjs";
 import { pointIn, runSteps } from "./driver.mjs";
 import { childEnv } from "./env.mjs";
+import { loadRecordSlot } from "./external_video.mjs";
 import { spawnGroup, stopStarted, track, untrack } from "./lifecycle.mjs";
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const SLOT = path.join(os.homedir(), ".agents/skills/record-review-fix/scripts/record-slot.mjs");
+// record-slot.mjs is loaded from external_video.mjs only on a --video run, which is off by owner order of 2026-12-21.
 
 const KEYMAP = { control: "ctrl", ctrl: "ctrl", escape: "Escape", esc: "Escape", enter: "Return", return: "Return", meta: "super", cmd: "super", command: "super", arrowup: "Up", arrowdown: "Down", arrowleft: "Left", arrowright: "Right", backspace: "BackSpace", delete: "Delete", tab: "Tab", space: "space", alt: "alt", shift: "shift", home: "Home", end: "End", pageup: "Page_Up", pagedown: "Page_Down" };
 export function xdoKeys(keys) {
@@ -239,7 +239,7 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     async walk(_opts, script) { await script(stage); },
     async record(outMp4, opts = {}, script) {
       const fps = opts.fps ?? ctx.fps ?? 30;
-      const { acquire, release } = await import(SLOT);
+      const { acquire, release } = await loadRecordSlot();
       const slot = await acquire({ label: "parity native capture" });
       let ff;
       try {

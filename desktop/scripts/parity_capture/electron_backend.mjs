@@ -1,26 +1,27 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// Electron-side backend: the renderer in managed headless Chromium against an isolated QA engine. Both modes run on
-// the frame-stepped-capture virtual clock (vclock.js, overlay.js): stills mode steps it and captures no frame, --video
-// takes go through frame-step.mjs behind a small tab shim over the Puppeteer page.
+// Electron-side backend: the renderer in managed headless Chromium against an isolated QA engine. Both modes run on the
+// vendored virtual clock and demo overlay (page_clock.mjs, vclock.js, overlay.js): stills mode, the default, steps the
+// clock and captures no frame, and runs from a fresh clone. --video takes go through the external frame-step.mjs
+// (external_video.mjs), which is not vendored and off by owner order of 2026-12-21.
 import { spawn, execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { pointIn, runSteps } from "./driver.mjs";
 import { childEnv } from "./env.mjs";
+import { loadFrameStep } from "./external_video.mjs";
+import { installPageClock, isPageClockScript } from "./page_clock.mjs";
 import { assertPortFree, clearStaleProfileLock, track, untrack } from "./lifecycle.mjs";
 
 const execFileP = promisify(execFile);
 const sh = (file, args, opts) => execFileP(file, args, { ...opts, env: childEnv() });
 const REPO = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const FSC_DIR = () => process.env.LUCID_FSC_DIR ?? join(homedir(), ".agents/skills/frame-stepped-capture/scripts");
 const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
 
 // In-page, no DOM writes: a unique CSS path for the element.
@@ -132,8 +133,8 @@ export function createElectronBackend(opts = {}) {
   async function setMode(live) {
     const want = live ? "live" : "stepped";
     if (mode === want) return;
-    if (mode) for (const [id, src] of [...ids]) if (/^\/\/ (Virtual clock|Demo overlay)|vclock|__demo|__vclock/.test(src.slice(0, 400))) await tab.removeInitScript(id);
-    if (!live) await (await import(join(FSC_DIR(), "frame-step.mjs"))).prepare(tab, "", { width: ctx.width, height: ctx.height });
+    if (mode) for (const [id, src] of [...ids]) if (isPageClockScript(src)) await tab.removeInitScript(id);
+    if (!live) await installPageClock(tab, { width: ctx.width, height: ctx.height });
     mode = want;
   }
 
@@ -324,7 +325,7 @@ export function createElectronBackend(opts = {}) {
     },
     async record(outMp4, o, script) {
       if (o.live) return liveRecord(outMp4, o, script);
-      const fsc = await import(join(FSC_DIR(), "frame-step.mjs"));
+      const fsc = await loadFrameStep();
       let s0;
       const raw = join(ctx.workDir, basename(outMp4) + ".raw.mp4"); // scratch (raw take, jpeg frames) stays under <out>/.work, never in the evidence dir
       const take = await fsc.frameStepRecord(tab, raw, { fps: o.fps, width: ctx.width, height: ctx.height, review: false, label: `parity-${ctx.side ?? "x"}` }, async (s) => {

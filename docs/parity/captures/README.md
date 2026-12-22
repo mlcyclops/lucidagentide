@@ -23,13 +23,18 @@ is memory: `capture` refuses to start when under 8 GB is available (the figure `
 ## Requirements
 
 Linux, with `node`, `bun`, `ffmpeg`, and `/usr/bin/chromium` on the PATH. ffmpeg draws the box and the caption on
-each screenshot and builds the contact sheet; it encodes no video in stills mode. The Electron side also needs
-the frame-stepped-capture scripts under `~/.agents/skills/frame-stepped-capture/scripts` (`LUCID_FSC_DIR` points
-elsewhere): stills mode uses their virtual clock and pointer overlay (`frame-step.mjs` to install them,
-`vclock.js`, `overlay.js`) and none of their recording. It needs a built renderer too: `bun install` at the root
-and in `desktop/`, then `cd desktop && bun run
-build-renderer`. The native side needs `Xvfb`, `xdotool`, `dbus-daemon`, `busctl`, `gdbus`, at-spi2-core and
-ImageMagick's `import`.
+each screenshot and builds the contact sheet; it encodes no video in stills mode. The stills path is
+self-contained: its virtual page clock and pointer overlay (`page_clock.mjs`, `vclock.js`, `overlay.js`) are
+vendored in `desktop/scripts/parity_capture/`, so a stills capture, `validate`, `sheet`, `compare` and the whole
+test suite run from a fresh clone with nothing under `~/.agents`. It needs a built renderer too: `bun install` at
+the root and in `desktop/`, then `cd desktop && bun run build-renderer`. The native side needs `Xvfb`, `xdotool`,
+`dbus-daemon`, `busctl`, `gdbus`, at-spi2-core and ImageMagick's `import`.
+
+Only the `--video` path, which is off by owner order of 2026-12-21 and not vendored, loads external scripts: the
+frame-stepped recorder `frame-step.mjs` from `~/.agents/skills/frame-stepped-capture/scripts` (`LUCID_FSC_DIR`
+overrides) and, on the native side, `record-slot.mjs` from `~/.agents/skills/record-review-fix/scripts`
+(`LUCID_RRF_DIR` overrides). When they are absent, `--video` fails with one sentence naming the file, the path it
+looked in and the override variable; the default stills mode never touches them.
 
 The CLI is run with node, which is what the check below and the runs so far used. The harness starts the engine
 with bun on its own.
