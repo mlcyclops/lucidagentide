@@ -1,56 +1,10 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Navigation policy, ported from `desktop/navigation_policy.ts` and `desktop/plugins/ports.ts`.
+//! Per-view navigation gate, ported from `desktop/navigation_policy.ts`. The URL rules are `lucid_base::url_policy`.
 
+use lucid_base::url_policy::{external_http_url, plugin_self_navigation};
 use url::Url;
-
-/// Lowest loopback port a plugin may listen on (`PLUGIN_PORT_MIN`).
-pub const PLUGIN_PORT_MIN: u16 = 47100;
-/// Highest loopback port a plugin may listen on (`PLUGIN_PORT_MAX`).
-pub const PLUGIN_PORT_MAX: u16 = 47899;
-
-/// `externalHttpUrl`: the normalized href of an absolute http(s) URL with a host and no
-/// credentials, else `None`. Rejects control characters, spaces and backslashes before parsing.
-///
-/// Quirk kept from the original: `http:///x` normalizes to `http://x/` and is accepted.
-pub fn external_http_url(value: &str) -> Option<String> {
-    if value
-        .chars()
-        .any(|c| c <= '\u{20}' || c == '\u{7f}' || c == '\\')
-    {
-        return None;
-    }
-    let lower = value.get(..8).unwrap_or(value).to_ascii_lowercase();
-    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return None;
-    }
-    let url = Url::parse(value).ok()?;
-    let ok = matches!(url.scheme(), "http" | "https")
-        && url.host_str().is_some_and(|h| !h.is_empty())
-        && url.username().is_empty()
-        && url.password().is_none();
-    ok.then(|| url.into())
-}
-
-/// `pluginOrigin`: the origin of an `http` URL on `localhost` or `127.0.0.1` whose port
-/// is in the plugin range, else `None`.
-pub fn plugin_origin(value: &str) -> Option<String> {
-    let url = Url::parse(value).ok()?;
-    if url.scheme() != "http" || !matches!(url.host_str(), Some("localhost" | "127.0.0.1")) {
-        return None;
-    }
-    // `Number(u.port)` is 0 for the default port, which is outside the range.
-    let port = url.port().unwrap_or(0);
-    (PLUGIN_PORT_MIN..=PLUGIN_PORT_MAX)
-        .contains(&port)
-        .then(|| url.origin().ascii_serialization())
-}
-
-/// `pluginSelfNavigation`: a plugin page moving within its own plugin origin.
-pub fn plugin_self_navigation(from: &str, to: &str) -> bool {
-    plugin_origin(from).is_some_and(|f| plugin_origin(to).is_some_and(|t| f == t))
-}
 
 /// What a host does with one navigation or new-window request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,47 +132,6 @@ impl NavGate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
-
-    fn golden() -> Value {
-        serde_json::from_str(include_str!("../../../fixtures/webview/navigation.json"))
-            .expect("fixture is JSON")
-    }
-
-    fn opt(v: &Value) -> Option<String> {
-        v.as_str().map(str::to_owned)
-    }
-
-    #[test]
-    fn external_http_url_matches_typescript() {
-        for case in golden()["external_http_url"].as_array().expect("array") {
-            let input = case[0].as_str().expect("input");
-            assert_eq!(external_http_url(input), opt(&case[1]), "{input:?}");
-        }
-    }
-
-    #[test]
-    fn plugin_origin_matches_typescript() {
-        for case in golden()["plugin_origin"].as_array().expect("array") {
-            let input = case[0].as_str().expect("input");
-            assert_eq!(plugin_origin(input), opt(&case[1]), "{input:?}");
-        }
-    }
-
-    #[test]
-    fn plugin_self_navigation_matches_typescript() {
-        for case in golden()["plugin_self_navigation"]
-            .as_array()
-            .expect("array")
-        {
-            let (a, b) = (case[0].as_str().expect("a"), case[1].as_str().expect("b"));
-            assert_eq!(
-                plugin_self_navigation(a, b),
-                case[2].as_bool().expect("bool"),
-                "{a} -> {b}"
-            );
-        }
-    }
 
     #[test]
     fn only_host_loads_pass() {

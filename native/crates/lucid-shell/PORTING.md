@@ -191,8 +191,8 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 | `lucid:kgDeviceForget` | preload.ts:52, main.ts:1024 | not ported: lucid-vault |
 | `lucid:kgDeviceUnlocked` (main to renderer) | preload.ts:53, main.ts:1044 | not ported: lucid-vault |
 | `lucid:capturePreview` | preload.ts:55, main.ts:1074 | not in this unit: lucid-webview (capturePage) |
-| `lucid:openExternal` | preload.ts:58, main.ts:1478 | `os::opener::open_external_http` (policy `os::url_policy::external_http_url` first). The sender check (main window, main frame) belongs to the caller in lucid-app |
-| `lucid:openRemoteSpokesAdmin` | preload.ts:60, main.ts:1519 | URL rules: `os::url_policy::{plugin_origin, admin_navigation, admin_open_action}`; bounds: `os::window_bounds`; the window itself: lucid-app/lucid-webview |
+| `lucid:openExternal` | preload.ts:58, main.ts:1478 | `os::opener::open_external_http` (policy `lucid_base::url_policy::external_http_url` first). The sender check (main window, main frame) belongs to the caller in lucid-app |
+| `lucid:openRemoteSpokesAdmin` | preload.ts:60, main.ts:1519 | URL rules: `lucid_base::url_policy::plugin_origin`, `os::url_policy::{admin_navigation, admin_open_action}`; bounds: `os::window_bounds`; the window itself: lucid-app/lucid-webview |
 | `lucid:revealPath` | preload.ts:61, main.ts:1554 | `os::opener::reveal_path` |
 | `lucid:showInFolder` | preload.ts:63, main.ts:1564 | `os::opener::show_in_folder` |
 | `lucid:relaunch` | preload.ts:65, main.ts:1573 | not in this unit: lucid-app (relaunch + quit through endRun) |
@@ -210,10 +210,10 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 
 | TS behavior | TS | Rust item |
 | --- | --- | --- |
-| `externalHttpUrl` | navigation_policy.ts:8 | `os::url_policy::external_http_url` |
+| `externalHttpUrl` | navigation_policy.ts:8 | `lucid_base::url_policy::external_http_url` |
 | `openExternalHttp` (fail-closed, never throws) | navigation_policy.ts:19 | `os::opener::open_external_http` |
-| `pluginSelfNavigation` | navigation_policy.ts:26 | `os::url_policy::plugin_self_navigation` |
-| `pluginOrigin` | plugins/ports.ts:12 | `os::url_policy::plugin_origin` |
+| `pluginSelfNavigation` | navigation_policy.ts:26 | `lucid_base::url_policy::plugin_self_navigation` |
+| `pluginOrigin` | plugins/ports.ts:12 | `lucid_base::url_policy::plugin_origin` |
 | `installAppNavigation`: `setWindowOpenHandler` | navigation_policy.ts:49 | `AppNavigation::window_open` (always deny) |
 | `will-navigate` (always prevented) | navigation_policy.ts:55 | `AppNavigation::will_navigate` |
 | `will-frame-navigate` | navigation_policy.ts:63 | `AppNavigation::frame_navigation_allowed` |
