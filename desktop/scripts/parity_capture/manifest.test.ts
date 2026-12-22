@@ -1,7 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore .mjs without types
@@ -169,5 +170,70 @@ describe("loadManifest", () => {
     try { await loadManifest(write(m)); } catch (e: any) { msg = String(e.message); }
     expect(msg).toContain("teleport");
     expect(msg.toLowerCase()).toContain("caption");
+  });
+});
+
+describe("new step kinds (F)", () => {
+  const t = { role: "button", name: "Add" };
+  test("wheel, upload, drop, paste, resize, drag button, type fixture are accepted", () => {
+    const ok = [
+      { do: "wheel", target: t, dy: 300 },
+      { do: "wheel", target: t, dy: -120, dx: 40, at: { x: 0.5, y: 0.5 } },
+      { do: "upload", target: t, files: ["a.png", "sub/b.pdf"] },
+      { do: "drop", target: t, file: "a.png" },
+      { do: "paste", target: t, text: "hello" },
+      { do: "paste", target: t, file: "img.png" },
+      { do: "resize", width: 390, height: 844 },
+      { do: "drag", target: t, to: { x: 0.9, y: 0.1 }, button: "middle" },
+      { do: "type", target: t, text: { fixture: "note.txt" } },
+    ];
+    expect(validateManifest(withEntry((e) => e.steps.push(...ok))).errors).toEqual([]);
+  });
+  const bad: [any, RegExp][] = [
+    [{ do: "wheel", target: t }, /wheel needs a numeric dy/],
+    [{ do: "wheel", target: t, dy: "x" }, /wheel needs a numeric dy/],
+    [{ do: "wheel", target: t, dy: 1, dx: "x" }, /wheel dx must be a number/],
+    [{ do: "upload", target: t }, /upload needs a non-empty files array/],
+    [{ do: "upload", target: t, files: [] }, /upload needs a non-empty files array/],
+    [{ do: "upload", target: t, files: ["/etc/passwd"] }, /must be relative to the manifest folder/],
+    [{ do: "upload", target: t, files: ["../secret"] }, /with no "\.\."/],
+    [{ do: "drop", target: t }, /drop needs a file fixture/],
+    [{ do: "drop", target: t, file: "../x" }, /with no "\.\."/],
+    [{ do: "paste", target: t }, /paste needs either text or a file/],
+    [{ do: "paste", target: t, text: "a", file: "b.png" }, /not both or neither/],
+    [{ do: "paste", target: t, file: "/abs.png" }, /must be relative to the manifest folder/],
+    [{ do: "resize" }, /resize needs a positive integer width/],
+    [{ do: "resize", width: 0, height: 10 }, /resize needs a positive integer width/],
+    [{ do: "resize", width: 10, height: -1 }, /resize needs a positive integer height/],
+    [{ do: "drag", target: t, to: { x: 0.5, y: 0.5 }, button: "scroll" }, /drag button must be/],
+    [{ do: "type", target: t, text: { fixture: "../x" } }, /must be relative to the manifest folder/],
+    [{ do: "type", target: t, text: 5 }, /type needs a text string or/],
+  ];
+  for (const [step, needle] of bad) test(`rejects ${JSON.stringify(step)}`, () => {
+    expect(validateManifest(withEntry((e) => e.steps.push(step))).errors.join("\n")).toMatch(needle);
+  });
+});
+
+describe("resolveFixture (F): a fixture resolves only inside the manifest folder", () => {
+  // @ts-ignore .mjs without types
+  const { resolveFixture } = createRequire(import.meta.url)("./manifest.mjs");
+  let dir: string;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "parity-fix-"));
+    writeFileSync(join(dir, "a.png"), "x");
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(join(dir, "sub", "b.txt"), "y");
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  test("a present file resolves to its absolute path", () => {
+    expect(resolveFixture(dir, "a.png")).toBe(join(dir, "a.png"));
+    expect(resolveFixture(dir, "sub/b.txt")).toBe(join(dir, "sub", "b.txt"));
+  });
+  test("absolute, escaping and missing names throw", () => {
+    expect(() => resolveFixture(dir, "/etc/passwd")).toThrow(/not an absolute path/);
+    expect(() => resolveFixture(dir, "../a.png")).toThrow(/escapes the manifest folder/);
+    expect(() => resolveFixture(dir, "sub/../../a.png")).toThrow(/escapes the manifest folder/);
+    expect(() => resolveFixture(dir, "nope.png")).toThrow(/not found/);
+    expect(() => resolveFixture(dir, "")).toThrow(/non-empty string/);
   });
 });

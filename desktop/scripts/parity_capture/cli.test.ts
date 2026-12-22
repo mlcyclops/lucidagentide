@@ -127,3 +127,14 @@ describe("the recorder's environment stays out of the run", () => {
     } finally { await stop(run); }
   }, 60_000);
 });
+
+describe("RESULT lines and exit code (H)", () => {
+  testNeeding(NATIVE, "a failed entry prints RESULT <id> fail and the run exits non-zero", async () => {
+    const run = capture("result-fail", 'exit 0\n'); // the app exits at once: no window, the entry fails
+    const code = await run.exit;
+    expect(code).not.toBe(0);
+    const lines = run.text().stdout.split("\n").filter((l) => l.startsWith("RESULT "));
+    expect(lines.length).toBe(1);
+    expect(lines[0]).toMatch(/^RESULT STANDIN-ENTRY fail .+/);
+  }, 60_000);
+});

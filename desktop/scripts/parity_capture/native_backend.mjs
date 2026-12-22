@@ -169,17 +169,32 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
       const [x, y] = center(await nodeRect(await mustNode(target)), pt);
       await xdo(["mousemove", x, y]);
     },
-    async drag(target, pt, to, seconds) {
-      if (await postHook({ do: "drag", target, at: pt, to, seconds })) return;
+    async drag(target, pt, to, seconds, button = "left") {
+      if (await postHook({ do: "drag", target, at: pt, to, seconds, button })) return;
+      const b = { left: "1", middle: "2", right: "3" }[button] ?? "1";
       const r = await nodeRect(await mustNode(target));
       const [x0, y0] = pointIn(r, pt), [x1, y1] = pointIn(r, to);
       if (r.approximate) log(`drag in ${target.role} "${target.name}": the target's extents are approximate`);
       const n = Math.max(1, Math.round(seconds * 20));
       await xdo(["mousemove", String(Math.round(x0)), String(Math.round(y0))]); await sleep(80);
-      await xdo(["mousedown", "1"]);
+      await xdo(["mousedown", b]);
       try {
         for (let i = 1; i <= n; i++) { await xdo(["mousemove", String(Math.round(x0 + ((x1 - x0) * i) / n)), String(Math.round(y0 + ((y1 - y0) * i) / n))]); await sleep(50); }
-      } finally { await xdo(["mouseup", "1"]); }
+      } finally { await xdo(["mouseup", b]); }
+    },
+    async wheel(target, { dy, dx = 0, at }) {
+      if (await postHook({ do: "wheel", target, dy, dx, at })) return;
+      const [x, y] = center(await nodeRect(await mustNode(target)), at);
+      await xdo(["mousemove", x, y]); await sleep(80);
+      const clicks = (delta, down, up) => delta === 0 ? [] : Array.from({ length: Math.max(1, Math.round(Math.abs(delta) / 40)) }, () => (delta > 0 ? down : up));
+      for (const btn of [...clicks(dy, "5", "4"), ...clicks(dx, "7", "6")]) await xdo(["click", btn]);
+    },
+    async upload() { throw new Error("upload unsupported on native until the Rust app exposes a file input through AT-SPI or a hook"); },
+    async drop() { throw new Error("drop unsupported on native until the Rust app exposes a drop target through a hook"); },
+    async paste() { throw new Error("paste unsupported on native until the Rust app exposes a paste path through a hook"); },
+    async resize(width, height) {
+      if (await postHook({ do: "resize", width, height })) return;
+      if (win) await xdo(["windowsize", win, String(width), String(height)]);
     },
     async type(target, text) {
       if (await postHook({ do: "type", target, text })) return;

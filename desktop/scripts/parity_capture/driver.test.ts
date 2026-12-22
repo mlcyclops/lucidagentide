@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,12 @@ function fake(opts: Opts = {}) {
     async hover(t: any) { calls.push(`hover:${t.name}`); },
     async type(t: any, text: string) { calls.push(`type:${t.name}:${text}`); },
     async key(k: string) { calls.push(`key:${k}`); },
+    async drag(t: any, at: any, to: any, seconds: number, button: string) { calls.push(`drag:${t.name}:${button}`); },
+    async wheel(t: any, o: any) { calls.push(`wheel:${t.name}:${o.dy}:${o.dx}`); },
+    async upload(t: any, files: string[]) { calls.push(`upload:${t.name}:${files.join(",")}`); },
+    async drop(t: any, file: string) { calls.push(`drop:${t.name}:${file}`); },
+    async paste(t: any, data: any) { calls.push(`paste:${t.name}:${data.file ?? data.text}`); },
+    async resize(w: number, h: number) { calls.push(`resize:${w}x${h}`); },
     async waitFor(t: any, s: string) { calls.push(`waitFor:${t.name}:${s}`); },
     async settle(s: number) { calls.push(`settle:${s}`); },
     async rect(t: any) { calls.push(`rect:${t.name}`); return t.name in rects ? rects[t.name] : { x: 100, y: 80, w: 200, h: 100 }; },
@@ -475,5 +481,64 @@ describe("pointer at a point of the target, drag, held keys", () => {
     const seen: number[] = [];
     await runSteps(stage, [{ do: "settle", seconds: 1 }, { do: "settle", seconds: 1 }], async (i: number) => { seen.push(i); });
     expect(seen).toEqual([0, 1]);
+  });
+});
+
+describe("new step kinds dispatch (F)", () => {
+  let fdir: string;
+  beforeAll(() => {
+    fdir = mkdtempSync(join(tmpdir(), "parity-drv-fix-"));
+    for (const f of ["a.png", "note.txt", "img.png"]) writeFileSync(join(fdir, f), "x");
+  });
+  test("wheel, upload, drop, paste, resize and drag button reach the stage", async () => {
+    const f = fake();
+    const T = (name: string) => ({ role: "button", name });
+    const ctx = { fixtureDir: fdir };
+    await runStep(f.stage, { do: "wheel", target: T("Grid"), dy: 200, dx: 10 }, console.error, ctx);
+    await runStep(f.stage, { do: "upload", target: T("Drop"), files: ["a.png", "img.png"] }, console.error, ctx);
+    await runStep(f.stage, { do: "drop", target: T("Drop"), file: "a.png" }, console.error, ctx);
+    await runStep(f.stage, { do: "paste", target: T("Box"), text: "hi" }, console.error, ctx);
+    await runStep(f.stage, { do: "paste", target: T("Box"), file: "img.png" }, console.error, ctx);
+    await runStep(f.stage, { do: "resize", width: 390, height: 844 }, console.error, ctx);
+    await runStep(f.stage, { do: "drag", target: T("Card"), to: { x: 0.9, y: 0.1 }, button: "right" }, console.error, ctx);
+    expect(f.calls).toEqual([
+      "wheel:Grid:200:10",
+      `upload:Drop:${join(fdir, "a.png")},${join(fdir, "img.png")}`,
+      `drop:Drop:${join(fdir, "a.png")}`,
+      "paste:Box:hi",
+      `paste:Box:${join(fdir, "img.png")}`,
+      "resize:390x844",
+      "drag:Card:right",
+    ]);
+  });
+  test("type { fixture } types the fixture's absolute path", async () => {
+    const f = fake();
+    await runStep(f.stage, { do: "type", target: { role: "textbox", name: "Path" }, text: { fixture: "note.txt" } }, console.error, { fixtureDir: fdir });
+    expect(f.calls).toEqual([`type:Path:${join(fdir, "note.txt")}`]);
+  });
+  test("a fixture that escapes the manifest folder is refused, the stage is not touched", async () => {
+    const f = fake();
+    await expect(runStep(f.stage, { do: "drop", target: { role: "button", name: "x" }, file: "../a.png" }, console.error, { fixtureDir: fdir })).rejects.toThrow(/escapes the manifest folder/);
+    expect(f.calls).toEqual([]);
+  });
+  test("a fixture step without a fixtureDir fails clearly", async () => {
+    const f = fake();
+    await expect(runStep(f.stage, { do: "upload", target: { role: "button", name: "x" }, files: ["a.png"] }, console.error)).rejects.toThrow(/needs the manifest folder/);
+  });
+});
+
+describe("resize restores the default size after the entry's stills (F)", () => {
+  stillTest("stage.resize(default) runs once, after the end still", async () => {
+    const f = fake();
+    const e = entry({ id: "UNIT-RESIZE", steps: [{ do: "resize", width: 390, height: 844 }, { do: "click", target: { role: "button", name: "A" } }], still_at: "end", annotate: { target: { role: "button", name: "A" }, caption: "c" } });
+    await runEntry(f.backend, e, { outDir: join(dir, "out-resize"), workDir: join(dir, "work"), side: "before", defaults: { fps: 30, width: 1440, height: 900 } });
+    const resizes = f.calls.filter((c) => c.startsWith("resize:"));
+    expect(resizes).toEqual(["resize:390x844", "resize:1440x900"]);
+    expect(f.calls.indexOf("resize:1440x900")).toBeGreaterThan(f.calls.indexOf("still"));
+  });
+  stillTest("an entry without resize never calls stage.resize", async () => {
+    const f = fake();
+    await run(f.backend, entry({ id: "UNIT-NORESIZE" }));
+    expect(f.calls.some((c) => c.startsWith("resize:"))).toBe(false);
   });
 });

@@ -170,7 +170,8 @@ An entry is one object in `entries`:
 `setup` runs first and `steps` after it, following a half-second hold; `defaults.setup`, when present, runs
 before every entry's own setup. The first-run dialogs are not in the manifest: the Electron backend clears them
 itself, and the Rust app will need its own way to start past them. The step kinds are `navigate`, `click`,
-`hover`, `drag`, `type`, `scroll`, `key`, `key_down`, `key_up`, `wait_for` and `settle`. A step with `"optional":
+`hover`, `drag`, `type`, `scroll`, `wheel`, `upload`, `drop`, `paste`, `resize`, `key`, `key_down`, `key_up`,
+`wait_for` and `settle`. A step with `"optional":
 true` is skipped when its target is absent, hidden, or cannot be brought into view, and the run logs `skip
 optional ...` with the reason. Any other failure of an optional step still fails the entry.
 
@@ -187,7 +188,22 @@ Canvas and 3D surfaces have no controls inside them, so `click` and `hover` take
 The target is still the canvas by role and name, and the entry works at any resolution. Without `at` the pointer
 goes to the center, as before. `{ "do": "drag", "target": {...}, "at": {...}, "to": {...} }` presses at `at`
 (default: the center), moves to `to` in the same box over `"seconds"` (default 0.8) and releases; on the Electron
-side the pointer moves once per clock step.
+side the pointer moves once per clock step. `drag` takes an optional `"button": "middle" | "right"` (default left).
+
+`wheel` turns the mouse wheel over the target: `{ "do": "wheel", "target": {...}, "dy": 300 }`, positive `dy`
+scrolls down, with an optional `"dx"` and an optional `"at"` point inside the box.
+
+`upload`, `drop` and `paste` carry a fixture file that travels with the manifest. A fixture path is relative to
+the manifest's own folder and must resolve inside it (an absolute path or a `..` escape is refused), so entries
+never hard-code a host path. `upload` sets a file input from one or more fixtures: `{ "do": "upload", "target":
+{...}, "files": ["avatar.png"] }`. `drop` drops one fixture onto the target. `paste` pastes `"text"`, or an image
+from a `"file"` fixture, into the focused target through a synthetic clipboard event, never the host clipboard.
+`type` accepts `"text": { "fixture": "note.txt" }` to type the fixture's absolute path (same inside-the-folder
+check), for a file-path field. On the native backend `upload`, `drop` and `paste` are unsupported until the Rust
+app exposes them through a hook, like `navigate`.
+
+`resize` sets the window (viewport) size for the rest of the entry: `{ "do": "resize", "width": 390, "height":
+844 }`. The manifest default size is restored after the entry's stills, so the next entry starts at the default.
 
 `key_down` and `key_up` take `"keys"` like `key` and hold a key across the steps between them, for example
 `W` while a `settle` lets the movement happen. A key still held when the entry's steps end is released by the
@@ -218,9 +234,25 @@ before, the index lists every file under `stills`, and the contact sheet shows t
 A target is an ARIA role and an accessible name. That pair is the only thing both backends understand, so it is
 required. `selector` is a CSS fallback the Electron backend tries when the role and name find nothing; the native
 backend never reads it. A control that can only be reached by selector has no accessible name, which is a defect
-worth reporting against the Electron app and a gap the Rust app should not copy. `nth` picks among several matches.
+worth reporting against the Electron app and a gap the Rust app should not copy. `nth` picks among several matches
+(0-based), by role and name and by the `selector` fallback alike.
 
 `node desktop/scripts/parity_capture/cli.mjs validate` checks the manifest and lists every problem it finds.
+
+## Fixing a failing entry
+
+When an entry's target cannot be found, `inspect` shows what the page actually offers, so a fix is a name change
+rather than a guess:
+
+```sh
+node desktop/scripts/parity_capture/cli.mjs inspect --id SEARCH-PALETTE --backend electron
+```
+
+It boots like a stills capture, runs the entry's setup and steps up to `--upto N` (default: up to the first step
+that fails, or all of them), takes no still, and prints JSON: the step that failed and its error; the page's
+accessible tree reduced to `role`, `name`, `visible` and `inViewport` for interactive roles and landmarks (capped
+at about 400 nodes); and, for a failed target, the ten nearest names by edit distance among nodes of the same
+role. It is read-only and electron-only for now (the native app has no routes yet).
 
 ## Row ids
 

@@ -6,13 +6,13 @@
 // clock and captures no frame, and runs from a fresh clone. --video takes go through the external frame-step.mjs
 // (external_video.mjs), which is not vendored and off by owner order of 2026-12-21.
 import { spawn, execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { pointIn, runSteps } from "./driver.mjs";
+import { pointIn, runStep, runSteps } from "./driver.mjs";
 import { childEnv } from "./env.mjs";
 import { loadFrameStep } from "./external_video.mjs";
 import { installPageClock, isPageClockScript } from "./page_clock.mjs";
@@ -168,8 +168,9 @@ export function createElectronBackend(opts = {}) {
     const found = [];
     for (const id of hits) { const i = await infoOf(send, id).catch(() => null); if (i && i.rect.w > 0 && i.rect.h > 0) found.push(i); }
     let pick = found[t.nth ?? 0];
-    if (!pick && !found.length && t.selector) {
-      const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: t.selector });
+    if (!pick && !found.length && t.selector) { // the CSS fallback honors nth too (0-based), so a selector-only control is still addressable among several matches
+      const { nodeIds } = await send("DOM.querySelectorAll", { nodeId: root.nodeId, selector: t.selector });
+      const nodeId = nodeIds?.[t.nth ?? 0];
       if (nodeId) { const { node } = await send("DOM.describeNode", { nodeId }); pick = await infoOf(send, node.backendNodeId).catch(() => null); }
     }
     if (!pick) { if (optional) return null; throw new Error(`target not found: ${JSON.stringify({ role: t.role, name: t.name, nth: t.nth })}`); }
@@ -179,16 +180,63 @@ export function createElectronBackend(opts = {}) {
   const rectOf = async (t) => (await resolve(t, { optional: true }))?.rect ?? null;
   const center = (r) => pointIn(r.rect);
   const mark = ([x, y]) => `${Math.round(x)},${Math.round(y)}`;
+  // The MIME type of a fixture, from its extension, for a dropped or pasted file.
+  const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml", pdf: "application/pdf", txt: "text/plain", json: "application/json", csv: "text/csv" };
+  const mimeOf = (f) => MIME[f.slice(f.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream";
   // Real-time drag (setup and live takes): press at one point of the target's box, move in steps, release at another.
-  async function dragReal(t, at, to, seconds, pace) {
+  async function dragReal(t, at, to, seconds, pace, button = "left") {
     const r = await reveal(t);
     const [x0, y0] = pointIn(r.rect, at), [x1, y1] = pointIn(r.rect, to);
     const n = Math.max(1, Math.round(seconds * 30));
     await page.mouse.move(x0, y0);
-    await page.mouse.down();
+    await page.mouse.down({ button });
     try {
       for (let i = 1; i <= n; i++) { await page.mouse.move(x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n); if (pace) await sleep(1000 / 30); }
-    } finally { await page.mouse.up(); }
+    } finally { await page.mouse.up({ button }); }
+  }
+  // A DataTransfer carrying one fixture file, built in-page from its bytes. `this` is the target element.
+  const FILE_TRANSFER = `function (b64, name, type) {
+    const bin = atob(b64), arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    const dt = new DataTransfer(); dt.items.add(new File([arr], name, { type }));
+    return dt;
+  }`;
+  // Drops a fixture file onto the target by dispatching the drag-and-drop data transfer. No host drag.
+  async function dropFile(r, file) {
+    const buf = readFileSync(file);
+    await callOn(r, `function (b64, name, type) {
+      const dt = (${FILE_TRANSFER}).call(this, b64, name, type);
+      const b = this.getBoundingClientRect(), cx = b.left + b.width / 2, cy = b.top + b.height / 2;
+      for (const kind of ["dragenter", "dragover", "drop"]) {
+        const ev = new DragEvent(kind, { bubbles: true, cancelable: true, clientX: cx, clientY: cy });
+        Object.defineProperty(ev, "dataTransfer", { value: dt });
+        this.dispatchEvent(ev);
+      }
+      return true;
+    }`, buf.toString("base64"), basename(file), mimeOf(file));
+  }
+  // Pastes text or a fixture image into the target through a synthetic clipboard event. Never the host clipboard.
+  async function pasteInto(r, data) {
+    if (data.file) {
+      const buf = readFileSync(data.file);
+      await callOn(r, `function (b64, name, type) {
+        const dt = (${FILE_TRANSFER}).call(this, b64, name, type);
+        this.focus?.();
+        const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, "clipboardData", { value: dt });
+        this.dispatchEvent(ev);
+        return true;
+      }`, buf.toString("base64"), basename(data.file), mimeOf(data.file));
+    } else {
+      await callOn(r, `function (text) {
+        this.focus?.();
+        const dt = new DataTransfer(); dt.setData("text/plain", text);
+        const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, "clipboardData", { value: dt });
+        this.dispatchEvent(ev);
+        return true;
+      }`, data.text);
+    }
   }
   const eachKey = (keys) => { const { mods, key } = parseKeys(keys); return [...mods, key]; };
   // A target below the fold or scrolled out of its pane is brought into view before the pointer goes to it.
@@ -222,6 +270,40 @@ export function createElectronBackend(opts = {}) {
     }
   }
 
+  // A flat accessible-tree snapshot for `inspect`: every role-bearing element with its accessible name and whether it
+  // is visible and in the viewport. Approximate (it reads ARIA and the obvious name sources, not the full name
+  // algorithm), which is enough to steer a fix; reduceTree filters and caps it.
+  async function snapshotTree() {
+    return page.evaluate(() => {
+      const roleOf = (el) => {
+        const explicit = el.getAttribute("role");
+        if (explicit) return explicit.trim().split(/\s+/)[0];
+        const t = el.tagName, it = (el.getAttribute("type") || "text").toLowerCase();
+        if (t === "BUTTON") return "button";
+        if (t === "A") return el.hasAttribute("href") ? "link" : "";
+        if (t === "SELECT") return "combobox";
+        if (t === "TEXTAREA") return "textbox";
+        if (t === "INPUT") return ({ search: "searchbox", checkbox: "checkbox", radio: "radio", range: "slider", button: "button", submit: "button", number: "spinbutton" })[it] ?? (["hidden"].includes(it) ? "" : "textbox");
+        if (/^H[1-6]$/.test(t)) return "heading";
+        if (t === "NAV") return "navigation"; if (t === "MAIN") return "main"; if (t === "HEADER") return "banner";
+        if (t === "ASIDE") return "complementary"; if (t === "FOOTER") return "contentinfo"; if (t === "FORM") return "form";
+        return "";
+      };
+      const nameOf = (el) => (el.getAttribute("aria-label") || el.getAttribute("placeholder") || el.getAttribute("alt") || el.getAttribute("title") || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 120);
+      const out = [];
+      for (const el of document.querySelectorAll("*")) {
+        const role = roleOf(el);
+        if (!role) continue;
+        const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+        const visible = r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none";
+        const inViewport = visible && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+        out.push({ role, name: nameOf(el), visible, inViewport });
+        if (out.length >= 3000) break; // reduceTree caps the kept nodes; this only bounds the raw walk
+      }
+      return out;
+    });
+  }
+
   const common = (extra) => ({
     rect: rectOf,
     still: stillTo,
@@ -229,6 +311,12 @@ export function createElectronBackend(opts = {}) {
     async key(keys) { await pressKeys(keys); },
     async keyDown(keys) { for (const k of eachKey(keys)) await page.keyboard.down(k); },
     async keyUp(keys) { for (const k of eachKey(keys).reverse()) await page.keyboard.up(k); },
+    // Shared across stages; a following settle advances the clock in stepped mode so the still catches the result.
+    async upload(t, files) { await cdp.send("DOM.setFileInputFiles", { files, backendNodeId: (await resolve(t)).node }); },
+    async drop(t, file) { await dropFile(await reveal(t), file); },
+    async paste(t, data) { await pasteInto(await reveal(t), data); },
+    async wheel(t, { dy, dx = 0, at }) { const r = await reveal(t); const [x, y] = pointIn(r.rect, at); await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: dx, deltaY: dy }); },
+    async resize(width, height) { await page.setViewport({ width, height, deviceScaleFactor: 1 }); await sleep(200); },
     ...extra,
   });
 
@@ -303,13 +391,14 @@ export function createElectronBackend(opts = {}) {
         await ctx.engine?.snapshot(); // the state every entry starts from: first-run things remembered, no chat, no sessions
       } else await ctx.engine?.restore(); // an earlier entry's chat and sessions must not leak into this one
       await setMode(!!entry.live);
+      await page.setViewport({ width: ctx.width, height: ctx.height, deviceScaleFactor: 1 }); // a prior entry's resize must not leak into this one
       await launch();
     },
     async runSetup(steps) {
       const real = common({
         async click(t, at) { await page.mouse.click(...pointIn((await reveal(t)).rect, at)); await sleep(200); },
         async hover(t, at) { await page.mouse.move(...pointIn((await reveal(t)).rect, at)); await sleep(200); },
-        async drag(t, at, to, seconds) { await dragReal(t, at, to, seconds, false); },
+        async drag(t, at, to, seconds, button) { await dragReal(t, at, to, seconds, false, button); },
         async type(t, text) { await page.mouse.click(...center(await reveal(t))); await page.keyboard.type(text); },
         async scroll(o) { await scrollStep(o); },
         async waitFor(t, state, s) { await pollFor(t, state, s, () => sleep(100)); },
@@ -322,6 +411,18 @@ export function createElectronBackend(opts = {}) {
       if (o.live) { await script(liveStage()); await sleep(500); return; }
       if (!(await page.evaluate(() => !!(window.__vclock && window.__demo)))) throw new Error("stills: the page has no virtual clock (reset must run before walk)");
       await script(steppedStage(clockOnly(o.fps), o.fps));
+    },
+    /** Read-only: runs the entry's steps up to `upto` (default: until one fails, or all), then dumps the reduced tree.
+     *  Takes no still. Returns { failed: { index, step, error } | null, tree: [{ role, name, visible, inViewport }] }. */
+    async inspectEntry({ steps, upto, fixtureDir }) {
+      const stage = steppedStage(clockOnly(ctx.fps), ctx.fps);
+      const limit = upto === undefined ? steps.length : Math.min(upto, steps.length);
+      let failed = null;
+      for (let i = 0; i < limit; i++) {
+        try { await runStep(stage, steps[i], () => {}, { fixtureDir }); }
+        catch (e) { failed = { index: i, step: steps[i], error: String(e?.message ?? e).split("\n")[0] }; break; }
+      }
+      return { failed, tree: await snapshotTree() };
     },
     async record(outMp4, o, script) {
       if (o.live) return liveRecord(outMp4, o, script);
@@ -377,7 +478,7 @@ export function createElectronBackend(opts = {}) {
     return common({
       async click(t, at) { await page.mouse.click(...pointIn((await reveal(t)).rect, at)); },
       async hover(t, at) { await page.mouse.move(...pointIn((await reveal(t)).rect, at)); },
-      async drag(t, at, to, seconds) { await dragReal(t, at, to, seconds, true); },
+      async drag(t, at, to, seconds, button) { await dragReal(t, at, to, seconds, true, button); },
       async type(t, text) { await page.mouse.click(...center(await reveal(t))); await page.keyboard.type(text, { delay: 60 }); },
       async scroll(o) { await scrollStep(o); if (!o.target) await sleep((o.seconds ?? 0.6) * 1000); },
       async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); },
@@ -408,14 +509,14 @@ export function createElectronBackend(opts = {}) {
         await glide(p);
         await page.mouse.move(...p);
       },
-      async drag(t, at, to, seconds) {
+      async drag(t, at, to, seconds, button = "left") {
         const r = await reveal(t, film);
         const [x0, y0] = pointIn(r.rect, at), [x1, y1] = pointIn(r.rect, to);
         const n = Math.max(1, Math.round(seconds * fps));
-        ctx.log?.(`drag ${mark([x0, y0])} to ${mark([x1, y1])} in ${n} steps`);
+        ctx.log?.(`drag ${mark([x0, y0])} to ${mark([x1, y1])} with the ${button} button in ${n} steps`);
         await glide([x0, y0]);
         await page.mouse.move(x0, y0);
-        await page.mouse.down();
+        await page.mouse.down({ button });
         try {
           for (let i = 1; i <= n; i++) { // one pointer move per clock step
             const p = [x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n];
@@ -423,11 +524,11 @@ export function createElectronBackend(opts = {}) {
             await page.evaluate((x, y) => window.__demo.cursorTo(x, y, 1), ...p);
             await s.hold(1 / fps);
           }
-        } finally { await page.mouse.up(); }
+        } finally { await page.mouse.up({ button }); }
       },
       async type(t, text) { await s.type(await cssOf(await reveal(t, film)), text, 16); },
       async scroll(o) { await scrollStep(o, film); },
-      async waitFor(t, state, sec) { await pollFor(t, state, sec, () => sleep(100)); }, // real-time poll, no clock steps: a wait on the network or the agent must not change where the page clock stands
+      async waitFor(t, state, sec) { await pollFor(t, state, sec, async () => { await page.evaluate((ms) => window.__vclock.step(ms), 1000 / fps); await sleep(1000 / fps); }); }, // the page clock advances one frame per poll so a timer-driven panel can satisfy the wait
       async settle(sec) { await s.hold(sec); },
     });
   }
