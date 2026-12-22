@@ -6,7 +6,7 @@ Source: `desktop/renderer/settings_nav.ts`, the Settings parts of `desktop/rende
 
 SETTINGS and SECURITY hold 911 rows. A row is taken here when the first renderer file it cites is one of this module's files or only `app.ts`, or when it cites no renderer file and its location is in Settings. Rows whose first renderer file belongs to another plan.md module stay with that module: vault (126: `vault_*`, `secret_*`), providers (119: `provider_*`, `model_*`, `local_*`, `mcp_*`, `relogin`), jobs (40: `attention_*`, `incident_*`, `recovery_*`), fleet (3: `mini_*`) and five single rows of other modules. 246 rows describe only engine or Electron main-process code (`desktop/*.ts` outside `renderer/`, no Settings location): the engine stays TypeScript, so they are not ported here; the card that shows their result closes them with it.
 
-Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason), planned in later PRs 89, moved between subs 0.
+Taken: 372. Through PR 6: done 120, partial 87, left 165 (each with its reason), planned in later PRs 0, moved between subs 0.
 
 ## Quirks kept from the original
 
@@ -336,95 +336,95 @@ Taken: 372. Through PR 5: done 112, partial 30, left 141 (each with its reason),
 
 | Row | Function | Status |
 |---|---|---|
-| SECURITY-024 | Managed `browserRelay` mode `off` (refuse install) / `user` (default, install from Settings) / `auto` (regi... | planned in PR 6 |
-| SECURITY-030 | Managed locks disable exec, egress, loop dial, models and collab controls in UI | planned in PR 6 |
-| SECURITY-090 | "Runtime sandbox" accordion in Security panel (key sec.sandbox), subtitle "runtime-isolated" / "not isolate... | planned in PR 6 |
-| SECURITY-091 | Runtime sandbox section before agent start: subtitle "N directory grant(s)" or "not started" | planned in PR 6 |
-| SECURITY-092 | Posture row "isolated" pill: "Exec runs runtime-isolated via <backend> (<tier>) - declared network/exec cap... | planned in PR 6 |
-| SECURITY-093 | Posture row "exec blocked" pill: "Exec is fail-closed BLOCKED: <reason>" | planned in PR 6 |
-| SECURITY-094 | Posture row "off" pill: "Exec is not runtime-isolated: you turned the Windows sandbox off. The argv gate +... | planned in PR 6 |
-| SECURITY-095 | Posture row "not isolated" with fallback headline per cause (e.g. "Not isolated yet: this PC needs a one-ti... | planned in PR 6 |
-| SECURITY-096 | Posture row generic "not isolated": "Exec is not runtime-isolated on <platform> (disclosed passthrough)..." | planned in PR 6 |
-| SECURITY-097 | Egress row "mediated" pill: "Subprocess egress is routed through the loopback proxy..." | planned in PR 6 |
-| SECURITY-098 | Egress row "network-off" pill: "No egress proxy this session - subprocess network is denied (fail-closed)." | planned in PR 6 |
-| SECURITY-099 | "Subprocess reach-outs refused (this session)" list: channel pill (dns/connect), host, reason; ring of last 50 | planned in PR 6 |
-| SECURITY-100 | Empty state "No subprocess reach-outs have been refused this session." | planned in PR 6 |
-| SECURITY-101 | Windows sandbox switch text "The Windows sandbox is on when this host can run the agent inside it." with "T... | planned in PR 6 |
-| SECURITY-102 | "You turned the sandbox off..." with "Turn on" button (first time asks for Windows admin approval to regist... | planned in PR 6 |
-| SECURITY-103 | "Remove from Windows" button removes loopback registration via elevated helper (--unregister-loopback); ref... | planned in PR 6 |
-| SECURITY-104 | Policy lock row "Your organization's policy keeps the sandbox on. It cannot be turned off here." (switch hi... | planned in PR 6 |
-| SECURITY-105 | Toasts after mode change: "Sandbox off" / "Sandbox on" / "Registration removed", or warn "Sandbox unchanged... | planned in PR 6 |
-| SECURITY-106 | MXC host prep card: "The Microsoft eXecution Container executor is staged (...) but this host still needs N... | planned in PR 6 |
-| SECURITY-107 | "Prepare host (administrator)" button: one UAC prompt runs wxc-host-prep, loopback registration, NUL device... | planned in PR 6 |
-| SECURITY-108 | MXC prepared row "MXC executor staged (...); the host is prepared." with boot-task note | planned in PR 6 |
-| SECURITY-109 | "Add folder (read-only)" button opens Windows folder picker, grants rx ACE | planned in PR 6 |
-| SECURITY-110 | "Add folder (read-write)" button, grants rw ACE | planned in PR 6 |
-| SECURITY-114 | Org-managed folders lock row "Your organization manages which folders the sandbox can reach. Ask your admin... | planned in PR 6 |
-| SECURITY-115 | "Directory grants (standing, until revoked)" list: mode pill read-only/read-write, path with tooltip, reaso... | planned in PR 6 |
-| SECURITY-116 | Grant "Revoke" button removes ACE then saved row; toast "Grant revoked" ("...Restart affected MXC agents...... | planned in PR 6 |
-| SECURITY-117 | "not confirmed" pill on grants imported from old ~/.omp list, note "Found in an old grant list the agent co... | planned in PR 6 |
-| SECURITY-119 | "Always allowed (LUCID's runtime and your organization's policy)" list: workspace rw, policy folders, agent... | planned in PR 6 |
-| SECURITY-127 | Approve & retry one block: status approved, SIEM event block_approved | planned in PR 6 |
-| SECURITY-129 | "Dismiss all N" two-click armed button acknowledging every active block | planned in PR 6 |
-| SECURITY-131 | CUI lockdown label "CUI lockdown" / "Only AskSage (CUI-authorized) and local DGX enclave services" | planned in PR 6 |
-| SECURITY-213 | Startup recovery after an unclean exit: notice "<headline> Restoring your previous session…" while the prev... | planned in PR 6 |
-| SECURITY-214 | Startup recovery outcome "<headline> Your previous session was restored." (incident settled as recovered) | planned in PR 6 |
-| SECURITY-215 | Startup recovery outcome "Your previous session could not be recovered. A new session was started." (incide... | planned in PR 6 |
-| SECURITY-216 | Startup recovery skips the restore when there was no previous session (settled recovered) or a live turn wa... | planned in PR 6 |
-| SECURITY-217 | Other unseen incidents (up to 3) each get their own notice at launch and are marked seen | planned in PR 6 |
-| SECURITY-243 | Memory panel accordion "AI-authored code" with header "+N / −M lines" and badge = model count, always prese... | planned in PR 6 |
-| SECURITY-244 | AI-authored code empty state: header "none yet" and "No AI-authored lines recorded yet - they'll appear her... | planned in PR 6 |
-| SECURITY-245 | AI-authored code summary: added (+, green), removed (−, red), edits, "N models · M repos", attribution line... | planned in PR 6 |
-| SECURITY-246 | AI-authored code per-model table (model, added, removed, edits), sorted by lines added | planned in PR 6 |
-| SECURITY-247 | AI-authored code "by repo · identity" table (repo basename with full-path tooltip, model, who with "⌂" for... | planned in PR 6 |
-| SECURITY-249 | Intel Wire: executive Trivia Wire interleaves "INTEL" headline lines (source, headline, age) from curated d... | planned in PR 6 |
-| SECURITY-254 | First-run dialog "Do you handle Government CUI?" with explanation text, asked once after the email/attribut... | planned in PR 6 |
-| SECURITY-257 | Gov question skipped when already answered; auto-recorded as CUI without asking when enterprise policy forc... | planned in PR 6 |
-| SECURITY-258 | CUI setup dialog "Set up CUI (gov) mode" with lockdown explanation; opening it saves the CIV endpoint https... | planned in PR 6 |
-| SECURITY-259 | CUI setup "How to get your AskSage API token" numbered steps (sign in at asksage.ai, Settings > Account, "M... | planned in PR 6 |
-| SECURITY-260 | CUI setup field "AskSage API key" (masked, placeholder "Paste your AskSage API key", autofocused) | planned in PR 6 |
-| SECURITY-261 | CUI setup field "Gov (CIV) routing endpoint" ("prefilled for you"), editable | planned in PR 6 |
-| SECURITY-262 | CUI setup note "This lives in Settings → AskSage gov gateway → "<lockdown label>". We'll take you there so... | planned in PR 6 |
-| SECURITY-263 | "Save & turn on Lockdown" saves the key, endpoint and lockdown, switches the model to a gov model, shows th... | planned in PR 6 |
-| SECURITY-264 | Error "Paste your AskSage API key to turn on lockdown, or choose "I'll add it later"." when saving with an... | planned in PR 6 |
-| SECURITY-265 | "I'll add it later" keeps the endpoint but does not enable lockdown; toast "Finish CUI setup in Settings" /... | planned in PR 6 |
-| SECURITY-267 | "Mark all N reviewed" bulk button when more than one active row; toast "N marked reviewed" / "Cleared from... | planned in PR 6 |
-| SECURITY-268 | Reviewed shelf: collapsed "N reviewed · still isolated · audit kept" details holding already-reviewed rows | planned in PR 6 |
-| SECURITY-269 | Quarantine review / Approval queue empty states "Nothing awaiting review" / "No approvals waiting"; accordi... | planned in PR 6 |
-| SECURITY-270 | Findings overview "Mark all seen" / "Mark N seen" button; chip switches to "new findings" counting only fin... | planned in PR 6 |
-| SETTINGS-095 | Managed note "Managed by <org> - gov-gateway-only routing is enforced." | planned in PR 6 |
-| SETTINGS-099 | Status-bar "Gov <pct>%" chip (lock tag when lockdown on); click re-checks with toast "Gov usage refreshed"... | planned in PR 6 |
-| SETTINGS-109 | Store-from-file native dialog "Choose an auth file (token / PEM / API key / config)" with filters "Keys & t... | planned in PR 6 |
-| SETTINGS-112 | Rotation badges "expired", "rotation due" (danger), "expires in Nd", "rotate in Nd" (warn), "rotated Nd ago... | planned in PR 6 |
-| SETTINGS-333 | Credential vault, Vault destinations (Enterprise) and Import from .env card mounts | planned in PR 6 |
-| SETTINGS-334 | Network Whitelist toggle "Allow web search" (pre-checked) with shield info tooltip; toast "Web search on/off" | planned in PR 6 |
-| SETTINGS-335 | Network Whitelist toggle "Allow all websites + local LAN" (pre-checked); toast "Allow all on" / "Whitelist... | planned in PR 6 |
-| SETTINGS-336 | Managed lock: both posture toggles disabled, note "Managed by your organization - the curated whitelist is... | planned in PR 6 |
-| SETTINGS-337 | With "Allow all" on, the entry list and form are dimmed (standby) | planned in PR 6 |
-| SETTINGS-338 | Whitelist entry row: pattern, Domain/IP badge, zone badge, scope badge (Always/Project/This loop with toolt... | planned in PR 6 |
-| SETTINGS-339 | Whitelist empty state "No whitelisted sites yet. Add a domain or IP range below..." | planned in PR 6 |
-| SETTINGS-340 | "Add to whitelist" form: pattern, kind, zone, scope, calls/loop budget, "Add"; toasts "Pattern required", "... | planned in PR 6 |
-| SETTINGS-341 | "Requires an auth token? (optional)" disclosure: auth kind (JWT/OAuth/SAML/PEM/API key/User/Pass), label, u... | planned in PR 6 |
-| SETTINGS-342 | Whitelist entry "Rotate" popover: paste a new secret or "From file"; toasts "Credential rotated", "Rotation... | planned in PR 6 |
-| SETTINGS-343 | Whitelist entry "Remove"; toast "Removed" | planned in PR 6 |
-| SETTINGS-344 | Whitelist footnote: a match auto-allows under the managed ceiling, anything else asks per site | planned in PR 6 |
-| SETTINGS-395 | Status-bar network segment right of the context ring: dot plus "84 ms" / "Slow <lat>" / "Unstable <n>% loss... | planned in PR 6 |
-| SETTINGS-396 | Boot standby text in the segment: "Connecting to the LUCID engine…", "Waiting for a stable network…", "Load... | planned in PR 6 |
-| SETTINGS-398 | Network popover: tone title, detail, round-trip sparkline (failed bars red), rows Provider host, Last round... | planned in PR 6 |
-| SETTINGS-399 | Popover "Getting ready" checklist: LUCID engine, Stable network, Models, Settings | planned in PR 6 |
-| SETTINGS-400 | Popover "Check now" button probes immediately | planned in PR 6 |
-| SETTINGS-401 | Warning toasts during an outage are held (security notices never are); held count badge on the segment and... | planned in PR 6 |
-| SETTINGS-402 | Poll cadence: 3 s while unsettled, 20 s when stable, 60 s when hidden; reprobe on OS online/offline and win... | planned in PR 6 |
-| SETTINGS-404 | Probe host by model family (Anthropic, Google, xAI, OpenRouter, OpenAI, AskSage base, else msftconnecttest)... | planned in PR 6 |
-| SETTINGS-405 | Network stand-by card replaces a failed reply: "Waiting for a stable connection" or "LUCID is still startin... | planned in PR 6 |
-| SETTINGS-406 | Stand-by "Send now" and "Stop waiting" buttons; "Sent again."; auto-resend once stable, at most 2 times, th... | planned in PR 6 |
-| SETTINGS-407 | Offline send hold: Send while offline keeps the prompt and attachments in a stand-by card ("You are offline... | planned in PR 6 |
-| SETTINGS-408 | Failure classification: offline/unstable or socket/DNS/TLS errors mean network; acp handshake timeouts mean... | planned in PR 6 |
-| SETTINGS-410 | Model-picker cold-start warm poll: re-poll every 1.5 s up to 6 tries per cycle; deliberate loads re-arm; th... | planned in PR 6 |
-| SETTINGS-411 | No provider connected: warm poll settles at once and the status bar stops showing "Loading models" | planned in PR 6 |
-| SETTINGS-505 | Each enabled provider's host is added to the network whitelist as entry "lp_<id>" (domain or IP, zone inter... | planned in PR 6 |
-| SETTINGS-514 | GPU class (from the WebGL renderer, Chromium feature status, GL string or PCI vendor id) drives the Auto pe... | planned in PR 6 |
-| SETTINGS-515 | Fleet Orbit picks Lite automatically on a software renderer or when WebGL is missing (shared probe) | planned in PR 6 |
+| SECURITY-024 | Managed `browserRelay` mode `off` (refuse install) / `user` (default, install from Settings) / `auto` (regi... | left: managed browserRelay mode is main-process policy (desktop/managed_config.ts), not a renderer module |
+| SECURITY-030 | Managed locks disable exec, egress, loop dial, models and collab controls in UI | partial: only the whitelist posture toggles lock in this card; other locked controls are on other surfaces (managed_policy_locks_toggles) |
+| SECURITY-090 | "Runtime sandbox" accordion in Security panel (key sec.sandbox), subtitle "runtime-isolated" / "not isolate... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-091 | Runtime sandbox section before agent start: subtitle "N directory grant(s)" or "not started" | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-092 | Posture row "isolated" pill: "Exec runs runtime-isolated via <backend> (<tier>) - declared network/exec cap... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-093 | Posture row "exec blocked" pill: "Exec is fail-closed BLOCKED: <reason>" | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-094 | Posture row "off" pill: "Exec is not runtime-isolated: you turned the Windows sandbox off. The argv gate +... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-095 | Posture row "not isolated" with fallback headline per cause (e.g. "Not isolated yet: this PC needs a one-ti... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-096 | Posture row generic "not isolated": "Exec is not runtime-isolated on <platform> (disclosed passthrough)..." | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-097 | Egress row "mediated" pill: "Subprocess egress is routed through the loopback proxy..." | left: sandbox panel egress row, not a Settings surface |
+| SECURITY-098 | Egress row "network-off" pill: "No egress proxy this session - subprocess network is denied (fail-closed)." | left: sandbox panel egress row, not a Settings surface |
+| SECURITY-099 | "Subprocess reach-outs refused (this session)" list: channel pill (dns/connect), host, reason; ring of last 50 | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-100 | Empty state "No subprocess reach-outs have been refused this session." | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-101 | Windows sandbox switch text "The Windows sandbox is on when this host can run the agent inside it." with "T... | partial: logic and widget done, mount needs the Security rail (turn_off_posts_the_mode_and_toasts_the_reply) |
+| SECURITY-102 | "You turned the sandbox off..." with "Turn on" button (first time asks for Windows admin approval to regist... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-103 | "Remove from Windows" button removes loopback registration via elevated helper (--unregister-loopback); ref... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-104 | Policy lock row "Your organization's policy keeps the sandbox on. It cannot be turned off here." (switch hi... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-105 | Toasts after mode change: "Sandbox off" / "Sandbox on" / "Registration removed", or warn "Sandbox unchanged... | partial: toasts done, mount needs the Security rail (turn_off_posts_the_mode_and_toasts_the_reply) |
+| SECURITY-106 | MXC host prep card: "The Microsoft eXecution Container executor is staged (...) but this host still needs N... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-107 | "Prepare host (administrator)" button: one UAC prompt runs wxc-host-prep, loopback registration, NUL device... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-108 | MXC prepared row "MXC executor staged (...); the host is prepared." with boot-task note | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-109 | "Add folder (read-only)" button opens Windows folder picker, grants rx ACE | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-110 | "Add folder (read-write)" button, grants rw ACE | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-114 | Org-managed folders lock row "Your organization manages which folders the sandbox can reach. Ask your admin... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-115 | "Directory grants (standing, until revoked)" list: mode pill read-only/read-write, path with tooltip, reaso... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-116 | Grant "Revoke" button removes ACE then saved row; toast "Grant revoked" ("...Restart affected MXC agents...... | partial: logic and widget done, mount needs the Security rail (a_failed_revoke_warns_and_keeps_the_row) |
+| SECURITY-117 | "not confirmed" pill on grants imported from old ~/.omp list, note "Found in an old grant list the agent co... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-119 | "Always allowed (LUCID's runtime and your organization's policy)" list: workspace rw, policy folders, agent... | partial: logic and widget done, mount needs the Security rail (sandbox_section_matches_the_typescript_text) |
+| SECURITY-127 | Approve & retry one block: status approved, SIEM event block_approved | left: live block Approve row is the Security rail queue (app.ts), not a ported module |
+| SECURITY-129 | "Dismiss all N" two-click armed button acknowledging every active block | left: Dismiss all armed button is the Security rail queue (app.ts), not a ported module |
+| SECURITY-131 | CUI lockdown label "CUI lockdown" / "Only AskSage (CUI-authorized) and local DGX enclave services" | partial: LOCKDOWN_LABEL constant only, the toggle is on the AskSage card (Models sub) |
+| SECURITY-213 | Startup recovery after an unclean exit: notice "<headline> Restoring your previous session…" while the prev... | left: startup recovery is app.ts boot flow, needs the shell and composer |
+| SECURITY-214 | Startup recovery outcome "<headline> Your previous session was restored." (incident settled as recovered) | left: startup recovery is app.ts boot flow, needs the shell and composer |
+| SECURITY-215 | Startup recovery outcome "Your previous session could not be recovered. A new session was started." (incide... | left: startup recovery is app.ts boot flow, needs the shell and composer |
+| SECURITY-216 | Startup recovery skips the restore when there was no previous session (settled recovered) or a live turn wa... | left: startup recovery is app.ts boot flow, needs the shell and composer |
+| SECURITY-217 | Other unseen incidents (up to 3) each get their own notice at launch and are marked seen | left: startup recovery is app.ts boot flow, needs the shell and composer |
+| SECURITY-243 | Memory panel accordion "AI-authored code" with header "+N / −M lines" and badge = model count, always prese... | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
+| SECURITY-244 | AI-authored code empty state: header "none yet" and "No AI-authored lines recorded yet - they'll appear her... | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
+| SECURITY-245 | AI-authored code summary: added (+, green), removed (−, red), edits, "N models · M repos", attribution line... | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
+| SECURITY-246 | AI-authored code per-model table (model, added, removed, edits), sorted by lines added | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
+| SECURITY-247 | AI-authored code "by repo · identity" table (repo basename with full-path tooltip, model, who with "⌂" for... | left: AI-authored code accordion is the Memory rail (app.ts, ailoc_*), not a ported module |
+| SECURITY-249 | Intel Wire: executive Trivia Wire interleaves "INTEL" headline lines (source, headline, age) from curated d... | left: Intel Wire is the Trivia Wire surface and desktop/intel_news.ts, not a ported module |
+| SECURITY-254 | First-run dialog "Do you handle Government CUI?" with explanation text, asked once after the email/attribut... | partial: decision and question widget done, mount needs the first-run onboarding shell (warm_gov_and_budget_match_the_spec) |
+| SECURITY-257 | Gov question skipped when already answered; auto-recorded as CUI without asking when enterprise policy forc... | partial: decision done, mount needs the first-run onboarding shell (warm_gov_and_budget_match_the_spec) |
+| SECURITY-258 | CUI setup dialog "Set up CUI (gov) mode" with lockdown explanation; opening it saves the CIV endpoint https... | partial: dialog widget done, endpoint save and mount need the onboarding shell (gov_setup_refuses_an_empty_key_then_saves) |
+| SECURITY-259 | CUI setup "How to get your AskSage API token" numbered steps (sign in at asksage.ai, Settings > Account, "M... | partial: dialog widget done, mount needs the onboarding shell (gov_setup_refuses_an_empty_key_then_saves) |
+| SECURITY-260 | CUI setup field "AskSage API key" (masked, placeholder "Paste your AskSage API key", autofocused) | partial: dialog widget done, autofocus and mount need the onboarding shell (gov_setup_refuses_an_empty_key_then_saves) |
+| SECURITY-261 | CUI setup field "Gov (CIV) routing endpoint" ("prefilled for you"), editable | partial: dialog widget done, mount needs the onboarding shell (gov_setup_refuses_an_empty_key_then_saves) |
+| SECURITY-262 | CUI setup note "This lives in Settings → AskSage gov gateway → "<lockdown label>". We'll take you there so... | partial: dialog widget done, mount needs the onboarding shell (gov_setup_refuses_an_empty_key_then_saves) |
+| SECURITY-263 | "Save & turn on Lockdown" saves the key, endpoint and lockdown, switches the model to a gov model, shows th... | partial: plan and toast done, model switch, DoD banner and saves need the shell (gov_setup_refuses_an_empty_key_then_saves) |
+| SECURITY-264 | Error "Paste your AskSage API key to turn on lockdown, or choose "I'll add it later"." when saving with an... | partial: dialog widget done, mount needs the onboarding shell (gov_setup_refuses_an_empty_key_then_saves) |
+| SECURITY-265 | "I'll add it later" keeps the endpoint but does not enable lockdown; toast "Finish CUI setup in Settings" /... | partial: plan and toast done, saves and Settings jump need the shell (warm_gov_and_budget_match_the_spec) |
+| SECURITY-267 | "Mark all N reviewed" bulk button when more than one active row; toast "N marked reviewed" / "Cleared from... | partial: split logic done, bulk button needs the Security rail queue (findings_and_reviewed_split_match_the_spec) |
+| SECURITY-268 | Reviewed shelf: collapsed "N reviewed · still isolated · audit kept" details holding already-reviewed rows | partial: split logic done, shelf needs the Security rail queue (findings_and_reviewed_split_match_the_spec) |
+| SECURITY-269 | Quarantine review / Approval queue empty states "Nothing awaiting review" / "No approvals waiting"; accordi... | partial: active count logic done, empty states need the Security rail queue (findings_and_reviewed_split_match_the_spec) |
+| SECURITY-270 | Findings overview "Mark all seen" / "Mark N seen" button; chip switches to "new findings" counting only fin... | partial: fresh findings and badge done, button needs the Security rail (findings_and_reviewed_split_match_the_spec) |
+| SETTINGS-095 | Managed note "Managed by <org> - gov-gateway-only routing is enforced." | left: managed note lives on the AskSage card (Models sub) and needs the managed policy feed |
+| SETTINGS-099 | Status-bar "Gov <pct>%" chip (lock tag when lockdown on); click re-checks with toast "Gov usage refreshed"... | left: status-bar Gov chip needs the status bar and the AskSage usage route; not in the ported modules |
+| SETTINGS-109 | Store-from-file native dialog "Choose an auth file (token / PEM / API key / config)" with filters "Keys & t... | left: native file dialog and credStoreFile live in the Electron main process, no engine route |
+| SETTINGS-112 | Rotation badges "expired", "rotation due" (danger), "expires in Nd", "rotate in Nd" (warn), "rotated Nd ago... | left: rotation badges need credential metadata from main-process credList, no engine route |
+| SETTINGS-333 | Credential vault, Vault destinations (Enterprise) and Import from .env card mounts | left: card mounts belong to the Security & secrets category (vault cards owned by other subs) |
+| SETTINGS-334 | Network Whitelist toggle "Allow web search" (pre-checked) with shield info tooltip; toast "Web search on/off" | done (web_search_toggle_posts_and_toasts) |
+| SETTINGS-335 | Network Whitelist toggle "Allow all websites + local LAN" (pre-checked); toast "Allow all on" / "Whitelist... | done (allow_all_toggle_posts_and_toasts) |
+| SETTINGS-336 | Managed lock: both posture toggles disabled, note "Managed by your organization - the curated whitelist is... | done (managed_policy_locks_toggles) |
+| SETTINGS-337 | With "Allow all" on, the entry list and form are dimmed (standby) | done (evidence_dark_wide) |
+| SETTINGS-338 | Whitelist entry row: pattern, Domain/IP badge, zone badge, scope badge (Always/Project/This loop with toolt... | partial: pattern, kind, zone, scope, budget and auth kind with username drawn; last4, rotation badge and Rotate need main-process credList (entries_show_their_badges) |
+| SETTINGS-339 | Whitelist empty state "No whitelisted sites yet. Add a domain or IP range below..." | done (empty_list_says_so) |
+| SETTINGS-340 | "Add to whitelist" form: pattern, kind, zone, scope, calls/loop budget, "Add"; toasts "Pattern required", "... | partial: form without the auth disclosure, which needs main-process credStore (add_posts_the_entry_and_toasts) |
+| SETTINGS-341 | "Requires an auth token? (optional)" disclosure: auth kind (JWT/OAuth/SAML/PEM/API key/User/Pass), label, u... | left: credStore and credStoreFile are main-process only, no engine route |
+| SETTINGS-342 | Whitelist entry "Rotate" popover: paste a new secret or "From file"; toasts "Credential rotated", "Rotation... | left: credRotate and credRotateFile are main-process only, no engine route |
+| SETTINGS-343 | Whitelist entry "Remove"; toast "Removed" | done (remove_posts_the_id_and_toasts) |
+| SETTINGS-344 | Whitelist footnote: a match auto-allows under the managed ceiling, anything else asks per site | done (evidence_dark_wide) |
+| SETTINGS-395 | Status-bar network segment right of the context ring: dot plus "84 ms" / "Slow <lat>" / "Unstable <n>% loss... | partial: logic and widget done, mount needs the status bar (the_segment_shows_latency_and_opens_the_popover) |
+| SETTINGS-396 | Boot standby text in the segment: "Connecting to the LUCID engine…", "Waiting for a stable network…", "Load... | partial: logic and widget done, mount needs the status bar (the_segment_shows_latency_and_opens_the_popover) |
+| SETTINGS-398 | Network popover: tone title, detail, round-trip sparkline (failed bars red), rows Provider host, Last round... | partial: logic and widget done, mount needs the status bar popover host (net_summaries_labels_and_latency_match_the_spec) |
+| SETTINGS-399 | Popover "Getting ready" checklist: LUCID engine, Stable network, Models, Settings | partial: logic and widget done, mount needs the status bar popover host (the_segment_shows_latency_and_opens_the_popover) |
+| SETTINGS-400 | Popover "Check now" button probes immediately | partial: logic and widget done, mount needs the status bar popover host (the_segment_shows_latency_and_opens_the_popover) |
+| SETTINGS-401 | Warning toasts during an outage are held (security notices never are); held count badge on the segment and... | partial: hold logic and held list done, mount needs the shell toast stack hook (net_summaries_labels_and_latency_match_the_spec) |
+| SETTINGS-402 | Poll cadence: 3 s while unsettled, 20 s when stable, 60 s when hidden; reprobe on OS online/offline and win... | partial: cadence logic done (NetMonitor::poll_delay), timers and OS online events need the shell (net_summaries_labels_and_latency_match_the_spec) |
+| SETTINGS-404 | Probe host by model family (Anthropic, Google, xAI, OpenRouter, OpenAI, AskSage base, else msftconnecttest)... | partial: probe host table ported; env override is applied by the engine (net_summaries_labels_and_latency_match_the_spec) |
+| SETTINGS-405 | Network stand-by card replaces a failed reply: "Waiting for a stable connection" or "LUCID is still startin... | partial: logic and widget done, mount needs the chat transcript (standby_resends_once_the_link_is_stable) |
+| SETTINGS-406 | Stand-by "Send now" and "Stop waiting" buttons; "Sent again."; auto-resend once stable, at most 2 times, th... | partial: logic and widget done, resend and switch-model card need the composer (standby_resends_once_the_link_is_stable) |
+| SETTINGS-407 | Offline send hold: Send while offline keeps the prompt and attachments in a stand-by card ("You are offline... | partial: StandbyCard::offline_hold done, send hold needs the composer (standby_resends_once_the_link_is_stable) |
+| SETTINGS-408 | Failure classification: offline/unstable or socket/DNS/TLS errors mean network; acp handshake timeouts mean... | done (net_summaries_labels_and_latency_match_the_spec) |
+| SETTINGS-410 | Model-picker cold-start warm poll: re-poll every 1.5 s up to 6 tries per cycle; deliberate loads re-arm; th... | partial: warm-step logic done, timer and picker need the model picker (warm_gov_and_budget_match_the_spec) |
+| SETTINGS-411 | No provider connected: warm poll settles at once and the status bar stops showing "Loading models" | partial: empty settle logic done, status bar needs the shell (warm_gov_and_budget_match_the_spec) |
+| SETTINGS-505 | Each enabled provider's host is added to the network whitelist as entry "lp_<id>" (domain or IP, zone inter... | left: registerLocalProviderEgress runs in the main process; its lp_ entries list like any entry |
+| SETTINGS-514 | GPU class (from the WebGL renderer, Chromium feature status, GL string or PCI vendor id) drives the Auto pe... | partial: GPU classify and tier resolve done, adapter info needs the main process or wgpu host (gpu_classification_matches_the_spec) |
+| SETTINGS-515 | Fleet Orbit picks Lite automatically on a software renderer or when WebGL is missing (shared probe) | partial: software verdict done, Fleet Orbit Lite gate needs the Fleet Orbit surface (gpu_classification_matches_the_spec) |
 
 ## Rows of these areas left to other modules
 
