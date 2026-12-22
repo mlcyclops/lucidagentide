@@ -738,3 +738,13 @@ fn a_failed_load_is_retried_on_the_next_open() {
     h.run();
     h.get_by_label("OpenAI API key");
 }
+
+#[test]
+fn a_last4_that_splits_an_emoji_draws_no_missing_glyph() {
+    let list = r#"{"ok":true,"data":{"status":{"state":"ok","custody":"keychain","entries":1},"entries":[
+{"ref":"key:emoji","label":"Emoji key","kind":"apikey","source":"typed","addedAt":1796000000000,"updatedAt":1796000000000,"last4":"\ude00xyz"}]}}"#;
+    let (h, _) = opened("lucid-dark", WIDE, Some(list));
+    h.get_by_label("\u{2022}\u{2022}\u{2022}\u{2022}xyz");
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{report:?}");
+}

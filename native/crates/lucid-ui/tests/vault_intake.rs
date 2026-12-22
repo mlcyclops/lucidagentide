@@ -613,3 +613,16 @@ fn undo_cannot_bring_back_a_sent_value() {
     click(&mut h, "Save to vault");
     assert_eq!(engine.body("/api/secret/submit")["value"], "");
 }
+
+#[test]
+fn a_last4_that_splits_an_emoji_draws_no_missing_glyph() {
+    let req = REQ_2.replace("ends in 9f3c", r"ends in \ude00f3c");
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[&req]);
+    h.get_by_label("Replace my saved Deploy key (ends in f3c)")
+        .click();
+    h.run();
+    type_into(&mut h, "Secret value", VALUE);
+    engine.reply("/api/secret/submit", &STORED.replace("WXYZ", r"\ude00xyz"));
+    click(&mut h, "Save to vault");
+    h.get_by_label("OpenAI API key is in the vault as OPENAI_API_KEY (ends in xyz).");
+}

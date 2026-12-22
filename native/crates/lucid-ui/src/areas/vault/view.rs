@@ -73,7 +73,7 @@ pub struct VaultList {
 /// Narrow the JSON text of `/api/vault/list`'s `data`; `None` when it is not the expected shape
 /// (`parseVaultList`).
 pub fn parse_vault_list(data: &str) -> Option<VaultList> {
-    list_from(&serde_json::from_str(data).ok()?)
+    list_from(&lucid_api::from_json_slice(data.as_bytes()).ok()?)
 }
 
 /// [`parse_vault_list`] over an already parsed `data` value.
@@ -390,9 +390,15 @@ pub fn dates_line(m: &VaultMeta) -> String {
     )
 }
 
+/// The engine's `last4` is the last four UTF-16 units, which can split an emoji. The reader turns
+/// the half into U+FFFD, which the UI fonts cannot draw, so it is left out.
+pub fn whole_chars(text: &str) -> String {
+    text.replace('\u{fffd}', "")
+}
+
 /// The last-4 badge text.
 pub fn last4_badge(last4: &str) -> String {
-    format!("\u{2022}\u{2022}\u{2022}\u{2022}{last4}")
+    format!("\u{2022}\u{2022}\u{2022}\u{2022}{}", whole_chars(last4))
 }
 
 /// A number as JS `String(n)` writes it for the counts the routes return.

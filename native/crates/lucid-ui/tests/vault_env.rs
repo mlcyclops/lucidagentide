@@ -595,3 +595,11 @@ fn import_is_disabled_while_a_rescan_runs() {
             .is_disabled()
     );
 }
+
+#[test]
+fn a_last4_that_splits_an_emoji_still_shows_the_scan() {
+    let scan = r#"{"ok":true,"data":{"workspace":"/w","file":".env","exists":true,"isGit":false,"ignored":false,"committed":false,"tracked":false,"problems":[],
+"rows":[{"name":"FAKE_EMOJI_PASS","line":1,"slot":"workspace","ref":"ws:abc:FAKE_EMOJI_PASS","envName":"FAKE_EMOJI_PASS","kind":"password","last4":"\ude00xyz","status":"new"}]}}"#;
+    let (h, _) = scanned("lucid-dark", WIDE, scan);
+    h.get_by_label("\u{2022}\u{2022}\u{2022}\u{2022}xyz");
+}
