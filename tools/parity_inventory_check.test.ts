@@ -1,0 +1,30 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { checkInventory, HEADER } from "./parity_inventory_check";
+
+const root = join(import.meta.dir, "..");
+const doc = (rows: string[], totals: string) =>
+  `# t\n\n${totals}\n\n## SHELL (${rows.length} rows)\n\n${HEADER}\n|---|---|---|---|---|---|---|---|\n${rows.join("\n")}\n`;
+const good = "| SHELL-001 | Splash window while the engine boots | View, launch the app, `desktop/main.ts:10-20` | | missing | no | no | no |";
+
+test("a well-formed inventory passes", () => {
+  expect(checkInventory(doc([good], "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors).toEqual([]);
+});
+
+test("bad rows and stale totals are reported", () => {
+  const bad = [
+    good,
+    good, // duplicate id
+    "| SHELL-003 | Tray icon menu with Quit | Menu, right-click the tray icon, `desktop/no_such_file.ts:3` | | missing | no | no | no |",
+    "| SHELL-004 | Holder keeps sessions alive | Background, quit and relaunch, `desktop/main.ts:30` | | parity | yes | maybe | yes |",
+    "| SHELL-005 | Window title shows the session | View, open a session, `desktop/main.ts:99999` | | done | no | no | no |",
+    "| SHELL-006 | Window remembers its size | Background, resize then relaunch, `desktop/main.ts:40` | | missing | yes | no | no |",
+    "| SHELL-007 | Zoom with Ctrl and plus | Shortcut, Ctrl+plus, `desktop/main.ts:50` | `native/lucid-holder/src/main.rs:1` | partial | no | no | no |",
+  ];
+  const e = checkInventory(doc(bad, "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors.join("\n");
+  for (const want of ["duplicate id", "no such file", "filled for parity", 'OS value "maybe"', 'status "done"', "has only", "cannot be yes", "must say what is missing", "totals line"])
+    expect(e).toContain(want);
+});
