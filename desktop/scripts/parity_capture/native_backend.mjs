@@ -4,12 +4,13 @@
 // Stills mode walks the steps and takes X screenshots; --video adds a live x11grab recording at fps. Never reads
 // target.selector. Not frame-stepped.
 import { spawn, execFile } from "node:child_process";
-import { existsSync, mkdirSync, openSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createAtspi, startSession } from "./atspi.mjs";
 import { pointIn, runSteps } from "./driver.mjs";
+import { spawnGroup, stopStarted, track, untrack } from "./lifecycle.mjs";
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -28,8 +29,8 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   async function startXvfb() {
     for (let n = 90; n < 190; n++) {
       if (existsSync(`/tmp/.X11-unix/X${n}`) || existsSync(`/tmp/.X${n}-lock`)) continue;
-      const x = spawn("Xvfb", [`:${n}`, "-screen", "0", `${ctx.width}x${ctx.height}x24`, "-nolisten", "tcp"], { stdio: "ignore" });
-      let dead = false; x.once("exit", () => { dead = true; });
+      const x = track(spawn("Xvfb", [`:${n}`, "-screen", "0", `${ctx.width}x${ctx.height}x24`, "-nolisten", "tcp"], { stdio: "ignore" }));
+      let dead = false; x.once("exit", () => { dead = true; untrack(x); });
       for (let i = 0; i < 50 && !dead && !existsSync(`/tmp/.X11-unix/X${n}`); i++) await sleep(100);
       if (dead || !existsSync(`/tmp/.X11-unix/X${n}`)) { try { x.kill(); } catch {} continue; }
       await sleep(300); // a concurrent run on the same N makes ours exit while the other run socket still exists
@@ -40,16 +41,15 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   }
 
   async function killApp() {
-    if (!app) return;
-    try { process.kill(-app.pid, "SIGTERM"); } catch {}
-    await sleep(300);
-    try { process.kill(-app.pid, "SIGKILL"); } catch {}
+    const a = app;
     app = null; win = null;
+    await stopStarted(a); // its whole process group; a no-op when it already exited (spawnGroup killed the group then)
   }
 
   async function findWindow(timeoutMs = 20000) {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
+      if (!app) throw new Error(`the app exited before it showed a window; see ${path.join(ctx.workDir, "app.log")}`);
       try {
         const { stdout } = await xdo(["search", "--onlyvisible", "--pid", String(app.pid)]);
         const id = stdout.trim().split("\n").filter(Boolean).pop();
@@ -70,8 +70,11 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     await killApp();
     const logFd = openSync(path.join(ctx.workDir, "app.log"), "a");
     const e = { ...sess.env, DISPLAY: display, GDK_BACKEND: "x11", GSK_RENDERER: "cairo", ...(ctx.engineUrl ? { LUCID_ENGINE_URL: ctx.engineUrl } : {}), ...extraEnv, ...(ctx.env ?? {}) };
-    app = spawn("sh", ["-c", `exec ${cmd}`], { env: e, detached: true, stdio: ["ignore", logFd, logFd] });
-    app.once("exit", () => { app = null; });
+    // Its own process group, tracked: the group is signalled at teardown, and right away when the app exits by itself,
+    // so nothing the app started (an engine, a helper) outlives it. The command must stay in the foreground.
+    const a = app = spawnGroup("sh", ["-c", `exec ${cmd}`], { env: e, stdio: ["ignore", logFd, logFd] });
+    closeSync(logFd);
+    a.once("exit", () => { if (app === a) app = null; });
     win = await findWindow();
     await xdo(["windowmove", win, "0", "0"]);
     await xdo(["windowsize", win, String(ctx.width), String(ctx.height)]);
@@ -259,8 +262,8 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     async dumpTree() { return at.dump(); },
     async close() {
       await killApp();
-      sess?.stop();
-      try { xvfb?.kill("SIGTERM"); } catch {}
+      await sess?.stop();
+      await stopStarted(xvfb);
     },
   };
 }

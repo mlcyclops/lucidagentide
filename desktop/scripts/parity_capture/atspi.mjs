@@ -7,6 +7,7 @@ import { spawn, execFile } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { spawnGroup, stopStarted } from "./lifecycle.mjs";
 
 const exec = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,23 +63,25 @@ export async function startSession(workDir, display) {
   delete env.WAYLAND_DISPLAY;
   delete env.NO_AT_BRIDGE;
   delete env.DBUS_SESSION_BUS_PID;
+  // Each daemon leads its own tracked process group, so what it starts (the accessibility bus, activated services) goes
+  // down with it, at stop() and when the run is killed.
   const procs = [];
-  const stop = () => { for (const p of procs.reverse()) try { p.kill("SIGTERM"); } catch {} };
+  const stop = () => Promise.all(procs.map((p) => stopStarted(p, 500)));
   try {
     return await start();
   } catch (e) {
-    stop(); // a failed start must not leave the private bus daemons behind
+    await stop(); // a failed start must not leave the private bus daemons behind
     throw e;
   }
   async function start() {
-    const bus = spawn("dbus-daemon", ["--session", "--nofork", "--print-address=1"], { env, stdio: ["ignore", "pipe", "ignore"] });
+    const bus = spawnGroup("dbus-daemon", ["--session", "--nofork", "--print-address=1"], { env, stdio: ["ignore", "pipe", "ignore"] });
     procs.push(bus);
     env.DBUS_SESSION_BUS_ADDRESS = await new Promise((res, rej) => {
       bus.once("error", rej);
       bus.stdout.once("data", (d) => res(String(d).trim()));
       setTimeout(() => rej(new Error("dbus-daemon gave no address")), 10000);
     });
-    procs.push(spawn("/usr/lib/at-spi-bus-launcher", ["--launch-immediately"], { env, stdio: "ignore" }));
+    procs.push(spawnGroup("/usr/lib/at-spi-bus-launcher", ["--launch-immediately"], { env, stdio: "ignore" }));
     let a11y = "";
     for (let i = 0; i < 50 && !a11y; i++) {
       try {
@@ -87,7 +90,7 @@ export async function startSession(workDir, display) {
       } catch { await sleep(200); }
     }
     if (!a11y) throw new Error("AT-SPI bus did not start");
-    procs.push(spawn("/usr/lib/at-spi2-registryd", ["--use-gnome-session"], { env, stdio: "ignore" }));
+    procs.push(spawnGroup("/usr/lib/at-spi2-registryd", ["--use-gnome-session"], { env, stdio: "ignore" }));
     // The app must not start before the registry owns its name: GTK then asks the bus to activate it, which fails
     // ("Could not activate remote peer 'org.a11y.atspi.Registry'") and the app stays out of the tree.
     let owned = false;

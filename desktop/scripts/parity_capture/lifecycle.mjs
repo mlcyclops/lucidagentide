@@ -3,7 +3,7 @@
 
 // Process hygiene for a capture run: what an earlier killed run left behind, and stopping what this run started.
 // Nothing here signals a PID the run did not start: leftovers that are still alive are reported by PID, never killed.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, readlinkSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { hostname } from "node:os";
@@ -92,4 +92,25 @@ export function signalStarted(child, sig) {
 export function killStarted() {
   for (const [pid, group] of started) { try { process.kill(group ? -pid : pid, "SIGKILL"); } catch { /* gone */ } }
   started.clear();
+}
+
+const running = (c) => c.exitCode === null && c.signalCode === null;
+
+/** Spawns a child as the leader of its own process group and tracks the group. When the child exits by itself, what it
+ *  left in the group is SIGKILLed right away: the group id cannot have been reused yet, and later nobody could tell. */
+export function spawnGroup(file, args, opts = {}) {
+  const c = track(spawn(file, args, { ...opts, detached: true }), { group: true });
+  c.once("exit", () => { signalStarted(c, "SIGKILL"); untrack(c); });
+  return c;
+}
+
+/** Stops a tracked child for good: SIGTERM, up to graceMs for it to exit, then SIGKILL of what is left (its group when
+ *  it has one). Does nothing for a child that is not tracked. */
+export async function stopStarted(c, graceMs = 300) {
+  if (!c) return;
+  if (running(c) && signalStarted(c, "SIGTERM")) {
+    for (let t = 0; t < graceMs && running(c); t += 25) await new Promise((r) => setTimeout(r, 25));
+  }
+  signalStarted(c, "SIGKILL");
+  untrack(c);
 }
