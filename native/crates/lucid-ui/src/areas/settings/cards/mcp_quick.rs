@@ -78,7 +78,7 @@ fn entry(v: &Value) -> Entry {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Quick {
     community: Vec<Entry>,
     labels: Map<String, Value>,
@@ -105,6 +105,29 @@ enum Act {
     Connect(Box<Entry>),
     Docs(String),
     Manage,
+}
+
+/// Hand-written so a token typed into a tile never reaches a log.
+impl std::fmt::Debug for Quick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Quick")
+            .field("org", &self.org.as_ref().map(Vec::len))
+            .field("cat", &self.cat)
+            .field("token_for", &self.token_for)
+            .field(
+                "token",
+                &if self.token.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .field(
+                "connecting",
+                &self.connecting.as_ref().map(|e| e.id.as_str()),
+            )
+            .finish_non_exhaustive()
+    }
 }
 
 impl Card for Quick {
@@ -417,6 +440,8 @@ fn label_of<'a>(labels: &'a Map<String, Value>, cat: &'a str) -> &'a str {
 
 /// Lowercased hostname of an https URL without a trailing dot; `None` for other schemes,
 /// credentials in the URL or no host (`httpsHost`).
+/// ponytail: IPv6 literals are not parsed: `[::1]` is refused and `[::1]:8443` yields the host `[::1`,
+/// where WHATWG gives `[::1]`. No catalog or managed entry uses one; parse brackets if that changes.
 fn https_host(raw: &str) -> Option<String> {
     let rest = raw
         .get(..8)
@@ -600,6 +625,18 @@ mod tests {
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn debug_redacts_the_token() {
+        let q = Quick {
+            token: "tok-secret-9".to_owned(),
+            token_for: "acme".to_owned(),
+            ..Quick::default()
+        };
+        let d = format!("{q:?}");
+        assert!(!d.contains("tok-secret-9"), "{d}");
+        assert!(d.contains("<redacted>") && d.contains("acme"), "{d}");
     }
 
     #[test]
