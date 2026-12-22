@@ -236,7 +236,7 @@ pub fn where_used(m: &VaultMeta) -> String {
     if let Some(p) = r.strip_prefix("lpkey_") {
         return format!("Local provider \u{b7} {p}");
     }
-    if let Some(env) = &m.env_name {
+    if let Some(env) = m.env_name.as_deref().filter(|e| !e.is_empty()) {
         return format!("Environment \u{b7} {env}");
     }
     "Stored credential".into()
@@ -507,6 +507,11 @@ mod tests {
         assert_eq!(where_used(&m), "Workspace proj \u{b7} API_KEY");
         assert_eq!(where_used(&meta("oauth:gh:x")), "OAuth \u{b7} gh");
         assert_eq!(where_used(&meta("zzz")), "Stored credential");
+        let mut m = meta("zzz");
+        m.env_name = Some(String::new());
+        assert_eq!(where_used(&m), "Stored credential");
+        m.env_name = Some("TOKEN".into());
+        assert_eq!(where_used(&m), "Environment \u{b7} TOKEN");
         assert_eq!(
             section_sub(1),
             "1 secret \u{b7} names only \u{b7} encrypted backup"
