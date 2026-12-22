@@ -9,6 +9,8 @@
 
 use std::fmt::Write;
 
+use reqwest::header::CONTENT_TYPE;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -507,6 +509,42 @@ fn enc(s: &str) -> String {
     out
 }
 
+/// The `{ data }` envelope of a JSON ask answer.
+#[derive(Deserialize)]
+struct Envelope {
+    data: Option<AskReply>,
+}
+
+/// Whether an ask asks for the NDJSON stream (`stream: true`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    /// One JSON answer.
+    Whole,
+    /// `stream: true`, NDJSON phase and reply lines.
+    Streamed,
+}
+
+/// Builds the ask body: `text` and `history`, the extras spread at the top level as `bridge.ts` does, and
+/// `stream: true` for the streaming call.
+fn ask_body(
+    text: &str,
+    history: &[AskTurn],
+    extras: &impl Serialize,
+    delivery: Delivery,
+) -> Result<Value, ApiError> {
+    let mut body = serde_json::json!({ "text": text, "history": history });
+    if let (Value::Object(extra), Value::Object(b)) = (
+        serde_json::to_value(extras).map_err(ApiError::Decode)?,
+        &mut body,
+    ) {
+        b.extend(extra);
+    }
+    if let (Delivery::Streamed, Value::Object(b)) = (delivery, &mut body) {
+        b.insert("stream".to_owned(), Value::Bool(true));
+    }
+    Ok(body)
+}
+
 /// The 409 body of a session switch.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -838,15 +876,79 @@ impl Client {
         history: &[AskTurn],
         extras: &impl Serialize,
     ) -> Result<Option<AskReply>, ApiError> {
-        // `bridge.ts` spreads the extras at the top level of the body, next to `text` and `history`.
-        let mut body = serde_json::json!({ "text": text, "history": history });
-        if let (Value::Object(extra), Value::Object(b)) = (
-            serde_json::to_value(extras).map_err(ApiError::Decode)?,
-            &mut body,
-        ) {
-            b.extend(extra);
+        self.post_data(
+            "/api/ask-lucid",
+            &ask_body(text, history, extras, Delivery::Whole)?,
+        )
+        .await
+    }
+
+    /// `askLucidStream`: `POST /api/ask-lucid` with `stream: true`. `on_phase` gets each `phase` line with its
+    /// optional `model`. A JSON answer is read as `{ data }`; an NDJSON answer yields its `reply` line.
+    ///
+    /// Returns `Ok(None)` for an unreachable engine, a non-2xx status, a broken stream or no reply, as the
+    /// bridge does (`catch` to `null`). Use [`Client::ask_lucid`] to see the engine's `error`.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Decode`] only when the request body cannot be serialized.
+    pub async fn ask_lucid_stream(
+        &self,
+        text: &str,
+        history: &[AskTurn],
+        extras: &impl Serialize,
+        mut on_phase: impl FnMut(&str, Option<&str>),
+    ) -> Result<Option<AskReply>, ApiError> {
+        let body = ask_body(text, history, extras, Delivery::Streamed)?;
+        let Ok(mut res) = self.post("/api/ask-lucid", &body)?.send().await else {
+            return Ok(None);
+        };
+        if !res.status().is_success() {
+            return Ok(None);
         }
-        self.post_data("/api/ask-lucid", &body).await
+        let is_json = res
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|c| c.contains("application/json"));
+        if is_json {
+            let Ok(bytes) = res.bytes().await else {
+                return Ok(None);
+            };
+            return Ok(serde_json::from_slice::<Envelope>(&bytes)
+                .ok()
+                .and_then(|e| e.data));
+        }
+        let mut buf: Vec<u8> = Vec::new();
+        let mut reply = None;
+        loop {
+            let chunk = match res.chunk().await {
+                Ok(Some(c)) => c,
+                Ok(None) => break,
+                Err(_) => return Ok(None),
+            };
+            buf.extend_from_slice(&chunk);
+            while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                let line: Vec<u8> = buf.drain(..=pos).collect();
+                let Ok(v) = serde_json::from_slice::<Value>(&line) else {
+                    continue;
+                };
+                match v.get("type").and_then(Value::as_str) {
+                    Some("phase") => {
+                        if let Some(phase) = v.get("phase").and_then(Value::as_str) {
+                            on_phase(phase, v.get("model").and_then(Value::as_str));
+                        }
+                    }
+                    Some("reply") => {
+                        reply = v
+                            .get("data")
+                            .and_then(|d| serde_json::from_value::<AskReply>(d.clone()).ok());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(reply)
     }
 
     /// `POST /api/ask-lucid/warm`: warm the model ahead of the first question.
