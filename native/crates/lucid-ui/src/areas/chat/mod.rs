@@ -9,8 +9,11 @@ pub mod events;
 pub mod images;
 mod json;
 pub mod queue;
+pub mod stall;
+pub mod steps;
 pub mod stop_guard;
 pub mod subagent;
+pub mod toolfail;
 pub mod transcript;
 
 use std::collections::VecDeque;
