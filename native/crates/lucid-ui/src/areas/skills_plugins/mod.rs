@@ -10,6 +10,7 @@
 //! decided (trust labels, scan verdicts, refusals); it holds no security policy of its own.
 
 pub mod bundled;
+pub mod catalog;
 pub mod dir;
 pub mod gov;
 mod json;
