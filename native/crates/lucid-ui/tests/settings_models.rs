@@ -6,7 +6,8 @@
 //! `{ ok, data }` shapes: `/api/asksage` `desktop/dev.ts:6365`, `/api/asksage/tokens` `:6388`,
 //! `/api/asksage/datasets` and `/personas` `:6389`, `/api/auth` `:6210`, `/api/auth/key` `:6211`
 //! (`ok: false` when the vault refuses), `/api/headroom` `:7129`, `/api/judgment` `:4233`,
-//! `/api/judgment/bans/reset` `:4259`, `/api/per-call-model` `:4248`.
+//! `/api/judgment/bans/reset` `:4259`, `/api/per-call-model` `:4248`, `/api/managed` `:6077`,
+//! `/api/local-providers` `:3737`.
 
 #[path = "settings_support.rs"]
 mod support;
@@ -35,6 +36,8 @@ fn engine() -> FakeEngine {
         .get("/api/headroom", &f("headroom"))
         .get("/api/judgment", &f("judgment"))
         .get("/api/per-call-model", &f("per-call-model"))
+        .get("/api/managed", &f("managed"))
+        .get("/api/local-providers", &f("local-providers"))
         .post("/api/asksage", &f("asksage"))
         .post("/api/auth/key", &f("provider-auth"))
         .post("/api/headroom", &f("headroom-off"))
@@ -379,4 +382,57 @@ fn local_providers_mount_opens_providers() {
         .click();
     h.run();
     assert_eq!(h.state().requests.take_open(), Some(AreaId::Providers));
+}
+
+#[test]
+fn lockdown_toggle_refuses_without_a_route() {
+    let e = engine().get("/api/asksage", &f("asksage-off"));
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label("CUI lockdown").click();
+    h.run();
+    h.run();
+    assert_eq!(h.state().engine.calls_to("/api/local-providers").len(), 1);
+    assert_eq!(bodies(&h, "/api/asksage"), Vec::<serde_json::Value>::new());
+    assert_eq!(toasts(&h)[0].title, "CUI lockdown needs an allowed route");
+}
+
+#[test]
+fn lockdown_toggle_turns_on_with_an_enclave_and_off() {
+    let e = engine()
+        .get("/api/asksage", &f("asksage-off"))
+        .get("/api/local-providers", &f("local-providers-enclave"));
+    let mut h = open("asksage", e, WIDE);
+    h.get_by_label("CUI lockdown").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        bodies(&h, "/api/asksage"),
+        vec![serde_json::json!({ "only": true })]
+    );
+    assert_eq!(toasts(&h)[0].title, "CUI lockdown ON");
+
+    let mut h = open("asksage", engine(), WIDE);
+    h.get_by_label("CUI lockdown").click();
+    h.run();
+    h.run();
+    assert_eq!(
+        bodies(&h, "/api/asksage"),
+        vec![serde_json::json!({ "only": false })]
+    );
+    assert_eq!(toasts(&h)[0].title, "CUI lockdown off");
+}
+
+#[test]
+fn lockdown_toggle_is_disabled_under_an_org_lock() {
+    let e = engine().get("/api/managed", &f("managed-locked"));
+    let h = open("asksage", e, WIDE);
+    assert!(
+        h.get_by_label("CUI lockdown")
+            .accesskit_node()
+            .is_disabled()
+    );
+    assert!(
+        h.query_by_label("Managed by Acme Defense - gov-gateway-only routing is enforced.")
+            .is_some()
+    );
 }

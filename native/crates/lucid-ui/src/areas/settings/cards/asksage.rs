@@ -23,6 +23,41 @@ use crate::areas::{AreaCtx, EngineCall};
 const KEY_NOT_SAVED: &str = "The OS vault could not store it, so nothing was saved. Check that you \
                              are signed in to this account's keychain, then try again.";
 
+/// `LOCKDOWN_LABEL` and `LOCKDOWN_DETAIL` (`desktop/lockdown_route.ts:27`).
+const LOCKDOWN_LABEL: &str = "CUI lockdown";
+const LOCKDOWN_DETAIL: &str = "Only AskSage (CUI-authorized) and local DGX enclave services";
+const LOCKDOWN_TIP: &str = "Turns, voice and agent web access may only reach AskSage (CUI-authorized) \
+or a local DGX enclave service (a Local Provider marked as a DGX enclave host). Cloud voice is refused. \
+Public downloads that carry no user content (model weights, packages) are not blocked: the \
+supply-chain pipeline governs them.";
+
+/// `lockdownToggleDecision` (`lockdown_route.ts:73`) for turning lockdown on: `None` when allowed,
+/// else the refusal. `providers` is the `/api/local-providers` list; only entries with
+/// `enabled === true && enclave === true` and a non-empty `ompProvider` count, and none count under
+/// the org-managed lock.
+pub(super) fn lockdown_refusal(
+    asksage: Option<&Value>,
+    providers: &[Value],
+    managed: Option<&Value>,
+) -> Option<&'static str> {
+    let asksage_configured = asksage.is_some_and(|a| b(a, "configured"));
+    let managed_locked = managed.is_some_and(|m| b(m, "asksageOnly"));
+    let enclave = !managed_locked
+        && providers.iter().any(|p| {
+            p.get("enabled") == Some(&Value::Bool(true))
+                && p.get("enclave") == Some(&Value::Bool(true))
+                && !s(p, "ompProvider").is_empty()
+        });
+    if asksage_configured || enclave {
+        return None;
+    }
+    Some(if managed_locked {
+        "Your organization's lockdown is AskSage-only: add your AskSage API key (AskSage gov gateway card). DGX enclave Local Providers do not satisfy an org-managed lock."
+    } else {
+        "CUI lockdown needs an allowed model route first: add your AskSage API key (AskSage gov gateway card), or mark an enabled Local Provider as a DGX enclave host. Without one every turn would be refused."
+    })
+}
+
 /// Width every text field and select in the Models cards shares (stacked fields line up).
 pub(super) fn field_width(ui: &Ui) -> f32 {
     (ui.available_width() - 150.0).clamp(160.0, 420.0)
@@ -249,6 +284,11 @@ struct AskSage {
     ds_call: Call,
     persona_call: Call,
     persona_sent: String,
+    managed: Fetch,
+    /// The fresh local providers read before turning lockdown on.
+    lp_call: Call,
+    only_call: Call,
+    only_sent: bool,
 }
 
 impl Default for AskSage {
@@ -266,12 +306,51 @@ impl Default for AskSage {
             ds_call: Call::default(),
             persona_call: Call::default(),
             persona_sent: String::new(),
+            managed: Fetch::new("/api/managed"),
+            lp_call: Call::default(),
+            only_call: Call::default(),
+            only_sent: false,
         }
     }
 }
 
 impl AskSage {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
+        // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts;
+        // a failed read counts as no providers (fail closed).
+        if let Some(r) = self.lp_call.poll() {
+            let providers = r
+                .ok()
+                .as_ref()
+                .and_then(data)
+                .map(|d| arr(d, "providers").to_vec())
+                .unwrap_or_default();
+            let cfg = ready_data(self.cfg.state());
+            let managed = ready_data(self.managed.state());
+            match lockdown_refusal(cfg, &providers, managed) {
+                Some(why) => ctx.toast(
+                    ToastOpts::new(format!("{LOCKDOWN_LABEL} needs an allowed route"), why)
+                        .tone(ToastTone::Warn)
+                        .timeout(6000.0),
+                ),
+                None => self.send_only(ctx, &Value::Bool(true)),
+            }
+        }
+        if self.only_call.poll().is_some() {
+            let (title, desc) = if self.only_sent {
+                (
+                    format!("{LOCKDOWN_LABEL} ON"),
+                    format!("{LOCKDOWN_DETAIL}. Cloud voice and direct providers are refused."),
+                )
+            } else {
+                (
+                    format!("{LOCKDOWN_LABEL} off"),
+                    "Direct providers are selectable again.".to_owned(),
+                )
+            };
+            ctx.toast(ToastOpts::new(title, desc).timeout(2800.0));
+            self.cfg.reload(ctx);
+        }
         // `app.ts:20637`: the toast does not wait on the reply's outcome (kept).
         if self.save_base.poll().is_some() {
             let desc = if self.base_sent.is_empty() {
@@ -300,6 +379,59 @@ impl AskSage {
             };
             ctx.toast(ToastOpts::new(title, desc).timeout(2600.0));
             self.cfg.reload(ctx);
+        }
+    }
+
+    fn send_only(&mut self, ctx: &AreaCtx<'_>, only: &Value) {
+        self.only_sent = only == &Value::Bool(true);
+        self.only_call.send(
+            ctx,
+            EngineCall::post("/api/asksage", json!({ "only": only }).to_string()),
+        );
+    }
+
+    /// The lockdown toggle (`app.ts:6464`, handler `:20644`). Org-locked routing shows it on and
+    /// disabled with "Managed by <org>".
+    fn lockdown_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, a: &Value, m: Option<&Value>) {
+        let only = b(a, "only");
+        let locked = m
+            .and_then(|m| m.get("locks"))
+            .is_some_and(|l| b(l, "models"));
+        let mut on = if self.lp_call.busy() || self.only_call.busy() {
+            self.only_sent || locked
+        } else {
+            locked || only
+        };
+        let busy = self.lp_call.busy() || self.only_call.busy();
+        let resp = ui
+            .add_enabled(
+                !locked && !busy,
+                egui::Checkbox::new(&mut on, LOCKDOWN_LABEL),
+            )
+            .on_hover_text(LOCKDOWN_TIP);
+        if resp.changed() {
+            if on {
+                self.only_sent = true;
+                self.lp_call
+                    .send(ctx, EngineCall::get("/api/local-providers"));
+            } else {
+                self.send_only(ctx, &Value::Bool(false));
+            }
+        }
+        ui.label(format!(
+            "{LOCKDOWN_DETAIL}. Direct providers are hidden in the model picker."
+        ));
+        if locked {
+            let org = m
+                .map(|m| s(m, "orgName"))
+                .filter(|o| !o.is_empty())
+                .unwrap_or("your organization");
+            note(
+                ui,
+                ctx,
+                Tone::Info,
+                &format!("Managed by {org} - gov-gateway-only routing is enforced."),
+            );
         }
     }
 
@@ -427,7 +559,13 @@ impl Card for AskSage {
                 }
             });
         });
-        if b(&a, "only") && b(&a, "configured") {
+        let m = ready_data(self.managed.poll(ctx)).cloned();
+        self.lockdown_ui(ui, ctx, &a, m.as_ref());
+        let locked = m
+            .as_ref()
+            .and_then(|m| m.get("locks"))
+            .is_some_and(|l| b(l, "models"));
+        if (locked || b(&a, "only")) && b(&a, "configured") {
             self.datasets_ui(ui, ctx, &a);
         }
         if b(&a, "configured") {
@@ -450,7 +588,28 @@ impl Card for AskSage {
 
 #[cfg(test)]
 mod tests {
-    use super::tidy;
+    use super::{lockdown_refusal, tidy};
+    use serde_json::json;
+
+    #[test]
+    fn lockdown_needs_asksage_or_an_enclave() {
+        let enclave = [json!({ "enabled": true, "enclave": true, "ompProvider": "lucid-lp-dgx" })];
+        let half = [json!({ "enabled": true, "enclave": "true", "ompProvider": "x" })];
+        let on = json!({ "configured": true });
+        let off = json!({ "configured": false });
+        let org = json!({ "asksageOnly": true });
+        assert_eq!(lockdown_refusal(Some(&on), &[], None), None);
+        assert_eq!(lockdown_refusal(Some(&off), &enclave, None), None);
+        assert!(
+            lockdown_refusal(Some(&off), &half, None)
+                .is_some_and(|r| r.starts_with("CUI lockdown needs"))
+        );
+        assert!(
+            lockdown_refusal(None, &enclave, Some(&org))
+                .is_some_and(|r| r.starts_with("Your organization"))
+        );
+        assert_eq!(lockdown_refusal(Some(&on), &[], Some(&org)), None);
+    }
 
     #[test]
     fn tidy_matches_the_regexes() {
