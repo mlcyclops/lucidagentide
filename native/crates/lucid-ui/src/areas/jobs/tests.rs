@@ -5,7 +5,7 @@
 //! by `export_view.ts` from `jobs_view.ts` itself). HTML builders are checked by the text their
 //! view model carries, escaped as the TS writes it.
 
-use super::cron::describe_cron;
+use super::cron::{describe_cron, parse_cron};
 use super::view::{
     self, CadenceKind, ExternalWake, Job, JobFormValues, JobTarget, JobsData, Missed, OsTask,
     Target,
@@ -460,4 +460,13 @@ fn huge_wire_times_do_not_panic() {
         let _ = view::jobs_hover(&d, now, -300);
         let _ = view::job_row(&d.jobs[0], now, view::Running::No, 0);
     }
+}
+
+/// Whitespace follows JavaScript's `\s`, the engine's rule: U+FEFF separates, U+0085 does not.
+#[test]
+fn cron_whitespace_matches_js() {
+    assert!(parse_cron("\u{feff}0 9 * * 1\u{feff}").is_some());
+    assert!(parse_cron("0\u{feff}9 * * 1").is_some());
+    assert!(parse_cron("0\u{85}9 * * * 1").is_none());
+    assert!(parse_cron("\u{85}0 9 * * 1").is_none());
 }
