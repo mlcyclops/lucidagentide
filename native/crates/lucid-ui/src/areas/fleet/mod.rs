@@ -134,6 +134,7 @@ impl FleetArea {
             self.fleet.boards = Some(b);
         }
         if let Some(st) = i.status.take() {
+            self.fleet.lanes.status_landed();
             self.fleet.last = Some(st);
             self.fleet.offline = false;
         }
@@ -156,7 +157,7 @@ impl Area for FleetArea {
         self.poll(now, ctx);
         self.land();
         if let Some(st) = &self.fleet.last {
-            self.fleet.lanes.poll(ctx, &st.lanes, self.fleet.status_at);
+            self.fleet.lanes.poll(ctx, &st.lanes, now);
         }
         ui.ctx().request_repaint_after(POLL);
         view::draw(ui, ctx.palette(), &mut self.fleet);

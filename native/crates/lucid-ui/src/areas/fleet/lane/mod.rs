@@ -12,6 +12,8 @@
 //! under its last settled turn instead.
 
 mod progress;
+mod push;
+mod queue;
 mod transcript;
 mod view;
 
@@ -26,7 +28,7 @@ use super::model::dock::{
     FOLLOW_MAX, FollowCandidate, FollowState, lane_busy, pick_follows, should_follow,
 };
 use super::wire::Lane;
-pub(super) use view::{copy_all_button, lane_body, ring};
+pub(super) use view::{composer, copy_all_button, lane_body, ring};
 
 /// The card's part of `LaneView`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -39,6 +41,10 @@ pub(crate) struct LaneWire {
     pub(crate) promoted: bool,
     /// `lastActivityAt`, epoch ms.
     pub(crate) last_activity_at: i64,
+    /// `model`, for a parallel push on the source's model.
+    pub(crate) model: String,
+    /// `queued`: the staged prompts.
+    pub(crate) queued: Vec<queue::Staged>,
 }
 
 impl LaneWire {
@@ -57,20 +63,33 @@ impl LaneWire {
                 .get("lastActivityAt")
                 .and_then(Json::as_f64)
                 .unwrap_or(0.0) as i64,
+            model: v
+                .get("model")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            queued: queue::parse_queued(v),
         }
     }
+}
+
+/// A card's transcript reads.
+#[derive(Debug, Default)]
+struct Reads {
+    /// A read is in flight.
+    seeding: bool,
+    /// Read again once the one in flight lands (it may predate what is wanted now).
+    again: bool,
+    /// The first read was asked.
+    once: bool,
 }
 
 /// One card's transcript state, kept between frames and polls.
 #[derive(Debug, Default)]
 struct Card {
     log: transcript::LaneLog,
-    /// A transcript read is in flight.
-    seeding: bool,
-    /// Read again once the one in flight lands (it may predate what is wanted now).
-    again: bool,
-    /// The first read was asked.
-    read_once: bool,
+    /// Where the transcript reads stand.
+    read: Reads,
     /// Turn count and status at the last read, to tell when a non-followed lane changed.
     turns: u64,
     status: String,
@@ -80,6 +99,22 @@ struct Card {
     copied: Option<(String, f64)>,
     /// A catch-up jump to apply on the next frame.
     jump: Option<f32>,
+    /// The catch-up pair showed last frame (controls keep out of its corner).
+    jump_shown: bool,
+    /// Measured height of each turn, by id, so turns outside the viewport are skipped.
+    heights: HashMap<String, f32>,
+    /// `setLaneNote`: a transient note and when it was set (s).
+    note: Option<(String, f64)>,
+    /// The staged prompts shown until the next status poll (an optimistic remove, reorder or take).
+    queued: Option<Vec<queue::Staged>>,
+    /// A parallel push from this lane is in flight.
+    pushing: bool,
+    /// The composer's text.
+    draft: String,
+    /// Images riding the next prompt (from an Update).
+    images: Vec<super::model::lane_view_model::LaneImage>,
+    /// Move focus into the composer next frame.
+    focus: bool,
 }
 
 /// Transcript replies by lane id: `Some` records, or `None` when the read failed.
@@ -90,8 +125,18 @@ type Inbox = HashMap<String, Option<Vec<transcript::Record>>>;
 pub(super) struct Lanes {
     cards: HashMap<String, Card>,
     inbox: Arc<Mutex<Inbox>>,
-    /// The status poll last seen, so follows are read once per poll and not per frame.
-    seen: Option<f64>,
+    /// A status poll landed since the last frame: follows are read once per poll, and optimistic queues drop.
+    landed: bool,
+    /// Controls pressed since the last frame, by lane id.
+    actions: Vec<(String, queue::Action)>,
+    /// Replies to those controls.
+    events: Arc<Mutex<Vec<(String, queue::Ev)>>>,
+    /// Text a settled control wants on the clipboard (the view writes it; it holds the egui context).
+    copy_out: Option<String>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Lanes {
@@ -103,7 +148,7 @@ impl Lanes {
             let Some(c) = self.cards.get_mut(&id) else {
                 continue;
             };
-            c.seeding = false;
+            c.read.seeding = false;
             // A failed read keeps what the card shows.
             if let Some(r) = recs {
                 c.log.apply_seed(&r);
@@ -118,12 +163,24 @@ impl Lanes {
         }
     }
 
-    /// Asks the transcript reads due this frame. `polled` is when the status shown was asked.
-    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane], polled: Option<f64>) {
+    /// A status poll answered: the shown queues are the engine's again.
+    pub(super) fn status_landed(&mut self) {
+        self.landed = true;
+        for c in self.cards.values_mut() {
+            c.queued = None;
+        }
+    }
+
+    /// Runs pressed controls, settles their replies, and asks the transcript reads due this frame.
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane], now: f64) {
         self.land();
-        self.cards.retain(|id, _| lanes.iter().any(|l| &l.id == id));
-        let fresh = polled.is_some() && polled != self.seen;
-        self.seen = polled;
+        self.run_actions(ctx, lanes, now);
+        self.settle(ctx, lanes, now);
+        // A pushed lane's card exists before the poll that lists it.
+        self.cards.retain(|id, c| {
+            lanes.iter().any(|l| &l.id == id) || !c.log.turns.is_empty() && !c.read.once
+        });
+        let fresh = std::mem::take(&mut self.landed);
         let cands: Vec<FollowCandidate> = lanes
             .iter()
             .filter(|l| {
@@ -148,17 +205,18 @@ impl Lanes {
             let c = self.cards.entry(l.id.clone()).or_default();
             let followed = fresh && follows.contains(&l.id);
             let changed = c.turns != l.turns || c.status != l.status;
-            let want = !c.read_once || followed || (fresh && changed) || (c.again && !c.seeding);
+            let want =
+                !c.read.once || followed || (fresh && changed) || (c.read.again && !c.read.seeding);
             if !want {
                 continue;
             }
-            if c.seeding {
-                c.again = true;
+            if c.read.seeding {
+                c.read.again = true;
                 continue;
             }
-            c.read_once = true;
-            c.again = false;
-            c.seeding = true;
+            c.read.once = true;
+            c.read.again = false;
+            c.read.seeding = true;
             c.turns = l.turns;
             l.status.clone_into(&mut c.status);
             let inbox = Arc::clone(&self.inbox);
@@ -192,7 +250,7 @@ fn encode(s: &str) -> String {
 
 /// `idleLabel`: what an empty pane says.
 fn idle_label(lane: &Lane, card: &Card) -> &'static str {
-    let seeding = card.seeding;
+    let seeding = card.read.seeding;
     match lane.status.as_str() {
         "starting" => "Starting the agent\u{2026}",
         "stopped" => "Agent stopped.",

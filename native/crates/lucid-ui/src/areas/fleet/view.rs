@@ -9,10 +9,10 @@ use std::fmt::Write as _;
 
 use egui::{
     Align, Button, Color32, CornerRadius, FontId, Frame, Label, Layout, Margin, RichText, Sense,
-    Stroke, TextEdit, Ui, vec2,
+    Stroke, Ui, vec2,
 };
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{icon_button, tooltip};
+use lucid_ui_kit::widgets::tooltip;
 
 use super::Fleet;
 use super::headroom::{Meter, lanes_chip, meters};
@@ -277,7 +277,7 @@ fn card(ui: &mut Ui, p: &Palette, lane: &Lane, w: f32, lanes: &mut super::lane::
                     if lane.status == "needs-approval" {
                         approval(ui, p, lane);
                     }
-                    compose(ui, p);
+                    super::lane::composer(ui, p, lanes, lane);
                 });
             });
     });
@@ -419,32 +419,6 @@ fn approval(ui: &mut Ui, p: &Palette, lane: &Lane) {
                     )
                     .on_disabled_hover_text(NOT_YET);
                 }
-            });
-        });
-}
-
-/// The lane's prompt bar, a minimal slot: a disabled one-line field and a disabled send. The
-/// chat unit's composer replaces it (the TS `fleet-compose` row with the plus, mic and cancel).
-fn compose(ui: &mut Ui, p: &Palette) {
-    Frame::new()
-        .inner_margin(Margin::symmetric(8, 8))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(false, |ui| {
-                    let mut text = String::new();
-                    let w = ui.available_width() - 28.0 - 8.0;
-                    let field = ui.add(
-                        TextEdit::singleline(&mut text)
-                            .hint_text(
-                                RichText::new("Prompt this agent\u{2026}").color(c(p, "txt-4")),
-                            )
-                            .desired_width(w),
-                    );
-                    ui.ctx()
-                        .accesskit_node_builder(field.id, |n| n.set_label("Prompt this agent"));
-                    field.on_disabled_hover_text(NOT_YET);
-                    icon_button(ui, "\u{bb}", "Send to this agent").on_disabled_hover_text(NOT_YET);
-                });
             });
         });
 }
