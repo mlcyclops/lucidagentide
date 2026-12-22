@@ -374,6 +374,19 @@ fn verify_token(token: &str, hash: &str) -> bool {
 
 // ---- store -------------------------------------------------------------------------------------
 
+/// True when the nearest existing ancestor of `file` is a directory, or none exists. A regular file
+/// there, or an ancestor that cannot be inspected, is not an absent store.
+fn is_absent(file: &Path) -> bool {
+    for dir in file.ancestors().skip(1) {
+        match std::fs::metadata(dir) {
+            Ok(m) => return m.is_dir(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
 impl PairingStore {
     /// Never fails: an unreadable or malformed file sets [`broken`](Self::broken), a missing one is empty.
     pub fn open(file: &Path) -> Self {
@@ -384,9 +397,12 @@ impl PairingStore {
         };
         let raw = match std::fs::read(file) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return store,
             Err(e) => {
-                store.broken = Some(format!("pairing store unreadable: {e}"));
+                // Windows reports a path under a regular file as NotFound, so that alone is not
+                // proof of "no pairings yet".
+                if e.kind() != std::io::ErrorKind::NotFound || !is_absent(file) {
+                    store.broken = Some(format!("pairing store unreadable: {e}"));
+                }
                 return store;
             }
         };
@@ -602,5 +618,21 @@ impl PairingStore {
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
         opts.open(&tmp)?.write_all(text.as_bytes())?;
         std::fs::rename(&tmp, &self.file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The Windows read error for these paths is NotFound; this runs the check on every OS.
+    #[test]
+    fn is_absent_rejects_a_regular_file_ancestor() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(is_absent(&root.join("no-such-dir").join("p.json")));
+        assert!(!is_absent(&root.join("Cargo.toml").join("p.json")));
+        assert!(!is_absent(
+            &root.join("Cargo.toml").join("sub").join("p.json")
+        ));
     }
 }

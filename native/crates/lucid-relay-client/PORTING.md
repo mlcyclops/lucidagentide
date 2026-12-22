@@ -56,6 +56,8 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
 - `relay_auth`: a JWT header or payload that is a JSON array is treated as an empty object (JS arrays pass `typeof ===
   "object"` and none of the claims read exist on them). JWK import follows WebCrypto: `kty` RSA, `alg` RS256 if present,
   `use` sig if present, `key_ops` must allow verify. `Number()` env parsing handles empty, `0x`/`0o`/`0b`, `Infinity`.
+- `store`: a path under a regular file is "unreadable" on every OS. Windows reports it as not found, which
+  `store.ts` there takes for "no pairings yet"; the port fails closed.
 - `store`: files are rewritten in the canonical key order. Save drops unknown top-level fields, which matches the
   TS (it writes only `{pairings}`). Unknown fields on a pairing, on `remote` and on `remote.crl` round-trip (the `extra` maps), written with the known
   fields; the TS keeps its original key order instead. Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns
