@@ -389,10 +389,10 @@ function frameMetrics(ctx, prefix, iv, warm) {
 
 async function phaseViews(ctx) {
   const { o, store } = ctx;
-  restoreTemplate(ctx);
   for (let i = 0; i < total(o); i++) {
     const warm = i < o.warmups;
     log("views launch", i + 1, "of", total(o));
+    restoreTemplate(ctx); // the app persists view state (Visualize view and style); every launch starts from the template
     const tag = "views-" + i;
     const { app, session } = await startApp(ctx, { cold: false, tag, wantDriver: true });
     try {
