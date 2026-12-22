@@ -6,8 +6,8 @@
 //! deletes. Data loads on open and on Refresh; there is no poll.
 
 use std::mem;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::{
     Align, Color32, Context, CornerRadius, Id, Key, Label, Layout, Rect, RichText, Sense, Shape,
@@ -78,6 +78,11 @@ pub struct TimelineDock {
     last_focus: Option<Id>,
     /// Where focus goes back to on close.
     return_focus: Option<Id>,
+    /// The dock window's rect, last draw: Esc with nothing focused closes only while hovered.
+    rect: Option<Rect>,
+    /// Focus rests on the dock itself (the TS `showDock` after Esc leaves the filter): the next
+    /// Esc closes. egui has no focusable window, so this stands in until focus or a click moves.
+    on_dock: bool,
 }
 
 impl Default for TimelineDock {
@@ -99,20 +104,37 @@ impl Default for TimelineDock {
             focus_ids: Vec::new(),
             last_focus: None,
             return_focus: None,
+            rect: None,
+            on_dock: false,
         }
     }
 }
 
-/// The local UTC offset in minutes, read once. std has no zone database, so this asks `date`.
-/// ponytail: on hosts without `date` (Windows) labels fall back to UTC; upgrade: a tz crate.
-static LOCAL_OFFSET_MIN: LazyLock<i32> = LazyLock::new(|| {
-    std::process::Command::new("date")
+/// The cached local offset and when it was read.
+static LOCAL_OFFSET: Mutex<Option<(Instant, i32)>> = Mutex::new(None);
+
+/// How long a read offset is trusted: a DST change shows within the hour.
+const OFFSET_TTL: Duration = Duration::from_secs(3600);
+
+/// The local UTC offset in minutes, re-read at most hourly. std has no zone database, so this
+/// asks `date`. ponytail: on hosts without `date` (Windows) labels fall back to UTC; upgrade:
+/// the shell provides the offset (see PORTING.md, PR 8).
+fn local_offset_min() -> i32 {
+    let mut cached = LOCAL_OFFSET.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((at, off)) = *cached
+        && at.elapsed() < OFFSET_TTL
+    {
+        return off;
+    }
+    let off = std::process::Command::new("date")
         .arg("+%z")
         .output()
         .ok()
         .and_then(|o| parse_offset(String::from_utf8_lossy(&o.stdout).trim()))
-        .unwrap_or(0)
-});
+        .unwrap_or(0);
+    *cached = Some((Instant::now(), off));
+    off
+}
 
 /// "+0530" / "-0500" to minutes.
 fn parse_offset(s: &str) -> Option<i32> {
@@ -156,7 +178,7 @@ impl TimelineDock {
             now_ms: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX)),
-            offset_min: *LOCAL_OFFSET_MIN,
+            offset_min: local_offset_min(),
         })
     }
 
@@ -176,6 +198,8 @@ impl TimelineDock {
         self.open_id = None;
         self.filter.clear();
         self.focus_ids.clear();
+        self.rect = None;
+        self.on_dock = false;
     }
 
     fn refresh(&mut self, ctx: &AreaCtx<'_>) {
@@ -242,17 +266,29 @@ impl TimelineDock {
         }
     }
 
-    /// Esc: from the filter, clears it and leaves the field; from elsewhere in the dock (or with
-    /// nothing focused), closes the dock and hands focus back to the toggle.
+    /// Esc: from the filter, clears it and leaves the field; from elsewhere in the dock, or with
+    /// nothing focused while the pointer is over the dock, closes the dock and hands focus back
+    /// to the toggle. Otherwise the key is left for whoever else wants it (a shell overlay).
     fn escape(&mut self, ectx: &Context, filter_id: Id) {
         let focus = self.last_focus;
-        let ours = focus.is_none_or(|f| f == filter_id || self.focus_ids.contains(&f));
+        let ours = match focus {
+            Some(f) => f == filter_id || self.focus_ids.contains(&f),
+            None => {
+                self.on_dock
+                    || self
+                        .rect
+                        .zip(ectx.pointer_hover_pos())
+                        .is_some_and(|(r, p)| r.contains(p))
+            }
+        };
         if !ours || !ectx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             return;
         }
         if focus == Some(filter_id) {
-            // egui already took focus off the field: it now rests on the dock.
+            // egui clears focus on Esc when the pass begins, so the field is already left and
+            // focus rests on the dock.
             self.filter.clear();
+            self.on_dock = true;
         } else {
             self.close();
             if let Some(id) = self.return_focus {
@@ -276,7 +312,7 @@ impl TimelineDock {
         let (vw, vh) = (screen.width(), screen.height());
         let w = (vw - 24.0).clamp(320.0, 880.0);
         let h = (vh - 140.0).max(360.0);
-        egui::Window::new("Timeline")
+        let shown = egui::Window::new("Timeline")
             .id(Id::unique("chat-timeline-dock"))
             .title_bar(false)
             .collapsible(false)
@@ -287,7 +323,11 @@ impl TimelineDock {
             .default_size(vec2(w, h))
             .min_size(vec2(320.0, 240.0))
             .show(ectx, |ui| self.body(ui, ctx, filter_id));
+        self.rect = shown.map(|r| r.response.rect);
         self.last_focus = ectx.memory(egui::Memory::focused);
+        if self.last_focus.is_some() || ectx.input(|i| i.pointer.any_pressed()) {
+            self.on_dock = false;
+        }
     }
 
     fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, filter_id: Id) {
@@ -622,7 +662,45 @@ fn arrow_walk(ui: &Ui, rows: &[Id]) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_offset;
+    use super::{Id, Key, TimelineDock, parse_offset};
+    use egui::{Context, Event, Modifiers, RawInput, Rect, pos2};
+
+    fn esc_pass(ctx: &Context, dock: &mut TimelineDock, pointer: Option<egui::Pos2>) -> bool {
+        let mut events = vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }];
+        if let Some(p) = pointer {
+            events.insert(0, Event::PointerMoved(p));
+        }
+        ctx.begin_pass(RawInput {
+            events,
+            ..RawInput::default()
+        });
+        dock.escape(ctx, Id::unique("filter"));
+        let left = ctx.input(|i| i.key_pressed(Key::Escape));
+        ctx.end_pass().textures_delta.clear();
+        left
+    }
+
+    #[test]
+    fn esc_unfocused_closes_only_when_hovered() {
+        let ctx = Context::default();
+        let mut dock = TimelineDock {
+            open: true,
+            rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0))),
+            ..TimelineDock::default()
+        };
+        // Pointer elsewhere, nothing focused: the Esc belongs to someone else.
+        assert!(esc_pass(&ctx, &mut dock, Some(pos2(500.0, 500.0))));
+        assert!(dock.open);
+        // Pointer over the dock: Esc is consumed and closes it.
+        assert!(!esc_pass(&ctx, &mut dock, Some(pos2(50.0, 50.0))));
+        assert!(!dock.open);
+    }
 
     #[test]
     fn offsets() {

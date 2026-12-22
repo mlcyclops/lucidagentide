@@ -64,3 +64,10 @@ kept and marked `// Quirk kept:` at the line. The TS HTML builders become plain-
 emulated where the TS output depends on them. `jsnum.rs` copies the private exact `to_fixed`
 and `js_round` from `lucid-ui-kit/src/widgets/format.rs`; kit candidate: make those pub there
 and delete the copy.
+
+## PR 8: timeline dock
+
+Day labels need the local UTC offset. std has no zone database, so `timeline.rs` asks
+`date +%z` and re-reads it at most hourly (a DST change shows within the hour). Hosts without
+`date` (Windows) fall back to UTC. Contract candidate: the shell provides the local offset to
+areas, and the `date` call goes away.
