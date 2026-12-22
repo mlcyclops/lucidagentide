@@ -43,13 +43,21 @@ struct FakeEngine {
     posts: Arc<Mutex<Vec<(String, String)>>>,
     /// Status reads never answer (a hung engine).
     status_hangs: bool,
+    /// A status body other than `POPULATED`.
+    status: Option<String>,
+    /// Status reads asked so far.
+    status_asks: std::sync::atomic::AtomicUsize,
 }
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") if self.status_hangs => return,
-            (Method::Get, "/api/fleet/status") => Some(POPULATED.to_owned()),
+            (Method::Get, "/api/fleet/status") => {
+                self.status_asks
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(self.status.clone().unwrap_or_else(|| POPULATED.to_owned()))
+            }
             (Method::Get, "/api/fleet/boards") => Some(self.boards.clone()),
             (Method::Get, p) if p.starts_with("/api/fleet/transcript") => Some(T_EMPTY.to_owned()),
             (Method::Post, path) if path.starts_with("/api/fleet/boards/") => {
@@ -93,6 +101,8 @@ fn harness_dt(theme_id: &str, size: Vec2, boards: &str, step_dt: f32) -> Harness
             post_reply: Some(boards.to_owned()),
             posts: Arc::default(),
             status_hangs: false,
+            status: None,
+            status_asks: std::sync::atomic::AtomicUsize::new(0),
         },
         requests: Requests::default(),
         toasts: Vec::new(),
@@ -528,4 +538,61 @@ fn fleet_dock_focus_one_folded_headings_sit_in_the_strip() {
     let card = h.get_by_label("Drag to reorder").rect();
     let head = h.get_by_label("Expand core").rect();
     assert!(head.left() > card.left() + 400.0, "{head:?} vs {card:?}");
+}
+
+#[test]
+fn fleet_dock_click_lands_on_the_frame_a_card_resizes() {
+    use std::sync::atomic::Ordering;
+    let mut h = harness("lucid-dark", WIDE, BOARDS_TWO);
+    let asks = |h: &Harness<'_, State>| h.state().engine.status_asks.load(Ordering::Relaxed);
+    // Find a frame a status read lands on; the next lands exactly 10 frames (2.5 s) later.
+    let seen = asks(&h);
+    while asks(&h) == seen {
+        h.step();
+    }
+    let at = h
+        .get_all_by_label("Boards for this agent")
+        .nth(2)
+        .expect("third card")
+        .rect()
+        .center();
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.hover_at(at);
+    for _ in 0..8 {
+        h.step();
+    }
+    h.event(button(true));
+    h.step();
+    // The next read grows the web card (an approval appears), so the cards re-measure on the
+    // frame that carries the release. The control under the pointer must still get the click.
+    let mut st: serde_json::Value = serde_json::from_str(POPULATED).expect("json");
+    st["data"]["lanes"][1]["status"] = "needs-approval".into();
+    st["data"]["lanes"][1]["pendingApproval"] =
+        serde_json::json!({"summary": "Run: npm test", "kind": "bash"});
+    h.state_mut().engine.status = Some(st.to_string());
+    let before = asks(&h);
+    h.event(button(false));
+    h.step();
+    assert_eq!(
+        asks(&h),
+        before + 1,
+        "the status read landed on the release frame"
+    );
+    // The guard itself: the click frame ran one pass, re-measure deferred to a repaint.
+    let out = &h.output().platform_output;
+    assert_eq!(
+        out.num_completed_passes, 1,
+        "{:?}",
+        out.request_discard_reasons
+    );
+    h.run();
+    assert!(
+        h.query_all_by_label_contains("Add to board").count() > 0,
+        "the Boards menu opened"
+    );
 }

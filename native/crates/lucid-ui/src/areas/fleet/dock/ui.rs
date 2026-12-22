@@ -509,11 +509,22 @@ pub(in crate::areas::fleet) fn body(
             });
             if (tallest - target).abs() > 0.5 {
                 ui.ctx().data_mut(|m| m.insert_temp(key, tallest));
-                ui.ctx().request_discard("fleet row height");
+                settle(ui, "fleet row height");
             }
         }
     }
     finish_reorder(ui, d, &rects);
+}
+
+/// Re-runs this frame with a measurement that changed, unless the frame carries a pointer press
+/// or release: egui 0.38 hands input to the first pass only, so a discard there would swallow the
+/// click. Such a frame repaints instead and settles on the next one.
+pub(in crate::areas::fleet) fn settle(ui: &Ui, reason: &'static str) {
+    if ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released()) {
+        ui.ctx().request_repaint();
+    } else {
+        ui.ctx().request_discard(reason);
+    }
 }
 
 /// Free layout: each card at its own size (or the default tile width), wrapped into rows.
