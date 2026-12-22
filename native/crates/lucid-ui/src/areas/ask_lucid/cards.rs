@@ -15,16 +15,13 @@ use egui::{Button, Color32, Frame, Id, Margin, RadioButton, RichText, TextWrapMo
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 use serde_json::{Value as Json, json};
 
+use super::image_card::{
+    ActionImage, IMAGE_MODEL_KEY, ImageCardState, ImageModelOption, ImageModelsView,
+    image_card_state, image_for_action, read_saved_image_model,
+};
 use super::wire::Reply;
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
-/// Where a confirmed edit image card's model choice is remembered (`IMAGE_MODEL_KEY`).
-pub const IMAGE_MODEL_KEY: &str = "lucid.asklucid.imageModel.v1";
-/// The edit image card when no image model is connected (`NO_IMAGE_MODEL_LINE`).
-pub const NO_IMAGE_MODEL_LINE: &str = "No image model is connected. Add an OpenAI, Google Gemini or xAI API key in Settings, Providers.";
-/// The edit image card when the models could not be read (`IMAGE_MODELS_UNREAD_LINE`).
-pub const IMAGE_MODELS_UNREAD_LINE: &str =
-    "LUCID could not check which image models are connected. Try again in a moment.";
 /// The edit image card while the models are read.
 pub const CHECKING_LINE: &str = "Checking which image models are connected";
 /// How long "Copied" or "Not found" stays on a button (s).
@@ -246,144 +243,6 @@ pub fn dropped_line(n: f64) -> String {
     )
 }
 
-/// One image model the engine can edit with (`ImageModelOptionView`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelOption {
-    /// Model id Confirm sends.
-    pub id: String,
-    /// Display name.
-    pub label: String,
-    /// Why it is offered.
-    pub why: String,
-    /// Shown first with "Recommended".
-    pub recommended: bool,
-}
-
-/// What the edit image card offers (`ImageCardState`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum ImageState {
-    /// Confirm cannot run; `settings`: the fix is a key in Settings, Providers.
-    None {
-        /// Why.
-        line: String,
-        /// Offer "Open Settings".
-        settings: bool,
-    },
-    /// Confirm runs with `option`; `others` could be picked instead.
-    Choice {
-        /// The model.
-        option: ModelOption,
-        /// How many others.
-        others: usize,
-    },
-    /// Several models and nothing remembered: the card asks.
-    Ask(Vec<ModelOption>),
-}
-
-/// What the card offers, from `GET /api/image/models`'s data (`imageCardState`). `view` is `None`
-/// when no answer came.
-pub fn image_state(view: Option<&Json>, saved: Option<&str>) -> ImageState {
-    let Some(options) = view.and_then(|v| v.get("options")).and_then(Json::as_array) else {
-        return ImageState::None {
-            line: IMAGE_MODELS_UNREAD_LINE.to_owned(),
-            settings: false,
-        };
-    };
-    if let Some(b) = view.and_then(|v| v.get("blocked")).and_then(Json::as_str)
-        && !b.is_empty()
-    {
-        return ImageState::None {
-            line: b.to_owned(),
-            settings: false,
-        };
-    }
-    let options: Vec<ModelOption> = options
-        .iter()
-        .map(|o| {
-            let s = |k: &str| {
-                o.get(k)
-                    .and_then(Json::as_str)
-                    .unwrap_or_default()
-                    .to_owned()
-            };
-            ModelOption {
-                id: s("id"),
-                label: s("label"),
-                why: s("why"),
-                recommended: o.get("recommended") == Some(&Json::Bool(true)),
-            }
-        })
-        .collect();
-    if options.is_empty() {
-        return ImageState::None {
-            line: NO_IMAGE_MODEL_LINE.to_owned(),
-            settings: true,
-        };
-    }
-    let others = options.len() - 1;
-    if let Some(kept) = saved.and_then(|id| options.iter().find(|o| o.id == id)) {
-        return ImageState::Choice {
-            option: kept.clone(),
-            others,
-        };
-    }
-    if let [only] = options.as_slice() {
-        return ImageState::Choice {
-            option: only.clone(),
-            others: 0,
-        };
-    }
-    ImageState::Ask(options)
-}
-
-/// The image a card names, 1-based among the data URLs of its question, as `(base64, mimeType)`
-/// (`imageForAction`).
-///
-/// # Errors
-/// The card's message when the image is gone or cannot be read.
-pub fn image_for_action(urls: &[String], n: f64) -> Result<(String, String), &'static str> {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        clippy::as_conversions,
-        reason = "checked integral and >= 1"
-    )]
-    let url = (n.fract() == 0.0 && n >= 1.0)
-        .then(|| urls.get(n as usize - 1))
-        .flatten()
-        .filter(|u| !u.is_empty())
-        .ok_or("The image this card names is no longer in the conversation. Attach it again and ask once more.")?;
-    parse_image_data_url(url).ok_or("That image could not be read.")
-}
-
-/// `parseImageDataUrl`: `data:image/(png|jpe?g|webp|gif);base64,<b64>`, case-insensitive.
-fn parse_image_data_url(url: &str) -> Option<(String, String)> {
-    let u = url.trim();
-    let rest = u.get(..5).filter(|p| p.eq_ignore_ascii_case("data:"))?;
-    let rest = &u[rest.len()..];
-    let at = rest.to_ascii_lowercase().find(";base64,")?;
-    let mime = rest[..at].to_ascii_lowercase();
-    let b64 = &rest[at + 8..];
-    let ok_mime = matches!(
-        mime.as_str(),
-        "image/png" | "image/jpg" | "image/jpeg" | "image/webp" | "image/gif"
-    );
-    let ok_b64 = !b64.is_empty()
-        && b64
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='));
-    if !ok_mime || !ok_b64 {
-        return None;
-    }
-    let mime = if mime == "image/jpg" {
-        "image/jpeg".to_owned()
-    } else {
-        mime
-    };
-    Some((b64.to_owned(), mime))
-}
-
 /// The result of a confirmed action (`AskActionResult`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome {
@@ -428,7 +287,9 @@ fn field<'a>(v: Option<&'a Json>, k: &str) -> Option<&'a str> {
     v?.get(k)?.as_str()
 }
 
-/// A fresh queue stage id (`newStageId`: 16 random bytes as hex).
+/// A fresh queue stage id: a dedup key for retries, 32 hex digits from two hashes of an
+/// OS-seeded `RandomState`. Not the 16 crypto-random bytes of `newStageId`; it only has to differ
+/// between stagings.
 fn stage_id() -> String {
     let r = RandomState::new();
     format!("{:016x}{:016x}", r.hash_one(1u8), r.hash_one(2u8))
@@ -528,9 +389,12 @@ fn start(a: &Action, model: Option<&str>, images: &[String], ctx: &AreaCtx<'_>) 
             let Some(model) = model else {
                 return Next::Done(fail("No image model was chosen for this edit."));
             };
-            match image_for_action(images, a.image()) {
-                Err(e) => Next::Done(fail(e)),
-                Ok((data, mime)) => call(
+            match image_for_action(Some(images), a.image()) {
+                ActionImage::Err(e) => Next::Done(fail(e)),
+                ActionImage::Ok {
+                    data,
+                    mime_type: mime,
+                } => call(
                     Step::Edit,
                     "/api/image/edit",
                     json!({"modelId": model, "prompt": a.p("instruction"), "image": {"data": data, "mimeType": mime}}),
@@ -643,7 +507,11 @@ fn advance(a: &Action, step: Step, r: Result<String, EngineError>, ctx: &AreaCtx
         }),
         Step::Edit => Next::Done(match d {
             None => fail("The image could not be edited: the engine did not answer."),
-            Some(_) if !ok => fail(field(d, "error").unwrap_or_default()),
+            // A refusal with no text reads as no answer, never an empty result.
+            Some(_) if !ok => match field(d, "error").filter(|e| !e.is_empty()) {
+                Some(e) => fail(e),
+                None => fail("The image could not be edited: the engine did not answer."),
+            },
             Some(_) => {
                 let path = field(d, "path").unwrap_or_default().to_owned();
                 // ponytail: the Preview area takes no path yet; it opens, and the Ask Lucid tab is ASK-092.
@@ -672,8 +540,8 @@ enum Models {
     Unasked,
     Checking(Slot),
     Ready {
-        state: ImageState,
-        all: Vec<ModelOption>,
+        state: ImageCardState,
+        all: Vec<ImageModelOption>,
         chosen: Option<String>,
         /// The choice came from the chooser, so Confirm remembers it.
         picked: bool,
@@ -701,11 +569,10 @@ struct Card {
     note: Option<String>,
 }
 
-/// The cards and the dropped note under one answer.
+/// The cards under one answer.
 #[derive(Debug)]
 pub struct Cards {
     list: Vec<Card>,
-    dropped: String,
     /// The data URLs of the question these answer, for `edit_image`.
     images: Vec<String>,
 }
@@ -728,12 +595,7 @@ impl Cards {
                 note: None,
             })
             .collect();
-        let dropped = dropped_line(reply.actions_dropped);
-        (!list.is_empty() || !dropped.is_empty()).then_some(Self {
-            list,
-            dropped,
-            images,
-        })
+        (!list.is_empty()).then_some(Self { list, images })
     }
 
     /// Whether a card is waiting on the engine.
@@ -776,9 +638,6 @@ impl Cards {
             }
         }
         self.list.retain(|c| !c.dismissed);
-        if !self.dropped.is_empty() {
-            ui.label(RichText::new(self.dropped.as_str()).small().weak());
-        }
         note
     }
 }
@@ -790,21 +649,17 @@ impl Card {
             _ => None,
         };
         if let Some(r) = checked {
-            let view = data(r);
-            let all = image_state(view.as_ref(), None);
-            let all = match all {
-                ImageState::Ask(o) => o,
-                ImageState::Choice { option, .. } => vec![option],
-                ImageState::None { .. } => Vec::new(),
-            };
-            let state = image_state(view.as_ref(), self.saved.as_deref());
+            let view = data(r).and_then(|v| ImageModelsView::from_json(&v));
+            let state =
+                image_card_state(view.as_ref(), read_saved_image_model(self.saved.as_deref()));
+            let all = view.map(|v| v.options).unwrap_or_default();
             self.models = Models::Ready {
                 chosen: match &state {
-                    ImageState::Choice { option, .. } => Some(option.id.clone()),
-                    ImageState::Ask(o) => o.first().map(|o| o.id.clone()),
-                    ImageState::None { .. } => None,
+                    ImageCardState::Choice { option, .. } => Some(option.id.clone()),
+                    ImageCardState::Ask { options: o } => o.first().map(|o| o.id.clone()),
+                    ImageCardState::None { .. } => None,
                 },
-                picked: matches!(state, ImageState::Ask(_)),
+                picked: matches!(state, ImageCardState::Ask { .. }),
                 state,
                 all,
             };
@@ -922,7 +777,7 @@ impl Card {
         };
         let mut change = false;
         match state {
-            ImageState::None { line, settings } => {
+            ImageCardState::None { line, settings } => {
                 ui.label(RichText::new(line.as_str()).weak());
                 if *settings {
                     let b = ui.add_enabled(!locked, Button::new("Open Settings"));
@@ -937,7 +792,7 @@ impl Card {
                 }
                 return false;
             }
-            ImageState::Choice { option, others } => {
+            ImageCardState::Choice { option, others } => {
                 ui.horizontal(|ui| {
                     tooltip(one_line_label(ui, &format!("Uses {}", option.label)), &option.why);
                     if *others > 0 {
@@ -946,7 +801,7 @@ impl Card {
                     }
                 });
             }
-            ImageState::Ask(options) => {
+            ImageCardState::Ask { options } => {
                 ui.label(
                     RichText::new("Pick the image model for this edit. LUCID remembers your pick.")
                         .weak(),
@@ -971,7 +826,9 @@ impl Card {
         }
         if change {
             // The chooser starts on the current model (after Change).
-            *state = ImageState::Ask(all.clone());
+            *state = ImageCardState::Ask {
+                options: all.clone(),
+            };
             *picked = true;
         }
         chosen.is_some()

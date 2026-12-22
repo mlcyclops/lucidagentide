@@ -14,10 +14,8 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::ask_lucid::AskLucid;
-use lucid_ui::areas::ask_lucid::cards::{
-    self, Action, Cards, ImageState, Kind, NO_IMAGE_MODEL_LINE, Risk, details, dropped_line,
-    image_for_action, image_state,
-};
+use lucid_ui::areas::ask_lucid::cards::{self, Action, Cards, Kind, Risk, details, dropped_line};
+use lucid_ui::areas::ask_lucid::image_card::NO_IMAGE_MODEL_LINE;
 use lucid_ui::areas::ask_lucid::wire::{Reply, parse_answer};
 use lucid_ui::areas::{
     AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
@@ -219,69 +217,6 @@ fn labels_details_and_notes_match_ts() {
     }
     for c in g["dropped"].as_array().expect("dropped") {
         assert_eq!(dropped_line(c["n"].as_f64().expect("n")), c["line"]);
-    }
-    assert_eq!(NO_IMAGE_MODEL_LINE, g["no_model_line"]);
-    assert_eq!(cards::IMAGE_MODELS_UNREAD_LINE, g["unread_line"]);
-}
-
-#[test]
-fn image_card_states_match_ts() {
-    let g = golden();
-    for c in g["image_states"].as_array().expect("states") {
-        let got = image_state(
-            c["view"].as_object().map(|_| &c["view"]),
-            c["saved"].as_str(),
-        );
-        let want = &c["state"];
-        match got {
-            ImageState::None { line, settings } => {
-                assert_eq!(
-                    (want["kind"].as_str(), line.as_str(), settings),
-                    (
-                        Some("none"),
-                        want["line"].as_str().expect("line"),
-                        want["settings"] == true
-                    )
-                );
-            }
-            ImageState::Choice { option, others } => {
-                assert_eq!(want["kind"], "choice");
-                assert_eq!(option.id, want["option"]["id"].as_str().expect("id"));
-                assert_eq!(u64::try_from(others).ok(), want["others"].as_u64());
-            }
-            ImageState::Ask(o) => {
-                assert_eq!(want["kind"], "ask");
-                let ids: Vec<&str> = o.iter().map(|o| o.id.as_str()).collect();
-                let want_ids: Vec<&str> = want["options"]
-                    .as_array()
-                    .expect("o")
-                    .iter()
-                    .filter_map(|o| o["id"].as_str())
-                    .collect();
-                assert_eq!(ids, want_ids);
-            }
-            _ => unreachable!(),
-        }
-    }
-    for c in g["image_for_action"].as_array().expect("ifa") {
-        let urls: Vec<String> = c["urls"]
-            .as_array()
-            .expect("urls")
-            .iter()
-            .filter_map(|u| u.as_str().map(str::to_owned))
-            .collect();
-        let got = image_for_action(&urls, c["n"].as_f64().expect("n"));
-        let o = &c["out"];
-        match got {
-            Ok((data, mime)) => assert_eq!(
-                (data.as_str(), mime.as_str()),
-                (
-                    o["data"].as_str().expect("d"),
-                    o["mimeType"].as_str().expect("m")
-                )
-            ),
-            Err(e) => assert_eq!(e, o["error"]),
-        }
     }
 }
 

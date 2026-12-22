@@ -230,6 +230,10 @@ Golden: `native/fixtures/lucid-ui/ask_lucid/cards_gen.ts` runs the real `answerA
 | ASK-094 | done | `cards_show_and_nothing_runs_until_confirm`, `labels_details_and_notes_match_ts` |
 | ASK-095 | done | `actions_only_reply_prompt_and_settings` (the engine writes the text; shown as the answer) |
 
+- `add_orbit_task` posts the action's params whole to `/api/fleet/goal/task`, as `bridge.fleetTaskAdd(a.params)` does
+  (app.ts:5938); the engine re-validates them.
+- The image card's pure rules (model state, remembered id shape, data URL parsing) are `image_card.rs`'s; `cards.rs`
+  only draws them.
 - quirk: a task that failed with no `error` reads "the engine did not answer", as `t && !t.ok ? t.error : undefined` does.
 - Queue calls are single attempts; the bridge retries `/api/fleet/queue` with growing timeouts (`STAGE_ATTEMPT_MS`)
   under one stage id. The Engine trait has no timeout yet.

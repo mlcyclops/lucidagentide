@@ -17,7 +17,7 @@ use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
 use super::attach::{self, Attach, Sent};
-use super::cards::Cards;
+use super::cards::{self, Cards};
 use super::recs::{Asked, Picked, Recs, WelcomeItem, welcome_items};
 use super::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Role, Turn, bare_model,
@@ -266,6 +266,11 @@ impl AskLucid {
                     if !note.is_empty() {
                         self.log.push(Entry::Note(note.to_owned()));
                     }
+                }
+                // After the picture and images notes, as the TS appends it.
+                let dropped = cards::dropped_line(r.actions_dropped);
+                if !dropped.is_empty() {
+                    self.log.push(Entry::Note(dropped));
                 }
                 self.recs.answered(&r.followups);
                 self.status = Status::Done(now);

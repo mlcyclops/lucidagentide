@@ -3,14 +3,13 @@
 //
 // Golden fixtures for the Rust Ask Lucid action cards (native/crates/lucid-ui/src/areas/ask_lucid/cards.rs).
 // Reply bodies come from the real `answerAskLucid` (desktop/ask_lucid_service.ts) inside the real `ndjsonStream`;
-// labels, detail rows, the dropped note and the image card states from the pure modules the renderer bundles.
+// labels, detail rows and the dropped note from the pure modules the renderer bundles.
 // Run from the repo root: bun native/fixtures/lucid-ui/ask_lucid/cards_gen.ts > native/fixtures/lucid-ui/ask_lucid/cards_golden.json
 
 import { answerAskLucid, type AskDeps } from "../../../../desktop/ask_lucid_service.ts";
 import { ndjsonStream } from "../../../../desktop/chat_stream.ts";
 import { ASK_KIND_LABEL, ASK_RISK_LABEL, actionDetails, type AskAction } from "../../../../desktop/ask_lucid_actions.ts";
 import { droppedLine } from "../../../../desktop/renderer/ask_lucid_panel.ts";
-import { imageCardState, imageForAction, NO_IMAGE_MODEL_LINE, IMAGE_MODELS_UNREAD_LINE } from "../../../../desktop/renderer/ask_image_card.ts";
 
 const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
@@ -61,21 +60,4 @@ out.details = actions.map((a) => ({ action: a, rows: actionDetails(a) }));
 out.kind_labels = ASK_KIND_LABEL;
 out.risk_labels = ASK_RISK_LABEL;
 out.dropped = [0, 1, 2, 5].map((n) => ({ n, line: droppedLine(n) }));
-const opt = (id: string, recommended: boolean) => ({ id, label: `Model ${id}`, provider: "openai", why: `Why ${id}`, recommended });
-out.image_states = [
-  { view: null, saved: null },
-  { view: { options: [], blocked: "CUI lockdown is on, so images cannot be sent to a cloud image model." }, saved: null },
-  { view: { options: [] }, saved: null },
-  { view: { options: [opt("a", true)] }, saved: null },
-  { view: { options: [opt("a", true), opt("b", false)] }, saved: "b" },
-  { view: { options: [opt("a", true), opt("b", false)] }, saved: "gone" },
-].map((c) => ({ ...c, state: imageCardState(c.view as never, c.saved) }));
-out.no_model_line = NO_IMAGE_MODEL_LINE;
-out.unread_line = IMAGE_MODELS_UNREAD_LINE;
-out.image_for_action = [
-  { urls: [PNG], n: 1 },
-  { urls: [PNG], n: 2 },
-  { urls: ["data:image/JPG;base64,AAAA"], n: 1 },
-  { urls: ["not a url"], n: 1 },
-].map((c) => ({ ...c, out: imageForAction(c.urls, c.n) }));
 console.log(JSON.stringify(out, null, 2));
