@@ -1,0 +1,223 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+// Native (Linux) parity backend: own Xvfb + session bus + AT-SPI bus, targets by AT-SPI role+name, input by xdotool,
+// live x11grab recording at fps. Never reads target.selector. Not frame-stepped.
+import { spawn, execFile } from "node:child_process";
+import { existsSync, mkdirSync, openSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { createAtspi, startSession } from "./atspi.mjs";
+import { runStep } from "./driver.mjs";
+
+const exec = promisify(execFile);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const SLOT = path.join(os.homedir(), ".agents/skills/record-review-fix/scripts/record-slot.mjs");
+
+const KEYMAP = { control: "ctrl", ctrl: "ctrl", escape: "Escape", esc: "Escape", enter: "Return", return: "Return", meta: "super", cmd: "super", command: "super", arrowup: "Up", arrowdown: "Down", arrowleft: "Left", arrowright: "Right", backspace: "BackSpace", delete: "Delete", tab: "Tab", space: "space", alt: "alt", shift: "shift", home: "Home", end: "End", pageup: "Page_Up", pagedown: "Page_Down" };
+export function xdoKeys(keys) {
+  return String(keys).split("+").map((k) => KEYMAP[k.toLowerCase()] ?? (k.length === 1 ? k.toLowerCase() : k)).join("+");
+}
+
+export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
+  let ctx, xvfb, sess, at, app, display, win = null, recordingEnv;
+  const log = (m) => ctx?.log?.(`[native] ${m}`);
+  const xdo = (args) => exec("xdotool", args, { env: recordingEnv });
+
+  async function startXvfb() {
+    for (let n = 90; n < 190; n++) {
+      if (existsSync(`/tmp/.X11-unix/X${n}`) || existsSync(`/tmp/.X${n}-lock`)) continue;
+      const x = spawn("Xvfb", [`:${n}`, "-screen", "0", `${ctx.width}x${ctx.height}x24`, "-nolisten", "tcp"], { stdio: "ignore" });
+      let dead = false; x.once("exit", () => { dead = true; });
+      for (let i = 0; i < 50 && !dead && !existsSync(`/tmp/.X11-unix/X${n}`); i++) await sleep(100);
+      if (dead || !existsSync(`/tmp/.X11-unix/X${n}`)) { try { x.kill(); } catch {} continue; }
+      await sleep(300); // a concurrent run on the same N makes ours exit while the other run socket still exists
+      if (dead) continue;
+      xvfb = x; display = `:${n}`; return;
+    }
+    throw new Error("no free X display in :90-:189");
+  }
+
+  async function killApp() {
+    if (!app) return;
+    try { process.kill(-app.pid, "SIGTERM"); } catch {}
+    await sleep(300);
+    try { process.kill(-app.pid, "SIGKILL"); } catch {}
+    app = null; win = null;
+  }
+
+  async function findWindow(timeoutMs = 20000) {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      try {
+        const { stdout } = await xdo(["search", "--onlyvisible", "--pid", String(app.pid)]);
+        const id = stdout.trim().split("\n").filter(Boolean).pop();
+        if (id) return id;
+      } catch {}
+      // some apps spawn children: fall back to any visible top-level window
+      try {
+        const { stdout } = await xdo(["search", "--onlyvisible", "--name", "."]);
+        const id = stdout.trim().split("\n").filter(Boolean).pop();
+        if (id) return id;
+      } catch {}
+      await sleep(250);
+    }
+    throw new Error("app window did not appear");
+  }
+
+  async function launch() {
+    await killApp();
+    const logFd = openSync(path.join(ctx.workDir, "app.log"), "a");
+    const e = { ...sess.env, DISPLAY: display, GDK_BACKEND: "x11", GSK_RENDERER: "cairo", ...(ctx.engineUrl ? { LUCID_ENGINE_URL: ctx.engineUrl } : {}), ...extraEnv, ...(ctx.env ?? {}) };
+    app = spawn("sh", ["-c", `exec ${cmd}`], { env: e, detached: true, stdio: ["ignore", logFd, logFd] });
+    app.once("exit", () => { app = null; });
+    win = await findWindow();
+    await xdo(["windowmove", win, "0", "0"]);
+    await xdo(["windowsize", win, String(ctx.width), String(ctx.height)]);
+    await xdo(["windowfocus", win]).catch(() => {});
+    await sleep(600);
+  }
+
+  async function postHook(step) {
+    if (!hookUrl) return false;
+    try {
+      const r = await fetch(hookUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ step }) });
+      return r.status === 200;
+    } catch { return false; }
+  }
+
+  async function locate(target) {
+    const n = await at.find(target);
+    if (!n) return null;
+    return n;
+  }
+  async function origin() {
+    // window-relative -> screen: window is moved to 0,0 but read it so it stays correct if the app repositions.
+    try {
+      const { stdout } = await xdo(["getwindowgeometry", "--shell", win]);
+      const m = Object.fromEntries(stdout.trim().split("\n").map((l) => l.split("=")));
+      return { x: +m.X || 0, y: +m.Y || 0 };
+    } catch { return { x: 0, y: 0 }; }
+  }
+  // GTK4 (4.2) reports (0,0) screen extents and parent-relative window extents that miss layout padding, so its
+  // rects are approximate (n.trusted false): click and focus then go through AT-SPI actions instead of pointer input.
+  async function rectOf(target) {
+    const n = await locate(target);
+    return n?.rect ? nodeRect(n) : null;
+  }
+  async function nodeRect(n) {
+    if (n.trusted) return { ...n.rect }; // real screen extents
+    const o = await origin();
+    // GTK4 4.2 omits layout padding and CSD margins: real box is off by 20-45 px, not derivable from AT-SPI
+    return { x: n.rect.x + o.x, y: n.rect.y + o.y, w: n.rect.w, h: n.rect.h, approximate: true };
+  }
+  async function mustNode(target, timeoutS = 10) {
+    const end = Date.now() + timeoutS * 1000;
+    for (;;) {
+      const n = await locate(target);
+      if (n) return n;
+      if (Date.now() > end) throw new Error(`target not found: ${target.role} "${target.name}"`);
+      await sleep(250);
+    }
+  }
+  const center = (r) => [Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2)].map(String);
+
+  // Stage methods take no step flags: runStep in driver.mjs handles `optional`, on camera and in setup.
+  const stage = {
+    async navigate(to) {
+      if (await postHook({ do: "navigate", to })) return;
+      throw new Error(`navigate unsupported on native until the Rust app defines routes (to=${to})`);
+    },
+    async click(target) {
+      if (await postHook({ do: "click", target })) return;
+      const n = await mustNode(target);
+      if (!n.trusted) {
+        const actionable = n.role.includes("button") || n.role.includes("item") || (n.role.includes("box") && n.role !== "text box");
+        await (actionable ? at.doAction(n.ref) : at.grabFocus(n.ref));
+        await sleep(100);
+        return;
+      }
+      const [x, y] = center(await nodeRect(n));
+      await xdo(["mousemove", x, y]); await sleep(80); await xdo(["click", "1"]);
+    },
+    async hover(target) {
+      if (await postHook({ do: "hover", target })) return;
+      const [x, y] = center(await nodeRect(await mustNode(target)));
+      await xdo(["mousemove", x, y]);
+    },
+    async type(target, text) {
+      if (await postHook({ do: "type", target, text })) return;
+      const n = await mustNode(target);
+      if (n.trusted) await stage.click(target); else await at.grabFocus(n.ref);
+      await sleep(150);
+      await xdo(["type", "--delay", "60", "--", text]);
+    },
+    async key(keys) {
+      if (await postHook({ do: "key", keys })) return;
+      await xdo(["key", "--delay", "60", "--", xdoKeys(keys)]);
+    },
+    async waitFor(target, state = "visible", timeoutS = 10) {
+      if (await postHook({ do: "wait_for", target, state, timeout_s: timeoutS })) return;
+      const end = Date.now() + timeoutS * 1000;
+      for (;;) {
+        const n = await locate(target).catch(() => null);
+        if (state === "gone" ? !n : n) return;
+        if (Date.now() > end) throw new Error(`wait_for ${state} timed out: ${target.role} "${target.name}"`);
+        await sleep(250);
+      }
+    },
+    async settle(seconds) { await sleep(seconds * 1000); },
+    rect: rectOf,
+    async still(outPng) {
+      await exec("ffmpeg", ["-y", "-loglevel", "error", "-f", "x11grab", "-video_size", `${ctx.width}x${ctx.height}`, "-i", `${display}.0`, "-frames:v", "1", outPng]);
+    },
+  };
+
+  return {
+    name: "native",
+    frameStepped: false,
+    async open(c) {
+      ctx = { cmd, ...c }; cmd = cmd ?? c.cmd;
+      if (!cmd) throw new Error("native backend needs a command");
+      mkdirSync(ctx.workDir, { recursive: true });
+      await startXvfb();
+      sess = await startSession(path.join(ctx.workDir, "native"), display);
+      recordingEnv = { ...process.env, DISPLAY: display };
+      at = createAtspi(sess.a11y);
+      log(`display ${display}`);
+    },
+    async reset(entry) {
+      if (entry?.skip?.native) throw new Error(`skipped on native: ${entry.skip.native}`);
+      await launch();
+    },
+    async runSetup(steps = []) { for (const s of steps) await runStep(stage, s); },
+    async record(outMp4, opts = {}, script) {
+      const fps = opts.fps ?? ctx.fps ?? 30;
+      const { acquire, release } = await import(SLOT);
+      const slot = await acquire({ label: "parity native capture" });
+      let ff;
+      try {
+        mkdirSync(path.dirname(outMp4), { recursive: true });
+        ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "x11grab", "-framerate", String(fps), "-video_size", `${ctx.width}x${ctx.height}`, "-i", `${display}.0`,
+          "-vf", "format=yuv420p", "-r", String(fps), "-fps_mode", "cfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", outMp4], { stdio: ["pipe", "ignore", "pipe"] });
+        let err = ""; ff.stderr.on("data", (d) => { err += d; });
+        const done = new Promise((res) => ff.once("exit", res));
+        await sleep(500);
+        const t0 = Date.now();
+        try { await script(stage); await sleep(400); }
+        finally { ff.stdin.write("q"); ff.stdin.end(); const code = await done; if (code !== 0) throw new Error(`ffmpeg exited ${code}: ${err.slice(-300)}`); }
+        const seconds = (Date.now() - t0) / 1000;
+        const { stdout } = await exec("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", outMp4]);
+        const frames = parseInt(stdout, 10);
+        return { frames, fps, seconds: frames / fps, frameStepped: false };
+      } finally { if (ff?.exitCode === null) ff.kill("SIGKILL"); release(slot); }
+    },
+    get __at() { return at; },
+    async dumpTree() { return at.dump(); },
+    async close() {
+      await killApp();
+      sess?.stop();
+      try { xvfb?.kill("SIGTERM"); } catch {}
+    },
+  };
+}

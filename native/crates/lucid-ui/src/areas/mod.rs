@@ -8,8 +8,8 @@
 //! owns `areas/<module>/` and replaces that module's `area()` constructor; it never edits this
 //! file. There is no plugin system and no dynamic registration: [`create`] is a plain match.
 //!
-//! `ide` is declared by its own branch (PR #931), which adds `pub mod ide;` here. Until then
-//! [`create`] shows [`NotPorted`] for [`AreaId::Ide`].
+//! `ide` is the rejected editor spike of PR #931, built only with the `ide-spike` feature.
+//! [`create`] shows [`NotPorted`] for [`AreaId::Ide`] in every build.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -23,6 +23,8 @@ pub mod chat;
 pub mod creator;
 pub mod design;
 pub mod fleet;
+#[cfg(feature = "ide-spike")]
+pub mod ide;
 pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;
@@ -397,7 +399,7 @@ pub enum Method {
 }
 
 /// One call to the engine's local API.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct EngineCall {
     /// Method.
@@ -406,6 +408,18 @@ pub struct EngineCall {
     pub path: String,
     /// JSON body, if any.
     pub body: Option<String>,
+}
+
+/// Prints the method, path and body length, never the body: vault and provider areas send
+/// passphrases and API keys through it, and a derived `Debug` would print them into any log.
+impl fmt::Debug for EngineCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EngineCall")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("body_len", &self.body.as_deref().map(str::len))
+            .finish()
+    }
 }
 
 impl EngineCall {
