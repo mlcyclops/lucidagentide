@@ -2051,7 +2051,9 @@ dependencies = [
 name = "lucid-attach"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "lucid-base",
+ "serde_json",
 ]
 
 [[package]]
@@ -2109,6 +2111,9 @@ version = "0.1.0"
 dependencies = [
  "lucid-base",
  "lucid-policy",
+ "regex",
+ "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -2143,13 +2148,7 @@ dependencies = [
 name = "lucid-session"
 version = "0.1.0"
 dependencies = [
- "lucid-attach",
- "lucid-base",
- "lucid-models",
- "lucid-policy",
- "lucid-skills",
- "lucid-vault",
- "lucid-workspace",
+ "serde_json",
 ]
 
 [[package]]
@@ -3183,6 +3182,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "regex"
+version = "1.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9807af0e638c12e753aa1b4e601791bf2a8f71274023c8bbeec12fc149950857"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]
