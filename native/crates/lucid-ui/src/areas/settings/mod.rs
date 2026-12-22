@@ -20,10 +20,6 @@ use super::{Area, AreaCtx, AreaId};
 mod card;
 pub use card::{DrawnCard, drawn_cards};
 mod cards;
-#[expect(
-    dead_code,
-    reason = "the card contract lands before the cards that use it"
-)]
 mod fetch;
 pub mod nav;
 

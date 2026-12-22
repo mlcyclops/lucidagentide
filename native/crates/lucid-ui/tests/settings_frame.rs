@@ -209,10 +209,13 @@ fn search_lists_hits_and_enter_jumps_to_the_first() {
     h.run();
     // Title matches first: "Vault destinations (Enterprise)" before "Credential vault".
     assert!(
-        h.query_by_label_contains("Vault destinations (Enterprise)")
+        h.query_by_label_contains("Vault destinations (Enterprise)  \u{b7}")
             .is_some()
     );
-    assert!(h.query_by_label_contains("Credential vault").is_some());
+    assert!(
+        h.query_by_label_contains("Credential vault  \u{b7}")
+            .is_some()
+    );
     h.key_press(egui::Key::Enter);
     h.run();
     h.run();
@@ -287,7 +290,10 @@ fn in_the_shell_esc_clears_the_search_before_closing() {
     h.run();
     h.get_by_label("Search settings").type_text("vault");
     h.run();
-    assert!(h.query_by_label_contains("Credential vault").is_some());
+    assert!(
+        h.query_by_label_contains("Credential vault  \u{b7}")
+            .is_some()
+    );
     h.key_press(egui::Key::Escape);
     h.run();
     assert_eq!(
@@ -296,7 +302,8 @@ fn in_the_shell_esc_clears_the_search_before_closing() {
         "first Esc only clears"
     );
     assert!(
-        h.query_by_label_contains("Credential vault").is_none(),
+        h.query_by_label_contains("Credential vault  \u{b7}")
+            .is_none(),
         "search is cleared"
     );
     h.key_press(egui::Key::Escape);
@@ -319,7 +326,7 @@ fn in_the_shell_esc_outside_the_search_box_closes_even_with_text() {
     h.get_by_label("Search settings").type_text("vault");
     h.run();
     // Focus leaves the box (a search hit takes it), as Tab would.
-    h.get_by_label_contains("Credential vault").focus();
+    h.get_by_label_contains("Credential vault  \u{b7}").focus();
     h.run();
     h.key_press(egui::Key::Escape);
     h.run();
