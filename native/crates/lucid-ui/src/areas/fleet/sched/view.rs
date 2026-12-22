@@ -153,7 +153,9 @@ fn body(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &mut JobsSheet) {
         None => {}
     }
     ui.separator();
-    form(ui, ctx, p, s, now);
+    // Each opened form gets its own ids, so egui's per-id undo never carries one job's text into another.
+    let form_id = ("job-form", s.form_gen);
+    ui.push_id(form_id, |ui| form(ui, ctx, p, s, now));
 }
 
 fn wake(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &JobsSheet) {
@@ -338,9 +340,9 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &mut JobsSheet, now: i64
             r.request_focus();
             r.scroll_to_me(Some(egui::Align::Center));
         }
-        if s.form.name.chars().count() > 80 {
-            s.form.name = s.form.name.chars().take(80).collect();
-        }
+        // The engine cuts names at 80 UTF-16 units; cutting by whole chars here keeps an
+        // emoji from being split into a lone surrogate.
+        super::model::cap_name(&mut s.form.name);
         r.on_hover_text("Nightly ticket triage");
     });
     field(ui, p, "Agent", |ui| {
@@ -514,8 +516,9 @@ fn agent_pick(ui: &mut Ui, s: &mut JobsSheet, editing: Option<&Job>, w: f32) {
             ),
         ));
     }
-    // A select shows its first option when nothing matches.
-    if !opts.iter().any(|o| o.0 == s.form.target_lane_id)
+    // A select shows its first option, but only while nothing was chosen: a chosen agent that
+    // left a refreshed list is never swapped for another one; the user picks again.
+    if s.form.target_lane_id.is_empty()
         && let Some(first) = opts.first()
     {
         s.form.target_lane_id.clone_from(&first.0);
@@ -524,7 +527,13 @@ fn agent_pick(ui: &mut Ui, s: &mut JobsSheet, editing: Option<&Job>, w: f32) {
         .iter()
         .find(|o| o.0 == s.form.target_lane_id)
         .map_or_else(
-            || "no agents yet (spawn one in Fleet)".to_owned(),
+            || {
+                if opts.is_empty() {
+                    "no agents yet (spawn one in Fleet)".to_owned()
+                } else {
+                    "Pick an agent".to_owned()
+                }
+            },
             |o| o.1.clone(),
         );
     let r = ComboBox::from_id_salt("job-target")
