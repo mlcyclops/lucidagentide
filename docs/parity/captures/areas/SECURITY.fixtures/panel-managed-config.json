@@ -13,8 +13,8 @@
   "models": { "lock": true },
   "collab": { "allowServe": false },
   "mcpCatalog": [
-    { "id": "acme-docs", "name": "Acme Docs", "vendor": "Acme Federal", "category": "saas", "url": "https://mcp.acme.example/mcp", "auth": "oauth", "docsUrl": "https://docs.acme.example/mcp", "verifiedOn": "2026-12-01", "note": "Internal engineering docs, approved by Acme IT." },
-    { "id": "acme-tickets", "name": "Acme Tickets", "vendor": "Acme Federal", "category": "saas", "url": "https://tickets.acme.example/mcp", "auth": "token", "docsUrl": "https://docs.acme.example/tickets", "verifiedOn": "2026-12-01" }
+    { "id": "acme-docs", "name": "Acme Docs", "vendor": "Acme Federal", "category": "saas", "url": "https://mcp.acme.example/mcp", "auth": "oauth", "docsUrl": "https://mcp.acme.example/docs", "verifiedOn": "2026-12-01", "note": "Internal engineering docs, approved by Acme IT." },
+    { "id": "acme-tickets", "name": "Acme Tickets", "vendor": "Acme Federal", "category": "saas", "url": "https://tickets.acme.example/mcp", "auth": "token", "docsUrl": "https://tickets.acme.example/docs", "verifiedOn": "2026-12-01" }
   ],
   "browserRelay": "off",
   "jobs": { "allowExternalWake": false },
