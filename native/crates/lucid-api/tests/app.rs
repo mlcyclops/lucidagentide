@@ -274,13 +274,14 @@ async fn guides_and_arcade_games_map_ids_to_paths() {
 async fn intel_news_decodes_items_with_unknown_age() {
     let s = Server::start(|_| {
         Reply::Json(200, json!({ "ok": true, "data": {
-            "items": [{ "title": "A headline here", "source": "Defense One", "host": "defenseone.com", "ageMin": null }],
+            "items": [{ "title": "A headline here", "source": "Defense One", "host": "defenseone.com", "ageMin": null }, { "title": "B", "source": "S", "host": "h", "ageMin": 12 }],
             "fetchedAt": 5, "stale": false
         } }))
     })
     .await;
     let news = client(&s).intel_news().await.expect("news");
     assert_eq!(news.items[0].age_min, None);
+    assert_eq!(news.items[1].age_min, Some(12.0));
     assert!(!news.stale);
 }
 

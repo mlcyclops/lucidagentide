@@ -367,6 +367,7 @@ pub struct CodeActivity {
 
 /// One intel news item (`IntelNewsItemView`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct IntelNewsItem {
     /// Headline.
