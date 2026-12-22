@@ -1,5 +1,6 @@
 [package]
 name = "lucid-ui"
+description = "LUCID's window chrome and one module per feature area of the UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +14,9 @@ lucid-webview.workspace = true
 lucid-audio.workspace = true
 lucid-scene.workspace = true
 egui.workspace = true
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 syntect = { workspace = true, optional = true }
 two-face = { workspace = true, optional = true }
 
@@ -22,6 +26,7 @@ two-face = { workspace = true, optional = true }
 ide-spike = ["dep:syntect", "dep:two-face"]
 
 [dev-dependencies]
+lucid-ui-kit = { workspace = true, features = ["kittest"] }
 egui_kittest.workspace = true
 
 [lints]

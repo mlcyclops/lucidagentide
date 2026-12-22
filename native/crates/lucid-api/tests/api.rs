@@ -29,10 +29,13 @@ fn client(s: &Server) -> Client {
     Client::new(s.port, TOKEN).expect("client")
 }
 
+/// Long enough for a loaded CI runner to answer a loopback POST; 300 ms was not (Windows and macOS failures).
+const DEADLINE: Duration = Duration::from_secs(2);
+
 fn fast<'a>() -> StreamOptions<'a> {
     StreamOptions::new()
         .reattach_delay(Duration::from_millis(10))
-        .connection_timeout(Duration::from_millis(300))
+        .connection_timeout(DEADLINE)
 }
 
 async fn run(
@@ -324,7 +327,8 @@ async fn a_stalled_reader_is_reattached_with_the_latest_turn_body() {
 #[tokio::test]
 async fn pings_keep_a_long_healthy_tool_alive_past_the_idle_deadline() {
     let mut steps = Vec::new();
-    for _ in 0..8 {
+    // 2.5 s of pings, longer than the deadline.
+    for _ in 0..25 {
         steps.push(Step::Sleep(100));
         steps.push(line(json!({ "type": "ping" })));
     }
@@ -348,8 +352,8 @@ async fn malformed_traffic_does_not_postpone_recovery() {
     let s = Server::start(|r| match r.path.as_str() {
         "/chat" => {
             let mut steps = Vec::new();
-            // Junk every 100 ms for 2 s against a 300 ms deadline: a reader that let junk reset it would not recover in time.
-            for _ in 0..20 {
+            // Junk every 100 ms for 10 s against the 2 s deadline: a reader that let junk reset it would not recover in time.
+            for _ in 0..100 {
                 steps.push(Step::Sleep(100));
                 steps.push(Step::Raw("{not json\n[1,2]\n{\"type\":5}\n".to_owned()));
             }
@@ -369,7 +373,7 @@ async fn malformed_traffic_does_not_postpone_recovery() {
     .await;
     assert_eq!(events.last(), Some(&ChatEvent::done(Some("recovered"))));
     assert!(
-        started.elapsed() < Duration::from_millis(1500),
+        started.elapsed() < Duration::from_secs(8),
         "{:?}",
         started.elapsed()
     );
@@ -640,6 +644,18 @@ async fn chat_sends_a_request_id_attaches_by_it_and_cancels_the_adopted_turn() {
         Chat::new(client(&s)).attach(None, |_| {}).await,
         Err(ApiError::NoTurnIdentity)
     ));
+}
+
+/// The guard against sending an unknown value must not refuse a user who types its escaped form.
+#[tokio::test]
+async fn a_prompt_may_contain_the_text_of_the_unknown_marker() {
+    let s = Server::start(|_| Reply::Stream(vec![line(json!({ "type": "done" }))])).await;
+    let text = r"why is it \u0000unknown here?";
+    Chat::new(client(&s))
+        .send_prompt(&SendPrompt::new(text), |_| {})
+        .await
+        .expect("sent");
+    assert_eq!(s.bodies("/api/chat")[0]["text"], text);
 }
 
 #[tokio::test]
