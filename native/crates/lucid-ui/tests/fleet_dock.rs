@@ -27,6 +27,12 @@ const FOCUS: &str = include_str!("../../../fixtures/lucid-ui/fleet/dock/boards_f
 const FREE: &str = include_str!("../../../fixtures/lucid-ui/fleet/dock/boards_free.json");
 const THREE: &str = include_str!("../../../fixtures/lucid-ui/fleet/dock/boards_three.json");
 const GONE: &str = include_str!("../../../fixtures/lucid-ui/fleet/dock/boards_gone.json");
+const T_EMPTY: &str = include_str!("../../../fixtures/lucid-ui/fleet/lane/transcript_empty.json");
+
+/// A fixed wall clock (epoch ms), so the quiet chip and other ages stay put.
+fn clock() -> f64 {
+    1_766_300_430_000.0
+}
 
 /// Answers each GET from a fixed table and each POST with `post_reply` (`None` refuses), and
 /// records every POST.
@@ -42,6 +48,7 @@ impl Engine for FakeEngine {
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") => Some(POPULATED.to_owned()),
             (Method::Get, "/api/fleet/boards") => Some(self.boards.clone()),
+            (Method::Get, p) if p.starts_with("/api/fleet/transcript") => Some(T_EMPTY.to_owned()),
             (Method::Post, path) if path.starts_with("/api/fleet/boards/") => {
                 let body = call.body.clone().unwrap_or_default();
                 self.posts
@@ -77,7 +84,7 @@ fn harness(theme_id: &str, size: Vec2, boards: &str) -> Harness<'static, State> 
 fn harness_dt(theme_id: &str, size: Vec2, boards: &str, step_dt: f32) -> Harness<'static, State> {
     let palette = theme::palette(theme_id).expect("theme");
     let state = State {
-        area: fleet::area(),
+        area: fleet::area_at(clock),
         engine: FakeEngine {
             boards: boards.to_owned(),
             post_reply: Some(boards.to_owned()),
@@ -90,6 +97,8 @@ fn harness_dt(theme_id: &str, size: Vec2, boards: &str, step_dt: f32) -> Harness
     };
     let mut h = Harness::builder()
         .with_size(size)
+        // A board switch re-measures its rows and fitted cards a pass each.
+        .with_max_steps(8)
         .with_step_dt(step_dt)
         .build_ui_state(
             |ui, s: &mut State| {

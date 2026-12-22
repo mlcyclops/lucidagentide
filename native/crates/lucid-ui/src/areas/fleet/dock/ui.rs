@@ -17,6 +17,7 @@ use super::layout::{
 };
 use super::{Action, After, BOARD_AGENTS_MAX, BOARDS_MAX, Dock, Drag, Menu, Rename, jump_next};
 use crate::areas::fleet::Fleet;
+use crate::areas::fleet::actions;
 use crate::areas::fleet::model::boards::{
     BOARD_LAYOUTS, BOARD_NAME_MAX, BoardLayout, EVERYTHING, LayoutState, LiveAgent,
     board_has_needs, board_layout_of, board_name_problem, find_board,
@@ -25,8 +26,13 @@ use crate::areas::fleet::model::groups::{
     assign_lane, create_group, group_sections, remove_group, toggle_collapsed,
 };
 use crate::areas::fleet::status::{RollupLane, lane_rollup};
-use crate::areas::fleet::view::{card, lane_colors};
+use crate::areas::fleet::view::lane_colors;
 use crate::areas::fleet::wire::Lane;
+
+/// Draws one lane card at a size (and whether a preset fixed it), padded so its compose bar sits a target below its top, with the
+/// dock's chips beside the status; returns the natural height above the compose bar.
+pub(in crate::areas::fleet) type Paint<'a> =
+    dyn FnMut(&mut Ui, &Lane, (f32, f32, bool), f32, &mut dyn FnMut(&mut Ui)) -> f32 + 'a;
 
 /// `.fleet-board-tab`: `max-width: 180px`.
 const TAB_MAX_W: f32 = 180.0;
@@ -53,8 +59,8 @@ fn layout_tip(l: BoardLayout) -> &'static str {
     }
 }
 
-/// The header's right side: "Next that needs you (N)", More, and minimize. Esc minimizes when
-/// no menu or field took it first.
+/// The header's right side: "Next that needs you (N)", Ask, More, and minimize. Esc minimizes
+/// when no menu or field took it first.
 pub(in crate::areas::fleet) fn header_controls(ui: &mut Ui, f: &mut Fleet, live: &[LiveAgent]) {
     let n = live.iter().filter(|a| a.needs).count();
     if n > 0
@@ -63,7 +69,12 @@ pub(in crate::areas::fleet) fn header_controls(ui: &mut Ui, f: &mut Fleet, live:
             .clicked()
     {
         jump_next(f, live);
+        // The card it brought up is outlined a moment (the actions' flash).
+        if let Some(j) = &f.dock.last_jump {
+            f.acts.focus = Some((j.key.clone(), ui.input(|i| i.time)));
+        }
     }
+    actions::ask_button(ui, &mut f.acts);
     let more = icon_button(ui, "\u{2026}", "More");
     if more.clicked() {
         f.dock.menu = if f.dock.menu == Menu::More {
@@ -83,9 +94,14 @@ fn more_menu(ui: &Ui, f: &mut Fleet, anchor: Rect) {
     let mode = board_layout_of(f.boards.as_ref(), &f.current).layout;
     let mut open = f.dock.menu == Menu::More;
     let d = &mut f.dock;
+    let acts = &mut f.acts;
     Popover::new("fleet-more").show(ui.ctx(), anchor, &mut open, |ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.set_min_width(190.0);
+        if actions::more_items(ui, acts) {
+            d.menu = Menu::None;
+        }
+        ui.separator();
         let item = |ui: &mut Ui, label: &str, on: bool, tip: &str| {
             let r = ui.add(Button::selectable(on, label).min_size(vec2(180.0, 24.0)));
             tooltip(r, &format!("{label}|{tip}")).clicked()
@@ -383,6 +399,7 @@ pub(in crate::areas::fleet) fn body(
     d: &mut Dock,
     lay: &LayoutState,
     lanes: &[&Lane],
+    paint: &mut Paint<'_>,
 ) {
     let mut lanes = lanes.to_vec();
     lanes.sort_by_key(|l| {
@@ -414,7 +431,7 @@ pub(in crate::areas::fleet) fn body(
             divider(ui, p, d, s);
         }
         if let Some(plan) = focus_plan(&ids, lay.focus.as_deref(), body_w, body_h) {
-            focus(ui, p, d, &lanes, &plan);
+            focus(ui, p, d, &lanes, &plan, paint);
         }
         return;
     }
@@ -452,14 +469,26 @@ pub(in crate::areas::fleet) fn body(
             None => free_rows(d, &s.lanes, body_w),
         };
         for row in rows {
+            // Cards in a row line up (`lane_layout.ts`): the tallest card's top part, measured
+            // last pass, pads the others so every compose bar sits at the same height.
+            let key = ui
+                .scope_id()
+                .with(("fleet-row-top", &row[0].0.id, row.len()));
+            let target = ui.ctx().data(|m| m.get_temp::<f32>(key)).unwrap_or(0.0);
+            let mut tallest = 0.0_f32;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = px(CARD_GAP);
-                for (lane, cw, ch) in row {
-                    let r = card_at(ui, p, d, lane, cw, ch);
+                for (lane, cw, ch) in row.iter().copied() {
+                    let (r, top) = card_at(ui, p, d, lane, (cw, ch, plan.is_some()), target, paint);
+                    tallest = tallest.max(top);
                     rects.push((lane.id.clone(), r.rect));
                     edges(ui, d, lane, r.rect, lay.layout, plan.as_ref(), body_w);
                 }
             });
+            if (tallest - target).abs() > 0.5 {
+                ui.ctx().data_mut(|m| m.insert_temp(key, tallest));
+                ui.ctx().request_discard("fleet row height");
+            }
         }
     }
     finish_reorder(ui, d, &rects);
@@ -491,19 +520,26 @@ fn free_rows<'a>(d: &Dock, lanes: &[&'a Lane], w: f64) -> Vec<Vec<(&'a Lane, f64
     rows
 }
 
-fn card_at(ui: &mut Ui, p: &Palette, d: &mut Dock, lane: &Lane, cw: f64, ch: f64) -> Response {
-    let r = ui
-        .push_id(("fleet-lane", &lane.id), |ui| {
-            card(ui, p, lane, px(cw), px(ch), |ui| {
-                extras(ui, p, d, lane);
-            });
+fn card_at(
+    ui: &mut Ui,
+    p: &Palette,
+    d: &mut Dock,
+    lane: &Lane,
+    (cw, ch, fit): (f64, f64, bool),
+    target: f32,
+    paint: &mut Paint<'_>,
+) -> (Response, f32) {
+    let out = ui.push_id(("fleet-lane", &lane.id), |ui| {
+        paint(ui, lane, (px(cw), px(ch), fit), target, &mut |ui| {
+            extras(ui, p, d, lane);
         })
-        .response;
+    });
+    let r = out.response;
     if d.scroll_to.as_deref() == Some(lane.id.as_str()) {
         r.scroll_to_me(None);
         d.scroll_to = None;
     }
-    r
+    (r, out.inner)
 }
 
 /// The card's group chip, Boards button and drag grip (`fleet-grp-chip`, `data-fleet-card-boards`).
@@ -718,7 +754,14 @@ fn divider(ui: &mut Ui, p: &Palette, d: &mut Dock, s: &Section<'_>) {
 }
 
 /// Focus one: the large card beside (or above) a header-only strip; a strip card comes up on click.
-fn focus(ui: &mut Ui, p: &Palette, d: &mut Dock, lanes: &[&Lane], plan: &layout::FocusPlan) {
+fn focus(
+    ui: &mut Ui,
+    p: &Palette,
+    d: &mut Dock,
+    lanes: &[&Lane],
+    plan: &layout::FocusPlan,
+    paint: &mut Paint<'_>,
+) {
     let Some(main) = lanes.iter().find(|l| l.id == plan.focus) else {
         return;
     };
@@ -756,12 +799,12 @@ fn focus(ui: &mut Ui, p: &Palette, d: &mut Dock, lanes: &[&Lane], plan: &layout:
         }
     };
     if plan.one_column {
-        card_at(ui, p, d, main, plan.main_w, plan.main_h);
+        card_at(ui, p, d, main, (plan.main_w, plan.main_h, true), 0.0, paint);
         strip(ui, d);
     } else {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = px(CARD_GAP);
-            card_at(ui, p, d, main, plan.main_w, plan.main_h);
+            card_at(ui, p, d, main, (plan.main_w, plan.main_h, true), 0.0, paint);
             ui.vertical(|ui| strip(ui, d));
         });
     }
