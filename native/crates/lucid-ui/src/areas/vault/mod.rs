@@ -1,13 +1,23 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The `vault` area. Not ported yet: shows the shared "not ported yet" state.
-//!
-//! Its port unit replaces [`area`] with its own [`Area`] and owns this folder.
+//! The `vault` area: the Settings "Credential vault" card (`desktop/renderer/vault_settings.ts`).
+//! [`view`] is the pure layer (list shape, parser, texts); [`VaultArea`] draws the card.
 
-use super::{Area, AreaId, NotPorted};
+mod card;
+pub mod dest_card;
+pub mod dest_view;
+pub mod env_card;
+pub mod env_view;
+pub mod intake;
+pub mod intake_view;
+pub mod view;
+
+pub use card::VaultArea;
+
+use super::Area;
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {
-    Box::new(NotPorted::new(AreaId::Vault))
+    Box::new(VaultArea::new())
 }

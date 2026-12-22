@@ -30,6 +30,9 @@ mod event;
 mod health;
 mod json;
 mod ndjson;
+
+/// The lenient reader for an engine reply an area parses itself.
+pub use json::from_slice as from_json_slice;
 mod settings;
 pub mod stream_end;
 

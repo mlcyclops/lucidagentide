@@ -7,7 +7,11 @@ use serde::de::DeserializeOwned;
 
 /// `serde_json::from_slice`, but lenient about half emoji the way `JSON.parse` is. The fix-up runs only after a
 /// parse failure, so a well-formed reply costs nothing extra.
-pub(crate) fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
+///
+/// # Errors
+///
+/// The `serde_json` error of the reply as sent, when it still does not parse.
+pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
     serde_json::from_slice(bytes).or_else(|e| {
         match std::str::from_utf8(bytes)
             .ok()
