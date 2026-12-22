@@ -8,6 +8,7 @@
 //! writes to the engine yet: the approval and prompt controls show disabled until the next fleet
 //! PR wires them. Notes on what is kept, changed and left out: `PORTING.md` in this folder.
 
+pub mod activate;
 mod headroom;
 mod model;
 pub mod status;
@@ -56,6 +57,8 @@ struct Fleet {
     /// When each route was last asked, in `egui` input time (s).
     status_at: Option<f64>,
     boards_at: Option<f64>,
+    /// Spin-up walkers over starting lanes.
+    spinups: activate::spinup::Spinups,
 }
 
 #[derive(Debug, Default)]
@@ -152,6 +155,9 @@ impl Area for FleetArea {
         let now = ui.input(|i| i.time);
         self.poll(now, ctx);
         self.land();
+        if let Some(st) = &self.fleet.last {
+            self.fleet.spinups.sync(&st.lanes, now * 1000.0);
+        }
         ui.ctx().request_repaint_after(POLL);
         view::draw(ui, ctx.palette(), &mut self.fleet);
     }

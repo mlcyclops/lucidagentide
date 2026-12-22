@@ -1,0 +1,355 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The fleet activate slice against a fake engine: spin-up walkers over starting lane cards,
+//! the Take over busy confirm and the Change folder form, each with snapshot evidence and a box
+//! audit in Lucid Dark and Lucid Light, wide and narrow.
+
+use std::sync::{Arc, Mutex};
+
+use egui::{Key, Vec2};
+use egui_kittest::kittest::Queryable;
+use egui_kittest::{Harness, SnapshotOptions};
+use lucid_ui::areas::fleet::activate::folder::{FolderForm, FolderMode, FolderOutcome};
+use lucid_ui::areas::fleet::activate::takeover::{BusyChoice, busy_sheet};
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+};
+use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::theme::{self, Palette};
+
+const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
+const NARROW: Vec2 = Vec2::new(940.0, 600.0);
+
+const STARTING: &str =
+    include_str!("../../../fixtures/lucid-ui/fleet/activate/status_starting.json");
+const BOARDS_NONE: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_none.json");
+const BUSY_MOVE: &str = r#"{"ok":false,"error":"Stop the Fleet lane in this folder first (api-server), then move it."}"#;
+const DONE_COPY: &str = r#"{"ok":true,"data":{"path":"/home/alex/projects/api-copy","mode":"copy","files":["AGENTS.md"],"unchanged":[],"worktrees":"dropped","removedOld":false,"mainMoved":false,"jobsMoved":0,"sessionsMoved":0}}"#;
+const PROGRESS: &str = r#"{"ok":true,"data":[{"from":"/home/alex/projects/api/","to":"/x","mode":"copy","phase":"copying","files":1234,"bytes":5000000,"totalFiles":98765,"totalBytes":3221225472,"cancellable":true}]}"#;
+
+/// Answers from a table; a POST to the folder route never answers while `hold` is set.
+#[derive(Debug, Default)]
+struct FakeEngine {
+    folder_reply: Option<&'static str>,
+    hold: bool,
+    asked: Arc<Mutex<Vec<(Method, String, String)>>>,
+}
+
+impl Engine for FakeEngine {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.asked.lock().expect("lock").push((
+            call.method,
+            call.path.clone(),
+            call.body.clone().unwrap_or_default(),
+        ));
+        let body = match call.path.as_str() {
+            "/api/fleet/status" => Some(STARTING),
+            "/api/fleet/boards" => Some(BOARDS_NONE),
+            "/api/agents/folder/progress" => Some(PROGRESS),
+            "/api/agents/folder/cancel" => Some(r#"{"ok":true,"data":{"cancelled":true}}"#),
+            // Held: the change is still running, so no answer comes.
+            "/api/agents/folder" if self.hold => return,
+            "/api/agents/folder" => self.folder_reply,
+            other => panic!("unexpected call {other}"),
+        };
+        reply(
+            body.map(str::to_owned)
+                .ok_or(EngineError::Failed("offline".into())),
+        );
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug)]
+enum Screen {
+    Grid(Box<dyn Area>),
+    Sheet(Option<BusyChoice>),
+    Folder(Box<FolderForm>, FolderOutcome),
+}
+
+struct State {
+    screen: Screen,
+    engine: FakeEngine,
+    palette: &'static Palette,
+    applied: bool,
+}
+
+fn harness(
+    theme_id: &str,
+    size: Vec2,
+    screen: Screen,
+    engine: FakeEngine,
+) -> Harness<'static, State> {
+    let palette = theme::palette(theme_id).expect("theme");
+    let state = State {
+        screen,
+        engine,
+        palette,
+        applied: false,
+    };
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, s: &mut State| {
+            let requests = Requests::default();
+            if !s.applied {
+                theme::apply(ui.ctx(), s.palette);
+                s.applied = true;
+            }
+            let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
+            egui::Frame::new()
+                .fill(s.palette.color("bg-1").unwrap_or_default())
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    match &mut s.screen {
+                        Screen::Grid(a) => a.ui(ui, &ctx),
+                        Screen::Sheet(got) => {
+                            ui.set_max_width(560.0);
+                            if let Some(c) =
+                                busy_sheet(ui, s.palette, "web-frontend", "api-gateway")
+                            {
+                                *got = Some(c);
+                            }
+                        }
+                        Screen::Folder(f, out) => {
+                            ui.set_max_width(420.0);
+                            if f.ui(ui, &ctx) == FolderOutcome::Closed {
+                                *out = FolderOutcome::Closed;
+                            }
+                        }
+                    }
+                });
+        },
+        state,
+    );
+    h.run_steps(6);
+    h
+}
+
+fn folder() -> Screen {
+    Screen::Folder(
+        Box::new(FolderForm::new("/home/alex/projects/api", "api-server")),
+        FolderOutcome::Open,
+    )
+}
+
+fn snap(h: &mut Harness<'static, State>, row: &str, theme_id: &str, tag: &str) {
+    let name = format!("FLEET-{row}-after-{theme_id}-{tag}");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+    let report = audit_harness(h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+}
+
+fn size(tag: &str) -> Vec2 {
+    if tag == "wide" { WIDE } else { NARROW }
+}
+
+fn walker(t: &str, tag: &str) {
+    let mut h = harness(
+        t,
+        size(tag),
+        Screen::Grid(fleet::area()),
+        FakeEngine::default(),
+    );
+    assert!(
+        h.query_by_label("Ada is getting ready for some work")
+            .is_some(),
+        "the first line shows"
+    );
+    snap(&mut h, "472", t, tag);
+}
+
+fn sheet(t: &str, tag: &str) {
+    let mut h = harness(t, size(tag), Screen::Sheet(None), FakeEngine::default());
+    snap(&mut h, "484", t, tag);
+}
+
+fn form(t: &str, tag: &str) {
+    let mut h = harness(t, size(tag), folder(), FakeEngine::default());
+    snap(&mut h, "631", t, tag);
+}
+
+/// One snapshot per harness and test, as the kittest results want.
+macro_rules! evidence {
+    ($($name:ident: $f:ident($t:literal, $tag:literal);)*) => {$(
+        #[test]
+        fn $name() {
+            $f($t, $tag);
+        }
+    )*};
+}
+
+evidence! {
+    spinup_lucid_dark_wide: walker("lucid-dark", "wide");
+    spinup_lucid_dark_narrow: walker("lucid-dark", "narrow");
+    spinup_lucid_light_wide: walker("lucid-light", "wide");
+    spinup_lucid_light_narrow: walker("lucid-light", "narrow");
+    takeover_sheet_lucid_dark_wide: sheet("lucid-dark", "wide");
+    takeover_sheet_lucid_dark_narrow: sheet("lucid-dark", "narrow");
+    takeover_sheet_lucid_light_wide: sheet("lucid-light", "wide");
+    takeover_sheet_lucid_light_narrow: sheet("lucid-light", "narrow");
+    folder_form_lucid_dark_wide: form("lucid-dark", "wide");
+    folder_form_lucid_dark_narrow: form("lucid-dark", "narrow");
+    folder_form_lucid_light_wide: form("lucid-light", "wide");
+    folder_form_lucid_light_narrow: form("lucid-light", "narrow");
+}
+
+#[test]
+fn folder_form_running_lucid_dark_wide() {
+    // The running state: the engine's progress line and Stop.
+    let engine = FakeEngine {
+        hold: true,
+        ..FakeEngine::default()
+    };
+    let mut h = harness("lucid-dark", WIDE, folder(), engine);
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Copy, "/home/alex/projects/api-copy");
+    }
+    h.run_steps(6);
+    h.get_all_by_label("Copy").last().expect("go").click();
+    h.run_steps(6);
+    assert!(
+        h.query_by_label("Copying 1,234 of 98,765 files (4.8 MB of 3.0 GB)...")
+            .is_some()
+    );
+    snap(&mut h, "634", "lucid-dark", "wide");
+}
+
+#[test]
+fn takeover_sheet_keys() {
+    let mut h = harness(
+        "lucid-dark",
+        WIDE,
+        Screen::Sheet(None),
+        FakeEngine::default(),
+    );
+    h.key_press(Key::Enter);
+    h.run_steps(6);
+    assert!(matches!(
+        h.state().screen,
+        Screen::Sheet(Some(BusyChoice::After))
+    ));
+    let mut h = harness(
+        "lucid-dark",
+        WIDE,
+        Screen::Sheet(None),
+        FakeEngine::default(),
+    );
+    h.key_press(Key::Escape);
+    h.run_steps(6);
+    assert!(matches!(
+        h.state().screen,
+        Screen::Sheet(Some(BusyChoice::Stay))
+    ));
+    let mut h = harness(
+        "lucid-dark",
+        WIDE,
+        Screen::Sheet(None),
+        FakeEngine::default(),
+    );
+    h.get_by_label("Move it now").click();
+    h.run_steps(6);
+    assert!(matches!(
+        h.state().screen,
+        Screen::Sheet(Some(BusyChoice::Now))
+    ));
+}
+
+#[test]
+fn folder_form_posts_and_shows_engine_words() {
+    // Empty folder: nothing is sent.
+    let mut h = harness("lucid-dark", WIDE, folder(), FakeEngine::default());
+    h.get_by_label("Point here").click();
+    h.run_steps(6);
+    assert!(h.query_by_label("Choose the new folder first.").is_some());
+    // A Move asks first, then the engine's refusal shows as it came.
+    let engine = FakeEngine {
+        folder_reply: Some(BUSY_MOVE),
+        ..FakeEngine::default()
+    };
+    let mut h = harness("lucid-dark", WIDE, folder(), engine);
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Move, "/srv/api");
+    }
+    h.run_steps(6);
+    h.get_all_by_label("Move").last().expect("go").click();
+    h.run_steps(6);
+    assert!(h.query_by_label("Remove old folder?").is_some());
+    h.get_all_by_label("Move").last().expect("confirm").click();
+    h.run_steps(6);
+    assert!(
+        h.query_by_label("Stop the Fleet lane in this folder first (api-server), then move it.")
+            .is_some()
+    );
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    let post = asked
+        .iter()
+        .find(|a| a.1 == "/api/agents/folder")
+        .expect("posted");
+    let body: serde_json::Value = serde_json::from_str(&post.2).expect("json");
+    assert_eq!(
+        body,
+        serde_json::json!({"from":"/home/alex/projects/api","to":"/srv/api","mode":"move","rewrite":true})
+    );
+    // Success: the result line; no reply at all: the bridge's no-answer sentence.
+    let engine = FakeEngine {
+        folder_reply: Some(DONE_COPY),
+        ..FakeEngine::default()
+    };
+    let mut h = harness("lucid-dark", WIDE, folder(), engine);
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Copy, "/home/alex/projects/api-copy");
+    }
+    h.get_by_label("Update the folder's path in its AGENTS.md, CLAUDE.md and skills")
+        .click();
+    h.run_steps(6);
+    h.get_all_by_label("Copy").last().expect("go").click();
+    h.run_steps(6);
+    assert!(h.query_by_label("Copied. The copy is this new Agent; the old folder is unchanged. Updated its path in 1 file: AGENTS.md.").is_some());
+    let mut h = harness("lucid-dark", WIDE, folder(), FakeEngine::default());
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Point, "/x");
+    }
+    h.get_by_label("Point here").click();
+    h.run_steps(6);
+    assert!(
+        h.query_by_label("The engine did not answer. Try again in a moment.")
+            .is_some()
+    );
+    // Esc closes the idle form.
+    h.key_press(Key::Escape);
+    h.run_steps(6);
+    assert!(matches!(
+        h.state().screen,
+        Screen::Folder(_, FolderOutcome::Closed)
+    ));
+}
+
+#[test]
+fn folder_stop_posts_cancel_while_cancellable() {
+    let engine = FakeEngine {
+        hold: true,
+        ..FakeEngine::default()
+    };
+    let mut h = harness("lucid-dark", WIDE, folder(), engine);
+    if let Screen::Folder(f, _) = &mut h.state_mut().screen {
+        f.set(FolderMode::Copy, "/y");
+    }
+    h.run_steps(6);
+    h.get_all_by_label("Copy").last().expect("go").click();
+    for _ in 0..3 {
+        h.step();
+    }
+    h.get_by_label("Stop").click();
+    h.run_steps(6);
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    let cancel = asked
+        .iter()
+        .find(|a| a.1 == "/api/agents/folder/cancel")
+        .expect("cancel");
+    assert_eq!(cancel.2, r#"{"from":"/home/alex/projects/api"}"#);
+}

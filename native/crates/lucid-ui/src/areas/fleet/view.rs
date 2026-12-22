@@ -247,7 +247,9 @@ fn body(ui: &mut Ui, p: &Palette, f: &Fleet, live: &[LiveAgent]) {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = CARD_GAP;
             for lane in row {
-                ui.push_id(("fleet-lane", &lane.id), |ui| card(ui, p, lane, w));
+                let r = ui.push_id(("fleet-lane", &lane.id), |ui| card(ui, p, lane, w));
+                let now = ui.input(|i| i.time) * 1000.0;
+                f.spinups.draw(ui, p, &lane.id, r.response.rect, now);
             }
         });
     }
