@@ -551,20 +551,20 @@ fn autolinks(t: &str) -> Vec<(String, Option<String>)> {
                 .find(|c: char| c.is_whitespace() || c == '<')
                 .unwrap_or(rest.len());
             let mut url = rest.get(..end).unwrap_or_default();
-            loop {
-                let trimmed =
-                    url.trim_end_matches(['?', '!', '.', ',', ':', '*', '_', '~', '\'', '"']);
-                let trimmed = if trimmed.ends_with(')')
-                    && trimmed.matches('(').count() < trimmed.matches(')').count()
-                {
-                    trimmed.get(..trimmed.len() - 1).unwrap_or_default()
-                } else {
-                    trimmed
-                };
-                if trimmed.len() == url.len() {
+            // One count, then walk back: trailing punctuation goes, and a `)` goes while
+            // closers outnumber openers (GFM extended autolink trimming).
+            let opens = url.matches('(').count();
+            let mut closes = url.matches(')').count();
+            while let Some(c) = url.chars().next_back() {
+                if c == ')' && opens < closes {
+                    closes -= 1;
+                } else if !matches!(
+                    c,
+                    '?' | '!' | '.' | ',' | ':' | '*' | '_' | '~' | '\'' | '"'
+                ) {
                     break;
                 }
-                url = trimmed;
+                url = url.get(..url.len() - c.len_utf8()).unwrap_or_default();
             }
             end = url.len();
             let min = if www {
@@ -595,10 +595,23 @@ fn autolinks(t: &str) -> Vec<(String, Option<String>)> {
     out
 }
 
-/// Draw a parsed reply.
+/// Draw a parsed reply. Links open nothing; use [`show_links`] to act on a click.
 pub fn show(ui: &mut Ui, doc: &Doc) {
+    show_links(ui, doc);
+}
+
+/// Draw a parsed reply and return the sanitized target of a link clicked this frame. Nothing is
+/// opened here, so the caller routes it through its external-link policy (`AreaCtx::open_external`).
+pub fn show_links(ui: &mut Ui, doc: &Doc) -> Option<String> {
     let root = ui.scope_id().with("lucid-md");
+    ui.ctx().data_mut(|d| d.remove_temp::<String>(clicked_id()));
     ui.vertical(|ui| blocks(ui, &doc.blocks, root, 0));
+    ui.ctx().data_mut(|d| d.remove_temp::<String>(clicked_id()))
+}
+
+/// Where `inline` leaves the link clicked during the current `show`.
+fn clicked_id() -> Id {
+    Id::unique("lucid-md-clicked-link")
 }
 
 /// Deepest quote/list nesting drawn as widgets; deeper content shows as plain text so the
@@ -803,7 +816,11 @@ fn inline(ui: &mut Ui, spans: &[Span], scale: f32, weight: Weight) {
                     }
                     match &s.link {
                         Some(url) => {
-                            ui.hyperlink_to(rt, url);
+                            let r = ui.link(rt).on_hover_text(url);
+                            if r.clicked() {
+                                ui.ctx()
+                                    .data_mut(|d| d.insert_temp(clicked_id(), url.clone()));
+                            }
                         }
                         None => {
                             ui.label(rt);
