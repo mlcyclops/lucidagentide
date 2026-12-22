@@ -79,11 +79,21 @@ and delete the copy.
 - Files go out as `attachments` ids on `POST /api/chat` and settle from its reply: kept as sent,
   or back in the tray, ready, when the send fails.
 
+File reading and base64 encoding happen synchronously on the UI thread when a file starts staging
+(TS reads with the async `FileReader`). Each read stops one byte past the policy limit, so a frame
+holds at most one file of that size. Upgrade path: read and encode on a worker thread and post the
+result to the tray inbox, as the engine replies already are.
+
 ## PR 8: timeline
 
 - The clock button in the composer tools row toggles the dock, an egui window. It reads
   `GET /api/timeline?limit=100&offset=N` (`&selfTest=1` when self-test rows show) and
   `GET /api/timeline/session` for a transcript.
+
+Day labels need the local UTC offset. std has no zone database, so `timeline.rs` asks
+`date +%z` and re-reads it at most hourly (a DST change shows within the hour). Hosts without
+`date` (Windows) fall back to UTC. Contract candidate: the shell provides the local offset to
+areas, and the `date` call goes away.
 
 ## PR 9: turn HUD, approvals, turn end
 
@@ -100,7 +110,7 @@ and delete the copy.
 
 ## Row status
 
-259 rows taken: 189 done, 70 left. Done names the test that covers the row; "(model)"
+259 rows taken: 191 done, 68 left. Done names the test that covers the row; "(model)"
 means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-032 are not in
 `docs/parity/inventory.md`, so PR 7 does not count them.
 

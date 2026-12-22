@@ -352,28 +352,50 @@ impl PickedFile {
         }
     }
 
+    /// At most `max + 1` bytes of the file, so a caller can tell it is over `max`.
+    fn read_max(&self, max: u64) -> std::io::Result<Vec<u8>> {
+        use std::io::Read as _;
+        let p = self.path.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        let mut out = Vec::new();
+        std::fs::File::open(p)?
+            .take(max.saturating_add(1))
+            .read_to_end(&mut out)?;
+        Ok(out)
+    }
+
     fn source(&self) -> Option<String> {
         self.path.as_ref().map(|p| p.display().to_string())
     }
 }
 
 /// Every file under `dir` (recursively, at most `cap` entries walked), each with its path
-/// inside the folder, as a folder picker hands them over.
+/// inside the folder, as a folder picker hands them over. Symlinks inside the folder are skipped
+/// (files and directories), so the walk never leaves `dir` and never loops; at most `cap`
+/// directories are read too.
 #[must_use]
 pub fn folder_files(dir: &Path, cap: usize) -> Vec<PickedFile> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_owned()];
+    let mut dirs = 0;
     while let Some(d) = stack.pop() {
+        dirs += 1;
+        if dirs > cap {
+            break;
+        }
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
         };
-        let mut entries: Vec<_> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
-        entries.sort();
-        for p in entries.into_iter().rev() {
+        let mut entries: Vec<_> = rd
+            .filter_map(Result::ok)
+            .filter_map(|e| Some((e.path(), e.file_type().ok()?)))
+            .filter(|(_, t)| !t.is_symlink())
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        for (p, t) in entries.into_iter().rev() {
             if out.len() >= cap {
                 return out;
             }
-            if p.is_dir() {
+            if t.is_dir() {
                 stack.push(p);
             } else if let Some(mut f) = PickedFile::from_path(&p) {
                 let base = dir.parent().unwrap_or(dir);
@@ -633,10 +655,20 @@ impl Tray {
             if self.dropped.remove(&key) {
                 continue;
             }
-            let Ok(data) = f.read() else {
+            let limit = self.policy.map_or(0, |p| p.bytes);
+            let Ok(data) = f.read_max(limit) else {
                 self.block_key(&key, "The file could not be read.");
                 continue;
             };
+            if n64(data.len()) > limit {
+                // Grew past the limit after it was sized: never send more than the policy allows.
+                let why = format!(
+                    "It is larger than the {} limit per file.",
+                    format_bytes(limit)
+                );
+                self.block_key(&key, &why);
+                continue;
+            }
             let mut body = serde_json::json!({ "name": f.name, "dataBase64": base64(&data) });
             let mime = mime_of(&f.name);
             if !mime.is_empty() {
