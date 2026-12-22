@@ -32,6 +32,8 @@ Taken: 139 rows. Screen 1 shipped as two PRs (#954 pure layer, #955 card). Inven
 Rows of the chain table are done, with a test in `tests/vault_*.rs`, except:
 
 - Partial: SETTINGS-597, 603, 604 and SHELL-074 (no native file dialog; a path field stands in, `rfd` is the candidate); SETTINGS-690, 691 and APPC-188 (offer hook not called by any workspace event yet; Review on an inline banner).
+- Partial: SETTINGS-141 (typed key file path, no picker); APPA-383 (dialog only over the vault area until the shell has an overlay slot).
+- Left: SETTINGS-142 (browser file input fallback, no browser in a native window); SETTINGS-158 (render-failure fallback, no such failure in egui).
 
 ## Quirks kept
 
@@ -114,3 +116,31 @@ Filled in per PR below as each screen lands.
   header reads "+ {title}" and is an expandable button.
 - The "Saving..." label is drawn while a save is in flight; the tests' fake engine replies at once,
   so no test sees it.
+
+### PR 4: Agent secret request dialog
+
+- The pending list is polled every 3 s even while no dialog is open. The Rust UI has no event stream,
+  so the poll stands in for `secret-request` events and stream reattach (APPA-360, SETTINGS-157). A
+  failed poll reads as an empty list, as the bridge's `secretPending` does, so an open dialog closes
+  with "Secret request ended".
+- A queued request opens only after a fresh pending list confirms it, as `showNext` does. Requests
+  already shown and closed in this window are never reopened.
+- "Choose a key file" shows a "Key file path" field and a "Read key file" button; the engine reads
+  the path (absolute, a regular file, at most 64 KB). No native picker (SETTINGS-141 partial) and no
+  browser `<input type=file>` path (SETTINGS-142 left: a native window has no browser fallback).
+- No fallback for a dialog that fails to render (SETTINGS-158 left: an egui Modal has no render
+  failure to fall back from).
+- The shell draws only the active area, so the dialog appears only while the vault area is drawn
+  (APPA-383 partial). It needs an always-drawn overlay slot in the shell (contract candidate).
+- Cancel and Esc close at once, without waiting for the cancel reply. Clicking the backdrop does
+  nothing, as in the original.
+- Selects show their label to the right (egui `ComboBox::from_label`). The "Name" placeholder "e.g.
+  Production vault" is not shown: the kit's `text_field` takes no hint text.
+- Store errors that come back as `EngineError::Failed(why)` show `why` with code `refused`.
+  `NotStarted` and an unreadable body show "the LUCID engine could not be reached".
+- The eye is painted (the kit fonts have no eye glyph) and reports its pressed state through
+  accesskit `selected`. A PEM or JSON value is masked as one row of dots.
+- Text the original builds inline in `openDialog` (stored line, error lines, wait text, the replace
+  error) is copied verbatim and covered by unit and UI tests, not golden cases.
+- On Linux and Windows the editor name comes from compile-time `cfg` flags, not a user agent. The
+  original's "Close the your text editor tab" wording is kept.

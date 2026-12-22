@@ -74,8 +74,12 @@ impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let mut after_dest = self.after_dest.lock().expect("lock");
         let dest_refs = *after_dest && call.path == "/api/vault/list";
-        *after_dest = call.path.starts_with("/api/vault/destinations");
-        if *after_dest || dest_refs {
+        // The agent request dialog polls its own routes; tests/vault_intake.rs covers them.
+        let request_route = call.path.starts_with("/api/secret/");
+        if !request_route {
+            *after_dest = call.path.starts_with("/api/vault/destinations");
+        }
+        if *after_dest || dest_refs || request_route {
             drop(after_dest);
             reply(Err(EngineError::NotStarted));
             return;
@@ -113,15 +117,19 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
         palette: palette(theme).expect("theme"),
         toasts: Vec::new(),
     };
-    let mut h = Harness::builder().with_size(size).build_ui_state(
-        |ui, w: &mut World| {
-            apply(ui.ctx(), w.palette);
-            let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
-            w.area.ui(ui, &actx);
-            w.toasts.extend(w.req.take_toasts());
-        },
-        world,
-    );
+    let mut h = Harness::builder()
+        .with_size(size)
+        // Four cards land their replies on separate frames (the request dialog's poll too).
+        .with_max_steps(8)
+        .build_ui_state(
+            |ui, w: &mut World| {
+                apply(ui.ctx(), w.palette);
+                let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
+                w.area.ui(ui, &actx);
+                w.toasts.extend(w.req.take_toasts());
+            },
+            world,
+        );
     h.run();
     h
 }

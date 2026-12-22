@@ -26,6 +26,7 @@ use lucid_ui_kit::widgets::{
 use super::super::{Area, AreaCtx, AreaId, Engine, EngineCall, EngineError};
 use super::dest_card::DestCard;
 use super::env_card::EnvCard;
+use super::intake::RequestDialog;
 use super::view::{
     EMPTY, UNREADABLE_LIST, VaultList, VaultMeta, backup_desc, dates_line, kind_label, last4_badge,
     list_from, load_error, passphrase_strength, remove_desc, restore_summary, rotate_error_desc,
@@ -144,6 +145,7 @@ pub struct VaultArea {
     rs_busy: bool,
     env: EnvCard,
     dest: DestCard,
+    requests: RequestDialog,
 }
 
 // Field contents never print: a typed value or passphrase must not reach a log.
@@ -162,6 +164,7 @@ impl fmt::Debug for VaultArea {
             .field("restore_busy", &self.rs_busy)
             .field("env", &self.env)
             .field("dest", &self.dest)
+            .field("requests", &self.requests)
             .finish_non_exhaustive()
     }
 }
@@ -193,6 +196,7 @@ impl VaultArea {
             rs_busy: false,
             env: EnvCard::new(),
             dest: DestCard::new(),
+            requests: RequestDialog::new(),
         }
     }
 
@@ -756,6 +760,7 @@ impl Area for VaultArea {
             self.dest.ui(ui, ctx);
         });
         self.rotate_popover(&ectx, ctx);
+        self.requests.ui(ui, ctx);
     }
 }
 

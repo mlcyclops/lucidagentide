@@ -9,6 +9,8 @@ pub mod dest_card;
 pub mod dest_view;
 pub mod env_card;
 pub mod env_view;
+pub mod intake;
+pub mod intake_view;
 pub mod view;
 
 pub use card::VaultArea;
