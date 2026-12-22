@@ -101,7 +101,8 @@ fn read_handoff(
         if left.is_zero() {
             return None;
         }
-        set_timeout(left).ok()?;
+        // macOS fails SO_RCVTIMEO with EINVAL once the peer has closed; reads then return at once, so carry on.
+        let _ = set_timeout(left);
         match s.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => raw.extend_from_slice(&buf[..n]),
