@@ -309,7 +309,7 @@ fn card(
                     };
                     if fit && chrome.is_none_or(moved) {
                         ui.ctx().data_mut(|d| d.insert_temp(key, now_chrome));
-                        ui.ctx().request_discard("fleet card fit");
+                        dock::settle(ui, "fleet card fit");
                     }
                 });
             });
