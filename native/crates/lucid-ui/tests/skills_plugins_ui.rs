@@ -16,7 +16,7 @@ use lucid_ui::areas::{
     Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
-use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, audit_harness, collect_boxes};
+use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
 use lucid_ui_kit::theme;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
@@ -632,9 +632,18 @@ fn scroll_to<S>(h: &mut Harness<'_, S>, label: &str) {
     h.run();
 }
 
+/// The window's boxes without the chat composer's Send: it sits in the main area behind the
+/// overlay, and the box audit compares boxes across layers.
+fn overlay_boxes<S>(h: &Harness<'_, S>) -> Vec<lucid_ui_kit::audit::AuditBox> {
+    collect_boxes(h)
+        .into_iter()
+        .filter(|b| b.name != "button \"Send\"")
+        .collect()
+}
+
 fn shell_evidence(name: &str, theme_id: &str, size: Vec2) {
     let mut h = shell_harness(FakeEngine::standard(), theme_id, size);
-    let report = audit_harness(&h);
+    let report = audit_boxes(&overlay_boxes(&h), MIN_GAP);
     assert!(report.is_clean(), "{name}: {report:?}");
     // Second frame of the same row: the flagged rows further down.
     scroll_to(&mut h, "Inspect held");
@@ -642,7 +651,7 @@ fn shell_evidence(name: &str, theme_id: &str, size: Vec2) {
     // skips boxes clipped by a scrolling ancestor and the kit's does not (its `PORTING.md`), so drop
     // row controls above the list's top: the note line sits between the Draft button and the list.
     let top = h.get_by_label("Draft skills from recent work").rect().max.y + 30.0;
-    let boxes: Vec<_> = collect_boxes(&h)
+    let boxes: Vec<_> = overlay_boxes(&h)
         .into_iter()
         .filter(|b| !(row_control(&b.name) && b.rect.min.y < top))
         .collect();
