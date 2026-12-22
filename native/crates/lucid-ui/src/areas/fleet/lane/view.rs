@@ -195,6 +195,7 @@ pub(in super::super) fn ring(ui: &mut Ui, p: &Palette, lanes: &Lanes, lane: &Lan
 pub(in super::super) fn lane_body(ui: &mut Ui, p: &Palette, lanes: &mut Lanes, lane: &Lane) {
     if let Some(t) = lanes.copy_out.take() {
         ui.ctx().copy_text(t);
+        lanes.copy_written = true;
     }
     let progress = aged(ui, lanes, lane);
     let Lanes {
@@ -479,7 +480,7 @@ fn turn(
 fn queue_strip(
     ui: &mut Ui,
     p: &Palette,
-    card: &Card,
+    card: &mut Card,
     lane: &Lane,
     actions: &mut Vec<(String, Action)>,
 ) {
@@ -489,10 +490,16 @@ fn queue_strip(
     }
     let running = super::queue::busy(lane) == push::Source::Busy;
     let mut act = None;
+    // The engine works by index: after a change, no control until a status asked after it lands, so a
+    // second press can never hit the row that moved into the first one's place.
+    let held = card.held_at.is_some();
     Frame::new()
         .inner_margin(Margin::symmetric(10, 4))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if held {
+                ui.disable();
+            }
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for (i, s) in shown.iter().enumerate() {
                 let n = i + 1;
@@ -569,6 +576,9 @@ fn queue_strip(
             }
         });
     if let Some(a) = act {
+        if !matches!(a, Action::Copy(_, false)) {
+            card.held_at = Some(ui.input(|i| i.time));
+        }
         actions.push((lane.id.clone(), a));
         ui.ctx().request_repaint();
     }

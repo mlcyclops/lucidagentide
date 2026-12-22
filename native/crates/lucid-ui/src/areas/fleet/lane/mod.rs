@@ -115,6 +115,9 @@ struct Card {
     pushing: bool,
     /// A push from this lane waiting for its new lane to take the prompt.
     accept: Option<queue::Accept>,
+    /// When a staged-prompt control last changed the queue (s): the engine works by index, so the strip
+    /// takes no other control until a status asked after it lands.
+    held_at: Option<f64>,
     /// The composer's text.
     draft: String,
     /// Images riding the next prompt (from an Update).
@@ -145,6 +148,12 @@ pub(super) struct Lanes {
     events: Arc<Mutex<Vec<(String, queue::Ev)>>>,
     /// Text a settled control wants on the clipboard (the view writes it; it holds the egui context).
     copy_out: Option<String>,
+    /// Copy and remove: the remove waits until the view has written the copy.
+    after_copy: Option<(String, usize, queue::Item)>,
+    /// The view wrote `copy_out` this frame.
+    copy_written: bool,
+    /// Numbers each push, so a late answer settles only its own.
+    push_seq: u64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -175,10 +184,15 @@ impl Lanes {
         }
     }
 
-    /// A status poll answered: the shown queues are the engine's again.
-    pub(super) fn status_landed(&mut self) {
+    /// A status poll answered. `asked` is when it was asked: a card whose queue a control changed after that
+    /// keeps its own view and its hold, since this answer may still list the item it acted on.
+    pub(super) fn status_landed(&mut self, asked: Option<f64>) {
         self.landed = true;
         for c in self.cards.values_mut() {
+            if c.held_at.is_some_and(|h| asked.is_none_or(|a| a < h)) {
+                continue;
+            }
+            c.held_at = None;
             c.queued = None;
         }
     }
@@ -191,6 +205,7 @@ impl Lanes {
             let _ = ctx.open_external(&url);
         }
         self.land();
+        self.remove_after_copy(ctx);
         self.run_actions(ctx, lanes, now);
         self.settle(ctx, lanes, now);
         // A pushed lane's card exists before the poll that lists it.
