@@ -289,7 +289,7 @@ impl FakeEngine {
             .expect("calls lock")
             .iter()
             .filter(|c| c.method == Method::Post && c.path == path)
-            .map(|c| c.body.clone().unwrap_or_default())
+            .map(|c| canonical(c.body.as_deref().unwrap_or_default()))
             .collect()
     }
 }
@@ -361,6 +361,18 @@ impl Engine for FakeEngine {
     fn is_running(&self) -> bool {
         true
     }
+}
+
+/// The body with sorted keys: key order depends on which workspace crates are built together
+/// (`serde_json`'s `preserve_order`).
+fn canonical(body: &str) -> String {
+    serde_json::from_str::<std::collections::BTreeMap<String, Value>>(body).map_or_else(
+        |_| body.to_owned(),
+        |m| {
+            let parts: Vec<String> = m.iter().map(|(k, v)| format!("{}:{v}", json!(k))).collect();
+            format!("{{{}}}", parts.join(","))
+        },
+    )
 }
 
 struct Rig {

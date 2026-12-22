@@ -974,7 +974,7 @@ fn providers_local_replace_key_refuses_a_foreign_vault_ref() {
     type_into(&mut h, PH_REKEY, "tok-1");
     h.get_by_label("Save key").click();
     let t = toasts(&mut h);
-    assert!(engine.posts("/api/vault/put").is_empty());
+    assert_eq!(engine.posts("/api/vault/put"), Vec::<Value>::new());
     assert!(
         t.iter().any(|t| t.title == "Couldn't store the key"),
         "{t:?}"
@@ -996,6 +996,8 @@ fn providers_local_esc_drops_the_add_forms_key() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine));
     open_form(&mut h);
     type_into(&mut h, PH_URL, "http://a/v1");
+    h.get_by_label("No auth (open, e.g. local Ollama)").click();
+    h.run();
     h.get_by_label("Bearer token").click();
     h.run();
     type_into(&mut h, PH_KEY, "tok-secret-7");
@@ -1004,8 +1006,8 @@ fn providers_local_esc_drops_the_add_forms_key() {
     h.key_press(egui::Key::Escape);
     h.run();
     open_form(&mut h);
-    assert!(
-        h.query_by_label(PH_KEY).is_none(),
-        "the form starts over, with no auth kind and no key"
-    );
+    for field in [PH_URL, PH_KEY] {
+        let left = h.get_by_label(field).value().unwrap_or_default();
+        assert_eq!(left, "", "{field}: the form starts over");
+    }
 }

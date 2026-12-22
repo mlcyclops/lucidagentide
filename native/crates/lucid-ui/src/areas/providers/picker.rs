@@ -243,8 +243,6 @@ pub struct PickerScreen {
     managed: Read<ManagedLock>,
     /// Number of the last policy read sent; only its answers apply.
     policy_read: u64,
-    /// An overlay was drawn over the picker last frame.
-    covered: bool,
     usage: HashMap<String, ModelUsage>,
     claude_ok: bool,
     china_ok: bool,
@@ -438,8 +436,6 @@ impl PickerScreen {
                 Msg::Managed(m, n) if n == self.policy_read => {
                     self.managed = m.map_or(Read::Failed, Read::Got);
                 }
-                // An answer to an older read.
-                Msg::Gov(..) | Msg::Managed(..) => {}
                 Msg::Sessions(rows) => self.usage = usage_from_sessions(&rows),
                 Msg::China(on) => self.china_ok = on,
                 Msg::Local(l) => self.locals = l,
@@ -455,7 +451,8 @@ impl PickerScreen {
                         );
                     }
                 }
-                Msg::Oauth(Ok(None)) => {}
+                // No page to open, or an answer to an older policy read.
+                Msg::Oauth(Ok(None)) | Msg::Gov(..) | Msg::Managed(..) => {}
                 Msg::Oauth(Err(why)) | Msg::Picked(Err(why)) => {
                     ctx.toast(
                         ToastOpts::new("The engine refused that", why).tone(ToastTone::Danger),
@@ -531,12 +528,10 @@ impl PickerScreen {
         let pass = ui.ctx().cumulative_pass_nr();
         // First draw, or back after the user was elsewhere: accounts, local providers and
         // policy may have changed there.
-        // Settings draws on top without stopping this screen, so its closing counts too.
+        // Settings draws on top without stopping this screen, so being covered counts as away.
         let covered = ui.ctx().memory(|m| m.top_modal_layer().is_some());
-        let uncovered = self.covered && !covered;
-        self.covered = covered;
-        let back = self.last_pass.is_none_or(|p| pass > p + 1) || uncovered;
-        self.last_pass = Some(pass);
+        let back = !covered && self.last_pass.is_none_or(|p| pass > p + 1);
+        self.last_pass = (!covered).then_some(pass);
         if self.config.is_none() || back {
             self.load(ctx);
         }

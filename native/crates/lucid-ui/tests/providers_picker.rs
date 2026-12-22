@@ -503,7 +503,7 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
                 rig.screen.ui(ui, &ctx);
             });
             if rig.covered {
-                egui::Modal::new(egui::Id::new("over")).show(ui.ctx(), |ui| {
+                egui::Modal::new(egui::Id::unique("over")).show(ui.ctx(), |ui| {
                     ui.label("Settings");
                 });
             }
