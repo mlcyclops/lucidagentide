@@ -19,6 +19,26 @@ export function xdoKeys(keys) {
   return String(keys).split("+").map((k) => KEYMAP[k.toLowerCase()] ?? (k.length === 1 ? k.toLowerCase() : k)).join("+");
 }
 
+// Split a --cmd string into argv without a shell: single or double quotes group words, nothing expands.
+// Unquoted shell operators are refused; argv[0] must be an existing file or a program on PATH.
+export function parseCommand(cmd, pathEnv = process.env.PATH ?? "") {
+  const argv = []; let cur = null, q = null;
+  for (const ch of String(cmd)) {
+    if (q) { if (ch === q) q = null; else cur += ch; continue; }
+    if (ch === '"' || ch === "'") { q = ch; cur ??= ""; continue; }
+    if (/\s/.test(ch)) { if (cur !== null) argv.push(cur); cur = null; continue; }
+    if (/[;&|<>`$(){}\\*?!#~]/.test(ch)) throw new Error(`--cmd: shell syntax ${JSON.stringify(ch)} is not supported, pass a plain command`);
+    cur = (cur ?? "") + ch;
+  }
+  if (q) throw new Error("--cmd: unterminated quote");
+  if (cur !== null) argv.push(cur);
+  if (!argv.length) throw new Error("--cmd is empty");
+  const f = argv[0];
+  const found = f.includes("/") ? existsSync(f) : pathEnv.split(path.delimiter).some((d) => d && existsSync(path.join(d, f)));
+  if (!found) throw new Error(`--cmd: program not found: ${f}`);
+  return argv;
+}
+
 export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
   let ctx, xvfb, sess, at, app, display, win = null, recordingEnv;
   const log = (m) => ctx?.log?.(`[native] ${m}`);
@@ -69,7 +89,8 @@ export function createNativeBackend({ cmd, hookUrl, env: extraEnv = {} } = {}) {
     await killApp();
     const logFd = openSync(path.join(ctx.workDir, "app.log"), "a");
     const e = { ...sess.env, DISPLAY: display, GDK_BACKEND: "x11", GSK_RENDERER: "cairo", ...(ctx.engineUrl ? { LUCID_ENGINE_URL: ctx.engineUrl } : {}), ...extraEnv, ...(ctx.env ?? {}) };
-    app = spawn("sh", ["-c", `exec ${cmd}`], { env: e, detached: true, stdio: ["ignore", logFd, logFd] });
+    const [file, ...args] = parseCommand(cmd, e.PATH);
+    app = spawn(file, args, { shell: false, env: e, detached: true, stdio: ["ignore", logFd, logFd] });
     app.once("exit", () => { app = null; });
     win = await findWindow();
     await xdo(["windowmove", win, "0", "0"]);

@@ -17,6 +17,8 @@ const sh = promisify(execFile);
 const REPO = join(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const FSC_DIR = () => process.env.LUCID_FSC_DIR ?? join(homedir(), ".agents/skills/frame-stepped-capture/scripts");
+// The frame-stepped-capture init scripts (vclock.js, overlay.js) both open with this header line; nothing else is ours.
+export const isOverlayScript = (src) => /^\/\/ (?:Virtual clock|Demo overlay) for frame-stepped capture\b/.test(src);
 const CHROMIUM = process.env.LUCID_PARITY_CHROMIUM ?? "/usr/bin/chromium";
 
 // In-page, no DOM writes: a unique CSS path for the element.
@@ -70,7 +72,7 @@ export function createElectronBackend(opts = {}) {
   async function setMode(live) {
     const want = live ? "live" : "stepped";
     if (mode === want) return;
-    if (mode) for (const [id, src] of [...ids]) if (/^\/\/ (Virtual clock|Demo overlay)|vclock|__demo|__vclock/.test(src.slice(0, 400))) await tab.removeInitScript(id);
+    if (mode) for (const [id, src] of [...ids]) if (isOverlayScript(src)) await tab.removeInitScript(id);
     if (!live) await (await import(join(FSC_DIR(), "frame-step.mjs"))).prepare(tab, "", { width: ctx.width, height: ctx.height });
     mode = want;
   }
