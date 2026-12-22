@@ -129,6 +129,8 @@ pub(super) struct Lanes {
     inbox: Arc<Mutex<Inbox>>,
     /// A status poll landed since the last frame: follows are read once per poll, and optimistic queues drop.
     landed: bool,
+    /// When the shown status landed (s), to age its progress sample.
+    seen: Option<f64>,
     /// Controls pressed since the last frame, by lane id.
     actions: Vec<(String, queue::Action)>,
     /// Replies to those controls.
@@ -184,34 +186,17 @@ impl Lanes {
         });
         let fresh = std::mem::take(&mut self.landed);
         if fresh {
+            self.seen = Some(now);
             self.accept_started(ctx, lanes);
         }
-        let cands: Vec<FollowCandidate> = lanes
-            .iter()
-            .filter(|l| {
-                should_follow(FollowState {
-                    card: true,
-                    streaming: false,
-                    promoted: l.card.promoted,
-                    status: &l.status,
-                })
-            })
-            .map(|l| FollowCandidate {
-                id: l.id.clone(),
-                promoted: l.card.promoted,
-                // Deliberate: every shown card counts as visible; the TS measures the dock's scroll box.
-                visible: true,
-                following: false,
-                last_activity_at: l.card.last_activity_at,
-            })
-            .collect();
-        let follows = pick_follows(&cands, FOLLOW_MAX);
+        // Follows are read once per poll, so they are ranked only then.
+        let follows = if fresh { follows(lanes) } else { Vec::new() };
         for l in lanes {
             let c = self.cards.entry(l.id.clone()).or_default();
-            let followed = fresh && follows.contains(&l.id);
+            let followed = follows.contains(&l.id);
+            // `changed` clears itself on the read below, so it needs no poll gate.
             let changed = c.turns != l.turns || c.status != l.status;
-            let want =
-                !c.read.once || followed || (fresh && changed) || (c.read.again && !c.read.seeding);
+            let want = !c.read.once || followed || changed || (c.read.again && !c.read.seeding);
             if !want {
                 continue;
             }
@@ -238,6 +223,30 @@ impl Lanes {
             );
         }
     }
+}
+
+/// `pickFollows` over the lanes that want a follow (`shouldFollow`).
+fn follows(lanes: &[Lane]) -> Vec<String> {
+    let cands: Vec<FollowCandidate> = lanes
+        .iter()
+        .filter(|l| {
+            should_follow(FollowState {
+                card: true,
+                streaming: false,
+                promoted: l.card.promoted,
+                status: &l.status,
+            })
+        })
+        .map(|l| FollowCandidate {
+            id: l.id.clone(),
+            promoted: l.card.promoted,
+            // Deliberate: every shown card counts as visible; the TS measures the dock's scroll box.
+            visible: true,
+            following: false,
+            last_activity_at: l.card.last_activity_at,
+        })
+        .collect();
+    pick_follows(&cands, FOLLOW_MAX)
 }
 
 /// `encodeURIComponent`.
