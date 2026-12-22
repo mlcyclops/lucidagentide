@@ -71,6 +71,8 @@ pub struct ConnectorReply {
 
 struct Output {
     code: Option<i32>,
+    /// The shell-style code of a signalled child (128 + signal), which is what Bun's async `exited` reports.
+    shell_code: Option<i32>,
     stdout: String,
     stderr: String,
 }
@@ -128,9 +130,22 @@ fn run_bun(
     };
     Ok(Output {
         code: status.code(),
+        shell_code: status
+            .code()
+            .or_else(|| signal_of(&status).map(|n| 128 + n)),
         stdout: out_t.join().unwrap_or_default(),
         stderr: err_t.join().unwrap_or_default(),
     })
+}
+
+#[cfg(unix)]
+fn signal_of(s: &std::process::ExitStatus) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(s)
+}
+
+#[cfg(not(unix))]
+fn signal_of(_: &std::process::ExitStatus) -> Option<i32> {
+    None
 }
 
 fn code_text(code: Option<i32>) -> String {
@@ -229,12 +244,12 @@ pub fn run_connector_reply(
         _ => None,
     };
     let Some(reply) = reply else {
-        let why = if out.code != Some(0) {
+        let why = if out.shell_code != Some(0) {
             [stderr, stdout]
                 .into_iter()
                 .find(|s| !s.is_empty())
                 .map_or_else(
-                    || format!("connector exited {}", code_text(out.code)),
+                    || format!("connector exited {}", code_text(out.shell_code)),
                     str::to_string,
                 )
         } else {
@@ -246,11 +261,14 @@ pub fn run_connector_reply(
             reply: None,
         };
     };
-    let ok = out.code == Some(0) && reply.get("ok") == Some(&Value::Bool(true));
+    let ok = out.shell_code == Some(0) && reply.get("ok") == Some(&Value::Bool(true));
     let detail = match reply.get("detail").and_then(Value::as_str) {
         Some(d) => d.to_string(),
         None if ok => "done".to_string(),
-        None => format!("connector reported failure (exit {})", code_text(out.code)),
+        None => format!(
+            "connector reported failure (exit {})",
+            code_text(out.shell_code)
+        ),
     };
     ConnectorReply {
         ok,
