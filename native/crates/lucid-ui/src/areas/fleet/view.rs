@@ -287,7 +287,13 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
         });
         if (tallest - target).abs() > 0.5 {
             ui.ctx().data_mut(|d| d.insert_temp(key, tallest));
-            ui.ctx().request_discard("fleet row height");
+            // egui 0.38 hands input to the first pass only: discarding a frame that carries a press or a
+            // release loses the click. Then settle on the next frame instead.
+            if ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released()) {
+                ui.ctx().request_repaint();
+            } else {
+                ui.ctx().request_discard("fleet row height");
+            }
         }
     }
 }
