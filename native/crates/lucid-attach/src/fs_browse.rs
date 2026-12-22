@@ -280,9 +280,10 @@ fn host_drives() -> Vec<String> {
         .collect()
 }
 
+/// `os.homedir()`: on Windows USERPROFILE wins over HOME (Git Bash and MSYS2 set HOME).
 fn host_home() -> String {
-    std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
+    std::env::home_dir()
+        .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
