@@ -444,7 +444,7 @@ fn markdown_link_click_returns_target() {
     let clicked = std::rc::Rc::new(std::cell::RefCell::new(None));
     let sink = std::rc::Rc::clone(&clicked);
     let mut harness = Harness::new_ui(move |ui| {
-        if let Some(u) = show_clicked(ui, &doc) {
+        if let Some(u) = show_links(ui, &doc) {
             *sink.borrow_mut() = Some(u);
         }
     });

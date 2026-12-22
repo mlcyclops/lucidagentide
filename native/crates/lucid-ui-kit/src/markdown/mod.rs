@@ -595,14 +595,14 @@ fn autolinks(t: &str) -> Vec<(String, Option<String>)> {
     out
 }
 
-/// Draw a parsed reply. Links open nothing; use [`show_clicked`] to act on a click.
+/// Draw a parsed reply. Links open nothing; use [`show_links`] to act on a click.
 pub fn show(ui: &mut Ui, doc: &Doc) {
-    show_clicked(ui, doc);
+    show_links(ui, doc);
 }
 
 /// Draw a parsed reply and return the sanitized target of a link clicked this frame. Nothing is
 /// opened here, so the caller routes it through its external-link policy (`AreaCtx::open_external`).
-pub fn show_clicked(ui: &mut Ui, doc: &Doc) -> Option<String> {
+pub fn show_links(ui: &mut Ui, doc: &Doc) -> Option<String> {
     let root = ui.scope_id().with("lucid-md");
     ui.ctx().data_mut(|d| d.remove_temp::<String>(clicked_id()));
     ui.vertical(|ui| blocks(ui, &doc.blocks, root, 0));
