@@ -11,7 +11,7 @@ import { enclaveProviderSet, isAsksageRouted, isLockdownRoutable } from "../../.
 import { loginLabel, providerRoute } from "../../../../../desktop/renderer/spoke_prefs.ts";
 
 const ids = [
-  "anthropic/claude-opus-5-5", "anthropic/claude-opus-5", "anthropic/claude-opus-5-mini", "anthropic/claude-sonnet-5-5",
+  "anthropic/claude-opus-5-6", "anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-5", "anthropic/claude-opus-5", "anthropic/claude-opus-5-mini", "anthropic/claude-sonnet-5-5",
   "anthropic/claude-sonnet-5", "anthropic/claude-sonnet-4-6", "anthropic/claude-haiku-4-5", "anthropic/claude-opus-4-1",
   "anthropic/claude-opus-4-0", "anthropic/claude-opus-4-8", "anthropic/claude-3-5-sonnet", "anthropic/claude-3.7-sonnet",
   "anthropic/claude-fable-5", "anthropic/claude-fable-5-2", "anthropic/claude-mythos-5.2", "anthropic/claude-mythos-5",
@@ -68,6 +68,14 @@ const defaults: Record<string, string[]> = {
   unknown: ["mistral/mistral-large-2", "mistral/mixtral-8x7b", "foo/bar"],
   gpt6: ["openai/gpt-6-luna", "openai/gpt-6-terra", "openai/gpt-6-mini"],
   nothing: ["openai/tab_flash", "deepseek/deepseek-v4"],
+  // Claude entries name a line: its newest release wins, one nobody has listed yet included.
+  opusNewest: ["anthropic/claude-opus-5-5", "anthropic/claude-opus-5-6", "anthropic/claude-opus-5"],
+  opusNext: ["anthropic/claude-opus-5-6", "openrouter/anthropic/claude-opus-5.7", "openai/gpt-6-astra"],
+  opusSuffixes: ["anthropic/claude-opus-5-7-mini", "anthropic/claude-opus-5-7-fast", "anthropic/claude-opus-5-777", "anthropic/claude-opus-05", "openai/gpt-6-astra"],
+  opusMajors: ["anthropic/claude-opus-10", "anthropic/claude-opus-6-1", "anthropic/claude-opus-4-8"],
+  fableMythos: ["anthropic/claude-mythos-5-2", "anthropic/claude-fable-5-2", "anthropic/claude-fable-5-1"],
+  mythosNewer: ["anthropic/claude-mythos-5-3", "anthropic/claude-fable-5-2", "anthropic/claude-sonnet-5-6"],
+  sonnetNewest: ["anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5-6", "anthropic/claude-opus-4-8"],
 };
 // accept: the "this provider still holds a credential" style narrowing, here "not anthropic/".
 const notAnthropic = (v: string) => !v.startsWith("anthropic/");

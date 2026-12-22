@@ -51,11 +51,11 @@ pub const UNSTAR_TIP: &str = "Unstar|Remove from Favorites";
 /// The offline model list (`bridge.ts` `FALLBACK_CONFIG`), shown while the engine is down.
 pub fn fallback_models() -> ModelConfig {
     ModelConfig {
-        current: "anthropic/claude-opus-5-5".to_owned(),
+        current: "anthropic/claude-opus-5-6".to_owned(),
         options: [
+            ("anthropic/claude-opus-5-6", "Claude Opus 5.6"),
             ("anthropic/claude-opus-5-5", "Claude Opus 5.5"),
-            ("anthropic/claude-opus-5", "Claude Opus 5"),
-            ("anthropic/claude-sonnet-4-6", "Claude Sonnet 4.6"),
+            ("anthropic/claude-sonnet-5-6", "Claude Sonnet 5.6"),
             ("anthropic/claude-haiku-4-5", "Claude Haiku 4.5"),
         ]
         .into_iter()

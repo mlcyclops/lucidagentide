@@ -711,7 +711,7 @@ fn providers_picker_engine_down_shows_offline_list() {
     for o in fallback_models().options {
         assert!(h.query_all_by_label(&o.name).count() >= 1, "{}", o.name);
     }
-    assert!(h.query_all_by_label("Claude Opus 5.5").count() >= 1);
+    assert!(h.query_all_by_label("Claude Opus 5.6").count() >= 1);
 }
 
 #[test]

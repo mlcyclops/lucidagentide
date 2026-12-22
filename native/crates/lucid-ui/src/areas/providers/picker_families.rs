@@ -528,24 +528,23 @@ enum Tail {
     VerTier(&'static [&'static str]),
     /// An optional `-tier` not starting with these words.
     Tier(&'static [&'static str]),
+    /// One of these Claude lines at major 5 or newer: `<line>-<major>`, an optional `[-.]<minor>`, then nothing.
+    LineFrom5(&'static [&'static str]),
 }
 
 const SMALL: &[&str] = &["mini", "nano", "lite", "flash", "oss"];
 const SMALL_LUNA: &[&str] = &["mini", "nano", "lite", "flash", "oss", "luna"];
 
-/// The curated fresh-install ladder, best first (`~` is `[-.]`).
-const PREFERENCE: [(&str, Tail); 16] = [
-    ("claude-opus-5~5", Tail::End),
-    ("claude-opus-5", Tail::End),
+/// The curated fresh-install ladder, best first (`~` is `[-.]`). A Claude entry names a line, and
+/// `cmp_models_by_level` puts its newest release first, so a new release needs no edit here.
+const PREFERENCE: [(&str, Tail); 12] = [
+    ("claude-", Tail::LineFrom5(&["opus"])),
     ("gpt-6", Tail::Ver("-astra")),
     ("gpt-6", Tail::Ver("-sol")),
     ("gpt-6", Tail::VerTier(SMALL_LUNA)),
     ("gpt-6", Tail::Ver("-luna")),
-    ("claude-fable-5~2", Tail::End),
-    ("claude-mythos-5~2", Tail::End),
-    ("claude-fable-5", Tail::End),
-    ("claude-sonnet-5~5", Tail::End),
-    ("claude-sonnet-5", Tail::End),
+    ("claude-", Tail::LineFrom5(&["fable", "mythos"])),
+    ("claude-", Tail::LineFrom5(&["sonnet"])),
     ("gpt-5~6", Tail::Tier(SMALL)),
     ("claude-opus-4~8", Tail::End),
     ("gemini-4-neon", Tail::End),
@@ -553,7 +552,28 @@ const PREFERENCE: [(&str, Tail); 16] = [
     ("gemini-3~1-pro", Tail::Tier(SMALL)),
 ];
 /// Index of `GEMINI_DEFAULT` in the ladder.
-const GEMINI_DEFAULT: usize = 14;
+const GEMINI_DEFAULT: usize = 10;
+
+/// `<line>-<major>` with major 5 to 99 and an optional one- or two-digit minor, ending the id.
+fn line_from_5(id: &str, start: usize, line: &str) -> bool {
+    let Some(major) = lit(id, start, line).and_then(|dash| lit(id, dash, "-")) else {
+        return false;
+    };
+    let major_end = digits_end(id, major);
+    let from_5 = match id.as_bytes()[major..major_end] {
+        [digit] => digit >= b'5',
+        [tens, _] => tens != b'0',
+        _ => false,
+    };
+    if !from_5 || ends_id(id, major_end) {
+        return from_5;
+    }
+    let minor = major_end + 1;
+    let minor_end = digits_end(id, minor);
+    matches!(at(id, major_end), Some(b'-' | b'.'))
+        && matches!(minor_end - minor, 1 | 2)
+        && ends_id(id, minor_end)
+}
 
 fn tier_tail(s: &str, j: usize, deny: &[&str]) -> bool {
     if ends_id(s, j) {
@@ -587,6 +607,7 @@ fn pref_matches(s: &str, (head, tail): (&str, Tail)) -> bool {
             Tail::Ver(t) => lit(s, ver(s, j), t).is_some_and(|e| ends_id(s, e)),
             Tail::VerTier(d) => tier_tail(s, ver(s, j), d),
             Tail::Tier(d) => tier_tail(s, j, d),
+            Tail::LineFrom5(lines) => lines.iter().any(|l| line_from_5(s, j, l)),
         }
     })
 }
