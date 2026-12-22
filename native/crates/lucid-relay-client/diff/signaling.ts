@@ -4,7 +4,7 @@
 // (Rust); the TS side logs ["pumped", n] with n = deliveries since the previous pump.
 // ICE optional fields are either absent or non-null so the JSON round trip is exact (Rust Option has no
 // separate "null" state).
-import { isIce, isSdp, LoopbackSignaling, RelaySignaling, type SignalMessage } from "../../../desktop/collab/signaling.ts";
+import { isIce, isSdp, LoopbackSignaling, RelaySignaling, type SignalMessage } from "../../../../desktop/collab/signaling.ts";
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 const offer: SignalMessage = { t: "sdp", sdp: { type: "offer", sdp: "v=0..." } };

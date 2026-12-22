@@ -1,5 +1,5 @@
 // Differential cases for browser_keys: imports the original TS and records inputs plus outputs.
-import { parseKeyCombo, supportedKeyNames } from "../../../desktop/browser_keys.ts";
+import { parseKeyCombo, supportedKeyNames } from "../../../../desktop/browser_keys.ts";
 
 // Inputs that hit Object.prototype keys ("constructor", "toString") are left out on purpose: the TS
 // record lookups return inherited functions there (a TS bug, see MAPPING_browser_keys.md).

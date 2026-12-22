@@ -69,7 +69,7 @@ const inputs: Ifaces[] = [
 const rawJson = (list: Raw[]) => list.map((r) => ({ address: r.address, family: String(r.family), internal: r.internal }));
 
 export async function cases(): Promise<unknown[]> {
-  const src = readFileSync(new URL("../../../desktop/collab/net_addrs.ts", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../../../../desktop/collab/net_addrs.ts", import.meta.url), "utf8");
   const importLine = 'import { networkInterfaces } from "node:os";';
   if (!src.includes(importLine)) throw new Error("net_addrs.ts import of node:os changed");
   const dir = mkdtempSync(join(tmpdir(), "net_addrs-diff-"));

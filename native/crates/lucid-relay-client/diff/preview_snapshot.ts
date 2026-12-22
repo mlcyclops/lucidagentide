@@ -1,6 +1,6 @@
 // Differential cases for preview_snapshot: imports the original TS and records inputs plus outputs.
 // Non-JSON numbers are tagged: {"$num":"NaN"|"Infinity"|"-Infinity"|"-0"}.
-import { fitWithin, MAX_SNAPSHOT_EDGE, penWidthFor, toNormPoint } from "../../../desktop/collab/preview_snapshot.ts";
+import { fitWithin, MAX_SNAPSHOT_EDGE, penWidthFor, toNormPoint } from "../../../../desktop/collab/preview_snapshot.ts";
 
 const enc = (n: number): unknown =>
   Number.isNaN(n) ? { $num: "NaN" } : n === Infinity ? { $num: "Infinity" } : n === -Infinity ? { $num: "-Infinity" }

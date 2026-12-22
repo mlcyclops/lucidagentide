@@ -1,7 +1,7 @@
 // Differential cases for relay_token_cache: imports the original TS and records inputs plus outputs.
 // Each case is a script over one cache with an injected clock. Ops: ["clock", t] sets the clock,
 // ["set", token, expiresAt], ["clear"], ["get"] and ["present"] record their result in `output` (in order).
-import { RelayTokenCache } from "../../../desktop/collab/relay_token_cache.ts";
+import { RelayTokenCache } from "../../../../desktop/collab/relay_token_cache.ts";
 
 type Op = ["clock", number] | ["set", string, number] | ["clear"] | ["get"] | ["present"];
 

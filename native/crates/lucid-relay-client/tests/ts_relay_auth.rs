@@ -23,7 +23,7 @@ fn fixture() -> Value {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/relay_auth_tokens.json"
     ))
-    .expect("fixture present; run `bun crates/lucid-relay-client/diff/gen.ts`");
+    .expect("fixture present; run `bun native/crates/lucid-relay-client/diff/gen.ts`");
     serde_json::from_str(&text).expect("fixture is JSON")
 }
 

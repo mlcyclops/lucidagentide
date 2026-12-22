@@ -1,5 +1,5 @@
 // Writes tests/fixtures/differential.json from the original TS. Run from the repo root:
-//   bun crates/lucid-relay-client/diff/gen.ts
+//   bun native/crates/lucid-relay-client/diff/gen.ts
 import { cases as browser_keys } from "./browser_keys.ts";
 import { cases as cli_forwarder } from "./cli_forwarder.ts";
 import { cases as device_stt_policy } from "./device_stt_policy.ts";

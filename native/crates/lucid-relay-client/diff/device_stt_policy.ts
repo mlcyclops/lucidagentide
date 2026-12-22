@@ -1,5 +1,5 @@
 // Differential cases for device_stt_policy: imports the original TS and records inputs plus outputs.
-import { decideSttMode, isStrict, type HostPosture, type SttCapability } from "../../../desktop/collab/device_stt_policy.ts";
+import { decideSttMode, isStrict, type HostPosture, type SttCapability } from "../../../../desktop/collab/device_stt_policy.ts";
 
 const POSTURES: HostPosture[] = [
   { cui: true, lockdown: true },

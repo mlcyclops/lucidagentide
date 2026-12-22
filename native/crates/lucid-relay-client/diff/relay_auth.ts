@@ -4,8 +4,8 @@
 import { createPrivateKey, createPublicKey, sign as signRsa } from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { admissionDecision, authFromEnv, createFirebaseVerifier, decodeJwt } from "../../../desktop/collab/relay_auth.ts";
-import type { RelayAuthGate } from "../../../desktop/collab/relay_auth.ts";
+import { admissionDecision, authFromEnv, createFirebaseVerifier, decodeJwt } from "../../../../desktop/collab/relay_auth.ts";
+import type { RelayAuthGate } from "../../../../desktop/collab/relay_auth.ts";
 
 const here = (name: string) => new URL(name, import.meta.url).pathname;
 const privateKey = createPrivateKey(readFileSync(here("test_rsa_private.pem")));

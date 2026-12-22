@@ -8,8 +8,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PAIRING_NAME_RE, PairingStore, SPOKE_NODE_RE, isLaneCount } from "../../../desktop/controller/store.ts";
-import type { Pairing, RemotePolicy } from "../../../desktop/controller/store.ts";
+import { PAIRING_NAME_RE, PairingStore, SPOKE_NODE_RE, isLaneCount } from "../../../../desktop/controller/store.ts";
+import type { Pairing, RemotePolicy } from "../../../../desktop/controller/store.ts";
 
 const FIXTURE = new URL("../tests/fixtures/store_argon2.json", import.meta.url).pathname;
 

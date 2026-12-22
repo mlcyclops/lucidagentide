@@ -1,7 +1,7 @@
 // Differential cases for qr: imports the original TS and records inputs plus outputs.
 // Matrices are recorded as one "0"/"1" string per row to keep the fixture compact.
-import { FORMAT_M, encodeQr, gfMultiply, qrSvg, rsEncode, rsGenerator } from "../../../desktop/collab/qr.ts";
-import type { QrSvgOptions } from "../../../desktop/collab/qr.ts";
+import { FORMAT_M, encodeQr, gfMultiply, qrSvg, rsEncode, rsGenerator } from "../../../../desktop/collab/qr.ts";
+import type { QrSvgOptions } from "../../../../desktop/collab/qr.ts";
 
 function run(fn: () => unknown): unknown {
   try {

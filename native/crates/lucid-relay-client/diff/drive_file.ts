@@ -4,7 +4,7 @@
 // random, so it is replaced by the literal "<BOUNDARY>" in the recorded content-type header and body.
 import {
   createRelayFile, ensureRelayFile, findRelayFile, readRelayFile, shareRelayFile, updateRelayFile, type FetchLike,
-} from "../../../desktop/collab/drive_file.ts";
+} from "../../../../desktop/collab/drive_file.ts";
 
 type Reply = { status: number; body: string } | { reject: string };
 interface Rec { method: string; url: string; headers: [string, string][]; body: string | null }

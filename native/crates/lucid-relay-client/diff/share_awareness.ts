@@ -1,7 +1,7 @@
 // Differential cases for share_awareness: imports the original TS and records inputs plus outputs.
 // accessCounts input is a list of access values (null = the participant has no `access` field).
 // buildShareAwareness uses integer counts only: the Rust API takes i64 (see MAPPING_share_awareness.md).
-import { accessCounts, buildShareAwareness } from "../../../desktop/collab/share_awareness.ts";
+import { accessCounts, buildShareAwareness } from "../../../../desktop/collab/share_awareness.ts";
 
 export async function cases(): Promise<unknown[]> {
   const out: unknown[] = [];

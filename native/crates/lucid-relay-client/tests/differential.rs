@@ -41,7 +41,7 @@ fn cases(module: &str) -> Vec<Value> {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/differential.json"
     ))
-    .expect("fixture present; run `bun crates/lucid-relay-client/diff/gen.ts`");
+    .expect("fixture present; run `bun native/crates/lucid-relay-client/diff/gen.ts`");
     let all: Value = serde_json::from_str(&text).expect("fixture is JSON");
     all[module].as_array().cloned().unwrap_or_default()
 }

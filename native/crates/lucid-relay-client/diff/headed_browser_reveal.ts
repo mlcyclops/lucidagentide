@@ -1,6 +1,6 @@
 // Differential cases for headed_browser_reveal: imports the original TS and records inputs plus outputs.
 // Only the pure helpers are ported; HeadedBrowserRevealer is Windows FFI.
-import { HEADED_PROFILE_MARK, REVEAL_INTERVAL_MS, isHeadedOmpBrowser, windowsToReveal, type TopWindow } from "../../../desktop/headed_browser_reveal.ts";
+import { HEADED_PROFILE_MARK, REVEAL_INTERVAL_MS, isHeadedOmpBrowser, windowsToReveal, type TopWindow } from "../../../../desktop/headed_browser_reveal.ts";
 
 const PROFILE = "--user-data-dir=C:\\Users\\u\\.omp\\run\\daemons\\3ceb7907897e7b63\\omp.browser.headed.profile";
 const LINES = [

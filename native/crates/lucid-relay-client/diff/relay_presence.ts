@@ -4,8 +4,8 @@
 // Every hook in a script is followed by `await flush()` (the Rust port drains inside flush(), the TS on a
 // microtask; flushing after each hook makes both observable orders identical). Each case records the exact
 // request sequence (url, method, lowercase headers, parsed JSON body, timeout) and every onLog call.
-import { FirestoreRelayPresence, hashRelayRoomId, relayPresenceFromEnv } from "../../../desktop/collab/relay_presence.ts";
-import type { FirestoreRelayPresenceConfig, RelayPresenceEnvResult, RelayPresencePrincipal } from "../../../desktop/collab/relay_presence.ts";
+import { FirestoreRelayPresence, hashRelayRoomId, relayPresenceFromEnv } from "../../../../desktop/collab/relay_presence.ts";
+import type { FirestoreRelayPresenceConfig, RelayPresenceEnvResult, RelayPresencePrincipal } from "../../../../desktop/collab/relay_presence.ts";
 
 /** NaN/Infinity are not JSON: config numbers may be `{ "$num": "NaN" | "Infinity" | "-Infinity" }`. */
 type Num = number | { $num: string };

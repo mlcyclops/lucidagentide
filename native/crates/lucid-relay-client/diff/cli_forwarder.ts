@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FORWARDER_MARKER, forwarderAction, forwarderScript, installCliForwarder } from "../../../desktop/cli_forwarder.ts";
+import { FORWARDER_MARKER, forwarderAction, forwarderScript, installCliForwarder } from "../../../../desktop/cli_forwarder.ts";
 
 const TARGETS = [
   "", "C:\\Program Files\\LUCID\\resources\\repo\\bin\\lucid.exe", "/opt/lucid/repo/bin/lucid.exe",

@@ -7,8 +7,8 @@ import {
   generateRoomId,
   mintRoomLinks,
   parseShareLink,
-} from "../../../desktop/collab/link.ts";
-import type { ParsedShareLink } from "../../../desktop/collab/link.ts";
+} from "../../../../desktop/collab/link.ts";
+import type { ParsedShareLink } from "../../../../desktop/collab/link.ts";
 
 const bytes = (n: number, seed: number): number[] => Array.from({ length: n }, (_, i) => (i * 37 + seed * 11 + 3) & 0xff);
 const u8 = (a: number[] | null | undefined): Uint8Array | null | undefined => (a == null ? a : new Uint8Array(a));

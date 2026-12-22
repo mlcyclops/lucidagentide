@@ -5,7 +5,7 @@
 import {
   appendCode, buildCode, buildFileContent, chooseReconnectLink, DEFAULT_CODE_TTL_MS, fileIsEncrypted,
   latestValidCode, parseCodes, readFileContent, resolveReconnect, type RelayCode,
-} from "../../../desktop/collab/drive_relay_codes.ts";
+} from "../../../../desktop/collab/drive_relay_codes.ts";
 
 const c = (ts: number, link: string, expiryMs: number, edit = false, roomId = "r"): RelayCode => ({ ts, roomId, expiryMs, link, edit });
 
