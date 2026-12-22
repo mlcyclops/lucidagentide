@@ -84,6 +84,15 @@ fn shapes(role: Role, t: f64, m: Motion) -> String {
 }
 
 #[test]
+fn providers_role_glyphs_distinct() {
+    let all: std::collections::HashSet<String> = Role::ALL
+        .iter()
+        .map(|r| shapes(*r, 0.0, Motion::Reduced))
+        .collect();
+    assert_eq!(all.len(), 5);
+}
+
+#[test]
 fn providers_role_animates_unless_reduced() {
     for role in Role::ALL {
         assert_ne!(

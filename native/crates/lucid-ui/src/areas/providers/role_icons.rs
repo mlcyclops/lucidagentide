@@ -7,6 +7,8 @@
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, Vec2, pos2};
 
+use lucid_ui_kit::widgets::one_line_label;
+
 use crate::areas::AreaCtx;
 
 /// A user role, as `bridge.ts` `UserRole`.
@@ -39,7 +41,7 @@ impl Role {
     pub fn label(self) -> &'static str {
         match self {
             Role::Developer => "Developer",
-            Role::Security => "Security",
+            Role::Security => "Security engineer",
             Role::Manager => "Manager",
             Role::Executive => "Executive",
             Role::LucidAgent => "LUCID Agent",
@@ -93,7 +95,8 @@ pub fn role_glyph(ui: &mut Ui, role: Role, color: Color32, size: f32, m: Motion)
     let t = ui.input(|i| i.time);
     paint_role(ui.painter(), rect, role, color, t, m);
     if m == Motion::Animated {
-        ui.ctx().request_repaint();
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
 }
 
@@ -179,9 +182,11 @@ impl Glyph<'_> {
         let pts: Vec<Pos2> = pts.iter().map(|p| self.map(*p)).collect();
         let color = self.color.gamma_multiply(alpha);
         let w = width * self.k();
-        // Round caps: a dot at each end.
-        for p in [pts[0], pts[pts.len() - 1]] {
-            self.painter.circle_filled(p, w / 2.0, color);
+        // Round caps: a dot at each end, only when opaque (a translucent dot would double-blend).
+        if alpha >= 1.0 {
+            for p in [pts[0], pts[pts.len() - 1]] {
+                self.painter.circle_filled(p, w / 2.0, color);
+            }
         }
         self.painter.add(Shape::line(pts, Stroke::new(w, color)));
     }
@@ -299,7 +304,7 @@ impl Glyph<'_> {
             0.0
         };
         let s = 1.0 + 0.035 * breath;
-        let o = pos2(14.0, 22.4); // transform-origin 50% 92% of the bust's box
+        let o = pos2(14.0, 22.7); // transform-origin 50% 92% of the bust's box
         let sc = |q: Pos2| o + (q - o) * s;
         let head: Vec<Pos2> = (0..=32u8)
             .map(|i| {
@@ -419,7 +424,7 @@ impl RoleGlyphsScreen {
                         .corner_radius(11)
                         .inner_margin(8)
                         .show(ui, |ui| role_glyph(ui, role, color, 26.0, self.motion));
-                    ui.add(egui::Label::new(role.label()).truncate());
+                    one_line_label(ui, role.label());
                 });
             }
         });
