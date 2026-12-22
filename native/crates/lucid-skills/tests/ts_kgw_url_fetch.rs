@@ -468,3 +468,36 @@ fn ts_kgw_url_fetch_bad_numeric_entities_become_a_replacement_character_unknown_
         "\u{fffd} \u{fffd} &bogus; &"
     );
 }
+
+#[test]
+fn ts_kgw_url_fetch_a_body_read_error_is_refused_not_a_cut_page() {
+    let f = fetcher(|_, _, _| {
+        Ok(Response {
+            status: 200,
+            headers: vec![("content-type".into(), "text/plain".into())],
+            body: Box::new(
+                [Ok(b"first half".to_vec()), Err("connection reset".to_string())].into_iter(),
+            ),
+        })
+    });
+    assert_eq!(
+        fetch("https://example.com/", &f, &public()),
+        SafeFetchResult::Refused {
+            reason: "The page could not be fetched (connection reset).".into()
+        }
+    );
+}
+
+#[test]
+fn ts_kgw_url_fetch_replacement_charset_labels_fall_back_to_utf8() {
+    // TextDecoder throws for these labels, so the TS decodes as UTF-8.
+    for cs in ["replacement", "iso-2022-kr", "hz-gb-2312"] {
+        let ct = format!("text/plain; charset={cs}");
+        let f = fetcher(move |_, _, _| Ok(html("hello", &ct)));
+        let r = fetch("https://example.com/", &f, &public());
+        assert!(
+            matches!(&r, SafeFetchResult::Page { text, .. } if text == "hello"),
+            "{cs}: {r:?}"
+        );
+    }
+}

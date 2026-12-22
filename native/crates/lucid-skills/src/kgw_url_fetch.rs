@@ -84,14 +84,14 @@ pub struct Request {
     pub deadline: Instant,
 }
 
-/// Response header names are lowercase. `body` yields chunks.
+/// Response header names are lowercase. `body` yields chunks; an `Err` is a read failure (the fetch is refused).
 pub struct Response {
     /// HTTP status code.
     pub status: u16,
     /// Response headers.
     pub headers: Vec<(String, String)>,
-    /// Body chunks.
-    pub body: Box<dyn Iterator<Item = Vec<u8>>>,
+    /// Body chunks, or the transport's read error.
+    pub body: Box<dyn Iterator<Item = Result<Vec<u8>, String>>>,
 }
 
 impl std::fmt::Debug for Response {
@@ -588,7 +588,7 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 /// The body, or `None` when it is larger than `max` (the stream is dropped at once).
 fn read_capped(
-    body: Box<dyn Iterator<Item = Vec<u8>>>,
+    body: Box<dyn Iterator<Item = Result<Vec<u8>, String>>>,
     max: usize,
     deadline: Instant,
 ) -> Result<Option<Vec<u8>>, Stop> {
@@ -597,6 +597,7 @@ fn read_capped(
         if over(deadline) {
             return Err(Stop::Timeout);
         }
+        let chunk = chunk.map_err(Stop::Failed)?;
         if out.len() + chunk.len() > max {
             return Ok(None);
         }
@@ -607,7 +608,7 @@ fn read_capped(
 
 fn decode(bytes: &[u8], charset: Option<&str>) -> String {
     let enc = charset
-        .and_then(|c| encoding_rs::Encoding::for_label(c.as_bytes()))
+        .and_then(|c| encoding_rs::Encoding::for_label_no_replacement(c.as_bytes()))
         .unwrap_or(encoding_rs::UTF_8);
     enc.decode_with_bom_removal(bytes).0.into_owned()
 }

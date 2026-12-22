@@ -88,7 +88,7 @@ pub(crate) fn resp(status: u16, headers: &[(&str, &str)], chunks: Vec<Vec<u8>>) 
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
-        body: Box::new(chunks.into_iter()),
+        body: Box::new(chunks.into_iter().map(Ok)),
     }
 }
 
