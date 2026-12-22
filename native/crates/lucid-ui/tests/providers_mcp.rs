@@ -579,6 +579,7 @@ fn providers_mcp_no_engine_state() {
         "catalog still shown"
     );
     assert!(h.query_by_label("Retry").is_some());
+    chip(&mut h, "Payments");
     snap(&mut h, "SETTINGS-319-connectors-after-no-engine");
 }
 
@@ -586,5 +587,6 @@ fn providers_mcp_no_engine_state() {
 fn providers_mcp_error_state() {
     let mut h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Fail)));
     assert!(h.query_by_label_contains("engine said no").is_some());
+    chip(&mut h, "Payments");
     snap(&mut h, "SETTINGS-319-connectors-after-error");
 }
