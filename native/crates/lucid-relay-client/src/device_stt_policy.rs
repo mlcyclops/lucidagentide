@@ -3,7 +3,10 @@
 
 /// What `SpeechRecognition.available({ processLocally: true })` answered on the phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum LocalStatus {
     /// On-device recognition is ready to use.
     Available,
@@ -41,7 +44,10 @@ pub struct HostPosture {
 
 /// Where dictation is transcribed, with the one user-facing sentence the phone shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum SttDecision {
     /// The phone transcribes on the device; audio never leaves it.
     DeviceLocal {

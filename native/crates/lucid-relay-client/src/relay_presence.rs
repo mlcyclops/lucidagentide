@@ -11,7 +11,10 @@ use std::fmt::{self, Write as _};
 
 /// Which side of a relay room a connection plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum RelayPresenceRole {
     /// The connection that created the room and owns its session.
     Host,
@@ -30,7 +33,10 @@ impl RelayPresenceRole {
 
 /// Kind of traffic seen on a connection; each kind is throttled separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum RelayPresenceActivity {
     /// A keep-alive ping; counted in the session's `heartbeatCount`.
     Heartbeat,

@@ -26,7 +26,6 @@ fn message(d: &SttDecision) -> &str {
         SttDecision::Host { reason } => reason,
         SttDecision::DeviceCloud { warn } => warn,
         SttDecision::DeviceLocal { note } | SttDecision::InstallFirst { note } => note,
-        other => panic!("unmapped decision {other:?}"),
     }
 }
 

@@ -5,7 +5,10 @@ use std::cmp::Ordering;
 
 /// Reachability class of a bindable address, in display order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum BindKind {
     /// Loopback or OS-internal: this machine only.
     Loopback,
@@ -41,7 +44,10 @@ impl BindKind {
 
 /// Address family of a bindable address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum IpFamily {
     /// IPv4.
     V4,

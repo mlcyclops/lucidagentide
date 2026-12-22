@@ -68,7 +68,6 @@ fn verdict_json(v: &AuthVerdict) -> Value {
         AuthVerdict::Refused { code, reason } => {
             json!({ "ok": false, "code": code, "reason": reason })
         }
-        other => panic!("unknown verdict variant {other:?}"),
     }
 }
 

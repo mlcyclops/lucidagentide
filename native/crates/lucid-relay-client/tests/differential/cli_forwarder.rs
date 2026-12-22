@@ -79,7 +79,6 @@ pub(crate) fn run(cases: &[Value]) {
                     ForwarderAction::Write => "write",
                     ForwarderAction::Current => "current",
                     ForwarderAction::Foreign => "foreign",
-                    other => panic!("cli_forwarder case {i}: unmapped action {other:?}"),
                 })
             }
             "installCliForwarder" => scenario(input),

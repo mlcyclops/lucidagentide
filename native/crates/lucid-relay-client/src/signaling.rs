@@ -29,7 +29,10 @@ pub struct IceCandidate {
 
 /// A message the two peers exchange over the untrusted signaling channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum SignalMessage {
     /// An offer or answer.
     Sdp(SdpDescription),
@@ -61,7 +64,10 @@ pub trait SignalingChannel {
 
 /// Which end of a [`LoopbackSignaling`] hub an endpoint is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum Side {
     /// The first endpoint; its messages go to `B`.
     A,

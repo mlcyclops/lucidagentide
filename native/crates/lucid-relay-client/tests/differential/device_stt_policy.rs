@@ -29,7 +29,6 @@ fn decision(d: &SttDecision) -> Value {
         }
         SttDecision::DeviceCloud { warn } => json!({ "mode": d.mode(), "warn": warn }),
         SttDecision::Host { reason } => json!({ "mode": d.mode(), "reason": reason }),
-        other => panic!("unmapped decision {other:?}"),
     }
 }
 

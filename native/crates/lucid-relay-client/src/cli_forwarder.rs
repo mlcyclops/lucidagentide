@@ -7,7 +7,10 @@ pub const FORWARDER_MARKER: &str = "rem LUCID-CLI-FORWARDER";
 
 /// What `install_cli_forwarder` did, reported to the caller for logging.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum ForwarderOutcome {
     /// The forwarder was absent or stale and has been (re)written.
     Written,
@@ -37,7 +40,10 @@ impl ForwarderOutcome {
 
 /// What to do with the file currently at the forwarder path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum ForwarderAction {
     /// Absent or an outdated LUCID forwarder: write the wanted text.
     Write,

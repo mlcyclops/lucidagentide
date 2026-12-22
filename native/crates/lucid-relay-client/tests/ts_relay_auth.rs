@@ -100,7 +100,7 @@ fn assert_refused(v: &AuthVerdict, want_code: u16, want_reason: Option<&str>) {
                 assert_eq!(reason, r, "refusal reason");
             }
         }
-        other => panic!("expected refusal {want_code}, got {other:?}"),
+        other @ AuthVerdict::Ok { .. } => panic!("expected refusal {want_code}, got {other:?}"),
     }
 }
 
@@ -282,7 +282,7 @@ fn ts_relay_auth_no_subject_4401_claims_and_allowlist_admit_otherwise_4403() {
     ));
     match admission_decision(&obj(base.clone()), &["a@b.com".to_string()]) {
         AuthVerdict::Ok { email, .. } => assert_eq!(email, "a@b.com"),
-        other => panic!("expected admit, got {other:?}"),
+        other @ AuthVerdict::Refused { .. } => panic!("expected admit, got {other:?}"),
     }
     assert_refused(&admission_decision(&obj(base.clone()), &[]), 4403, None);
     // truthy-but-not-true claim values never admit (a string "true" from a mangled backend is refused)

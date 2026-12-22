@@ -5,7 +5,10 @@ use crate::support::js_trim;
 
 /// A modifier held while the key is pressed, as Electron's `sendInputEvent` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum KeyModifier {
     /// Ctrl (aliases `ctrl`, `control`).
     Control,

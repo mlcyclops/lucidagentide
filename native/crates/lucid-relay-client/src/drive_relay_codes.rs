@@ -231,7 +231,10 @@ pub fn file_is_encrypted(text: &str) -> bool {
 /// Outcome of resolving a relay-codes file, the exact states a reader UI branches on. Fail-closed: an
 /// encrypted file with no or a wrong PIN never yields a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum ReconnectResolution {
     /// A usable code was found.
     Ok {

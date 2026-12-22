@@ -21,7 +21,10 @@ impl std::error::Error for DriveError {}
 
 /// Access level granted by [`share_relay_file`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "closed set mirroring the TypeScript union"
+)]
 pub enum ShareRole {
     /// Read-only: the teammate can reconnect but not append codes.
     Reader,

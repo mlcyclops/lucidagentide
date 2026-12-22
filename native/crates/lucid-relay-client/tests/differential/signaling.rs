@@ -56,7 +56,6 @@ fn to_json(m: &SignalMessage) -> Value {
             json!({"t": "ice", "candidate": o})
         }
         SignalMessage::Bye => json!({"t": "bye"}),
-        other => panic!("unhandled signal message {other:?}"),
     }
 }
 
