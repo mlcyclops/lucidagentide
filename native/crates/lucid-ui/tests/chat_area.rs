@@ -12,7 +12,10 @@ use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
-use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, Method, NoEngine};
+use lucid_ui::areas::chat::ChatArea;
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, NoEngine, Requests,
+};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 
@@ -75,7 +78,7 @@ fn harness(engine: Box<dyn Engine>, theme: &str, size: Vec2) -> Harness<'static,
     h
 }
 
-fn send(h: &mut Harness<'static, Shell>, prompt: &str) {
+fn send<S>(h: &mut Harness<'static, S>, prompt: &str) {
     let field = h.get_by_role(Role::MultilineTextInput);
     field.focus();
     h.run();
@@ -95,9 +98,13 @@ fn enter_sends_and_answer_appears() {
     assert_eq!(calls.len(), 1, "one call: {calls:?}");
     assert_eq!(calls[0].method, Method::Post);
     assert_eq!(calls[0].path, "/api/chat");
-    let body = calls[0].body.as_deref().unwrap_or_default();
+    let body: serde_json::Value =
+        serde_json::from_str(calls[0].body.as_deref().unwrap_or_default()).expect("JSON body");
+    assert_eq!(body["text"], "What is 2 + 2?");
     assert!(
-        body.starts_with(r#"{"text":"What is 2 + 2?","requestId":"req-"#),
+        body["requestId"]
+            .as_str()
+            .is_some_and(|r| r.starts_with("req-")),
         "{body}"
     );
     drop(calls);
@@ -176,6 +183,58 @@ fn dropped_stream_shows_a_notice_not_answer_text() {
     );
     assert!(h.query_by_label("partial").is_some(), "answer text alone");
     assert!(h.query_by_label("Send").is_some(), "turn settled");
+}
+
+/// The chat area alone, with its own request queue, so a test reads what it asked of the shell.
+struct Direct {
+    area: ChatArea,
+    requests: Requests,
+    engine: FakeEngine,
+}
+
+#[test]
+fn transcript_links_go_through_open_external() {
+    const LINKS: &str = "{\"type\":\"done\",\"text\":\"[docs](https://techlead187.com/docs)\\n\\n[bad](https://user@evil.example/)\\n\\n[js](javascript:alert(1))\"}\n";
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: FakeEngine::answering(LINKS),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run();
+    send(&mut h, "links");
+
+    h.get_by_label("docs").click();
+    h.run();
+    assert_eq!(
+        h.state().requests.take_external(),
+        ["https://techlead187.com/docs"]
+    );
+
+    h.get_by_label("bad").click();
+    h.run();
+    assert!(
+        h.state().requests.take_external().is_empty(),
+        "userinfo refused"
+    );
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].title, "Link not opened");
+
+    // The kit drops a `javascript:` href, so the text is plain and a press opens nothing.
+    h.get_by_label("js").click();
+    h.run();
+    assert!(
+        h.state().requests.take_external().is_empty(),
+        "javascript refused"
+    );
 }
 
 fn evidence(name: &str, theme: &str, size: Vec2) {

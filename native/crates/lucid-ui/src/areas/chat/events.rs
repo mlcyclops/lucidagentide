@@ -11,7 +11,7 @@
 
 use std::fmt;
 
-use super::json::{self, Json};
+use serde_json::Value as Json;
 
 /// The line a turn stream gets when it closes with no terminal event (`stream_end.ts`).
 pub const STREAM_DROPPED_NOTICE: &str = "[connection to the engine dropped mid-turn - this turn may still be running in the background. Its output is saved to this session; reopen the session to see the rest.]";
@@ -281,8 +281,8 @@ fn flag(v: &Json, k: &str) -> bool {
 }
 
 fn strs(v: &Json) -> Vec<String> {
-    v.as_arr()
-        .unwrap_or_default()
+    v.as_array()
+        .map_or(&[][..], Vec::as_slice)
         .iter()
         .filter_map(|x| x.as_str().map(str::to_owned))
         .collect()
@@ -297,7 +297,7 @@ impl ChatEvent {
     /// string `type`. An unknown type is not an error: it is [`ChatEvent::Unknown`].
     #[expect(clippy::too_many_lines, reason = "one arm per wire type of the union")]
     pub fn parse(line: &str) -> Result<Self, EventError> {
-        let v = json::parse(line).map_err(|e| EventError::Json(e.to_string()))?;
+        let v = serde_json::from_str::<Json>(line).map_err(|e| EventError::Json(e.to_string()))?;
         let ty = v
             .get("type")
             .and_then(Json::as_str)
@@ -330,8 +330,8 @@ impl ChatEvent {
             "tool-image" => Self::ToolImage {
                 images: v
                     .get("images")
-                    .and_then(Json::as_arr)
-                    .unwrap_or_default()
+                    .and_then(Json::as_array)
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .map(|i| ToolImage {
                         data_url: s(i, "dataUrl"),
@@ -364,8 +364,8 @@ impl ChatEvent {
                 detail: s(&v, "detail"),
                 options: v
                     .get("options")
-                    .and_then(Json::as_arr)
-                    .unwrap_or_default()
+                    .and_then(Json::as_array)
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .map(|o| PermOption {
                         option_id: s(o, "optionId"),
@@ -384,8 +384,8 @@ impl ChatEvent {
                 waited_ms: n(&v, "waitedMs"),
                 pending: v
                     .get("pending")
-                    .and_then(Json::as_arr)
-                    .unwrap_or_default()
+                    .and_then(Json::as_array)
+                    .map_or(&[][..], Vec::as_slice)
                     .iter()
                     .map(|p| Pending {
                         label: s(p, "label"),
@@ -449,7 +449,7 @@ impl ChatEvent {
         let Self::TurnSnapshot(raw) = self else {
             return None;
         };
-        let v = json::parse(raw).ok()?;
+        let v: Json = serde_json::from_str(raw).ok()?;
         opt_s(v.get("snapshot")?, "turnId")
     }
 }
@@ -611,6 +611,14 @@ mod tests {
         assert_eq!(sp.push(&c), vec!["{\"b\":\"\u{1F600}\"}".to_owned()]);
         assert_eq!(sp.finish().as_deref(), Some("{\"c\":2}"));
         assert_eq!(sp.finish(), None);
+    }
+
+    #[test]
+    fn deep_nesting_errors_instead_of_crashing() {
+        let deep = format!("{{\"type\":\"token\",\"x\":{}}}", "[".repeat(10_000));
+        assert!(matches!(ChatEvent::parse(&deep), Err(EventError::Json(_))));
+        let deep = "[".repeat(10_000);
+        assert!(matches!(ChatEvent::parse(&deep), Err(EventError::Json(_))));
     }
 
     #[test]

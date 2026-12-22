@@ -5,7 +5,6 @@
 
 pub mod composer;
 pub mod events;
-mod json;
 pub mod transcript;
 
 use std::collections::VecDeque;
@@ -14,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::Ui;
+use egui::{OutputCommand, Ui};
 use lucid_ui_kit::widgets::ToastOpts;
 
 use self::composer::{Composer, ComposerAction, ComposerOpts};
@@ -164,11 +163,7 @@ impl ChatArea {
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>) {
         let id = request_id();
-        let body = format!(
-            "{{\"text\":{},\"requestId\":{}}}",
-            json::quote(&text),
-            json::quote(&id)
-        );
+        let body = serde_json::json!({ "text": text, "requestId": id }).to_string();
         self.seq += 1;
         self.request_id = Some(id);
         self.turn_id = None;
@@ -189,8 +184,8 @@ impl ChatArea {
     fn stop(&mut self, ctx: &AreaCtx<'_>) {
         // dev.ts /api/chat/cancel: the turn by id once a snapshot named it, else the request.
         let body = match (&self.turn_id, &self.request_id) {
-            (Some(t), _) => format!("{{\"turnId\":{}}}", json::quote(t)),
-            (None, Some(r)) => format!("{{\"requestId\":{}}}", json::quote(r)),
+            (Some(t), _) => serde_json::json!({ "turnId": t }).to_string(),
+            (None, Some(r)) => serde_json::json!({ "requestId": r }).to_string(),
             (None, None) => "{}".to_owned(),
         };
         self.seq += 1;
@@ -219,7 +214,26 @@ impl Area for ChatArea {
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.drain(ctx);
+        // The kit's markdown opens links itself (egui OpenUrl); areas never do. Take the ones the
+        // transcript emitted this draw and hand each to the shell's checked opener instead.
+        let before = ui.ctx().output(|o| o.commands.len());
         self.transcript.ui(ui);
+        let urls = ui.ctx().output_mut(|o| {
+            let tail = o.commands.split_off(before.min(o.commands.len()));
+            let mut urls = Vec::new();
+            for c in tail {
+                match c {
+                    OutputCommand::OpenUrl(u) => urls.push(u.url),
+                    other => o.commands.push(other),
+                }
+            }
+            urls
+        });
+        for url in urls {
+            if let Err(e) = ctx.open_external(&url) {
+                ctx.toast(ToastOpts::new("Link not opened", format!("{e}.")));
+            }
+        }
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
