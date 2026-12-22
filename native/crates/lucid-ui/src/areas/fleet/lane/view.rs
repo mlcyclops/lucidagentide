@@ -23,8 +23,8 @@ use super::super::wire::{Lane, base_name};
 use super::progress::{Detail, ring as ring_view, strip};
 use super::queue::Action;
 use super::transcript::{
-    ChipBody, ChipKind, ToolRow, ToolStatus, TurnRow, human_ms, lane_chip, lane_chip_body,
-    lane_tool_doing, transcript_copy_text, turn_reply_text,
+    ChipBody, ChipKind, ToolRow, ToolStatus, TurnRow, human_ms, lane_chip, lane_tool_doing,
+    transcript_copy_text, turn_reply_text,
 };
 use super::{Card, Lanes, idle_label, push};
 
@@ -126,41 +126,52 @@ fn named_button(ui: &mut Ui, glyph: Glyph, name: &str, tip: &str) -> egui::Respo
     lucid_ui_kit::widgets::tooltip(resp, tip)
 }
 
-/// A copy button that confirms for [`COPIED_S`] (`copyOut`). Copies nothing when `text` is empty.
-fn copy_button(ui: &mut Ui, card: &mut Card, key: &str, tip: &str, text: impl FnOnce() -> String) {
+/// The header's whole-transcript copy (`data-fleet-copy`).
+pub(in super::super) fn copy_all_button(ui: &mut Ui, lanes: &mut Lanes, lane: &Lane) {
+    let card = lanes.cards.entry(lane.id.clone()).or_default();
     let now = ui.input(|i| i.time);
     let lit = card
         .copied
         .as_ref()
-        .is_some_and(|(k, at)| k == key && now - at < COPIED_S);
+        .is_some_and(|(k, at)| k == "all" && now - at < COPIED_S);
+    let tip = "Copy this agent's transcript|Copy the whole transcript as plain text";
+    // The text is built on the click only, never per frame.
     if paint_button(ui, if lit { Glyph::Check } else { Glyph::Copy }, tip).clicked() {
-        let t = text();
+        let t = transcript_copy_text(&card.log.turns);
         if !t.is_empty() {
             ui.ctx().copy_text(t);
-            card.copied = Some((key.to_owned(), now));
+            card.copied = Some(("all".to_owned(), now));
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(COPIED_S));
         }
     }
 }
 
-/// The header's whole-transcript copy (`data-fleet-copy`).
-pub(in super::super) fn copy_all_button(ui: &mut Ui, lanes: &mut Lanes, lane: &Lane) {
-    let card = lanes.cards.entry(lane.id.clone()).or_default();
-    let turns = card.log.turns.clone();
-    copy_button(
-        ui,
-        card,
-        "all",
-        "Copy this agent's transcript|Copy the whole transcript as plain text",
-        || transcript_copy_text(&turns),
-    );
+/// The progress sample aged by local time since the status poll that carried it (`agedProgress`), and a
+/// repaint a second on so the words keep moving while a turn runs.
+fn aged(ui: &Ui, lanes: &Lanes, lane: &Lane) -> Option<super::progress::Progress> {
+    let p = lane.card.progress.as_ref()?;
+    let age = lanes
+        .seen
+        .map_or(0.0, |at| (ui.input(|i| i.time) - at).max(0.0));
+    if p.state != "idle" && p.state != "dead" {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(1));
+    }
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a non-negative age in ms"
+    )]
+    let ms = (age * 1000.0) as u64;
+    Some(p.aged(ms))
 }
 
 /// The header's progress ring (`paintRing`): a hollow ring while a turn runs, red for a gone process or a
 /// likely-stuck call; hidden while idle.
-pub(in super::super) fn ring(ui: &mut Ui, p: &Palette, lane: &Lane) {
-    let Some((red, tip)) = ring_view(lane.card.progress.as_ref()) else {
+pub(in super::super) fn ring(ui: &mut Ui, p: &Palette, lanes: &Lanes, lane: &Lane) {
+    let Some((red, tip)) = ring_view(aged(ui, lanes, lane).as_ref()) else {
         return;
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::hover());
@@ -178,10 +189,11 @@ pub(in super::super) fn lane_body(ui: &mut Ui, p: &Palette, lanes: &mut Lanes, l
     if let Some(t) = lanes.copy_out.take() {
         ui.ctx().copy_text(t);
     }
+    let progress = aged(ui, lanes, lane);
     let Lanes { cards, actions, .. } = lanes;
     let card = cards.entry(lane.id.clone()).or_default();
     pane(ui, p, card, lane);
-    progress_strip(ui, p, lane);
+    progress_strip(ui, p, lane, progress.as_ref());
     queue_strip(ui, p, card, lane, actions);
 }
 
@@ -200,7 +212,8 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                 // Auto-follow the newest line while the reader is at the bottom, never fight a scroll up.
                 .stick_to_bottom(true);
             if let Some(y) = card.jump.take() {
-                area = area.vertical_scroll_offset(y);
+                // egui does not clamp a set offset: the end is last frame's bottom.
+                area = area.vertical_scroll_offset(y.min(card.bottom));
             }
             let out = area.show_viewport(ui, |ui, vp| {
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -210,6 +223,12 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                     safe.max.y -= 32.0;
                 }
                 let origin = ui.cursor().top();
+                // A new width rewraps every turn: measured heights no longer hold.
+                let width = ui.available_width();
+                if (width - card.heights_width).abs() > 0.5 {
+                    card.heights.clear();
+                    card.heights_width = width;
+                }
                 if card.log.turns.is_empty() {
                     ui.add(
                         Label::new(
@@ -246,7 +265,15 @@ fn pane(ui: &mut Ui, p: &Palette, card: &mut Card, lane: &Lane) {
                 note_line(ui, p, card, now);
                 if let Some(id) = toggle {
                     card.log.toggle_chip(&id);
-                    card.heights.remove(&id);
+                    // The turn holding the chip changes height; it is re-measured when next drawn.
+                    if let Some(t) = card
+                        .log
+                        .turns
+                        .iter()
+                        .find(|t| t.tools.iter().any(|x| x.id == id))
+                    {
+                        card.heights.remove(&t.id);
+                    }
                 }
                 if let Some(i) = copy
                     && let Some(t) = card.log.turns.get(i)
@@ -285,13 +312,14 @@ fn jump_pair(ui: &mut Ui, card: &mut Card, out: &egui::scroll_area::ScrollAreaOu
         out.state.clamped_offset().y,
         out.inner_rect.height(),
     );
+    let r = out.inner_rect;
+    let bottom = (out.content_size.y - r.height()).max(0.0);
+    card.bottom = bottom;
     card.jump_shown = should_show_jump(m, LANE_JUMP_SHOW_PX);
     if !card.jump_shown {
         return;
     }
-    let r = out.inner_rect;
     let at = r.right_bottom() - vec2(4.0, 2.0);
-    let bottom = (out.content_size.y - r.height()).max(0.0);
     let page = page_down_target(m, LINE_H, 80.0).min(bottom);
     let mut pick = None;
     let pad = egui::Rect::from_two_pos(at - vec2(62.0, 26.0), at);
@@ -661,7 +689,13 @@ fn kind_glyph(k: ChipKind) -> &'static str {
 /// One tool call (`chipRow`): icon, tool word, doing line, file, diffstat, state mark, chevron; then the
 /// drilldown when open.
 fn chip(ui: &mut Ui, p: &Palette, t: &ToolRow, safe: egui::Rect, toggle: &mut Option<String>) {
-    let ch = lane_chip(t);
+    let fresh;
+    let (ch, doing) = if let Some((ch, doing)) = &t.glance {
+        (ch, doing.as_str())
+    } else {
+        fresh = (lane_chip(t), lane_tool_doing(t));
+        (&fresh.0, fresh.1.as_str())
+    };
     let tone = if ch.failed {
         c(p, "amber")
     } else {
@@ -714,13 +748,7 @@ fn chip(ui: &mut Ui, p: &Palette, t: &ToolRow, safe: egui::Rect, toggle: &mut Op
                         });
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        line(
-                            ui,
-                            RichText::new(lane_tool_doing(t))
-                                .size(11.0)
-                                .color(c(p, "txt-3")),
-                            "",
-                        );
+                        line(ui, RichText::new(doing).size(11.0).color(c(p, "txt-3")), "");
                     });
                 });
             });
@@ -734,7 +762,7 @@ fn chip(ui: &mut Ui, p: &Palette, t: &ToolRow, safe: egui::Rect, toggle: &mut Op
     let resp = if ch.has_body && safe.contains_rect(frame.response.rect) {
         let r = frame.response.interact(Sense::click());
         let open = t.open;
-        let name = format!("{}: {}", ch.k, lane_tool_doing(t));
+        let name = format!("{}: {doing}", ch.k);
         r.widget_info(|| {
             let mut i = WidgetInfo::labeled(egui::Role::Button, true, &name);
             i.selected = Some(open);
@@ -749,9 +777,9 @@ fn chip(ui: &mut Ui, p: &Palette, t: &ToolRow, safe: egui::Rect, toggle: &mut Op
     };
     resp.on_hover_text(tip);
     if t.open
-        && let Some(body) = lane_chip_body(t)
+        && let Some(body) = &t.body
     {
-        drilldown(ui, p, &body);
+        drilldown(ui, p, body);
     }
 }
 
@@ -786,12 +814,13 @@ fn drilldown(ui: &mut Ui, p: &Palette, body: &ChipBody) {
 }
 
 /// The progress strip (`paintProgress`), in the quiet default.
-fn progress_strip(ui: &mut Ui, p: &Palette, lane: &Lane) {
-    let Some(s) = strip(
-        lane.card.progress.as_ref(),
-        lane.card.waiting.as_ref(),
-        Detail::Quiet,
-    ) else {
+fn progress_strip(
+    ui: &mut Ui,
+    p: &Palette,
+    lane: &Lane,
+    progress: Option<&super::progress::Progress>,
+) {
+    let Some(s) = strip(progress, lane.card.waiting.as_ref(), Detail::Quiet) else {
         return;
     };
     Frame::new()

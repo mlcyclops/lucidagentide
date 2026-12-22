@@ -47,6 +47,8 @@ struct FakeEngine {
     /// Set by a drain: the engine has popped the queue, so the lane reads idle and empty.
     drained: Mutex<bool>,
     posts: Arc<Mutex<Vec<(String, Json)>>>,
+    /// A POST route the engine refuses with "the lane is held elsewhere".
+    refuse: Option<&'static str>,
 }
 
 impl Engine for FakeEngine {
@@ -70,6 +72,12 @@ impl Engine for FakeEngine {
                     *self.drained.lock().expect("lock") = true;
                 }
                 match path {
+                    p if Some(p) == self.refuse => {
+                        r#"{"ok":true,"data":{"ok":false,"reason":"the lane is held elsewhere"}}"#.to_owned()
+                    }
+                    "/api/fleet/queue/take" => {
+                        r#"{"ok":true,"data":{"ok":true,"item":{"text":"","images":[{"mimeType":"image/png","data":"iVBORw0KGgo="}]}}}"#.to_owned()
+                    }
                     "/api/fleet/prompt" | "/api/fleet/drain" | "/api/fleet/retry" => {
                         "{\"type\":\"done\"}\n".to_owned()
                     }
@@ -107,6 +115,7 @@ fn harness(theme_id: &str, size: Vec2, status: String) -> Harness<'static, State
             status,
             drained: Mutex::default(),
             posts: Arc::default(),
+            refuse: None,
         },
         palette,
         applied: false,
@@ -437,6 +446,64 @@ fn actions_recovery_and_drain() {
         [("/api/fleet/drain".to_owned(), json!({"laneId": "lane-9"}))]
     );
     h.get_by_label_contains("next [2 images]");
+}
+
+#[test]
+fn actions_note_leaves_after_six_seconds() {
+    let mut h = harness("lucid-dark", WIDE, one_lane("error", &json!([])));
+    h.state_mut().engine.refuse = Some("/api/fleet/respawn");
+    h.get_by_label("Respawn").click();
+    h.run();
+    h.get_by_label("the lane is held elsewhere");
+    // 0.25 s a step: 7.5 s later the note is gone, as `setLaneNote` removes it after 6 s.
+    h.run_steps(30);
+    assert!(h.query_by_label("the lane is held elsewhere").is_none());
+}
+
+#[test]
+fn actions_status_ask_is_ready_again_on_reopen() {
+    let mut h = harness("lucid-dark", WIDE, one_lane("working", &json!([])));
+    h.get_by_label("Check in").click();
+    h.run();
+    h.get_by_label("Ask for status").click();
+    h.run();
+    h.get_by_label("Sent - answers at the next tool boundary");
+    h.get_by_label("Close").click();
+    h.run();
+    h.get_by_label("Check in").click();
+    h.run();
+    h.get_by_label("Ask for status");
+}
+
+/// Update loads a staged image-only prompt into the composer; `send` then sends it.
+fn image_only_prompt_sends(send: fn(&mut Harness<'static, State>)) {
+    let q = json!([{"text": "", "images": 1}]);
+    let mut h = harness("lucid-dark", WIDE, one_lane("working", &q));
+    h.get_by_label("Update staged prompt 1").click();
+    // The engine took the item off its queue, so later polls list none. A fake that kept
+    // listing it put the staged strip back mid-click and moved Send out from under the pointer.
+    h.state_mut().engine.status = one_lane("working", &json!([]));
+    h.run_steps(4);
+    h.get_by_label("Remove pasted image 1");
+    send(&mut h);
+    h.run_steps(4);
+    let (path, body) = posts(&h).pop().expect("a post");
+    assert_eq!(path, "/api/fleet/queue", "a busy lane stages");
+    assert_eq!(body["text"], "", "no text");
+    assert_eq!(
+        body["images"][0]["mimeType"], "image/png",
+        "the image rides"
+    );
+}
+
+#[test]
+fn actions_image_only_prompt_sends_on_click() {
+    image_only_prompt_sends(|h| h.get_by_label("Send to this agent").click());
+}
+
+#[test]
+fn actions_image_only_prompt_sends_on_enter() {
+    image_only_prompt_sends(|h| h.key_press(Key::Enter));
 }
 
 #[test]
