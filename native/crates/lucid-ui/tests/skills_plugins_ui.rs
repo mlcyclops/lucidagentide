@@ -644,7 +644,7 @@ fn shell_evidence(name: &str, theme_id: &str, size: Vec2) {
     let top = h.get_by_label("Draft skills from recent work").rect().max.y + 30.0;
     let boxes: Vec<_> = collect_boxes(&h)
         .into_iter()
-        .filter(|b| !(under_scrim(&b.name) && b.rect.min.y < top))
+        .filter(|b| !(row_control(&b.name) && b.rect.min.y < top))
         .collect();
     let report = audit_boxes(&boxes, MIN_GAP);
     assert!(report.is_clean(), "{name} scrolled: {report:?}");
@@ -675,9 +675,8 @@ fn evidence_directory_light_narrow() {
     );
 }
 
-/// The directory controls a modal scrim covers. The DOM audit skips what sits under a scrim; the
-/// kit's audit has no layers, so the caller drops them (kit `PORTING.md`, "Does not port").
-fn under_scrim(name: &str) -> bool {
+/// The directory's per-row controls (and the Draft button above the list).
+fn row_control(name: &str) -> bool {
     [
         "button \"Inspect ",
         "checkbox \"On: ",
@@ -713,10 +712,7 @@ fn modal_evidence(row: &str, theme_id: &str, size: Vec2, tag: &str) {
         h.get_by_label("Inspect release-notes").click();
     }
     h.run();
-    let boxes: Vec<_> = collect_boxes(&h)
-        .into_iter()
-        .filter(|b| !under_scrim(&b.name))
-        .collect();
+    let boxes = collect_boxes(&h);
     let report = audit_boxes(&boxes, MIN_GAP);
     assert!(report.is_clean(), "{row} {tag}: {report:?} {boxes:?}");
     h.snapshot_options(
