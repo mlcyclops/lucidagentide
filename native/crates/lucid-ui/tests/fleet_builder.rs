@@ -30,11 +30,31 @@ const JOBS: &str = include_str!("../../../fixtures/lucid-ui/fleet/builder/jobs.j
 type Calls = Arc<Mutex<Vec<(Method, String, Option<String>)>>>;
 
 /// Answers each call from the fixtures, synchronously, and records every call.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct FakeEngine {
     agents: Agents,
     calls: Calls,
+    /// Paths whose replies wait for [`release`], as a slow engine's would.
+    hold: Mutex<Vec<&'static str>>,
+    held: Held,
+    /// Job ids deleted so far; `/api/jobs` leaves them out.
+    deleted: Mutex<Vec<String>>,
 }
+
+/// Replies kept back, with the body each will get.
+#[derive(Default)]
+struct Held(Mutex<Vec<(String, EngineReply)>>);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held")
+    }
+}
+
+const TEMPLATES: &str = r#"{"ok":true,"data":{"templates":[{"file":"digest.lucid-agent.json","name":"Daily digest","description":"Summarize the day","steps":1,"tools":[]}]}}"#;
+/// `gatedAgentImport`'s answer: `trustLabel` and `reason`, here with the label missing.
+const TEMPLATE_USE: &str = r#"{"ok":true,"data":{"spec":{"spec_id":"agent_digest","spec_version":2,"name":"Daily digest","mode":"built-agent","selfEdit":"individual","created_at":1,"updated_at":1,"nodes":[{"id":"d1","kind":"prompt","label":"Start","prompt":"Sum up"}],"edges":[],"tools":[],"egress":[]},"reason":"Created from a template. Review it before running."}}"#;
+const PAUSED: &str = r#"{"ok":true,"data":{"paused":{"runId":"run_a","label":"Escalate to on-call","outputSoFar":"3 urgent issues"}}}"#;
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
@@ -43,6 +63,7 @@ impl Engine for FakeEngine {
             .expect("lock")
             .push((call.method, call.path.clone(), call.body.clone()));
         let path = call.path.split('?').next().unwrap_or_default();
+        let jobs;
         let body = match (call.method, path) {
             (Method::Get, "/api/fleet/status") => Some(STATUS),
             (Method::Get, "/api/fleet/boards") => Some(BOARDS),
@@ -50,15 +71,39 @@ impl Engine for FakeEngine {
             (Method::Get, "/api/agent") if call.path.contains("id=") => Some(SPEC),
             (Method::Get, "/api/agent") => Some(LIST),
             (Method::Get, "/api/agent/traces") => Some(TRACES),
-            (Method::Get, "/api/jobs") => Some(JOBS),
+            (Method::Get, "/api/jobs") => {
+                let deleted = self.deleted.lock().expect("lock").clone();
+                let mut v: serde_json::Value = serde_json::from_str(JOBS).expect("jobs fixture");
+                if let Some(a) = v["data"]["jobs"].as_array_mut() {
+                    a.retain(|j| !deleted.iter().any(|d| j["id"] == d.as_str()));
+                }
+                jobs = v.to_string();
+                Some(jobs.as_str())
+            }
+            (Method::Get, "/api/agent/templates") => Some(TEMPLATES),
+            (Method::Post, "/api/agent/template-use") => Some(TEMPLATE_USE),
+            (Method::Post, "/api/agent/run" | "/api/agent/run/approve") => Some(PAUSED),
             (Method::Post, "/api/agent") => Some(r#"{"ok":true,"data":{"saved":true}}"#),
+            (Method::Post, "/api/jobs/delete") => {
+                let v: serde_json::Value =
+                    serde_json::from_str(call.body.as_deref().unwrap_or("{}")).expect("body");
+                self.deleted
+                    .lock()
+                    .expect("lock")
+                    .push(v["id"].as_str().unwrap_or("").to_owned());
+                Some(r#"{"ok":true,"data":{}}"#)
+            }
+            (Method::Post, "/api/jobs") => Some(r#"{"ok":true,"data":{"cron":"0 9 * * *"}}"#),
             (Method::Post, _) => Some(r#"{"ok":true,"data":{}}"#),
             _ => None,
         };
-        reply(
-            body.map(str::to_owned)
-                .ok_or(EngineError::Failed("offline".into())),
-        );
+        let body = body.map(str::to_owned);
+        if self.hold.lock().expect("lock").contains(&path) {
+            let body = body.unwrap_or_default();
+            self.held.0.lock().expect("lock").push((body, reply));
+            return;
+        }
+        reply(body.ok_or(EngineError::Failed("offline".into())));
     }
 
     fn is_running(&self) -> bool {
@@ -67,8 +112,9 @@ impl Engine for FakeEngine {
 }
 
 /// Whether `/api/agent` answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Agents {
+    #[default]
     Up,
     Down,
 }
@@ -88,6 +134,7 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
         engine: FakeEngine {
             agents,
             calls: Arc::clone(&calls),
+            ..FakeEngine::default()
         },
         palette: theme::palette(theme_id).expect("theme"),
         applied: false,
@@ -159,9 +206,12 @@ fn show(h: &mut Harness<'static, State>, screen: Screen) {
             h.run();
             input(h, "Agent folder").set_text_value_accesskit("C:\\Work\\Alpha");
             h.run();
-            h.get_by_label("Once").click();
+            h.get_by_label("Weekly").click();
             h.run();
-            input(h, "Date").set_text_value_accesskit("2020-01-01");
+            for day in ["Mon", "Tue", "Wed", "Thu", "Fri"] {
+                h.get_by_label(day).click();
+                h.run();
+            }
             input(h, "Time of day").set_text_value_accesskit("09:00");
             h.run();
         }
@@ -349,5 +399,174 @@ fn escape_in_a_dropdown_or_text_field_closes_only_that() {
     assert!(
         h.get_by_label("Agent Builder").is_focused(),
         "focus returns to the opener"
+    );
+}
+
+/// Holds the replies to `path` until [`release`].
+fn hold(h: &Harness<'static, State>, path: &'static str) {
+    h.state().engine.hold.lock().expect("lock").push(path);
+}
+
+/// Answers every held reply, as a slow engine finally does.
+fn release(h: &mut Harness<'static, State>) {
+    let held = std::mem::take(&mut *h.state().engine.held.0.lock().expect("lock"));
+    for (body, reply) in held {
+        reply(Ok(body));
+    }
+    h.run();
+}
+
+fn count(calls: &Calls, path: &str) -> usize {
+    calls
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|c| c.1 == path)
+        .count()
+}
+
+/// Runs the shown agent until it waits at its approval checkpoint.
+fn run_to_approval(h: &mut Harness<'static, State>) {
+    press(h, "Run");
+    input(h, "Task for the agent").set_text_value_accesskit("Triage today");
+    h.run();
+    h.query_all_by_label("Run agent")
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+        .expect("the Run agent button")
+        .click();
+    h.run();
+}
+
+fn use_template(h: &mut Harness<'static, State>) {
+    press(h, "Templates");
+    h.get_by_label("Use").click();
+    h.run();
+}
+
+#[test]
+fn approve_pressed_twice_answers_one_checkpoint() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    run_to_approval(&mut h);
+    hold(&h, "/api/agent/run/approve");
+    h.get_by_label("Approve and continue").click();
+    h.run();
+    if let Some(again) = h.query_by_label("Approve and continue") {
+        again.click();
+        h.run();
+    }
+    assert_eq!(
+        count(&calls, "/api/agent/run/approve"),
+        1,
+        "one approval sent"
+    );
+}
+
+#[test]
+fn a_late_run_answer_for_another_agent_is_dropped() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    hold(&h, "/api/agent/run");
+    run_to_approval(&mut h);
+    use_template(&mut h);
+    release(&mut h);
+    assert!(
+        h.query_by_label("Approve and continue").is_none(),
+        "A's card is not shown under B"
+    );
+}
+
+#[test]
+fn a_template_without_a_trust_label_is_untrusted() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    h.get_by_label("Approve after review").click();
+    h.run();
+    assert!(h.query_by_label("untrusted").is_none(), "approved first");
+    use_template(&mut h);
+    assert!(
+        h.query_by_label("untrusted").is_some(),
+        "the banner is back"
+    );
+}
+
+#[test]
+fn an_edit_moves_updated_at_so_each_save_is_its_own_revision() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    input(&h, "Agent name").set_text_value_accesskit("Issue triage v2");
+    h.run();
+    h.get_by_label("Save").click();
+    h.run();
+    let saved = posts(&calls, "/api/agent");
+    let at = saved[0]["spec"]["updated_at"].as_i64().unwrap_or(0);
+    assert!(at > 1_790_000_000_000, "updated_at moved: {at}");
+}
+
+#[test]
+fn schedule_saves_the_agent_first() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    use_template(&mut h);
+    h.get_by_label("Approve after review").click();
+    h.run();
+    press(&mut h, "Schedule");
+    h.get_by_label("Create schedule (disarmed)").click();
+    h.run();
+    let order: Vec<String> = calls
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|c| c.0 == Method::Post && (c.1 == "/api/agent" || c.1 == "/api/automations"))
+        .map(|c| c.1.clone())
+        .collect();
+    assert_eq!(
+        order,
+        ["/api/agent", "/api/automations"],
+        "save, then schedule"
+    );
+}
+
+#[test]
+fn once_is_not_offered_without_the_local_zone() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    assert!(h.query_by_label("Once").is_none(), "no Once choice");
+}
+
+#[test]
+fn enter_twice_on_delete_deletes_one_schedule() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    h.query_all_by_label("Delete")
+        .next()
+        .expect("a Delete")
+        .focus();
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    assert_eq!(
+        count(&calls, "/api/jobs/delete"),
+        1,
+        "only the focused row's job"
+    );
+}
+
+#[test]
+fn a_late_save_answer_keeps_the_newer_draft() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    h.get_by_label("Daily").click();
+    h.run();
+    input(&h, "Instructions or goal").set_text_value_accesskit("one");
+    h.run();
+    hold(&h, "/api/jobs");
+    h.get_by_label("Save schedule").click();
+    h.run();
+    input(&h, "Agent folder").set_text_value_accesskit("C:\\Work\\Beta");
+    h.run();
+    input(&h, "Instructions or goal").set_text_value_accesskit("two");
+    h.run();
+    release(&mut h);
+    assert_eq!(
+        input(&h, "Instructions or goal").value().as_deref(),
+        Some("two")
     );
 }

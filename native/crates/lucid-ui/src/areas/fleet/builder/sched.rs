@@ -24,6 +24,8 @@ pub(super) struct Form {
     jobs: Option<Result<Vec<Job>, String>>,
     msg: Option<(String, bool)>,
     saving: bool,
+    /// The (folder, instructions) of the save in flight.
+    sent: Option<(String, String)>,
 }
 
 fn c(p: &Palette, t: &str) -> Color32 {
@@ -59,7 +61,11 @@ impl Form {
                 self.saving = false;
                 self.msg = Some(match r {
                     Ok(j) => {
-                        self.prompt.clear();
+                        // Clear only the draft this answer is for; a newer one stays.
+                        let draft = (self.folder.trim().to_owned(), self.prompt.trim().to_owned());
+                        if self.sent.take().is_some_and(|sent| sent == draft) {
+                            self.prompt.clear();
+                        }
                         let cron = Cron {
                             cron: j
                                 .get("cron")
@@ -108,7 +114,9 @@ impl Form {
         };
         ui.add(Label::new(RichText::new(summary).small().color(c(p, "txt-3"))).truncate());
         for j in &mine {
-            job_row(ui, p, j, now, &mut calls);
+            // Each row's ids follow its job, not its position: after a delete the next row's
+            // button must not inherit the deleted one's focus.
+            ui.push_id(&j.id, |ui| job_row(ui, p, j, now, &mut calls));
         }
         let Some(f) = self.draft.as_mut() else {
             return calls;
@@ -193,6 +201,7 @@ impl Form {
                         "armed": true, "autoApprove": self.auto, "missed": "run-once",
                     });
                     self.saving = true;
+                    self.sent = Some((folder.to_owned(), prompt));
                     calls.push((
                         Key2::JobCreate,
                         EngineCall::post("/api/jobs", body.to_string()),
@@ -257,7 +266,9 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
 /// The repeat choice and the fields it needs, then the time of day.
 fn fields(ui: &mut Ui, f: &mut ScheduleForm) {
     ui.horizontal(|ui| {
-        for (r, label) in REPEATS {
+        // Deliberate: Once is left out until the shell provides the local zone. Its date check
+        // would compare on the UTC clock and the engine could then fire it a year later.
+        for (r, label) in REPEATS.into_iter().filter(|(r, _)| *r != Repeat::Once) {
             if ui.selectable_label(f.repeat == r, label).clicked() {
                 f.repeat = r;
             }
