@@ -129,6 +129,8 @@ pub(crate) struct Run {
     stage_key: Option<rules::StageKey>,
     /// The Stop command button's state.
     stop_call: StopCall,
+    /// The bars the card body showed last frame (status, approval request, liveness).
+    bars: String,
     /// ui time of the last drain (`drainAt`).
     drain_at: f64,
 }
@@ -665,13 +667,16 @@ impl Actions {
 
     /// `maybeDrain`.
     fn maybe_drain(&mut self, id: &str, f: &mut Fleet, ctx: &AreaCtx<'_>, now: f64) {
+        // `pushingLanes` holds the queue while a Push now from this lane runs (P-PUSH.PAR1), and a
+        // staged-strip click not yet sent must land before the head is popped.
+        let pushing = f.lanes.holds_queue(id);
         let Some(lane) = lane_mut(f, id) else { return };
         let run = self.runs.entry(id.to_owned()).or_default();
         if !rules::lane_drain_ready(rules::Drain {
             streaming: run.streaming,
             queued: lane.acts.queued.len(),
             status: &lane.status,
-            pushing: false,
+            pushing,
         }) {
             return;
         }
@@ -796,6 +801,8 @@ impl Actions {
                         .as_ref()
                         .and_then(|d| d.get("model")?.as_str().map(str::to_owned))
                         .unwrap_or(next);
+                    // Push now reads the lane card's model: it starts the new agent on this one.
+                    lane.card.model.clone_from(&lane.acts.model);
                 }
                 // A refusal leaves the lane's model as it was, so the picker shows it again.
             }

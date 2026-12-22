@@ -186,6 +186,12 @@ impl Lanes {
         (&mut c.draft, &mut c.images, &mut c.focus)
     }
 
+    /// The lane's staged queue must not drain now: a Push now from it is in flight, or a
+    /// staged-strip click on it has not been sent yet.
+    pub(crate) fn holds_queue(&self, id: &str) -> bool {
+        self.cards.get(id).is_some_and(|c| c.pushing) || self.actions.iter().any(|(k, _)| k == id)
+    }
+
     /// `setLaneNote` from the card actions: the card's one transient note line.
     pub(crate) fn note(&mut self, id: &str, now: f64, text: &str) {
         self.cards.entry(id.to_owned()).or_default().note(now, text);
