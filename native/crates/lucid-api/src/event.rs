@@ -3,7 +3,7 @@
 
 //! The chat event union (`desktop/renderer/chat_events.ts`), as the turn streams deliver it.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::TurnSnapshot;
@@ -85,7 +85,7 @@ pub struct ToolEvent {
 }
 
 /// One way to answer a [`PermissionRequest`].
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct PermissionOption {
@@ -98,7 +98,7 @@ pub struct PermissionOption {
 }
 
 /// A forwarded tool-permission request.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct PermissionRequest {
@@ -127,7 +127,7 @@ pub struct PermissionRequest {
 }
 
 /// An open call the engine is waiting on (`pending` lists in snapshots and health).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct PendingCall {
