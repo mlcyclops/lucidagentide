@@ -35,9 +35,9 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `PORT` | bind port (may be rolled) | `desktop/main.ts:551`, `:107` | `engine_env` (`EngineEnvInputs::port`) |
 | `LUCID_IDENTITY_PORT` | identity port | `desktop/main.ts:551`, `:106` | `engine_env`, `launch::identity_port` |
 | `LUCID_PORT_ROLL_HOLDER` | who held the default port, else `""` | `desktop/main.ts:551`, `:698` | `engine_env`, `orphan::roll_holder` |
-| `LUCID_MAIN_TOKEN` | `randomBytes(32)` hex | `desktop/main.ts:551`, `:1121` | `engine_env`, `secret::Token::generate` |
-| `LUCID_VAULT_MAIN_TOKEN` | `randomBytes(32)` hex | `desktop/main.ts:551`, `:936` | `engine_env`, `secret::Token::generate` |
-| `LUCID_ENGINE_NONCE` | `randomBytes(16)` hex | `desktop/main.ts:551`, `:1133` | `engine_env`, `secret::Nonce::generate` |
+| `LUCID_MAIN_TOKEN` | `randomBytes(32)` hex | `desktop/main.ts:551`, `:1121` | `engine_env`, `launch_keys::Token::generate` |
+| `LUCID_VAULT_MAIN_TOKEN` | `randomBytes(32)` hex | `desktop/main.ts:551`, `:936` | `engine_env`, `launch_keys::Token::generate` |
+| `LUCID_ENGINE_NONCE` | `randomBytes(16)` hex | `desktop/main.ts:551`, `:1133` | `engine_env`, `launch_keys::Nonce::generate` |
 | `LUCID_MAIN_PID` | `process.pid` | `desktop/main.ts:551` | `engine_env` |
 | `LUCID_HOST_EXE` | `basename(process.execPath)` | `desktop/main.ts:551` | `engine_env` |
 | `LUCID_ELECTRON_EXE` | `process.execPath` | `desktop/main.ts:551` | `engine_env` (see Quirks: it now names the Rust host) |
@@ -270,7 +270,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 - `crash_dump_dir_for` on `win32` collapses separators but does not resolve `.` or `..` segments, unlike `path.win32.join`; real userData and LOCALAPPDATA paths carry none.
 - `is_dump` uses the file extension, so a file named exactly `.dmp` is not a dump (TS: it is).
 - `save_text_file` error text is Rust's `io::Error` message, not Node's; both are cut to 200 characters.
-- Single instance: see the module docs. Unix socket `<userData>/lucid-instance.sock` instead of Chromium's `SingletonLock`; a stale socket is replaced, and two launches racing on a stale socket can both win. Only argv is forwarded (no working directory or additional data). When the holder accepts the connection but the handoff write fails, the launch still quits as a second instance, as Electron does. On Windows the loopback port file `<userData>/lucid-instance.port` holds `<port>\n<cookie>` (32 random bytes, hex, from `engine::secret::Token`); a second instance sends the cookie first and the holder drops any connection whose cookie does not match (constant-time compare), so another local user cannot inject a forged `lucid://auth` argv. The Unix socket relies on the userData directory's permissions instead.
+- Single instance: see the module docs. Unix socket `<userData>/lucid-instance.sock` instead of Chromium's `SingletonLock`; a stale socket is replaced, and two launches racing on a stale socket can both win. Only argv is forwarded (no working directory or additional data). When the holder accepts the connection but the handoff write fails, the launch still quits as a second instance, as Electron does. On Windows the loopback port file `<userData>/lucid-instance.port` holds `<port>\n<cookie>` (32 random bytes, hex, from `engine::launch_keys::Token`); a second instance sends the cookie first and the holder drops any connection whose cookie does not match (constant-time compare), so another local user cannot inject a forged `lucid://auth` argv. The Unix socket relies on the userData directory's permissions instead.
 - Notifications: Linux uses `notify-send --wait --action=default=Open` on a thread per notification instead of libnotify through Chromium; a click is the default action.
 
 ### Tests

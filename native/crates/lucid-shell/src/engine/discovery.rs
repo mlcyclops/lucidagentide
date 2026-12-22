@@ -13,8 +13,8 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::js;
+use super::launch_keys::{Nonce, Token};
 use super::port_guard::{HealthVerdict, health_verdict};
-use super::secret::{Nonce, Token};
 use super::supervisor::http_health;
 
 /// The nonce-only record `engine-nonce-<port>.json` (`engine_discovery.ts:34`).

@@ -15,7 +15,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use super::js;
-use super::secret::{Nonce, Token};
+use super::launch_keys::{Nonce, Token};
 
 /// `engineExeName` (`engine_launch.ts:21`).
 pub fn engine_exe_name(platform: &str) -> &'static str {

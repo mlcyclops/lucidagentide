@@ -153,7 +153,7 @@ pub fn acquire(user_data: &Path, argv: &[String]) -> io::Result<Instance> {
         .open(&path)
     {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-        let cookie = crate::engine::secret::Token::generate()?
+        let cookie = crate::engine::launch_keys::Token::generate()?
             .expose()
             .to_owned();
         std::fs::write(

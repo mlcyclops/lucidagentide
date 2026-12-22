@@ -13,11 +13,11 @@ mod js;
 
 pub mod discovery;
 pub mod launch;
+pub mod launch_keys;
 pub mod orphan;
 pub mod parent_watch;
 pub mod port_guard;
 pub mod reaper;
-pub mod secret;
 pub mod supervisor;
 
 /// A program and its argv, as the TypeScript `{ cmd, args, env? }` specs: spawned directly, never

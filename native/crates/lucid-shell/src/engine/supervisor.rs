@@ -26,12 +26,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::hide_window;
 use super::js;
 use super::launch::SpawnPlan;
+use super::launch_keys::Nonce;
 use super::port_guard::{HealthVerdict, health_body, health_verdict};
 use super::reaper::{
     EngineRecord, LeftoverTarget, ProcRow, ProcessOps, Signal, StopFate, engine_record_from_probe,
     plan_leftovers, role_of, stop_processes, strict_descendants,
 };
-use super::secret::Nonce;
 
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
