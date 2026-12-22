@@ -134,3 +134,12 @@ fn char_goal_verdict_heuristic_reason_is_trimmed_and_cut() {
         v(true, "padded passed")
     );
 }
+#[test]
+fn char_goal_verdict_lone_surrogate_keeps_explicit_false() {
+    // JSON.parse accepts a lone surrogate escape (a cut emoji); the verdict must stay "not done".
+    let r = parse_goal_verdict(r#"{"done": false, "reason": "2 of 3 checks passed \ud83d"}"#);
+    assert_eq!(r, v(false, "2 of 3 checks passed \u{fffd}"));
+    // A valid pair is untouched.
+    let r = parse_goal_verdict(r#"{"done": true, "reason": "ok \ud83d\ude00"}"#);
+    assert_eq!(r, v(true, "ok \u{1f600}"));
+}

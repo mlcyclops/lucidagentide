@@ -59,6 +59,40 @@ fn js_string(v: &Value) -> String {
     }
 }
 
+/// Replace `\uXXXX` escapes of unpaired surrogates with `\ufffd`. JS `JSON.parse` accepts them,
+/// `serde_json` does not; without this a cut emoji in `reason` drops a `"done": false` verdict.
+fn fix_lone_surrogates(s: &str) -> String {
+    fn esc(b: &[u8], i: usize) -> Option<u16> {
+        let h = b.get(i..i + 6)?;
+        if h[0] != b'\\' || h[1] != b'u' {
+            return None;
+        }
+        u16::from_str_radix(std::str::from_utf8(&h[2..]).ok()?, 16).ok()
+    }
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let mut last = 0;
+    while i < b.len() {
+        if b[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        match esc(b, i) {
+            Some(0xD800..=0xDBFF) if matches!(esc(b, i + 6), Some(0xDC00..=0xDFFF)) => i += 12,
+            Some(0xD800..=0xDFFF) => {
+                out.push_str(&s[last..i]);
+                out.push_str("\\ufffd");
+                i += 6;
+                last = i;
+            }
+            _ => i += 2,
+        }
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
 /// Whole-word (`\b`, ASCII word chars) occurrence of `word` in `t`.
 fn has_word(t: &str, word: &str) -> bool {
     let w = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -70,6 +104,7 @@ fn has_word(t: &str, word: &str) -> bool {
 pub fn parse_goal_verdict(out: &str) -> GoalVerdict {
     if let Some(m) = find_json(out)
         && let Ok(Value::Object(o)) = serde_json::from_str::<Value>(m)
+            .or_else(|_| serde_json::from_str::<Value>(&fix_lone_surrogates(m)))
     {
         return GoalVerdict {
             done: o.get("done") == Some(&Value::Bool(true)),
