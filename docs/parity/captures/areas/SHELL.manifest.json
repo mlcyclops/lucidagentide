@@ -2187,6 +2187,25 @@
         {
           "do": "click",
           "target": {
+            "role": "button",
+            "name": "Restore Ask Lucid"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dock right"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
             "role": "textbox",
             "name": "Ask Lucid"
           }
@@ -2230,7 +2249,7 @@
       },
       "stills": [
         {
-          "after_step": 1,
+          "after_step": 4,
           "name": "default-width",
           "annotate": {
             "target": {
@@ -3411,7 +3430,8 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Your theme"
+            "name": "(by selector) special theme menu",
+            "selector": "#seasonTrigger"
           }
         },
         {
@@ -3419,97 +3439,52 @@
           "seconds": 0.8
         },
         {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Halloween"
+          }
         },
         {
           "do": "settle",
-          "seconds": 0.5
-        },
-        {
-          "do": "key",
-          "keys": "Enter"
+          "seconds": 1.5
         },
         {
           "do": "settle",
-          "seconds": 3
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) special theme menu",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Keep your own theme"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
-      "still_at": "end",
+      "still_at": 10,
       "annotate": {
         "target": {
           "role": "button",
-          "name": "Your theme"
+          "name": "(by selector) special theme menu",
+          "selector": "#seasonTrigger"
         },
-        "caption": "Pinned Halloween paints its palette and backdrop over the base theme"
+        "caption": "Pinned Halloween repaints the palette over the base theme"
       }
     },
     {
@@ -3560,7 +3535,8 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Your theme"
+            "name": "(by selector) special theme menu",
+            "selector": "#seasonTrigger"
           }
         },
         {
@@ -3568,92 +3544,30 @@
           "seconds": 0.8
         },
         {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Christmas"
+          }
         },
         {
           "do": "settle",
-          "seconds": 0.5
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Show it"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
         },
         {
           "do": "key",
@@ -3673,15 +3587,83 @@
         {
           "do": "settle",
           "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Show it"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) special theme menu",
+            "selector": "#seasonTrigger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Keep your own theme"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
         }
       ],
-      "still_at": "end",
+      "still_at": 16,
       "annotate": {
         "target": {
           "role": "button",
           "name": "Settings"
         },
-        "caption": "Pinned Christmas theme with its backdrop behind the chat"
+        "caption": "Pinned Christmas theme with its snow backdrop behind the chat"
       }
     },
     {
@@ -3732,7 +3714,8 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "Your theme"
+            "name": "(by selector) special theme menu",
+            "selector": "#seasonTrigger"
           }
         },
         {
@@ -3740,92 +3723,76 @@
           "seconds": 0.8
         },
         {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
-        },
-        {
-          "do": "key",
-          "keys": "ArrowDown"
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Christmas"
+          }
         },
         {
           "do": "settle",
-          "seconds": 0.5
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Backdrop"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Show it"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "combobox",
+            "name": "Show it"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "ArrowUp"
         },
         {
           "do": "key",
@@ -3844,11 +3811,15 @@
         },
         {
           "do": "settle",
-          "seconds": 0.8
+          "seconds": 0.6
         },
         {
           "do": "key",
-          "keys": "ArrowDown"
+          "keys": "ArrowUp"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
         },
         {
           "do": "settle",
@@ -3857,8 +3828,9 @@
         {
           "do": "click",
           "target": {
-            "role": "combobox",
-            "name": "Show it"
+            "role": "button",
+            "name": "(by selector) special theme menu",
+            "selector": "#seasonTrigger"
           }
         },
         {
@@ -3866,15 +3838,18 @@
           "seconds": 0.8
         },
         {
-          "do": "key",
-          "keys": "ArrowDown"
+          "do": "click",
+          "target": {
+            "role": "option",
+            "name": "Keep your own theme"
+          }
         },
         {
           "do": "settle",
-          "seconds": 1.5
+          "seconds": 1
         }
       ],
-      "still_at": "end",
+      "still_at": 19,
       "annotate": {
         "target": {
           "role": "combobox",
@@ -3925,23 +3900,13 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "(by selector) agent role card",
+            "selector": "[data-role-pick=\"lucid-agent\"]"
           }
         },
         {
           "do": "settle",
           "seconds": 0.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Save"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
         },
         {
           "do": "click",
@@ -3963,23 +3928,16 @@
         {
           "do": "settle",
           "seconds": 2
-        },
-        {
-          "do": "settle",
-          "seconds": 2.5
-        },
-        {
-          "do": "settle",
-          "seconds": 2
         }
       ],
       "still_at": "end",
       "annotate": {
         "target": {
-          "role": "textbox",
-          "name": "Message the agent"
+          "role": "generic",
+          "name": "(by selector) boot cinematic word",
+          "selector": "#bootCine .bc-word"
         },
-        "caption": "Boot cinematic: glyph rain, LUCID word, status lines, then the stage"
+        "caption": "Boot cinematic: glyph rain, LUCID word and status lines on launch"
       }
     },
     {
@@ -4021,23 +3979,13 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "(by selector) agent role card",
+            "selector": "[data-role-pick=\"lucid-agent\"]"
           }
         },
         {
           "do": "settle",
           "seconds": 0.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Save"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
         },
         {
           "do": "click",
@@ -4076,7 +4024,21 @@
           "name": "Message the agent"
         },
         "caption": "Esc skips the boot cinematic"
-      }
+      },
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "skip-button",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "(by selector) skip",
+              "selector": "#bootCine .bc-skip"
+            },
+            "caption": "The boot cinematic offers Skip (Esc)"
+          }
+        }
+      ]
     },
     {
       "id": "SHELL-APP-RAIL-AGENTS-DEFAULT",
@@ -5182,7 +5144,7 @@
       "rows": [
         "APPD-307"
       ],
-      "title": "Esc parks the LUCID Agent stage; the titlebar Stage chip re-enters it",
+      "title": "Leaving the LUCID Agent stage from the palette; the titlebar Stage chip re-enters it",
       "setup": [
         {
           "do": "key",
@@ -5216,23 +5178,13 @@
           "do": "click",
           "target": {
             "role": "button",
-            "name": "LUCID Agent"
+            "name": "(by selector) agent role card",
+            "selector": "[data-role-pick=\"lucid-agent\"]"
           }
         },
         {
           "do": "settle",
           "seconds": 0.5
-        },
-        {
-          "do": "click",
-          "target": {
-            "role": "button",
-            "name": "Save"
-          }
-        },
-        {
-          "do": "settle",
-          "seconds": 1.5
         },
         {
           "do": "click",
@@ -5253,11 +5205,31 @@
         },
         {
           "do": "key",
-          "keys": "Escape"
+          "keys": "Control+K"
         },
         {
           "do": "settle",
-          "seconds": 1.5
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Leave the immersive stage"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 3
         },
         {
           "do": "click",
@@ -5275,7 +5247,7 @@
       "still_at": "end",
       "stills": [
         {
-          "after_step": 2,
+          "after_step": 6,
           "name": "parked",
           "annotate": {
             "target": {
@@ -5283,7 +5255,7 @@
               "name": "Stage",
               "selector": "#tbStage"
             },
-            "caption": "Esc parks the stage; the Stage chip shows in the titlebar"
+            "caption": "Stage parked from the palette; the Stage chip is in the titlebar"
           }
         }
       ],
@@ -6636,45 +6608,26 @@
         {
           "do": "wait_for",
           "target": {
-            "role": "generic",
-            "name": "(by selector) code block",
-            "selector": ".msg pre code"
+            "role": "button",
+            "name": "Generate engineering report"
           },
           "state": "visible",
-          "timeout_s": 120
+          "timeout_s": 150
         },
         {
           "do": "settle",
-          "seconds": 3
+          "seconds": 2
         },
         {
-          "do": "scroll",
+          "do": "click",
           "target": {
-            "role": "generic",
-            "name": "(by selector) code block",
-            "selector": ".msg pre code"
+            "role": "button",
+            "name": "Copy code"
           }
         },
         {
-          "do": "drag",
-          "target": {
-            "role": "generic",
-            "name": "(by selector) code block",
-            "selector": ".msg pre code"
-          },
-          "at": {
-            "x": 0.02,
-            "y": 0.02
-          },
-          "to": {
-            "x": 0.4,
-            "y": 0.04
-          },
-          "seconds": 0.6
-        },
-        {
           "do": "settle",
-          "seconds": 0.5
+          "seconds": 1.5
         },
         {
           "do": "key",
@@ -6692,7 +6645,7 @@
           "name": "(by selector) context menu",
           "selector": ".ctx-menu"
         },
-        "caption": "Context menu inside a code block: Copy and Copy code block"
+        "caption": "Context menu inside a code block offers Copy code block"
       }
     },
     {
@@ -6740,25 +6693,15 @@
           "seconds": 1.5
         },
         {
-          "do": "drag",
+          "do": "click",
           "target": {
-            "role": "generic",
-            "name": "(by selector) Ask Lucid answer",
-            "selector": ".al-msg.al-lucid"
-          },
-          "at": {
-            "x": 0.05,
-            "y": 0.1
-          },
-          "to": {
-            "x": 0.5,
-            "y": 0.1
-          },
-          "seconds": 0.6
+            "role": "button",
+            "name": "Copy this answer"
+          }
         },
         {
           "do": "settle",
-          "seconds": 0.5
+          "seconds": 1.5
         },
         {
           "do": "key",
@@ -6776,7 +6719,7 @@
           "name": "(by selector) context menu",
           "selector": ".ctx-menu"
         },
-        "caption": "Context menu on an Ask Lucid answer: Copy and Copy answer"
+        "caption": "Context menu on an Ask Lucid answer offers Copy answer"
       }
     },
     {
@@ -6976,8 +6919,18 @@
           "seconds": 0.4
         },
         {
+          "do": "wait_for",
+          "target": {
+            "role": "img",
+            "name": "(by selector) progress ring",
+            "selector": ".hud-ring:not([hidden])"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
           "do": "settle",
-          "seconds": 6
+          "seconds": 9.5
         },
         {
           "do": "hover",
@@ -7003,7 +6956,7 @@
               "name": "phase",
               "selector": ".hud-phase"
             },
-            "caption": "First send shows the phase Starting the agent while the session spawns"
+            "caption": "Turn phase line under the reply right after the first send"
           }
         }
       ],
@@ -7111,7 +7064,99 @@
         "APPD-330"
       ],
       "title": "Titlebar folds chips into More when narrow",
-      "setup": [],
+      "setup": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings: Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) agent role card",
+            "selector": "[data-role-pick=\"lucid-agent\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Skill: Plan"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Later"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
       "steps": [
         {
           "do": "key",
@@ -7162,8 +7207,40 @@
           "seconds": 0.4
         },
         {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
           "do": "settle",
-          "seconds": 1
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "key",
+          "keys": "Control+="
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "settle",
+          "seconds": 4
         },
         {
           "do": "click",
@@ -7176,12 +7253,24 @@
         {
           "do": "settle",
           "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "key",
+          "keys": "Control+0"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
         }
       ],
-      "still_at": "end",
+      "still_at": 22,
       "stills": [
         {
-          "after_step": 12,
+          "after_step": 20,
           "name": "folded",
           "annotate": {
             "target": {
@@ -7189,7 +7278,7 @@
               "name": "More",
               "selector": "#tbMore"
             },
-            "caption": "At high zoom the titlebar folds Persona, Skill and Dataset into More"
+            "caption": "At high zoom the titlebar folds the optional chips into More"
           }
         }
       ],
