@@ -1,6 +1,12 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `lucid-attach`: attachments, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
+//! `lucid-attach`: attachments, a port of engine modules under `desktop/` that do not touch omp.
 //!
-//! Empty until its port unit lands.
+//! `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
+
+pub mod attach_kinds;
+pub mod fs_browse;
+pub mod preview_activity;
+pub mod preview_inspect_relay;
+pub mod viz_artifact_gate;
