@@ -140,6 +140,10 @@ pub struct Reply {
     pub total_ms: Option<f64>,
     /// `"sent"` when a picture of the screen went with the question, else why not.
     pub picture: Option<String>,
+    /// The proposed actions, as sent (read by `cards`).
+    pub actions: Vec<Json>,
+    /// How many proposals were not turned into cards.
+    pub actions_dropped: f64,
 }
 
 impl Reply {
@@ -176,6 +180,15 @@ impl Reply {
                 .and_then(|t| t.get("totalMs"))
                 .and_then(Json::as_f64),
             picture: s("picture"),
+            actions: v
+                .get("actions")
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default(),
+            actions_dropped: v
+                .get("actionsDropped")
+                .and_then(Json::as_f64)
+                .unwrap_or(0.0),
         }
     }
 

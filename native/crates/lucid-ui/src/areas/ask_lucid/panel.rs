@@ -16,6 +16,7 @@ use egui::{
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 
+use super::cards::Cards;
 use super::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Role, Turn, bare_model,
     parse_answer, phase_line, request_body, seen_line, wait_clock,
@@ -58,6 +59,8 @@ enum Entry {
         copied_at: Option<f64>,
     },
     Error(String),
+    /// Action cards under the answer before.
+    Cards(Cards),
 }
 
 #[derive(Debug)]
@@ -201,6 +204,10 @@ impl AskLucid {
                     text: text.clone(),
                 });
                 self.add_lucid(text, meta);
+                // ponytail: no attachments yet (PR 4), so no images for edit_image.
+                if let Some(c) = Cards::new(&r, Vec::new()) {
+                    self.log.push(Entry::Cards(c));
+                }
                 self.status = Status::Done(now);
             }
             r => {
@@ -316,7 +323,7 @@ impl AskLucid {
                 .show(ui, |ui| {
                     ui.add_space(4.0);
                     let before = ui.output(|o| o.commands.len());
-                    if let Some(q) = self.log_ui(ui, now, &color) {
+                    if let Some(q) = self.log_ui(ui, ctx, now, &color) {
                         to_send = Some((q.to_owned(), Ask::Question));
                     }
                     open_links_externally(ui, ctx, before);
@@ -340,6 +347,7 @@ impl AskLucid {
     fn log_ui(
         &mut self,
         ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
         now: f64,
         color: &dyn Fn(&str, Color32) -> Color32,
     ) -> Option<&'static str> {
@@ -369,8 +377,10 @@ impl AskLucid {
         let bg_user = color("bg-3", ui.visuals().faint_bg_color);
         let bg_lucid = color("bg-2", ui.visuals().extreme_bg_color);
         let red = color("red-txt", ui.visuals().error_fg_color);
+        let mut notes = Vec::new();
         for e in &mut self.log {
             match e {
+                Entry::Cards(c) => notes.extend(c.ui(ui, ctx, now)),
                 Entry::User(t) => {
                     bubble(bg_user).show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -410,6 +420,13 @@ impl AskLucid {
                 }
             }
         }
+        for n in notes {
+            self.turns.push(Turn {
+                role: Role::Lucid,
+                text: n.clone(),
+            });
+            self.add_lucid(n, String::new());
+        }
         if let Some(p) = &self.pending {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("...").weak());
@@ -421,7 +438,12 @@ impl AskLucid {
     }
 
     fn schedule_repaint(&self, ui: &Ui, now: f64) {
-        let mut next: Option<f64> = self.pending.as_ref().map(|_| TICK.as_secs_f64());
+        let cards_busy = self
+            .log
+            .iter()
+            .any(|e| matches!(e, Entry::Cards(c) if c.is_working()));
+        let mut next: Option<f64> =
+            (self.pending.is_some() || cards_busy).then(|| TICK.as_secs_f64());
         let mut wake = |left: f64| {
             if left > 0.0 {
                 next = Some(next.map_or(left, |n| n.min(left)));

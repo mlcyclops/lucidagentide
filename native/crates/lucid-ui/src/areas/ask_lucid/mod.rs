@@ -6,6 +6,7 @@
 //! [`panel`] draws the panel body and talks to the engine through [`wire`]; [`dock`] holds the
 //! pure dock geometry the shell places it with.
 
+pub mod cards;
 pub mod dock;
 pub mod panel;
 pub mod wire;

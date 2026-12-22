@@ -32,7 +32,7 @@ the engine's; the area is its client.
 3. **PR 3, suggestions**: ASK-019 to ASK-035 (rec chips, follow-up chips, learning, follow modes).
 4. **PR 4, attachments and dictation**: ASK-039 to ASK-053 on the shared attachment pipeline (prompt bar
    `ask-lucid`), ASK-062, ASK-069 to ASK-075 (screen digest, picture, no-picture notes).
-5. **PR 5, action cards**: ASK-079 to ASK-095 (cards, risk labels, image edit card, Preview tab hand-off).
+5. **PR 5, action cards** (`cards.rs`): ASK-079 to ASK-091, ASK-094, ASK-095 done; ASK-092, ASK-093 left (see "Action cards").
 
 ## Notes
 
@@ -68,3 +68,35 @@ the engine's; the area is its client.
   its visible label, not `aria-label="Copy this answer"` (that text is its tooltip); the 1.6 s flash is measured
   from each answer, where the TS timer of an earlier answer could cut a later "Answered" short; no right-click
   copy menu on the input or the answer yet.
+
+## Action cards (`cards.rs`, PR 5)
+
+Golden: `native/fixtures/lucid-ui/ask_lucid/cards_gen.ts` runs the real `answerAskLucid` in `ndjsonStream` with
+`lucid-actions` blocks (with actions, actions only, edit image with an attached PNG, one scanned out), plus
+`actionDetails`, `ASK_KIND_LABEL`, `ASK_RISK_LABEL`, `droppedLine`, `imageCardState` and `imageForAction`. Output:
+`cards_golden.json`. Tests: `native/crates/lucid-ui/tests/ask_lucid_cards.rs`.
+
+| Row | State | Test or reason |
+| --- | --- | --- |
+| ASK-079 | done | `cards_show_and_nothing_runs_until_confirm`, `labels_details_and_notes_match_ts` |
+| ASK-080 | done | `labels_details_and_notes_match_ts` (all five risk labels against the TS map) |
+| ASK-081 | done | `spawn_confirm_stages_the_first_prompt_and_opens_fleet` (Working, result, buttons gone, green/red border), `dismiss_removes_the_card` |
+| ASK-082 | done | `spawn_confirm_stages_the_first_prompt_and_opens_fleet`, `spawn_without_workspace_and_task_without_engine_fail` (GET /api/workspace, POST /api/fleet/spawn, POST /api/fleet/queue, opens Fleet) |
+| ASK-083 | done | `actions_only_reply_prompt_and_settings` (POST /api/fleet/queue) |
+| ASK-084 | done | `spawn_without_workspace_and_task_without_engine_fail` (POST /api/fleet/goal/task with the params as sent) |
+| ASK-085 | done | `open_view_opens_the_area`; views map to `AreaId` (local-models to Providers, voice to Settings). The features-found ledger (`markFeaturesSeen`) is ASK-097, onboarding's |
+| ASK-086 | partial | `sessions.autoArchive` and `toolOutput.window` call their routes (`actions_only_reply_prompt_and_settings`). left: season.follow, season.theme, theme, mini.presence, suggest.enabled live in the renderer's localStorage; AreaCtx has no prefs store, so the card says it cannot change them yet |
+| ASK-087 | done | `edit_card_picks_a_model_and_shows_the_saved_file` (POST /api/image/edit, opens Preview). The panel passes no images until attachments land (PR 4), so the engine proposes no edit_image there yet |
+| ASK-088 | done | `edit_card_picks_a_model_and_shows_the_saved_file`, `edit_card_remembers_the_pick`, `image_card_states_match_ts`. The pick is remembered in egui memory for the run of the app, not across launches (needs a prefs store) |
+| ASK-089 | done | `edit_card_without_models_points_to_settings` ("Open Settings" opens `AreaId::Settings`; the TS opens Settings at its Providers card, which is `AreaId::Providers` here: switch when Settings sections are addressable). Lockdown and unread lines come from the route and `image_card_states_match_ts` |
+| ASK-090 | done | `edit_card_picks_a_model_and_shows_the_saved_file` (path, Copy path, note in the conversation). The path opens the Preview area without the path (it takes none yet). No "Show in folder": it is the Electron shell's (`shell.showInFolder`), no engine route, and the TS card hides it where the shell cannot |
+| ASK-091 | done | engine (dev.ts scans and checks egress); the card shows the route's refusal text as the failed result |
+| ASK-092 | left | Preview area: its "Ask Lucid" tab and context menu |
+| ASK-093 | left | Preview area, and needs an OS save dialog dep (rfd) |
+| ASK-094 | done | `cards_show_and_nothing_runs_until_confirm`, `labels_details_and_notes_match_ts` |
+| ASK-095 | done | `actions_only_reply_prompt_and_settings` (the engine writes the text; shown as the answer) |
+
+- quirk: a task that failed with no `error` reads "the engine did not answer", as `t && !t.ok ? t.error : undefined` does.
+- Queue calls are single attempts; the bridge retries `/api/fleet/queue` with growing timeouts (`STAGE_ATTEMPT_MS`)
+  under one stage id. The Engine trait has no timeout yet.
+- Evidence: ASK-079 (cards), ASK-089 (no image model), ASK-090 (result row), both themes, wide and narrow.
